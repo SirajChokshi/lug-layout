@@ -387,12 +387,26 @@ export class TrackClearance {
   private cellZ1 = -1;
   private placedPiece = new Float64Array(0);
   private beyondPiece = new Float64Array(0);
+  private unchangedSinceTaken = 0;
 
   get count(): number {
     return this.outlines.length;
   }
 
+  outlineAt(id: number): Float64Array {
+    const outline = this.outlines[id];
+    if (!outline) throw new RangeError(`no outline ${id} in a clearance of ${this.count}`);
+    return outline;
+  }
+
+  takeUnchangedPrefix(): number {
+    const kept = Math.min(this.unchangedSinceTaken, this.outlines.length);
+    this.unchangedSinceTaken = this.outlines.length;
+    return kept;
+  }
+
   truncate(count: number): void {
+    this.unchangedSinceTaken = Math.min(this.unchangedSinceTaken, count);
     for (let id = this.outlines.length - 1; id >= count; id--) {
       this.cellRange(this.boxes, id * OUTLINE_BOX_FLOATS, 0, 0);
       for (let cx = this.cellX0; cx <= this.cellX1; cx++) {
