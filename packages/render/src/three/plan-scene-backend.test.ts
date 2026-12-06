@@ -402,7 +402,7 @@ describe("the plan scene", () => {
     }).toEqual({ selectionDrawn: true, issueOutlineDrawn: true, issueOutlineOverSelection: true });
   });
 
-  it("in the 2D plan, draws rulers, notes with their arrows and the precise ghost's outline over laid track and the selection", () => {
+  it("in the 2D plan, draws rulers, notes with their arrows, the precise ghost's outline and its verdict's footprint over laid track and the selection", () => {
     const backend = backendWithPalette();
     showThePlan(backend);
     backend.plan.setSprite(0, {
@@ -427,7 +427,7 @@ describe("the plan scene", () => {
     });
     backend.setGhost(chunkWithStuds(0, []));
     backend.placeGhost(0, 0, 0, 0);
-    backend.setGhostVerdict({ tone: null, hit: null, precise: true });
+    backend.setGhostVerdict({ tone: "refused", hit: null, precise: true });
     showPlanLayers(backend);
     const order = drawOrder(backend["scene"], backend["camera"]);
     const below = drawnAt(order, [
@@ -439,11 +439,12 @@ describe("the plan scene", () => {
       backend["noteShapes"].fills,
       backend["noteShapes"].lines,
       backend["ghostOutline"],
+      ...(backend["ghostFootprint"]?.children ?? []),
     ]);
 
     expect({
       trackAndSelectionDrawn: below.length === 5 && below.every((index) => index >= 0),
-      overlaysDrawn: above.every((index) => index >= 0),
+      overlaysDrawn: above.length === 6 && above.every((index) => index >= 0),
       overlaysOverTrackAndSelection: Math.min(...above) > Math.max(...below),
     }).toEqual({
       trackAndSelectionDrawn: true,

@@ -297,6 +297,10 @@ function storedText<T>(
   return json.ok ? decodeStored(json.value, path) : json;
 }
 
+function nextSavedAt(listed: ReadonlyArray<WorldIndexEntry>, now: number): number {
+  return listed.reduce((latest, entry) => Math.max(latest, entry.savedAt + 1), now);
+}
+
 function indexEntries(values: ReadonlyArray<unknown>): WorldIndexEntry[] {
   return values.flatMap((value) => {
     const entry = decode(WorldIndexEntry, value);
@@ -492,21 +496,31 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return stop;
   }
 
-  private async writeSummary(id: string, manifest: WorldManifestV2): Promise<WorldIndexEntry> {
-    const summary: WorldIndexEntry = {
+  private writeSummary(id: string, manifest: WorldManifestV2): Promise<WorldIndexEntry> {
+    const unstamped = {
       id,
       name: manifest.name,
       placements: manifest.placements,
       track: manifest.track,
       shards: manifest.shards.length,
-      savedAt: Date.now(),
     };
-    await this.withIndex(async (db) => {
+    return this.withIndex(async (db) => {
       const transaction = db.transaction(WORLD_INDEX_STORE, "readwrite");
-      transaction.objectStore(WORLD_INDEX_STORE).put(summary);
+      const store = transaction.objectStore(WORLD_INDEX_STORE);
+      const stamped = new Promise<WorldIndexEntry>((resolve) => {
+        const listed = store.getAll();
+        listed.addEventListener("success", () => {
+          const summary: WorldIndexEntry = {
+            ...unstamped,
+            savedAt: nextSavedAt(indexEntries(listed.result), Date.now()),
+          };
+          store.put(summary);
+          resolve(summary);
+        });
+      });
       await transactionDone(transaction);
+      return stamped;
     });
-    return summary;
   }
 
   create(
