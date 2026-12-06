@@ -8,7 +8,7 @@
   "derivation": {
     "track": "a railway wheelset rides one of its end faces (track-gate.json)",
     "road": "its baked top surface has a road cell: a flat cell at the part's top with no upright stud standing on it, or a pocket with a stud sunk in it (brick_compile::road_cells, the rule the editor's roadCells applies to a part placed alone)",
-    "ground": "it stands only on the table (geometry.json tablePlane.parts, brick_compile::table) and has no road cell",
+    "ground": "it stands only on the table (geometry.json tablePlane.parts, brick_solid::table) and has no road cell",
     "detail": "rampFacts finds a ramp on its top (level-crossing.json ramps)",
     "exclusive": "every palette part fits exactly one rule; facts fails on a part that fits none or more than one, naming it"
   },
