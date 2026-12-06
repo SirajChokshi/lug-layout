@@ -616,6 +616,60 @@ describe("unsaved edits after a failed save", () => {
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
     }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
   });
+
+  it.each([
+    ["Open", (session: IWorldSession, other: string) => session.openWorld(other)],
+    ["New", (session: IWorldSession) => session.newWorld("Other")],
+    [
+      "Import",
+      (session: IWorldSession, _other: string, repository: IWorldRepository) =>
+        session.importWorld(showArchive(repository, [PLATE], { ...SHOW, name: "Imported" })),
+    ],
+  ])(
+    "let %s through once their world was deleted and the next world failed to open, and don't hold the page",
+    async (_action, act) => {
+      const { session, repository, edited } = await sessionOnIndexedDb({
+        origin: new IDBFactory(),
+      });
+      const id = session.view().world?.id ?? "";
+      session.placementsEdited(edited.place(0));
+      await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+      vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
+      session.placementsEdited(edited.place(1));
+      await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+      vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+      const deleted = await session.deleteWorld(id);
+      vi.mocked(repository.save).mockRestore();
+      const other = await repository.create(
+        {
+          name: "Other",
+          bundleVersion: "test",
+          view: { targetX: 0, targetY: 0, targetZ: 0, distance: 2600, yaw: 0, pitch: 0.75 },
+          disclaimer: "disclaimer",
+          ...DEFAULT_WORLD_DOCUMENT,
+        },
+        [],
+        [],
+      );
+      const holdsThePage = session.view().unsavedEdits;
+
+      const proceeded = await act(session, other.id, repository);
+
+      expect({
+        deleted,
+        holdsThePage,
+        proceeded,
+        fileError: session.view().fileError,
+        openNow: session.view().world?.id === id ? "the deleted world" : "another world",
+      }).toEqual({
+        deleted: false,
+        holdsThePage: false,
+        proceeded: true,
+        fileError: null,
+        openNow: "another world",
+      });
+    },
+  );
 });
 
 class HeldSheetSetRepository extends FailingSaveRepository {

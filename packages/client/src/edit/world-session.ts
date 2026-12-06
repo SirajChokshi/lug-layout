@@ -842,8 +842,14 @@ export class WorldSession implements IWorldSession {
   }
 
   private syncUnsaved(): void {
-    const unsavedEdits = this.unsavedContent() || this.unstoredContent() || this.sheetSetsUnsaved();
+    const unsavedEdits =
+      !this.holdsNoStoredWorld() &&
+      (this.unsavedContent() || this.unstoredContent() || this.sheetSetsUnsaved());
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
+  }
+
+  private holdsNoStoredWorld(): boolean {
+    return this.lease === null && this.state.storageError === null;
   }
 
   retrySave(): Promise<void> {
@@ -1244,6 +1250,7 @@ export class WorldSession implements IWorldSession {
 
   private unsavedRefusal(action: string): string | null {
     if (
+      this.holdsNoStoredWorld() ||
       this.state.storageError !== null ||
       (this.dirty.size === 0 && !this.notesDirty && !this.documentDirty && !this.plansDirty)
     ) {
@@ -1324,6 +1331,7 @@ export class WorldSession implements IWorldSession {
           if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
           await this.repository.remove(id);
           this.releaseLease();
+          this.syncUnsaved();
           await this.openLatestOrNew();
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
