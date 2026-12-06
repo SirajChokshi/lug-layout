@@ -68,6 +68,10 @@ function systemOf(row: ImportedTrackPart, partIds: ReadonlyMap<string, string>):
   return system.own === null ? null : (partIds.get(system.own) ?? null);
 }
 
+function measuredAtImport(partId: string): string {
+  return `measured at import from ${partId}, the user's own part, from its own end-face polygons`;
+}
+
 function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null {
   const wire = row.piece;
   if (wire === undefined) return null;
@@ -80,7 +84,11 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
       system,
       joinClass: JOIN_CLASS,
       status: wire.status,
-      connectors: wire.connectors,
+      connectors: wire.connectors.map(({ endFace, ...connector }) =>
+        endFace === undefined
+          ? connector
+          : { ...connector, endFace: { ...endFace, provenance: measuredAtImport(row.partId) } },
+      ),
       routes: wire.routes,
       partFrame: wire.partFrame,
     }),
@@ -146,7 +154,10 @@ export function trackReport(track: ImportedTrack): ReadonlyArray<TrackPartReport
   return track.parts
     .filter(
       (row) =>
-        row.unreadable !== undefined || (row.faceEnds ?? 0) > 0 || (row.placed ?? []).length > 0,
+        row.unreadable !== undefined ||
+        (row.faceEnds ?? 0) > 0 ||
+        (row.measuredEnds ?? 0) > 0 ||
+        (row.placed ?? []).length > 0,
     )
     .map((row) => {
       const piece = track.pieces.find((derived) => derived.part === row.partId);
