@@ -478,29 +478,20 @@ describe("palette search over the editor's catalog", () => {
     expect(search.snapshot().hits).toEqual([]);
   }, 120_000);
 
-  it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
+  it("keeps one search and colour as the tab changes, and brings the tab, search and colour back after a restart", async () => {
     const store = new InMemoryFilterStore();
     const withStore = (loading: Container): void => {
       loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store);
     };
     const { container } = await startEditor(withStore);
     const search = container.get(PALETTE_SEARCH);
-    const unfiltered = search.snapshot().counts;
 
-    search.setScope("per-tab");
-    search.setTab("baseplates");
+    search.setTab("track");
     search.setQuery(BASEPLATE_32);
     search.chooseColor(WHITE);
-    search.setTab("track");
-    search.setQuery(STRAIGHT_9V);
-    const track = search.snapshot();
     search.setTab("baseplates");
     const baseplates = search.snapshot();
 
-    expect(track.query).toBe(STRAIGHT_9V);
-    expect(hitKeys(track)).toContain(TRACK_ITEM_ID);
-    expect(track.hits.every((hit) => hit.entry.category === "track")).toBe(true);
-    expect([...track.filteredTabs].toSorted()).toEqual(["baseplates", "track"]);
     expect({ query: baseplates.query, color: baseplates.color }).toEqual({
       query: BASEPLATE_32,
       color: WHITE,
@@ -508,24 +499,14 @@ describe("palette search over the editor's catalog", () => {
     expect(baseplates.hits.map((hit) => [hit.entry.key, hit.chosen?.id])).toEqual([
       ["ldraw:3811", "ldraw:3811@15"],
     ]);
-    expect([...baseplates.counts]).toEqual([
-      ["all", unfiltered.get("all")],
-      ["favorites", 0],
-      ["track", track.counts.get("track")],
-      ["baseplates", 1],
-      ["road", unfiltered.get("road")],
-      ["sets", unfiltered.get("sets")],
-    ]);
 
     const restarted = (await startEditor(withStore)).container.get(PALETTE_SEARCH).snapshot();
     expect({
-      scope: restarted.scope,
       tab: restarted.tab,
       query: restarted.query,
       color: restarted.color,
       hits: hitKeys(restarted),
     }).toEqual({
-      scope: "per-tab",
       tab: "baseplates",
       query: BASEPLATE_32,
       color: WHITE,

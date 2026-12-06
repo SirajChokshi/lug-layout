@@ -572,7 +572,6 @@ export type {
   PaletteFilter,
   PaletteTab,
 } from "./catalog/palette-index.ts";
-export type { LibraryFilterScope } from "./catalog/library-filters.ts";
 export type {
   IPaletteSearch,
   PaletteColors,

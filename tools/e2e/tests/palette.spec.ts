@@ -3,11 +3,11 @@ import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const TAN_BASEPLATE = "ldraw:3811@19";
+const TAN = 19;
 const CROSSROADS = "ldraw:44343p03@72";
 const PALETTE_SET = "omr:7936-1";
 const PALETTE_SET_NUMBER = "7936";
 const MORE_SETS_ONLY = "rattle";
-const RELOAD_TIMEOUT_MS = 150_000;
 
 test("a swatch dragged out of palette search lands where it is dropped, and the tool picked before comes back", async ({
   page,
@@ -98,7 +98,7 @@ test("mirroring a held switch shows only the mirrored switch as picked", async (
   await expect(pressed).not.toHaveAttribute("data-item", chosen ?? "");
 });
 
-test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own and the other tabs are offered as Also on except on All, which already lists them, and no tab is offered when each tab keeps its own search", async ({
+test("a search the open tab lists nothing for says so at the top of the list and offers each tab whose chip counts a match, sets matched only under More sets are the Sets tab's own and the other tabs are offered as Also on except on All, which already lists them", async ({
   page,
 }) => {
   await EditorPage.open(page);
@@ -106,7 +106,6 @@ test("a search the open tab lists nothing for says so at the top of the list and
   const search = palette.locator(".palette-search");
   const tab = (filter: string): Locator => palette.locator(`[role="tab"][data-filter="${filter}"]`);
   const nothing = palette.locator("[data-nothing-on-tab]");
-  const offered = nothing.locator("[data-show-tab]");
   const alsoOn = palette.locator("[data-also-on]");
   const results = palette.locator(".palette-results [data-group]");
   const offersAndChips = async () => {
@@ -115,17 +114,21 @@ test("a search the open tab lists nothing for says so at the top of the list and
         offer: button.getAttribute("data-show-tab"),
         chip: button.getAttribute("data-filter"),
         open: button.getAttribute("aria-selected") === "true",
-        count: button.querySelector(".palette-tab-count")?.textContent ?? "",
+        dot: button.querySelector(".palette-tab-dot") !== null,
+        offered: button.querySelector(".palette-tab-count")?.getAttribute("data-count") ?? "",
+        named: /, (?<count>[\d,]+) match/u
+          .exec(button.getAttribute("title") ?? "")
+          ?.groups?.["count"]?.replaceAll(",", ""),
       })),
     );
     return {
       offers: buttons
         .filter((button) => button.offer !== null)
-        .map((button) => [button.offer, button.count])
+        .map((button) => [button.offer, button.offered])
         .toSorted(),
       chips: buttons
-        .filter((button) => button.chip !== null && !button.open && button.count !== "0")
-        .map((button) => [button.chip, button.count])
+        .filter((button) => button.chip !== null && !button.open && button.dot)
+        .map((button) => [button.chip, button.named])
         .toSorted(),
     };
   };
@@ -138,13 +141,18 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await expect(results).toHaveCount(0);
   const moreSetsMatched = (await moreSets.getAttribute("data-omr-total")) ?? "";
   expect(Number(moreSetsMatched)).toBeGreaterThan(0);
-  await expect(tab("sets").locator(".palette-tab-count")).toHaveText(moreSetsMatched);
+  await expect(tab("sets").locator(".palette-tab-count")).toHaveAttribute(
+    "data-count",
+    moreSetsMatched,
+  );
   await expect(nothing).toHaveCount(0);
   await expect(alsoOn).toBeInViewport();
   await expect(alsoOn.locator('[data-show-tab="road"]')).toBeVisible();
   const alsoOnTabs = await offersAndChips();
   expect(alsoOnTabs.offers).toEqual(alsoOnTabs.chips);
-  const roadMatches = await tab("road").locator(".palette-tab-count").textContent();
+  const roadMatches = await alsoOn
+    .locator('[data-show-tab="road"] .palette-tab-count')
+    .getAttribute("data-count");
   await alsoOn.locator('[data-show-tab="road"]').click();
   await expect(tab("road")).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue("road");
@@ -164,7 +172,7 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await search.fill(MORE_SETS_ONLY);
   await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
   await expect(results).toHaveCount(0);
-  await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
+  await expect(tab("sets").locator(".palette-tab-dot")).toBeVisible();
   await expect(alsoOn).toHaveCount(0);
 
   await tab("road").click();
@@ -173,50 +181,23 @@ test("a search the open tab lists nothing for says so at the top of the list and
   await nothing.locator('[data-show-tab="sets"]').click();
   await expect(tab("sets")).toHaveAttribute("aria-selected", "true");
   await expect(palette.locator(`.palette-results [data-group="${PALETTE_SET}"]`)).toHaveCount(1);
-
-  await palette.locator('[data-action="search-per-tab"]').click();
-  await tab("road").click();
-  await search.fill(PALETTE_SET_NUMBER);
-  await expect(nothing).toHaveAttribute("data-nothing-on-tab", "road");
-  await expect(tab("sets").locator(".palette-tab-count")).not.toHaveText("0");
-  await expect(offered).toHaveCount(0);
-
-  await tab("sets").click();
-  await search.fill("road");
-  await expect(moreSets.locator("[data-omr-set]").first()).toBeVisible();
-  await expect(tab("all").locator(".palette-tab-count")).not.toHaveText("0");
-  await expect(alsoOn).toHaveCount(0);
 });
 
-test("searching per tab, each library tab keeps its own search, and the searches come back after a reload", async ({
-  page,
-}) => {
+test("the library's tab, search and colour come back after a reload", async ({ page }) => {
   const editor = await EditorPage.open(page);
   const palette = page.locator(".palette");
   const search = palette.locator(".palette-search");
-  const perTab = palette.locator('[data-action="search-per-tab"]');
-  const tab = (filter: string): Locator => palette.locator(`[role="tab"][data-filter="${filter}"]`);
-  const baseplateSearch = '"32 x 32" -tan';
+  const baseplates = palette.locator('[role="tab"][data-filter="baseplates"]');
+  const tanSwatch = palette.locator(`.palette-results [data-item="${TAN_BASEPLATE}"]`);
+  const baseplateSearch = '"32 x 32"';
 
-  await perTab.click();
-  await tab("baseplates").click();
+  await baseplates.click();
+  await palette.locator(`[data-section="baseplates"] .palette-color[data-color="${TAN}"]`).click();
   await search.fill(baseplateSearch);
-  await tab("track").click();
-  await expect(search).toHaveValue("");
-  await search.fill("switch");
-  await tab("baseplates").click();
-  await expect(search).toHaveValue(baseplateSearch);
-  const results = palette.locator(".palette-results");
-  await expect(results.locator(`[data-item="${GREEN_BASEPLATE}"]`)).toHaveCount(1);
-  await expect(results.locator(`[data-item="${TAN_BASEPLATE}"]`)).toHaveCount(0);
+  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
 
-  await page.reload();
-  await expect(editor.root).toHaveAttribute("data-status", "ready", {
-    timeout: RELOAD_TIMEOUT_MS,
-  });
-  await expect(perTab).toHaveAttribute("aria-pressed", "true");
-  await expect(tab("baseplates")).toHaveAttribute("aria-selected", "true");
+  await editor.reload();
+  await expect(baseplates).toHaveAttribute("aria-selected", "true");
   await expect(search).toHaveValue(baseplateSearch);
-  await expect(tab("track")).toHaveAttribute("data-filtered", "true");
-  await expect(tab("road")).toHaveAttribute("data-filtered", "false");
+  await expect(tanSwatch).toHaveAttribute("data-current-color", "true");
 });

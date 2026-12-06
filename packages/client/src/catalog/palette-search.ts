@@ -9,7 +9,7 @@ import {
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
-import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
+import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
@@ -18,7 +18,6 @@ import type { IPaletteCatalog } from "./palette-catalog.ts";
 import type { IPaletteMemory } from "./palette-memory.ts";
 import {
   PALETTE_CATEGORIES,
-  PALETTE_TABS,
   itemInColor,
   type PaletteCategory,
   type PaletteColorChoice,
@@ -60,8 +59,6 @@ export interface PaletteSearchSnapshot {
   readonly query: string;
   readonly searching: boolean;
   readonly tab: PaletteTab;
-  readonly scope: LibraryFilterScope;
-  readonly filteredTabs: ReadonlySet<PaletteTab>;
   readonly color: number | null;
   readonly sections: ReadonlyArray<PaletteSection>;
   readonly hits: ReadonlyArray<PaletteRow>;
@@ -79,7 +76,6 @@ export interface IPaletteSearch {
   setQuery(query: string): void;
   setTab(tab: PaletteTab): void;
   chooseColor(code: number | null): void;
-  setScope(scope: LibraryFilterScope): void;
 }
 
 type FavoriteTest = (hit: { readonly entry: PaletteEntry }) => boolean;
@@ -155,16 +151,6 @@ function section(
   };
 }
 
-function localCount(
-  index: PaletteIndex,
-  tab: PaletteTab,
-  query: LibraryQuery,
-  isFavorite: FavoriteTest,
-): number {
-  if (tab === "favorites") return index.search(query, "all").filter(isFavorite).length;
-  return index.search(query, tab).length;
-}
-
 @injectable()
 export class PaletteSearch implements IPaletteSearch {
   private readonly listeners = new Set<() => void>();
@@ -211,10 +197,6 @@ export class PaletteSearch implements IPaletteSearch {
     this.change(this.filters.withColor(code));
   }
 
-  setScope(scope: LibraryFilterScope): void {
-    this.change(this.filters.withScope(scope));
-  }
-
   private change(next: LibraryFilters): void {
     if (next === this.filters) return;
     const queryBefore = this.filters.current().query;
@@ -251,9 +233,8 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private searched(): PaletteSearchSnapshot {
-    const { filters } = this;
-    const { tab, scope } = filters;
-    const { query, color } = filters.current();
+    const { tab } = this.filters;
+    const { query, color } = this.filters.current();
     const parsed = LibraryQuery.parse(query);
     const { index, skipped, unplaceable } = this.catalog.snapshot();
     const favorites = new Set(this.memory.snapshot().favorites);
@@ -270,26 +251,18 @@ export class PaletteSearch implements IPaletteSearch {
       skipped.filter((model) => model.item.id === entry.key),
     );
     const onDemandSets = this.omrSets.view();
-    const shownCounts = new Map<PaletteTab, number>([
+    const counts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
           [option, listsOnDemandSets(option) ? count + onDemandSets.total : count] as const,
       ),
-      ["favorites", localCount(index, "favorites", parsed, isFavorite)],
+      ["favorites", index.search(parsed, "all").filter(isFavorite).length],
     ]);
-    const countsForThisQuery = scope === "shared";
-    const counts = countsForThisQuery
-      ? shownCounts
-      : this.perTabCounts(index, shownCounts, isFavorite);
     const listsNoItems = hits.length === 0 && unplaceableHere.length === 0;
     return {
       query,
       searching,
       tab,
-      scope,
-      filteredTabs: new Set(
-        scope === "per-tab" ? PALETTE_TABS.filter((option) => filters.filtered(option)) : [],
-      ),
       color,
       sections: shownCategories(tab).map((category) => section(index, category, color, skipped)),
       hits: hits.map(({ entry, items }) => {
@@ -298,24 +271,10 @@ export class PaletteSearch implements IPaletteSearch {
       }),
       unplaceable: unplaceableHere,
       counts,
-      elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
+      elsewhere: searching && listsNoItems ? tabsMatching(counts, tab) : [],
       status: results.status,
       library: tab === "all" ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
     };
-  }
-
-  private perTabCounts(
-    index: PaletteIndex,
-    shown: ReadonlyMap<PaletteTab, number>,
-    isFavorite: FavoriteTest,
-  ): ReadonlyMap<PaletteTab, number> {
-    return new Map(
-      PALETTE_TABS.map((option) => {
-        if (option === this.filters.tab) return [option, shown.get(option) ?? 0];
-        const query = LibraryQuery.parse(this.filters.filterOf(option).query);
-        return [option, localCount(index, option, query, isFavorite)];
-      }),
-    );
   }
 }
