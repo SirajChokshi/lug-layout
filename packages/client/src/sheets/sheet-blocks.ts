@@ -13,7 +13,7 @@ import {
   type TextStyle,
 } from "./draw-list.ts";
 import { scaleText } from "./drawing-scale.ts";
-import type { LeftOffNote } from "./plan-drawing.ts";
+import type { LeftOffNote, LeftOffReason } from "./plan-drawing.ts";
 import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
@@ -170,6 +170,21 @@ const LEFT_OFF_WORDS: Readonly<Record<LeftOffNote["kind"], string>> = {
   text: "Label",
   ruler: "Ruler length",
 };
+const LEFT_OFF_WHY: Readonly<Record<LeftOffNote["kind"], Readonly<Record<LeftOffReason, string>>>> =
+  {
+    zone: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot on its zone",
+    },
+    text: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot where it's placed",
+    },
+    ruler: {
+      "too-big": "too big to print at this sheet's scale",
+      "no-clear-spot": "no clear spot by its ruler",
+    },
+  };
 
 export class SheetBlocks {
   private readonly titleStyle: TextStyle;
@@ -350,7 +365,10 @@ export class SheetBlocks {
   leftOffNotes(leftOff: ReadonlyArray<LeftOffNote>, widthMm: number): Block | null {
     return this.titledNotes(
       this.typeface.wrapped(LEFT_OFF_TITLE, this.type.textMm, widthMm),
-      leftOff.map((note) => `${LEFT_OFF_WORDS[note.kind]} "${note.text}", no room`),
+      leftOff.map(
+        (note) =>
+          `${LEFT_OFF_WORDS[note.kind]} "${note.text}", ${LEFT_OFF_WHY[note.kind][note.reason]}`,
+      ),
       widthMm,
     );
   }

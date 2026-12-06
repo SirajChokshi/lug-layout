@@ -71,9 +71,12 @@ export interface SheetLayer {
   readonly items: ReadonlyArray<DrawItem>;
 }
 
+export type LeftOffReason = "too-big" | "no-clear-spot";
+
 export interface LeftOffNote {
   readonly kind: SheetNote["kind"];
   readonly text: string;
+  readonly reason: LeftOffReason;
 }
 
 export interface SheetDrawing {
@@ -90,10 +93,13 @@ interface SheetLabels {
 }
 
 interface WrittenNote {
-  readonly kind: SheetNote["kind"];
+  readonly note: SheetNote;
   readonly wording: string;
   readonly text: TextItem | null;
+  readonly reason: LeftOffReason;
 }
+
+type StaysByNote = (moved: TextItem, box: Box) => boolean;
 
 export interface DrawingOptions {
   readonly type: SheetType;
@@ -282,6 +288,10 @@ function rectInside(outer: LduRect, inner: LduRect): boolean {
 
 export function rectsMeet(a: LduRect, b: LduRect): boolean {
   return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
+}
+
+function pointInBox([x, y]: Point, box: Box): boolean {
+  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
 }
 
 function shiftInto(start: number, size: number, from: number, span: number): number | null {
@@ -806,7 +816,7 @@ export class PlanDrawing implements IPlanDrawing {
       const text = noteText(note, frame);
       return text === null
         ? []
-        : [{ kind: note.kind, wording: text.text, text: this.fittedText(text, frame) }];
+        : [{ note, wording: text.text, text: this.fittedText(text, frame), reason: "too-big" }];
     });
   }
 
@@ -831,35 +841,55 @@ export class PlanDrawing implements IPlanDrawing {
         )
       : [];
     const taken = this.boxesOf(dimensions);
-    const written = fitted.map((note) => ({
-      ...note,
-      text: note.text === null ? null : this.clearedText(note.text, taken, frame),
-    }));
+    const written = fitted.map((note): WrittenNote => {
+      if (note.text === null) return note;
+      const cleared = this.clearedText(
+        note.text,
+        taken,
+        frame,
+        this.staysBy(note.note, note.text, frame),
+      );
+      return cleared === null
+        ? { ...note, text: null, reason: "no-clear-spot" }
+        : { ...note, text: cleared };
+    });
     return {
       notes: written.flatMap((note) => note.text ?? []),
-      leftOff: written
-        .filter((note) => note.text === null)
-        .map(({ kind, wording }) => ({ kind, text: wording })),
+      leftOff: written.flatMap(({ note, wording, text, reason }) =>
+        text === null ? [{ kind: note.kind, text: wording, reason }] : [],
+      ),
       dimensions,
     };
+  }
+
+  private staysBy(note: SheetNote, unmoved: TextItem, frame: DrawingFrame): StaysByNote {
+    if (note.kind === "zone") {
+      const zone = frame.box(noteBounds(note));
+      return (moved) => pointInBox(moved.at, zone);
+    }
+    const where = this.bounds.boxOf(unmoved);
+    return (_moved, box) => where === null || boxesOverlap(where, box);
   }
 
   private clearedText(
     text: TextItem,
     taken: ReadonlyArray<Box>,
     frame: DrawingFrame,
+    staysByNote: StaysByNote,
   ): TextItem | null {
     const box = this.bounds.boxOf(text);
     if (box === null || !taken.some((claim) => boxesOverlap(claim, box))) return text;
     const clip = frame.clip;
-    const moves = taken
-      .filter((claim) => boxesOverlap(claim, box))
-      .flatMap((claim): Point[] => [
-        [claim.x - (box.x + box.width), 0],
-        [claim.x + claim.width - box.x, 0],
-        [0, claim.y - (box.y + box.height)],
-        [0, claim.y + claim.height - box.y],
-      ])
+    const across = [
+      0,
+      ...taken.flatMap((claim) => [claim.x - (box.x + box.width), claim.x + claim.width - box.x]),
+    ];
+    const down = [
+      0,
+      ...taken.flatMap((claim) => [claim.y - (box.y + box.height), claim.y + claim.height - box.y]),
+    ];
+    const moves = across
+      .flatMap((dx) => down.map((dy): Point => [dx, dy]))
       .toSorted(
         ([ax, ay], [bx, by]) => Math.abs(ax) + Math.abs(ay) - (Math.abs(bx) + Math.abs(by)),
       );
@@ -867,7 +897,8 @@ export class PlanDrawing implements IPlanDrawing {
       const moved = { ...box, x: box.x + dx, y: box.y + dy };
       if (clip !== null && !contains(clip, moved)) continue;
       if (taken.some((claim) => boxesOverlap(claim, moved))) continue;
-      return { ...text, at: [text.at[0] + dx, text.at[1] + dy] };
+      const item: TextItem = { ...text, at: [text.at[0] + dx, text.at[1] + dy] };
+      if (staysByNote(item, moved)) return item;
     }
     return null;
   }
