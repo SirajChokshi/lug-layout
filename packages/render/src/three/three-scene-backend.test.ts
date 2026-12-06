@@ -46,6 +46,7 @@ import type {
   EdgeMarker,
   FarModelPlacement,
   FrameStats,
+  GhostVerdict,
   GuideSegment,
   LookSettings,
   NeededMeshListener,
@@ -2756,6 +2757,16 @@ function drawnGhost(
       );
     }
   }
+  const ghost: Object3D | undefined = backend["ghost"];
+  const marks: ReadonlyArray<readonly [string, Object3D]> = [
+    ["outline", backend["ghostOutline"]],
+    ["footprint", backend["ghostFootprint"]],
+  ];
+  for (const [name, mark] of marks) {
+    if (mark.visible && ghost && mark.parent === ghost) {
+      drawn.push(`${name} at ${mark.matrix.elements.join(",")}`);
+    }
+  }
   return drawn;
 }
 
@@ -2803,7 +2814,7 @@ function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
   };
 }
 
-it("draws a ghost rebuilt through models of more and fewer rows exactly as a fresh ghost of each model draws, its rows in the same order", () => {
+it("draws a ghost rebuilt through models of more and fewer rows under a precise warning exactly as a fresh ghost of each model draws, its rows in the same order and its outline and footprint on its own box", () => {
   const models = [
     partsAlong([4]),
     partsAlong([0, 4]),
@@ -2812,16 +2823,29 @@ it("draws a ghost rebuilt through models of more and fewer rows exactly as a fre
     chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
     chunkWith([{ part: 2, voxelized: true }]),
   ];
+  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true };
   const { backend } = tieredBackend();
+  backend.setGhostVerdict(preciseWarning);
 
   const rebuilt = rebuiltThrough(backend, models);
   const fresh = models.map((model) => {
     const { backend: other } = tieredBackend();
+    other.setGhostVerdict(preciseWarning);
     other.setGhost(model);
     return drawnGhost(other);
   });
+  const boxesOf = (name: string) =>
+    new Set(fresh.map((drawn) => drawn.find((line) => line.startsWith(`${name} at `)))).size;
 
-  expect(rebuilt).toEqual(fresh);
+  expect({
+    rebuilt,
+    outlineBoxes: boxesOf("outline"),
+    footprintBoxes: boxesOf("footprint"),
+  }).toEqual({
+    rebuilt: fresh,
+    outlineBoxes: 4,
+    footprintBoxes: 3,
+  });
 });
 
 it("draws a studded ghost rebuilt through models of more and fewer studs exactly as a fresh ghost of each model draws", () => {
