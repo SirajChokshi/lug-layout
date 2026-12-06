@@ -246,7 +246,7 @@ it("changes the verdict on a held user's wall past the stage, refused to warned 
   });
 }, 240_000);
 
-it("rebuilds the held ghost from a user's six-brick wall to a user's three-brick wall and back, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
+it("rebuilds the held ghost from a user's six-brick wall to a user's three-brick wall and back, its footprint outlined in a warning's ink, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
   const { editor, backend, aim } = await startOnTheRealBackend();
   const wall = await importedItem(editor, WALL, USERS_WALL);
   const shortWall = await importedItem(editor, SHORT_WALL, USERS_SHORT_WALL);
@@ -255,6 +255,7 @@ it("rebuilds the held ghost from a user's six-brick wall to a user's three-brick
     await heldGhostOf(editor, backend, wall),
     await heldGhostOf(editor, backend, shortWall),
   ];
+  backend.setGhostVerdict(WARNS);
 
   expect({
     parts: held.map(({ instances }) => instances.count),

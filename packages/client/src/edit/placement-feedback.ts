@@ -327,14 +327,17 @@ interface MateWording {
   readonly female: boolean;
 }
 
+function heldNoun(kind: ConnectorKindView, partner: ConnectorNoun | null): ConnectorNoun {
+  return kind.gender === "female" && partner === STUD ? STUD_HOLDER : connectorNoun(kind);
+}
+
 function mateWording(mate: HoverMateCount): MateWording {
   const partner = sharedNoun(mate.partnerKinds);
-  const female = mate.kind.gender === "female";
   return {
-    held: female && partner === STUD ? STUD_HOLDER : connectorNoun(mate.kind),
+    held: heldNoun(mate.kind, partner),
     partner,
     models: modelNames(mate.partners),
-    female,
+    female: mate.kind.gender === "female",
   };
 }
 
@@ -414,6 +417,38 @@ function joined(mates: ReadonlyArray<HoverMateCount>): ReadonlyArray<HoverMateCo
   return mates.filter((mate) => mate.joints > 0);
 }
 
+function countedPegs(
+  held: ConnectorNoun,
+  partner: ConnectorNoun | null,
+  female: boolean,
+): ConnectorNoun | null {
+  const pegs = female ? partner : held;
+  const holes = female ? held : partner;
+  if (pegs === STUD || held === STUD_HOLDER || pegs === null) return null;
+  if (holes === PIN_HOLE && pegs === PIN) return null;
+  return pegs;
+}
+
+export function countsSeats(
+  kind: ConnectorKindView,
+  partnerKinds: ReadonlyArray<ConnectorKindView>,
+): boolean {
+  const partner = sharedNoun(partnerKinds);
+  return countedPegs(heldNoun(kind, partner), partner, kind.gender === "female") !== null;
+}
+
+function heldByText(group: ReadonlyArray<HoverMateCount>, wording: MateWording): string | null {
+  const pegs = countedPegs(wording.held, wording.partner, wording.female);
+  if (pegs === null) return null;
+  let engaged = 0;
+  let seatable = 0;
+  for (const mate of group) {
+    engaged += mate.connectors;
+    seatable += mate.seatable;
+  }
+  return engaged < seatable ? `held by ${engaged} of ${seatable} ${pegs.many}` : null;
+}
+
 function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
   const alike = new Map<
     string,
@@ -426,11 +461,15 @@ function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
     if (group) group.mates.push(mate);
     else alike.set(key, { wording, mates: [mate] });
   }
-  return [...alike.values()].map(({ wording, mates: group }) => ({
-    kind: "mates",
-    text: mateText(distinctJoints(group), wording),
-    badges: badgesOf(group),
-  }));
+  return [...alike.values()].map(({ wording, mates: group }) => {
+    const text = mateText(distinctJoints(group), wording);
+    const heldBy = heldByText(group, wording);
+    return {
+      kind: "mates",
+      text: heldBy === null ? text : `${text} · ${heldBy}`,
+      badges: badgesOf(group),
+    };
+  });
 }
 
 function line(kind: PlacementLineKind, text: string): PlacementLine {
@@ -493,6 +532,31 @@ export function placementFeedback(view: PlacementView): PlacementFeedback | null
   const feedback = feedbackOf(view);
   feedbackShown.set(view, feedback);
   return feedback;
+}
+
+export interface PlacementVerdict {
+  readonly word: string;
+  readonly accepted: boolean;
+}
+
+export function placementVerdict(tone: PlacementTone): PlacementVerdict | null {
+  switch (tone) {
+    case "fits":
+      return { word: "Fits", accepted: true };
+    case "mates":
+      return { word: "Joins", accepted: true };
+    case "warns":
+      return { word: "Fits, with a warning", accepted: true };
+    case "refused":
+      return { word: "Refused", accepted: false };
+    case "pending":
+    case "waiting":
+      return null;
+    default: {
+      const unhandled: never = tone;
+      throw new Error(`unhandled placement tone ${String(unhandled)}`);
+    }
+  }
 }
 
 export function queuedText({ x, z }: QueuedPlacementView): string {

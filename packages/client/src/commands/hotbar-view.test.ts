@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { EMPTY_HOTBAR, hotbarWith, hotbarWithPinToggled } from "./hotbar.ts";
-import { hotbarView } from "./hotbar-view.ts";
+import { hotbarView, type HotbarSlotView } from "./hotbar-view.ts";
 
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 
@@ -37,6 +37,7 @@ function catalogItem(
 
 const PLATE = catalogItem("plate", "Baseplate 32 x 32, Green", 32, 32, GREEN);
 const IMPORTED = catalogItem("import:custom", "Custom_yard", 16, 8, null);
+const LARGE_YARD = catalogItem("import:large", "Large_yard", 120, 88, null);
 const EDITED: CatalogItemView = {
   ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
   numbered: { name: "Custom_yard", number: 2 },
@@ -47,6 +48,16 @@ const TREE: CatalogItemView = {
   listing: { kind: "part", item: "ldraw:3470@2" },
 };
 const MISSING = "import:no-longer-in-the-catalog";
+const SKETCH = "data:image/svg+xml,%3Csvg%3E%3C%2Fsvg%3E";
+const BLUEPRINT: CatalogItemView = {
+  ...catalogItem("track-blueprint:oval:ldraw:74746", "Oval", 120, 88, null),
+  kind: "track",
+  planSketch: SKETCH,
+};
+const PICTURED_SET: CatalogItemView = {
+  ...catalogItem("omr:10185-1", "Green Grocer", 32, 32, null),
+  thumbnail: "https://bundle.example/standard/10185-1.png",
+};
 describe("hotbar view", () => {
   it("draws each footprint as a share of the largest one in the hotbar, in the catalog colour when there is one, marks pinned slots, names a library part by its part and colour, and keeps the number of a file imported under a name the library already had apart from its caption", () => {
     const hotbar = hotbarWithPinToggled(
@@ -69,6 +80,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 32, studsDeep: 32, wideShare: 1, deepShare: 1 },
         color: GREEN.rgb,
+        sketch: null,
         pinned: true,
         pinnable: true,
       },
@@ -80,6 +92,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -91,6 +104,7 @@ describe("hotbar view", () => {
         captionNumber: 2,
         footprint: { studsWide: 16, studsDeep: 8, wideShare: 0.5, deepShare: 0.25 },
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -102,6 +116,7 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: { studsWide: 4, studsDeep: 4, wideShare: 0.125, deepShare: 0.125 },
         color: GREEN.rgb,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
@@ -113,9 +128,46 @@ describe("hotbar view", () => {
         captionNumber: null,
         footprint: null,
         color: null,
+        sketch: null,
         pinned: false,
         pinnable: true,
       },
     ]);
+  });
+
+  it("shows a track blueprint's plan sketch in its slot, and keeps a set's footprint in its slot though the set has a rendered thumbnail", () => {
+    const hotbar = [
+      { item: BLUEPRINT.id, pick: BLUEPRINT.id },
+      { item: PICTURED_SET.id, pick: PICTURED_SET.id },
+    ].reduce(hotbarWith, EMPTY_HOTBAR);
+
+    expect(
+      hotbarView(hotbar, [BLUEPRINT, PICTURED_SET]).map(({ item, sketch, footprint }) => ({
+        item,
+        sketch,
+        footprint: footprint !== null,
+      })),
+    ).toEqual([
+      { item: BLUEPRINT.id, sketch: SKETCH, footprint: true },
+      { item: PICTURED_SET.id, sketch: null, footprint: true },
+    ]);
+  });
+
+  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 model of the same size, which draws its shape, shrinks it to 32/120", () => {
+    const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
+    const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
+    const withLargeYard = hotbarWith(plateOnly, { item: LARGE_YARD.id, pick: LARGE_YARD.id });
+    const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
+      views.find(({ item }) => item === PLATE.id)?.footprint;
+
+    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
+      plateShape(hotbarView(plateOnly, [PLATE])),
+    );
+    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual({
+      studsWide: 32,
+      studsDeep: 32,
+      wideShare: 32 / 120,
+      deepShare: 32 / 120,
+    });
   });
 });
