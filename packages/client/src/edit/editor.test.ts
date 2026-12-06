@@ -25250,6 +25250,8 @@ const CAP_START_DISTANCE_LDU = 1_000;
 const CAP_NOTCHES_OUT = 60;
 const FAR_LDU = 640 * STUD;
 
+const ONE_BRICK_CAP_CHANGE_SHARE = 0.01;
+
 function zoomedOutToCap(camera: IEditorCamera, from: SavedViewV1): number {
   camera.restoreView({ ...from, distance: CAP_START_DISTANCE_LDU });
   for (let notch = 0; notch < CAP_NOTCHES_OUT; notch++) {
@@ -25269,6 +25271,24 @@ function zoomedOutToCap(camera: IEditorCamera, from: SavedViewV1): number {
   }
   return camera.savedView().distance;
 }
+
+it("keeps the zoom-out cap at the empty world's two-chunk floor when the user places one brick of their own at its origin, moving it by no more than the brick's own height does, never back down to the one-chunk home area", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  camera.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+  const pose = camera.savedView();
+  const empty = zoomedOutToCap(camera, pose);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const withBrick = zoomedOutToCap(camera, pose);
+
+  expect(Math.abs(withBrick / empty - 1)).toBeLessThan(ONE_BRICK_CAP_CHANGE_SHARE);
+}, 240_000);
 
 it("keeps the zoom-out cap on the layout as it is: after placing, moving and deleting a user's own model, creating a plan, resizing its room, drawing a table, and Fit all starting and stopping taking in the plan, the cap is the one a camera with no cached fit box works out", async () => {
   const { editor, backend, container } = await startImportingEditor();

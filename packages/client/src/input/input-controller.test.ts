@@ -14,7 +14,7 @@ const FRAME_MS = 16;
 const MOUSE_NOTCH_PX = 100;
 const TABLE_TOP_Y = -PLATE_LDU;
 const EMPTY_WORLD_TABLE_HALF_LDU = CHUNK_LDU;
-const EMPTY_WORLD_REACH_HALF_LDU = 2 * CHUNK_LDU;
+const ZOOM_OUT_FLOOR_HALF_LDU = 2 * CHUNK_LDU;
 const ONE_LONG_ZOOM_OUT_PX = 1_400;
 const WIDE_LAYOUT = { widthPx: 1_600, heightPx: 900 };
 const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
@@ -147,7 +147,7 @@ describe("the wheel over the display table", () => {
     const farthestWithTable = camera.savedView().distance;
 
     expect(farthest / fitted).toBeCloseTo(
-      (4 * EMPTY_WORLD_REACH_HALF_LDU) / EMPTY_WORLD_TABLE_HALF_LDU,
+      (4 * ZOOM_OUT_FLOOR_HALF_LDU) / EMPTY_WORLD_TABLE_HALF_LDU,
       6,
     );
     expect(farthestWithTable / fittedWithTable).toBeCloseTo(4, 6);

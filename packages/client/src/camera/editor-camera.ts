@@ -99,7 +99,7 @@ const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
 const SHOWN_MARGIN_SHARE = 0.15;
-const EMPTY_WORLD_REACH_HALF_LDU = 2 * CHUNK_LDU;
+const ZOOM_OUT_FLOOR_HALF_LDU = 2 * CHUNK_LDU;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -108,15 +108,6 @@ const HOME_BOX: WorldBox = {
   maxX: HOME_HALF_LDU,
   maxY: 0,
   maxZ: HOME_HALF_LDU,
-};
-
-const EMPTY_WORLD_REACH: WorldBox = {
-  minX: -EMPTY_WORLD_REACH_HALF_LDU,
-  minY: 0,
-  minZ: -EMPTY_WORLD_REACH_HALF_LDU,
-  maxX: EMPTY_WORLD_REACH_HALF_LDU,
-  maxY: 0,
-  maxZ: EMPTY_WORLD_REACH_HALF_LDU,
 };
 
 function wheelPixels(delta: number, deltaMode: number): number {
@@ -129,16 +120,16 @@ function clamped(value: number, limit: number): number {
   return Math.min(Math.max(value, -limit), limit);
 }
 
-function homeAreaAround(box: FitBox): WorldBox {
+function zoomOutFloorAround(box: FitBox): WorldBox {
   const centreX = (box.minX + box.maxX) / 2;
   const centreZ = (box.minZ + box.maxZ) / 2;
   return {
-    minX: centreX - HOME_HALF_LDU,
+    minX: centreX - ZOOM_OUT_FLOOR_HALF_LDU,
     minY: 0,
-    minZ: centreZ - HOME_HALF_LDU,
-    maxX: centreX + HOME_HALF_LDU,
+    minZ: centreZ - ZOOM_OUT_FLOOR_HALF_LDU,
+    maxX: centreX + ZOOM_OUT_FLOOR_HALF_LDU,
     maxY: 0,
-    maxZ: centreZ + HOME_HALF_LDU,
+    maxZ: centreZ + ZOOM_OUT_FLOOR_HALF_LDU,
   };
 }
 
@@ -341,12 +332,11 @@ export class EditorCamera implements IEditorCamera {
 
   private zoomOutBoxes(): Float64Array {
     const fitted = this.fitAllBoxes();
-    if (fitted.length === 0 && this.plans.plans().length === 0) return boxFloats(EMPTY_WORLD_REACH);
     const boxes = fitted.length > 0 ? fitted : boxFloats(fitAllBox(this.plans, this.fitsPlan));
-    const withHome = new Float64Array(boxes.length + BOX_FLOATS);
-    withHome.set(boxes);
-    withHome.set(boxFloats(homeAreaAround(unionBox(boxes))), boxes.length);
-    return withHome;
+    const withFloor = new Float64Array(boxes.length + BOX_FLOATS);
+    withFloor.set(boxes);
+    withFloor.set(boxFloats(zoomOutFloorAround(unionBox(boxes))), boxes.length);
+    return withFloor;
   }
 
   private scrollGesture(input: WheelInput): ScrollGesture {
