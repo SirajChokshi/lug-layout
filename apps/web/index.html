@@ -21,7 +21,13 @@
         </header>
         <div class="startup-library"></div>
         <div class="startup-side"></div>
-        <p class="startup-status" role="status">Loading…</p>
+        <div class="startup-status">
+          <p class="startup-loading" role="status">Loading…</p>
+          <p class="startup-failed" role="alert" hidden>
+            <strong>The editor couldn't load.</strong> <a href="">Reload the page</a> to try again.
+            <span class="startup-failed-detail"></span>
+          </p>
+        </div>
         <footer class="startup-footer">
           <p class="startup-legal">
             %TRADEMARK_DISCLAIMER% <a href="?page=credits">Credits</a> ·

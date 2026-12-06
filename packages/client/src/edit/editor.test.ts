@@ -3,6 +3,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
   type BricklinkPartCandidates,
   type CatalogCrosswalk,
   type CompiledPartGlb,
@@ -918,6 +919,37 @@ it("says the editor couldn't start when the renderer fails, and keeps saying so 
     title: "The editor couldn't start",
     detail: "Error: no GPU adapter",
   });
+}, 120_000);
+
+class UnreachableIndexLoader extends ModelSubsetLoader {
+  override loadIndex(): Promise<BundleIndex> {
+    return Promise.reject(new PartBundleUnreachable("The part bundle is unreachable"));
+  }
+}
+
+it("says the editor couldn't start when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
+  const unhandled: unknown[] = [];
+  const recordUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", recordUnhandled);
+  try {
+    const { editor } = await startEditor([PLACEABLE_SET], undefined, [], (bound) => {
+      const reachable = bound.get(PART_BUNDLE_LOADER);
+      bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart());
+      bound
+        .rebind(PART_BUNDLE_LOADER)
+        .toConstantValue(new UnreachableIndexLoader(reachable, [PLACEABLE_SET]));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect({ title: toolHints(editor.snapshot()).title, unhandled }).toEqual({
+      title: "The editor couldn't start",
+      unhandled: [],
+    });
+  } finally {
+    process.off("unhandledRejection", recordUnhandled);
+  }
 }, 120_000);
 
 it("starts without the far tier when its files cannot be fetched", async () => {

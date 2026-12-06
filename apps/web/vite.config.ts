@@ -4,6 +4,12 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import {
+  BUNDLE_MANIFEST_FILE_PATTERN,
+  BUNDLE_POINTER_FILE,
+  EDITOR_LOD,
+} from "@brr/schema/bundle-pointer";
+import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION } from "@brr/schema/panels";
 import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -24,9 +30,6 @@ const MANIFEST_FILE = "manifest.json";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
 const DISCLAIMER_SLOT = "%TRADEMARK_DISCLAIMER%";
-const BUNDLE_POINTER_FILE = "current/latest.json";
-const EDITOR_LOD_DIRECTORY = "standard/";
-const POINTED_MANIFEST_FILE = /^manifest\.[0-9a-f]{16}\.json$/u;
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -41,8 +44,8 @@ function htmlText(text: string): string {
 function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
   const base = new URL(bundleBaseUrl.replace(/\/?$/u, "/"));
   const pointer = JSON.stringify(new URL(BUNDLE_POINTER_FILE, base).href);
-  const manifests = JSON.stringify(new URL(EDITOR_LOD_DIRECTORY, base).href);
-  const warmUp = `fetch(${pointer}).then((r) => (r.ok ? r.json() : null)).then((p) => ${POINTED_MANIFEST_FILE}.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
+  const manifests = JSON.stringify(new URL(`${EDITOR_LOD}/`, base).href);
+  const warmUp = `fetch(${pointer}).then((r) => (r.ok ? r.json() : null)).then((p) => ${BUNDLE_MANIFEST_FILE_PATTERN}.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
   return [
     {
       tag: "link",
@@ -52,6 +55,30 @@ function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
     { tag: "script", children: warmUp, injectTo: "head-prepend" },
   ];
 }
+
+const shellBeforeTheApp: HtmlTagDescriptor = {
+  tag: "script",
+  injectTo: "body",
+  children: `(() => {
+  const shell = document.querySelector(".startup-shell");
+  try {
+    const panels = JSON.parse(localStorage.getItem(${JSON.stringify(PANEL_LAYOUT_STORAGE_KEY)}));
+    if (panels?.version === ${PANEL_LAYOUT_VERSION}) {
+      if (panels.library === false) shell.dataset.library = "folded";
+      if (panels.side === false) shell.dataset.side = "folded";
+    }
+  } catch {}
+  addEventListener("error", function appCouldNotStart(event) {
+    if (!shell.isConnected || !(event instanceof ErrorEvent || event.target instanceof HTMLScriptElement)) return;
+    removeEventListener("error", appCouldNotStart, true);
+    shell.removeAttribute("aria-busy");
+    shell.querySelector(".startup-loading").hidden = true;
+    const failed = shell.querySelector(".startup-failed");
+    failed.querySelector(".startup-failed-detail").textContent = event.error instanceof Error ? event.error.message : "";
+    failed.hidden = false;
+  }, true);
+})();`,
+};
 
 function startupShell(remoteBundle: string | null): Plugin {
   return {
@@ -64,7 +91,10 @@ function startupShell(remoteBundle: string | null): Plugin {
         }
         return {
           html: html.replace(DISCLAIMER_SLOT, htmlText(TRADEMARK_DISCLAIMER)),
-          tags: remoteBundle === null ? [] : bundleIndexWarmUp(remoteBundle),
+          tags: [
+            ...(remoteBundle === null ? [] : bundleIndexWarmUp(remoteBundle)),
+            shellBeforeTheApp,
+          ],
         };
       },
     },

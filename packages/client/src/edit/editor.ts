@@ -1,4 +1,5 @@
 import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
+import { EDITOR_LOD } from "@brr/schema/bundle-pointer";
 import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
@@ -995,7 +996,6 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
-const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;

@@ -1,5 +1,5 @@
 import { decode } from "@brr/schema/decode";
-import { PANEL_LAYOUT_VERSION, PanelLayout } from "@brr/schema/panels";
+import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION, PanelLayout } from "@brr/schema/panels";
 import { inject, injectable } from "inversify";
 import { PANEL_LAYOUT_STORE } from "../tokens.ts";
 
@@ -28,11 +28,9 @@ export interface IPanelLayoutStore {
   save(layout: PanelLayout): void;
 }
 
-const STORAGE_KEY = "brr.panels";
-
 function storedPanelLayout(): string | null {
   try {
-    return globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    return globalThis.localStorage?.getItem(PANEL_LAYOUT_STORAGE_KEY) ?? null;
   } catch {
     return null;
   }
@@ -46,7 +44,7 @@ export class LocalStoragePanelLayoutStore implements IPanelLayoutStore {
 
   save(layout: PanelLayout): void {
     try {
-      globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(layout));
+      globalThis.localStorage?.setItem(PANEL_LAYOUT_STORAGE_KEY, JSON.stringify(layout));
     } catch {
       return;
     }
