@@ -297,7 +297,7 @@ function comparePartnerShapes(shapes: SnapShapes, a: number, b: number): number 
 }
 
 const canonicalRows = new CanonicalRows();
-const mateTallies = new Map<number, MateTally>();
+const NO_MATE_COUNTS: ReadonlyArray<HoverMateCount> = [];
 
 export interface SeatModels {
   placed(owner: number): ModelConnectors | null;
@@ -425,10 +425,10 @@ export function mateCounts(
   held: ModelConnectors | null = null,
   seats: SeatModels = NO_SEAT_MODELS,
 ): ReadonlyArray<HoverMateCount> {
+  if (!hasShapedRow(report)) return NO_MATE_COUNTS;
   const rows = canonicalRows;
   rows.sort(report, shapes, placedView);
-  const tallies = mateTallies;
-  tallies.clear();
+  const tallies = new Map<number, MateTally>();
   let shapedRows = 0;
   for (let i = 0; i < report.count; i++) {
     const k = rows.order[i] ?? 0;
@@ -470,6 +470,13 @@ export function mateCounts(
     collectJoints(report, rows, tallies);
   }
   return hoverCounts(tallies, report, held, seats);
+}
+
+function hasShapedRow(report: MateReport): boolean {
+  for (let k = 0; k < report.count; k++) {
+    if ((report.shape[k] ?? NO_SHAPE) !== NO_SHAPE) return true;
+  }
+  return false;
 }
 
 function collectJoints(
