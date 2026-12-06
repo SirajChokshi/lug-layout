@@ -36,7 +36,14 @@ import {
   type GhostSideMarks,
   type GhostTone,
 } from "../scene-backend.ts";
+import {
+  CUE_INK_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import type { AtlasPage, AtlasSlot } from "./glyph-atlas.ts";
+import { HATCHED, SOLID, hatchKept } from "./hatch.ts";
 import { PLAN_LDU_PER_PX } from "./plan-scale.ts";
 import {
   HELD_GLYPH_RENDER_ORDER,
@@ -53,11 +60,11 @@ const AFFINE_ZX = 2;
 const AFFINE_ZZ = 3;
 const AFFINE_TX = 4;
 const AFFINE_TZ = 5;
-const HALO_SRGB = 0xffffff;
-const INK_SRGB = 0x1e1e1e;
-const REFUSED_SRGB = 0xc42b2b;
+const HALO_SRGB = CUE_SELECTION_HALO_SRGB;
+const INK_SRGB = CUE_INK_SRGB;
+const REFUSED_SRGB = CUE_REFUSED_SRGB;
 const WARNED_WASH_SRGB = 0xf0b400;
-const WARNED_INK_SRGB = 0x9a5b00;
+const WARNED_INK_SRGB = CUE_WARNS_SRGB;
 const LIFTED_SRGB = 0x901f76;
 const INK_HALF_WIDTH_PX = 1;
 const HALO_HALF_WIDTH_PX = 2.5;
@@ -319,6 +326,7 @@ function glyphMaterial(
   page: AtlasPage,
   refused: UniformNode<"color", Color>,
   refusedAmount: Node<"float">,
+  hatch: Node<"float">,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
@@ -342,7 +350,7 @@ function glyphMaterial(
   const sampled = texture(page.texture, varying(rect.xy.add(corner.mul(rect.zw)).div(page.size)));
   const marked = mix(sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR))), tint.rgb, tint.a);
   material.colorNode = mix(marked, refused, refusedAmount);
-  material.opacityNode = sampled.a.mul(HELD_GLYPH_OPACITY);
+  material.opacityNode = sampled.a.mul(HELD_GLYPH_OPACITY).mul(hatchKept(hatch));
   return material;
 }
 
@@ -369,6 +377,7 @@ export class HeldGlyph {
   private readonly lduPerPxAndTint = uniform(new Vector2(1, 0));
   private readonly ink = uniform(new Color(INK_SRGB));
   private readonly refused = uniform(new Color(REFUSED_SRGB));
+  private readonly hatch = uniform(SOLID);
   private readonly segments = new InstanceBuffers(SEGMENT_ATTRIBUTES);
   private readonly halo = overlayMesh(
     this.segments.geometry,
@@ -447,6 +456,7 @@ export class HeldGlyph {
   setTone(tone: GhostTone | null): void {
     this.ink.value.copy(tone === null ? UNTONED_INK : TONE_INK[tone]);
     this.lduPerPxAndTint.value.y = tone === "refused" ? REFUSED_GLYPH_TINT : 0;
+    this.hatch.value = tone === "refused" ? HATCHED : SOLID;
   }
 
   setScale(scale: Float64Array): void {
@@ -481,7 +491,7 @@ export class HeldGlyph {
     buffers.reserve(FIRST_CAPACITY);
     const mesh = overlayMesh(
       buffers.geometry,
-      glyphMaterial(atlasPage, this.refused, this.lduPerPxAndTint.y),
+      glyphMaterial(atlasPage, this.refused, this.lduPerPxAndTint.y, this.hatch),
       HELD_GLYPH_RENDER_ORDER,
     );
     this.group.add(mesh);
