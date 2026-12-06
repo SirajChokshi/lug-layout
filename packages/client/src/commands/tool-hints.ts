@@ -1,5 +1,5 @@
 import { STUD_LDU } from "@brr/math";
-import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
+import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   CouplingView,
   EditorSnapshot,
@@ -728,7 +728,7 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   return [
     click,
     gesture("Drag", "fill an area"),
-    key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
+    key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
     key("rotate", turning ? "turn to snap" : "rotate"),
     key("toggle-placement-mode", other),
     holdAlt(`${other} while held`, false),
@@ -813,7 +813,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           ...fillingView(snapshot.fillDraft, name),
           hints: [
-            key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
+            key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
             key("rotate", "rotate"),
             key("cancel", "cancel"),
           ],
