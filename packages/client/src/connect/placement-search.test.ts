@@ -52,7 +52,7 @@ import type { PartTechnic } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { distinctJoints } from "../edit/placement-hover.ts";
@@ -107,6 +107,13 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const TEST_ITEM = "test:piece";
 const TABLE_Y_PLATES = 0;
+const COLUMN_ABOVE_COUNT = 6;
+const COLUMN_ABOVE_FROM_Y_PLATES = 12;
+const COLUMN_ABOVE_STEP_PLATES = 6;
+const ROW_AWAY_COUNT = 24;
+const ROW_AWAY_FROM_STUDS = 6;
+const ROW_AWAY_STEP_STUDS = 3;
+const PINNED_AWAY_STUDS = 20;
 
 type Box = ReadonlyArray<number>;
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
@@ -2133,6 +2140,56 @@ describe("PlacementSearch stranding by removal", () => {
     expect([live.stranded(new Set([40])), live.stranded(new Set([42]))]).toEqual([
       stranded(41),
       stranded(43),
+    ]);
+  });
+
+  it("evaluates only the model a removed model holds, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
+    const f = fixture();
+    const live = new LiveWorld(f.search);
+    live.place(50, block(f, 2, 1, BRICK_LDU), ORIGIN);
+    const seated = { ...ORIGIN, yPlates: 3 };
+    live.place(51, block(f, 2, 1, BRICK_LDU), seated);
+    for (let k = 0; k < COLUMN_ABOVE_COUNT; k++) {
+      live.place(60 + k, block(f, 2, 1, BRICK_LDU), {
+        ...ORIGIN,
+        yPlates: COLUMN_ABOVE_FROM_Y_PLATES + COLUMN_ABOVE_STEP_PLATES * k,
+      });
+    }
+    for (let k = 0; k < ROW_AWAY_COUNT; k++) {
+      live.place(100 + k, block(f, 2, 1, BRICK_LDU), {
+        ...ORIGIN,
+        x: (ROW_AWAY_FROM_STUDS + ROW_AWAY_STEP_STUDS * k) * STUD_LDU,
+      });
+    }
+    const pinnedAt = { ...ORIGIN, z: PINNED_AWAY_STUDS * STUD_LDU, yPlates: RAISED_Y_PLATES };
+    live.place(70, pinnedBlock(f, STUD_LDU), pinnedAt);
+    live.place(71, boredBlock(f), pinnedAt);
+    const evaluate = vi.spyOn(f.solver, "evaluate");
+    const removing = (placement: number) => {
+      evaluate.mockClear();
+      const answer = live.stranded(new Set([placement]));
+      const evaluated = evaluate.mock.calls.map(([, pose]) => ({
+        z: pose.z,
+        yPlates: pose.yPlates,
+      }));
+      return { answer, evaluated };
+    };
+
+    expect([removing(50), removing(70)]).toEqual([
+      {
+        answer: stranded(51),
+        evaluated: [
+          { z: seated.z, yPlates: seated.yPlates },
+          { z: seated.z, yPlates: seated.yPlates },
+        ],
+      },
+      {
+        answer: stranded(71),
+        evaluated: [
+          { z: pinnedAt.z, yPlates: pinnedAt.yPlates },
+          { z: pinnedAt.z, yPlates: pinnedAt.yPlates },
+        ],
+      },
     ]);
   });
 
