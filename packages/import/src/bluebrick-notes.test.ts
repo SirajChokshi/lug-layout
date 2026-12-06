@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { readFile } from "node:fs/promises";
 import type {
   BlueBrickAreaLayer,
@@ -11,7 +12,6 @@ import { expect, it } from "vitest";
 import { blueBrickNotes } from "./bluebrick-notes.ts";
 import { BrickCompiler } from "./brick-compiler.ts";
 
-const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.url);
 const STUD = 20;
 const SEED = 0x5a0e;
@@ -20,12 +20,7 @@ const LONGER_THAN_A_LABEL = "x".repeat(201);
 type Cell = readonly [number, number, number];
 
 async function readFixture(file: string): Promise<BlueBrickMap> {
-  const manifest = JSON.parse(await readFile(new URL("manifest.json", bundleRoot), "utf8")) as {
-    readonly compiler: { readonly file: string };
-  };
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const read = compiler.readBlueBrick(await readFile(new URL(file, blueBrickFixtures)));
   if (read.status !== "read") throw new Error(`${file}: ${read.message}`);
   return read.map;

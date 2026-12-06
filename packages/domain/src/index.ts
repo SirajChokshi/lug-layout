@@ -195,14 +195,18 @@ export {
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
   arranged,
+  arrangementSpan,
   pieceArrangement,
   type ArrangedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
@@ -249,6 +253,7 @@ export {
   studsInside,
   type EndMark,
   type LduRect,
+  type IsolatedLoop,
   type MarkedEnd,
   type MmRect,
   type PlanAisle,
@@ -259,6 +264,7 @@ export {
   type PlanState,
   type PlanTable,
   type PlanVenue,
+  type PieceBox,
   type StudRect,
   type TablePair,
   type TableType,
@@ -283,6 +289,14 @@ export {
   type TrackEndPoint,
 } from "./plan/marked-ends.ts";
 export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
+export {
+  LoopMarks,
+  NO_LOOP,
+  isolatedLoops,
+  loopKey,
+  withLoopIsolated,
+  type ReversingLoop,
+} from "./plan/isolated-loops.ts";
 export {
   freeTableName,
   lowestFreeTableNumber,
@@ -351,12 +365,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
-export {
-  pointInRoom,
-  unloadedInRoom,
-  unloadedIssue,
-  type UnloadedPoint,
-} from "./plan/unloaded-placements.ts";
+export { pointInRoom, unloadedIssue, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export { PlanEvaluation, type MarkedEndCounts, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
@@ -687,6 +696,7 @@ export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./conn
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
+export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
   TECHNIC_BOX_FLOATS,

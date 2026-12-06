@@ -19,6 +19,7 @@ import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
+import type { IViewPreferencesStore } from "./view/view-preferences.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
 import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -28,6 +29,7 @@ import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
+import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
@@ -241,6 +243,9 @@ export const TRACK_BRUSH_STORE: ServiceIdentifier<ITrackBrushStore> = Symbol.for
   "brr.client.TrackBrushStore",
 );
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
+export const INPUT_CONTROLLER: ServiceIdentifier<IInputController> = Symbol.for(
+  "brr.client.InputController",
+);
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
@@ -253,6 +258,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
+  "brr.client.ViewPreferencesStore",
+);
 export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
   "brr.client.SmartTrackStore",
 );

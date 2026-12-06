@@ -1,9 +1,7 @@
 mod axle;
 mod covered;
 mod depth_bands;
-mod faces;
 mod inferred;
-mod mating;
 mod meta;
 mod primitive;
 mod profile;
@@ -15,21 +13,17 @@ use std::collections::{HashMap, HashSet};
 
 use crate::library::Library;
 use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::NO_PIECE;
-use crate::wire;
+use brick_connect::{
+    column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
+    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
+};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
-
 pub use covered::CoveredFloor;
-pub use faces::{
-    mating_faces, FaceSection, MatingFace, Unreadable, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER,
-    FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
-};
 pub use inferred::{
     DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
     SectionVocabulary, Uninferred,
 };
-pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
 pub use records::{
@@ -40,145 +34,6 @@ pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches
 
 const UNIT_SCALE_TOLERANCE: f64 = 1e-3;
 const ROTATION_DUST: f64 = 1e-9;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Source {
-    Shadow,
-    Primitive,
-    Inferred,
-    Patch,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Status {
-    Verified,
-    Unverified,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Gender {
-    Male,
-    Female,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SectionShape {
-    Round,
-    Axle,
-    Square,
-    FlexibleEnd,
-    FlexibleStart,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Section {
-    pub shape: SectionShape,
-    pub radius: f64,
-    pub length: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Caps {
-    None,
-    One,
-    Two,
-    A,
-    B,
-}
-
-impl Caps {
-    pub fn closed_ends(self, gender: Gender) -> (bool, bool) {
-        match (self, gender) {
-            (Caps::None, _) => (false, false),
-            (Caps::Two, _) => (true, true),
-            (Caps::A, _) | (Caps::One, Gender::Male) => (true, false),
-            (Caps::B, _) | (Caps::One, Gender::Female) => (false, true),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scaling {
-    Fixed,
-    AlongAxis,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Bounding {
-    Sphere { radius: f64 },
-    Cube { size: f64 },
-    Box { size: [f64; 3] },
-    Cylinder { radius: f64, length: f64 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum GenericMatch {
-    Size,
-    Group,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Shape {
-    Cylinder {
-        gender: Gender,
-        sections: Vec<Section>,
-        caps: Caps,
-        center: bool,
-        slide: bool,
-        scaling: Scaling,
-    },
-    Clip {
-        radius: f64,
-        length: f64,
-        center: bool,
-        slide: bool,
-    },
-    Finger {
-        first: Gender,
-        widths: Vec<f64>,
-        radius: Option<f64>,
-        center: bool,
-    },
-    Generic {
-        gender: Gender,
-        bounding: Bounding,
-        matching: Option<GenericMatch>,
-        free_placement: bool,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Grid {
-    pub counts: [u32; 3],
-    pub centered: [bool; 3],
-    pub steps: [f64; 3],
-}
-
-impl Grid {
-    pub fn offsets(&self) -> Vec<Vec3> {
-        let along = |axis: usize| -> Vec<f64> {
-            let count = self.counts[axis];
-            let start = if self.centered[axis] {
-                -(f64::from(count) - 1.0) * self.steps[axis] / 2.0
-            } else {
-                0.0
-            };
-            (0..count)
-                .map(|i| start + f64::from(i) * self.steps[axis] + 0.0)
-                .collect()
-        };
-        let (xs, ys, zs) = (along(0), along(1), along(2));
-        let mut out = Vec::with_capacity(xs.len() * ys.len() * zs.len());
-        for &x in &xs {
-            for &y in &ys {
-                for &z in &zs {
-                    out.push([x, y, z]);
-                }
-            }
-        }
-        out
-    }
-}
 
 pub(crate) fn grid_cell(connector: &Connector, offset: Vec3) -> Connector {
     let at = connector.placement.apply(offset);
@@ -244,24 +99,6 @@ pub(crate) fn linear_part(placement: &Affine) -> [f64; 9] {
     [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Connector {
-    pub source: Source,
-    pub status: Status,
-    pub id: Option<String>,
-    pub group: Option<String>,
-    pub shape: Shape,
-    pub placement: Affine,
-    pub grid: Option<Grid>,
-    pub pieces: Vec<u16>,
-}
-
-impl Connector {
-    pub fn piece(&self) -> u16 {
-        self.pieces.first().copied().unwrap_or(NO_PIECE)
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct Traced {
     pub(crate) connector: Connector,
@@ -285,33 +122,6 @@ impl Traced {
             trail,
         }
     }
-}
-
-pub fn same_connector(a: &Connector, b: &Connector) -> bool {
-    let Connector {
-        source,
-        status,
-        id,
-        group,
-        shape,
-        placement,
-        grid,
-        pieces: _,
-    } = a;
-    *source == b.source
-        && *status == b.status
-        && *id == b.id
-        && *group == b.group
-        && *shape == b.shape
-        && *placement == b.placement
-        && *grid == b.grid
-}
-
-pub fn joined_pieces(a: &[u16], b: &[u16]) -> Vec<u16> {
-    let mut pieces: Vec<u16> = a.iter().chain(b).copied().collect();
-    pieces.sort_unstable();
-    pieces.dedup();
-    pieces
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,10 +210,6 @@ pub enum Withholding {
     ClosedByGeometry,
     SourcesDisagree,
     NotProvenOpen,
-}
-
-pub(crate) fn column(m: &Affine, c: usize) -> Vec3 {
-    [m.m[c], m.m[4 + c], m.m[8 + c]]
 }
 
 fn translation(m: &Affine) -> Vec3 {
@@ -496,25 +302,6 @@ enum Slot {
 
 const FREE_ORIGIN_STEPS_PER_LDU: f64 = 1e3;
 const FREE_AXIS_STEPS: f64 = 1e6;
-
-const DIRECTION_CODES: [[u8; 2]; 3] = [
-    [wire::axis::POS_X, wire::axis::NEG_X],
-    [wire::axis::POS_Y, wire::axis::NEG_Y],
-    [wire::axis::POS_Z, wire::axis::NEG_Z],
-];
-
-fn direction_code(axis: Vec3) -> Option<u8> {
-    (0..3).find_map(|k| {
-        let aligned = (0..3).all(|j| j == k || identifies(axis[j]));
-        let sign = axis[k];
-        let [positive, negative] = DIRECTION_CODES[k];
-        match aligned && identifies(sign.abs() - 1.0) {
-            true if sign > 0.0 => Some(positive),
-            true => Some(negative),
-            false => None,
-        }
-    })
-}
 
 fn polarity(shape: &Shape) -> u8 {
     match shape {
@@ -737,6 +524,11 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         extraction.issues.extend(opened.issues);
         extraction.off_lattice.extend(opened.off_lattice);
         merge(&mut extraction, opened.connectors, anchor_and_face_keys);
+        let holes = self.primitives.split_holes(path);
+        let split = self.inferred.hole_inner_ends(path, holes);
+        extraction.issues.extend(split.issues);
+        extraction.off_lattice.extend(split.off_lattice);
+        merge(&mut extraction, split.connectors, anchor_and_face_keys);
         let inferred = self.inferred.infer(path);
         let held: HashSet<Slot> = extraction
             .connectors
