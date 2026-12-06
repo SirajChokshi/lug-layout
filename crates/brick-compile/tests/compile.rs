@@ -7,8 +7,9 @@ use std::path::Path;
 
 use brick_compile::compile::{stud_primitives_from_table, RollingMode};
 use brick_compile::inline::compare_inline_part;
-use brick_compile::technic::{Line, Pin, TechnicPart};
-use brick_compile::{compile_part, CompileError, CompileOptions, TechnicPrimitives};
+use brick_compile::{compile_part, CompileError, CompileOptions};
+use brick_extract::technic::{Line, Pin, TechnicPart};
+use brick_extract::TechnicPrimitives;
 use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR};
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::{Library, Lod};

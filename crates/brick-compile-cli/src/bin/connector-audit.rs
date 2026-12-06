@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use brick_compile::connect::{
+use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
+use brick_connect::{mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source};
+use brick_extract::{
     published_faces, ConnectorExtractor, CoveredFloor, InferredFeatures, Issue,
     PrimitiveConnectors, PrimitiveTable, ShadowSnaps, Uninferred, Withholding,
 };
-use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
-use brick_connect::{mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source};
 use brick_ldraw::ldraw::{parse, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::model::{bake_model, official_reference};

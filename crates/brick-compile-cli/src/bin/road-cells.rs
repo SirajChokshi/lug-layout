@@ -5,9 +5,10 @@ use std::process::ExitCode;
 
 use brick_compile::compile::{stud_primitives_from_table, RollingMode};
 use brick_compile::road_cells::lone_part_road_cells;
-use brick_compile::{compile_part, CompileOptions, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::shipped::{collect, FsLibrary};
 use brick_compile_cli::{read_json, strings};
+use brick_extract::TechnicPrimitives;
 use brick_ldraw::Lod;
 use serde_json::{json, Value};
 

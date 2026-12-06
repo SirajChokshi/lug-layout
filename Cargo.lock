@@ -25,6 +25,7 @@ name = "brick-compile"
 version = "0.1.0"
 dependencies = [
  "brick-connect",
+ "brick-extract",
  "brick-geom",
  "brick-ldraw",
  "brick-math",
@@ -42,6 +43,7 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-connect",
+ "brick-extract",
  "brick-layout",
  "brick-ldraw",
  "brick-math",
@@ -54,6 +56,7 @@ version = "0.1.0"
 dependencies = [
  "brick-compile",
  "brick-connect",
+ "brick-extract",
  "brick-ldraw",
  "brick-math",
  "brick-tablegen",
@@ -68,6 +71,17 @@ version = "0.1.0"
 dependencies = [
  "brick-math",
  "brick-tablegen",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-extract"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
  "serde_json",
 ]
 
