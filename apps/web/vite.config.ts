@@ -8,8 +8,9 @@ import {
   BUNDLE_MANIFEST_FILE_PATTERN,
   BUNDLE_POINTER_FILE,
   EDITOR_LOD,
-} from "@brr/schema/bundle-pointer";
-import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION } from "@brr/schema/panels";
+  PANEL_LAYOUT_STORAGE_KEY,
+  PANEL_LAYOUT_VERSION,
+} from "@brr/client/startup-shell";
 import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -68,8 +69,12 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
       if (panels.side === false) shell.dataset.side = "folded";
     }
   } catch {}
+  const sameOrigin = (url) => url.startsWith(location.origin + "/");
+  const thisPage = document.URL.split("#")[0];
+  const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
   addEventListener("error", function appCouldNotStart(event) {
-    if (!shell.isConnected || !(event instanceof ErrorEvent || event.target instanceof HTMLScriptElement)) return;
+    if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
     removeEventListener("error", appCouldNotStart, true);
     shell.removeAttribute("aria-busy");
     shell.querySelector(".startup-loading").hidden = true;

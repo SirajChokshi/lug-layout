@@ -1,4 +1,4 @@
-import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION } from "@brr/schema/panels";
+import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION } from "@brr/client/startup-shell";
 import { expect, test, type Page } from "@playwright/test";
 
 const APP_SCRIPT = "**/assets/index-*.js";
@@ -87,6 +87,34 @@ test("when the app throws before it renders, as a link with ?tier=bogus does, th
 
   await expect(alert).toContainText(COULD_NOT_LOAD);
   await expect(alert).toContainText("tier=bogus is not one of auto, near, mid, far");
+});
+
+test("an error from a script that isn't the app's, thrown before the app renders, leaves the startup shell saying Loading until the editor mounts", async ({
+  page,
+}) => {
+  const appScript = Promise.withResolvers<void>();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.route(APP_SCRIPT, async (route) => {
+    await appScript.promise;
+    await route.continue();
+  });
+  await page.goto("/", { waitUntil: "commit" });
+  await page.waitForFunction(() => document.readyState === "interactive");
+  const shell = page.locator(".startup-shell");
+
+  await page.evaluate(() => {
+    const outsider = document.createElement("script");
+    outsider.textContent = 'throw new Error("a page script outside the app threw");';
+    document.head.append(outsider);
+  });
+  await expect.poll(() => pageErrors).toContain("a page script outside the app threw");
+  await expect(shell.getByRole("alert")).toBeHidden();
+  await expect(shell.getByRole("status")).toHaveText("Loading…");
+
+  appScript.resolve();
+  await expect(page.locator(".editor")).toBeAttached();
+  await expect(shell).toHaveCount(0);
 });
 
 for (const layout of LAYOUTS) {

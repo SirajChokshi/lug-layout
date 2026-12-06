@@ -1,5 +1,4 @@
 import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
-import { EDITOR_LOD } from "@brr/schema/bundle-pointer";
 import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
@@ -176,6 +175,7 @@ import {
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
+import { EDITOR_LOD } from "../startup-shell.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {

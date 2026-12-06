@@ -1,6 +1,7 @@
 import { decode } from "@brr/schema/decode";
-import { PANEL_LAYOUT_STORAGE_KEY, PANEL_LAYOUT_VERSION, PanelLayout } from "@brr/schema/panels";
+import { PANEL_LAYOUT_VERSION, PanelLayout } from "@brr/schema/panels";
 import { inject, injectable } from "inversify";
+import { PANEL_LAYOUT_STORAGE_KEY } from "../startup-shell.ts";
 import { PANEL_LAYOUT_STORE } from "../tokens.ts";
 
 export type PanelId = "library" | "stats" | "side";
