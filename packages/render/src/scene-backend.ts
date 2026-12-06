@@ -344,6 +344,7 @@ export interface ISceneBackend {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;
