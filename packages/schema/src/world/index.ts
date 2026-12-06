@@ -105,11 +105,16 @@ export {
   WorldDocument,
   WorldDocumentEntries,
   WorldDocumentIndex,
+  END_MARKS,
+  compareEndPoints,
   tableFitsType,
   worldDocument,
   type AisleSide,
+  type EndMark,
   type LayerKind,
+  type MarkedEndV2,
   type ObstacleKind,
+  type TablePairV2,
 } from "./document.ts";
 export {
   LegendEntryV2,

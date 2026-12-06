@@ -21,7 +21,8 @@ use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
 pub use inferred::{
-    EntranceClosure, Inference, InferredFeatures, Openness, SectionVocabulary, Uninferred,
+    DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
+    SectionVocabulary, Uninferred,
 };
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
@@ -605,5 +606,28 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             _ => true,
         });
         extraction
+    }
+
+    pub fn missing_drawn_receptors(
+        &mut self,
+        path: &str,
+        extraction: &Extraction,
+    ) -> Vec<DrawnReceptor> {
+        let held: HashSet<Slot> = extraction
+            .connectors
+            .iter()
+            .filter_map(|c| mating_faces(c).ok())
+            .flatten()
+            .filter(|face| face.gender == Gender::Female)
+            .map(|face| face_slot(&face))
+            .collect();
+        self.inferred
+            .drawn_receptors(path)
+            .into_iter()
+            .filter(|drawn| {
+                mating_faces(&finished(&drawn.receptor, &mut Vec::new()))
+                    .is_ok_and(|faces| faces.iter().any(|face| !held.contains(&face_slot(face))))
+            })
+            .collect()
     }
 }
