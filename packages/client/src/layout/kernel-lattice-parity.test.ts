@@ -107,6 +107,7 @@ class Twins {
     this.compare("count", pose, this.oracle.count(model, pose), this.kernel.count(model, pose));
     const rows = this.matesOf(this.oracle, model, pose);
     this.compare("mates", pose, rows, this.matesOf(this.kernel, model, pose));
+    this.compare("reach", pose, this.oracle.reach(), this.kernel.reach());
     this.engagedRows += rows.length;
     for (const row of rows) if (stacked.has(row[7] ?? -1)) this.stackedRows++;
   }

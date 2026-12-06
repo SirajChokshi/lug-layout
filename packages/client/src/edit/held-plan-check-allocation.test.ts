@@ -1,0 +1,452 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
+import type { PlanRegionContext } from "@brr/domain";
+import {
+  SCENE_BACKEND,
+  type BackendInfo,
+  type ISceneBackend,
+  type LookSettings,
+} from "@brr/render";
+import { Container } from "inversify";
+import { STUD_LDU } from "@brr/math";
+import { expect, it, vi } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import type { IPlanService } from "../plan/plan-service.ts";
+import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
+import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { HeldPlanCheck } from "./held-plan-check.ts";
+import type { HeldPlanHint } from "./held-plan-hint.ts";
+import type { Placeable } from "./placeable.ts";
+import { NO_INSTANCES } from "./placed-chunks.ts";
+import { PlanShapes } from "./plan-shapes.ts";
+
+const WINDOW_MOVES = 10_000;
+const WARM_WINDOWS = 20;
+const WINDOWS = 5;
+const MAX_WINDOWS = 60;
+const MEASURING_BUDGET_MS = 120_000;
+const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WINDOWS }, () => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
+const NOTHING_PER_MOVE = { young: 0, old: 0 };
+const MY_COTTAGE = [
+  "0 Custom cottage built from official parts",
+  "0 Name: my-cottage.ldr",
+  "0 Author: lug-layout tests, after the experience audit's custom cottage",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
+  "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 -40 -24 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 40 -24 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 -60 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "1 15 60 -24 0 0 0 1 0 1 0 -1 0 0 3001.dat",
+  "1 4 -40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 -40 -48 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 40 -48 60 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+const MY_SIDING = [
+  "0 my-siding.ldr, a user's own siding module of official parts",
+  "0 Name: my-siding.ldr",
+  "0 Author: lug-layout tests, after screening's siding module",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 15 -200 -24 -200 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "",
+].join("\n");
+const NO_LOOK: LookSettings = {
+  plastic: false,
+  gtao: false,
+  outlines: false,
+  bevel: false,
+  shadows: false,
+  oit: false,
+};
+const STARTED: BackendInfo = {
+  requestedApi: "webgl2",
+  activeApi: "webgl2",
+  adapter: "none",
+  backgroundSrgb: 0,
+  look: NO_LOOK,
+  shadows: false,
+};
+
+function startingBackend(): ISceneBackend {
+  return new Proxy(new RecordingBackend(), {
+    get: (target, key) =>
+      key === "init" ? () => Promise.resolve(STARTED) : Reflect.get(target, key, target),
+  });
+}
+
+const NO_REGIONS: ReadonlyArray<PlanRegionContext> = [];
+const IN_THE_MIDDLE = [0, 40] as const;
+const ACROSS_THE_EDGE = [0, 500] as const;
+const ROOM_WIDTH_MM = 4000;
+const ROOM_DEPTH_MM = 3000;
+const TABLE_HEIGHT_MM = 750;
+const NO_REACH_LIMIT_MM = 100_000;
+const RECT_FLOATS = 4;
+
+const MY_TWO_FEET = [
+  "0 my-two-feet.ldr, a user's own table of official parts standing on two 2 x 2 feet",
+  "0 Name: my-two-feet.ldr",
+  "0 Author: lug-layout tests, after screening's two-feet model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "",
+].join("\n");
+const MY_NARROW_FOOT = [
+  "0 my-narrow-foot.ldr, a user's own 6 x 6 plate of official parts on one offset 2 x 2 foot",
+  "0 Name: my-narrow-foot.ldr",
+  "0 Author: lug-layout tests, after screening's narrow-foot model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 40 0 20 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "",
+].join("\n");
+interface Started {
+  readonly check: HeldPlanCheck;
+  readonly plans: IPlanService;
+  readonly models: ReadonlyMap<string, Placeable>;
+}
+
+async function started(): Promise<Started> {
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(startingBackend());
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
+  const editor = container.get(EDITOR);
+  const canvas = {
+    clientWidth: 640,
+    clientHeight: 480,
+    dataset: {},
+  } as unknown as HTMLCanvasElement;
+  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const models = new Map<string, Placeable>();
+  for (const [name, text] of [
+    ["my-cottage.ldr", MY_COTTAGE],
+    ["my-siding.ldr", MY_SIDING],
+    ["my-two-feet.ldr", MY_TWO_FEET],
+    ["my-narrow-foot.ldr", MY_NARROW_FOOT],
+  ] as const) {
+    const imported = await editor.importModelFile({ name, bytes: new TextEncoder().encode(text) });
+    expect(imported).toBe(true);
+    const item = editor.snapshot().modelImport?.item;
+    const placeable = container
+      .get(PLACEABLE_CATALOG)
+      .placeables()
+      .find((candidate) => candidate?.id === item);
+    if (!placeable) throw new Error(`${name} didn't import`);
+    models.set(name, placeable);
+  }
+  const trackWorld = container.get(TRACK_WORLD);
+  const check = new HeldPlanCheck(
+    (held, at) => trackWorld.carriedTrackAt(held, at),
+    (held) => trackWorld.carriedInstances(held),
+  );
+  return { check, plans: container.get(PLAN_SERVICE), models };
+}
+
+interface Spot {
+  readonly x: number;
+  readonly z: number;
+}
+
+function allocationPerMove(
+  check: HeldPlanCheck,
+  placeable: Placeable,
+  spots: readonly [Spot, Spot],
+  regions: ReadonlyArray<PlanRegionContext>,
+) {
+  let move = 0;
+  const moving = (planned: ReadonlyArray<PlanRegionContext>) => () => {
+    move++;
+    const spot = spots[move & 1] ?? spots[0];
+    check.hintsFor(placeable, spot.x, spot.z, 0, 0, planned);
+  };
+  return {
+    withoutAPlan: measureSteady(moving(NO_REGIONS), {
+      windowCalls: WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      maxWindows: MAX_WINDOWS,
+      budgetMs: MEASURING_BUDGET_MS,
+    }),
+    withThePlan: allocationWindows(moving(regions), {
+      windowCalls: WINDOW_MOVES,
+      warmWindows: WARM_WINDOWS,
+      windows: WINDOWS,
+    }),
+  };
+}
+
+function along(xs: readonly [number, number]): readonly [Spot, Spot] {
+  return [
+    { x: xs[0], z: 0 },
+    { x: xs[1], z: 0 },
+  ];
+}
+
+function model(models: ReadonlyMap<string, Placeable>, name: string): Placeable {
+  const placeable = models.get(name);
+  if (!placeable) throw new Error(`${name} isn't imported`);
+  return placeable;
+}
+
+it("checks a user's own cottage held across a table's edge and in its middle, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off", async () => {
+  const { check, plans, models } = await started();
+  const cottage = model(models, "my-cottage.ldr");
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  const regions = plans.tableRegions();
+  const hintsAt = (x: number) => check.hintsFor(cottage, x, 0, 0, 0, regions);
+
+  const middle = allocationPerMove(check, cottage, along(IN_THE_MIDDLE), regions);
+  const edge = allocationPerMove(check, cottage, along(ACROSS_THE_EDGE), regions);
+
+  expect({
+    withoutAPlan: { middle: middle.withoutAPlan, edge: edge.withoutAPlan },
+    withThePlan: { middle: middle.withThePlan, edge: edge.withThePlan },
+    overTheEdge: hintsAt(500),
+    inTheMiddle: hintsAt(40),
+  }).toEqual({
+    withoutAPlan: { middle: NOTHING_PER_MOVE, edge: NOTHING_PER_MOVE },
+    withThePlan: { middle: ALLOCATES_NOTHING, edge: ALLOCATES_NOTHING },
+    overTheEdge: [{ kind: "overhang", mm: 8 }],
+    inTheMiddle: [],
+  });
+}, 240_000);
+
+interface TableMm {
+  readonly x: number;
+  readonly z: number;
+  readonly width: number;
+  readonly depth: number;
+}
+
+interface Layout {
+  readonly layout: string;
+  readonly model: string;
+  readonly tables: ReadonlyArray<TableMm>;
+  readonly maxReachMm: number;
+  readonly hints: ReadonlyArray<ReadonlyArray<HeldPlanHint>>;
+}
+
+function overhangs(first: number, second: number): ReadonlyArray<ReadonlyArray<HeldPlanHint>> {
+  return [[{ kind: "overhang", mm: first }], [{ kind: "overhang", mm: second }]];
+}
+
+const ODD_MM_TABLE: ReadonlyArray<TableMm> = [{ x: 1001, z: 1001, width: 1003, depth: 753 }];
+const TABLES_7_MM_APART: ReadonlyArray<TableMm> = [
+  { x: 1000, z: 1000, width: 1001, depth: 750 },
+  { x: 2008, z: 1000, width: 999, depth: 751 },
+];
+const ABUTTING_TABLES: ReadonlyArray<TableMm> = [
+  { x: 1000, z: 1000, width: 1000, depth: 750 },
+  { x: 2000, z: 1000, width: 1000, depth: 750 },
+];
+const LAYOUTS: ReadonlyArray<Layout> = [
+  {
+    layout: "one table with odd-millimetre edges",
+    model: "my-cottage.ldr",
+    tables: ODD_MM_TABLE,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: overhangs(62, 62),
+  },
+  {
+    layout: "two tables 7 mm apart",
+    model: "my-cottage.ldr",
+    tables: TABLES_7_MM_APART,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: overhangs(66, 65),
+  },
+  {
+    layout: "two abutting tables, across their seam",
+    model: "my-cottage.ldr",
+    tables: ABUTTING_TABLES,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: [
+      [{ kind: "overhang", mm: 66 }, { kind: "seam" }],
+      [{ kind: "overhang", mm: 66 }, { kind: "seam" }],
+    ],
+  },
+  {
+    layout: "one table with a 400 mm reach limit",
+    model: "my-cottage.ldr",
+    tables: [{ x: 1000, z: 1000, width: 2001, depth: 1503 }],
+    maxReachMm: 400,
+    hints: overhangs(65, 65),
+  },
+  {
+    layout: "one table with odd-millimetre edges",
+    model: "my-siding.ldr",
+    tables: ODD_MM_TABLE,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: overhangs(126, 126),
+  },
+  {
+    layout: "two abutting tables, across their seam",
+    model: "my-siding.ldr",
+    tables: ABUTTING_TABLES,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: overhangs(130, 130),
+  },
+  {
+    layout: "two tables 7 mm apart",
+    model: "my-siding.ldr",
+    tables: TABLES_7_MM_APART,
+    maxReachMm: NO_REACH_LIMIT_MM,
+    hints: overhangs(130, 129),
+  },
+];
+
+function onStud(ldu: number): number {
+  return Math.round(ldu / STUD_LDU) * STUD_LDU;
+}
+
+function spotsAcrossTheFrontEdge(region: PlanRegionContext): readonly [Spot, Spot] {
+  const edges = region.coverage.surfaceEdges;
+  const minX = edges[0] ?? 0;
+  const maxX = edges[2] ?? 0;
+  const maxZ = edges[3] ?? 0;
+  const x = onStud(edges.length > RECT_FLOATS ? maxX : (minX + maxX) / 2);
+  const z = onStud(maxZ);
+  return [
+    { x, z },
+    { x: x + STUD_LDU, z },
+  ];
+}
+
+it.each(LAYOUTS)(
+  "checks $model held across the front edge of $layout, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
+  async ({ model: name, tables, maxReachMm, hints }) => {
+    const { check, plans, models } = await started();
+    const placeable = model(models, name);
+    const planId = plans.createPlan({
+      name: "Hall",
+      roomWidthMm: ROOM_WIDTH_MM,
+      roomDepthMm: ROOM_DEPTH_MM,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    tables.forEach((rect, index) =>
+      plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
+    );
+    plans.updatePlan(planId, { maxReachMm });
+    const regions = plans.tableRegions();
+    const region = regions[0];
+    if (region === undefined) throw new Error("the plan has no table region");
+    const spots = spotsAcrossTheFrontEdge(region);
+
+    const measured = allocationPerMove(check, placeable, spots, regions);
+
+    expect({
+      ...measured,
+      hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
+    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
+  },
+  240_000,
+);
+
+function footingFront(placeable: Placeable): number {
+  const shape = new PlanShapes().of(placeable, 0, NO_INSTANCES);
+  if (shape === null) throw new Error(`${placeable.id} has no plan shape`);
+  const { footing } = shape;
+  let front = Number.NEGATIVE_INFINITY;
+  for (let at = 0; at < footing.length; at += RECT_FLOATS)
+    front = Math.max(front, footing[at + 3] ?? front);
+  return front;
+}
+
+const FRONT_TABLE: ReadonlyArray<TableMm> = [{ x: 1000, z: 1000, width: 1000, depth: 750 }];
+const FRACTION_PAST_THE_EDGE_LDU = 6;
+
+interface FractionalLayout {
+  readonly layout: string;
+  readonly model: string;
+  readonly tables: ReadonlyArray<TableMm>;
+  readonly spots: (x: number, flushZ: number) => readonly [Spot, Spot];
+  readonly hints: ReadonlyArray<ReadonlyArray<HeldPlanHint>>;
+}
+
+const flushThenPast = (x: number, flushZ: number): readonly [Spot, Spot] => [
+  { x, z: flushZ },
+  { x, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+];
+
+const pastAtTwoStuds = (x: number, flushZ: number): readonly [Spot, Spot] => [
+  { x, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+  { x: x + STUD_LDU, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+];
+
+const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
+  {
+    layout: "two abutting tables, on their seam, flush with the front edge and then 6 LDU past it",
+    model: "my-cottage.ldr",
+    tables: ABUTTING_TABLES,
+    spots: flushThenPast,
+    hints: [[{ kind: "seam" }], [{ kind: "overhang", mm: 2.4 }, { kind: "seam" }]],
+  },
+  {
+    layout: "one table, its feet flush with the front edge and then 6 LDU past it",
+    model: "my-two-feet.ldr",
+    tables: FRONT_TABLE,
+    spots: flushThenPast,
+    hints: [[], [{ kind: "overhang", mm: 2.4 }]],
+  },
+  {
+    layout: "one table, its foot 6 LDU past the front edge at two spots a stud apart",
+    model: "my-narrow-foot.ldr",
+    tables: FRONT_TABLE,
+    spots: pastAtTwoStuds,
+    hints: [[{ kind: "overhang", mm: 2.4 }], [{ kind: "overhang", mm: 2.4 }]],
+  },
+];
+
+it.each(FRACTIONAL_LAYOUTS)(
+  "checks $model held across $layout, a fraction of a millimetre over, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
+  async ({ model: name, tables, spots: spotsAt, hints }) => {
+    const { check, plans, models } = await started();
+    const placeable = model(models, name);
+    const planId = plans.createPlan({
+      name: "Hall",
+      roomWidthMm: ROOM_WIDTH_MM,
+      roomDepthMm: ROOM_DEPTH_MM,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    tables.forEach((rect, index) =>
+      plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
+    );
+    plans.updatePlan(planId, { maxReachMm: NO_REACH_LIMIT_MM });
+    const regions = plans.tableRegions();
+    const region = regions[0];
+    if (region === undefined) throw new Error("the plan has no table region");
+    const edges = region.coverage.surfaceEdges;
+    const minX = edges[0] ?? 0;
+    const maxX = edges[2] ?? 0;
+    const x = onStud(edges.length > RECT_FLOATS ? maxX : (minX + maxX) / 2);
+    const spots = spotsAt(x, (edges[3] ?? 0) - footingFront(placeable));
+
+    const measured = allocationPerMove(check, placeable, spots, regions);
+
+    expect({
+      ...measured,
+      hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
+    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
+  },
+  240_000,
+);

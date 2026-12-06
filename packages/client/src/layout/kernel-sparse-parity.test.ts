@@ -123,6 +123,7 @@ class Twins {
     this.compare("count", pose, this.oracle.count(model, pose), this.kernel.count(model, pose));
     const rows = this.matesOf(this.oracle, model, pose);
     this.compare("mates", pose, rows, this.matesOf(this.kernel, model, pose));
+    this.compare("reach", pose, this.oracle.reach(), this.kernel.reach());
     this.engagedRows += rows.rows.length;
     const asked = new Set<string>();
     for (const row of [...rows.rows, [0, 0, 0, 0, 0, 0, 0, stranger[0], 0, stranger[1]]]) {

@@ -434,6 +434,13 @@ fn across_overlap(a: [i32; 4], b: [i32; 4]) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartVisit {
+    Row(i32),
+    Pair(i32, i32),
+    Part(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartPair {
     pub owner: i32,
     pub held_instance: i32,
@@ -812,6 +819,42 @@ impl VolumeIndex {
             }
         }
     }
+
+    pub fn overlapping_parts(
+        &self,
+        cell_x: i32,
+        cell_z: i32,
+        held: &PosedCells,
+        held_cell: usize,
+        mut visit: impl FnMut(PartVisit),
+    ) {
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k, placed_up)) = self.row_meets(row, cell_x, cell_z, held, held_cell)
+            else {
+                continue;
+            };
+            visit(PartVisit::Row(self.rows[row].owner));
+            part_pairs(held, held_cell, grid, k, placed_up, |pair| {
+                visit(PartVisit::Pair(pair.held_instance, pair.placed_instance));
+                false
+            });
+        }
+    }
+
+    pub fn placed_parts_at(&self, cell_x: i32, cell_z: i32, mut visit: impl FnMut(PartVisit)) {
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k)) = self.cell_of(row, cell_x, cell_z) else {
+                continue;
+            };
+            if grid.top_ldu[k] <= grid.bottom_ldu[k] {
+                continue;
+            }
+            visit(PartVisit::Row(self.rows[row].owner));
+            for p in grid.parts.range(grid.parts_at[k]) {
+                visit(PartVisit::Part(grid.parts.instance[p]));
+            }
+        }
+    }
 }
 
 struct RowsAt<'a> {
@@ -1076,5 +1119,111 @@ mod tests {
         assert!(!world
             .index
             .first_contact_below(0, 0, &held, 0, &[], &mut out));
+    }
+
+    const LEFT_HALF: u64 = 2;
+    const RIGHT_HALF: u64 = 3;
+
+    fn one_cell(cell_box: [i32; 4], instance: i32) -> LocalVolumes {
+        LocalVolumes {
+            cell_x: vec![0],
+            cell_z: vec![0],
+            bottom_ldu: vec![0],
+            top_ldu: vec![24],
+            parts_at: vec![0],
+            parts: Rc::new(CellParts {
+                start: vec![0, 1],
+                instance: vec![instance],
+                cell_box: vec![cell_box],
+                height_box: vec![[0, 24 * SIXTEENTHS_PER_LDU]],
+            }),
+            turn: 0,
+            sixteenths_up: 0,
+        }
+    }
+
+    fn halves_world() -> VolumeWorld {
+        let mut world = VolumeWorld::default();
+        world
+            .load(
+                LEFT_HALF,
+                one_cell([0, 0, HALF_CELL_SIXTEENTHS, CELL_SIXTEENTHS], 4),
+            )
+            .unwrap();
+        world
+            .load(
+                RIGHT_HALF,
+                one_cell(
+                    [HALF_CELL_SIXTEENTHS, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS],
+                    5,
+                ),
+            )
+            .unwrap();
+        world.add(7, LEFT_HALF, at(0, 0, 0)).unwrap();
+        world.add(8, RIGHT_HALF, at(0, 0, 0)).unwrap();
+        world.add(9, RIGHT_HALF, at(0, 0, 3)).unwrap();
+        world
+    }
+
+    fn by_owner(visits: &[PartVisit]) -> Vec<(i32, Vec<PartVisit>)> {
+        let mut rows: Vec<(i32, Vec<PartVisit>)> = Vec::new();
+        for &visit in visits {
+            match visit {
+                PartVisit::Row(owner) => rows.push((owner, Vec::new())),
+                other => rows.last_mut().expect("a row comes first").1.push(other),
+            }
+        }
+        rows.sort_by_key(|row| row.0);
+        rows
+    }
+
+    #[test]
+    fn overlapping_parts_names_each_row_meeting_the_held_cell_then_only_its_crossing_part_pairs() {
+        let world = halves_world();
+        let mut held = PosedCells::default();
+        held.place(world.volumes(RIGHT_HALF).unwrap(), at(0, 0, 0));
+        let mut visits = Vec::new();
+        world
+            .index
+            .overlapping_parts(0, 0, &held, 0, |visit| visits.push(visit));
+        assert_eq!(
+            by_owner(&visits),
+            vec![(7, vec![]), (8, vec![PartVisit::Pair(5, 5)])]
+        );
+        let mut pairs = Vec::new();
+        world.index.pairs_at(0, 0, &held, 0, |pair| {
+            pairs.push(PartVisit::Pair(pair.held_instance, pair.placed_instance));
+            false
+        });
+        assert_eq!(pairs, vec![PartVisit::Pair(5, 5)]);
+        let mut elsewhere = Vec::new();
+        world
+            .index
+            .overlapping_parts(1, 0, &held, 0, |visit| elsewhere.push(visit));
+        assert_eq!(elsewhere, vec![]);
+    }
+
+    #[test]
+    fn placed_parts_at_lists_every_part_of_every_row_filling_the_cell_whatever_its_height() {
+        let mut world = halves_world();
+        let mut visits = Vec::new();
+        world
+            .index
+            .placed_parts_at(0, 0, |visit| visits.push(visit));
+        assert_eq!(
+            by_owner(&visits),
+            vec![
+                (7, vec![PartVisit::Part(4)]),
+                (8, vec![PartVisit::Part(5)]),
+                (9, vec![PartVisit::Part(5)]),
+            ]
+        );
+        world.remove(8).unwrap();
+        let mut after = Vec::new();
+        world.index.placed_parts_at(0, 0, |visit| after.push(visit));
+        assert_eq!(
+            by_owner(&after),
+            vec![(7, vec![PartVisit::Part(4)]), (9, vec![PartVisit::Part(5)])]
+        );
     }
 }

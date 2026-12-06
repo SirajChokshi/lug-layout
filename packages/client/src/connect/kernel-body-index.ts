@@ -9,6 +9,8 @@ import {
   type OverlapHit,
   type OwnerFilter,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartVisitor,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { BodyExemptions, HeldCells, IBodyIndex, TableCellCovered } from "./body-index.ts";
@@ -34,6 +36,10 @@ const PAIR_PLACED_BOX = 7;
 const PAIR_BOTTOM = 11;
 const PAIR_TOP = 12;
 const PAIR_HIT = 13;
+const PART_ROW_OWNER = 0;
+const PART_ROW_COUNT = 1;
+const PART_ROW_HEADER = 2;
+const PART_PAIR_WORDS = 2;
 const REGION_X0 = 0;
 const REGION_Y0 = 1;
 const REGION_Z0 = 2;
@@ -223,6 +229,54 @@ export class KernelBodyIndex implements IBodyIndex {
       from = next + 1;
     } while (next !== NO_OVERLAP);
     return false;
+  }
+
+  overlappingParts(
+    held: HeldCells,
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    const words = this.kernel.volumesOverlappingParts(
+      this.world,
+      this.keyOf(held.local),
+      held.pose,
+      cellX,
+      cellZ,
+      heldCell,
+    );
+    const rows = this.kernel.rows(words);
+    let at = 0;
+    while (at < words) {
+      const owner = rows[at + PART_ROW_OWNER] ?? 0;
+      const first = at + PART_ROW_HEADER;
+      at = first + (rows[at + PART_ROW_COUNT] ?? 0) * PART_PAIR_WORDS;
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      for (let pair = first; pair < at; pair += PART_PAIR_WORDS) {
+        out.add(owner, rows[pair] ?? 0, rows[pair + 1] ?? 0);
+      }
+    }
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    const words = this.kernel.volumesPlacedParts(this.world, cellX, cellZ);
+    const rows = this.kernel.rows(words);
+    let at = 0;
+    while (at < words) {
+      const owner = rows[at + PART_ROW_OWNER] ?? 0;
+      const first = at + PART_ROW_HEADER;
+      at = first + (rows[at + PART_ROW_COUNT] ?? 0);
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      for (let part = first; part < at; part++) out.part(owner, rows[part] ?? 0);
+    }
   }
 
   private pairsAt(held: HeldCells, cellX: number, cellZ: number, heldCell: number): number {

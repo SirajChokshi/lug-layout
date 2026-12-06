@@ -66,6 +66,12 @@ describe("the brick-layout module through its driver", () => {
     expect(() => layout.volumesRemove(neverMade, 1)).toThrow(
       "the layout module has no such volume world",
     );
+    expect(() => layout.volumesPlacedParts(dropped, 0, 0)).toThrow(
+      "the layout module has no such volume world",
+    );
+    expect(() =>
+      layout.volumesOverlappingParts(neverMade, 1, { x: 0, z: 0, yPlates: 0, rot: 0 }, 0, 0, 0),
+    ).toThrow("the layout module has no such volume world");
   });
 
   it("refuses a module that speaks another protocol, naming both", async () => {

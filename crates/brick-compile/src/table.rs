@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::flatten::{Flattened, StudReference};
-use crate::homogeneous::{clip_against, Homogeneous};
 use crate::lattice::{downward, LatticeReceptor};
+use brick_geom::homogeneous::{clip_against, Homogeneous};
+use brick_ldraw::flatten::{Flattened, StudReference};
 use brick_math::exact::{Exact, ExactVec3};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 use brick_math::units;
@@ -353,11 +353,12 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
-    use crate::flatten::Flattener;
+
     use crate::lattice::AxisPose;
-    use crate::library::Library;
-    use crate::Lod;
+    use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+    use brick_ldraw::flatten::Flattener;
+    use brick_ldraw::library::Library;
+    use brick_ldraw::Lod;
 
     struct Files(HashMap<String, String>);
 

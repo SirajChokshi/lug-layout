@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use brick_layout::volume::{
-    CellParts, Exemptions, Ignore, LocalVolumes, OverlapHit, PosedCells, VolumeError, VolumePose,
-    VolumeWorld, ZoneCover, NO_OVERLAP,
+    CellParts, Exemptions, Ignore, LocalVolumes, OverlapHit, PartVisit, PosedCells, VolumeError,
+    VolumePose, VolumeWorld, ZoneCover, NO_OVERLAP,
 };
 
 use crate::lattice::{BAD_POSE, BAD_STAGING};
@@ -502,5 +502,77 @@ impl State {
                 false
             });
         (out.len() / PAIR_WORDS).min(pairs) as i32
+    }
+
+    pub fn volumes_overlapping_parts(
+        &mut self,
+        handle: u32,
+        held: Option<Held>,
+        cell: [i32; 2],
+        held_cell: i32,
+    ) -> i32 {
+        let Some(held) = held else {
+            return BAD_POSE;
+        };
+        if let Err(code) = self.pose_held(handle, &held) {
+            return code;
+        }
+        let VolumeWorlds {
+            worlds,
+            held: posed,
+            ..
+        } = &mut self.volumes;
+        let Some(world) = worlds.get(handle as usize).and_then(Option::as_ref) else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        if held_cell < 0 || held_cell as usize >= posed.count() {
+            return BAD_STAGING;
+        }
+        let out = &mut self.out;
+        out.clear();
+        let mut row_at = 0;
+        world
+            .index
+            .overlapping_parts(cell[0], cell[1], posed, held_cell as usize, |visit| {
+                write_part_visit(out, &mut row_at, visit)
+            });
+        out.len() as i32
+    }
+
+    pub fn volumes_placed_parts(&mut self, handle: u32, cell: [i32; 2]) -> i32 {
+        let Some(world) = self
+            .volumes
+            .worlds
+            .get(handle as usize)
+            .and_then(Option::as_ref)
+        else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        let out = &mut self.out;
+        out.clear();
+        let mut row_at = 0;
+        world.index.placed_parts_at(cell[0], cell[1], |visit| {
+            write_part_visit(out, &mut row_at, visit)
+        });
+        out.len() as i32
+    }
+}
+
+fn write_part_visit(out: &mut Vec<u32>, row_at: &mut usize, visit: PartVisit) {
+    match visit {
+        PartVisit::Row(owner) => {
+            out.push(owner as u32);
+            *row_at = out.len();
+            out.push(0);
+        }
+        PartVisit::Pair(held_instance, placed_instance) => {
+            out[*row_at] += 1;
+            out.push(held_instance as u32);
+            out.push(placed_instance as u32);
+        }
+        PartVisit::Part(placed_instance) => {
+            out[*row_at] += 1;
+            out.push(placed_instance as u32);
+        }
     }
 }

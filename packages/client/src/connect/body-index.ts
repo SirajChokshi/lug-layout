@@ -12,6 +12,9 @@ import {
   type OverlapHit,
   type OwnerFilter,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartIndex,
+  type PlacedPartVisitor,
   type VolumeHit,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
@@ -84,6 +87,49 @@ export interface IBodyIndex {
     tableLdu: number,
     covered: TableCellCovered,
   ): boolean;
+  overlappingParts(
+    held: HeldCells,
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void;
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void;
+}
+
+export class HeldPartIndex implements PlacedPartIndex {
+  constructor(
+    private readonly bodies: IBodyIndex,
+    private readonly held: HeldCells,
+  ) {}
+
+  overlappingParts(
+    cellX: number,
+    cellZ: number,
+    _posed: CellVolumes,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    this.bodies.overlappingParts(this.held, cellX, cellZ, heldCell, ignore, out);
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    this.bodies.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
+  }
 }
 
 export class LazyHeld implements HeldCells {
@@ -317,6 +363,27 @@ export class TsBodyIndex implements IBodyIndex {
     );
   }
 
+  overlappingParts(
+    held: HeldCells,
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    this.volumes.overlappingParts(cellX, cellZ, held.posed, heldCell, ignore, out);
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    this.volumes.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
+  }
+
   restingOn(held: HeldCells, moving: number): number[] {
     const placed = held.posed;
     const owners: number[] = [];
@@ -462,6 +529,27 @@ export class BodyIndex implements IBodyIndex {
 
   restingOn(held: HeldCells, moving: number): number[] {
     return this.inner.restingOn(held, moving);
+  }
+
+  overlappingParts(
+    held: HeldCells,
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    this.inner.overlappingParts(held, cellX, cellZ, heldCell, ignore, out);
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    this.inner.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
   }
 
   standsOnTable(

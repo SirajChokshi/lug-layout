@@ -25,6 +25,8 @@ const MIN_DEFERRED = 300;
 const MIN_EXCUSED = 150;
 const MIN_RESTING = 100;
 const MIN_TURNED_BY_TRACK = 6;
+const MIN_PART_PAIRS = 90;
+const MIN_PLACED_PARTS = 300;
 const COVER_STRIDE_LOW = 2;
 const BARE_TABLE = (): boolean => false;
 const TIMEOUT_MS = 300_000;
@@ -209,7 +211,7 @@ function randomRects(random: Random, owners: ReadonlyArray<number>): Int32Array 
 
 describe("the brick-layout volume index against the TypeScript volume index", () => {
   it(
-    "finds the same first overlaps, deferrals, collected owners, excused pairs, resting owners and standing verdicts over random worlds of boxed models",
+    "finds the same first overlaps, deferrals, collected owners, excused pairs, overlapping and placed parts, resting owners and standing verdicts over random worlds of boxed models",
     async () => {
       const kernel = await layoutKernelOf(
         new WebAssembly.Module(await engineModuleBytes("layout")),
@@ -220,6 +222,8 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       let excused = 0;
       let resting = 0;
       let turnedByTrack = 0;
+      let partPairs = 0;
+      let placedParts = 0;
       for (const seed of SEEDS) {
         const random = seeded(seed);
         const models = Array.from({ length: MODELS }, () => boxesModel(random));
@@ -348,6 +352,33 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
             pose,
           );
           twins.query(
+            "part scans",
+            (index, held) => {
+              const posed = held.posed;
+              const cellX = posed.cellX[heldCell] ?? 0;
+              const cellZ = posed.cellZ[heldCell] ?? 0;
+              const asked: number[] = [];
+              const ignore = (owner: number): boolean => {
+                asked.push(owner);
+                return owner === moving || owner % 3 === 0;
+              };
+              const pairs: number[] = [];
+              index.overlappingParts(held, cellX, cellZ, heldCell, ignore, {
+                add: (owner, heldInstance, placedInstance) =>
+                  pairs.push(owner, heldInstance, placedInstance),
+              });
+              const parts: number[] = [];
+              index.placedPartsAt(cellX, cellZ, heldCell, ignore, {
+                part: (owner, placedInstance) => parts.push(owner, placedInstance),
+              });
+              partPairs += pairs.length / 3 / 2;
+              placedParts += parts.length / 2 / 2;
+              return { asked, pairs, parts };
+            },
+            local,
+            pose,
+          );
+          twins.query(
             "restingOn",
             (index, held) => {
               const under = index.restingOn(held, moving);
@@ -391,6 +422,8 @@ describe("the brick-layout volume index against the TypeScript volume index", ()
       expect(excused).toBeGreaterThan(MIN_EXCUSED);
       expect(resting).toBeGreaterThan(MIN_RESTING);
       expect(turnedByTrack).toBeGreaterThan(MIN_TURNED_BY_TRACK);
+      expect(partPairs).toBeGreaterThan(MIN_PART_PAIRS);
+      expect(placedParts).toBeGreaterThan(MIN_PLACED_PARTS);
     },
     TIMEOUT_MS,
   );

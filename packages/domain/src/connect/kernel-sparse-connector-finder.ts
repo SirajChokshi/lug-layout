@@ -101,6 +101,10 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     this.kernel.sparseChanged(this.finder);
   }
 
+  reach(): number {
+    return this.classes.reach();
+  }
+
   pinModels(models: ReadonlySet<ModelConnectors>): void {
     this.pinned = models;
     this.sendPins();
