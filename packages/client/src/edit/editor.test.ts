@@ -241,6 +241,7 @@ import {
   pinnedMirror,
   pinnedOmrModel,
   declareOutsideParts,
+  pinnedConnectors,
   servedConnectors,
   type OutsidePart,
   wholeLibraryImporter,
@@ -2009,6 +2010,11 @@ async function myBareNosedCoach(): Promise<Uint8Array> {
 }
 
 it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
+  const coachFile = declareOutsideParts("my-bare-nosed-coach.mpd", [
+    "ldraw:2878",
+    "ldraw:70720c01",
+    ...BARE_NOSED_COACH_MAGNETS,
+  ]);
   const sim = new InThreadSim();
   const { editor, backend, container } = await startEditor(
     [],
@@ -2027,12 +2033,12 @@ it("sets a user's coach with a coupler at its rear only on the rails and runs it
     },
   );
   drawOval(editor, backend);
-  const connectors = servedConnectors(container.get(PART_BUNDLE_LOADER));
+  const connectors = pinnedConnectors(container.get(PART_BUNDLE_LOADER));
   const magnets = await Promise.all(
     BARE_NOSED_COACH_MAGNETS.map(async (part) => [part, (await connectors.read(part)).kind]),
   );
   await editor.importModelFile({
-    name: "my-bare-nosed-coach.mpd",
+    name: coachFile,
     bytes: await myBareNosedCoach(),
   });
   const coach = editor.snapshot().modelImport?.item ?? "";

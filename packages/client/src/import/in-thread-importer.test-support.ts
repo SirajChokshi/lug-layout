@@ -278,6 +278,13 @@ export function servedConnectors(
   return { read: (partId) => loader.readPartConnectors(lod, partId) };
 }
 
+export function pinnedConnectors(
+  loader: IPartBundleLoader,
+  lod: BundleLod = "standard",
+): PartConnectorSource {
+  return { read: async (partId) => pinnedRecords(await loader.importContext(lod)).read(partId) };
+}
+
 export interface OutsidePart {
   readonly file: string;
   readonly part: string;
