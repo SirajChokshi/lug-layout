@@ -91,6 +91,7 @@ import geometryFacts from "../../../../docs/verified-facts/geometry.json" with {
 import trackCatalogFacts from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import {
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   exactRationalToFloat64,
@@ -27606,10 +27607,10 @@ async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Arra
   const entries = [...files.value].map(([name, bytes]) => {
     if (!name.endsWith(".json") || !name.includes("shard")) return { name, bytes };
     const shard = JSON.parse(UTF8.decode(bytes)) as {
-      placements?: Array<{ ref: string; yPlates: number }>;
+      placements?: Array<{ ref: string; pose: { height: number } }>;
     };
     for (const placement of shard.placements ?? []) {
-      if (placement.ref === ref) placement.yPlates += 1;
+      if (placement.ref === ref) placement.pose.height += PLATE_SIXTEENTHS;
     }
     return { name, bytes: new TextEncoder().encode(JSON.stringify(shard)) };
   });
