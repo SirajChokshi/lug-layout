@@ -52,6 +52,14 @@ const plan: PlanRecordV2 = {
       { x: -1280, z: 1920.2843137254902, kind: "dead-end" },
       { x: -1253.4314575050762, z: 2000, kind: "continues" },
     ],
+    isolatedLoops: [
+      {
+        pieces: [
+          [-2040.0482535107421, 0, 1280, -1239.9517464892579, 56, 2080],
+          [-1240, 0, 1600, -920, 56, 1680],
+        ],
+      },
+    ],
   },
 };
 
@@ -113,6 +121,7 @@ describe("plan archive files", () => {
       aisles: _aisles,
       joinedTables: _joined,
       markedEnds: _ends,
+      isolatedLoops: _loops,
       ...footprint
     } = plan.footprint;
     const obstacles = footprint.obstacles.filter((obstacle) => obstacle.kind === undefined);
@@ -125,7 +134,12 @@ describe("plan archive files", () => {
   });
 
   it("still read a plan file written at schema 2, before tables could be one top or ends be marked, migrated to the latest schema with its venue kept", () => {
-    const { joinedTables: _joined, markedEnds: _ends, ...footprint } = plan.footprint;
+    const {
+      joinedTables: _joined,
+      markedEnds: _ends,
+      isolatedLoops: _loops,
+      ...footprint
+    } = plan.footprint;
     const v2 = { ...plan, footprint };
     const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2, plan: v2 }));
     expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
@@ -174,6 +188,27 @@ describe("plan archive files", () => {
       { markedEnds: [{ x: -1280, z: 2000, kind: "buffer" }] },
       "plan.footprint.markedEnds.0.kind",
       'must be "continues" or "dead-end"',
+    ],
+    [
+      "an isolated loop with a piece listed twice",
+      {
+        isolatedLoops: [
+          {
+            pieces: [
+              [0, 0, 0, 20, 8, 20],
+              [0, 0, 0, 20, 8, 20],
+            ],
+          },
+        ],
+      },
+      "plan.footprint.isolatedLoops.0.pieces",
+      "must list each piece once, in ascending order",
+    ],
+    [
+      "an isolated loop's piece whose box is inside out",
+      { isolatedLoops: [{ pieces: [[20, 0, 0, 0, 8, 20]] }] },
+      "plan.footprint.isolatedLoops.0.pieces.0",
+      "must have each minimum at or below its maximum",
     ],
     [
       "an empty list of ends",

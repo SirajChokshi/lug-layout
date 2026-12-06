@@ -7,6 +7,7 @@ import { sha256Hex, type ObjectStore } from "./r2.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".bin": "application/octet-stream",
   ".glb": "model/gltf-binary",
   ".glyph": "application/octet-stream",
   ".json": "application/json",
