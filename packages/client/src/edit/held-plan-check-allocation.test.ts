@@ -76,6 +76,7 @@ const STARTED: BackendInfo = {
   adapter: "none",
   backgroundSrgb: 0,
   look: NO_LOOK,
+  shadows: false,
 };
 
 function startingBackend(): ISceneBackend {
