@@ -3017,7 +3017,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (flat) {
       this.measurePlanScale();
       this.plan.prepare(this.planScale);
-      this.planSelection.setScale(this.planScale[PLAN_LDU_PER_PX] ?? 0);
+      this.planSelection.setScale(this.planScale);
     }
     this.showGhostBody(!flat || !this.plan.drawsHeld());
     this.showVehiclesFor(flat);
