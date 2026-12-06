@@ -176,7 +176,7 @@ export type WholeClosureOf = (
   field: DragField,
   startOwner: number,
   goalOwner: number,
-) => ClosureResult;
+) => ClosureResult | null;
 
 export interface DragPress {
   readonly hitX: number;
@@ -360,6 +360,9 @@ export class TrackDrag {
   private target: number | null = null;
   private goal: Pose16 | null = null;
   private missStuds = 0;
+  private searchingJoin = false;
+  private hitX: number;
+  private hitZ: number;
   private revised = 0;
   private lastGoal: StrokeGoal | null = null;
   private solvingStart: Pose16 | null = null;
@@ -393,6 +396,8 @@ export class TrackDrag {
     private readonly skipOf: SmartSkipOf | null = null,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
+    this.hitX = press.hitX;
+    this.hitZ = press.hitZ;
     this.start = fromEnd === null ? null : ends.pose(fromEnd);
     this.field = field;
     this.seatsPending = seatsPending;
@@ -420,9 +425,25 @@ export class TrackDrag {
     return this.field.pieceOwner(this.ends.placement(end));
   }
 
+  get searching(): boolean {
+    return this.searchingJoin;
+  }
+
+  get currentField(): DragField {
+    return this.field;
+  }
+
   extend(hitX: number, hitZ: number): void {
-    this.revised++;
     this.stroke.extend(hitX, hitZ);
+    this.hitX = hitX;
+    this.hitZ = hitZ;
+    this.reroute();
+  }
+
+  reroute(): void {
+    const { hitX, hitZ } = this;
+    this.revised++;
+    this.searchingJoin = false;
     if (this.fromEnd === null) this.start = this.newRunStart();
     const start = this.start;
     if (!start) return;
@@ -528,7 +549,8 @@ export class TrackDrag {
     };
   }
 
-  private readonly closeWholeHere = (site: ClosureSite): ClosureResult => this.closeWhole(site);
+  private readonly closeWholeHere = (site: ClosureSite): ClosureResult | null =>
+    this.closeWhole(site);
 
   private joinOrWithhold(start: Pose16, followed: FollowedRun, goal: StrokeGoal): void {
     if (followed.joined) {
@@ -545,6 +567,10 @@ export class TrackDrag {
       this.site,
       this.closeWholeHere,
     );
+    if (join.kind === "searching") {
+      this.search(followed);
+      return;
+    }
     if (join.kind === "blocked" && studlessTopOf(join.blocker) !== NO_OBSTACLE) {
       this.withhold("unsupported", followed, join.blocker);
       return;
@@ -579,7 +605,16 @@ export class TrackDrag {
       this.closeWholeHere,
     );
     if (detour.kind === "exact") this.joined(detour.moves);
+    else if (detour.kind === "searching") this.search(short);
     else this.withhold("unsupported", short, top);
+  }
+
+  private search(followed: FollowedRun): void {
+    this.searchingJoin = true;
+    this.closure = null;
+    this.moves = followed.moves;
+    this.blockedMove = followed.blocked;
+    this.blocker = followed.blocker;
   }
 
   private joined(moves: ReadonlyArray<TrackMove>): void {
@@ -597,7 +632,7 @@ export class TrackDrag {
     this.blocker = joinBlocker === NO_OBSTACLE ? followed.blocker : joinBlocker;
   }
 
-  private closeWhole(site: ClosureSite): ClosureResult {
+  private closeWhole(site: ClosureSite): ClosureResult | null {
     const start = this.solvingStart;
     const goal = this.solvingGoal;
     if (!start || !goal) throw new Error("a whole closure needs the start and goal being joined");
@@ -605,6 +640,7 @@ export class TrackDrag {
     const cached = byGoal?.get(goal.pose);
     if (cached) return cached;
     const result = this.wholeClosure(start, goal.pose, this.field, site.startOwner, site.goalOwner);
+    if (result === null) return null;
     if (!byGoal) {
       byGoal = new Map();
       this.wholeClosures.set(start, byGoal);
