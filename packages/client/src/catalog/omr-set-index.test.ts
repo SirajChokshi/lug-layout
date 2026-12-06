@@ -1,7 +1,8 @@
 import { OMR_SETS_FORMAT, type OmrSetsFile } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
-import { OmrSetIndex, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import { OmrSetIndex, omrModelLabel, pinnedOmrModel, type OmrSetFilter } from "./omr-set-index.ts";
+import { OmrSetSearch, type OmrSetSearchView } from "./omr-set-search.ts";
 
 const BASE_URL = "https://mirror.test/models/";
 const sha = (digit: string): string => digit.repeat(64);
@@ -43,6 +44,10 @@ function numbers(index: OmrSetIndex, text: string): ReadonlyArray<string> {
   return index
     .search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG)
     .hits.map((set) => set.number);
+}
+
+function counts({ hits, sets, modelled }: OmrSetSearchView) {
+  return { listed: hits.map((set) => set.number), sets, modelled };
 }
 
 function variants(index: OmrSetIndex, text: string, inCatalog: ReadonlySet<string>) {
@@ -153,6 +158,35 @@ describe("OmrSetIndex", () => {
     expect(
       variants(index, "santa fe", new Set([`import:${sha("a")}`, `import:${sha("b")}`])),
     ).toEqual([]);
+  });
+
+  it("counts the sets with a model across the whole index, whatever a search or theme lists, in the view the Sets tab's hint reads", async () => {
+    const search = new OmrSetSearch({ loadOmrSets: () => Promise.resolve(FILE) });
+    const settled = (text: string, filter?: OmrSetFilter) =>
+      new Promise<OmrSetSearchView>((resolve) => {
+        const unsubscribe = search.subscribe(() => {
+          const view = search.view();
+          if (view.status === "loading") return;
+          unsubscribe();
+          resolve(view);
+        });
+        search.search(LibraryQuery.parse(text), NOTHING_IN_CATALOG, filter);
+      });
+    const setWithoutModel = await settled("60197");
+    const cityWithModelOnly = await settled("", { modelledOnly: true, theme: ["City"] });
+    const nineVolt = await settled("", { modelledOnly: false, theme: ["Train", "9V"] });
+
+    expect({
+      index: index.modelled,
+      setWithoutModel: counts(setWithoutModel),
+      cityWithModelOnly: counts(cityWithModelOnly),
+      nineVolt: counts(nineVolt),
+    }).toEqual({
+      index: 3,
+      setWithoutModel: { listed: ["60197-1"], sets: 4, modelled: 3 },
+      cityWithModelOnly: { listed: [], sets: 4, modelled: 3 },
+      nineVolt: { listed: ["10022-1", "4551-1"], sets: 4, modelled: 3 },
+    });
   });
 
   it("names the set and variant a file's SHA-256 pins, and nothing for a file it doesn't", () => {
