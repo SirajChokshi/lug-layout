@@ -500,11 +500,12 @@ export class WorldSession implements IWorldSession {
   private sheetSetWritesInFlight = 0;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private openSheetSets: SheetSetStore | null = null;
-  private unstoredSheetSets: {
+  private newestSheetSets: {
     readonly worldId: string;
     readonly record: StoredSheetSets;
-    readonly fileError: string;
+    readonly store: SheetSetStore;
   } | null = null;
+  private unstoredSheetSets: { readonly worldId: string; readonly fileError: string } | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
 
   constructor(
@@ -750,6 +751,7 @@ export class WorldSession implements IWorldSession {
 
   private canSave(): boolean {
     return (
+      this.lease !== null &&
       this.current !== null &&
       this.current.id !== null &&
       this.state.storageError === null &&
@@ -847,9 +849,14 @@ export class WorldSession implements IWorldSession {
   retrySave(): Promise<void> {
     return this.inFileQueue(async () => {
       await this.saveNow();
+      const newest = this.newestSheetSets;
       const unstored = this.unstoredSheetSets;
-      if (unstored !== null && unstored.worldId === this.current?.id) {
-        await this.storeSheetSets(unstored.worldId, unstored.record);
+      if (
+        unstored !== null &&
+        newest?.worldId === unstored.worldId &&
+        newest.store === this.openSheetSets
+      ) {
+        await this.storeSheetSets(newest.worldId, newest.record);
       }
     });
   }
@@ -1032,6 +1039,7 @@ export class WorldSession implements IWorldSession {
     this.plansDirty = false;
     this.saveFailed = false;
     this.lastSaveError = null;
+    this.newestSheetSets = null;
     this.unstoredSheetSets = null;
     this.update({ fileError: null });
     this.syncUnsaved();
@@ -1042,6 +1050,7 @@ export class WorldSession implements IWorldSession {
       load: () => this.repository.sheetSets(id),
       save: (record) => {
         if (this.state.readOnly || this.openSheetSets !== store) return;
+        this.newestSheetSets = { worldId: id, record, store };
         void this.storeSheetSets(id, record);
       },
     };
@@ -1060,16 +1069,16 @@ export class WorldSession implements IWorldSession {
       this.saves.announce(worldId);
       if (this.unstoredSheetSets?.worldId === worldId) this.sheetSetsStored(this.unstoredSheetSets);
     } catch (error) {
-      if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, record, error);
+      if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, error);
     } finally {
       this.sheetSetWritesInFlight -= 1;
       this.syncUnsaved();
     }
   }
 
-  private sheetSetsUnstored(worldId: string, record: StoredSheetSets, error: unknown): void {
+  private sheetSetsUnstored(worldId: string, error: unknown): void {
     const fileError = sheetSetSaveFailure(error);
-    this.unstoredSheetSets = { worldId, record, fileError };
+    this.unstoredSheetSets = { worldId, fileError };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
   }

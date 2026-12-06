@@ -310,6 +310,23 @@ export class ConnectionSolver {
     this.mates(model, pose, out, true);
   }
 
+  familyMates(family: number, model: ModelConnectors, pose: LatticePose, out: MateReport): void {
+    this.reinsertWithdrawn();
+    const finder = this.finders[family];
+    if (!finder) throw new RangeError(`no mate finder for family ${family}`);
+    out.clear();
+    finder.mates(model, pose, out);
+    out.assignFamily(0, family);
+  }
+
+  reach(): number {
+    let reach = 0;
+    for (let f = 0; f < this.finders.length; f++) {
+      reach = Math.max(reach, this.finders[f]?.reach() ?? 0);
+    }
+    return reach;
+  }
+
   joinsPart(
     model: ModelConnectors,
     pose: LatticePose,

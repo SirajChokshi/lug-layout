@@ -21,6 +21,7 @@ interface CommonMateFinder {
   ): boolean;
   count(model: ModelConnectors, pose: LatticePose): number;
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
+  reach(): number;
 }
 
 export interface PartNamingFinder extends CommonMateFinder {

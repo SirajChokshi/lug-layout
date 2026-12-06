@@ -13,7 +13,7 @@ import {
 } from "./lattice-frame.ts";
 import type { PlacementNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
-import { MateClasses } from "./mate-classes.ts";
+import { MateClasses, NO_CLASS } from "./mate-classes.ts";
 import { MODEL_CACHE_CONNECTORS, MODEL_CACHE_MODELS, ModelCache } from "./model-cache.ts";
 import type { MateReport } from "./mate-report.ts";
 import type { SnapMating } from "./mating.ts";
@@ -247,7 +247,57 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.stamp(model, pose, owner, false);
+    checkPose(pose);
+    const phases = this.preparedModel === model ? this.phases : this.preparedPhases.get(model);
+    if (phases !== undefined) this.stampWith(phases, model, pose, owner, false);
+    else if (this.classesKnown(model)) this.unstamp(model, pose, owner);
+    else this.stamp(model, pose, owner, false);
+  }
+
+  reach(): number {
+    return this.classes.reach();
+  }
+
+  private classesKnown(model: ModelConnectors): boolean {
+    for (let i = 0; i < model.count; i++) {
+      if (verticalSign(model.axis[i] ?? 0) === 0) continue;
+      const known = this.classes.knownClassOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
+      if (known === NO_CLASS) return false;
+    }
+    return true;
+  }
+
+  private unstamp(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    const rot = isRot90(pose.rot) ? pose.rot : 0;
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const x16 = sixteenths(pose.x);
+    const z16 = sixteenths(pose.z);
+    const baseY = pose.yPlates * PLATE_SIXTEENTHS;
+    for (let i = 0; i < model.count; i++) {
+      const axis = verticalSign(model.axis[i] ?? 0);
+      if (axis === 0) continue;
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o] ?? 0;
+      const mz = model.origin[o + 2] ?? 0;
+      const wx = x16 + cos * mx + sin * mz;
+      const wz = z16 - sin * mx + cos * mz;
+      if (phaseOf(wx) !== STUD_CENTRE_SIXTEENTHS || phaseOf(wz) !== STUD_CENTRE_SIXTEENTHS)
+        continue;
+      const x = (wx - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
+      const z = (wz - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
+      const mateClass = this.classes.knownClassOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
+      const provenance = provenanceOf(model.source[i] ?? 0, model.status[i] ?? 0);
+      const bucket = levelBucket(mateClass, axis, provenance);
+      const y = (model.origin[o + 1] ?? 0) + baseY;
+      const l = this.firstLevelFrom(bucket, y);
+      const found = l < (this.levelCount[bucket] ?? 0) && this.levelYs[bucket]?.[l] === y;
+      const level = found ? this.levelsOf[bucket]?.[l] : undefined;
+      if (!level) throw new RangeError(`no placed connector to remove at cell ${x}, ${z}`);
+      level.remove(x, z, owner);
+      this.use(provenance, -1);
+    }
+    this.revision++;
   }
 
   withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
@@ -460,12 +510,21 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   private stamp(model: ModelConnectors, pose: LatticePose, owner: number, adding: boolean): void {
     checkPose(pose);
     this.prepare(model);
-    const phases = this.phases;
+    this.stampWith(this.phases, model, pose, owner, adding);
+  }
+
+  private stampWith(
+    phases: PhaseGroups,
+    model: ModelConnectors,
+    pose: LatticePose,
+    owner: number,
+    adding: boolean,
+  ): void {
     const x16 = sixteenths(pose.x);
     const z16 = sixteenths(pose.z);
     const phaseX = phaseOf(x16);
     const phaseZ = phaseOf(z16);
-    const phase = this.phaseAt(pose.rot, phaseX, phaseZ);
+    const phase = this.phaseIn(phases, pose.rot, phaseX, phaseZ);
     if (phase === NO_PHASE) return;
     const cellX = (x16 - phaseX) / STUD_SIXTEENTHS;
     const cellZ = (z16 - phaseZ) / STUD_SIXTEENTHS;
@@ -549,7 +608,10 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   }
 
   private phaseAt(rot: number, phaseX: number, phaseZ: number): number {
-    const phases = this.phases;
+    return this.phaseIn(this.phases, rot, phaseX, phaseZ);
+  }
+
+  private phaseIn(phases: PhaseGroups, rot: number, phaseX: number, phaseZ: number): number {
     const key = partnerPhase(phaseX) * STUD_SIXTEENTHS + partnerPhase(phaseZ);
     let low = phases.phaseStart[rot] ?? 0;
     let high = (phases.phaseStart[rot + 1] ?? 0) - 1;

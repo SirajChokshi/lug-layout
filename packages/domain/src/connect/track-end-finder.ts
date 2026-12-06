@@ -110,6 +110,10 @@ export class TrackEndFinder implements PartNamingFinder {
 
   placedChanged(): void {}
 
+  reach(): number {
+    return 0;
+  }
+
   pinModels(): void {}
 
   proposeOnLattice(
