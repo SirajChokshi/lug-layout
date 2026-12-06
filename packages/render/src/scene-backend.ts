@@ -173,8 +173,9 @@ export interface GhostSprite {
 }
 
 export interface GhostGlyphs {
-  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const SIDE_MARK_PIN = 0;
