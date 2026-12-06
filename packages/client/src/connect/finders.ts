@@ -1,6 +1,6 @@
 import type {
-  LatticeStudFinder,
   MateFinder,
+  PlacementNamingFinder,
   SparseConnectorFinder,
   TrackEndFinder,
 } from "@brr/domain";
@@ -10,7 +10,7 @@ export const SPARSE_FAMILY = 1;
 export const TRACK_FAMILY = 2;
 
 export function solverFinders(
-  lattice: LatticeStudFinder,
+  lattice: PlacementNamingFinder,
   sparse: SparseConnectorFinder,
   track: TrackEndFinder,
 ): ReadonlyArray<MateFinder> {
