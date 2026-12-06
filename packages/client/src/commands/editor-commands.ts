@@ -185,7 +185,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   },
   {
     id: "cycle-fill-grid",
-    title: "Fill grid (8, 16, 32 studs)",
+    title: "Fill spacing (own size, 8, 16, 32 studs)",
     group: "Edit",
     keys: [{ key: "g", shift: true }],
     keywords: "fill area tile repeat paint grid step pitch",
