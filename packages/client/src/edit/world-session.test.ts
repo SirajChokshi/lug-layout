@@ -117,6 +117,7 @@ class StubSceneBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -786,7 +787,12 @@ describe("print sheet sets", () => {
     expect(session.view().world?.save).toBe("saved");
     expect(await repository.sheetSets("world-1")).toMatchObject({
       plans: {
-        "plan-0": [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }],
+        "plan-0": [
+          { name: "Main plan" },
+          { name: "Table setup sheets" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+        ],
       },
     });
   });
@@ -878,7 +884,7 @@ describe("print sheet sets", () => {
     const reloadedSets = reloaded.container.get(SHEET_SETS);
 
     expect({ names, fileError: session.view().fileError }).toEqual({
-      names: ["Main plan", "Table plan", "Yard sheet"],
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
       fileError: null,
     });
     await vi.waitFor(() =>
