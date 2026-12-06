@@ -61,10 +61,14 @@ function withJobRenamed(job: string, to: string): string {
 }
 
 function probeScope(guardOutput: string | null): RunScope {
-  const step =
+  return probeStepScope(
     guardOutput === null
       ? `      - uses: ./.github/actions/${PROBE_ACTION}\n`
-      : `      - if: \${{ needs.bundle.outputs.${guardOutput} != 'false' }}\n        uses: ./.github/actions/${PROBE_ACTION}\n`;
+      : `      - if: \${{ needs.bundle.outputs.${guardOutput} != 'false' }}\n        uses: ./.github/actions/${PROBE_ACTION}\n`,
+  );
+}
+
+function probeStepScope(step: string): RunScope {
   if (!workflow.includes(RUST_LINT_STEP))
     throw new Error("ci.yml's verify job has no lint:rust step");
   return runScope({
@@ -295,6 +299,19 @@ describe("run scope", () => {
       pipeline: { ...CODE_ONLY, verifyPipeline: true },
       unguarded: { ...CODE_ONLY, verifyRust: true, verifyPipeline: true },
     });
+  });
+
+  it("reads a verify step's guard across the lines it continues onto", () => {
+    expect(
+      probeStepScope(
+        [
+          "      - if: ${{ needs.bundle.outputs.verify-code != 'false' &&",
+          "          needs.bundle.outputs.verify-rust != 'false' }}",
+          `        uses: ./.github/actions/${PROBE_ACTION}`,
+          "",
+        ].join("\n"),
+      ),
+    ).toEqual({ ...CODE_ONLY, verifyRust: true });
   });
 
   it("counts as a Rust input every repository path a crate's sources name", () => {

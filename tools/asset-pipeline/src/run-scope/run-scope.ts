@@ -69,7 +69,7 @@ const CODE_STEP_GUARD = "outputs.verify-code";
 const PIPELINE_STEP_GUARD = "outputs.verify-pipeline";
 const VERIFY_JOB = "verify";
 const STEP_START = /^ {6}- /;
-const STEP_CONDITION = /^\s*(?:- )?if:\s*(.+)$/;
+const STEP_CONDITION = /^(\s*(?:- )?)if:(.*)$/;
 const RUN_COMMAND = /^\s*(?:- )?run:\s*(.+)$/;
 const PNPM_SCRIPT = /^pnpm\s+(?:run\s+)?([\w:-]+)\s*$/;
 const WORKSPACE_PATH = /(?:^|\s)((?:apps|packages|tools)\/[\w.@/-]+)/g;
@@ -276,10 +276,27 @@ function eitherFlags(a: VerifyFlags, b: VerifyFlags): VerifyFlags {
   };
 }
 
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
 function conditionOf(step: string): string | undefined {
-  for (const line of step.split("\n")) {
-    const condition = STEP_CONDITION.exec(line)?.[1];
-    if (condition) return condition;
+  const lines = step.split("\n");
+  for (const [at, line] of lines.entries()) {
+    const key = STEP_CONDITION.exec(line);
+    if (!key) continue;
+    const keyColumn = key[1]?.length ?? 0;
+    const value = [key[2] ?? ""];
+    for (const next of lines.slice(at + 1)) {
+      if (next.trim() === "") continue;
+      if (indentOf(next) <= keyColumn) break;
+      value.push(next);
+    }
+    const condition = value
+      .map((part) => part.trim())
+      .join(" ")
+      .trim();
+    return condition === "" ? undefined : condition;
   }
   return undefined;
 }
