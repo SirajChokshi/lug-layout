@@ -1,4 +1,7 @@
 import {
+  EACH_TABLE_AREA,
+  ROOM_AREA,
+  TABLES_AREA,
   MAX_OVERLAP_MM,
   MAX_PIXELS_PER_STUD,
   MIN_OVERLAP_MM,
@@ -15,6 +18,7 @@ import {
   type OrientationChoice,
   type PaperId,
   type PlanRegion,
+  type SheetArea,
   type SheetContent,
   type SheetDownload,
   type SheetFile,
@@ -94,9 +98,32 @@ function pixelsPerStudOf(value: string): PixelsPerStudChoice {
   return value === "" ? "auto" : Number(value);
 }
 
+interface AreaOption {
+  readonly id: string;
+  readonly label: string;
+  readonly area: SheetArea;
+}
+
+function areaId(area: SheetArea): string {
+  return area.kind === "table" ? `table:${area.tableId}` : area.kind;
+}
+
+function areaOptions(plan: PlanRegion): ReadonlyArray<AreaOption> {
+  const tables = plan.footprint.tables.map((table) => ({
+    area: { kind: "table", tableId: table.id } as const,
+    label: `Table ${table.number} only`,
+  }));
+  return [
+    { area: TABLES_AREA, label: "The tables" },
+    { area: EACH_TABLE_AREA, label: "Each table" },
+    { area: ROOM_AREA, label: "The room" },
+    ...tables,
+  ].map((option) => ({ ...option, id: areaId(option.area) }));
+}
+
 function requestOf(set: SheetSet): SheetRequest {
   return {
-    selection: { name: set.name, content: set.content, layers: set.layers },
+    selection: { name: set.name, content: set.content, area: set.area, layers: set.layers },
     layout: set.layout,
     format: set.format,
   };
@@ -142,7 +169,12 @@ export function PrintSheets({
   }
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
-  const add = (): void => setChosenId(sheetSets.add(plan.id).id);
+  const show = (id: string | null): void => {
+    setSaved([]);
+    setRefused([]);
+    setChosenId(id);
+  };
+  const add = (): void => show(sheetSets.add(plan.id).id);
   if (!chosen) {
     return (
       <section className="print-sheets" aria-label="Print sheets">
@@ -154,7 +186,11 @@ export function PrintSheets({
       </section>
     );
   }
-  const update = (patch: SheetSetPatch): void => sheetSets.update(plan.id, chosen.id, patch);
+  const update = (patch: SheetSetPatch): void => {
+    setSaved([]);
+    sheetSets.update(plan.id, chosen.id, patch);
+  };
+  const areas = areaOptions(plan);
   const { choices } = chosen;
   const mode = chosen.layout.kind;
   const choose = (patch: Partial<SheetLayoutChoices>): void =>
@@ -185,11 +221,7 @@ export function PrintSheets({
       <div className="plan-grid">
         <label className="mm-field">
           Sheet
-          <select
-            name="sheet-set"
-            value={chosen.id}
-            onChange={(event) => setChosenId(event.target.value)}
-          >
+          <select name="sheet-set" value={chosen.id} onChange={(event) => show(event.target.value)}>
             {sets.map((set) => (
               <option key={set.id} value={set.id}>
                 {set.name || "Untitled"}
@@ -219,6 +251,26 @@ export function PrintSheets({
                 {option.label}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="mm-field">
+          Area
+          <select
+            name="sheet-area"
+            value={areaId(chosen.area)}
+            onChange={(event) => {
+              const area = areas.find((option) => option.id === event.target.value)?.area;
+              if (area) update({ area });
+            }}
+          >
+            {areas.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+            {areas.some((option) => option.id === areaId(chosen.area)) ? null : (
+              <option value={areaId(chosen.area)}>A removed table</option>
+            )}
           </select>
         </label>
         <label className="mm-field">
@@ -399,7 +451,7 @@ export function PrintSheets({
           data-action="remove-sheet"
           onClick={() => {
             sheetSets.remove(plan.id, chosen.id);
-            setChosenId(null);
+            show(null);
           }}
         >
           Delete sheet
