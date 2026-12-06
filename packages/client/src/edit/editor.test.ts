@@ -11555,6 +11555,55 @@ it("checks headroom over the track a user's module raises on its own piers, coun
   });
 }, 120_000);
 
+it("reads a table seam crossed by the track a user's own model carries, and one crossed by laid track alone, as the one failing seam check, with no separate row for track across seams", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const seamX = 1280;
+  const rowZ = 1440;
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: seamX, maxZ: 2 * seamX });
+  plans.drawTable({ minX: seamX, minZ: 0, maxX: 2 * seamX, maxZ: 2 * seamX });
+  const halt = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const seamRows = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return planCoverage(plans, planId)
+      .rules.filter(({ label, failingLabel }) => `${label} ${failingLabel}`.includes("seams"))
+      .map(({ label, failingLabel, coverage, issues }) => ({
+        reads: coverage.kind === "failing" ? failingLabel : label,
+        coverage: coverage.kind,
+        issues: issues.map((issue) => issue.rule),
+      }));
+  };
+
+  await placer(editor, backend)(halt, seamX - 4 * STUD, rowZ);
+  const carriedAcross = await seamRows();
+  editor.undo(0);
+  trackDrawer(editor, backend)(
+    [seamX - ONE_STRAIGHT_LDU / 2, rowZ],
+    [seamX + ONE_STRAIGHT_LDU / 2, rowZ],
+  );
+  editor.chooseItem(null);
+  const laidAcross = await seamRows();
+
+  const oneFailingSeamCheck = [
+    { reads: "Across table seams", coverage: "failing", issues: ["trackSeam"] },
+  ];
+  expect({ carriedAcross, laidAcross, laidPieces: editor.dump().laidTrack.length }).toEqual({
+    carriedAcross: oneFailingSeamCheck,
+    laidAcross: oneFailingSeamCheck,
+    laidPieces: 1,
+  });
+}, 120_000);
+
 const CHAIN_ROW_Z = 320;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
 
