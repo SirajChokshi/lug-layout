@@ -910,6 +910,26 @@ function bottomOf(boxes: ReadonlyArray<Box>): number {
   return Math.max(...boxes.map((box) => box.y + box.height));
 }
 
+const BOX_SLACK_MM = 1e-9;
+
+function noteLabel(
+  text: string,
+  x: number,
+  z: number,
+  heightLdu: number,
+): PlanSheet["notes"][number] {
+  return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
+}
+
+function boxWithin(box: Box, clip: Box): boolean {
+  return (
+    box.x >= clip.x - BOX_SLACK_MM &&
+    box.y >= clip.y - BOX_SLACK_MM &&
+    box.x + box.width <= clip.x + clip.width + BOX_SLACK_MM &&
+    box.y + box.height <= clip.y + clip.height + BOX_SLACK_MM
+  );
+}
+
 describe("print notes on a table's own sheet", () => {
   const drawings = container.get(PLAN_DRAWING);
   const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
@@ -958,33 +978,19 @@ describe("print notes on a table's own sheet", () => {
     );
   }
 
-  function label(
-    text: string,
-    x: number,
-    z: number,
-    heightLdu: number,
-  ): PlanSheet["notes"][number] {
-    return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
-  }
-
-  function within(box: Box, clip: Box): boolean {
-    const slack = 1e-9;
-    return (
-      box.x >= clip.x - slack &&
-      box.y >= clip.y - slack &&
-      box.x + box.width <= clip.x + clip.width + slack &&
-      box.y + box.height <= clip.y + clip.height + slack
-    );
-  }
-
   it("prints a user's label 3 studs from its table's edge whole inside the table's drawing, moved in rather than cut at the edge", () => {
     if (!front) throw new Error("the region has a front table");
     const { surface } = front;
-    const near = label("Power here", surface.maxX - 3 * STUD_LDU, surface.minZ + 10 * STUD_LDU, 80);
+    const near = noteLabel(
+      "Power here",
+      surface.maxX - 3 * STUD_LDU,
+      surface.minZ + 10 * STUD_LDU,
+      80,
+    );
 
     const texts = tableSheet([near]).filter((text) => text.text === "Power here");
 
-    expect(texts.map(({ box, clip }) => clip !== null && within(box, clip))).toEqual([true]);
+    expect(texts.map(({ box, clip }) => clip !== null && boxWithin(box, clip))).toEqual([true]);
   });
 
   it("moves the table's name label on its own sheet clear of a note's text lying where the label would go", () => {
@@ -994,7 +1000,7 @@ describe("print notes on a table's own sheet", () => {
       texts.find((text) => text.text.startsWith(`${front.name} · `))?.box;
     const spot = nameOf(tableSheet([]));
     if (!spot) throw new Error("the table's name is labelled on its sheet");
-    const note = label(
+    const note = noteLabel(
       "Crew access",
       surface.minX + spot.x / mmPerLdu,
       surface.minZ + spot.y / mmPerLdu,
