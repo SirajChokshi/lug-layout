@@ -968,9 +968,15 @@ const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
   [0.5, 0, 0, 200, 0, -2, 0, 0, 0, 0, 1, 0],
 ];
 
-function handedChunk(): ChunkInstances {
+const HANDED_REBUILD_SHIFT_LDU = 20;
+
+function handedChunk(shiftX = 0): ChunkInstances {
   const count = HANDED_TRANSFORMS.length;
-  const matrices = Float32Array.from(HANDED_TRANSFORMS.flat());
+  const matrices = Float32Array.from(
+    HANDED_TRANSFORMS.flatMap((transform) =>
+      transform.map((value, i) => (i === TRANSLATION_X ? value + shiftX : value)),
+    ),
+  );
   return {
     originX: 0,
     originZ: 0,
@@ -1008,13 +1014,15 @@ function frontFacesOutward(geometry: BufferGeometry, matrix: Matrix4): boolean {
 
 function studMatrixOf(backend: ThreeSceneBackend, mesh: StudMesh, i: number): Matrix4 {
   const bases: StudBasisTable = backend["studBases"];
-  const basis = studBasisIndexOf(mesh.studBasisAndColorIndex.getX(i)) * STUD_BASIS_FLOATS;
+  const drawnBases = mesh.geometry.getAttribute("studBasisAndColorIndex");
+  const drawnTranslations = mesh.geometry.getAttribute("studTranslations");
+  const basis = studBasisIndexOf(drawnBases.getX(i)) * STUD_BASIS_FLOATS;
   const elements = Array.from(bases.columns.subarray(basis, basis + STUD_BASIS_FLOATS));
   return new Matrix4().fromArray([
     ...elements,
-    mesh.studTranslations.getX(i),
-    mesh.studTranslations.getY(i),
-    mesh.studTranslations.getZ(i),
+    drawnTranslations.getX(i),
+    drawnTranslations.getY(i),
+    drawnTranslations.getZ(i),
     1,
   ]);
 }
@@ -1038,7 +1046,7 @@ function inwardInstances(backend: ThreeSceneBackend): string[] {
 }
 
 it.each<ChunkTier>(["near", "mid"])(
-  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks, vehicles and the ghost",
+  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks as built and as rebuilt, vehicles and the ghost",
   (tier) => {
     const backend = edgeBackend();
     backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 20) }]);
@@ -1047,9 +1055,11 @@ it.each<ChunkTier>(["near", "mid"])(
     backend.setGhost(handedChunk());
 
     backend.forceTier(tier);
+    const built = inwardInstances(backend);
+    backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU));
 
     expect(drawnMeshes(backend).length).toBeGreaterThan(0);
-    expect(inwardInstances(backend)).toEqual([]);
+    expect({ built, rebuilt: inwardInstances(backend) }).toEqual({ built: [], rebuilt: [] });
   },
 );
 
@@ -2047,10 +2057,14 @@ function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
   });
 }
 
-function instancesText(attribute: BufferAttribute | null, count: number): string {
-  return attribute
-    ? Array.from(attribute.array.slice(0, count * attribute.itemSize)).join(",")
-    : "none";
+function instancesText(
+  attribute: BufferAttribute | InterleavedBufferAttribute | null,
+  count: number,
+): string {
+  if (!attribute) return "none";
+  return Array.from({ length: count * attribute.itemSize }, (_, k) =>
+    attribute.getComponent(Math.floor(k / attribute.itemSize), k % attribute.itemSize),
+  ).join(",");
 }
 
 function verticesText(geometry: BufferGeometry): string {
@@ -2065,7 +2079,7 @@ function chunkRowText(row: Object3D): string {
   const looks = `edge ${edgeIdOf(row)}, shadows ${String(row instanceof Mesh && row.castShadow)}/${String(row instanceof Mesh && row.receiveShadow)}`;
   if (row instanceof StudMesh) {
     const count = row.geometry.instanceCount;
-    return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.studTranslations, count)} bases ${instancesText(row.studBasisAndColorIndex, count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+    return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.geometry.getAttribute("studTranslations"), count)} bases ${instancesText(row.geometry.getAttribute("studBasisAndColorIndex"), count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
   }
   if (row instanceof ColorIndexedMesh) {
     return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} coloured ${instancesText(row.instanceColor, row.count)} indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
