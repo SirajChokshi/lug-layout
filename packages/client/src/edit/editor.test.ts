@@ -147,10 +147,8 @@ import {
   commandEnabled,
   commandForKey,
   pickPlacement,
-  runCommand,
   runEditorAction,
   type CommandId,
-  type ShowcaseCommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
@@ -5034,36 +5032,30 @@ it("says what each edit, undo and redo did, names the step the Undo button takes
   });
 }, 120_000);
 
-it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, and stays quiet for keys that fall back or pan", async () => {
+it("says why a key does nothing: PageUp on a placed model, O outside Draw track, Ctrl+D on a mixed selection, Delete in the showcase view and Shift+P with no train, says it once while a key is held, and stays quiet for keys that fall back or pan", async () => {
   const { editor, backend, container } = await startEditor([]);
   const outcomes = container.get(OUTCOMES);
   const play = container.get(TRAIN_PLAY);
-  const services = {
-    editor,
-    camera: container.get(EDITOR_CAMERA),
-    play,
-    hotbar: container.get(HOTBAR),
-    outcomes,
-    showcase: { on: false, run: () => {} },
-  };
-  const showcasing = { ...services, showcase: { on: true, run: () => {} } };
+  const showcase = container.get(SHOWCASE);
+  const input = container.get(INPUT_CONTROLLER);
   const press = (
     key: string,
-    held: { readonly shift?: boolean; readonly mod?: boolean } = {},
-    using = services,
+    held: { readonly shift?: boolean; readonly mod?: boolean; readonly repeat?: boolean } = {},
   ) => {
     const before = outcomes.latest()?.serial ?? 0;
-    const input = {
+    const keyPress = {
       key,
       ctrlKey: held.mod ?? false,
       metaKey: false,
       shiftKey: held.shift ?? false,
       altKey: false,
+      repeat: held.repeat ?? false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
     };
-    const match = commandForKey(input, false, (id) =>
-      commandEnabled(id, editor.snapshot(), play.snapshot()),
-    );
-    if (match) runCommand(using, match, 0);
+    input.keyDown(keyPress);
+    input.keyUp(keyPress);
     const latest = outcomes.latest();
     return latest && latest.serial !== before ? saidLast(outcomes) : null;
   };
@@ -5075,16 +5067,27 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
   const quietWithNothingSelected = { arrow: press("ArrowLeft"), space: press(" ") };
   selectAt(editor, backend, 0, 0);
   const pageUp = press("PageUp");
+  const pageUpHeld = press("PageUp", { repeat: true });
   const gap = press("o");
   toggleAt(editor, backend, [1280, 0]);
   const placeMore = press("d", { mod: true });
-  const deleteInShowcase = press("Delete", {}, showcasing);
+  showcase.setOn(true);
+  const deleteInShowcase = press("Delete");
+  showcase.setOn(false);
   editor.chooseItem(null);
   const run = press("P", { shift: true });
   await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
 
   expect(posesOf(editor)).toEqual(posesBefore);
-  expect({ quietWithNothingSelected, pageUp, gap, placeMore, deleteInShowcase, run }).toEqual({
+  expect({
+    quietWithNothingSelected,
+    pageUp,
+    pageUpHeld,
+    gap,
+    placeMore,
+    deleteInShowcase,
+    run,
+  }).toEqual({
     quietWithNothingSelected: { arrow: null, space: null },
     pageUp: {
       status: "refused",
@@ -5092,6 +5095,7 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
       detail:
         "PageUp and PageDown set the height of track you're drawing (press T); placed track and models keep their height for now",
     },
+    pageUpHeld: null,
     gap: {
       status: "refused",
       headline: "Close nearest gap",
@@ -5115,26 +5119,14 @@ it("drops the refusals made in the showcase view from the outcome line when Esc 
   const { editor, backend, container } = await startEditor([]);
   const outcomes = container.get(OUTCOMES);
   const showcase = container.get(SHOWCASE);
-  const play = container.get(TRAIN_PLAY);
-  const camera = container.get(EDITOR_CAMERA);
-  const hotbar = container.get(HOTBAR);
-  const run = (id: ShowcaseCommandId) => showcase.setOn(id === "toggle-showcase");
-  const press = (key: string) => {
-    const on = showcase.snapshot().on;
-    const input = { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false };
-    const match = commandForKey(input, false, (id) =>
-      commandEnabled(id, editor.snapshot(), play.snapshot(), on),
-    );
-    if (match)
-      runCommand({ editor, camera, play, hotbar, outcomes, showcase: { on, run } }, match, 0);
-  };
+  const input = container.get(INPUT_CONTROLLER);
   await placer(editor, backend)(BASEPLATE, 0, 0);
   editor.chooseItem(null);
   selectAt(editor, backend, 0, 0);
-  press("h");
-  press("Delete");
+  pressKey(input, "h");
+  pressKey(input, "Delete");
   const shownInShowcase = outcomes.shown().at(-1)?.text.detail ?? null;
-  press("Escape");
+  pressKey(input, "Escape");
 
   expect({
     showcase: showcase.snapshot().on,

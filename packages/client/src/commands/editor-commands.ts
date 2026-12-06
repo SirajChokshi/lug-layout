@@ -7,7 +7,7 @@ import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { LatticeCell } from "../input/keyboard-aim.ts";
 import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
-import { KEY_FOR_SLOT, type IHotbar } from "./hotbar.ts";
+import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
 import { REASON, type ReasonCode } from "../outcomes/outcome-codes.ts";
@@ -1708,40 +1708,6 @@ export function runEditorAction(
       throw new Error(`unhandled editor action ${String(unhandled)}`);
     }
   }
-}
-
-export interface CommandServices {
-  readonly editor: IEditor;
-  readonly camera: IEditorCamera;
-  readonly play: ITrainPlay;
-  readonly hotbar: IHotbar;
-  readonly outcomes: IOutcomes;
-  readonly showcase: ShowcaseKeys;
-}
-
-export interface ShowcaseKeys {
-  readonly on: boolean;
-  readonly run: (id: ShowcaseCommandId) => void;
-}
-
-export function runCommand(
-  services: CommandServices,
-  match: CommandMatch,
-  eventTimeMs: number,
-  repeat = false,
-): boolean {
-  const { editor, camera, play, hotbar, outcomes, showcase } = services;
-  if (isShellCommand(match.id)) return false;
-  const block = commandBlocker(match.id, editor.snapshot(), play.snapshot(), showcase.on);
-  if (block !== null) {
-    if (!repeat) reportBlockedCommand(outcomes, match.id, block);
-    return false;
-  }
-  if (match.id === "pick-slot") hotbar.pick(match.slot);
-  else if (isShowcaseCommand(match.id)) showcase.run(match.id);
-  else if (isPlayCommand(match.id)) runPlayAction(play, match.id);
-  else runEditorAction(editor, camera, match.id, eventTimeMs);
-  return true;
 }
 
 export function runPlayAction(play: ITrainPlay, id: PlayCommandId): void {
