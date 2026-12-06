@@ -4797,12 +4797,12 @@ it("exports a print sheet whose table was deleted as the plan's tables, the way 
   const importing = await storingEditor(new IDBFactory());
 
   expect(await importing.editor.importWorld(bytes)).toBe(true);
-  const written = archive.ok
+  const exported = archive.ok
     ? archive.value.manifest.sheets?.[0]?.sets.find((record) => record.name === "Second table")
     : undefined;
   await vi.waitFor(() =>
     expect({
-      written: written?.area ?? null,
+      written: exported?.area ?? null,
       imported: importing.container
         .get(SHEET_SETS)
         .sets(importing.container.get(PLAN_SERVICE).activePlanId() ?? "")
