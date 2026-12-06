@@ -58,13 +58,33 @@ it("splits a layout into one file per top-level submodel line and one for the ma
   const parts = layoutParts(compiler, "my-layout.mpd", BLUEBRICK_STYLE_LAYOUT);
 
   expect(
-    parts.map(({ name, text }) => ({ name, sections: [...mpdSections(text).keys()] })),
+    parts.map(({ name, text, placedAt }) => ({
+      name,
+      sections: [...mpdSections(text).keys()],
+      placedAt: placedAt && `${placedAt.position.join(" ")} ${placedAt.turn.join(" ")}`,
+    })),
   ).toEqual([
-    { name: "my-layout.mpd", sections: ["my layout.ldr", "tile.dat"] },
-    { name: "Grid.ldr", sections: ["my layout.ldr", "grid.ldr"] },
-    { name: "Station.ldr", sections: ["my layout.ldr", "station.ldr", "roof.ldr", "tile.dat"] },
-    { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
-    { name: "Shed.ldr", sections: ["my layout.ldr", "shed.ldr"] },
+    { name: "my-layout.mpd", sections: ["my layout.ldr", "tile.dat"], placedAt: null },
+    {
+      name: "Grid.ldr",
+      sections: ["my layout.ldr", "grid.ldr"],
+      placedAt: "0 0 0 1 0 0 0 1 0 0 0 1",
+    },
+    {
+      name: "Station.ldr",
+      sections: ["my layout.ldr", "station.ldr", "roof.ldr", "tile.dat"],
+      placedAt: "80 0 0 0 0 1 0 1 0 -1 0 0",
+    },
+    {
+      name: "Shed.ldr",
+      sections: ["my layout.ldr", "shed.ldr"],
+      placedAt: "-80 -24 40 1 0 0 0 1 0 0 0 1",
+    },
+    {
+      name: "Shed.ldr",
+      sections: ["my layout.ldr", "shed.ldr"],
+      placedAt: "0 0 -80 1 0 0 0 1 0 0 0 1",
+    },
   ]);
   expect(parts.flatMap(({ text }) => drawnInstances(compiler.readModel(text))).toSorted()).toEqual(
     drawnInstances(compiler.readModel(BLUEBRICK_STYLE_LAYOUT)).toSorted(),
@@ -80,6 +100,6 @@ it("keeps a file without submodels whole, as one part named after the file", () 
   ].join("\n");
 
   expect(layoutParts(compiler, "two-bricks.ldr", plain)).toEqual([
-    { name: "two-bricks.ldr", text: plain },
+    { name: "two-bricks.ldr", text: plain, placedAt: null },
   ]);
 });

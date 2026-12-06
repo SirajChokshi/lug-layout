@@ -19,7 +19,6 @@ use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
-use brick_compile::wire;
 use brick_compile::{
     compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
 };
@@ -40,6 +39,7 @@ use crate::reply::{
 };
 use crate::request::{GlyphInputs, InlineCheck, Operation, Range, VehicleInputs};
 use crate::tracking::TrackingLibrary;
+use crate::wire;
 
 #[derive(Default)]
 pub struct Session {

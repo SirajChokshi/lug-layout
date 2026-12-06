@@ -31,6 +31,7 @@ export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   "tools/asset-pipeline/section-vocabulary.json",
   "tools/asset-pipeline/shadow-library.json",
   WASM_PARITY_KEY_MODULE,
+  "tools/asset-pipeline/third-party-track.json",
   "tools/e2e/package.json",
   "tools/e2e/src/library-bake-parity.ts",
   "tools/e2e/src/library-bake-rolling.ts",

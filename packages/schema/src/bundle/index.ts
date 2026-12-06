@@ -159,6 +159,26 @@ export const ThirdPartyProvenance = v.object({
 });
 export type ThirdPartyProvenance = v.InferOutput<typeof ThirdPartyProvenance>;
 
+export const TrackEndFace = v.pipe(
+  v.object({
+    from: ExactRationalText,
+    to: ExactRationalText,
+    status: PoseStatus,
+    provenance: v.optional(
+      v.pipe(
+        v.string(),
+        v.description(
+          "where the face was measured, when not by the pipeline: an import names the user's own part it measured, by its custom: id",
+        ),
+      ),
+    ),
+  }),
+  v.description(
+    "the end face this connector shows, across the end in LDU from the track centreline at the end, inner side (toward the curve's centre) first: measured from the part's own end-face polygons and identified to sixteenths within 0.0005 LDU per coordinate; unverified until verify-ldraw-facts records it",
+  ),
+);
+export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
+
 export const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -166,6 +186,7 @@ export const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
     ...connector,
@@ -1387,6 +1408,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  catalogPack: v.optional(FileRef),
   partTable: FileRef,
   creditTable: FileRef,
   thumbnails: v.array(BundleThumbnail),
@@ -1490,7 +1512,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 2;
+export const LIBRARY_PARTS_FORMAT = 3;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1498,6 +1520,8 @@ export const LibraryPartColumns = v.strictObject({
   category: v.array(Count),
   keywords: v.array(v.array(v.string())),
   rebrickable: v.array(v.string()),
+  group: v.array(v.nullable(Count)),
+  uses: v.array(Count),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
   inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
@@ -1509,15 +1533,18 @@ export const LibraryPartsFile = v.pipe(
     format: v.literal(LIBRARY_PARTS_FORMAT),
     sources: v.record(v.string(), CrosswalkSourcePin),
     categories: v.array(v.string()),
+    groups: v.array(v.string()),
     parts: LibraryPartColumns,
   }),
-  v.check(({ categories, parts }) => {
+  v.check(({ categories, groups, parts }) => {
     const count = parts.id.length;
     const perPart = [
       parts.title,
       parts.category,
       parts.keywords,
       parts.rebrickable,
+      parts.group,
+      parts.uses,
       parts.colorCount,
       parts.inventoryCount,
     ];
@@ -1525,7 +1552,8 @@ export const LibraryPartsFile = v.pipe(
     return (
       perPart.every((column) => column.length === count) &&
       parts.colors.length === colors &&
-      parts.category.every((category) => category < categories.length)
+      parts.category.every((category) => category < categories.length) &&
+      parts.group.every((group) => group === null || group < groups.length)
     );
   }, "library part columns are inconsistent"),
 );
@@ -2142,6 +2170,7 @@ export const ImportedTrackPiece = v.object({
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      endFace: v.optional(TrackEndFace),
     }),
   ),
   routes: v.array(
@@ -2156,6 +2185,14 @@ export const ImportedTrackPart = v.pipe(
     part: v.string(),
     unreadable: v.optional(v.string()),
     faceEnds: v.optional(Count),
+    measuredEnds: v.optional(
+      v.pipe(
+        Count,
+        v.description(
+          "end faces measured from the part's own mesh as a curve's, by the pipeline's measured-curve path, when the face rule finds none",
+        ),
+      ),
+    ),
     gate: v.optional(v.array(v.object({ riders: v.array(Count), reason: v.nullable(v.string()) }))),
     refusal: v.optional(v.string()),
     piece: v.optional(ImportedTrackPiece),
@@ -2682,6 +2719,7 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
 
 export {
   ElementExistence,

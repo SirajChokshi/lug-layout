@@ -53,9 +53,6 @@ pub mod track_piece;
 pub mod vehicle;
 pub mod voxel;
 pub mod wheelset;
-pub mod wire {
-    include!(concat!(env!("OUT_DIR"), "/wire.rs"));
-}
 pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};

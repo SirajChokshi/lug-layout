@@ -1,3 +1,4 @@
+use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
     Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
@@ -9,7 +10,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -42,10 +43,11 @@ const POSE_WORDS: usize = 4;
 
 pub struct State {
     layout: Option<Layout>,
-    words: Vec<u32>,
+    pub(crate) words: Vec<u32>,
+    pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
-    floats: Vec<f64>,
-    out: Vec<u32>,
+    pub(crate) out: Vec<u32>,
+    pub(crate) tracks: Tracks,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -122,9 +124,10 @@ impl State {
         Self {
             layout,
             words: Vec::new(),
-            text: Vec::new(),
             floats: Vec::new(),
+            text: Vec::new(),
             out: Vec::new(),
+            tracks: Tracks::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -139,13 +142,6 @@ impl State {
 
     pub fn from_plugins(plugins: Option<LayoutPlugins>) -> Self {
         Self::new(plugins.and_then(|plugins| Layout::new(plugins).ok()))
-    }
-
-    pub fn floats(&mut self, length: usize) -> usize {
-        if self.floats.len() < length {
-            self.floats.resize(length, 0.0);
-        }
-        self.floats.as_mut_ptr() as usize
     }
 
     pub fn solids_reset(&mut self, primitives: usize) -> i32 {
@@ -457,6 +453,13 @@ impl State {
         self.words.as_mut_ptr() as usize
     }
 
+    pub fn floats(&mut self, length: usize) -> usize {
+        if self.floats.len() < length {
+            self.floats.resize(length, 0.0);
+        }
+        self.floats.as_mut_ptr() as usize
+    }
+
     pub fn text(&mut self, length: usize) -> usize {
         if self.text.len() < length {
             self.text.resize(length, 0);
@@ -737,6 +740,10 @@ pub struct Aim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::track::{
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
+        NO_RUN, ODD_OUTLINE,
+    };
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::{
@@ -744,6 +751,7 @@ mod tests {
         Section, Shape, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use brick_track::HEADINGS;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 
@@ -1358,5 +1366,132 @@ mod tests {
         assert_eq!(state.release(), LOADED);
         assert_eq!(state.clear(), LOADED);
         assert_eq!(state.place(1, 2), BAD_ID);
+    }
+
+    const STAGED_FRAMES: usize = 4096;
+
+    fn begin_on(kit: i32, clearance: i32, studless_tops: i32, words: usize) -> Begin {
+        Begin {
+            kit: kit as u32,
+            clearance: clearance as u32,
+            studless_tops: studless_tops as u32,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: -1,
+            goal_owner: -1,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_track_staging_counting_more_frames_or_runs_than_it_holds_without_reserving_and_keeps_beginning(
+    ) {
+        let mut state = State::new(None);
+        let lengths = STAGED_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.floats(KIT_HEADER_FLOATS.max(ENDS_FLOATS));
+        let (status, bytes) =
+            bytes_allocated_by(|| state.track_kit_new(STAGED_FRAMES, KIT_HEADER_FLOATS));
+        assert_eq!(
+            (status, bytes),
+            (BAD_TRACK_STAGING, 0),
+            "frames past the floats"
+        );
+        let kit = state.track_kit_new(0, KIT_HEADER_FLOATS);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        for runs in [0x1000_0000, u32::MAX] {
+            let staged = [NO_RUN, runs];
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let (status, bytes) = bytes_allocated_by(|| {
+                state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()))
+            });
+            assert_eq!((status, bytes), (BAD_TRACK_STAGING, 0), "{runs} runs");
+        }
+        let no_runs = [NO_RUN, 0];
+        state.words[..no_runs.len()].copy_from_slice(&no_runs);
+        assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const KIT_FRAMES: usize = 1;
+    const SQUARE: [f64; 8] = [0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0];
+
+    fn stage_kit(state: &mut State, first_outline: usize) -> usize {
+        let lengths = KIT_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.words[0] = first_outline as u32;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        state.floats(floats);
+        state.floats[..floats].fill(0.0);
+        floats
+    }
+
+    #[test]
+    fn refuses_a_staged_run_naming_a_frame_the_kit_lacks_and_keeps_beginning_runs_within_it() {
+        let mut state = State::new(None);
+        let floats = stage_kit(&mut state, 0);
+        let kit = state.track_kit_new(KIT_FRAMES, floats);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        let lacked = KIT_FRAMES as u32;
+        let stagings: [(&str, Vec<u32>, bool); 3] = [
+            ("the algebraic run", vec![1, lacked, 0], false),
+            ("a run within the turns", vec![NO_RUN, 1, 1, lacked], false),
+            ("runs within the kit", vec![1, 0, 1, 1, 0], true),
+        ];
+        state.floats(ENDS_FLOATS);
+        for (named_by, staged, accepted) in stagings {
+            state.words(staged.len());
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let status = state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()));
+            assert_eq!(
+                (named_by, status >= 0, status.min(0)),
+                (
+                    named_by,
+                    accepted,
+                    if accepted { 0 } else { FRAME_NOT_IN_KIT }
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_clearance_outline_or_float_count_of_odd_length_and_keeps_the_outlines_it_had() {
+        let mut state = State::new(None);
+        let clearance = state.clearance_new() as u32;
+        state.floats(SQUARE.len() + 1);
+        state.floats[..SQUARE.len()].copy_from_slice(&SQUARE);
+        state.words(1);
+        let whole = SQUARE.len();
+        for (length, floats) in [
+            (whole - 1, whole - 1),
+            (whole - 1, whole),
+            (whole, whole + 1),
+        ] {
+            state.words[0] = length as u32;
+            assert_eq!(
+                (
+                    state.clearance_add(clearance, 1, floats),
+                    state.clearance_count(clearance)
+                ),
+                (ODD_OUTLINE, 0),
+                "an outline of {length} floats in {floats}"
+            );
+        }
+        state.words[0] = whole as u32;
+        assert_eq!(state.clearance_add(clearance, 1, whole), 1);
+    }
+
+    #[test]
+    fn refuses_a_kit_staging_an_outline_of_odd_length_and_keeps_making_kits() {
+        let mut state = State::new(None);
+        let odd = stage_kit(&mut state, SQUARE.len() - 1);
+        assert_eq!(state.track_kit_new(KIT_FRAMES, odd), ODD_OUTLINE);
+        let even = stage_kit(&mut state, SQUARE.len());
+        assert!(state.track_kit_new(KIT_FRAMES, even) >= 0);
     }
 }
