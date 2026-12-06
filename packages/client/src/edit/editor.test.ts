@@ -599,6 +599,7 @@ class HeadlessBackend implements ISceneBackend {
   ghostPlanSprite: number | null = null;
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
+  ghostParts: ReadonlyArray<string> = [];
   ghostMarks: ReadonlyArray<number> = [];
   ghostStudMarks: ReadonlyArray<number> = [];
   ghostStudColors: ReadonlyArray<number> = [];
@@ -611,7 +612,6 @@ class HeadlessBackend implements ISceneBackend {
     sides?: GhostSideMarks | null,
   ): void {
     this.ghostInstances = model?.count ?? 0;
-    this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
     this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
     this.ghostStudColors = model
       ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
@@ -619,6 +619,12 @@ class HeadlessBackend implements ISceneBackend {
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
+    this.ghostParts = model
+      ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
+      : [];
+    this.ghostMarks = glyphs?.parts
+      ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
+      : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
@@ -8144,6 +8150,103 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
     after && before ? after.pieces - before.pieces + 1 : -1,
   );
+}, 240_000);
+
+function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
+  return counts;
+}
+
+function refsChange(
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+): { readonly added: ReadonlyMap<string, number>; readonly removed: ReadonlyArray<string> } {
+  const was = refCounts(before);
+  const now = refCounts(after);
+  const added = new Map<string, number>();
+  const removed: string[] = [];
+  for (const ref of new Set([...was.keys(), ...now.keys()])) {
+    const delta = (now.get(ref) ?? 0) - (was.get(ref) ?? 0);
+    if (delta > 0) added.set(ref, delta);
+    for (let i = delta; i < 0; i++) removed.push(ref);
+  }
+  return { added, removed };
+}
+
+function heldTrackStroke(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  catalog: IPlaceableCatalog,
+  points: ReadonlyArray<readonly [number, number]>,
+) {
+  const [first, ...rest] = points;
+  if (!first) throw new Error("a stroke has at least one point");
+  const before = laidRefs(editor);
+  backend.aim(...first);
+  editor.pointerMove(0, 0);
+  expect(editor.dragStart(0, 0)).toBe(true);
+  for (const point of rest) {
+    backend.aim(...point);
+    editor.dragMove(0, 0);
+  }
+  const { title, detail } = toolHints(editor.snapshot());
+  const lifted = backend.ghostMarks.flatMap((mark, i) =>
+    mark === GHOST_PART_LIFTED
+      ? [`${backend.ghostParts[i]} ${catalog.colors().codeAt(backend.ghostColors[i] ?? 0)}`]
+      : [],
+  );
+  editor.dragEnd(0, 0, 0);
+  return { title, detail, lifted, ...refsChange(before, laidRefs(editor)) };
+}
+
+it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run its hint names the catalog crossing or switch it lays, counts the other pieces and the straights it replaces, and its ghost marks those laid straights as lifted, as release then lifts them", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const crossing = heldTrackStroke(editor, backend, catalog, [
+    [72 * STUD, -40 * STUD],
+    [72 * STUD, 40 * STUD],
+  ]);
+  editor.undo(0);
+  const branch = heldTrackStroke(editor, backend, catalog, [
+    [40 * STUD, 10],
+    [70 * STUD, 10 * STUD],
+    [110 * STUD, 40 * STUD],
+  ]);
+  const liftedStraight = `${PLASTIC_STRAIGHT} ${LIFTED_GHOST_CODE}`;
+
+  expect({ crossing, branch }).toEqual({
+    crossing: {
+      title: "Laying crossing 32087 and 4 straights",
+      detail: "replaces 1 straight",
+      lifted: [liftedStraight],
+      added: new Map([
+        [NINE_VOLT_STRAIGHT, 4],
+        [NINE_VOLT_CROSSING, 1],
+      ]),
+      removed: [PLASTIC_STRAIGHT],
+    },
+    branch: {
+      title: "Laying switch 75541, 1 straight and 2 curves",
+      detail: "replaces 2 straights",
+      lifted: [liftedStraight, liftedStraight],
+      added: new Map([
+        [RIGHT_SWITCH, 1],
+        [NINE_VOLT_STRAIGHT, 1],
+        [NINE_VOLT_CURVE, 2],
+      ]),
+      removed: [PLASTIC_STRAIGHT, PLASTIC_STRAIGHT],
+    },
+  });
 }, 240_000);
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
@@ -19507,8 +19610,8 @@ it("with Smart track on, a stroke across the run drawn off a user's own track fi
 
   expect(editor.snapshot().track?.smart).toBe(true);
   expect(drawing).toEqual({
-    title: "Laying 4 pieces",
-    detail: "replaces 1 piece; 1 piece would overhang the tables; 3 pieces would cross a seam",
+    title: "Laying crossing 32087 and 3 straights",
+    detail: "replaces 1 straight; 1 piece would overhang the tables; 3 pieces would cross a seam",
   });
   expect({
     crossings: laid.filter((ref) => ref === NINE_VOLT_CROSSING).length,

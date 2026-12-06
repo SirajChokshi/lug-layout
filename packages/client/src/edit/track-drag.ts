@@ -1,3 +1,4 @@
+import type { PieceKind } from "@brr/schema/bundle";
 import {
   NO_OBSTACLE,
   RUN_CROSSING,
@@ -54,6 +55,21 @@ export type TrackBlockView =
   | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
   | { readonly kind: "locked"; readonly layer: string };
 
+export interface PieceCount {
+  readonly kind: PieceKind;
+  readonly count: number;
+}
+
+export interface NamedPieceCount extends PieceCount {
+  readonly part: string;
+}
+
+export interface SmartPieces {
+  readonly inserted: ReadonlyArray<NamedPieceCount>;
+  readonly leads: ReadonlyArray<PieceCount>;
+  readonly lifted: ReadonlyArray<PieceCount>;
+}
+
 export function trackBlockText(block: TrackBlockView): string {
   switch (block.kind) {
     case "track":
@@ -106,6 +122,7 @@ export interface TrackDragView {
   readonly pieces: number;
   readonly straights: number;
   readonly curves: number;
+  readonly smart: SmartPieces | null;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlockView | null;
@@ -638,6 +655,7 @@ export class TrackDrag {
       pieces: moves.length,
       straights,
       curves: moves.length - straights,
+      smart: null,
       missStuds: this.missStuds,
       closure: this.closure,
       blocked: route.blocked,

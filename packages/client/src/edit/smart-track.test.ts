@@ -48,8 +48,10 @@ import {
   drawCorpusStroke,
   type StudPoint,
 } from "./stroke-corpus.test-support.ts";
+import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
-import { TrackDrawing } from "./track-drawing.ts";
+import type { PieceCount } from "./track-drag.ts";
+import { TrackDrawing, type PreviewGhost } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -130,9 +132,9 @@ function layLine(
   heading: number,
   count: number,
   yPlates = 0,
-  id = STRAIGHT,
+  straightId = STRAIGHT,
 ): void {
-  const straight = pieceIndex(id);
+  const straight = pieceIndex(straightId);
   const along = heading === 0 ? [1, 0] : [0, 1];
   for (let i = 0; i < count; i++) {
     const pose = studPose(
@@ -160,6 +162,28 @@ function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
   });
 }
 
+function placedText(partIndex: number, xLdu: number, zLdu: number): string {
+  return `${bundle.parts[partIndex]?.id ?? partIndex} ${xLdu.toFixed(1)} ${zLdu.toFixed(1)}`;
+}
+
+function liftedMarks(ghost: PreviewGhost | null): ReadonlyArray<string> {
+  if (!ghost) return [];
+  const { instances, glyphs } = ghost;
+  const marked: string[] = [];
+  for (let i = 0; i < instances.count; i++) {
+    if (glyphs.parts?.[i] !== GHOST_PART_LIFTED) continue;
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    marked.push(
+      placedText(
+        instances.partIndex[i] ?? -1,
+        instances.originX + (instances.matrices[o + 3] ?? 0),
+        instances.originZ + (instances.matrices[o + 11] ?? 0),
+      ),
+    );
+  }
+  return marked.toSorted();
+}
+
 function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>) {
   const [first, ...rest] = points;
   if (!first) throw new Error("a stroke has at least one point");
@@ -172,10 +196,17 @@ function stroke(layout: TrackDrawing, points: ReadonlyArray<StudPoint>) {
   );
   for (const [x, z] of rest) layout.moveDrag(x * STUD_LDU, z * STUD_LDU);
   const view = layout.dragView();
+  const ghost = layout.ghost();
   const outcome = layout.endDrag();
+  const lifted = outcome.change.lift
+    .map((at) => {
+      const piece = layout.laidPieceView(at.index);
+      return placedText(layout.pieceByIndex(at.piece).partIndex, piece.xLdu, piece.zLdu);
+    })
+    .toSorted();
   layout.applyTrack(outcome.change);
   const laid = outcome.change.lay.map((at) => bundle.trackCatalog.pieces[at.piece]?.id ?? "");
-  return { view, outcome, laid, before };
+  return { view, ghost, outcome, laid, lifted, before };
 }
 
 function isTurnout(id: string): boolean {
@@ -888,6 +919,118 @@ it(
     expect(over.view).toMatchObject({ closure: "exact", replaces: 4, noFit: null });
     expect(laidTurnouts(crossing)).toHaveLength(2);
     expect(endsJoinedOrOpen(crossing, allPieces(crossing))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+function kindsOf(counts: ReadonlyArray<PieceCount>): ReadonlyArray<string> {
+  return counts.flatMap(({ kind, count }) => Array.from({ length: count }, () => kind)).toSorted();
+}
+
+function catalogKinds(pieces: ReadonlyArray<{ readonly piece: number }>): ReadonlyArray<string> {
+  return pieces.map((at) => bundle.trackCatalog.pieces[at.piece]?.kind ?? "").toSorted();
+}
+
+function nineVoltLine(layout: TrackDrawing): Promise<unknown> {
+  layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+  return Promise.resolve();
+}
+
+function sixWideLine(layout: TrackDrawing): Promise<unknown> {
+  layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
+  return Promise.resolve();
+}
+
+it(
+  "while a smart stroke is held its preview names the catalog crossing or switch it inserts, counts the rest of the run and the laid pieces it lifts as release lays and lifts them, and its ghost marks exactly the laid pieces release lifts, over a generated 9V line, a 6 Studs Wide run and a user's own track layout read from their .ldr",
+  async () => {
+    const across: ReadonlyArray<StudPoint> = [
+      [64.4, -44],
+      [65.1, 0],
+      [63.6, 44],
+    ];
+    const branching: ReadonlyArray<StudPoint> = [
+      [40, 0.5],
+      [70, 10],
+      [110, 40],
+    ];
+    const strokes = [
+      { name: "9V crossing", lay: nineVoltLine, points: across },
+      { name: "9V switch", lay: nineVoltLine, points: branching },
+      { name: "6-wide crossing", lay: sixWideLine, points: across },
+      { name: "6-wide switch", lay: sixWideLine, points: branching },
+      {
+        name: "yard crossings",
+        lay: usersYardLaid,
+        points: [
+          [40, 24],
+          [40.6, -8],
+          [40, -56],
+        ] satisfies ReadonlyArray<StudPoint>,
+      },
+      {
+        name: "yard crossover",
+        lay: usersYardLaid,
+        points: [
+          [4, -31.6],
+          [30, -16],
+          [60, -0.4],
+        ] satisfies ReadonlyArray<StudPoint>,
+      },
+      {
+        name: "open ground",
+        lay: nineVoltLine,
+        points: [
+          [0, 40],
+          [100, 40],
+        ] satisfies ReadonlyArray<StudPoint>,
+      },
+    ];
+    const observed = [];
+    for (const { name, lay, points } of strokes) {
+      const layout = drawing(true);
+      await lay(layout);
+      const { view, ghost, outcome, lifted } = stroke(layout, polyline(points));
+      const smart = view?.smart ?? null;
+      observed.push({
+        name,
+        inserted: smart?.inserted ?? null,
+        laying: smart ? kindsOf([...smart.inserted, ...smart.leads]) : null,
+        lays: catalogKinds(outcome.change.lay),
+        lifting: smart ? kindsOf(smart.lifted) : [],
+        lifts: catalogKinds(outcome.change.lift),
+        marked: liftedMarks(ghost),
+        lifted,
+      });
+    }
+
+    expect(observed.map(({ name, inserted }) => ({ name, inserted }))).toEqual([
+      { name: "9V crossing", inserted: [{ kind: "crossing", part: "32087", count: 1 }] },
+      { name: "9V switch", inserted: [{ kind: "switch", part: "75541", count: 1 }] },
+      { name: "6-wide crossing", inserted: [{ kind: "crossing", part: "32087", count: 1 }] },
+      { name: "6-wide switch", inserted: [{ kind: "switch", part: "75541", count: 1 }] },
+      { name: "yard crossings", inserted: [{ kind: "crossing", part: "32087", count: 2 }] },
+      { name: "yard crossover", inserted: [{ kind: "switch", part: "75541", count: 2 }] },
+      { name: "open ground", inserted: null },
+    ]);
+    expect(
+      observed
+        .filter(({ name }) => name.startsWith("yard"))
+        .map(({ name, lifted }) => ({ name, lifts: lifted.length })),
+    ).toEqual([
+      { name: "yard crossings", lifts: 2 },
+      { name: "yard crossover", lifts: 4 },
+    ]);
+    for (const { name, laying, lays, lifting, lifts, marked, lifted } of observed) {
+      expect({ name, laying: laying ?? lays, lifting, marked }).toEqual({
+        name,
+        laying: lays,
+        lifting: lifts,
+        marked: lifted,
+      });
+    }
+    expect(observed.find(({ name }) => name === "6-wide switch")?.lifted).toHaveLength(2);
+    expect(observed.find(({ name }) => name === "open ground")?.marked).toEqual([]);
   },
   TIMEOUT_MS,
 );
