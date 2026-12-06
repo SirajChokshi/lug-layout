@@ -1050,8 +1050,10 @@ export class WorldSession implements IWorldSession {
     return this.fileAction(
       action,
       async () => {
-        if (this.openWorldDeleted()) throw new WorldDeleted(this.current?.name ?? "");
         const id = this.current?.id ?? null;
+        if (id !== null && this.openWorldDeleted()) {
+          throw this.deletedWorldError(id, this.current?.name ?? "");
+        }
         if (id === null || this.state.storageError !== null) {
           throw new Error("this world isn't stored on this device, so it has no saved copy");
         }

@@ -761,6 +761,40 @@ describe("unsaved edits after a failed save", () => {
     });
   });
 
+  it("refuses to discard, saying this tab deleted the world, when the tab's own delete left it on that world because the next world failed to open, and keeps its edits without storing the world again", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, edited } = await sessionOnIndexedDb({ origin });
+    const id = session.view().world?.id ?? "";
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    vi.spyOn(repository, "save").mockRejectedValue(new Error("the disk is full"));
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    vi.spyOn(repository, "create").mockRejectedValueOnce(new Error("the disk failed"));
+    await session.deleteWorld(id);
+    const placementsBefore = edited.placements;
+
+    const discarded = await session.discardUnsavedEdits();
+    const view = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const listed = (await reloaded.repository.list()).map((world) => world.id);
+
+    expect({
+      discarded,
+      error: view.fileError,
+      world: view.world?.id,
+      kept: edited.placements,
+      listed: listed.includes(id),
+    }).toEqual({
+      discarded: false,
+      error:
+        "World 1 was deleted in this tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.",
+      world: id,
+      kept: placementsBefore,
+      listed: false,
+    });
+  });
+
   it("aren't saved back into their world by Retry once it was deleted and the next world failed to open, so it stays deleted and isn't reported saved or announced to other tabs", async () => {
     const origin = new IDBFactory();
     const { session, repository, container, edited } = await sessionOnIndexedDb({ origin });
