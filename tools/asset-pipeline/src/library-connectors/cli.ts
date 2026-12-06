@@ -235,6 +235,25 @@ async function readPin(): Promise<LibraryConnectorsPin> {
   );
 }
 
+async function builtRecordsArePinned(): Promise<string | null> {
+  const pin = await readPin();
+  const index = await readFile(join(outRoot, pin.index.file)).catch(() => null);
+  if (index === null) return null;
+  const sha256 = createHash("sha256").update(index).digest("hex");
+  return sha256 === pin.index.sha256 ? sha256 : null;
+}
+
+async function ensureRecords(): Promise<void> {
+  const pinned = await builtRecordsArePinned();
+  if (pinned === null) {
+    await precompute(true);
+    return;
+  }
+  process.stdout.write(
+    `dist/library-connectors already holds the records ${LIBRARY_CONNECTORS_PIN} pins (index ${pinned})\n`,
+  );
+}
+
 const commands = {
   publication: libraryConnectorsPublication,
   storeConfigPath,
@@ -280,9 +299,12 @@ switch (process.argv[2]) {
   case "--check":
     await precompute(process.argv.includes("--check"));
     break;
+  case "records":
+    await ensureRecords();
+    break;
   default:
     process.stderr.write(
-      "usage: library-connectors [--check] | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: library-connectors [--check] | records | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 1;
 }
