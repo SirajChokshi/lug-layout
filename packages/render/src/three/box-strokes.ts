@@ -1,6 +1,6 @@
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
-import { BoxGeometry, EdgesGeometry, Group, Line2NodeMaterial } from "three/webgpu";
+import { BoxGeometry, EdgesGeometry, Group, Line2NodeMaterial, type Color } from "three/webgpu";
 
 export interface StrokeStyle {
   readonly haloSrgb: number;
@@ -88,8 +88,8 @@ export class BoxStrokes {
     return this.core.color.getHex();
   }
 
-  setCoreColor(srgb: number): void {
-    this.core.color.setHex(srgb);
+  setCoreColor(color: Color): void {
+    this.core.color.copy(color);
   }
 
   setPixelRatio(pixelRatio: number): void {

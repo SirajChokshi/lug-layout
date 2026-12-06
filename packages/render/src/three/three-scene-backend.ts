@@ -270,11 +270,11 @@ const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
   warns: { color: UNTINTED.color, emissive: GHOST_WARNS_GLOW_SRGB },
   refused: { color: UNTINTED.color, emissive: CUE_REFUSED_SRGB },
 };
-const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, number>> = {
-  fits: CUE_FITS_SRGB,
-  mates: CUE_FITS_SRGB,
-  warns: CUE_WARNS_SRGB,
-  refused: CUE_REFUSED_SRGB,
+const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, Color>> = {
+  fits: new Color(CUE_FITS_SRGB),
+  mates: new Color(CUE_FITS_SRGB),
+  warns: new Color(CUE_WARNS_SRGB),
+  refused: new Color(CUE_REFUSED_SRGB),
 };
 const GHOST_FOOTPRINT_STROKE: StrokeStyle = {
   haloSrgb: CUE_SELECTION_HALO_SRGB,
