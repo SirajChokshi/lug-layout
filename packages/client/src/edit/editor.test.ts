@@ -64,6 +64,7 @@ import {
   type PartPalette,
   type RebaseEvent,
   type TrackEndMarker,
+  type WorldBox,
 } from "@brr/render";
 import {
   CandidatePoses,
@@ -625,8 +626,10 @@ class HeadlessBackend implements ISceneBackend {
     this.selectionBoxes = boxes.length;
   }
   hoverBoxes = 0;
-  setHoverBoxes(boxes: ReadonlyArray<unknown>): void {
+  hoverOutline: ReadonlyArray<WorldBox> = [];
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.hoverBoxes = boxes.length;
+    this.hoverOutline = boxes.map((box) => ({ ...box }));
   }
   verdict: GhostVerdict | null = null;
   setGhostVerdict(verdict: GhostVerdict | null): void {
@@ -22239,7 +22242,7 @@ class SharedWorldLocks implements IWorldLocks {
 }
 
 async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
-  const { editor, container } = await startEditor(
+  const { editor, backend, container } = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
     [USER_BRICK],
@@ -22253,6 +22256,7 @@ async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
   );
   return {
     editor,
+    backend,
     plans: container.get(PLAN_SERVICE),
     saves: container.get(WORLD_SAVES),
     sheetSets: container.get(SHEET_SETS),
@@ -22673,6 +22677,60 @@ it("follows the saves of another tab that holds the world a tab opens as it star
   await vi.waitFor(() => expect(plans.plans().map((plan) => plan.id)).toEqual([holderPlan]), {
     timeout: 10_000,
   });
+}, 120_000);
+
+const LAID_STRAIGHT = `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`;
+const LAID_CROSSING = `${TRACK_PIECE_PREFIX}${NINE_VOLT_CROSSING}`;
+
+it("outlines, under a read-only tab's still pointer, the piece the holding tab laid in place of the one it pointed at, once that tab's save reloads the world", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  const holderSaved = () =>
+    vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+  const layAtOrigin = (item: string) => {
+    holder.editor.chooseItem(item);
+    holder.backend.aim(0, 0);
+    holder.editor.pointerMove(0, 0);
+    holder.editor.click(0, 0, 0);
+    holder.editor.chooseItem(null);
+  };
+  const hoveredAtOrigin = (tab: Awaited<ReturnType<typeof anotherTab>>) => {
+    tab.backend.aim(0, 0);
+    tab.editor.pointerMove(0, 0);
+    return { pick: tab.editor.snapshot().hoverPick, outline: tab.backend.hoverOutline };
+  };
+  layAtOrigin(LAID_STRAIGHT);
+  await holderSaved();
+  const reader = await anotherTab(origin, locks);
+  const opened = await reader.editor.openWorld(held);
+  const readOnly = reader.session.view().readOnly;
+  const beforeSave = hoveredAtOrigin(reader);
+
+  holder.backend.aim(0, 0);
+  holder.editor.click(0, 0, 0);
+  holder.editor.deleteSelection(0);
+  layAtOrigin(LAID_CROSSING);
+  const holderSees = hoveredAtOrigin(holder);
+  await holderSaved();
+  await vi.waitFor(() =>
+    expect(reader.editor.dump().laidTrack.map(({ ref }) => ref)).toEqual([NINE_VOLT_CROSSING]),
+  );
+  reader.editor.pointerMove(0, 0);
+  const afterSave = {
+    pick: reader.editor.snapshot().hoverPick,
+    outline: reader.backend.hoverOutline,
+  };
+
+  expect({ opened, readOnly, before: beforeSave.pick, holder: holderSees.pick }).toEqual({
+    opened: true,
+    readOnly: true,
+    before: LAID_STRAIGHT,
+    holder: LAID_CROSSING,
+  });
+  expect(holderSees.outline).not.toEqual(beforeSave.outline);
+  expect(afterSave).toEqual(holderSees);
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
