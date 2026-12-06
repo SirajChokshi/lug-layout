@@ -1,6 +1,11 @@
+#![doc = include_str!("../README.md")]
+
 mod axle;
+pub mod bands;
+pub mod bore;
 mod covered;
 mod depth_bands;
+pub mod ends;
 mod inferred;
 mod meta;
 mod primitive;
@@ -8,15 +13,16 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod technic;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::library::Library;
-use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_connect::{
     column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
     MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
 };
+use brick_ldraw::library::Library;
+use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
@@ -31,6 +37,7 @@ pub use records::{
     PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
+pub use technic::TechnicPrimitives;
 
 const UNIT_SCALE_TOLERANCE: f64 = 1e-3;
 const ROTATION_DUST: f64 = 1e-9;

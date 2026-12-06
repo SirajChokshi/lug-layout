@@ -5,8 +5,11 @@ members = [
   "crates/brick-compile-cli",
   "crates/brick-compile-wasm",
   "crates/brick-connect",
+  "crates/brick-extract",
+  "crates/brick-geom",
   "crates/brick-layout",
   "crates/brick-layout-wasm",
+  "crates/brick-ldraw",
   "crates/brick-math",
   "crates/brick-outcome",
   "crates/brick-plugin",
@@ -24,6 +27,9 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.133"
 brick-compile = { path = "crates/brick-compile" }
 brick-connect = { path = "crates/brick-connect" }
+brick-extract = { path = "crates/brick-extract" }
+brick-geom = { path = "crates/brick-geom" }
+brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-tablegen = { path = "crates/brick-tablegen" }

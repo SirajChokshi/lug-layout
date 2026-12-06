@@ -1,6 +1,6 @@
 use std::thread;
 
-use crate::flatten::Triangle;
+use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 use brick_math::trig::{cos, sin};
 
