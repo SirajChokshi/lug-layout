@@ -47,6 +47,7 @@ import {
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
+  WORLD_INDEX_DATABASE,
   WORLD_REPOSITORY,
   WORLD_SAVES,
   contentSha256,
@@ -895,6 +896,14 @@ async function sessionWithHeldSheetSets() {
   return { session, repository, saves, assets, sheetSets: container.get(SHEET_SETS) };
 }
 
+function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = factory.deleteDatabase(name);
+    request.addEventListener("success", () => resolve());
+    request.addEventListener("error", () => reject(request.error));
+  });
+}
+
 function refuseSheetSetWrites(refusals: number): () => void {
   const put = IDBObjectStore.prototype.put;
   let left = refusals;
@@ -914,6 +923,10 @@ function refuseSheetSetWrites(refusals: number): () => void {
 }
 
 describe("print sheet sets", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("count as unsaved work while a write is in flight and not once it settles, and tell other tabs of the stored write once", async () => {
     const { session, repository, saves, sheetSets } = await sessionWithHeldSheetSets();
 
@@ -986,6 +999,189 @@ describe("print sheet sets", () => {
       toldOfTheFailure: [],
       toldAfterRetry: ["world-1"],
     });
+  });
+
+  it("are stored again with a world whose database and listing the browser cleared, after this tab's save has stored and listed it again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+    await deleteDatabase(factory, WORLD_INDEX_DATABASE);
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const toldOfTheRestore = told.mock.calls.map(([world]) => world);
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect(toldOfTheRestore).toEqual([id]);
+    expect(reloaded.session.view().world?.id).toBe(id);
+    expect(names).toContain("Yard sheet");
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("reach other tabs in one notice when a save that only moved the camera stores a world the browser cleared again", async () => {
+    const factory = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(factory, worldDatabaseName(id));
+    const told = vi.spyOn(container.get(WORLD_SAVES), "announce");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+    container.get(EDITOR_CAMERA).orbit(5, 0);
+    session.pollCamera();
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect(told.mock.calls.map(([world]) => world)).toEqual([id]);
+  });
+
+  it("are stored again with a world the browser cleared once the cached part files are freed, when the site's storage refuses them once", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const names = sheetSets.sets("plan-0").map((set) => set.name);
+    const name = session.view().world?.name ?? "";
+    await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
+    const cleared = vi.spyOn(container.get(ASSET_CACHE), "clear");
+    const put = IDBObjectStore.prototype.put;
+    let refusals = 1;
+    vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function fullOnce(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets" && refusals > 0) {
+        refusals -= 1;
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    const restored = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      fileError: restored.fileError,
+      save: restored.world?.save,
+      unsavedEdits: restored.unsavedEdits,
+      cleared: cleared.mock.calls.length,
+    }).toEqual({
+      fileError: `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`,
+      save: "saved",
+      unsavedEdits: false,
+      cleared: 1,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("say in plain words, beside the cleared-copy notice, that a world saved again from the tab couldn't store its print sheets, keep the notice through a Retry that fails again, and store them on a Retry with room", async () => {
+    const factory = new IDBFactory();
+    const { session, edited, container } = await sessionOnIndexedDb({
+      origin: factory,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const name = session.view().world?.name ?? "";
+    await deleteDatabase(factory, worldDatabaseName(session.view().world?.id ?? ""));
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError).toMatch(/^This browser cleared the saved copy/u),
+    );
+    const failed = session.view();
+    storageFull.mockImplementation(function stillFull(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The disk is not ready.", "UnknownError");
+      }
+      return put.apply(this, args);
+    });
+    await session.retrySave();
+    const failedAgain = session.view();
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin: factory });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    const notice = `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+    expect({
+      fileError: failed.fileError,
+      save: failed.world?.save,
+      unsavedEdits: failed.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: failedAgain.fileError,
+      save: failedAgain.world?.save,
+      unsavedEdits: failedAgain.unsavedEdits,
+    }).toEqual({
+      fileError: `${notice} Saving the print sheets failed: The disk is not ready. They stay in this tab and are saved with the next change.`,
+      save: "failed",
+      unsavedEdits: true,
+    });
+    expect({
+      fileError: retried.fileError,
+      save: retried.world?.save,
+      unsavedEdits: retried.unsavedEdits,
+    }).toEqual({ fileError: notice, save: "saved", unsavedEdits: false });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toContain("Yard sheet"),
+    );
   });
 
   it("are stored by Retry as they are now, not as the refused write left them, when a newer write still in flight is stored first, so the newest name is the one kept", async () => {
@@ -1175,6 +1371,110 @@ describe("print sheet sets", () => {
       names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
       kept: { save: "saved", unsavedEdits: false },
       reopened: id,
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
+    );
+  });
+
+  it("say beside the cleared-copy notice that the print sheets couldn't be stored again when this tab stores a cleared copy again, and keep the notice once a Retry stores them", async () => {
+    const origin = new IDBFactory();
+    const { session, container } = await sessionOnIndexedDb({ origin });
+    const sheetSets = container.get(SHEET_SETS);
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const name = session.view().world?.name ?? "";
+    await clearSiteData(origin);
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    await session.keepStoredWorld();
+    const failed = session.view();
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    const notice = `This browser cleared the saved copy of ${name}. It's saved again from this tab. Export a .brr.zip to keep a copy outside the browser.`;
+    expect({
+      failed: {
+        fileError: failed.fileError,
+        save: failed.world?.save,
+        unsavedEdits: failed.unsavedEdits,
+      },
+      retried: {
+        fileError: retried.fileError,
+        save: retried.world?.save,
+        unsavedEdits: retried.unsavedEdits,
+      },
+    }).toEqual({
+      failed: {
+        fileError: `${notice} Saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.`,
+        save: "failed",
+        unsavedEdits: true,
+      },
+      retried: { fileError: notice, save: "saved", unsavedEdits: false },
+    });
+    await vi.waitFor(() =>
+      expect(reloadedSets.sets("plan-0").map((set) => set.name)).toContain("Yard sheet"),
+    );
+  });
+
+  it("are stored by a Retry with room when a tab that opened them unchanged saves their cleared world again and the site's storage refuses them", async () => {
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin, storage: watchingNothing });
+    const firstSets = first.container.get(SHEET_SETS);
+    const yard = firstSets.add("plan-0");
+    firstSets.update("plan-0", yard.id, { name: "Yard sheet" });
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const names = firstSets.sets("plan-0").map((set) => set.name);
+    const { session, container, edited } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    const sheetSets = container.get(SHEET_SETS);
+    await vi.waitFor(() => expect(sheetSets.sets("plan-0").map((set) => set.name)).toEqual(names));
+    await clearSiteData(origin);
+    const put = IDBObjectStore.prototype.put;
+    const storageFull = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function full(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      if (this.name === "sheet-sets") {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    });
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() =>
+      expect(session.view().fileError ?? "").toContain("Saving the print sheets failed"),
+    );
+    const failed = session.view().world?.save;
+    storageFull.mockRestore();
+    await session.retrySave();
+    const retried = session.view();
+    const reloaded = await sessionOnIndexedDb({ origin });
+    const reloadedSets = reloaded.container.get(SHEET_SETS);
+
+    expect({
+      names,
+      failed,
+      retried: { save: retried.world?.save, unsavedEdits: retried.unsavedEdits },
+    }).toEqual({
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+      failed: "failed",
+      retried: { save: "saved", unsavedEdits: false },
     });
     await vi.waitFor(() =>
       expect(reloadedSets.sets("plan-0").map((set) => set.name)).toEqual(names),
