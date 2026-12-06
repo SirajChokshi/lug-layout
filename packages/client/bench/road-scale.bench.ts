@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, MIN_WARM_CALLS, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU } from "@brr/math";
 import {
   SCENE_BACKEND,
@@ -19,6 +20,7 @@ import { EDITOR } from "../src/tokens.ts";
 import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
+import { placementChoice, type PlacementChoice } from "../src/connect/placement-search.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
@@ -32,40 +34,36 @@ const SET_ITEM = "omr:10185-1";
 const GATE_WARMUP = 1000;
 const GATE_MOVES = 100;
 const GATE_WINDOWS = 5;
-const SAMPLING_BYTES = 64;
+const RECORDED_MOVES = 2;
 const COVERAGE_MOVES = 20;
 const PER_TILE_CHECK = "checkPlacement";
 const GATED_CHECKS: ReadonlyArray<string> = ["restingYPlatesAt", "roadOverlap", "modelTrackBlock"];
-const ROAD_AND_TRACK_FRAMES: ReadonlyArray<string> = [
-  ...GATED_CHECKS,
-  "reusedRoadProbe",
-  "over",
-  "raiseToTopOver",
-  "partBoxGridOf",
-  "roadOverlapCells",
-  "overlappingRoadCells",
-  "reachablePlacements",
-  "near",
-  "find",
-  "roadUnder",
-  "roadAtTop",
-  "extentsOverlap",
-  "cellExtentInto",
-  "solidRectsAt",
-  "carriedParts",
-  "modelTrack",
-  "latticeFrame",
-  "heldPieces",
-  "heldRuns",
+const SOLVER = "check";
+const SOLVER_FRAME = "atCursor";
+const CHOICE_FIELDS: ReadonlyArray<string> = [
+  "accepted",
+  "x",
+  "z",
+  "yPlates",
+  "rot",
+  "votes",
+  "walked",
+  "overlap",
 ];
-const REFUSAL_TEXT: ReadonlyArray<string> = ["refusalText", "refusalHit"];
+const OVERLAP_FIELDS: ReadonlyArray<string> = [
+  "owner",
+  "instance",
+  "bottomLdu",
+  "topLdu",
+  "cellX",
+  "cellZ",
+  "candidateInstance",
+  "candidateBottomLdu",
+  "candidateTopLdu",
+];
+const CHOICE_FLOATS = CHOICE_FIELDS.length - 1 + OVERLAP_FIELDS.length;
 const TRACK_DRAWING = "modelBlocker";
-const TRACK_DRAWING_CALLBACKS: ReadonlyArray<string> = [
-  "solidRectsIn",
-  "solidRectsAt",
-  "carriedParts",
-];
-const HELD_TRACK: ReadonlyArray<string> = ["latticeFrame", "heldPieces", "heldRuns"];
+const HELD_TRACK: ReadonlyArray<string> = ["heldTrackTurn", "heldOutlineInto", "addHeldJoins"];
 const CARRIED_TRACK_ITEM = "omr:7936-1";
 const RECESSED_ITEM = "ldraw:69958@72";
 const TRACK_PIECES_LDU = 4 * 320;
@@ -442,17 +440,6 @@ for (let i = 0; i < SETS; i++) {
 const setParts = editor.dump().placements.x.length - FIELD * FIELD;
 if (setParts !== SETS) throw new Error(`placed ${setParts} of ${SETS} ${SET_ITEM}`);
 
-interface ProfileNode {
-  readonly id: number;
-  readonly callFrame: { readonly functionName: string };
-  readonly children: ReadonlyArray<ProfileNode>;
-}
-
-interface HeapSample {
-  readonly size: number;
-  readonly nodeId: number;
-}
-
 interface Coverage {
   readonly result: ReadonlyArray<{
     readonly functions: ReadonlyArray<{
@@ -462,34 +449,11 @@ interface Coverage {
   }>;
 }
 
-type Charge = "outside" | "tile" | "gated" | "other" | "refusal" | "track";
-
-function chargeOf(parent: Charge, name: string): Charge {
-  if (parent === "outside") return name === PER_TILE_CHECK ? "tile" : "outside";
-  if (parent === "track") return TRACK_DRAWING_CALLBACKS.includes(name) ? "gated" : "track";
-  if (parent === "tile" || parent === "gated") {
-    if (name === TRACK_DRAWING) return "track";
-    if (REFUSAL_TEXT.includes(name)) return "refusal";
-    if (parent === "gated" || ROAD_AND_TRACK_FRAMES.includes(name)) return "gated";
-    return "other";
-  }
-  return parent;
-}
-
-function charges(node: ProfileNode, parent: Charge, out: Map<number, Charge>): void {
-  const here = chargeOf(parent, node.callFrame.functionName);
-  out.set(node.id, here);
-  for (const child of node.children) charges(child, here, out);
-}
-
 interface Gate {
   readonly name: string;
   readonly atZero: boolean;
-  readonly gated: number;
-  readonly other: number;
-  readonly refusal: number;
-  readonly track: number;
-  readonly wholeMove: number;
+  readonly callsPerMove: number;
+  readonly windows: ReadonlyArray<HeapAllocation>;
 }
 const gates: Gate[] = [];
 
@@ -499,49 +463,160 @@ for (const frame of [PER_TILE_CHECK, ...GATED_CHECKS]) {
     throw new Error(`the allocation gate watches ${frame}, which the editor no longer has`);
   }
 }
-
-async function sampledWindow(
-  name: string,
-  atZero: boolean,
-  flip: (i: number) => void,
-): Promise<Gate> {
-  const session = new Session();
-  session.connect();
-  await session.post("HeapProfiler.enable");
-  await session.post("HeapProfiler.startSampling", {
-    samplingInterval: SAMPLING_BYTES,
-    includeObjectsCollectedByMajorGC: true,
-    includeObjectsCollectedByMinorGC: true,
-  });
-  for (let i = 0; i < GATE_MOVES; i++) flip(i);
-  const heap: unknown = await session.post("HeapProfiler.stopSampling");
-  session.disconnect();
-  const { profile } = heap as {
-    readonly profile: { readonly head: ProfileNode; readonly samples: ReadonlyArray<HeapSample> };
-  };
-  const charged = new Map<number, Charge>();
-  charges(profile.head, "outside", charged);
-  const bytes: Record<Charge, number> = {
-    outside: 0,
-    tile: 0,
-    gated: 0,
-    other: 0,
-    refusal: 0,
-    track: 0,
-  };
-  for (const sample of profile.samples) {
-    bytes[charged.get(sample.nodeId) ?? "outside"] += sample.size;
+function editorSearch() {
+  const found: unknown = Reflect.get(editor, "search");
+  const check: unknown = typeof found === "object" && found ? Reflect.get(found, SOLVER) : null;
+  if (typeof found !== "object" || found === null || typeof check !== "function") {
+    throw new Error(
+      `the allocation gate replays the editor's search.${SOLVER}, which it no longer has`,
+    );
   }
-  let whole = 0;
-  for (const charge of Object.values(bytes)) whole += charge;
+  return { search: found, solver: check };
+}
+const { search, solver } = editorSearch();
+const unreplayedFields = (fields: ReadonlyArray<string>, value: object): ReadonlyArray<string> =>
+  Object.keys(value).filter((key) => !fields.includes(key));
+const unreplayedChoice = [
+  ...unreplayedFields(CHOICE_FIELDS, placementChoice()),
+  ...unreplayedFields(OVERLAP_FIELDS, placementChoice().overlap),
+];
+if (unreplayedChoice.length > 0) {
+  throw new Error(
+    `the placement solver's choice gained ${unreplayedChoice.join(", ")}, which the allocation gate's replay doesn't write back`,
+  );
+}
+
+function keepChoice(choice: PlacementChoice, out: number[]): void {
+  const { overlap } = choice;
+  out.push(
+    choice.accepted ? 1 : 0,
+    choice.x,
+    choice.z,
+    choice.yPlates,
+    choice.rot,
+    choice.votes,
+    choice.walked,
+    overlap.owner,
+    overlap.instance,
+    overlap.bottomLdu,
+    overlap.topLdu,
+    overlap.cellX,
+    overlap.cellZ,
+    overlap.candidateInstance,
+    overlap.candidateBottomLdu,
+    overlap.candidateTopLdu,
+  );
+}
+
+function writeChoice(kept: Float64Array, at: number, choice: PlacementChoice): void {
+  const { overlap } = choice;
+  choice.accepted = kept[at] === 1;
+  choice.x = kept[at + 1] ?? 0;
+  choice.z = kept[at + 2] ?? 0;
+  choice.yPlates = kept[at + 3] ?? 0;
+  choice.rot = kept[at + 4] ?? 0;
+  choice.votes = kept[at + 5] ?? 0;
+  choice.walked = kept[at + 6] ?? 0;
+  overlap.owner = kept[at + 7] ?? 0;
+  overlap.instance = kept[at + 8] ?? 0;
+  overlap.bottomLdu = kept[at + 9] ?? 0;
+  overlap.topLdu = kept[at + 10] ?? 0;
+  overlap.cellX = kept[at + 11] ?? 0;
+  overlap.cellZ = kept[at + 12] ?? 0;
+  overlap.candidateInstance = kept[at + 13] ?? 0;
+  overlap.candidateBottomLdu = kept[at + 14] ?? 0;
+  overlap.candidateTopLdu = kept[at + 15] ?? 0;
+}
+
+function keptArgument(value: unknown): unknown {
+  return value instanceof Float64Array ? value.slice() : value;
+}
+
+interface RecordedChecks {
+  readonly checks: ReadonlyArray<() => void>;
+  readonly choices: Float64Array;
+}
+
+function recordedChecks(flip: (i: number) => void): RecordedChecks {
+  const checks: Array<() => void> = [];
+  const choices: number[] = [];
+  const method: unknown = Reflect.get(editorMethods, PER_TILE_CHECK);
+  if (typeof method !== "function") throw new Error(`the editor no longer has ${PER_TILE_CHECK}`);
+  Reflect.set(search, SOLVER, (...args: unknown[]): void => {
+    Reflect.apply(solver, search, args);
+    keepChoice(args[7] as PlacementChoice, choices);
+  });
+  Reflect.set(editor, PER_TILE_CHECK, (...args: unknown[]): unknown => {
+    const [a, b, c, d, e, f] = args.map(keptArgument);
+    checks.push(() => {
+      method.call(editor, a, b, c, d, e, f);
+    });
+    return method.apply(editor, args);
+  });
+  try {
+    for (let i = 0; i < RECORDED_MOVES; i++) flip(i);
+  } finally {
+    Reflect.deleteProperty(editor, PER_TILE_CHECK);
+    Reflect.deleteProperty(search, SOLVER);
+  }
+  return { checks, choices: Float64Array.from(choices) };
+}
+
+function solverCallsIn(run: () => void): number {
+  const real: unknown = Reflect.get(search, SOLVER_FRAME);
+  if (typeof real !== "function") {
+    throw new Error(
+      `the allocation gate counts the placement solver's ${SOLVER_FRAME}, which it no longer has`,
+    );
+  }
+  let calls = 0;
+  Reflect.set(search, SOLVER_FRAME, (...args: unknown[]): unknown => {
+    calls++;
+    return Reflect.apply(real, search, args);
+  });
+  try {
+    run();
+  } finally {
+    Reflect.deleteProperty(search, SOLVER_FRAME);
+  }
+  return calls;
+}
+
+interface ChoiceReplay {
+  readonly replay: () => void;
+  readonly replayedChoices: () => number;
+  readonly solverReplaced: <T>(run: () => T) => T;
+}
+
+function choiceReplay({ checks, choices }: RecordedChecks): ChoiceReplay {
+  let next = 0;
+  const recordedChoice = (
+    _model: unknown,
+    _volumes: unknown,
+    _boxes: unknown,
+    _technic: unknown,
+    _studs: unknown,
+    _pose: unknown,
+    _tableYPlates: unknown,
+    out: PlacementChoice,
+  ): void => {
+    writeChoice(choices, next, out);
+    next += CHOICE_FLOATS;
+  };
   return {
-    name,
-    atZero,
-    gated: (bytes.tile + bytes.gated) / GATE_MOVES,
-    other: bytes.other / GATE_MOVES,
-    refusal: bytes.refusal / GATE_MOVES,
-    track: bytes.track / GATE_MOVES,
-    wholeMove: whole / GATE_MOVES,
+    replay: () => {
+      next = 0;
+      for (let k = 0; k < checks.length; k++) checks[k]?.();
+    },
+    replayedChoices: () => next / CHOICE_FLOATS,
+    solverReplaced: <T>(run: () => T): T => {
+      Reflect.set(search, SOLVER, recordedChoice);
+      try {
+        return run();
+      } finally {
+        Reflect.deleteProperty(search, SOLVER);
+      }
+    },
   };
 }
 
@@ -592,24 +667,46 @@ async function sampledFill({
     editor.dragMove(0, 0);
   };
   for (let i = 0; i < GATE_WARMUP; i++) flip(i);
-  let cleanest: Gate | null = null;
-  for (let window = 0; window < GATE_WINDOWS; window++) {
-    const sampled = await sampledWindow(name, atZero, flip);
-    if (!cleanest || sampled.gated < cleanest.gated) cleanest = sampled;
-  }
+  const recorded = recordedChecks(flip);
+  const { replay, replayedChoices, solverReplaced } = choiceReplay(recorded);
   const ran = await calledIn(flip);
+  const replayed = await solverReplaced(() => calledIn(replay));
   editor.cancelGesture();
-  if (!cleanest) throw new Error(`${name}: no window was sampled`);
   const missing = [PER_TILE_CHECK, ...GATED_CHECKS, ...mustRun].filter((frame) => !ran.has(frame));
   if (missing.length > 0) {
     throw new Error(`${name}: ${missing.join(", ")} never ran, so the gate wouldn't watch them`);
   }
-  if (atZero && cleanest.gated > 0) {
+  const unreplayed = [PER_TILE_CHECK, ...GATED_CHECKS, ...mustRun].filter(
+    (frame) => !replayed.has(frame),
+  );
+  if (unreplayed.length > 0) {
+    throw new Error(`${name}: the measured replay never calls ${unreplayed.join(", ")}`);
+  }
+  const solverCalls = solverReplaced(() => solverCallsIn(replay));
+  if (solverCalls > 0) {
     throw new Error(
-      `${name}: the per-tile check and its road and track functions allocate ${cleanest.gated} bytes per move; the gate is 0`,
+      `${name}: the measured replay reached the placement solver's ${SOLVER_FRAME} ${solverCalls} times`,
     );
   }
-  gates.push(cleanest);
+  const recordedChoices = recorded.choices.length / CHOICE_FLOATS;
+  if (replayedChoices() !== recordedChoices) {
+    throw new Error(
+      `${name}: the replay asked the solver ${replayedChoices()} times, but the recorded moves asked it ${recordedChoices} times`,
+    );
+  }
+  const windowCalls = GATE_MOVES / RECORDED_MOVES;
+  gates.push({
+    name,
+    atZero,
+    callsPerMove: recorded.checks.length / RECORDED_MOVES,
+    windows: solverReplaced(() =>
+      allocationWindows(replay, {
+        windowCalls,
+        warmWindows: Math.ceil(MIN_WARM_CALLS / windowCalls),
+        windows: GATE_WINDOWS,
+      }),
+    ),
+  });
 }
 
 const emptyGround = { pressX: minX - TILE / 2 - 9 * TILE, pressZ: minZ - TILE / 2 + half * TILE };
@@ -657,6 +754,10 @@ await sampledFill({
   atZero: false,
 });
 
+function allocates(window: HeapAllocation): boolean {
+  return window.young !== 0 || window.old !== 0 || window.collections !== 0;
+}
+
 observer.disconnect();
 process.stdout.write(
   [
@@ -669,15 +770,33 @@ process.stdout.write(
         `| ${r.name} | ${r.calls} | ${r.medianUs.toFixed(0)} | ${r.p95Us.toFixed(0)} | ${r.meanUs.toFixed(0)} | ${Number.isNaN(r.bytesPerCall) ? "NaN" : Math.round(r.bytesPerCall)} | ${r.gcs} | ${r.note} |`,
     ),
     "",
-    `Allocation gate: heap sampled every ${SAMPLING_BYTES} bytes over ${GATE_MOVES} moves after ${GATE_WARMUP} warm-up moves, the cleanest of ${GATE_WINDOWS} windows. Gated at 0: bytes charged to ${PER_TILE_CHECK} itself, where V8 charges inlined helpers, and to the road and track functions under it with their callees (${ROAD_AND_TRACK_FRAMES.join(", ")}), including the editor callbacks the track drawing calls back into (${TRACK_DRAWING_CALLBACKS.join(", ")}). Reported beside it: every other frame under ${PER_TILE_CHECK} (the placement solver and other base code), refusal text (${REFUSAL_TEXT.join(", ")}) and the rest of the track drawing's ${TRACK_DRAWING}. Placeables that carry track build their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated; every other row is gated at 0, so held track built for a placeable that carries none fails it. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called.`,
+    `Allocation gate, through @brr/config/allocation: after ${GATE_WARMUP} warm-up moves, each row records every call the editor makes to ${PER_TILE_CHECK} over ${RECORDED_MOVES} fill moves, one each way, with its arguments, and the choice the placement solver (search.${SOLVER}) writes in each. Its measured run replays those calls through the editor's own ${PER_TILE_CHECK} with the solver replaced by its recorded choice, so ${PER_TILE_CHECK}'s own body and everything it calls except the solver count in the windows, ${GATED_CHECKS.join(", ")} among them. The rest of the move outside ${PER_TILE_CHECK} stays out. allocationWindows checks node's flags, pre-warms the replay and confirms it settles, then reads ${GATE_WINDOWS} windows of ${GATE_MOVES} moves each. Every gated window must read exactly 0 young bytes, 0 old bytes and 0 collections. Placeables that carry track check their held track per tile (${HELD_TRACK.join(", ")}), so their row is reported, not gated. Each row fails if precise coverage over ${COVERAGE_MOVES} further moves shows ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or its own named functions never called, if the replay never calls ${[PER_TILE_CHECK, ...GATED_CHECKS].join(", ")} or the row's named functions, if a replay reaches the solver's ${SOLVER_FRAME}, or if it asks the solver a different number of times than the recorded moves did.`,
     "",
-    "| Row | Gated | Solver and other base code | Refusal text | Track drawing | Whole move |",
+    `| Row | Gated ${PER_TILE_CHECK} calls per move | Window | Young bytes | Old bytes | Collections |`,
     "|---|---:|---:|---:|---:|---:|",
-    ...gates.map(
-      (g) =>
-        `| ${g.name} | ${Math.round(g.gated)}${g.atZero ? " (gate 0)" : " (reported)"} | ${Math.round(g.other)} | ${Math.round(g.refusal)} | ${Math.round(g.track)} | ${Math.round(g.wholeMove)} |`,
+    ...gates.flatMap((g) =>
+      g.windows.map(
+        (w, i) =>
+          `| ${g.name} | ${g.callsPerMove} | ${i + 1} of ${GATE_WINDOWS} | ${w.young} | ${w.old} | ${w.collections}${g.atZero ? " (gate 0)" : " (reported)"} |`,
+      ),
     ),
     "",
   ].join("\n"),
 );
+const allocating = gates.flatMap((g) =>
+  g.atZero
+    ? g.windows.flatMap((w, i) =>
+        allocates(w)
+          ? [
+              `${g.name}, window ${i + 1}: ${w.young} young, ${w.old} old, ${w.collections} collections`,
+            ]
+          : [],
+      )
+    : [],
+);
+if (allocating.length > 0) {
+  throw new Error(
+    `the road and track checks allocate in ${allocating.length} gated windows (${allocating.join("; ")}); the gate is 0 bytes and 0 collections in every window`,
+  );
+}
 process.exit(0);
