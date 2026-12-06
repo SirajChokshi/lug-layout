@@ -68,6 +68,7 @@ import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
+import { TrainTags } from "./train-tags.tsx";
 import {
   TrackBrushPanel,
   TrackExtendPanel,
@@ -420,6 +421,7 @@ export function EditorApp({
         <NoteTexts notes={notes} />
         <SceneLabels editor={editor} snapshot={snapshot} />
         <SwitchRoutes routes={switchRoutes} />
+        <TrainTags play={play} />
         <SwitchLevers play={play} />
         <ToolHud
           snapshot={snapshot}

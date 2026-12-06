@@ -14,6 +14,8 @@ import {
   freeTableName,
   isMarker,
   lowestFreeTableNumber,
+  markedEnds,
+  reachBands,
   mmRectFromWorld,
   mmRectInWorld,
   MODEL_SEGMENT,
@@ -21,13 +23,20 @@ import {
   regionAround,
   regionAroundEach,
   retypedRegion,
+  tableJoints,
   TRACK_SEGMENT,
   turnedTable,
   uncheckedPlan,
+  withEndMarked,
+  withoutTable,
+  withTablesJoined,
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type EndMark,
   type LduRect,
+  type MarkedEnd,
+  type MarkedEndCounts,
   type PlacementKey,
   type PlanChange,
   type PlanCheck,
@@ -40,9 +49,13 @@ import {
   type PlanTable,
   type PlanVenue,
   type PlateHeights,
+  type ReachBands,
+  type ReachContext,
   type SeamTally,
+  type TableJoint,
   type TableTop,
   type TableType,
+  type TrackEndPoint,
   type UnloadedPoint,
   type VenueItems,
   type VenueList,
@@ -57,11 +70,18 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { planIdAt, tableIdOf, venueItemIdOf, venueOf, withPlanIds } from "./plan-document.ts";
+import {
+  marksOf,
+  planIdAt,
+  tableIdOf,
+  venueItemIdOf,
+  venueOf,
+  withPlanIds,
+} from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
-export const DEFAULT_MAX_REACH_MM = 700;
+export const DEFAULT_MAX_REACH_MM = 750;
 export const DEFAULT_TABLE_HEIGHT_MM = 750;
 const NO_CARRIERS: ReadonlySet<number> = new Set();
 
@@ -125,6 +145,10 @@ export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
 export interface DrawnTable {
   readonly planId: string;
   readonly tableId: string;
+}
+
+export interface MarkedEndView extends MarkedEnd {
+  readonly stale: boolean;
 }
 
 export interface SupportVerdicts {
@@ -193,6 +217,13 @@ export interface IPlanService {
     patch: Partial<VenueInput<L>>,
   ): void;
   removeVenueItem(planId: string, list: VenueList, itemId: string): void;
+  tableJoints(planId: string): ReadonlyArray<TableJoint>;
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void;
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView>;
+  markedEndCounts(planId: string): MarkedEndCounts;
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void;
+  reachShown(): boolean;
+  showReach(shown: boolean): void;
   setTableTopY(y: number): void;
   onEdit(listener: (change: PlanChange) => void): () => void;
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
@@ -216,18 +247,42 @@ const AISLE_NOUN = "Aisle";
 const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
   return type ? Number.parseInt(type.color.slice(HEX_COLOR_DIGITS_FROM), HEX_RADIX) : null;
 }
 
+const knownBands = new WeakMap<PlanRegionContext, ReachBands>();
+
+function bandsOf(view: PlanRegionContext, reach: ReachContext): ReachBands {
+  const known = knownBands.get(view);
+  if (known) return known;
+  const bands = reachBands(reach, view.coverage.surfaces);
+  knownBands.set(view, bands);
+  return bands;
+}
+
+const NO_BAND = new Float64Array(0);
+
+function reachOverlay(
+  view: PlanRegionContext | undefined,
+  tableTopY: number,
+  bandShown: boolean,
+): Pick<PlanOverlay, "reach"> {
+  if (!view?.reach) return {};
+  const { within, beyond } = bandsOf(view, view.reach);
+  return { reach: { y: tableTopY, within: bandShown ? within : NO_BAND, beyond } };
+}
+
 function planOverlays(
   plans: ReadonlyArray<PlanRegion>,
-  views: ReadonlyArray<PlanView>,
+  views: ReadonlyArray<PlanRegionContext>,
   tableTopY: number,
   activePlanId: string | null,
   types: ReadonlyArray<TableType>,
+  reachShown: boolean,
 ): PlanOverlay[] {
   return plans.map((plan, i) => {
     const view = views[i];
@@ -268,6 +323,7 @@ function planOverlays(
         ...onFloor(mmRectInWorld(plan, aisle.rect)),
         crew: aisle.side === "crew",
       })),
+      ...reachOverlay(view, tableTopY, reachShown),
       active: plan.id === activePlanId,
     };
   });
@@ -401,6 +457,7 @@ export class PlanService implements IPlanService {
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
+  private reach = false;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -714,8 +771,8 @@ export class PlanService implements IPlanService {
       this.evaluation.resetChanges();
       const index = this.regions.findIndex((plan) => plan.id === planId);
       const plan = this.regions[index];
-      if (plan) {
-        const replaced = next(plan);
+      const replaced = plan && next(plan);
+      if (plan && replaced && replaced !== plan) {
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
@@ -862,6 +919,7 @@ export class PlanService implements IPlanService {
           ...table,
         })),
         ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
+        ...marksOf(footprint),
       },
       maxOverhangMm: plan.maxOverhangMm,
       maxReachMm: plan.maxReachMm,
@@ -1033,17 +1091,53 @@ export class PlanService implements IPlanService {
   }
 
   removeTable(planId: string, tableId: string): void {
-    this.editRegion(
-      planId,
-      (plan) => ({
-        ...plan,
-        footprint: {
-          ...plan.footprint,
-          tables: plan.footprint.tables.filter((t) => t.id !== tableId),
-        },
-      }),
-      true,
-    );
+    this.editRegion(planId, (plan) => withoutTable(plan, tableId), true);
+  }
+
+  tableJoints(planId: string): ReadonlyArray<TableJoint> {
+    const region = this.regions[this.indexOf(planId)];
+    return region ? tableJoints(region) : [];
+  }
+
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void {
+    this.editRegion(planId, (plan) => withTablesJoined(plan, first, second, oneTop), true);
+  }
+
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView> {
+    const index = this.indexOf(planId);
+    const region = this.regions[index];
+    if (!region) return [];
+    const { marks } = this.evaluation.context(index);
+    return markedEnds(region).map((mark) => ({
+      ...mark,
+      stale: this.checkedAndUnmatched(
+        this.evaluation.markMatches(index, marks.find(mark.x, mark.z)),
+      ),
+    }));
+  }
+
+  private checkedAndUnmatched(matched: boolean): boolean {
+    return !matched && !this.evaluation.unchecked();
+  }
+
+  markedEndCounts(planId: string): MarkedEndCounts {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? NO_MARKED_ENDS : this.evaluation.markedEndCounts(index);
+  }
+
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void {
+    this.editRegion(planId, (plan) => withEndMarked(plan, end, kind), true);
+  }
+
+  reachShown(): boolean {
+    return this.reach;
+  }
+
+  showReach(shown: boolean): void {
+    if (shown === this.reach) return;
+    this.evaluation.resetChanges();
+    this.reach = shown;
+    this.afterChange(true);
   }
 
   drawTable(rect: LduRect, typeId?: number): DrawnTable {
@@ -1159,10 +1253,10 @@ export class PlanService implements IPlanService {
   }
 
   private drawOverlays(): void {
-    const views: PlanView[] = [];
+    const views: PlanRegionContext[] = [];
     for (let i = 0; i < this.regions.length; i++) views.push(this.evaluation.context(i));
     this.backend.setPlanOverlays(
-      planOverlays(this.regions, views, this.topY, this.active, this.types),
+      planOverlays(this.regions, views, this.topY, this.active, this.types, this.reach),
     );
   }
 

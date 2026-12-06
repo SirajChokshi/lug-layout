@@ -249,6 +249,40 @@ describe("palette search", () => {
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
   });
 
+  it("lists a picked library part once, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant", () => {
+    const tree: CatalogItemView = {
+      ...baseplate("3470", 4, 2, "Green", "#00852B"),
+      id: "import:tree",
+      label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      group: "import:tree",
+      groupLabel: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      kind: "model",
+      listing: { kind: "part", item: "ldraw:3470@2" },
+    };
+    const variant: CatalogItemView = {
+      ...tree,
+      id: "import:tree-variant",
+      group: "import:tree-variant",
+      listing: { kind: "variant", item: "ldraw:3470@2" },
+    };
+    const withTree = [...catalog, tree, variant];
+    const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
+    const names = searchPalette("tree", {
+      catalog: withTree,
+      index: new PaletteIndex([...catalog, tree]),
+      recent: [],
+      remote: SERVER_OFF,
+      enabled: () => true,
+      placed: (items) => placed.filter((copy) => items.has(copy.item)),
+    }).map(name);
+
+    expect(names.filter((found) => found.includes("tree") || found.includes("3470"))).toEqual([
+      "import:tree",
+      "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0",
+      "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0",
+    ]);
+  });
+
   it("lists every matching part once before any part's other colours", () => {
     const groups = search("baseplate").flatMap((result) =>
       result.kind === "item" ? [result.item.group] : [],

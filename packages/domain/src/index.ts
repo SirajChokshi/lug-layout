@@ -186,7 +186,12 @@ export {
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
-export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
+export {
+  endYPlatesOf,
+  pieceEnds,
+  type PieceEnds,
+  type PiecePlacement,
+} from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
@@ -242,7 +247,9 @@ export {
   roomOriginCentredOn,
   roomRect,
   studsInside,
+  type EndMark,
   type LduRect,
+  type MarkedEnd,
   type MmRect,
   type PlanAisle,
   type PlanArea,
@@ -253,10 +260,29 @@ export {
   type PlanTable,
   type PlanVenue,
   type StudRect,
+  type TablePair,
   type TableType,
   type VenueItems,
   type VenueList,
 } from "./plan/plan-region.ts";
+export {
+  joinedTables,
+  tableJoints,
+  topOfEachTable,
+  withTablesJoined,
+  withoutTable,
+  type TableJoint,
+} from "./plan/table-tops.ts";
+export {
+  EndMarks,
+  MARK_CONTINUES,
+  MARK_DEAD_END,
+  NO_MARK,
+  markedEnds,
+  withEndMarked,
+  type TrackEndPoint,
+} from "./plan/marked-ends.ts";
+export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export {
   freeTableName,
   lowestFreePlanName,
@@ -332,7 +358,7 @@ export {
   unloadedIssue,
   type UnloadedPoint,
 } from "./plan/unloaded-placements.ts";
-export { PlanEvaluation, type PlateHeights } from "./plan/plan-evaluation.ts";
+export { PlanEvaluation, type MarkedEndCounts, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
 export {
@@ -364,7 +390,7 @@ export {
   emptyFacts,
   type PlacementFacts,
 } from "./plan/plan-facts.ts";
-export { disksCover } from "./plan/plan-reach.ts";
+export { disksCover, type ReachContext } from "./plan/plan-reach.ts";
 export {
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
@@ -374,6 +400,7 @@ export {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TrackIssueRows,
+  planPointText,
 } from "./plan/track-issue-rows.ts";
 export {
   drawingKit,
@@ -694,6 +721,7 @@ export {
   type VolumeHit,
 } from "./volume-index.ts";
 export {
+  PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,
