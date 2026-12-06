@@ -5,16 +5,17 @@ use std::path::Path;
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
-    verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures, PrimitiveConnectors,
-    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape, CAP_FAR, ROUND,
+    verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::flatten::Flattener;
 use brick_compile::lattice::lattice_receptors;
 use brick_compile::lattice::{LatticeError, LatticeReceptor};
-use brick_compile::model::bake_model;
 use brick_compile::seat::Seating;
 use brick_compile::table::{table_footing, TableFooting};
-use brick_compile::{Library, Lod};
+use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+use brick_ldraw::flatten::Flattener;
+use brick_ldraw::model::bake_model;
+use brick_ldraw::{Library, Lod};
 use brick_math::exact::Exact;
 
 struct Pinned(HashMap<String, String>);

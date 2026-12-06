@@ -3,17 +3,21 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::ldraw::{self, Line};
-use crate::library::{resolve_reference, Library, Lod};
-use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::{PieceMap, PieceNumbering};
+use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
+use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenth;
 
 use super::meta::{parse_metas, Meta};
 use super::{
-    column, finished, grid_cell, joined_pieces, length, linear_part, malformed_shape,
-    placeable_cells, translation, Caps, Connector, Gender, Issue, Scaling, Section, SectionShape,
-    Shape, Source, Status, Traced,
+    finished, grid_cell, length, linear_part, malformed_shape, placeable_cells, translation, Issue,
+    Traced,
+};
+use brick_connect::{
+    column, joined_pieces, Caps, Connector, Gender, Scaling, Section, SectionShape, Shape, Source,
+    Status,
 };
 
 const MAX_DEPTH: usize = 64;
@@ -110,6 +114,7 @@ struct Found {
     where_open: Vec<Traced>,
     ends: Vec<PlacedEnd>,
     cylinders: Vec<Affine>,
+    full_cylinders: Vec<Affine>,
     malformed: Vec<MalformedGeometry>,
 }
 
@@ -138,25 +143,37 @@ fn open_cells(found: &Found, pieces: &PieceMap) -> Vec<(Option<Malformation>, Co
     cells
 }
 
-fn is_cylinder_primitive(path: &str) -> bool {
-    let Some(name) = path
+fn cylinder_fraction(path: &str) -> Option<(&str, &str)> {
+    let name = path
         .strip_prefix("p/")
-        .map(|rest| rest.rsplit('/').next().unwrap_or(rest))
-    else {
-        return false;
-    };
-    let Some((numerator, rest)) = name.split_once('-') else {
-        return false;
-    };
-    let denominator: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    let kind = &rest[denominator.len()..];
+        .map(|rest| rest.rsplit('/').next().unwrap_or(rest))?;
+    let (numerator, rest) = name.split_once('-')?;
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    let (denominator, kind) = rest.split_at(digits);
     let suffix = kind
         .strip_prefix(CYLINDER_KIND)
-        .and_then(|tail| tail.strip_suffix(".dat"));
-    !numerator.is_empty()
+        .and_then(|tail| tail.strip_suffix(".dat"))?;
+    (!numerator.is_empty()
         && numerator.chars().all(|c| c.is_ascii_digit())
         && !denominator.is_empty()
-        && suffix.is_some_and(|digits| digits.chars().all(|c| c.is_ascii_digit()))
+        && suffix.chars().all(|c| c.is_ascii_digit()))
+    .then_some((numerator, denominator))
+}
+
+fn placeable(cylinders: &[Affine]) -> Vec<Affine> {
+    cylinders
+        .iter()
+        .filter(|cylinder| unplaceable(&cylinder.m).is_none())
+        .copied()
+        .collect()
+}
+
+fn is_cylinder_primitive(path: &str) -> bool {
+    cylinder_fraction(path).is_some()
+}
+
+fn is_full_cylinder_primitive(path: &str) -> bool {
+    cylinder_fraction(path).is_some_and(|(numerator, denominator)| numerator == denominator)
 }
 
 pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
@@ -183,13 +200,12 @@ fn inward(end: &PlacedEnd) -> Vec3 {
     unit(column(&end.placement, 1))
 }
 
-fn through(a: &PlacedEnd, b: &PlacedEnd, pieces: &PieceMap) -> Connector {
+fn through(a: &PlacedEnd, b: &PlacedEnd, bore: Vec<Section>, pieces: &PieceMap) -> Connector {
     let along = inward(a);
     let scale_a = length(column(&a.placement, 1));
     let scale_b = length(column(&b.placement, 1));
     let start = translation(&a.placement);
     let end = translation(&b.placement);
-    let span = dot(sub(end, start), along);
     let a_bore = a.end.counterbore_length * scale_a;
     let b_bore = b.end.counterbore_length * scale_b;
     let middle = [0, 1, 2].map(|k| (start[k] + end[k]) / 2.0);
@@ -201,30 +217,31 @@ fn through(a: &PlacedEnd, b: &PlacedEnd, pieces: &PieceMap) -> Connector {
             x[0], -along[0], -z[0], x[1], -along[1], -z[1], x[2], -along[2], -z[2],
         ],
     );
+    let status = if bore.iter().all(|s| s.radius == a.end.bore_radius) {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
     Connector {
         source: Source::Primitive,
-        status: Status::Verified,
+        status,
         id: None,
         group: None,
         shape: Shape::Cylinder {
             gender: Gender::Female,
-            sections: vec![
-                Section {
+            sections: merged(
+                std::iter::once(Section {
                     shape: SectionShape::Round,
                     radius: a.end.counterbore_radius,
                     length: a_bore,
-                },
-                Section {
-                    shape: SectionShape::Round,
-                    radius: a.end.bore_radius,
-                    length: span - a_bore - b_bore,
-                },
-                Section {
+                })
+                .chain(bore)
+                .chain(std::iter::once(Section {
                     shape: SectionShape::Round,
                     radius: b.end.counterbore_radius,
                     length: b_bore,
-                },
-            ],
+                })),
+            ),
             caps: Caps::None,
             center: true,
             slide: true,
@@ -236,13 +253,25 @@ fn through(a: &PlacedEnd, b: &PlacedEnd, pieces: &PieceMap) -> Connector {
     }
 }
 
-fn bore_is_drawn(a: &PlacedEnd, b: &PlacedEnd, cylinders: &[Affine]) -> bool {
+fn span(a: &PlacedEnd, b: &PlacedEnd) -> f64 {
+    dot(
+        sub(translation(&b.placement), translation(&a.placement)),
+        inward(a),
+    )
+}
+
+fn counterbore_depth(end: &PlacedEnd) -> f64 {
+    end.end.counterbore_length * length(column(&end.placement, 1))
+}
+
+fn drawn_runs(
+    a: &PlacedEnd,
+    cylinders: &[Affine],
+    radius: f64,
+    (from, to): (f64, f64),
+) -> Vec<(f64, f64)> {
     let along = inward(a);
     let start = translation(&a.placement);
-    let span = dot(sub(translation(&b.placement), start), along);
-    let from = a.end.counterbore_length * length(column(&a.placement, 1));
-    let to = span - b.end.counterbore_length * length(column(&b.placement, 1));
-    let bore = a.end.bore_radius * length(column(&a.placement, 0));
     let mut pieces: Vec<(f64, f64)> = cylinders
         .iter()
         .filter_map(|m| {
@@ -250,7 +279,7 @@ fn bore_is_drawn(a: &PlacedEnd, b: &PlacedEnd, cylinders: &[Affine]) -> bool {
             let size = length(axis);
             if size == 0.0
                 || dot(axis, along).abs() < size * (1.0 - OPPOSED_COSINE)
-                || (length(column(m, 0)) - bore).abs() > COAXIAL_LDU
+                || (length(column(m, 0)) - radius).abs() > COAXIAL_LDU
             {
                 return None;
             }
@@ -260,26 +289,168 @@ fn bore_is_drawn(a: &PlacedEnd, b: &PlacedEnd, cylinders: &[Affine]) -> bool {
                 return None;
             }
             let far = near + dot(axis, along);
-            Some((near.min(far), near.max(far)))
+            let (low, high) = (near.min(far).max(from), near.max(far).min(to));
+            (high > low).then_some((low, high))
         })
         .collect();
     pieces.sort_by(|p, q| p.0.total_cmp(&q.0));
-    let mut covered = from;
+    let mut runs: Vec<(f64, f64)> = Vec::new();
     for (low, high) in pieces {
-        if low > covered + COAXIAL_LDU {
-            break;
+        match runs.last_mut() {
+            Some(run) if low <= run.1 + COAXIAL_LDU => run.1 = run.1.max(high),
+            _ => runs.push((low, high)),
         }
-        covered = covered.max(high);
     }
-    covered >= to - COAXIAL_LDU
+    runs
 }
 
-fn paired(
-    ends: &[PlacedEnd],
-    cylinders: &[Affine],
-    pieces: &PieceMap,
-    issues: &mut Vec<Issue>,
-) -> Vec<Connector> {
+fn merged(sections: impl IntoIterator<Item = Section>) -> Vec<Section> {
+    let mut out: Vec<Section> = Vec::new();
+    for section in sections {
+        match out.last_mut() {
+            Some(last) if last.shape == section.shape && last.radius == section.radius => {
+                last.length += section.length
+            }
+            _ => out.push(section),
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy)]
+struct Run {
+    low: f64,
+    high: f64,
+    radius: f64,
+}
+
+fn chained(runs: &[Run], from: f64, forward: bool) -> (Vec<Section>, f64, usize) {
+    let mut sections: Vec<Section> = Vec::new();
+    let mut reached = from;
+    let mut used = vec![false; runs.len()];
+    loop {
+        let mut next = runs.iter().enumerate().filter(|(k, run)| {
+            !used[*k]
+                && if forward {
+                    (run.low - reached).abs() <= COAXIAL_LDU
+                } else {
+                    (run.high - reached).abs() <= COAXIAL_LDU
+                }
+        });
+        let (Some((k, run)), None) = (next.next(), next.next()) else {
+            break;
+        };
+        used[k] = true;
+        sections.push(Section {
+            shape: SectionShape::Round,
+            radius: run.radius,
+            length: if forward {
+                run.high - reached
+            } else {
+                reached - run.low
+            },
+        });
+        reached = if forward { run.high } else { run.low };
+    }
+    (
+        sections,
+        reached,
+        used.iter().filter(|&&taken| taken).count(),
+    )
+}
+
+struct Stop {
+    sections: Vec<Section>,
+    depth: f64,
+}
+
+enum Bore {
+    Drawn(Vec<Section>),
+    Split { a: Stop, b: Stop },
+    Undrawn,
+}
+
+#[derive(Clone, Copy)]
+struct Walls<'c> {
+    cylinders: &'c [Affine],
+    full: &'c [Affine],
+}
+
+fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
+    let scale = length(column(&a.placement, 0));
+    let span = span(a, b);
+    let from = counterbore_depth(a);
+    let to = span - counterbore_depth(b);
+    let bores = drawn_runs(a, walls.cylinders, a.end.bore_radius * scale, (from, to));
+    if let [(low, high)] = bores.as_slice() {
+        if *low <= from + COAXIAL_LDU && *high >= to - COAXIAL_LDU {
+            return Bore::Drawn(vec![Section {
+                shape: SectionShape::Round,
+                radius: a.end.bore_radius,
+                length: span - from - counterbore_depth(b),
+            }]);
+        }
+    }
+    let counterbores = drawn_runs(a, walls.full, a.end.counterbore_radius * scale, (from, to));
+    let tagged = |runs: Vec<(f64, f64)>, radius: f64| {
+        runs.into_iter()
+            .map(move |(low, high)| Run { low, high, radius })
+    };
+    let mut runs: Vec<Run> = tagged(bores, a.end.bore_radius)
+        .chain(tagged(counterbores, a.end.counterbore_radius))
+        .collect();
+    runs.sort_by(|p, q| p.low.total_cmp(&q.low));
+    let bored = |sections: &[Section]| sections.iter().any(|s| s.radius == a.end.bore_radius);
+    let (mut a_sections, a_reach, a_used) = chained(&runs, from, true);
+    if a_reach >= to - COAXIAL_LDU && a_used == runs.len() {
+        if let Some(last) = a_sections.last_mut() {
+            last.length += to - a_reach;
+        }
+        for section in &mut a_sections {
+            match sixteenth(section.length) {
+                Some(length) => section.length = length,
+                None => return Bore::Undrawn,
+            }
+        }
+        return if bored(&a_sections) {
+            Bore::Drawn(a_sections)
+        } else {
+            Bore::Undrawn
+        };
+    }
+    let (b_sections, b_reach, b_used) = chained(&runs, to, false);
+    if a_used + b_used != runs.len()
+        || a_reach >= b_reach - COAXIAL_LDU
+        || !bored(&a_sections)
+        || !bored(&b_sections)
+    {
+        return Bore::Undrawn;
+    }
+    Bore::Split {
+        a: Stop {
+            sections: a_sections,
+            depth: a_reach,
+        },
+        b: Stop {
+            sections: b_sections,
+            depth: span - b_reach,
+        },
+    }
+}
+
+enum Pairing {
+    Through(usize, usize, Vec<Section>),
+    Split {
+        a: usize,
+        b: usize,
+        a_stop: Stop,
+        b_stop: Stop,
+    },
+    Undrawn(usize),
+    Unpaired(usize),
+}
+
+fn pairings(ends: &[PlacedEnd], walls: Walls) -> Vec<Pairing> {
     let mut used = vec![false; ends.len()];
     let mut out = Vec::new();
     for (i, a) in ends.iter().enumerate() {
@@ -306,26 +477,142 @@ fn paired(
                 d(p).total_cmp(&d(q))
             })
             .map(|(j, _)| j);
-        match partner {
-            Some(j) => {
-                used[i] = true;
-                used[j] = true;
-                if bore_is_drawn(a, &ends[j], cylinders) {
-                    out.push(through(a, &ends[j], pieces));
-                } else {
-                    issues.push(Issue::UndrawnHoleInterior {
-                        primitive: a.primitive.clone(),
-                        origin: start,
-                    });
-                }
-            }
-            None => issues.push(Issue::UnpairedHoleEnd {
-                primitive: a.primitive.clone(),
-                origin: start,
+        let Some(j) = partner else {
+            out.push(Pairing::Unpaired(i));
+            continue;
+        };
+        used[i] = true;
+        used[j] = true;
+        out.push(match bore(a, &ends[j], walls) {
+            Bore::Drawn(bore) => Pairing::Through(i, j, bore),
+            Bore::Split {
+                a: a_stop,
+                b: b_stop,
+            } => Pairing::Split {
+                a: i,
+                b: j,
+                a_stop,
+                b_stop,
+            },
+            Bore::Undrawn => Pairing::Undrawn(i),
+        });
+    }
+    out
+}
+
+fn paired(
+    ends: &[PlacedEnd],
+    walls: Walls,
+    pieces: &PieceMap,
+    issues: &mut Vec<Issue>,
+) -> Vec<Connector> {
+    let mut out = Vec::new();
+    for pairing in pairings(ends, walls) {
+        match pairing {
+            Pairing::Through(a, b, bore) => out.push(through(&ends[a], &ends[b], bore, pieces)),
+            Pairing::Split { .. } => {}
+            Pairing::Undrawn(a) => issues.push(Issue::UndrawnHoleInterior {
+                primitive: ends[a].primitive.clone(),
+                origin: translation(&ends[a].placement),
+            }),
+            Pairing::Unpaired(a) => issues.push(Issue::UnpairedHoleEnd {
+                primitive: ends[a].primitive.clone(),
+                origin: translation(&ends[a].placement),
             }),
         }
     }
     out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InnerEnd {
+    Open,
+    Closed { beyond: f64 },
+}
+
+#[derive(Clone, Debug)]
+pub struct SplitHole {
+    pub primitive: String,
+    pub mouth: Vec3,
+    pub inner_end: Vec3,
+    pub into_gap: Vec3,
+    pub gap: f64,
+    pub bore_radius: f64,
+    bore: Section,
+    sections: Vec<Section>,
+    placement: Affine,
+    piece: u16,
+}
+
+impl SplitHole {
+    fn of(end: &PlacedEnd, stop: Stop, gap: f64, pieces: &PieceMap) -> SplitHole {
+        let along = inward(end);
+        let mouth = translation(&end.placement);
+        let x = unit(column(&end.placement, 0));
+        let z = unit(column(&end.placement, 2));
+        let sections = merged(
+            std::iter::once(Section {
+                shape: SectionShape::Round,
+                radius: end.end.counterbore_radius,
+                length: counterbore_depth(end),
+            })
+            .chain(stop.sections),
+        );
+        SplitHole {
+            primitive: end.primitive.clone(),
+            mouth,
+            inner_end: [0, 1, 2].map(|k| mouth[k] + along[k] * stop.depth),
+            into_gap: along,
+            gap,
+            bore_radius: end.end.bore_radius * length(column(&end.placement, 0)),
+            bore: Section {
+                shape: SectionShape::Round,
+                radius: end.end.bore_radius,
+                length: 0.0,
+            },
+            sections,
+            placement: Affine::from_ldraw(
+                mouth,
+                [
+                    x[0], -along[0], -z[0], x[1], -along[1], -z[1], x[2], -along[2], -z[2],
+                ],
+            ),
+            piece: pieces.piece(&end.trail),
+        }
+    }
+
+    pub fn with_inner_end(self, end: InnerEnd) -> Connector {
+        let (caps, beyond) = match end {
+            InnerEnd::Open => (Caps::None, 0.0),
+            InnerEnd::Closed { beyond } => (Caps::One, beyond),
+        };
+        let mut sections = self.sections;
+        match sections.last_mut() {
+            Some(last) if last.radius == self.bore.radius => last.length += beyond,
+            _ if beyond > 0.0 => sections.push(Section {
+                length: beyond,
+                ..self.bore
+            }),
+            _ => {}
+        }
+        Connector {
+            source: Source::Inferred,
+            status: Status::Unverified,
+            id: None,
+            group: None,
+            shape: Shape::Cylinder {
+                gender: Gender::Female,
+                sections,
+                caps,
+                center: false,
+                slide: true,
+                scaling: Scaling::Fixed,
+            },
+            placement: self.placement,
+            grid: None,
+            pieces: vec![self.piece],
+        }
+    }
 }
 
 impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
@@ -373,11 +660,16 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|cylinder| kept(unplaceable(&cylinder.m)))
             .copied()
             .collect();
+        let full = placeable(&found.full_cylinders);
         for (finding, _) in open_cells(&found, &pieces) {
             kept(finding);
         }
         let mut issues = Vec::new();
-        raw.extend(paired(&ends, &cylinders, &pieces, &mut issues));
+        let walls = Walls {
+            cylinders: &cylinders,
+            full: &full,
+        };
+        raw.extend(paired(&ends, walls, &pieces, &mut issues));
         let connectors = raw
             .iter()
             .map(|connector| finished(connector, &mut issues))
@@ -385,6 +677,41 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .collect();
         issues.extend(malformed.into_iter().map(Issue::from));
         (connectors, issues)
+    }
+
+    pub fn split_holes(&mut self, path: &str) -> Vec<SplitHole> {
+        let found = self.find(path, 0);
+        let pieces = self.numbering.map(path);
+        let ends: Vec<PlacedEnd> = found
+            .ends
+            .iter()
+            .filter(|end| unplaceable(&end.placement.m).is_none())
+            .cloned()
+            .collect();
+        let cylinders = placeable(&found.cylinders);
+        let full = placeable(&found.full_cylinders);
+        let walls = Walls {
+            cylinders: &cylinders,
+            full: &full,
+        };
+        pairings(&ends, walls)
+            .into_iter()
+            .flat_map(|pairing| match pairing {
+                Pairing::Split {
+                    a,
+                    b,
+                    a_stop,
+                    b_stop,
+                } => {
+                    let gap = span(&ends[a], &ends[b]) - a_stop.depth - b_stop.depth;
+                    vec![
+                        SplitHole::of(&ends[a], a_stop, gap, &pieces),
+                        SplitHole::of(&ends[b], b_stop, gap, &pieces),
+                    ]
+                }
+                _ => Vec::new(),
+            })
+            .collect()
     }
 
     pub fn where_open(&mut self, path: &str) -> Vec<Connector> {
@@ -436,6 +763,9 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     }
                     if is_cylinder_primitive(&child) {
                         out.cylinders.push(matrix);
+                        if is_full_cylinder_primitive(&child) {
+                            out.full_cylinders.push(matrix);
+                        }
                         continue;
                     }
                     if let Some(end) = self.table.hole_ends.get(&child) {
@@ -463,6 +793,8 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     }));
                     out.cylinders
                         .extend(inner.cylinders.iter().map(|c| matrix.then(c)));
+                    out.full_cylinders
+                        .extend(inner.full_cylinders.iter().map(|c| matrix.then(c)));
                     for found in &inner.malformed {
                         record(&mut out.malformed, &found.file, found.malformation);
                     }

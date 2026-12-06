@@ -24,8 +24,10 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "brick-compile"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-ldraw",
  "brick-math",
- "brick-tablegen",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -39,6 +41,9 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
+ "brick-layout",
+ "brick-ldraw",
  "brick-math",
  "serde_json",
 ]
@@ -48,17 +53,39 @@ name = "brick-compile-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
+ "brick-ldraw",
  "brick-math",
+ "brick-tablegen",
  "serde",
  "serde_json",
  "wasmparser",
 ]
 
 [[package]]
+name = "brick-connect"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "brick-tablegen",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-geom"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-layout"
 version = "0.1.0"
 dependencies = [
+ "brick-math",
  "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
@@ -68,7 +95,18 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
  "lug-engine",
+]
+
+[[package]]
+name = "brick-ldraw"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-math",
+ "num-bigint",
 ]
 
 [[package]]
@@ -81,6 +119,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-outcome"
+version = "0.1.0"
+dependencies = [
+ "brick-plugin",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
 
@@ -88,6 +135,16 @@ version = "0.1.0"
 name = "brick-tablegen"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "brick-track"
+version = "0.1.0"
+dependencies = [
+ "brick-layout",
+ "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 
@@ -131,6 +188,7 @@ version = "0.1.0"
 dependencies = [
  "brick-layout",
  "brick-plugin",
+ "brick-track",
 ]
 
 [[package]]

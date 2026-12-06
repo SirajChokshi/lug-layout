@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use num_bigint::BigInt;
 use serde_json::{json, Value};
 
-use crate::flatten::{StudReference, Triangle};
+use brick_ldraw::flatten::{StudReference, Triangle};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::{Exact, ExactVec3};
 use brick_math::identify::{
@@ -1268,8 +1268,8 @@ mod tests {
     use brick_math::exact::Decimal;
     use brick_math::trig::{cos, sin};
 
-    const STUD: f64 = 20.0;
-    const CELL_PLAN: [f64; 4] = [-10.0, -10.0, 10.0, 10.0];
+    const STUD: f64 = STUD_LDU as f64;
+    const CELL_PLAN: [f64; 4] = [-STUD / 2.0, -STUD / 2.0, STUD / 2.0, STUD / 2.0];
     const SLITS: [[f64; 2]; 4] = [
         [-0.00055, 0.00055],
         [3.0, 3.0011],

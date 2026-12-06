@@ -31,7 +31,7 @@ import type { BlueBrickRead } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { WasiReactor } from "./wasi-reactor.ts";
+import { CompilerReactor } from "./compiler-reactor.ts";
 
 export type CompileLod = Extract<CompilerRequest, { op: "compile" }>["lod"];
 
@@ -342,7 +342,7 @@ interface LibraryDelta {
 }
 
 export class BrickCompiler {
-  private readonly reactor: WasiReactor;
+  private readonly reactor: CompilerReactor;
   private libraryKey = "";
   private libraryGeneration = 0;
   private readonly sentFiles = new Set<string>();
@@ -352,7 +352,7 @@ export class BrickCompiler {
   private readonly sentRecords = new Set<string>();
 
   constructor(module: WebAssembly.Module) {
-    this.reactor = new WasiReactor(module);
+    this.reactor = new CompilerReactor(module);
     if (this.reactor.protocol !== COMPILER_PROTOCOL) {
       throw new Error(
         `brick-compile speaks protocol ${this.reactor.protocol}, but this app speaks protocol ${COMPILER_PROTOCOL}`,

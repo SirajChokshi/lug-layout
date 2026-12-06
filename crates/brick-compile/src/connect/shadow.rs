@@ -1,17 +1,17 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::ldraw::{self, Line};
-use crate::library::{resolve_reference, Library, Lod};
-use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::PieceNumbering;
+use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
+use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 
 use super::meta::{parse_metas, Meta, ParsedMeta};
 use super::{
-    finished, joined_pieces, malformed_shape, placeable_cells, placed, same_connector, slots,
-    Connector, Extraction, Issue, Slot, Source, Status, Traced,
+    finished, malformed_shape, placeable_cells, placed, slots, Extraction, Issue, Slot, Traced,
 };
+use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
 const PART_FOLDER: &str = "parts/";

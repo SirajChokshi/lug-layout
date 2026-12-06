@@ -59,6 +59,7 @@ import {
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -102,6 +103,7 @@ export class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -122,6 +124,7 @@ export class AimedBackend implements ISceneBackend {
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -190,8 +193,11 @@ type WorldArchives = Pick<
   "packArchive" | "readArchive" | "readWorldFiles" | "packPlanArchive" | "readPlanArchive"
 >;
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly files = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -213,6 +219,19 @@ class MemoryWorldRepository implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.files.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -230,6 +249,7 @@ class MemoryWorldRepository implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -259,6 +279,18 @@ class MemoryWorldRepository implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
   }
 
   async shardFiles(): Promise<never[]> {
@@ -310,6 +342,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async removeKit(): Promise<void> {}
+
+  async sheetSets(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putSheetSets(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {

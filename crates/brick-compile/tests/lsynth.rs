@@ -1,5 +1,5 @@
-use brick_compile::lsynth::{LsynthGroups, NO_ELEMENT};
-use brick_compile::model::bake_model;
+use brick_ldraw::lsynth::{LsynthGroups, NO_ELEMENT};
+use brick_ldraw::model::bake_model;
 
 const FREIGHT_LOADING_STATION: &str = include_str!("../../../packages/import/test-data/4557-1.mpd");
 const MY_FUEL_PUMP: &str = include_str!("../../../packages/import/test-data/my-fuel-pump.ldr");

@@ -4,7 +4,6 @@
   "ignorePatterns": [
     "**/dist/**",
     "pnpm-lock.yaml",
-    "packages/compile-wasm/**",
     "docs/**",
     ".cursor/**",
     "AGENTS.md",

@@ -9,6 +9,11 @@ const BASEPLATE = "ldraw:3811@2";
 const STEPS = 12;
 const PINCH_SPREAD_PX = 120;
 const PAN_PX = { x: 120, y: 80 };
+const TWIST_RADIANS = Math.PI / 6;
+const TILT_PX = 100;
+const ANCHORED_PINCH_PX = { still: -100, from: 20, to: 200 };
+const DIAGONAL_PINCH_PX = { half: 40, out: 40, drift: 30 };
+const LAST_MOVE_SPREAD_PX = 12;
 
 const USER_CABIN = [
   `0 ${CABIN_FILE}, a user's own signal cabin of official parts on a 6 x 8 plate`,
@@ -32,6 +37,8 @@ interface CameraView {
   readonly targetX: number;
   readonly targetZ: number;
   readonly distance: number;
+  readonly yaw: number;
+  readonly pitch: number;
 }
 
 class Fingers {
@@ -71,6 +78,11 @@ class Fingers {
 
   async lift(): Promise<void> {
     await this.send("touchEnd", []);
+    await nextFrames(this.page);
+  }
+
+  async moveAndLift(at: ReadonlyArray<Point>): Promise<void> {
+    await Promise.all([this.send("touchMove", at), this.send("touchEnd", [])]);
     await nextFrames(this.page);
   }
 
@@ -150,10 +162,12 @@ async function pageScale(page: Page): Promise<number> {
   return page.evaluate(() => window.visualViewport?.scale ?? 1);
 }
 
-function apart(centre: Point, spread: number): ReadonlyArray<Point> {
+function apart(centre: Point, spread: number, turn = 0): ReadonlyArray<Point> {
+  const dx = (Math.cos(turn) * spread) / 2;
+  const dy = (Math.sin(turn) * spread) / 2;
   return [
-    { x: centre.x - spread / 2, y: centre.y },
-    { x: centre.x + spread / 2, y: centre.y },
+    { x: centre.x - dx, y: centre.y - dy },
+    { x: centre.x + dx, y: centre.y + dy },
   ];
 }
 
@@ -234,6 +248,130 @@ test.describe("on a touchscreen", () => {
       selected: await editor.selectionCount(),
     }).toEqual({ panned: true, pageScale: 1, selected: 0 });
     expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("two fingers twisting clockwise turn the view with them, at the same tilt and distance", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const eastOfCentre = await screenPoint(editor, 16 * STUD, 0);
+    const centre = await centreOf(page, "canvas.scene");
+    const before = await cameraView(editor);
+
+    await fingers.slide(
+      apart(centre, PINCH_SPREAD_PX),
+      apart(centre, PINCH_SPREAD_PX, TWIST_RADIANS),
+    );
+
+    const after = await cameraView(editor);
+    const underEast = await editor.hoverAt({ sx: eastOfCentre.x, sy: eastOfCentre.y });
+    expect({
+      turned: after.yaw !== before.yaw,
+      groundUnderEastPointCameFromNorth: (underEast?.z ?? 0) < 0,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({
+      turned: true,
+      groundUnderEastPointCameFromNorth: true,
+      pageScale: 1,
+      selected: 0,
+    });
+    expect(after.pitch).toBeCloseTo(before.pitch, 9);
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("two fingers sliding up together tilt the view towards the horizon, at the same heading and distance", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const raised = { x: centre.x, y: centre.y - TILT_PX };
+    const before = await cameraView(editor);
+
+    await fingers.slide(apart(centre, PINCH_SPREAD_PX), apart(raised, PINCH_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect({
+      flatter: after.pitch < before.pitch,
+      pageScale: await pageScale(page),
+      selected: await editor.selectionCount(),
+    }).toEqual({ flatter: true, pageScale: 1, selected: 0 });
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
+  test("a pinch with one finger still keeps the ground that was under the fingers' midpoint under it as the midpoint moves", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const still = { x: centre.x + ANCHORED_PINCH_PX.still, y: centre.y };
+    const from = { x: centre.x + ANCHORED_PINCH_PX.from, y: centre.y };
+    const to = { x: centre.x + ANCHORED_PINCH_PX.to, y: centre.y };
+    const midpointBefore = { sx: (still.x + from.x) / 2, sy: centre.y };
+    const midpointAfter = { sx: (still.x + to.x) / 2, sy: centre.y };
+    const groundBefore = await editor.hoverAt(midpointBefore);
+    const before = await cameraView(editor);
+
+    await fingers.slide([still, from], [still, to]);
+
+    const after = await cameraView(editor);
+    const groundAfter = await editor.hoverAt(midpointAfter);
+    expect({
+      zoomedIn: after.distance < before.distance,
+      groundStaysUnderMidpoint:
+        groundBefore !== null &&
+        groundAfter !== null &&
+        Math.abs(groundAfter.x - groundBefore.x) <= STUD &&
+        Math.abs(groundAfter.z - groundBefore.z) <= STUD,
+    }).toEqual({ zoomedIn: true, groundStaysUnderMidpoint: true });
+  });
+
+  test("a diagonal pinch out that drifts up as it goes zooms the view in, at the same tilt and heading", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const { half, out, drift } = DIAGONAL_PINCH_PX;
+    const lower = { x: centre.x - half, y: centre.y + half };
+    const upper = { x: centre.x + half, y: centre.y - half };
+    const before = await cameraView(editor);
+
+    await fingers.slide(
+      [lower, upper],
+      [
+        { x: lower.x, y: lower.y - drift },
+        { x: upper.x + out, y: upper.y - out - drift },
+      ],
+    );
+
+    const after = await cameraView(editor);
+    expect({
+      zoomedIn: after.distance < before.distance,
+      selected: await editor.selectionCount(),
+    }).toEqual({
+      zoomedIn: true,
+      selected: 0,
+    });
+    expect(after.pitch).toBeCloseTo(before.pitch, 9);
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
+  });
+
+  test("two fingers that spread past the threshold on their last move before lifting still zoom the view by that spread", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const before = await cameraView(editor);
+
+    await fingers.press(apart(centre, PINCH_SPREAD_PX));
+    await fingers.moveAndLift(apart(centre, PINCH_SPREAD_PX + LAST_MOVE_SPREAD_PX));
+
+    const after = await cameraView(editor);
+    expect(before.distance / after.distance).toBeCloseTo(
+      (PINCH_SPREAD_PX + LAST_MOVE_SPREAD_PX) / PINCH_SPREAD_PX,
+      6,
+    );
   });
 
   test("an iOS pinch zooms the view once: the gesture events WebKit fires alongside a two-finger touch pinch add no zoom of their own", async ({

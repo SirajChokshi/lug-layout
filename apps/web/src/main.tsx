@@ -7,9 +7,12 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   HOTBAR,
-  NOTICES,
-  IMPORT_SCENE,
+  INPUT_CONTROLLER,
   LAYER_SERVICE,
+  NOTICES,
+  OUTCOMES,
+  IMPORT_SCENE,
+  CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
   MODEL_SCENE,
@@ -22,6 +25,7 @@ import {
   STARTER_WORLDS,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   type IBomSource,
   type IImportScene,
   PLAN_SERVICE,
@@ -165,6 +169,7 @@ function root(): ReactNode {
         annotations={container.get(ANNOTATION_SERVICE)}
         notes={container.get(NOTE_EDIT_SESSION)}
         layers={container.get(LAYER_SERVICE)}
+        roster={container.get(CONTRIBUTOR_ROSTER)}
         sheets={container.get(PLAN_SHEET_SERVICE)}
         sheetSets={container.get(SHEET_SETS)}
         events={container.get(EVENT_DETAILS)}
@@ -172,10 +177,13 @@ function root(): ReactNode {
         bomService={container.get(BOM_SERVICE)}
         ownedParts={container.get(OWNED_PARTS)}
         play={container.get(TRAIN_PLAY)}
+        switchRoutes={container.get(SWITCH_ROUTES)}
         palette={container.get(PALETTE)}
         panels={container.get(PANEL_LAYOUT)}
         hotbar={container.get(HOTBAR)}
+        input={container.get(INPUT_CONTROLLER)}
         notices={container.get(NOTICES)}
+        outcomes={container.get(OUTCOMES)}
         runningGear={container.get(RUNNING_GEAR)}
         starters={container.get(STARTER_WORLDS)}
         showcase={container.get(SHOWCASE)}
