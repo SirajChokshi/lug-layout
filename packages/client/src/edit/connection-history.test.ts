@@ -38,6 +38,7 @@ const MODULE_SEED = 979_011;
 const MODULE_COLOURS = [1, 2, 4, 14, 15];
 const NO_TABLE = (): boolean => false;
 const PROBE_WINDOW_CELLS = 2;
+const PROBE_TURNS = 4;
 const HISTORY_TIMEOUT_MS = 300_000;
 
 interface Brick {
@@ -224,6 +225,7 @@ function answersOf(
 ): ReadonlyArray<string> {
   const report = new MateReport();
   const candidates = new CandidatePoses();
+  const lattice = new CandidatePoses();
   const solver = search["solver"];
   return placed.flatMap(({ id, connectors, pose }) => {
     search.evaluate(connectors, pose, report);
@@ -233,10 +235,16 @@ function answersOf(
       { ...pose, cells: PROBE_WINDOW_CELLS, plates: 1, turns: 1 },
       candidates,
     );
+    solver.proposeMates(
+      connectors,
+      { ...pose, cells: PROBE_WINDOW_CELLS, plates: 1, turns: PROBE_TURNS },
+      lattice,
+    );
     return [
       `${id} mates ${matesOf(report).join(" | ")}`,
       `${id} strands ${JSON.stringify(stranded)}`,
       `${id} proposals ${proposalsOf(candidates).join(" | ")}`,
+      `${id} lattice proposals ${proposalsOf(lattice).join(" | ")}`,
     ];
   });
 }
