@@ -18900,7 +18900,14 @@ it("warns while a user's own cottage is held over a table edge just as the plan 
 
 const HELD_HINT_RULES: ReadonlySet<string> = new Set(["fit", "seam", "reach", "crossesRegion"]);
 
-async function heldThenPlaced(name: string, parts: ReadonlyArray<string>, x: number) {
+const HELD_TABLE: LduRect = { minX: -640, minZ: -640, maxX: 640, maxZ: 640 };
+
+async function heldThenPlaced(
+  name: string,
+  parts: ReadonlyArray<string>,
+  x: number,
+  table: LduRect = HELD_TABLE,
+) {
   const { editor, backend, frame, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -18911,7 +18918,7 @@ async function heldThenPlaced(name: string, parts: ReadonlyArray<string>, x: num
         .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
   );
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  const { planId } = plans.drawTable(table);
   plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
   await chosen(editor, await importUserFile(editor, name, userRoadFile(name, parts)));
   backend.aim(x, 0);
@@ -18949,7 +18956,7 @@ const MY_MILS_MODULE = [
   "1 16 180 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
 ];
 
-it("gives a user's MILS module whose track reaches past its baseplate the same verdict held half a stud off the grid as its placed copy moved there, where its track counts as its other parts", async () => {
+it("gives a user's MILS module whose track reaches past its baseplate the same verdict held half a stud off the grid as its placed copy moved there, both measured where it stands on studs", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -18994,13 +19001,17 @@ it("gives a user's MILS module whose track reaches past its baseplate the same v
       .map((issue) => issue.message),
   }).toEqual({
     placedAt: 330,
-    held: [{ kind: "overhang", mm: 7.6 }],
-    placed: [expect.stringContaining("reaches 7.6 mm past the nearest table edge")],
+    held: [{ kind: "overhang", mm: 4 }],
+    placed: [
+      expect.stringContaining(
+        "where it stands on studs, it reaches 4 mm past the nearest table edge",
+      ),
+    ],
   });
 }, 120_000);
 
-it("states an overhang that isn't a whole millimetre the same while held as the plan row does once placed", async () => {
-  const oneLduOff = await heldThenPlaced(
+it("gives a user's cottage whose 1 × 1 plate hangs 21 LDU past its baseplate, off the stud grid, the same verdict held over a table edge as placed there: the plate isn't where it stands on studs, so neither reads an overhang", async () => {
+  const stepPastTheEdge = await heldThenPlaced(
     "my-cottage-with-a-step.ldr",
     [
       "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat",
@@ -19010,8 +19021,19 @@ it("states an overhang that isn't a whole millimetre the same while held as the 
     480,
   );
 
+  expect(stepPastTheEdge).toEqual({ heldAt: 480, held: [], placed: [] });
+}, 120_000);
+
+it("states an overhang that isn't a whole millimetre the same while held as the plan row does once placed, over a table edge 1 LDU off the stud grid", async () => {
+  const oneLduOff = await heldThenPlaced(
+    "my-cottage.ldr",
+    ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat", "1 15 -40 -24 -60 1 0 0 0 1 0 0 0 1 3001.dat"],
+    500,
+    { ...HELD_TABLE, maxX: HELD_TABLE.maxX - 1 },
+  );
+
   expect(oneLduOff).toEqual({
-    heldAt: 480,
+    heldAt: 500,
     held: [{ kind: "overhang", mm: 8.4 }],
     placed: [expect.stringContaining("reaches 8.4 mm past the nearest table edge")],
   });

@@ -716,6 +716,14 @@ function measuredFitIssueCount(
 
 const rectBox = new Float64Array(BOX_STRIDE);
 
+function loadRectBox(rects: Float64Array, r: number): void {
+  const at = r * RECT_FLOATS;
+  rectBox[BOX_MIN_X] = rects[at] ?? Number.NaN;
+  rectBox[BOX_MIN_Z] = rects[at + 1] ?? Number.NaN;
+  rectBox[BOX_MAX_X] = rects[at + 2] ?? Number.NaN;
+  rectBox[BOX_MAX_Z] = rects[at + 3] ?? Number.NaN;
+}
+
 function rectsFitIssueCount(
   coverage: CoverageContext,
   rects: Float64Array,
@@ -723,11 +731,7 @@ function rectsFitIssueCount(
   scratch: CoverageScratch,
 ): number {
   for (let r = 0; r < count; r++) {
-    const at = r * RECT_FLOATS;
-    rectBox[BOX_MIN_X] = rects[at] ?? Number.NaN;
-    rectBox[BOX_MIN_Z] = rects[at + 1] ?? Number.NaN;
-    rectBox[BOX_MAX_X] = rects[at + 2] ?? Number.NaN;
-    rectBox[BOX_MAX_Z] = rects[at + 3] ?? Number.NaN;
+    loadRectBox(rects, r);
     if (measuredFitIssueCount(coverage, rectBox, 0, scratch) > 0) return 1;
   }
   return 0;
@@ -1175,11 +1179,48 @@ function heldOffTable(
     return true;
   }
   if (!certifiedReach(coverage, box, offset, scratch)) return false;
-  const reach = scratch.overhang[0] ?? Number.NaN;
+  return recordHeldOverhang(scratch.overhang, out);
+}
+
+const footingReach = new Float64Array(1);
+
+function recordHeldOverhang(reachSlot: Float64Array, out: HeldPlanFacts): boolean {
+  const reach = reachSlot[0] ?? Number.NaN;
   if (!(reach > 0)) return false;
   const shownMm = Math.ceil(reach * TENTHS_OF_MM_PER_LDU) / TENTHS_PER_MM;
   out.overhangShownMm = Math.max(out.overhangShownMm, shownMm);
   return true;
+}
+
+function heldFootingOffTable(
+  coverage: CoverageContext,
+  rects: Float64Array,
+  count: number,
+  scratch: CoverageScratch,
+  out: HeldPlanFacts,
+): boolean {
+  if (!(coverage.reachLdu >= 0)) return false;
+  let uncovered = false;
+  let onATable = false;
+  for (let r = 0; r < count; r++) {
+    loadRectBox(rects, r);
+    const pieces = uncoveredPieces(coverage, rectBox, 0, scratch);
+    if (pieces === UNDECIDED) return false;
+    if (pieces > 0) uncovered = true;
+    if (overlapsAnySurface(coverage.surfaceEdges, rectBox, 0)) onATable = true;
+  }
+  if (!uncovered) return true;
+  if (!onATable) {
+    out.offTables = true;
+    return true;
+  }
+  footingReach[0] = Number.NEGATIVE_INFINITY;
+  for (let r = 0; r < count; r++) {
+    loadRectBox(rects, r);
+    if (!certifiedReach(coverage, rectBox, 0, scratch)) return false;
+    footingReach[0] = Math.max(footingReach[0] ?? Number.NaN, scratch.overhang[0] ?? Number.NaN);
+  }
+  return recordHeldOverhang(footingReach, out);
 }
 
 export function heldPlanFacts(
@@ -1210,19 +1251,24 @@ export function heldPlanFacts(
     const oMaxZ = obstacles[i + 3] ?? Number.NaN;
     if (oMinX < maxX && minX < oMaxX && oMinZ < maxZ && minZ < oMaxZ) out.obstacle = true;
   }
+  heldAnchorX[0] = anchorX;
+  heldAnchorZ[0] = anchorZ;
+  const footingCount = shape === null ? 0 : shape.footing.length / RECT_FLOATS;
+  if (shape !== null && footingCount > 0) {
+    scratch.footing = placedRects(shape.footing, heldAnchorX, heldAnchorZ, 0, scratch.footing);
+  }
   const arm = fitArm(ctx.coverage, box, 0);
   if (arm !== FIT_MEASURED) out.obstacle = true;
-  else {
+  else if (footingCount > 0) {
+    if (!heldFootingOffTable(ctx.coverage, scratch.footing, footingCount, scratch, out)) {
+      return false;
+    }
+  } else {
     const fitBox = carriesTrack ? bodyBox : box;
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
-  heldAnchorX[0] = anchorX;
-  heldAnchorZ[0] = anchorZ;
-  if (shape !== null && ctx.seams.edges.length > 0) {
-    scratch.footing = placedRects(shape.footing, heldAnchorX, heldAnchorZ, 0, scratch.footing);
-    if (crossesAnySeam(ctx.seams, scratch.footing, shape.footing.length / RECT_FLOATS)) {
-      out.seam = true;
-    }
+  if (footingCount > 0 && ctx.seams.edges.length > 0) {
+    if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
