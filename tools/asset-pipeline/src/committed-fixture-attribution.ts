@@ -3,6 +3,7 @@ import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
 import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
+import type { ThirdPartyTrackFile } from "./third-party/third-party-sources.ts";
 
 export const MILS_FIXTURES = join("packages", "test-fixtures", "mils");
 export const USER_FILES = join("packages", "test-fixtures", "user-files");
@@ -17,11 +18,12 @@ const TEST_DATA_DIRECTORIES = [
 export async function renderCommittedFixtureAttribution(
   repoRoot: string,
   connectivity: ConnectivityLock,
+  thirdParty: ThirdPartyTrackFile,
 ): Promise<ReadonlyArray<string>> {
   return [
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
     await renderHandEditedWorldsAttribution(repoRoot),
-    await renderCompilerWireAttribution(repoRoot, connectivity),
+    await renderCompilerWireAttribution(repoRoot, connectivity, thirdParty),
     await renderBlueBrickAttribution(repoRoot),
   ];
 }

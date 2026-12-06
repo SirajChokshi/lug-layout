@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::connect::{published_faces, Extraction};
 use brick_connect::{Gender, SnapShape};
+use brick_extract::{published_faces, Extraction};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenths;
 pub use brick_math::identify::IDENTIFY_LDU;

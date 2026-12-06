@@ -1,10 +1,6 @@
-import {
-  ImportedTrackParts,
-  TrackPiece,
-  type ImportedTrackPart,
-  type RollingSurface,
-} from "@brr/schema/bundle";
+import { TrackPiece, type ImportedTrackPart, type RollingSurface } from "@brr/schema/bundle";
 import type { ImportTrackContext } from "@brr/catalog";
+import { TrackGeometryResults } from "@brr/schema/compiler-replies";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 
 export type ImportTrackInputs = ImportTrackContext;
@@ -100,7 +96,10 @@ export function importedTrack(
   result: unknown,
   candidates: ReadonlyMap<string, string>,
 ): ImportedTrack {
-  const rows = decodedOrThrow(decode(ImportedTrackParts, result), "imported track");
+  const rows = decodedOrThrow(
+    decode(TrackGeometryResults["import-pieces"], result),
+    "imported track",
+  );
   const parts: ImportedTrackRow[] = rows.map((row) => {
     const partId = candidates.get(row.part);
     if (partId === undefined) throw new Error(`the import asked for no part ${row.part}`);
