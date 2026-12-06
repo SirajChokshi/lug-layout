@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { EMPTY_HOTBAR, hotbarWith, hotbarWithPinToggled } from "./hotbar.ts";
-import { hotbarView } from "./hotbar-view.ts";
+import { hotbarView, type HotbarSlotView } from "./hotbar-view.ts";
 
 const GREEN = { code: 2, name: "Green", rgb: "#237841" };
 
@@ -150,5 +150,16 @@ describe("hotbar view", () => {
       { item: BLUEPRINT.id, sketch: SKETCH, footprint: true },
       { item: PICTURED_SET.id, sketch: null, footprint: true },
     ]);
+  });
+
+  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it", () => {
+    const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
+    const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
+    const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
+      views.find(({ item }) => item === PLATE.id)?.footprint;
+
+    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
+      plateShape(hotbarView(plateOnly, [PLATE])),
+    );
   });
 });
