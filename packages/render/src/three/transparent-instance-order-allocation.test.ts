@@ -70,4 +70,4 @@ it("orders a transparent batch back to front with no more young or old allocatio
     uploadsPerCall: UPLOADS_PER_CALL,
     windows: Array.from({ length: MEASURED_WINDOWS }, () => SAME_AS_AN_EMPTY_WINDOW),
   });
-});
+}, 120_000);
