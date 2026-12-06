@@ -95,6 +95,7 @@ import {
   DIRECT_COLOR_ALPHA,
   directColorSrgb,
   isDirectColor,
+  type MeshArrays,
   type PartAsset,
   type PartMesh,
   type StudPrimitiveAsset,
@@ -154,11 +155,19 @@ import {
   STAGE_EXTENT_RENDER_ORDER,
 } from "./render-orders.ts";
 import { KeyOrderedChildren, opaqueSort, transparentSort } from "./tie-order.ts";
+import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { TRACK_END_ARROW_LENGTH_LDU, TrackEndArrows } from "./track-end-arrows.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
+import { HATCHED, SOLID } from "./hatch.ts";
 import { PlanSelection } from "./plan-selection.ts";
-import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import {
+  CUE_FITS_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
 import { fitInstancedSphere } from "./instance-spheres.ts";
 import {
@@ -172,9 +181,12 @@ import {
   type ShownState,
 } from "./mesh-page.ts";
 import {
+  emptyGeometryLike,
   fixedColorGeometries,
   inheritBodyGeometry,
   primitiveGeometry,
+  hasStuddedBody,
+  studdedBodyGeometry,
   type FixedColorGeometry,
 } from "./part-geometry.ts";
 import {
@@ -198,6 +210,7 @@ import {
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
+import { setQuarterTurns } from "./quarter-turn.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
@@ -287,14 +300,28 @@ const TIER_BY_NAME: Readonly<Record<ChunkTier, number>> = {
   far: TIER_FAR,
 };
 const GHOST_OPACITY = 0.55;
+const GHOST_WARNS_GLOW_SRGB = 0xb87a00;
 const GHOST_TINTS: Readonly<Record<GhostTone, MaterialTint>> = {
-  fits: { color: 0xd0ffda, emissive: 0x188a36 },
-  mates: { color: 0xb8ffc6, emissive: 0x26b84e },
-  warns: { color: 0xffe08a, emissive: 0xb87a00 },
-  refused: { color: 0xff7070, emissive: 0xb8141e },
+  fits: UNTINTED,
+  mates: UNTINTED,
+  warns: { color: UNTINTED.color, emissive: GHOST_WARNS_GLOW_SRGB },
+  refused: { color: UNTINTED.color, emissive: CUE_REFUSED_SRGB },
 };
+const GHOST_VERDICT_INKS: Readonly<Record<GhostTone, Color>> = {
+  fits: new Color(CUE_FITS_SRGB),
+  mates: new Color(CUE_FITS_SRGB),
+  warns: new Color(CUE_WARNS_SRGB),
+  refused: new Color(CUE_REFUSED_SRGB),
+};
+const GHOST_FOOTPRINT_STROKE: StrokeStyle = {
+  haloSrgb: CUE_SELECTION_HALO_SRGB,
+  coreSrgb: CUE_FITS_SRGB,
+  haloPx: 5,
+  corePx: 2.5,
+};
+const GHOST_FOOTPRINT_LIFT_LDU = 1;
 const PAST_STAGE_EMISSIVE = new Color(0xd97a00);
-const GHOST_HIT_COLOR = 0xffc400;
+const GHOST_HIT_COLOR = CUE_REFUSED_SRGB;
 const GHOST_HIT_OPACITY = 0.9;
 const GHOST_PRECISE_COLOR = 0x00b8ff;
 const SELECTION_STROKE: StrokeStyle = {
@@ -303,7 +330,6 @@ const SELECTION_STROKE: StrokeStyle = {
   haloPx: 5,
   corePx: 2.5,
 };
-const QUARTER_TURN_RADIANS = Math.PI / 2;
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -500,23 +526,53 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
     : undefined;
 }
 
-interface PartGeometries {
-  readonly body: BufferGeometry | undefined;
-  readonly fixed: ReadonlyArray<FixedColorGeometry>;
+class PartGeometries {
+  private studded: BufferGeometry | undefined;
+  private studdedBuilt = false;
+
+  constructor(
+    readonly source: PartAsset,
+    readonly body: BufferGeometry | undefined,
+    readonly hasBodyRow: boolean,
+    readonly fixed: ReadonlyArray<FixedColorGeometry>,
+    private readonly studMeshes: ReadonlyArray<MeshArrays>,
+  ) {}
+
+  studdedBody(): BufferGeometry | undefined {
+    if (!this.studdedBuilt) {
+      this.studded = studdedBodyGeometry(this.source, this.studMeshes);
+      this.studdedBuilt = true;
+    }
+    return this.studded;
+  }
+
+  dispose(): void {
+    this.body?.dispose();
+    this.studded?.dispose();
+    for (const fixed of this.fixed) fixed.geometry.dispose();
+  }
 }
 
 interface LevelGeometries {
-  readonly parts: Array<PartGeometries | undefined>;
+  parts: Array<PartGeometries | undefined>;
   studs: ReadonlyArray<BufferGeometry>;
+  studMeshes: ReadonlyArray<MeshArrays>;
 }
 
 function emptyLevel(): LevelGeometries {
-  return { parts: [], studs: [] };
+  return { parts: [], studs: [], studMeshes: [] };
 }
 
 function disposePart(part: PartGeometries | undefined): void {
-  part?.body?.dispose();
-  for (const fixed of part?.fixed ?? []) fixed.geometry.dispose();
+  part?.dispose();
+}
+
+function studlessBody(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): BufferGeometry {
+  const studded = studdedBodyGeometry(part, studMeshes);
+  if (!studded) throw new Error("a part with a body row has a studded body");
+  const empty = emptyGeometryLike(studded);
+  studded.dispose();
+  return empty;
 }
 
 function disposeLevel(level: LevelGeometries): void {
@@ -848,6 +904,9 @@ function lookupLength(texels: number): number {
 }
 
 interface InstanceAttributes {
+  readonly sourceMatrices: Float32Array;
+  readonly sourceColors: Float32Array;
+  readonly sourceColorIndices: Uint32Array;
   readonly matrices: InstancedBufferAttribute;
   readonly colors: InstancedBufferAttribute;
   readonly colorIndices: InstancedBufferAttribute;
@@ -866,7 +925,7 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
   level.parts.forEach((part, p) => {
     if (!part) return;
     present[p] = 1;
-    bodyCount[p] = part.body ? 1 : 0;
+    bodyCount[p] = part.hasBodyRow ? 1 : 0;
     fixedCount[p] = part.fixed.length;
   });
   return {
@@ -1070,6 +1129,18 @@ function sphereOf(mesh: InstancedMesh | StudMesh): Sphere {
   return (mesh.boundingSphere ??= new Sphere());
 }
 
+function backToFrontOrder(views: InstanceAttributes, colored: boolean): TransparentInstanceOrder {
+  return new TransparentInstanceOrder(
+    views.sourceMatrices,
+    colored ? views.sourceColors : undefined,
+    views.sourceColorIndices,
+  );
+}
+
+function orderBackToFront(mesh: InstancedMesh, order: TransparentInstanceOrder): void {
+  mesh.onBeforeRender = (_renderer, _scene, camera) => order.order(camera, mesh);
+}
+
 function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): void {
   let ordinal = 0;
   for (let row = 0; row < meshes.kind.length; row++) {
@@ -1121,6 +1192,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private vehicleMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private vehicleShellMaterials = new PlasticMaterials(false, 1, this.studLookups);
   private vehiclesInPlan = false;
+  private readonly ghostHatch = uniform(SOLID);
   private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
@@ -1132,8 +1204,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     false,
     GHOST_OPACITY,
     this.studLookups,
+    this.ghostHatch,
     this.ghostEmissive,
   );
+  private readonly ghostStrokes = new BoxStrokes(
+    GHOST_FOOTPRINT_STROKE,
+    GHOST_OUTLINE_RENDER_ORDER,
+    "footprint",
+  );
+  private readonly ghostFootprint = this.ghostStrokes.box();
+  private ghostTone: GhostTone | null = null;
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
   private look: LookSettings = {
@@ -1234,6 +1314,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly farModelMatrix = new Float32Array(MATRIX4_FLOATS);
   private linearColors = new Float32Array(0);
   private slotLooks: MaterialLook[] = [OPAQUE_PLASTIC];
+  private blendingLooks = new Uint8Array(1);
   private colorLookSlot = new Uint8Array(0);
   private readonly chunks = new Map<number, ChunkRecord>();
   private readonly vehicles = new Map<number, VehicleRecord>();
@@ -1287,6 +1368,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.autoReset = false;
     renderer.setPixelRatio(config.pixelRatio);
     this.selectionStrokes.setPixelRatio(config.pixelRatio);
+    this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
     renderer.setOpaqueSort(opaqueSort);
@@ -1301,6 +1383,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       config.look.plastic,
       GHOST_OPACITY,
       this.studLookups,
+      this.ghostHatch,
       this.ghostEmissive,
     );
     this.ghostMaterials.tint = ghostTint;
@@ -1616,17 +1699,28 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private readonly alphaOf = (code: number): number => this.ldrawColor(code).alpha;
 
-  private partGeometries(part: PartAsset): PartGeometries {
-    return {
-      body: inheritBodyGeometry(part),
-      fixed: fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf),
-    };
+  private partGeometries(part: PartAsset, studMeshes: ReadonlyArray<MeshArrays>): PartGeometries {
+    const hasBodyRow = hasStuddedBody(part, studMeshes);
+    const body =
+      inheritBodyGeometry(part) ?? (hasBodyRow ? studlessBody(part, studMeshes) : undefined);
+    return new PartGeometries(
+      part,
+      body,
+      hasBodyRow,
+      fixedColorGeometries(part.mesh, this.linearColor, this.alphaOf, {
+        studs: part,
+        primitives: studMeshes,
+      }),
+      studMeshes,
+    );
   }
 
   private level(set: GeometrySet): LevelGeometries {
+    const studMeshes = set.studPrimitives.map((primitive) => primitive.mesh);
     return {
-      parts: set.parts.map((part) => this.partGeometries(part)),
-      studs: set.studPrimitives.map((primitive) => primitiveGeometry(primitive.mesh)),
+      parts: set.parts.map((part) => this.partGeometries(part, studMeshes)),
+      studs: studMeshes.map((mesh) => primitiveGeometry(mesh)),
+      studMeshes,
     };
   }
 
@@ -1687,6 +1781,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     const slots = lookSlotsOf(colors);
     this.slotLooks = slots.slotLooks;
+    this.blendingLooks = Uint8Array.from(slots.slotLooks, (look) =>
+      look.alpha === OPAQUE_ALPHA ? 0 : 1,
+    );
     this.colorLookSlot = slots.colorLookSlot;
     refreshLookup(this.studLookups.linearColorTexture, opaqueLookup(this.linearColors, colorCount));
     refreshLookup(
@@ -1757,7 +1854,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     for (const part of parts) {
       const index = this.detailedLevel.parts.length;
-      this.detailedLevel.parts.push(this.partGeometries(part));
+      this.detailedLevel.parts.push(this.partGeometries(part, this.detailedLevel.studMeshes));
       this.setPartBounds(index, part);
     }
     this.paletteCounts = undefined;
@@ -1773,7 +1870,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       }
       const geometries = level === "far" ? this.farLevel : this.detailedLevel;
       disposePart(geometries.parts[index]);
-      geometries.parts[index] = this.partGeometries(part);
+      geometries.parts[index] = this.partGeometries(part, geometries.studMeshes);
       this.paletteCounts = undefined;
       if (level === "detailed") {
         this.setPartBounds(index, part);
@@ -1810,7 +1907,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       throw new Error("the far stud primitives do not match the palette's stud primitives");
     }
     for (const stud of this.farLevel.studs) stud.dispose();
-    this.farLevel.studs = studPrimitives.map((primitive) => primitiveGeometry(primitive.mesh));
+    const studMeshes = studPrimitives.map((primitive) => primitive.mesh);
+    this.farLevel.studs = studMeshes.map((mesh) => primitiveGeometry(mesh));
+    this.farLevel.studMeshes = studMeshes;
+    this.farLevel.parts = this.farLevel.parts.map((part) => {
+      disposePart(part);
+      return part && this.partGeometries(part.source, studMeshes);
+    });
     this.paletteCounts = undefined;
     this.tiered = true;
     this.rebuildPages(() => true);
@@ -2122,7 +2225,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private fillGhostRows(holder: Group, page: InstancePage): void {
     const rows = this.ghostMeshRows;
-    rows.fill(page, this.levelCounts().detailed);
+    rows.fill(page, this.levelCounts().detailed, this.blendingLooks);
     this.retireGhostRows();
     const meshes = rows.meshes;
     let ordinal = 0;
@@ -2156,6 +2259,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (row && !row.active) children[at++] = row.mesh;
     }
     if (this.ghostOutline.parent === holder) children[at++] = this.ghostOutline;
+    if (this.ghostFootprint.parent === holder) children[at++] = this.ghostFootprint;
     if (at !== children.length) {
       throw new Error(`the ghost holds ${children.length} children but ordered ${at}`);
     }
@@ -2455,7 +2559,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostX = x;
     this.ghostZ = z;
     ghost.position.set(x - this.renderOriginX, yLdu, z - this.renderOriginZ);
-    ghost.rotation.set(0, rot * QUARTER_TURN_RADIANS, 0);
+    setQuarterTurns(ghost, rot);
     ghost.updateMatrix();
     ghost.updateMatrixWorld(true);
     ghost.visible = true;
@@ -2464,11 +2568,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.changed = true;
-    const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
+    const tone = verdict?.tone ?? null;
+    const tint = tone ? GHOST_TINTS[tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
-    const stageAmber = verdict?.tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
+    this.ghostHatch.value = tone === "refused" ? HATCHED : SOLID;
+    this.ghostTone = tone;
+    if (tone) this.ghostStrokes.setCoreColor(GHOST_VERDICT_INKS[tone]);
+    this.showGhostFootprint();
+    const stageAmber = tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
     if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
-    this.plan.setHeldTone(verdict?.tone ?? null);
+    this.plan.setHeldTone(tone);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
     const box = verdict?.hit ?? null;
@@ -2506,6 +2615,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     outline.position.z = (z0 + z1) / 2;
     outline.updateMatrix();
     if (outline.parent !== ghost) ghost.add(outline);
+    const footprint = this.ghostFootprint;
+    footprint.scale.x = x1 - x0;
+    footprint.scale.z = z1 - z0;
+    footprint.position.x = (x0 + x1) / 2;
+    footprint.position.y = y0 + GHOST_FOOTPRINT_LIFT_LDU;
+    footprint.position.z = (z0 + z1) / 2;
+    footprint.updateMatrix();
+    if (footprint.parent !== ghost) ghost.add(footprint);
+    this.showGhostFootprint();
+  }
+
+  private showGhostFootprint(): void {
+    this.ghostFootprint.visible = this.ghostTone !== null && this.ghostBodyShown;
   }
 
   private showGhostHit(): void {
@@ -2524,6 +2646,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const row = this.ghostStudRows[i];
       if (row) row.mesh.visible = shown && row.active;
     }
+    this.showGhostFootprint();
   }
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
@@ -2929,13 +3052,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const group = new Group();
     group.matrixAutoUpdate = false;
     group.updateMatrix();
-    const meshes = meshPageOf(page, this.levelCounts().detailed, far);
+    const meshes = meshPageOf(page, this.levelCounts().detailed, far, this.blendingLooks);
     const swaps = far ? new SwapColumns(meshes) : undefined;
     const reuse: SphereReuse = {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, reuse);
+    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, reuse, true);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     const extent = pageExtent(page, this.partBounds);
@@ -2960,10 +3083,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private pageAttributes(page: InstancePage, start: number, end: number): InstanceAttributes {
+    const sourceMatrices = matricesOf(page, start, end);
+    const sourceColors = linearColorsOf(page, start, end);
+    const sourceColorIndices = colorIndicesOf(page, start, end);
     return {
-      matrices: new InstancedBufferAttribute(matricesOf(page, start, end), MATRIX4_FLOATS),
-      colors: new InstancedBufferAttribute(linearColorsOf(page, start, end), COLOR_CHANNELS),
-      colorIndices: new InstancedBufferAttribute(colorIndicesOf(page, start, end), 1),
+      sourceMatrices,
+      sourceColors,
+      sourceColorIndices,
+      matrices: new InstancedBufferAttribute(sourceMatrices, MATRIX4_FLOATS),
+      colors: new InstancedBufferAttribute(sourceColors, COLOR_CHANNELS),
+      colorIndices: new InstancedBufferAttribute(sourceColorIndices, 1),
     };
   }
 
@@ -2975,6 +3104,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     shellMaterials: PlasticMaterials,
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
+    ordersTransparent: boolean,
   ): void {
     let views: InstanceAttributes | undefined;
     let viewsStart = -1;
@@ -3003,7 +3133,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         viewsStart = start;
         viewsEnd = end;
       }
-      const partMesh = this.partRow(meshes, row, views, materials, shellMaterials, swaps, reuse);
+      const partMesh = this.partRow(
+        meshes,
+        row,
+        views,
+        materials,
+        shellMaterials,
+        swaps,
+        reuse,
+        ordersTransparent,
+      );
       shareIdentityOnParent(partMesh, holder);
       holder.add(partMesh);
     }
@@ -3013,10 +3152,21 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const part = level.parts[meshes.shape[row] ?? 0];
     const geometry =
       meshes.kind[row] === MESH_KIND_BODY
-        ? part?.body
+        ? this.bodyGeometry(part, meshes.lookSlot[row] ?? 0)
         : part?.fixed[meshes.geometryIndex[row] ?? 0]?.geometry;
     if (!geometry) throw new Error(`mesh row ${row} names a geometry its level does not have`);
     return this.handed(geometry, meshes, row);
+  }
+
+  private bodyGeometry(
+    part: PartGeometries | undefined,
+    lookSlot: number,
+  ): BufferGeometry | undefined {
+    return this.lookBlends(lookSlot) ? part?.studdedBody() : part?.body;
+  }
+
+  private lookBlends(lookSlot: number): boolean {
+    return this.blendingLooks[lookSlot] === 1;
   }
 
   private handed(geometry: BufferGeometry, meshes: MeshPage, row: number): BufferGeometry {
@@ -3036,6 +3186,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return materials.vertexColored(fixed?.alpha ?? OPAQUE_ALPHA);
   }
 
+  private rowMayBlend(meshes: MeshPage, row: number): boolean {
+    if (meshes.kind[row] === MESH_KIND_BODY) {
+      return this.lookBlends(meshes.lookSlot[row] ?? 0);
+    }
+    const shape = meshes.shape[row] ?? 0;
+    const index = meshes.geometryIndex[row] ?? 0;
+    const blends = (level: LevelGeometries): boolean =>
+      (level.parts[shape]?.fixed[index]?.alpha ?? OPAQUE_ALPHA) !== OPAQUE_ALPHA;
+    return blends(this.detailedLevel) || blends(this.shellLevel(meshes, row));
+  }
+
   private shellLevel(meshes: MeshPage, row: number): LevelGeometries {
     return meshes.shellFromDetailed[row] === 1 ? this.detailedLevel : this.farLevel;
   }
@@ -3048,19 +3209,27 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     shellMaterials: PlasticMaterials,
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
+    ordersTransparent: boolean,
   ): InstancedMesh {
     const nearCount = meshes.nearCount[row] ?? 0;
     const shellCount = meshes.shellCount[row] ?? 0;
     const firstLevel = nearCount > 0 ? this.detailedLevel : this.shellLevel(meshes, row);
     const geometry = this.partGeometry(firstLevel, meshes, row);
+    const colored = meshes.kind[row] === MESH_KIND_BODY;
+    const order =
+      ordersTransparent && this.rowMayBlend(meshes, row)
+        ? backToFrontOrder(views, colored)
+        : undefined;
+    const drawn = order ?? views;
     const mesh = this.instancedMesh(
       geometry,
       this.partMaterial(firstLevel, meshes, row, materials),
       Math.max(nearCount, shellCount),
-      views.matrices,
-      meshes.kind[row] === MESH_KIND_BODY ? views.colors : undefined,
-      views.colorIndices,
+      drawn.matrices,
+      colored ? drawn.colors : undefined,
+      drawn.colorIndices,
     );
+    if (order) orderBackToFront(mesh, order);
     if (!swaps) {
       this.fillSphere(
         mesh,

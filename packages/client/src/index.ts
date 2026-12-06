@@ -435,6 +435,7 @@ export { tableCursor, type TableCursor, type TablePress } from "./edit/table-too
 export {
   badgeText,
   placementFeedback,
+  placementVerdict,
   showsLate,
   type BadgeCount,
   type ConnectorBadge,
@@ -442,6 +443,7 @@ export {
   type PlacementLine,
   type PlacementLineKind,
   type PlacementTone,
+  type PlacementVerdict,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,
