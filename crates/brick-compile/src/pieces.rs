@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use crate::ldraw::{self, Line};
 use crate::library::{resolve_reference, Library, Lod};
+use brick_connect::NO_PIECE;
 
-pub const NO_PIECE: u16 = 0;
 const MAX_DEPTH: usize = 64;
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
 
