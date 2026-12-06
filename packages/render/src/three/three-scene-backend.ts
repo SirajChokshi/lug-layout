@@ -551,21 +551,24 @@ function pageNeeds(page: InstancePage, tiered: boolean): ChunkNeeds {
   return needs.build();
 }
 
-function needsSameNearParts(needs: ChunkNeeds, page: InstancePage): boolean {
+function needsSameNearParts(needs: ChunkNeeds, page: InstancePage, seen: Uint8Array): boolean {
   if (needs.farAt(TIER_NEAR).length !== 0) return false;
   const near = needs.detailedAt(TIER_NEAR);
   const runs = page.partRuns;
-  let listed = 0;
-  let first = 0;
-  while (first < runs.shape.length) {
+  let distinct = 0;
+  for (let first = 0; first < runs.shape.length; first = groupRunEnd(runs, first)) {
     const part = runs.shape[first] ?? 0;
-    if (listed === 0 || near[listed - 1] !== part) {
-      if (near[listed] !== part) return false;
-      listed++;
+    if (seen[part] === 0) {
+      seen[part] = 1;
+      distinct++;
     }
-    first = groupRunEnd(runs, first);
   }
-  return listed === near.length;
+  let same = distinct === near.length;
+  for (let i = 0; same && i < near.length; i++) same = seen[near[i] ?? 0] === 1;
+  for (let first = 0; first < runs.shape.length; first = groupRunEnd(runs, first)) {
+    seen[runs.shape[first] ?? 0] = 0;
+  }
+  return same;
 }
 
 class GhostPartRow {
@@ -1221,6 +1224,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private chunkList: ChunkRecord[] = [];
   private tiered = false;
   private partBounds = new Float32Array(0);
+  private ghostPartSeen = new Uint8Array(0);
   private readonly unitBox = new BoxGeometry(1, 1, 1);
   private readonly bufferTally = new GpuBufferTally();
   private focalLengthPx = 1;
@@ -1623,6 +1627,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     this.partBounds.set(part.boundsMin, index * BOUNDS_FLOATS);
     this.partBounds.set(part.boundsMax, index * BOUNDS_FLOATS + 3);
+    if (index >= this.ghostPartSeen.length) {
+      this.ghostPartSeen = new Uint8Array(Math.max(index + 1, this.ghostPartSeen.length * 2));
+    }
   }
 
   setPalette(palette: PartPalette): void {
@@ -1653,6 +1660,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.plan.setStudPrimitives(palette.detailed.studPrimitives);
     this.tiered = palette.far !== undefined;
     this.partBounds = new Float32Array(palette.detailed.parts.length * BOUNDS_FLOATS);
+    this.ghostPartSeen = new Uint8Array(palette.detailed.parts.length);
     palette.detailed.parts.forEach((part, p) => this.setPartBounds(p, part));
     this.installColors(palette.colors);
   }
@@ -2086,7 +2094,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.outlineGhost(holder, page);
     this.orderGhostChildren(holder);
     this.ghost = holder;
-    if (held && needsSameNearParts(held, page)) {
+    if (held && needsSameNearParts(held, page, this.ghostPartSeen)) {
       this.ghostNeeds = held;
       return;
     }
