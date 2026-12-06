@@ -324,22 +324,128 @@ const PlanVenueEntries = {
   aisles: listedOrLeftOut(PlanAisleV2),
 };
 
-export const PlanFootprintV2 = v.strictObject(
+const TablePair = v.config(
+  v.pipe(
+    v.strictTuple([TableNumber, TableNumber], "must be a pair of table numbers"),
+    v.check(([low, high]) => low < high, "must name two different tables, the lower number first"),
+  ),
+  { abortPipeEarly: true },
+);
+export type TablePairV2 = v.InferOutput<typeof TablePair>;
+
+const EndLdu = v.pipe(v.number(), v.finite("must be a finite number of LDU"));
+
+export const END_MARKS = ["continues", "dead-end"] as const;
+export type EndMark = (typeof END_MARKS)[number];
+
+const MarkedEnd = v.strictObject(
   {
-    ...PlanFootprintV1.entries,
-    tables: v.pipe(
-      v.array(PlanTableV2),
-      v.check((tables) => uniqueNumbers(tables), "must not repeat a table number"),
-    ),
-    ...PlanVenueEntries,
+    x: EndLdu,
+    z: EndLdu,
+    kind: v.picklist(END_MARKS, `must be ${END_MARKS.map((mark) => `"${mark}"`).join(" or ")}`),
   },
   strictMessage,
+);
+export type MarkedEndV2 = v.InferOutput<typeof MarkedEnd>;
+type TrackEndPointV2 = Pick<MarkedEndV2, "x" | "z">;
+
+function comparePairs(a: TablePairV2, b: TablePairV2): number {
+  return a[0] - b[0] || a[1] - b[1];
+}
+
+export function compareEndPoints(a: TrackEndPointV2, b: TrackEndPointV2): number {
+  return a.x - b.x || a.z - b.z;
+}
+
+function strictlyAscending<T>(rows: ReadonlyArray<T>, compare: (a: T, b: T) => number): boolean {
+  for (let i = 1; i < rows.length; i++) {
+    const previous = rows[i - 1];
+    const current = rows[i];
+    if (previous !== undefined && current !== undefined && compare(previous, current) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const PlanMarkEntries = {
+  joinedTables: v.exactOptional(
+    v.pipe(
+      v.array(TablePair),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (pairs) => strictlyAscending(pairs, comparePairs),
+        "must list each pair once, in ascending order",
+      ),
+    ),
+  ),
+  markedEnds: v.exactOptional(
+    v.pipe(
+      v.array(MarkedEnd),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (ends) => strictlyAscending(ends, compareEndPoints),
+        "must list each end once, in ascending order of x, then z",
+      ),
+    ),
+  ),
+};
+
+const UNLISTED_JOINED_TABLE = "must join only tables the plan lists";
+
+function pairsAmong(
+  pairs: ReadonlyArray<TablePairV2> | undefined,
+  listed: ReadonlySet<number>,
+): boolean {
+  return (pairs ?? []).every(([low, high]) => listed.has(low) && listed.has(high));
+}
+
+function tablePositions(count: number): ReadonlySet<number> {
+  return new Set(Array.from({ length: count }, (_, i) => i + 1));
+}
+
+export const PlanFootprintV2 = v.pipe(
+  v.strictObject(
+    {
+      ...PlanFootprintV1.entries,
+      tables: v.pipe(
+        v.array(PlanTableV2),
+        v.check((tables) => uniqueNumbers(tables), "must not repeat a table number"),
+      ),
+      ...PlanVenueEntries,
+      ...PlanMarkEntries,
+    },
+    strictMessage,
+  ),
+  v.forward(
+    v.partialCheck(
+      [["tables"], ["joinedTables"]],
+      (footprint) =>
+        pairsAmong(footprint.joinedTables, new Set(footprint.tables.map((t) => t.number))),
+      UNLISTED_JOINED_TABLE,
+    ),
+    ["joinedTables"],
+  ),
 );
 
 export const PlanRecordV2 = v.strictObject(
   {
     ...PlanRecordV1.entries,
-    footprint: v.strictObject({ ...PlanFootprintV1.entries, ...PlanVenueEntries }, strictMessage),
+    footprint: v.pipe(
+      v.strictObject(
+        { ...PlanFootprintV1.entries, ...PlanVenueEntries, ...PlanMarkEntries },
+        strictMessage,
+      ),
+      v.forward(
+        v.partialCheck(
+          [["tables"], ["joinedTables"]],
+          (footprint) =>
+            pairsAmong(footprint.joinedTables, tablePositions(footprint.tables.length)),
+          UNLISTED_JOINED_TABLE,
+        ),
+        ["joinedTables"],
+      ),
+    ),
   },
   strictMessage,
 );

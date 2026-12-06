@@ -33,9 +33,9 @@ export {
 } from "../world/index.ts";
 
 export const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 3;
-const PLAN_SCHEMA_VERSIONS = [1, 2, PLAN_SCHEMA_VERSION] as const;
-const EVENT_AND_SHEETS_SCHEMA = 3;
+export const PLAN_SCHEMA_VERSION = 4;
+const PLAN_SCHEMA_VERSIONS = [1, 2, 3, PLAN_SCHEMA_VERSION] as const;
+const EVENT_AND_SHEETS_SCHEMA = 4;
 const NEW_IN_EVENT_AND_SHEETS_SCHEMA = `is new in plan schema ${EVENT_AND_SHEETS_SCHEMA}, and this file says it's older`;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
@@ -144,6 +144,11 @@ export const PlanManifestV3 = v.pipe(
 );
 export type PlanManifestV3 = v.InferOutput<typeof PlanManifestV3>;
 
+export function migratePlanManifest(manifest: PlanManifestV3): PlanManifestV3 {
+  if (manifest.schemaVersion === PLAN_SCHEMA_VERSION) return manifest;
+  return { ...manifest, schemaVersion: PLAN_SCHEMA_VERSION };
+}
+
 export interface PlanHeader {
   readonly bundleVersion: string;
   readonly plan: PlanRecordV2;
@@ -211,10 +216,6 @@ function readOutputs(files: ReadonlyMap<string, string>, issues: Issue[]): PlanO
   return PLAN_OUTPUT_FILES.every((name) => files.has(name)) ? outputs : null;
 }
 
-function migratedPlanManifest(manifest: PlanManifestV3): PlanManifestV3 {
-  return { ...manifest, schemaVersion: PLAN_SCHEMA_VERSION };
-}
-
 export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanFiles> {
   const json = manifestJson(files);
   if (!json.ok) return json;
@@ -224,7 +225,7 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   if (!version.ok) return version;
   const decoded = decode(PlanManifestV3, json.value, MANIFEST_FILE);
   if (!decoded.ok) return decoded;
-  const manifest = migratedPlanManifest(decoded.value);
+  const manifest = migratePlanManifest(decoded.value);
   const read = readShardFiles(files, manifest.shards, decodeShardV1);
   const credits = files.get(CREDITS_FILE);
   const issues: Issue[] = [

@@ -133,8 +133,13 @@ function tableStopText(table: number | null): string | null {
   return table === null ? null : `stops at table ${table}`;
 }
 
+function opensNote(joins: number): string | null {
+  return joins > 0 ? `opens ${counted(joins, "join", "joins")}` : null;
+}
+
 function opensText(joins: number): string {
-  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+  const note = opensNote(joins);
+  return note === null ? "" : ` · ${note}`;
 }
 
 function trackEnds(joins: number): string {
@@ -939,7 +944,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
-          detail: snapshot.selectionRefusal ?? snapshot.selectionNote,
+          detail:
+            snapshot.selectionRefusal ??
+            snapshot.selectionNote ??
+            opensNote(snapshot.selectionOpensJoins),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -960,9 +968,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            (primary.kind === "track"
-              ? "laid track"
-              : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
+            `${primary.kind === "track" ? "laid track" : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`}${opensText(snapshot.selectionOpensJoins)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),

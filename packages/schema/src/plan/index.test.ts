@@ -38,7 +38,10 @@ const plan: PlanRecordV2 = {
   footprint: {
     roomWidthMm: 2400,
     roomDepthMm: -5,
-    tables: [{ name: "Table 1", rect: { x: 0, z: 0, width: 768, depth: 512.5 }, heightMm: 750 }],
+    tables: [
+      { name: "Table 1", rect: { x: 0, z: 0, width: 768, depth: 512.5 }, heightMm: 750 },
+      { name: "Corner", rect: { x: 768, z: 0, width: 512, depth: 768 }, heightMm: 750 },
+    ],
     obstacles: [
       { name: "Pillar", rect: { x: -40, z: 600, width: 80, depth: 80 } },
       { name: "Fire door", rect: { x: 2000, z: 0, width: 400, depth: 100 }, kind: "door" },
@@ -46,6 +49,11 @@ const plan: PlanRecordV2 = {
     ],
     rooms: [{ name: "Hall", rect: { x: 0, z: 0, width: 2400, depth: 1600 } }],
     aisles: [{ name: "Crew", rect: { x: 0, z: 700, width: 2400, depth: 600 }, side: "crew" }],
+    joinedTables: [[1, 2]],
+    markedEnds: [
+      { x: -1280, z: 1920.2843137254902, kind: "dead-end" },
+      { x: -1253.4314575050762, z: 2000, kind: "continues" },
+    ],
   },
 };
 
@@ -136,9 +144,9 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
   });
 
-  it("carry the event and the print sheets at plan schema 3, and read a schema 2 file as schema 3 with neither", () => {
+  it("carry the event and the print sheets at plan schema 4, and read a schema 3 file as schema 4 with neither", () => {
     const show = readPlanFiles(showPlanFiles());
-    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2 }));
+    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 3 }));
 
     expect({
       show: show.ok && [
@@ -157,12 +165,86 @@ describe("plan archive files", () => {
     });
   });
 
-  it("still read a plan file written at schema 1", () => {
-    const { rooms: _rooms, aisles: _aisles, ...footprint } = plan.footprint;
+  it("still read a plan file written at schema 1, migrated to the latest schema", () => {
+    const {
+      rooms: _rooms,
+      aisles: _aisles,
+      joinedTables: _joined,
+      markedEnds: _ends,
+      ...footprint
+    } = plan.footprint;
     const obstacles = footprint.obstacles.filter((obstacle) => obstacle.kind === undefined);
     const v1 = { ...plan, footprint: { ...footprint, obstacles } };
     const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 1, plan: v1 }));
-    expect(read.ok && read.value.manifest.plan).toEqual(v1);
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v1,
+    ]);
+  });
+
+  it("still read a plan file written at schema 2, before tables could be one top or ends be marked, migrated to the latest schema with its venue kept", () => {
+    const { joinedTables: _joined, markedEnds: _ends, ...footprint } = plan.footprint;
+    const v2 = { ...plan, footprint };
+    const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2, plan: v2 }));
+    expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
+      PLAN_SCHEMA_VERSION,
+      v2,
+    ]);
+  });
+
+  it.each([
+    [
+      "a pair naming a table past the plan's list",
+      { joinedTables: [[1, 3]] },
+      "plan.footprint.joinedTables",
+      "must join only tables the plan lists",
+    ],
+    [
+      "a table joined to itself",
+      { joinedTables: [[2, 2]] },
+      "plan.footprint.joinedTables.0",
+      "must name two different tables, the lower number first",
+    ],
+    [
+      "the same pair twice",
+      {
+        joinedTables: [
+          [1, 2],
+          [1, 2],
+        ],
+      },
+      "plan.footprint.joinedTables",
+      "must list each pair once, in ascending order",
+    ],
+    [
+      "an end listed twice",
+      {
+        markedEnds: [
+          { x: -1280, z: 2000, kind: "dead-end" },
+          { x: -1280, z: 2000, kind: "continues" },
+        ],
+      },
+      "plan.footprint.markedEnds",
+      "must list each end once, in ascending order of x, then z",
+    ],
+    [
+      "an end with no mark",
+      { markedEnds: [{ x: -1280, z: 2000, kind: "buffer" }] },
+      "plan.footprint.markedEnds.0.kind",
+      'must be "continues" or "dead-end"',
+    ],
+    [
+      "an empty list of ends",
+      { markedEnds: [] },
+      "plan.footprint.markedEnds",
+      "is empty: leave it out instead",
+    ],
+  ])("refuse %s", (_case, patch, path, message) => {
+    const edited = { ...plan, footprint: { ...plan.footprint, ...patch } };
+    expect(readPlanFiles(withManifest(planFiles(), { plan: edited }))).toEqual({
+      ok: false,
+      issues: [{ path: `${MANIFEST_FILE}.${path}`, message }],
+    });
   });
 
   it.each([
@@ -192,27 +274,27 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 4 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 5 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 4, newer than plan schema 3, the newest this app reads; open it in a newer version of the app",
+            "is 5, newer than plan schema 4, the newest this app reads; open it in a newer version of the app",
         },
       ],
     ],
     [
-      "an event and print sheets in a file that says it's plan schema 2",
+      "an event and print sheets in a file that says it's plan schema 3",
       (files: Map<string, string>) =>
-        withManifest(files, { schemaVersion: 2, event: EVENT, sheets: SHEETS }),
+        withManifest(files, { schemaVersion: 3, event: EVENT, sheets: SHEETS }),
       [
         {
           path: `${MANIFEST_FILE}.event`,
-          message: "is new in plan schema 3, and this file says it's older",
+          message: "is new in plan schema 4, and this file says it's older",
         },
         {
           path: `${MANIFEST_FILE}.sheets`,
-          message: "is new in plan schema 3, and this file says it's older",
+          message: "is new in plan schema 4, and this file says it's older",
         },
       ],
     ],
