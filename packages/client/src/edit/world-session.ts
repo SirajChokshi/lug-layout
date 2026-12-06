@@ -987,7 +987,10 @@ export class WorldSession implements IWorldSession {
     const { id } = current;
     let failureText = unconfirmedWorldText;
     try {
-      const check = await this.repository.checkStored(id, this.importedFiles.keys());
+      const check = await this.repository.checkStored(
+        id,
+        [...this.importedFiles.keys()].filter((sha256) => !this.unstoredOffers.has(sha256)),
+      );
       const cleared = !check.listed || !check.manifest;
       if (cleared && (await this.deletedWorld(id))) {
         this.stopWatchingStoredCopy();
