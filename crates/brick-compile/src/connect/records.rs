@@ -2,14 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use crate::wire;
+use super::{Extraction, WithheldFace};
+use brick_connect::constants;
+use brick_connect::{joined_pieces, mating_faces, Gender, MatingFace, Source, Status, Unreadable};
 
-use super::{
-    joined_pieces, mating_faces, Extraction, Gender, MatingFace, Source, Status, Unreadable,
-    WithheldFace,
-};
-
-const FREE_AXIS: i64 = wire::free::AXIS;
+const FREE_AXIS: i64 = constants::free::AXIS;
 
 pub const CONNECTIVITY_LICENSE: &str = "CC BY-SA 4.0";
 
@@ -247,24 +244,24 @@ pub fn is_connectivity(source: Source) -> bool {
 
 pub fn source_code(source: Source) -> u8 {
     match source {
-        Source::Shadow => wire::source::SHADOW,
-        Source::Primitive => wire::source::PRIMITIVE,
-        Source::Inferred => wire::source::INFERRED,
-        Source::Patch => wire::source::PATCH,
+        Source::Shadow => constants::source::SHADOW,
+        Source::Primitive => constants::source::PRIMITIVE,
+        Source::Inferred => constants::source::INFERRED,
+        Source::Patch => constants::source::PATCH,
     }
 }
 
 pub fn status_code(status: Status) -> u8 {
     match status {
-        Status::Verified => wire::status::VERIFIED,
-        Status::Unverified => wire::status::UNVERIFIED,
+        Status::Verified => constants::status::VERIFIED,
+        Status::Unverified => constants::status::UNVERIFIED,
     }
 }
 
 fn gender_code(gender: Gender) -> u8 {
     match gender {
-        Gender::Male => wire::gender::MALE,
-        Gender::Female => wire::gender::FEMALE,
+        Gender::Male => constants::gender::MALE,
+        Gender::Female => constants::gender::FEMALE,
     }
 }
 

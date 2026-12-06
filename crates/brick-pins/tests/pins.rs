@@ -2,7 +2,7 @@ mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use brick_compile::connect::MatingFace;
+use brick_connect::MatingFace;
 use brick_layout::units::{
     PLATE_SIXTEENTHS, REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS,
 };

@@ -2,10 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use brick_compile::connect::{
-    published_faces, ConnectorExtractor, InferredFeatures, MatingFace, PrimitiveConnectors,
-    PrimitiveTable, ShadowPatches, ShadowSnaps,
+    published_faces, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_compile::model::bake_model;
+use brick_connect::MatingFace;
 use brick_layout::Axis;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
@@ -148,7 +149,7 @@ pub fn record_words(faces: &[MatingFace]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_compile::connect::{FaceSection, Gender as SnapGender, Source, Status};
+    use brick_connect::{FaceSection, Gender as SnapGender, Source, Status};
     use brick_layout::connector_words::decode;
 
     const UP: u8 = 2;

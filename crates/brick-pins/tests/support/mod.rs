@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::connect::{
+use brick_compile_cli::layout_inputs;
+use brick_connect::{
     engaged_offset, FacePose, FaceSection, Gender as SnapGender, MatingFace, PosedFace, SnapShape,
 };
-use brick_compile_cli::layout_inputs;
 use brick_layout::bridge::Unchecked;
 use brick_layout::connector_words::CONNECTOR_WORDS_FORMAT;
 use brick_layout::{

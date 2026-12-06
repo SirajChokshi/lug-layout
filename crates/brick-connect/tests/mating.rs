@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use brick_compile::connect::{
+use brick_connect::{
     engaged_offset, FacePose, FaceSection, Gender, Mate, PosedFace, SnapShape, ROUND,
 };
 use serde_json::Value;
