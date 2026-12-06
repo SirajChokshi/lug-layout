@@ -2251,7 +2251,7 @@ export const ImportedTrackPiece = v.strictObject({
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
-      railColor: v.optional(v.nullable(Integer)),
+      railColor: v.nullable(Integer),
       endFace: v.optional(
         v.strictObject({
           from: CompilerExactRational,

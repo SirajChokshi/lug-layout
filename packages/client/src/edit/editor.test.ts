@@ -34894,11 +34894,17 @@ describe("track read from a part's own geometry at import", () => {
     const catalogFaces = trackCatalogFacts.pieces
       .find(({ id }) => id === WIDE_CURVE)
       ?.connectors.map((connector) => ("endFace" in connector ? connector.endFace : null));
+    const catalogRailColors = trackCatalogFacts.pieces
+      .find(({ id }) => id === WIDE_CURVE)
+      ?.connectors.map((connector) => ("railColor" in connector ? connector.railColor : null));
 
     expect({
       report: report.map(({ partId, outcome, kind }) => [partId, outcome, kind]),
       endFaces: imported.track.pieces.map(({ connectors }) =>
         connectors.map(({ endFace }) => endFace),
+      ),
+      railColors: imported.track.pieces.map(({ connectors }) =>
+        connectors.map(({ railColor }) => railColor),
       ),
       state: { derived: state.derived, openEnds: state.openEnds },
       widths: backend.trackEnds.map(({ widthLdu }) => widthLdu),
@@ -34910,11 +34916,13 @@ describe("track read from a part's own geometry at import", () => {
           provenance: expect.stringContaining(`measured at import from ${part}`),
         })),
       ],
+      railColors: [catalogRailColors],
       state: { derived: 1, openEnds: 2 },
       widths: measuredFaceWidths(WIDE_CURVE),
     });
     expect(part).toMatch(/^custom:/u);
     expect(catalogFaces).toHaveLength(2);
+    expect(catalogRailColors).toEqual([expect.any(Number), expect.any(Number)]);
   }, 240_000);
 
   it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {

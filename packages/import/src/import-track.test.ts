@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { pieceRails, RAILS_POWERED, RAILS_UNKNOWN, RAILS_UNPOWERED } from "@brr/domain";
+import { pieceRails, RAILS_POWERED, RAILS_UNPOWERED } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { importedTrack } from "./import-track.ts";
@@ -83,15 +83,10 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
     ).toEqual([RAILS_POWERED, RAILS_UNPOWERED, RAILS_UNPOWERED]);
   });
 
-  it("still import when no connector carries a rail colour, which then counts as neither powered nor unpowered", () => {
+  it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {
     const rows = compilerRows();
-    const contact = contactColorOf(rows);
-    const { pieces } = importedTrack(withoutRailColor(rows), candidatesOf(rows));
-    expect(pieces.flatMap((piece) => piece.connectors.map(({ railColor }) => railColor))).toEqual(
-      pieces.flatMap((piece) => piece.connectors.map(() => undefined)),
-    );
-    expect(pieces.map((piece) => pieceRails(piece.connectors, new Set([contact])))).toEqual(
-      pieces.map(() => RAILS_UNKNOWN),
+    expect(() => importedTrack(withoutRailColor(rows), candidatesOf(rows))).toThrow(
+      /^imported track: .*railColor/u,
     );
   });
 });
