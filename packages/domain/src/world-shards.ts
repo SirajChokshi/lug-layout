@@ -15,7 +15,7 @@ import {
   type WorldShardV2,
 } from "@brr/schema/world";
 import type { TaggedPose, TrackPieceAt } from "./edit-history.ts";
-import { SLOT_LIVE, groupAt, type PlacementHandle, type World } from "./world.ts";
+import { SLOT_LIVE, groupAt, ownerAt, type PlacementHandle, type World } from "./world.ts";
 
 export interface PlacementTarget {
   readonly refId: number;
@@ -29,6 +29,7 @@ export function worldPlacements(
 ): PlacementRecordV2[] {
   const placements: PlacementRecordV2[] = [];
   for (const chunk of world.chunks()) {
+    const name = world.nameIn(chunk);
     if (chunk.liveCount === 0) continue;
     const superChunk = superChunkOfChunk(chunk.originX / CHUNK_LDU, chunk.originZ / CHUNK_LDU);
     if (only && !only.has(shardName(superChunk))) continue;
@@ -39,6 +40,8 @@ export function worldPlacements(
       if (ref === undefined) throw new Error(`placement refId ${refId} has no catalog id`);
       const layer = chunk.layer[slot] ?? BASE_LAYER_ID;
       const group = groupAt(chunk, slot);
+      const owner = ownerAt(chunk, slot);
+      const named = name(slot);
       placements.push({
         ref,
         color: chunk.colorId[slot] ?? 0,
@@ -47,7 +50,9 @@ export function worldPlacements(
         yPlates: chunk.yPlates[slot] ?? 0,
         rot: chunk.rot[slot] ?? 0,
         ...(layer === BASE_LAYER_ID ? {} : { layer }),
+        ...(owner === null ? {} : { owner }),
         ...(group === null ? {} : { group }),
+        ...(named === null ? {} : { name: named }),
       });
     }
   }
@@ -80,6 +85,10 @@ export class DirtyShards {
     this.dirty.set(shardName(superChunk), superChunk);
   }
 
+  touchShards(superChunks: Iterable<SuperChunk>): void {
+    for (const superChunk of superChunks) this.dirty.set(shardName(superChunk), superChunk);
+  }
+
   touchTrack(track: ReadonlyArray<TrackRecordV2>): void {
     for (const piece of track) {
       const superChunk = superChunkOfTrack(piece.position);
@@ -98,10 +107,16 @@ export class DirtyShards {
     world: World,
     refs: ReadonlyArray<string>,
     track: ReadonlyArray<TrackRecordV2>,
+    unresolved: ReadonlyArray<PlacementRecordV2> = [],
   ): ShardChange {
     const names = new Set(this.dirty.keys());
     const put = worldShards(
-      worldPlacements(world, refs, names),
+      [
+        ...worldPlacements(world, refs, names),
+        ...unresolved.filter((placement) =>
+          names.has(shardName(superChunkOf(placement.x, placement.z))),
+        ),
+      ],
       track.filter((piece) => names.has(shardName(superChunkOfTrack(piece.position)))),
     );
     for (const shard of put) names.delete(shardName(shard.superChunk));
@@ -149,10 +164,33 @@ export function shardPoses(
         rot: placement.rot,
         layer: placement.layer ?? BASE_LAYER_ID,
         group: placement.group ?? null,
+        ...(placement.owner === undefined ? {} : { owner: placement.owner }),
+        ...(placement.name === undefined ? {} : { name: placement.name }),
       });
     }
   }
   return { ok: true, value: poses };
+}
+
+export interface ResolvableShards {
+  readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly unresolved: ReadonlyArray<PlacementRecordV2>;
+}
+
+export function withoutUnresolved(
+  shards: ReadonlyArray<WorldShardV2>,
+  resolve: (ref: string, color: number) => PlacementTarget | null,
+): ResolvableShards {
+  const unresolved: PlacementRecordV2[] = [];
+  const resolvable = shards.map((shard) => {
+    const placements = shard.placements.filter((placement) => {
+      if (resolve(placement.ref, placement.color) !== null) return true;
+      unresolved.push(placement);
+      return false;
+    });
+    return placements.length === shard.placements.length ? shard : { ...shard, placements };
+  });
+  return { shards: resolvable, unresolved };
 }
 
 export function addShards(
@@ -174,6 +212,7 @@ export function addShards(
         pose.rot,
         pose.layer,
         pose.group,
+        pose,
       ),
     ),
   };

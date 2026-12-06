@@ -15,6 +15,7 @@ import {
   ConnectorPackFile,
   CreditTableFile,
   CrosswalkFile,
+  decodeCatalogPack,
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
@@ -40,6 +41,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { modelPartCells } from "./model-part-cells.ts";
+import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
   parseGlb,
@@ -157,6 +159,15 @@ function connectorIndexPaths(
 }
 
 const utf8 = new TextDecoder();
+
+async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  try {
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (error) {
+    throw new Error(`${path} isn't a whole gzip-compressed catalog pack`, { cause: error });
+  }
+}
 
 function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer {
   const only = chunks.length === 1 ? chunks[0] : undefined;
@@ -278,13 +289,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     try {
       return await this.json(BundleIndex, path);
     } catch (error) {
+      this.resolvedManifest = undefined;
       const source = fromPointer
         ? `the manifest ${BUNDLE_POINTER_FILE} names`
         : `${BUNDLE_POINTER_FILE} could not be read and the fallback manifest`;
       const cause = error instanceof Error ? error.message : String(error);
-      throw new Error(`The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`, {
-        cause: error,
-      });
+      throw new PartBundleUnreachable(
+        `The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`,
+        { cause: error },
+      );
     }
   }
 
@@ -339,16 +352,44 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.studPrimitives(lod, await this.loadIndex(lod));
   }
 
-  async loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    const [index, shape, glyph] = await Promise.all([
-      this.loadIndex(lod),
-      this.json(PartShape, `${lod}/${part.shape.file}`),
-      this.glyph(lod, part.glyph),
-    ]);
-    return {
-      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
-      ...glyph,
-      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+  async loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    const index = await this.loadIndex(lod);
+    const read = await this.catalogFiles(lod, index.catalogPack);
+    const names = studPrimitiveNamesOf(index);
+    return Promise.all(
+      parts.map(async (part) => {
+        const [shapeBytes, glyph] = await Promise.all([
+          read(part.shape.file),
+          part.glyph && read(part.glyph.file),
+        ]);
+        const path = `${lod}/${part.shape.file}`;
+        const shape = decodedOrThrow(decode(PartShape, JSON.parse(utf8.decode(shapeBytes))), path);
+        return {
+          ...shapeRecord(shape, names),
+          ...(glyph ? { glyph } : {}),
+          ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+        };
+      }),
+    );
+  }
+
+  private async catalogFiles(
+    lod: BundleLod,
+    pack: BundleIndex["catalogPack"],
+  ): Promise<(file: string) => Promise<Uint8Array<ArrayBuffer>>> {
+    if (pack === undefined) {
+      return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
+    }
+    const path = `${lod}/${pack.file}`;
+    const unpacked = await gunzipped(await this.bytes(path, "structural"), path);
+    const files = decodedOrThrow(decodeCatalogPack(unpacked), path);
+    return async (file) => {
+      const packed = files.get(file);
+      if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
+      return packed.slice();
     };
   }
 
@@ -467,6 +508,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: manifest.credits,
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -514,7 +556,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
-      compilerPath: `${lod}/${manifest.compiler.file}`,
       connectorIndexes: connectorIndexPaths(lod, manifest),
       unofficialAllowlist: manifest.compiler.unofficialAllowlist,
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
@@ -630,6 +671,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: [...manifest.credits, ...compiledCredits],
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };

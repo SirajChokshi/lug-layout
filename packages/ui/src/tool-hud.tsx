@@ -7,6 +7,7 @@ import {
   type EditorSnapshot,
   type HotbarSlotView,
   type IHotbar,
+  type IOutcomes,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -18,13 +19,16 @@ import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
+import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
 interface ToolHudProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly hotbar: IHotbar;
+  readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
+  readonly onTryAgain: () => void;
 }
 
 interface HotbarSlotsProps {
@@ -141,20 +145,25 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       ref={ref}
       type="button"
       className="hotbar-slot"
-      data-item={slot.item}
+      data-item={slot.pick}
+      data-catalog-item={slot.item}
       aria-pressed={pressed}
-      aria-label={`Slot ${keyLabel}: ${slot.label}`}
       title={slot.label}
       disabled={disabled}
       onClick={onPick}
     >
-      <span className="hotbar-shape" style={shapeStyle(slot)} />
-      <span className="hotbar-size">
+      {slot.sketch === null ? (
+        <span className="hotbar-shape" style={shapeStyle(slot)} />
+      ) : (
+        <img className="hotbar-sketch" src={slot.sketch} alt="" />
+      )}
+      <span className="hotbar-size" aria-hidden="true">
         {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
       </span>
+      <span className="visually-hidden">slot</span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );
@@ -197,7 +206,7 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
           <SlotButton
             slot={slot}
             keyLabel={keys[index]?.key ?? ""}
-            pressed={snapshot.activeItem === slot.item}
+            pressed={snapshot.activeItem === slot.pick}
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />
@@ -208,7 +217,29 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
+function UnreachableBundle({
+  error,
+  onTryAgain,
+}: {
+  readonly error: string | null;
+  readonly onTryAgain: () => void;
+}) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="try-again" onClick={onTryAgain}>
+        Try again
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode, onTryAgain }: ToolHudProps) {
   const view = toolHints(snapshot, play, shellMode);
   const hotbarSnapshot = useHotbarSnapshot(hotbar);
   const slots = useMemo(
@@ -219,7 +250,8 @@ export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
-    <>
+    <section aria-label="Tool">
+      <OutcomeLine outcomes={outcomes} />
       <div className="tool-hud" data-tone={view.tone}>
         {shellMode !== "play" && slots.length > 0 && (
           <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
@@ -233,6 +265,9 @@ export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
           </span>
+          {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
+            <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">
               {view.hints.map((hint) => (
@@ -246,6 +281,6 @@ export function ToolHud({ snapshot, play, hotbar, shellMode }: ToolHudProps) {
         </div>
       </div>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
-    </>
+    </section>
   );
 }

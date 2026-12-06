@@ -9,6 +9,16 @@
       }
     },
     {
+      "name": "only-schema-and-math-read-crate-tables",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/(schema|math)/"
+      },
+      "to": {
+        "path": "^crates/"
+      }
+    },
+    {
       "name": "nothing-imports-tools",
       "severity": "error",
       "from": {
@@ -45,7 +55,18 @@
         "path": "^packages/math/"
       },
       "to": {
-        "pathNot": "^packages/math/"
+        "pathNot": ["^packages/math/", "^crates/brick-math/constants\\.json$"]
+      }
+    },
+    {
+      "name": "engine-wasm-depends-on-nothing",
+      "severity": "error",
+      "from": {
+        "path": "^packages/engine-wasm/"
+      },
+      "to": {
+        "pathNot": "^packages/engine-wasm/",
+        "dependencyTypesNot": ["core"]
       }
     },
     {
@@ -55,7 +76,11 @@
         "path": "^packages/schema/"
       },
       "to": {
-        "pathNot": ["^packages/(math|schema)/", "(^|/)node_modules/valibot/"]
+        "pathNot": [
+          "^packages/(math|schema)/",
+          "^crates/[^/]+/constants\\.json$",
+          "(^|/)node_modules/valibot/"
+        ]
       }
     },
     {
@@ -118,7 +143,7 @@
         "path": "^packages/import/"
       },
       "to": {
-        "pathNot": "^packages/(math|schema|domain|catalog|compile-wasm|import)/"
+        "pathNot": "^packages/(math|schema|domain|catalog|import)/"
       }
     },
     {
@@ -156,6 +181,16 @@
       }
     },
     {
+      "name": "startup-shell-constants-take-only-schema",
+      "severity": "error",
+      "from": {
+        "path": "^packages/client/src/startup-shell\\.ts$"
+      },
+      "to": {
+        "pathNot": "^packages/schema/"
+      }
+    },
+    {
       "name": "track-world-never-imports-the-edit-tools",
       "severity": "error",
       "from": {
@@ -174,7 +209,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|compile-wasm|workers)/",
+          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -187,7 +222,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|import|math|schema|domain|catalog|compile-wasm|storage|workers)/",
+          "^packages/(rpc|import|math|schema|domain|catalog|storage|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -217,14 +252,30 @@
       "name": "web-composes-ui-client-workers-and-schema-types",
       "severity": "error",
       "from": {
-        "path": "^apps/web/"
+        "path": "^apps/web/",
+        "pathNot": "^apps/web/vite\\.config\\.ts$"
       },
       "to": {
         "pathNot": [
           "^apps/web/",
-          "^packages/(ui|client|workers|schema)/",
+          "^packages/(ui|client|workers|schema|engine-wasm)/",
           "(^|/)node_modules/(inversify|react|react-dom)/"
         ]
+      }
+    },
+    {
+      "name": "web-build-config-reaches-only-the-startup-shell-constants",
+      "severity": "error",
+      "from": {
+        "path": "^apps/web/vite\\.config\\.ts$"
+      },
+      "to": {
+        "pathNot": [
+          "^apps/web/",
+          "^packages/client/src/startup-shell\\.ts$",
+          "(^|/)node_modules/(vite|@vitejs/plugin-react)/"
+        ],
+        "dependencyTypesNot": ["core"]
       }
     },
     {
@@ -268,7 +319,7 @@
       },
       "to": {
         "path": "^(packages|apps|tools/asset-pipeline)/",
-        "pathNot": "^packages/(math|schema|catalog|import|client|render|storage)/"
+        "pathNot": "^packages/(math|schema|catalog|import|client|render|storage|test-fixtures|engine-wasm)/"
       }
     },
     {
@@ -280,6 +331,17 @@
       "to": {
         "path": "(^|/)node_modules/",
         "pathNot": "(^|/)node_modules/(valibot|inversify|vitest|playwright-core|@playwright/test)/"
+      }
+    },
+    {
+      "name": "rust-checks-use-only-node-built-ins",
+      "severity": "error",
+      "from": {
+        "path": "^tools/(rust-(?:comment|boundary)-check)/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": "^tools/$1/"
       }
     },
     {
@@ -302,6 +364,39 @@
       "to": {
         "path": "^apps/catalog-api/"
       }
+    },
+    {
+      "name": "engine-wasm-only-from-roots-and-fixtures",
+      "severity": "error",
+      "from": {
+        "pathNot": "^(apps/web|tools/e2e|packages/test-fixtures|packages/engine-wasm)/"
+      },
+      "to": {
+        "path": "^packages/engine-wasm/"
+      }
+    },
+    {
+      "name": "test-fixtures-depends-only-on-engine-wasm",
+      "severity": "error",
+      "from": {
+        "path": "^packages/test-fixtures/"
+      },
+      "to": {
+        "path": "^(packages|apps|tools)/",
+        "pathNot": "^packages/(test-fixtures|engine-wasm)/"
+      }
+    },
+    {
+      "name": "deferred-panels-load-on-demand",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/ui/src/deferred-panels\\.ts$"
+      },
+      "to": {
+        "path": "^packages/ui/src/(deferred-panels\\.ts|plan-panel\\.tsx|event-panel\\.tsx|play-panel\\.tsx|editor-hud\\.tsx)$",
+        "dynamic": false,
+        "dependencyTypesNot": ["type-only"]
+      }
     }
   ],
   "options": {
@@ -309,7 +404,7 @@
       "path": "(^|/)node_modules/"
     },
     "exclude": {
-      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)vite\\.config\\.ts$|^(apps|packages|tools)/[^/]+/dist/)"
+      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)bench/vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
     },
     "parser": "swc",
     "tsPreCompilationDeps": true,

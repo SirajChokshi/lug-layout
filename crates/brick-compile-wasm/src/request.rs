@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use brick_compile::cover::CoverShard;
 use brick_compile::vehicle::RailHeadBand;
-use brick_compile::Lod;
+use brick_ldraw::Lod;
+use brick_solid::cover::CoverShard;
 use serde::Deserialize;
 
 pub type Range = (usize, usize);
@@ -60,8 +60,8 @@ pub enum Operation {
         #[serde(default)]
         omr_authoring_identification: bool,
     },
-    ReadStudio,
-    ReadBlueBrick,
+    ReadStudio {},
+    ReadBlueBrick {},
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,

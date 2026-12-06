@@ -1,4 +1,5 @@
 import type { PartAsset, PartMesh, StudPrimitiveAsset } from "@brr/catalog";
+import type { ColorFinish } from "@brr/schema/bundle";
 import { CHUNK_STUDS } from "@brr/math";
 
 export type GraphicsApi = "webgpu" | "webgl2";
@@ -10,7 +11,12 @@ export const LOOK_FEATURES = ["plastic", "gtao", "outlines", "bevel", "shadows",
 
 export type LookFeature = (typeof LOOK_FEATURES)[number];
 
-export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = ["plastic", "outlines", "bevel"];
+export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = [
+  "plastic",
+  "outlines",
+  "bevel",
+  "shadows",
+];
 
 export type LookSettings = Readonly<Record<LookFeature, boolean>>;
 
@@ -28,6 +34,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly shadows: boolean;
   readonly webGpuFailure?: string;
 }
 
@@ -36,13 +43,36 @@ export interface GeometrySet {
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 }
 
+export type PaletteFinish = ColorFinish | "plastic";
+
+export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
+  "plastic",
+  "chrome",
+  "metal",
+  "matteMetallic",
+  "pearlescent",
+  "rubber",
+];
+
+export function finishIndexOf(finish: ColorFinish | undefined): number {
+  return PALETTE_FINISHES.indexOf(finish ?? "plastic");
+}
+
+export interface PaletteColors {
+  readonly srgb: Uint8Array;
+  readonly alpha: Uint8Array;
+  readonly edgeSrgb: Uint8Array;
+  readonly finish: Uint8Array;
+  readonly luminance: Uint8Array;
+  readonly grainSrgb: Uint8Array;
+  readonly grainFraction: Float32Array;
+}
+
 export interface PartPalette {
   readonly detailed: GeometrySet;
   readonly far?: GeometrySet;
   readonly farModels?: ReadonlyArray<PartMesh>;
-  readonly colorsSrgb: Uint8Array;
-  readonly colorsAlpha: Uint8Array;
-  readonly colorsEdgeSrgb: Uint8Array;
+  readonly colors: PaletteColors;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
 
@@ -126,25 +156,20 @@ export interface WorldBox {
   readonly maxZ: number;
 }
 
-export type MarkerKind = "joined" | "open" | "mismatch";
-
-export const MARKER_COLORS: Readonly<Record<MarkerKind, number>> = {
-  joined: 0x1fbf4a,
-  open: 0xffb000,
-  mismatch: 0xe0202a,
-};
+export type MarkerKind = "joined" | "open" | "flush" | "mismatch" | "ramp";
 
 export interface EdgeMarker {
   readonly box: WorldBox;
   readonly kind: MarkerKind;
 }
 
-export type GhostTone = "fits" | "mates" | "refused";
+export type GhostTone = "fits" | "mates" | "warns" | "refused";
 
 export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
 export const GHOST_PART_REFUSED = 2;
 export const GHOST_PART_WARNED = 3;
+export const GHOST_PART_LIFTED = 4;
 
 export interface GhostSprite {
   readonly sprite: number;
@@ -154,8 +179,9 @@ export interface GhostSprite {
 }
 
 export interface GhostGlyphs {
-  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -184,14 +210,55 @@ export interface TrackEndMarker {
   readonly zLdu: number;
   readonly headingRadians: number;
   readonly kind: TrackEndKind;
+  readonly widthLdu: number | null;
 }
 
 export const RAY_FLOATS = 6;
+export const RAY_NDC_X = 0;
+export const RAY_NDC_Y = 1;
+export const RAY_NDC_FLOATS = 2;
 export const CAMERA_FOV_DEGREES = 40;
+export const VIEW_EYE_X = 0;
+export const VIEW_EYE_Y = 1;
+export const VIEW_EYE_Z = 2;
+export const VIEW_AT_X = 3;
+export const VIEW_AT_Y = 4;
+export const VIEW_AT_Z = 5;
+export const VIEW_PLAN_HALF_HEIGHT = 6;
+export const VIEW_FLOATS = 7;
+export const PERSPECTIVE_VIEW = 0;
+
+export function writePerspectiveView(
+  out: Float64Array,
+  eyeX: number,
+  eyeY: number,
+  eyeZ: number,
+  atX: number,
+  atY: number,
+  atZ: number,
+): Float64Array {
+  out[VIEW_EYE_X] = eyeX;
+  out[VIEW_EYE_Y] = eyeY;
+  out[VIEW_EYE_Z] = eyeZ;
+  out[VIEW_AT_X] = atX;
+  out[VIEW_AT_Y] = atY;
+  out[VIEW_AT_Z] = atZ;
+  out[VIEW_PLAN_HALF_HEIGHT] = PERSPECTIVE_VIEW;
+  return out;
+}
+
+export interface GroundRect {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
 
 export interface GroundSettings {
   readonly topYLdu: number;
+  readonly floorYLdu: number;
   readonly grid: boolean;
+  readonly table: GroundRect | null;
 }
 
 export type GuideKind = "ruler" | "axis" | "draft" | "refused";
@@ -236,6 +303,12 @@ export interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
 }
 
+export interface PlanReachOverlay {
+  readonly y: number;
+  readonly within: Float64Array;
+  readonly beyond: Float64Array;
+}
+
 export interface PlanOverlay {
   readonly room: WorldBox;
   readonly floors: ReadonlyArray<WorldBox>;
@@ -243,17 +316,18 @@ export interface PlanOverlay {
   readonly obstacles: ReadonlyArray<WorldBox>;
   readonly markers: ReadonlyArray<WorldBox>;
   readonly aisles: ReadonlyArray<PlanAisleOverlay>;
+  readonly reach?: PlanReachOverlay;
   readonly active: boolean;
 }
 
-export interface ThumbnailRequest {
-  readonly model: ChunkInstances;
-  readonly box: WorldBox;
-  readonly sizePx: number;
+export interface CapturedPicture {
+  readonly canvas: OffscreenCanvas;
+  readonly pixelsPerCssPx: number;
 }
 
-export interface IThumbnailRenderer {
-  renderThumbnail(request: ThumbnailRequest): Promise<string>;
+export interface IShowcaseRenderer {
+  setOverlaysShown(shown: boolean): void;
+  capturePicture(scale: number): CapturedPicture;
 }
 
 export interface ISceneBackend {
@@ -263,7 +337,7 @@ export interface ISceneBackend {
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void;
+  setColors(colors: PaletteColors): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
   setNeededMeshListener(listener: NeededMeshListener | null): void;
@@ -279,11 +353,13 @@ export interface ISceneBackend {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;
+  setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
   setNoteShapes(shapes: NoteShapes): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;
   setVehicle(vehicle: number, model: ChunkInstances): void;
   setVehiclePose(
@@ -296,15 +372,7 @@ export interface ISceneBackend {
     roll?: number,
   ): void;
   deleteVehicle(vehicle: number): void;
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void;
+  setView(view: Float64Array): void;
   resize(width: number, height: number): void;
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;

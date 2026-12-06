@@ -1,4 +1,7 @@
 import {
+  EACH_TABLE_AREA,
+  ROOM_AREA,
+  TABLES_AREA,
   MAX_OVERLAP_MM,
   MAX_PIXELS_PER_STUD,
   MIN_OVERLAP_MM,
@@ -15,7 +18,9 @@ import {
   type OrientationChoice,
   type PaperId,
   type PlanRegion,
+  type SheetArea,
   type SheetContent,
+  type SheetDownload,
   type SheetFile,
   type SheetFormat,
   type SheetLayerId,
@@ -64,6 +69,7 @@ const LAYER_LABELS: Readonly<Record<SheetLayerId, string>> = {
   models: "Models",
   track: "Track",
   ramps: "Suggested ramps",
+  notes: "Zones, labels and rulers",
   dimensions: "Dimensions",
   numbers: "Placement numbers",
   "table-numbers": "Table numbers",
@@ -93,9 +99,32 @@ function pixelsPerStudOf(value: string): PixelsPerStudChoice {
   return value === "" ? "auto" : Number(value);
 }
 
+interface AreaOption {
+  readonly id: string;
+  readonly label: string;
+  readonly area: SheetArea;
+}
+
+function areaId(area: SheetArea): string {
+  return area.kind === "table" ? `table:${area.tableId}` : area.kind;
+}
+
+function areaOptions(plan: PlanRegion): ReadonlyArray<AreaOption> {
+  const tables = plan.footprint.tables.map((table) => ({
+    area: { kind: "table", tableId: table.id } as const,
+    label: `Table ${table.number} only`,
+  }));
+  return [
+    { area: TABLES_AREA, label: "The tables" },
+    { area: EACH_TABLE_AREA, label: "Each table" },
+    { area: ROOM_AREA, label: "The room" },
+    ...tables,
+  ].map((option) => ({ ...option, id: areaId(option.area) }));
+}
+
 function requestOf(set: SheetSet): SheetRequest {
   return {
-    selection: { name: set.name, content: set.content, layers: set.layers },
+    selection: { name: set.name, content: set.content, area: set.area, layers: set.layers },
     layout: set.layout,
     format: set.format,
   };
@@ -130,9 +159,23 @@ export function PrintSheets({
   useSheetSetsVersion(sheetSets);
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<ReadonlyArray<string>>([]);
+  const [refused, setRefused] = useState<ReadonlyArray<string>>([]);
+  if (sheetSets.loading()) {
+    return (
+      <section className="print-sheets" aria-label="Print sheets">
+        <h3>Print sheets</h3>
+        <p className="plan-meta">Loading this world's sheets…</p>
+      </section>
+    );
+  }
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
-  const add = (): void => setChosenId(sheetSets.add(plan.id).id);
+  const show = (id: string | null): void => {
+    setSaved([]);
+    setRefused([]);
+    setChosenId(id);
+  };
+  const add = (): void => show(sheetSets.add(plan.id).id);
   if (!chosen) {
     return (
       <section className="print-sheets" aria-label="Print sheets">
@@ -144,7 +187,11 @@ export function PrintSheets({
       </section>
     );
   }
-  const update = (patch: SheetSetPatch): void => sheetSets.update(plan.id, chosen.id, patch);
+  const update = (patch: SheetSetPatch): void => {
+    setSaved([]);
+    sheetSets.update(plan.id, chosen.id, patch);
+  };
+  const areas = areaOptions(plan);
   const { choices } = chosen;
   const mode = chosen.layout.kind;
   const choose = (patch: Partial<SheetLayoutChoices>): void =>
@@ -154,9 +201,20 @@ export function PrintSheets({
   const tiled = mode === "tiled";
   const image = mode === "image";
   const allValid = sets.every((set) => sheetLayoutProblems(set.layout).length === 0);
-  const save = (file: SheetFile, format: SheetFormat): void => {
+  const save = (outcome: SheetDownload, format: SheetFormat): void => {
+    if (!outcome.ok) {
+      setRefused(outcome.refused);
+      setSaved([]);
+      return;
+    }
+    const { file } = outcome;
+    setRefused([]);
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
     setSaved(savedLines(file, format));
+  };
+  const clearOutcome = (): void => {
+    setRefused([]);
+    setSaved([]);
   };
   return (
     <section className="print-sheets" aria-label="Print sheets">
@@ -164,11 +222,7 @@ export function PrintSheets({
       <div className="plan-grid">
         <label className="mm-field">
           Sheet
-          <select
-            name="sheet-set"
-            value={chosen.id}
-            onChange={(event) => setChosenId(event.target.value)}
-          >
+          <select name="sheet-set" value={chosen.id} onChange={(event) => show(event.target.value)}>
             {sets.map((set) => (
               <option key={set.id} value={set.id}>
                 {set.name || "Untitled"}
@@ -198,6 +252,26 @@ export function PrintSheets({
                 {option.label}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="mm-field">
+          Area
+          <select
+            name="sheet-area"
+            value={areaId(chosen.area)}
+            onChange={(event) => {
+              const area = areas.find((option) => option.id === event.target.value)?.area;
+              if (area) update({ area });
+            }}
+          >
+            {areas.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+            {areas.some((option) => option.id === areaId(chosen.area)) ? null : (
+              <option value={areaId(chosen.area)}>A removed table</option>
+            )}
           </select>
         </label>
         <label className="mm-field">
@@ -345,11 +419,12 @@ export function PrintSheets({
           data-action="download-sheets"
           disabled={problems.length > 0}
           title="With title block, legend and key"
-          onClick={() =>
+          onClick={() => {
+            clearOutcome();
             void sheets
               .download(editor, plan.id, requestOf(chosen))
-              .then((file) => save(file, chosen.format))
-          }
+              .then((outcome) => save(outcome, chosen.format));
+          }}
         >
           Download sheet
         </button>
@@ -358,11 +433,12 @@ export function PrintSheets({
           data-action="download-all-sheets"
           disabled={!allValid}
           title="Every sheet in one file"
-          onClick={() =>
+          onClick={() => {
+            clearOutcome();
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
-              .then((file) => save(file, chosen.format))
-          }
+              .then((outcome) => save(outcome, chosen.format));
+          }}
         >
           Download all sheets
         </button>
@@ -376,17 +452,24 @@ export function PrintSheets({
           data-action="remove-sheet"
           onClick={() => {
             sheetSets.remove(plan.id, chosen.id);
-            setChosenId(null);
+            show(null);
           }}
         >
           Delete sheet
         </button>
       </div>
-      {saved.map((line) => (
-        <p key={line} className="plan-meta">
-          {line}
-        </p>
-      ))}
+      <div role="status">
+        {refused.map((line) => (
+          <p key={line} className="plan-errors" data-sheet-refused="">
+            {line}
+          </p>
+        ))}
+        {saved.map((line) => (
+          <p key={line} className="plan-meta">
+            {line}
+          </p>
+        ))}
+      </div>
     </section>
   );
 }

@@ -1,0 +1,23 @@
+[package]
+name = "brick-layout-wasm"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+brick-layout.workspace = true
+brick-track.workspace = true
+lug-engine.workspace = true
+
+[dev-dependencies]
+brick-plugin.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

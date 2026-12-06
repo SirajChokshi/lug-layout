@@ -15,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
+const CPU_BACKED_2D: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 const MAP_PADDING_PX = 10;
 const MIN_SPAN_LDU = 2_560;
 const TRACK_STROKE = "#3b3f45";
@@ -260,10 +261,10 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas?.getContext("2d", CPU_BACKED_2D);
     if (!canvas || !context) return;
     const layer = document.createElement("canvas");
-    const layerContext = layer.getContext("2d");
+    const layerContext = layer.getContext("2d", CPU_BACKED_2D);
     if (!layerContext) return;
     const footprint = new Float64Array(FOOTPRINT_FLOATS);
     const map: MapTransform = {
@@ -329,7 +330,8 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      camera.lookAt(target[0], target[1], true);
+      camera.setHeld(true);
+      camera.goTo(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
@@ -341,6 +343,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (dragging !== event.pointerId) return;
       dragging = null;
       canvas.releasePointerCapture(event.pointerId);
+      camera.setHeld(false);
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -368,6 +371,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     return () => {
       cancelAnimationFrame(frame);
       resizes.disconnect();
+      if (dragging !== null) camera.setHeld(false);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);

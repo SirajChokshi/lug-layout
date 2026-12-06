@@ -1,0 +1,178 @@
+import { expect, test, type Locator } from "@playwright/test";
+import { EditorPage, TRACK_ITEM, nearestLattice } from "./editor-page.ts";
+
+const LOCOMOTIVE = "omr:10133-1";
+const BASEPLATE = "ldraw:3811@2";
+const HEADINGS = 16;
+const EAST = 0;
+const WEST = HEADINGS / 2;
+const FOCUS_RING = "solid 2px";
+const READY_TIMEOUT_MS = 120_000;
+const SHOWCASE_VIEWPORTS = [
+  { width: 1440, height: 900, hasTouch: false },
+  { width: 390, height: 844, hasTouch: true },
+] as const;
+
+function controlsOutsideLandmarks(): string[] {
+  const landmark = [
+    "header",
+    "main",
+    "nav",
+    "aside",
+    "footer",
+    "section[aria-label]",
+    "[role='banner']",
+    "[role='main']",
+    "[role='navigation']",
+    "[role='complementary']",
+    "[role='contentinfo']",
+    "[role='region'][aria-label]",
+  ].join(", ");
+  return [
+    ...document.querySelectorAll<HTMLElement>(
+      "button, a[href], input, select, textarea, summary, [role='button']",
+    ),
+  ]
+    .filter((control) => control.getClientRects().length > 0 && control.closest(landmark) === null)
+    .map((control) => control.getAttribute("aria-label") ?? control.textContent?.trim() ?? "");
+}
+
+async function ringOf(control: Locator): Promise<string> {
+  return control.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return `${style.outlineStyle} ${style.outlineWidth}`;
+  });
+}
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+test("the welcome card keeps Tab and Shift+Tab inside it while it's open", async ({ page }) => {
+  await page.goto("/?api=webgl2&state=1");
+  const welcome = page.locator(".welcome");
+  await expect(welcome.locator("[data-starter]").first()).toBeVisible({
+    timeout: READY_TIMEOUT_MS,
+  });
+  const stops = await welcome.locator("button").count();
+  const inside: boolean[] = [];
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let press = 0; press < stops + 2; press++) {
+      await page.keyboard.press(key);
+      inside.push(
+        await page.evaluate(
+          () => document.querySelector(".welcome")?.contains(document.activeElement) ?? false,
+        ),
+      );
+    }
+  }
+
+  expect(inside).toEqual(inside.map(() => true));
+});
+
+test("the shortcut sheet adds no second banner, and Esc gives focus back to the control that opened it", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const fitAll = page.getByRole("button", { name: "Fit all" });
+  await fitAll.focus();
+  await page.keyboard.press("?");
+  const sheet = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(sheet).toBeVisible();
+  await expect(page.getByRole("banner")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
+  await expect(sheet).toHaveCount(0);
+  await expect(fitAll).toBeFocused();
+});
+
+test("the library search controls a list that's on the page, while browsing and while searching", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.getByRole("searchbox", { name: "Search parts and sets" });
+  const controlled = async () =>
+    page.locator(`[id="${(await search.getAttribute("aria-controls")) ?? ""}"]`).count();
+
+  expect(await controlled()).toBe(1);
+  await search.fill("3001");
+  expect(await controlled()).toBe(1);
+});
+
+test("the Scroll select, Play's Throttle and its camera buttons show the keyboard focus ring", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(700);
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -400, z: 0 }, { x: 400, z: 0 });
+  const ends = await editor.trackEnds();
+  const east = ends.find((end) => end.heading === EAST);
+  const west = ends.find((end) => end.heading === WEST);
+  if (!east || !west) throw new Error(`a straight run has two ends: ${JSON.stringify(ends)}`);
+  await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+  await editor.escape();
+  await editor.placeAt(LOCOMOTIVE, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.startPlay();
+  const scroll = page.locator(".view-scroll select");
+  const throttle = page.locator(".play-throttle input");
+  const cameraButton = page.locator('.play-camera [data-camera="free"]');
+
+  await page.locator('button[title^="Zoom in"]').focus();
+  await page.keyboard.press("Tab");
+  await expect(scroll).toBeFocused();
+  const scrollRing = await ringOf(scroll);
+  await page.locator(".play-drive button").first().focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(throttle).toBeFocused();
+  const throttleRing = await ringOf(throttle);
+  await page.locator('[data-action="stop-play"]').focus();
+  await page.keyboard.press("Tab");
+  await expect(cameraButton).toBeFocused();
+  const cameraRing = await ringOf(cameraButton);
+
+  expect({ scrollRing, throttleRing, cameraRing }).toEqual({
+    scrollRing: FOCUS_RING,
+    throttleRing: FOCUS_RING,
+    cameraRing: FOCUS_RING,
+  });
+});
+
+test("each hotbar slot is named by the caption and key it shows", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(BASEPLATE, { x: 320, z: 320 });
+  await editor.choose(TRACK_ITEM);
+  await editor.escape();
+  const slots = page.locator(".hotbar .hotbar-slot");
+  await expect(slots.first()).toBeVisible();
+
+  for (const slot of await slots.all()) {
+    const caption = (await slot.locator(".hotbar-caption").innerText()).replace(/\s+/gu, " ");
+    const key = (await slot.locator(".hotbar-key").innerText()).trim();
+    await expect(slot).toHaveAccessibleName(
+      new RegExp(`^${escaped(caption)}\\s+slot ${escaped(key)}$`, "u"),
+    );
+  }
+});
+
+for (const { width, height, hasTouch } of SHOWCASE_VIEWPORTS) {
+  test.describe(`${width}×${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch });
+
+    test("with the showcase on, its bar is a toolbar in the Showcase region and no shown control sits outside a landmark, and the region goes when the showcase is left", async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      const showcase = page.getByRole("region", { name: "Showcase", exact: true });
+      await expect(showcase).toHaveCount(0);
+      await page.keyboard.press("h");
+      await expect(editor.root).toHaveAttribute("data-showcase", "on");
+      await expect(showcase.getByRole("toolbar", { name: "Showcase view" })).toBeVisible();
+      expect(await page.evaluate(controlsOutsideLandmarks)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(editor.root).toHaveAttribute("data-showcase", "off");
+      await expect(showcase).toHaveCount(0);
+    });
+  });
+}

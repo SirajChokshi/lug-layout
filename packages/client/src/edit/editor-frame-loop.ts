@@ -39,7 +39,6 @@ export interface FrameTimes {
 
 export interface FrameLoopView {
   readonly tier: ChunkTier | null;
-  readonly stats: EditorStats | null;
   readonly measuring: boolean;
   readonly measurement: FrameMeasurement | null;
   readonly coldStartMs: number | null;
@@ -48,6 +47,8 @@ export interface FrameLoopView {
 export interface IEditorFrameLoop {
   view(): FrameLoopView;
   subscribe(listener: () => void): () => void;
+  stats(): EditorStats | null;
+  subscribeStats(listener: () => void): () => void;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -64,6 +65,10 @@ const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
 const UNSET_CSS_PX = -1;
 
+function callListener(listener: () => void): void {
+  listener();
+}
+
 function quantileOfSorted(sorted: Float64Array, fraction: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)] ?? Number.NaN;
 }
@@ -71,9 +76,10 @@ function quantileOfSorted(sorted: Float64Array, fraction: number): number {
 @injectable()
 export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly listeners = new Set<() => void>();
+  private readonly statsListeners = new Set<() => void>();
+  private latestStats: EditorStats | null = null;
   private state: FrameLoopView = {
     tier: null,
-    stats: null,
     measuring: false,
     measurement: null,
     coldStartMs: null,
@@ -101,7 +107,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly measuredFrameMs = new Float64Array(MEASURED_FRAMES);
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
   private framesSinceStats = 0;
-  private statsSince = 0;
+  private statsSinceMs = 0;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -123,6 +129,15 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     return () => this.listeners.delete(listener);
   }
 
+  stats(): EditorStats | null {
+    return this.latestStats;
+  }
+
+  subscribeStats(listener: () => void): () => void {
+    this.statsListeners.add(listener);
+    return () => this.statsListeners.delete(listener);
+  }
+
   private update(patch: Partial<FrameLoopView>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
@@ -142,7 +157,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.canvas = canvas;
     this.reportFailure = reportFailure;
     this.firstFrame = true;
-    this.statsSince = performance.now();
+    this.statsSinceMs = Math.trunc(performance.now());
     this.resizeToCanvas();
     this.camera.frame(performance.now());
     requestAnimationFrame(this.step);
@@ -177,7 +192,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
         void this.finishAwaitedFrame(startMs, onPresented);
         return;
       }
-      this.tallyStats();
+      this.tallyStats(startMs);
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);
@@ -204,7 +219,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
         await this.backend.waitForGpu();
         this.update({ coldStartMs: performance.now() });
       }
-      this.tallyStats();
+      this.tallyStats(startMs);
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);
@@ -228,28 +243,27 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.camera.resize(width, height);
   }
 
-  private tallyStats(): void {
+  private tallyStats(startMs: number): void {
     this.framesSinceStats++;
-    const now = performance.now();
-    const elapsed = now - this.statsSince;
-    if (elapsed < STATS_INTERVAL_MS) return;
+    const nowMs = Math.trunc(startMs);
+    const elapsedMs = nowMs - this.statsSinceMs;
+    if (elapsedMs < STATS_INTERVAL_MS) return;
     const stats = this.frameStats;
-    this.update({
-      stats: {
-        fps: (this.framesSinceStats * 1000) / elapsed,
-        drawCalls: stats.drawCalls,
-        triangles: stats.triangles,
-        renderOriginChunkX: stats.renderOriginChunkX,
-        renderOriginChunkZ: stats.renderOriginChunkZ,
-        rebases: stats.rebaseCount,
-        nearChunks: stats.nearChunks,
-        midChunks: stats.midChunks,
-        farChunks: stats.farChunks,
-        nearestStudPitchPx: stats.nearestStudPitchPx,
-      },
-    });
+    this.latestStats = {
+      fps: (this.framesSinceStats * 1000) / elapsedMs,
+      drawCalls: stats.drawCalls,
+      triangles: stats.triangles,
+      renderOriginChunkX: stats.renderOriginChunkX,
+      renderOriginChunkZ: stats.renderOriginChunkZ,
+      rebases: stats.rebaseCount,
+      nearChunks: stats.nearChunks,
+      midChunks: stats.midChunks,
+      farChunks: stats.farChunks,
+      nearestStudPitchPx: stats.nearestStudPitchPx,
+    };
+    this.statsListeners.forEach(callListener);
     this.framesSinceStats = 0;
-    this.statsSince = now;
+    this.statsSinceMs = nowMs;
   }
 
   private recordMeasuredFrame(startMs: number, submittedMs: number, presentedMs: number): void {

@@ -6,6 +6,12 @@ const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
 const SETTLED_MS = 5_000;
 const LDU_TOLERANCE_DIGITS = 6;
+const SLOW_FRAME_MS = 1_000;
+const FRAME_MS = 16;
+const MAX_SETTLING_FRAMES = 1_000;
+const FOLLOW_START_MS = SETTLED_MS * 10;
+const FOLLOW_TICKS = 30;
+const FOLLOW_STEP_LDU = 8;
 
 function settledCamera(mode: ViewMode): ViewCamera {
   const camera = new ViewCamera(CAMERA_FOV_DEGREES);
@@ -29,6 +35,26 @@ function ground(camera: ViewCamera, ndcX: number, ndcY: number): readonly [numbe
 function unit(x: number, z: number): ReadonlyArray<number> {
   const length = Math.hypot(x, z);
   return [x / length, z / length];
+}
+
+function stepsUntilGlideSettled(camera: ViewCamera, startMs: number) {
+  const view = (): string => JSON.stringify(camera.savedView());
+  const start = view();
+  let ms = startMs;
+  let frames = 0;
+  while (!camera.glideSettled() && frames < MAX_SETTLING_FRAMES) {
+    ms += FRAME_MS;
+    camera.step(ms);
+    frames++;
+  }
+  const settled = view();
+  camera.step(ms + SETTLED_MS);
+  return {
+    severalFrames: frames > 1,
+    moved: settled !== start,
+    glideSettled: camera.glideSettled(),
+    stillAfterSettling: view() === settled,
+  };
 }
 
 function ray(camera: ViewCamera, ndcX: number, ndcY: number): ReadonlyArray<number> {
@@ -87,6 +113,87 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view", (mode) => {
     },
   );
 
+  it("is glide-settled except from the start of a wheel glide or a framing tween until its last move, tells its listener the moment each starts, and the view holds once it is glide-settled again", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    const idle = camera.glideSettled();
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    const glide = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS),
+    };
+    camera.frame({ minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 });
+    const tween = {
+      gliding: !camera.glideSettled(),
+      told: starts,
+      ...stepsUntilGlideSettled(camera, SETTLED_MS * 4),
+    };
+
+    const movedUntilSettled = {
+      gliding: true,
+      severalFrames: true,
+      moved: true,
+      glideSettled: true,
+      stillAfterSettling: true,
+    };
+    expect({ idle, glide, tween, told: starts }).toEqual({
+      idle: true,
+      glide: { ...movedUntilSettled, told: 1 },
+      tween: { ...movedUntilSettled, told: 2 },
+      told: 2,
+    });
+  });
+
+  it("counts no follow tick as a glide: once a glide has landed, the target follows the train every frame while the camera stays glide-settled and its listener hears nothing more", () => {
+    const camera = settledCamera(mode);
+    let starts = 0;
+    camera.onGlideStart(() => {
+      starts++;
+    });
+    camera.glideZoomAt(0.62, -0.35, 1.3);
+    stepsUntilGlideSettled(camera, SETTLED_MS);
+    const landed = camera.savedView();
+    const glideSettledEachTick: boolean[] = [];
+    for (let tick = 1; tick <= FOLLOW_TICKS; tick++) {
+      camera.follow(landed.targetX + tick * FOLLOW_STEP_LDU, landed.targetZ);
+      camera.step(FOLLOW_START_MS + tick * FRAME_MS);
+      glideSettledEachTick.push(camera.glideSettled());
+    }
+    const followed = camera.savedView();
+
+    expect({
+      glideSettledEachTick,
+      targetMoved: followed.targetX !== landed.targetX,
+      distanceHeld: followed.distance === landed.distance,
+      told: starts,
+    }).toEqual({
+      glideSettledEachTick: Array.from({ length: FOLLOW_TICKS }, () => true),
+      targetMoved: true,
+      distanceHeld: true,
+      told: 1,
+    });
+  });
+
+  it("a wheel glide has landed by its second frame when each frame takes a second", () => {
+    const cursor = [0.62, -0.35] as const;
+    const instant = settledCamera(mode);
+    instant.zoomAt(...cursor, 1.3);
+    const glided = settledCamera(mode);
+
+    glided.glideZoomAt(...cursor, 1.3);
+    glided.step(SETTLED_MS + SLOW_FRAME_MS);
+    glided.step(SETTLED_MS + 2 * SLOW_FRAME_MS);
+
+    const [x, z] = ground(glided, 0, 0);
+    const [instantX, instantZ] = ground(instant, 0, 0);
+    expect(x).toBeCloseTo(instantX, LDU_TOLERANCE_DIGITS);
+    expect(z).toBeCloseTo(instantZ, LDU_TOLERANCE_DIGITS);
+  });
+
   it("dragging the ground carries the grabbed point with the cursor", () => {
     const camera = settledCamera(mode);
     const grabbed = ground(camera, -0.4, -0.2);
@@ -135,6 +242,77 @@ it("leaving the 2D plan returns to the 3D angle it was entered from", () => {
 
   const after = ray(camera, 0, 0).slice(3);
   after.forEach((component, i) => expect(component).toBeCloseTo(before[i] ?? Number.NaN, 9));
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
+  it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
+    const camera = settledCamera("orbit");
+    camera.orbit(140, -60);
+    const entered = ray(camera, 0, 0).slice(3);
+    camera.setMode(mode);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    const captured = camera.capture();
+    const before = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+
+    camera.setMode(mode === "plan" ? "orbit" : "plan");
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    camera.zoomAt(0.3, 0.2, -1.1);
+    camera.grabPan(0, 0, 0.4, -0.3);
+    camera.orbit(-1400, 80);
+    camera.resume(captured);
+    camera.step(SETTLED_MS * 3 + 1);
+    camera.step(SETTLED_MS * 4);
+    const after = [ray(camera, 0, 0), ray(camera, 0.6, -0.4)];
+    const resumedView = camera.savedView();
+    camera.setMode("orbit");
+    camera.step(SETTLED_MS * 4 + 1);
+    camera.step(SETTLED_MS * 5);
+    const left = ray(camera, 0, 0).slice(3);
+
+    expect(resumedView).toEqual(captured.pose);
+    after.flat().forEach((value, i) => expect(value).toBeCloseTo(before.flat()[i] ?? NaN, 6));
+    left.forEach((component, i) => expect(component).toBeCloseTo(entered[i] ?? NaN, 9));
+  });
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("in the %s view, a point's screen position", (mode) => {
+  it.each([
+    [0, 0],
+    [0.7, -0.4],
+    [-0.55, 0.3],
+  ])("is where the ray through it lands, at %d, %d", (ndcX, ndcY) => {
+    const camera = settledCamera(mode);
+    camera.orbit(90, -30);
+    camera.step(SETTLED_MS * 2);
+    const [x, z] = ground(camera, ndcX, ndcY);
+    const out = new Float64Array(2);
+
+    expect(camera.ndcOf(x, 0, z, out)).toBe(true);
+    expect(out[0]).toBeCloseTo(ndcX, 9);
+    expect(out[1]).toBeCloseTo(ndcY, 9);
+  });
+
+  it("holds still while a point stays in the middle of the uncovered area, and centres it there once it leaves", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(0, 0, 320, 0);
+    const resting = camera.savedView();
+    const [insideX, insideZ] = ground(camera, -0.25, 0.1);
+    camera.keepInView(insideX, 0, insideZ, 0.6);
+    camera.step(SETTLED_MS * 2);
+    const held = camera.savedView();
+    const [outsideX, outsideZ] = ground(camera, -0.9, -0.85);
+    camera.keepInView(outsideX, 0, outsideZ, 0.6);
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    const out = new Float64Array(2);
+    camera.ndcOf(outsideX, 0, outsideZ, out);
+
+    expect(held).toEqual(resting);
+    expect(out[0]).toBeCloseTo(-320 / WIDTH_PX, 6);
+    expect(out[1]).toBeCloseTo(0, 6);
+  });
 });
 
 it("framing a layout in the 2D plan shows all of it, filling the tighter axis", () => {
@@ -203,6 +381,38 @@ describe("after framing a tall model in 3D, so the orbit pivot is off the ground
     const safeCentre = ground(camera, (420 - 380) / WIDTH_PX, (80 - 60) / HEIGHT_PX);
     expect(safeCentre[0]).toBeCloseTo(point[0], 3);
     expect(safeCentre[1]).toBeCloseTo(point[1], 3);
+  });
+});
+
+describe.each<ViewMode>(["orbit", "plan"])("framing in the %s view", (mode) => {
+  const box = { minX: -320, minY: 0, minZ: -480, maxX: 640, maxY: 480, maxZ: 320 };
+  const panels = [420, 60, 380, 80] as const;
+  const grownHud = [420, 60, 380, 140] as const;
+
+  function framedWith(insets: readonly [number, number, number, number]) {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...insets);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    return camera.savedView();
+  }
+
+  it("lands centred in the uncovered area as it is when it ends, though a panel changed as it glided, and a finished frame stays put", () => {
+    const camera = settledCamera(mode);
+    camera.setSafeArea(...panels);
+    camera.frame(box);
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS + 50);
+    camera.setSafeArea(...grownHud);
+    camera.step(SETTLED_MS * 2);
+    const landed = camera.savedView();
+    camera.setSafeArea(...panels);
+    camera.step(SETTLED_MS * 3);
+
+    expect(landed).toEqual(framedWith(grownHud));
+    expect(landed).not.toEqual(framedWith(panels));
+    expect(camera.savedView()).toEqual(landed);
   });
 });
 
@@ -321,6 +531,70 @@ it("3D Fit all fits the box as projected, inside the uncovered area and nearly f
   expect(fill).toBeGreaterThan(0.8);
 });
 
+const STREET_ROW = { minX: -980, minY: 0, minZ: -320, maxX: 980, maxY: 840, maxZ: 320 };
+const ROAD_IN_FRONT = { minX: -960, minY: 0, minZ: 320, maxX: 960, maxY: 8, maxZ: 960 };
+const PARK_ASIDE = { minX: 1_400, minY: 0, minZ: 1_600, maxX: 2_040, maxY: 160, maxZ: 2_240 };
+const FIT_REACH = 1 / 1.12;
+const NDC_DIGITS = 6;
+
+function boxes(...each: ReadonlyArray<typeof STREET_ROW>): Float64Array {
+  return Float64Array.from(
+    each.flatMap((box) => [box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ]),
+  );
+}
+
+it.each([
+  { name: "a tall street row behind a flat road", layout: [STREET_ROW, ROAD_IN_FRONT], turn: 0 },
+  {
+    name: "an L of a street and a park off to one side, turned",
+    layout: [STREET_ROW, ROAD_IN_FRONT, PARK_ASIDE],
+    turn: -230,
+  },
+])(
+  "3D Fit all centres $name in the uncovered area and fills it as drawn, not as its bounding box, at the angle the view had",
+  ({ layout, turn }) => {
+    const camera = settledCamera("orbit");
+    const [left, top, right, bottom] = [280, 68, 328, 82];
+    camera.setSafeArea(left, top, right, bottom);
+    camera.orbit(turn, 40);
+    const angle = camera.savedView();
+
+    camera.frameBoxes(boxes(...layout));
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+
+    const project = projector(camera);
+    const safe = {
+      left: -1 + (2 * left) / WIDTH_PX,
+      right: 1 - (2 * right) / WIDTH_PX,
+      bottom: -1 + (2 * bottom) / HEIGHT_PX,
+      top: 1 - (2 * top) / HEIGHT_PX,
+    };
+    const drawn = { left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity };
+    for (const box of layout) {
+      for (const x of [box.minX, box.maxX]) {
+        for (const y of [box.minY, box.maxY]) {
+          for (const z of [box.minZ, box.maxZ]) {
+            const [ndcX, ndcY] = project(x, y, z);
+            drawn.left = Math.min(drawn.left, ndcX);
+            drawn.right = Math.max(drawn.right, ndcX);
+            drawn.bottom = Math.min(drawn.bottom, ndcY);
+            drawn.top = Math.max(drawn.top, ndcY);
+          }
+        }
+      }
+    }
+    const view = camera.savedView();
+    const across = (drawn.right - drawn.left) / (safe.right - safe.left);
+    const upDown = (drawn.top - drawn.bottom) / (safe.top - safe.bottom);
+
+    expect([view.yaw, view.pitch]).toEqual([angle.yaw, angle.pitch]);
+    expect(drawn.left - safe.left).toBeCloseTo(safe.right - drawn.right, NDC_DIGITS);
+    expect(drawn.bottom - safe.bottom).toBeCloseTo(safe.top - drawn.top, NDC_DIGITS);
+    expect(Math.max(across, upDown)).toBeCloseTo(FIT_REACH, NDC_DIGITS);
+  },
+);
+
 it("starts north up in 3D: up the screen is -z on the ground, right is +x", () => {
   const camera = settledCamera("orbit");
 
@@ -418,8 +692,8 @@ describe.each([
 it("sends the view to its target only when the eye, target or projection changes", () => {
   const sent: Array<ReadonlyArray<number | undefined>> = [];
   const target: CameraTarget = {
-    setView: (...view) => {
-      sent.push(view);
+    setView: (view) => {
+      sent.push([...view]);
     },
   };
   const camera = settledCamera("orbit");

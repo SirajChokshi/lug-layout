@@ -1,6 +1,7 @@
 import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { shortcutText } from "./keys.tsx";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -51,8 +52,20 @@ export function WelcomeCard({
   readonly view: WelcomeView;
 }) {
   const dialog = useRef<HTMLElement>(null);
-  useEffect(() => dialog.current?.focus(), []);
+  useDialogFocus(dialog);
   const reading = view.shelf === "unread" || view.shelf === "reading";
+  const blocked = view.blockedByUnsaved;
+  const onDiscardAndOpen = (): void => {
+    if (blocked === null) return;
+    const starter = view.starters.find((s) => s.id === blocked.starter)?.name ?? blocked.starter;
+    if (
+      window.confirm(
+        `Discard the edits made since "${blocked.world}" was last saved, and open "${starter}"?`,
+      )
+    ) {
+      void starters.discardUnsavedAndOpen();
+    }
+  };
   return (
     <div
       className="overlay"
@@ -79,6 +92,17 @@ export function WelcomeCard({
           <p className="error" role="alert">
             {view.error}
           </p>
+        )}
+        {blocked !== null && (
+          <button
+            type="button"
+            className="welcome-discard"
+            data-action="discard-unsaved-and-open"
+            disabled={view.opening !== null}
+            onClick={onDiscardAndOpen}
+          >
+            Discard unsaved edits and open
+          </button>
         )}
         <button
           type="button"

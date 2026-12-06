@@ -23,6 +23,8 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { finishIndexOf } from "@brr/render";
+import { TRACK_PARTS } from "../scene/track-scene.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -195,6 +197,10 @@ async function shapeInBundle(
 
 const BLACK = 0;
 const CHROME_BLACK = 64;
+const CHROME_SILVER = 383;
+const RUBBER_BLACK = 256;
+const GLOW_IN_DARK_OPAQUE = 21;
+const SPECKLE_BLACK_COPPER = 75;
 
 const LDCONFIG_FINISHES = [
   { code: 0, name: "Black", rgb: "#1B2A34", alpha: 255, edge: "#808080" },
@@ -278,6 +284,37 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     const codes = new Set(LDCONFIG_FINISHES.map(({ code }) => code));
     const carried = manifestOf(lod).colors.filter(({ code }) => codes.has(code));
     expect(carried.toSorted((a, b) => a.code - b.code)).toEqual(LDCONFIG_FINISHES);
+  });
+
+  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4", () => {
+    const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
+    for (const code of [
+      BLACK,
+      CHROME_SILVER,
+      RUBBER_BLACK,
+      GLOW_IN_DARK_OPAQUE,
+      SPECKLE_BLACK_COPPER,
+    ]) {
+      colors.indexOfCode(code);
+    }
+    const handed = colors.toPaletteColors();
+    expect({
+      finish: [...handed.finish],
+      luminance: [...handed.luminance],
+      grainSrgb: [...handed.grainSrgb],
+      grainFraction: [...handed.grainFraction].map((f) => +f.toFixed(6)),
+    }).toEqual({
+      finish: [
+        finishIndexOf(undefined),
+        finishIndexOf("chrome"),
+        finishIndexOf("rubber"),
+        finishIndexOf(undefined),
+        finishIndexOf(undefined),
+      ],
+      luminance: [0, 0, 0, 15, 0],
+      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38],
+      grainFraction: [0, 0, 0, 0, 0.4],
+    });
   });
 
   it("hand the renderer each colour's own edge colour, so Black and Chrome Black, both #1B2A34, ink their outlines #808080 and #3D5F76", () => {
@@ -398,8 +435,8 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     async () => {
       const manifest = manifestOf(lod);
       const loaded = new Map<string, boolean | string>();
-      for (const part of manifest.catalogParts) {
-        loaded.set(part.id, decodedGlyph((await loader.loadPartShape(lod, part)).glyph));
+      for (const shape of await loader.loadPartShapes(lod, manifest.catalogParts)) {
+        loaded.set(shape.id, decodedGlyph(shape.glyph));
       }
       for (const entry of manifest.models) {
         loaded.set(
@@ -435,5 +472,47 @@ describe("the fixture bundle's records", () => {
         degenerateProblems(outline).map((problem) => `${where}: ${problem}`),
       ),
     ).toEqual([]);
+  });
+});
+
+const STANDARD_MANIFEST = "standard/manifest.json";
+
+interface ServedManifest {
+  readonly compiler: Readonly<Record<string, unknown>>;
+  readonly partTable: { readonly file: string };
+}
+
+interface ListedParts {
+  readonly parts: ReadonlyArray<{ readonly id: string; readonly role: string }>;
+}
+
+function withoutCompilerFile(text: string): ServedManifest {
+  const manifest: ServedManifest = JSON.parse(text);
+  const compiler = Object.fromEntries(
+    Object.entries(manifest.compiler).filter(([field]) => field !== "file"),
+  );
+  return { ...manifest, compiler };
+}
+
+describe("a part bundle whose manifest names no compiler file, as bundles after the contract step won't", () => {
+  it("decodes as a bundle index, and the app opens it and loads its track parts", async () => {
+    const served = withoutCompilerFile(await fetcher.text(STANDARD_MANIFEST));
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    container.rebind(ASSET_FETCHER).toConstantValue({
+      bytes: (path: string) => fetcher.bytes(path),
+      text: async (path: string) =>
+        path === STANDARD_MANIFEST ? JSON.stringify(served) : fetcher.text(path),
+    });
+    const listed: ListedParts = JSON.parse(await fetcher.text(`standard/${served.partTable.file}`));
+    const listedTrack = listed.parts.filter(TRACK_PARTS).map((part) => part.id);
+
+    const decoded = decode(BundleIndex, served);
+    const bundle = await container.get(PART_BUNDLE_LOADER).load("standard", TRACK_PARTS);
+
+    expect(decoded.ok ? "decoded" : decoded.issues).toBe("decoded");
+    expect(listedTrack.length).toBeGreaterThan(0);
+    expect(bundle.parts.map((part) => part.id).toSorted()).toEqual(listedTrack.toSorted());
+    expect(bundle.parts.filter((part) => part.mesh.positions.length === 0)).toEqual([]);
   });
 });

@@ -1,24 +1,32 @@
 import {
+  SMART_TRACK_DOES,
   TOO_STEEP,
+  colorDisplayName,
   commandSpec,
   heightText,
   libraryPieceEndText,
   lowClearanceText,
   studsText,
+  noFitText,
   trackBlockText,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
   type LoopClosureView,
   type TrackBlockView,
+  type TrackBrushChoice,
   type TrackChoiceView,
   type TrackDragView,
   type TrackExtendView,
   type TrackGapView,
+  type TrackHeightView,
   type TrackLoopsView,
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { useId } from "react";
+import { Icon } from "./icons/icon.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -65,6 +73,7 @@ function closureText(drag: TrackDragView): string {
     case "impossible":
       return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
     case "blocked":
+      if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
       return drag.blocked
         ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
@@ -76,6 +85,9 @@ function closureText(drag: TrackDragView): string {
     case "pending":
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return `the first piece would ${trackBlockText(drag.blocked)}: release lays nothing`;
+      }
       if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
       return drag.pieces === 0
         ? "drag away from the start"
@@ -172,13 +184,16 @@ function lowBridgesText(track: TrackView): string {
 
 function crossingText(crossing: CrossingView, index: number): string {
   const where = `Level crossing ${index + 1}: ${integer.format(crossing.tracks)} ${crossing.tracks === 1 ? "piece" : "pieces"} over ${integer.format(crossing.roadwayCells)} roadway studs`;
+  const placed = crossing.placed > 0 ? ` Ramps placed: ${integer.format(crossing.placed)}.` : "";
   if (crossing.ramps.length === 0) {
-    return `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
+    return crossing.placed > 0
+      ? `${where}.${placed}`
+      : `${where}. No ramp part seats flush here: a ramp must reach the rail top, sit against the track and grip at least one road stud.`;
   }
   const ramps = crossing.ramps
     .map((ramp) => `${ramp.count} × ${ramp.part} ${ramp.title}`)
     .join(", ");
-  return `${where}. Suggested ramps: ${ramps}.`;
+  return `${where}.${placed} Suggested ramps: ${ramps}.`;
 }
 
 function commitText(track: TrackView): string {
@@ -375,89 +390,209 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
   );
 }
 
-export function TrackHeightPanel({
+function brushMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  const pieces = piecesText(choice.pieces);
+  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  return pieces;
+}
+
+function brushName(choice: TrackBrushChoice): string {
+  const labelNamesColor = choice.label !== choice.name;
+  const color = choice.color && !labelNamesColor ? `, ${colorDisplayName(choice.color.name)}` : "";
+  const vendor =
+    choice.thirdPartyVendor === null ? "" : ` (third-party: ${choice.thirdPartyVendor})`;
+  return `${choice.label}${vendor}${color}`;
+}
+
+function brushTitle(choice: TrackBrushChoice): string {
+  return `${brushName(choice)}: ${brushMeta(choice)}`;
+}
+
+function notDrawableText(choices: ReadonlyArray<TrackBrushChoice>): string {
+  const byReason = new Map<string, TrackBrushChoice[]>();
+  for (const choice of choices) {
+    const reason = brushMeta(choice);
+    byReason.set(reason, [...(byReason.get(reason) ?? []), choice]);
+  }
+  const groups = [...byReason].map(
+    ([reason, named]) => `${named.map(brushName).join(", ")} (${reason})`,
+  );
+  return `Not drawable: ${groups.join("; ")}`;
+}
+
+function TrackBrushRow({
   editor,
   snapshot,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
 }) {
-  const height = snapshot.track?.height ?? null;
-  if (snapshot.mode !== "track" || !height) return null;
-  const { drawingPlates, rampPlates } = height;
+  const noteId = useId();
+  const drawable = snapshot.trackBrushes.filter((choice) => choice.tool !== null);
+  if (drawable.length === 0) return null;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  const undrawable = snapshot.trackBrushes.filter((choice) => choice.tool === null);
   return (
-    <section
-      className="inspector track-height-panel"
-      aria-label="Track height"
-      data-drawing-plates={drawingPlates}
-      data-ramp-plates={rampPlates}
-      data-tallest-train-ldu={height.tallestTrain?.heightLdu ?? ""}
-      data-placing-piers={snapshot.track?.placingPiers ? "true" : "false"}
-    >
-      <h2>Track height</h2>
-      <div className="track-height-row">
-        <button
-          type="button"
-          aria-label="Draw one plate lower"
-          disabled={drawingPlates === 0 || snapshot.readOnly}
-          onClick={() => editor.raiseTrack(-1)}
-        >
-          −
-        </button>
-        <output aria-label="Drawing height">{heightText(height.drawingLdu)}</output>
-        <button
-          type="button"
-          aria-label="Draw one plate higher"
-          disabled={snapshot.readOnly}
-          onClick={() => editor.raiseTrack(1)}
-        >
-          +
-        </button>
-      </div>
-      <div className="track-height-row" role="group" aria-label="Ramp rise per piece">
-        <span>Ramp</span>
-        {height.rampRates.map((rate) => (
+    <div className="property-row track-brush-panel" data-track-brush={active?.brush ?? ""}>
+      <span className="property-label">System</span>
+      <div
+        className="segmented track-brushes"
+        role="radiogroup"
+        aria-label="Draw with"
+        aria-describedby={undrawable.length > 0 ? noteId : undefined}
+      >
+        {drawable.map((choice) => (
           <button
-            key={rate}
+            key={choice.brush}
             type="button"
-            aria-pressed={rate === rampPlates}
+            role="radio"
+            className="track-brush"
+            data-brush={choice.brush}
+            aria-checked={choice.active}
             disabled={snapshot.readOnly}
-            onClick={() => editor.setTrackRampPlates(rate)}
+            title={brushTitle(choice)}
+            onClick={() => editor.chooseTrackBrush(choice.brush)}
           >
-            {`${rate} ${rate === 1 ? "plate" : "plates"} a piece`}
+            <span
+              className="track-brush-swatch"
+              aria-hidden="true"
+              style={{ background: choice.color?.rgb ?? "transparent" }}
+            />
+            {choice.label}
           </button>
         ))}
       </div>
-      <SmartTrackToggle editor={editor} snapshot={snapshot} />
-      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
-    </section>
+      {undrawable.length > 0 && (
+        <p id={noteId} className="property-note">
+          {notDrawableText(undrawable)}
+        </p>
+      )}
+    </div>
   );
 }
 
-function SmartTrackToggle({
+function TrackHeightRows({
   editor,
   snapshot,
+  height,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
+  readonly height: TrackHeightView;
 }) {
+  const { drawingPlates, rampPlates } = height;
   const smart = snapshot.track?.smart === true;
+  const piersStatus = piersStatusText(snapshot.track);
   const { title, keys } = commandSpec("toggle-smart-track");
+  const smartNoteId = useId();
   return (
-    <div className="track-height-row">
-      <button
-        type="button"
-        aria-pressed={smart}
-        aria-keyshortcuts={keys[0]?.key}
-        data-action="toggle-smart-track"
-        disabled={snapshot.readOnly}
-        title={`${title} (${shortcutText("toggle-smart-track")})`}
-        onClick={() => editor.setSmartTrack(!smart)}
+    <>
+      <div
+        className="property-row track-height-panel"
+        data-drawing-plates={drawingPlates}
+        data-ramp-plates={rampPlates}
+        data-tallest-train-ldu={height.tallestTrain?.heightLdu ?? ""}
+        data-placing-piers={snapshot.track?.placingPiers ? "true" : "false"}
       >
-        {title}
-      </button>
-    </div>
+        <span className="property-label">Height</span>
+        <div className="stepper">
+          <button
+            type="button"
+            aria-label="Draw one plate lower"
+            title={`Draw one plate lower (${shortcutText("lower-track")})`}
+            disabled={drawingPlates === 0 || snapshot.readOnly}
+            onClick={() => editor.raiseTrack(-1)}
+          >
+            <Icon name="minus" />
+          </button>
+          <output aria-label="Drawing height">{heightText(height.drawingLdu)}</output>
+          <button
+            type="button"
+            aria-label="Draw one plate higher"
+            title={`Draw one plate higher (${shortcutText("raise-track")})`}
+            disabled={snapshot.readOnly}
+            onClick={() => editor.raiseTrack(1)}
+          >
+            <Icon name="plus" />
+          </button>
+        </div>
+      </div>
+      <div className="property-row" role="group" aria-label="Ramp rise per piece">
+        <span className="property-label">Ramp</span>
+        <div className="segmented">
+          {height.rampRates.map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              aria-pressed={rate === rampPlates}
+              aria-label={`${rate} ${rate === 1 ? "plate" : "plates"} a piece`}
+              disabled={snapshot.readOnly}
+              onClick={() => editor.setTrackRampPlates(rate)}
+            >
+              {`${rate} ${rate === 1 ? "plate" : "plates"}`}
+            </button>
+          ))}
+        </div>
+        {drawingPlates > 0 && (
+          <p className="property-note">
+            {rampPlanText(drawingPlates, rampPlates, height.straightStuds)}
+          </p>
+        )}
+      </div>
+      <div className="property-row">
+        <span className="property-label">Smart track</span>
+        <button
+          type="button"
+          className="switch-button"
+          aria-pressed={smart}
+          aria-label={title}
+          aria-keyshortcuts={keys[0]?.key}
+          aria-describedby={smartNoteId}
+          data-action="toggle-smart-track"
+          disabled={snapshot.readOnly}
+          title={`${title} (${shortcutText("toggle-smart-track")})`}
+          onClick={() => editor.setSmartTrack(!smart)}
+        >
+          <span className="switch-knob" aria-hidden="true" />
+        </button>
+        <p id={smartNoteId} className="property-note">
+          {SMART_TRACK_DOES}
+        </p>
+      </div>
+      <div className="property-row">
+        <span className="property-label">Piers</span>
+        <label className="property-check">
+          <input
+            type="checkbox"
+            checked={height.buildPiers}
+            disabled={snapshot.readOnly}
+            onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
+          />
+          Build piers under raised track
+        </label>
+        {piersStatus !== null && (
+          <p className="property-note" role="status">
+            {piersStatus}
+          </p>
+        )}
+      </div>
+    </>
   );
+}
+
+function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: number): string {
+  const pieceCount = Math.ceil(drawingPlates / rampPlates);
+  const plates = `${drawingPlates} ${drawingPlates === 1 ? "plate" : "plates"}`;
+  return `A new run starts at ${plates}. Climbing to it from the table takes ${piecesText(pieceCount)} (${integer.format(pieceCount * straightStuds)} studs of straights) at this ramp.`;
+}
+
+function piersStatusText(track: TrackView | null): string | null {
+  if (track === null) return null;
+  if (track.placingPiers) return "Building piers…";
+  const built = track.lastPiers;
+  if (built === 0) return null;
+  return `Built ${integer.format(built)} ${built === 1 ? "pier" : "piers"} under the last run.`;
 }
 
 function piecesText(count: number): string {
@@ -474,29 +609,22 @@ function checkingText(loops: TrackLoopsView): string {
   return loops.pairs === null ? "Checking…" : `Checking ${loops.checked} of ${loops.pairs}…`;
 }
 
-export function TrackLoopsPanel({
-  editor,
-  snapshot,
-}: {
-  readonly editor: IEditor;
-  readonly snapshot: EditorSnapshot;
-}) {
-  const track = snapshot.track;
-  if (snapshot.mode !== "track" || snapshot.readOnly || !track || track.openEnds < 2) return null;
+function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly track: TrackView }) {
   const { loops } = track;
   const scanning = loops.pairs === null || loops.checked < loops.pairs;
   const closable = track.held === null && track.drag === null;
   const unlisted = loops.closures.length - LISTED_LOOPS;
   return (
-    <section
-      className="inspector track-loops-panel"
+    <div
+      className="property-block track-loops-panel"
+      role="group"
       aria-label="Close gaps"
       data-closures={loops.closures.length}
       data-scanning={scanning ? "true" : "false"}
       data-waiting={loops.waiting}
       data-previewed={loops.previewed ?? ""}
     >
-      <h2>Close gaps</h2>
+      <h3 className="property-block-title">Close gaps</h3>
       {loops.closures.length > 0 && (
         <ol aria-label="Gaps that close exactly">
           {loops.closures.slice(0, LISTED_LOOPS).map((closure) => (
@@ -527,23 +655,33 @@ export function TrackLoopsPanel({
         <p role="status">{`${integer.format(loops.waiting)} waiting on studs`}</p>
       )}
       {!scanning && loops.waiting === 0 && loops.closures.length === 0 && <p>No exact closes</p>}
-    </section>
+    </div>
   );
 }
 
-export function TrackExtendPanel({
+export function TrackToolSection({
   editor,
   snapshot,
 }: {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
 }) {
-  const extend = snapshot.track?.extend ?? null;
-  if (snapshot.mode !== "track" || !extend) return null;
+  if (snapshot.mode !== "track") return null;
+  const { track } = snapshot;
+  const active = snapshot.trackBrushes.find((choice) => choice.active);
+  const extend = track?.extend ?? null;
+  const closing = track !== null && !snapshot.readOnly && track.openEnds >= 2;
   return (
-    <section className="inspector track-extend-panel" aria-label="Next piece">
-      <h2>Next piece</h2>
-      <ExtendStrip editor={editor} extend={extend} />
-    </section>
+    <InspectorSection className="track-tool-section" title="Draw track" glance={active?.label}>
+      <TrackBrushRow editor={editor} snapshot={snapshot} />
+      {track && <TrackHeightRows editor={editor} snapshot={snapshot} height={track.height} />}
+      {extend && (
+        <div className="property-block track-extend-panel" role="group" aria-label="Next piece">
+          <h3 className="property-block-title">Next piece</h3>
+          <ExtendStrip editor={editor} extend={extend} />
+        </div>
+      )}
+      {closing && <TrackLoops editor={editor} track={track} />}
+    </InspectorSection>
   );
 }

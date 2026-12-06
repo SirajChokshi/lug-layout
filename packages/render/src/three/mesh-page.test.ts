@@ -13,7 +13,8 @@ import {
 import { StudBasisTable } from "./stud-basis-table.ts";
 
 const LINEAR = Float32Array.of(0.5, 0.5, 0.5);
-const COLOR_ALPHA_SLOT = Uint8Array.of(0);
+const COLOR_LOOK_SLOT = Uint8Array.of(0);
+const NO_BLENDING_LOOKS = Uint8Array.of(0);
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 
@@ -80,7 +81,7 @@ function rowsOf(meshes: MeshPage): number[][] {
   return Array.from(meshes.kind, (kind, row) => [
     kind,
     meshes.shape[row] ?? 0,
-    meshes.alphaSlot[row] ?? 0,
+    meshes.lookSlot[row] ?? 0,
     meshes.geometryIndex[row] ?? 0,
     meshes.start[row] ?? 0,
     meshes.nearCount[row] ?? 0,
@@ -91,9 +92,9 @@ function rowsOf(meshes: MeshPage): number[][] {
 }
 
 it("pairs each group's near geometry with its first run's shell, and gives later runs shell-only rows", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable());
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
-  expect(rowsOf(meshPageOf(page, DETAILED, FAR))).toEqual([
+  expect(rowsOf(meshPageOf(page, DETAILED, FAR, NO_BLENDING_LOOKS))).toEqual([
     [B, 0, 0, 0, 0, 1, 1, 0, 1],
     [B, 1, 0, 0, 1, 1, 1, 0, 0],
     [B, 2, 0, 0, 2, 1, 1, 1, 1],
@@ -116,9 +117,9 @@ it("pairs each group's near geometry with its first run's shell, and gives later
 });
 
 it("gives a page without a far level one near row per group and geometry, and no shells", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable());
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
-  expect(rowsOf(meshPageOf(page, DETAILED, undefined))).toEqual([
+  expect(rowsOf(meshPageOf(page, DETAILED, undefined, NO_BLENDING_LOOKS))).toEqual([
     [B, 0, 0, 0, 0, 1, 0, 0, 0],
     [B, 1, 0, 0, 1, 1, 0, 0, 0],
     [B, 2, 0, 0, 2, 1, 0, 0, 0],

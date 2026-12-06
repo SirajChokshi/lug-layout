@@ -7,6 +7,7 @@ import {
   linearColorsOf,
   matricesOf,
   pageOf,
+  PooledInstancePage,
   regroupedPage,
   studBasisAndColorIndexOf,
   studBasisIndexOf,
@@ -19,9 +20,9 @@ import {
 import { StudBasisTable } from "./stud-basis-table.ts";
 
 const LINEAR = Float32Array.of(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9);
-const COLOR_ALPHA_SLOT = Uint8Array.of(0, 1, 0);
-const RENUMBERED_COLOR_ALPHA_SLOT = Uint8Array.of(1, 0, 1);
-const SWAPPED_COLOR_ALPHA_SLOT = Uint8Array.of(1, 0, 0);
+const COLOR_LOOK_SLOT = Uint8Array.of(0, 1, 0);
+const RENUMBERED_COLOR_LOOK_SLOT = Uint8Array.of(1, 0, 1);
+const SWAPPED_COLOR_LOOK_SLOT = Uint8Array.of(1, 0, 0);
 const PART_TRANSLATIONS_IN_CHUNK_ORDER = [[10], [90], [50], [70], [30]];
 const STUD_TRANSLATIONS_IN_CHUNK_ORDER = [[1], [4], [7]];
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -126,7 +127,7 @@ function pageRows(page: InstancePage, bases: StudBasisTable): string[] {
 function runTable(runs: InstanceRuns): number[][] {
   return Array.from({ length: runs.shape.length }, (_, r) => [
     runs.shape[r] ?? 0,
-    runs.alphaSlot[r] ?? 0,
+    runs.lookSlot[r] ?? 0,
     runs.start[r] ?? 0,
     runs.end[r] ?? 0,
   ]);
@@ -157,7 +158,7 @@ function translationsIn(page: InstancePage, runs: InstanceRuns): number[][] {
 
 it("keeps every instance with its transform and linear colour, and keeps them when regrouped", () => {
   const bases = new StudBasisTable();
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, bases);
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, bases);
   const expected = [
     ...PARTS.map((p) => expectedRow("part", p)),
     ...STUDS.map((s) => expectedRow("stud", s)),
@@ -165,11 +166,11 @@ it("keeps every instance with its transform and linear colour, and keeps them wh
 
   expect([page.originX, page.originZ, page.partCount]).toEqual([640, -1280, PARTS.length]);
   expect(pageRows(page, bases)).toEqual(expected);
-  expect(pageRows(regroupedPage(page, LINEAR, COLOR_ALPHA_SLOT), bases)).toEqual(expected);
+  expect(pageRows(regroupedPage(page, LINEAR, COLOR_LOOK_SLOT), bases)).toEqual(expected);
 });
 
-it("draws parts in runs of one part, alpha slot and instance class, and studs in runs of one primitive and alpha slot", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable());
+it("draws parts in runs of one part, look slot and instance class, and studs in runs of one primitive and look slot", () => {
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
   expect(partRunTable(page.partRuns)).toEqual([
     [2, 0, false, false, 0, 1],
@@ -205,10 +206,10 @@ it("page groups follow chunk instance order whatever palette indices its parts h
   const page = pageOf(
     chunkOf(PARTS, STUDS, (shape) => swapped.get(shape) ?? shape),
     LINEAR,
-    COLOR_ALPHA_SLOT,
+    COLOR_LOOK_SLOT,
     new StudBasisTable(),
   );
-  const regrouped = regroupedPage(page, LINEAR, COLOR_ALPHA_SLOT);
+  const regrouped = regroupedPage(page, LINEAR, COLOR_LOOK_SLOT);
 
   for (const built of [page, regrouped]) {
     expect(translationsIn(built, built.partRuns)).toEqual(PART_TRANSLATIONS_IN_CHUNK_ORDER);
@@ -218,11 +219,11 @@ it("page groups follow chunk instance order whatever palette indices its parts h
 
 it("a regrouped page under a slot renumbering has the group order of a fresh page", () => {
   const regrouped = regroupedPage(
-    pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable()),
+    pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable()),
     LINEAR,
-    RENUMBERED_COLOR_ALPHA_SLOT,
+    RENUMBERED_COLOR_LOOK_SLOT,
   );
-  const fresh = pageOf(chunk(), LINEAR, RENUMBERED_COLOR_ALPHA_SLOT, new StudBasisTable());
+  const fresh = pageOf(chunk(), LINEAR, RENUMBERED_COLOR_LOOK_SLOT, new StudBasisTable());
 
   for (const page of [regrouped, fresh]) {
     expect(partRunTable(page.partRuns)).toEqual([
@@ -243,10 +244,10 @@ it("a regrouped page under a slot renumbering has the group order of a fresh pag
 });
 
 it("refuses to regroup when the colour-to-slot map changes which colours share a slot", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable());
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
-  expect(() => regroupedPage(page, LINEAR, SWAPPED_COLOR_ALPHA_SLOT)).toThrow(
-    "a page can only be regrouped when the same colours still share each alpha slot",
+  expect(() => regroupedPage(page, LINEAR, SWAPPED_COLOR_LOOK_SLOT)).toThrow(
+    "a page can only be regrouped when the same colours still share each look slot",
   );
 });
 
@@ -354,7 +355,7 @@ it("keeps each stud's exact transform bit for bit, through regrouping, with shar
       EXACT_STUDS.map(({ stud }) => stud),
     ),
     LINEAR,
-    COLOR_ALPHA_SLOT,
+    COLOR_LOOK_SLOT,
     bases,
   );
   const expected = EXACT_STUDS.map(
@@ -363,14 +364,14 @@ it("keeps each stud's exact transform bit for bit, through regrouping, with shar
   const basisIndices = new Set(Array.from(page.studBasisAndColorIndex, studBasisIndexOf));
 
   expect(studBits(page, bases)).toEqual(expected);
-  expect(studBits(regroupedPage(page, LINEAR, RENUMBERED_COLOR_ALPHA_SLOT), bases)).toEqual(
+  expect(studBits(regroupedPage(page, LINEAR, RENUMBERED_COLOR_LOOK_SLOT), bases)).toEqual(
     expected,
   );
   expect([basisIndices.size, bases.count]).toEqual([DISTINCT_EXACT_BASES, DISTINCT_EXACT_BASES]);
 });
 
 it("hands meshes views of the page rather than copies", () => {
-  const page = pageOf(chunk(), LINEAR, COLOR_ALPHA_SLOT, new StudBasisTable());
+  const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
   const matrices = matricesOf(page, 2, 5);
   const colors = linearColorsOf(page, 2, 5);
   const translations = studTranslationsOf(page, 6, 8);
@@ -386,4 +387,62 @@ it("hands meshes views of the page rather than copies", () => {
   expect([colors.byteOffset, colors.length]).toEqual([2 * 3 * 4, 3 * 3]);
   expect([translations.byteOffset, translations.length]).toEqual([1 * 3 * 4, 2 * 3]);
   expect([basisAndColorIndex.byteOffset, basisAndColorIndex.length]).toEqual([1 * 4, 2]);
+});
+
+const MIRRORED = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+function runsSnapshot(runs: InstanceRuns): unknown {
+  return {
+    shape: [...runs.shape],
+    lookSlot: [...runs.lookSlot],
+    instanceClass: [...runs.instanceClass],
+    start: [...runs.start],
+    end: [...runs.end],
+  };
+}
+
+function pageSnapshot(page: InstancePage): unknown {
+  return {
+    originX: page.originX,
+    originZ: page.originZ,
+    partCount: page.partCount,
+    instanceCount: page.instanceCount,
+    matrices: [...page.matrices],
+    linearColors: [...page.linearColors],
+    colorIndex: [...page.colorIndex],
+    voxelized: [...page.voxelized],
+    shape: [...page.shape],
+    studTranslations: [...page.studTranslations],
+    studBasisAndColorIndex: [...page.studBasisAndColorIndex],
+    studMirrored: [...page.studMirrored],
+    partRuns: runsSnapshot(page.partRuns),
+    studRuns: runsSnapshot(page.studRuns),
+  };
+}
+
+it("writes the page pageOf builds into the arrays it keeps, for chunks that grow, shrink, empty and grow again", () => {
+  const { voxelized: _dropped, ...withoutVoxels } = chunkOf(PARTS.slice(1, 4), STUDS);
+  const chunks: ReadonlyArray<ChunkInstances> = [
+    chunk(),
+    chunkOf(PARTS.slice(0, 2), STUDS.slice(0, 1)),
+    chunkOf([...PARTS, ...PARTS], [...STUDS, ...STUDS]),
+    chunkOf([], []),
+    withoutVoxels,
+    chunkOf(
+      [...PARTS, { shape: 1, colorIndex: 2, voxelized: 0, matrix: at(MIRRORED, 5, 0, 5) }],
+      [{ shape: 3, colorIndex: 0, voxelized: 0, matrix: at(MIRRORED, 6, 0, 6) }],
+    ),
+  ];
+  const pooled = new PooledInstancePage();
+  const pooledBases = new StudBasisTable();
+  const freshBases = new StudBasisTable();
+
+  const written = chunks.map((instances) =>
+    pageSnapshot(pooled.write(instances, LINEAR, COLOR_LOOK_SLOT, pooledBases)),
+  );
+  const built = chunks.map((instances) =>
+    pageSnapshot(pageOf(instances, LINEAR, COLOR_LOOK_SLOT, freshBases)),
+  );
+
+  expect(written).toEqual(built);
 });

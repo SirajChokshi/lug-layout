@@ -1,9 +1,17 @@
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv, type Connect, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import {
+  BUNDLE_MANIFEST_FILE_PATTERN,
+  BUNDLE_POINTER_FILE,
+  EDITOR_LOD,
+  PANEL_LAYOUT_STORAGE_KEY,
+  PANEL_LAYOUT_VERSION,
+} from "@brr/client/startup-shell";
+import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const startersRoot = fileURLToPath(new URL("./starters/", import.meta.url));
@@ -12,12 +20,91 @@ const libraryBakeRoot = fileURLToPath(new URL("../../.cache/library-bake", impor
 const LIBRARY_BAKE_PATH = /^\/library-bake\/(?<file>(?:[\w.-]+\/)?[\w.-]+)$/u;
 const HTTP_NOT_FOUND = 404;
 const BUNDLE_PATH = /^\/bundle\/[^/]+\/(?<file>.+)$/u;
-const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png)$/u;
+const CONTENT_ADDRESSED_FILE = /\.[0-9a-f]{16}\.(?:glb|json|wasm|png|bin)$/u;
+const WASM_MODULE = /\.wasm$/u;
+const WASM_MODULE_URL =
+  /new URL\(\s*"(?<specifier>@brr\/[\w-]+-wasm\/[\w.-]+\.wasm)"\s*,\s*import\.meta\.url\s*\)/gu;
+const BUILD_WASM_MODULES = 'pnpm --filter "@brr/web^..." --if-present run build';
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
 const MANIFEST_FILE = "manifest.json";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
+const DISCLAIMER_SLOT = "%TRADEMARK_DISCLAIMER%";
+const HTML_ESCAPES: Readonly<Record<string, string>> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+};
+
+function htmlText(text: string): string {
+  return text.replace(/[&<>"]/gu, (char) => HTML_ESCAPES[char] ?? char);
+}
+
+function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
+  const base = new URL(bundleBaseUrl.replace(/\/?$/u, "/"));
+  const pointer = JSON.stringify(new URL(BUNDLE_POINTER_FILE, base).href);
+  const manifests = JSON.stringify(new URL(`${EDITOR_LOD}/`, base).href);
+  const warmUp = `fetch(${pointer}).then((r) => (r.ok ? r.json() : null)).then((p) => ${BUNDLE_MANIFEST_FILE_PATTERN}.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
+  return [
+    {
+      tag: "link",
+      attrs: { rel: "preconnect", href: base.origin, crossorigin: true },
+      injectTo: "head-prepend",
+    },
+    { tag: "script", children: warmUp, injectTo: "head-prepend" },
+  ];
+}
+
+const shellBeforeTheApp: HtmlTagDescriptor = {
+  tag: "script",
+  injectTo: "body",
+  children: `(() => {
+  const shell = document.querySelector(".startup-shell");
+  try {
+    const panels = JSON.parse(localStorage.getItem(${JSON.stringify(PANEL_LAYOUT_STORAGE_KEY)}));
+    if (panels?.version === ${PANEL_LAYOUT_VERSION}) {
+      if (panels.library === false) shell.dataset.library = "folded";
+      if (panels.side === false) shell.dataset.side = "folded";
+    }
+  } catch {}
+  const sameOrigin = (url) => url.startsWith(location.origin + "/");
+  const thisPage = document.URL.split("#")[0];
+  const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
+  addEventListener("error", function appCouldNotStart(event) {
+    if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
+    removeEventListener("error", appCouldNotStart, true);
+    shell.removeAttribute("aria-busy");
+    shell.querySelector(".startup-loading").hidden = true;
+    const failed = shell.querySelector(".startup-failed");
+    failed.querySelector(".startup-failed-detail").textContent = event.error instanceof Error ? event.error.message : "";
+    failed.hidden = false;
+  }, true);
+})();`,
+};
+
+function startupShell(remoteBundle: string | null): Plugin {
+  return {
+    name: "brr-startup-shell",
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!html.includes(DISCLAIMER_SLOT)) {
+          throw new Error(`index.html needs ${DISCLAIMER_SLOT} in its startup shell's status bar`);
+        }
+        return {
+          html: html.replace(DISCLAIMER_SLOT, htmlText(TRADEMARK_DISCLAIMER)),
+          tags: [
+            ...(remoteBundle === null ? [] : bundleIndexWarmUp(remoteBundle)),
+            shellBeforeTheApp,
+          ],
+        };
+      },
+    },
+  };
+}
 
 function bundleCacheControl(pathname: string): string | undefined {
   const file = BUNDLE_PATH.exec(pathname)?.groups?.["file"];
@@ -61,6 +148,22 @@ const libraryBakeFiles: Plugin = {
   },
 };
 
+const wasmModulesBuilt: Plugin = {
+  name: "brr-wasm-modules-built",
+  enforce: "pre",
+  async transform(code, id) {
+    for (const match of code.matchAll(WASM_MODULE_URL)) {
+      const specifier = match.groups?.["specifier"];
+      if (specifier === undefined) continue;
+      const resolved = await this.resolve(specifier, id);
+      if (resolved === null || !existsSync(resolved.id)) {
+        this.error(`${specifier} isn't built: run ${BUILD_WASM_MODULES}`);
+      }
+    }
+    return null;
+  },
+};
+
 const bundleCacheHeaders: Plugin = {
   name: "brr-bundle-cache-headers",
   configurePreviewServer(server) {
@@ -68,8 +171,9 @@ const bundleCacheHeaders: Plugin = {
   },
 };
 
-function servesRemoteBundle(env: Record<string, string>): boolean {
-  const remote = ABSOLUTE_HTTP_URL.test(env["VITE_BUNDLE_BASE_URL"] ?? "");
+function remoteBundleBaseUrl(env: Record<string, string>): string | null {
+  const base = env["VITE_BUNDLE_BASE_URL"] ?? "";
+  const remote = ABSOLUTE_HTTP_URL.test(base);
   if (process.env["VERCEL"] && !remote) {
     throw new Error("Vercel builds load the part bundle from R2: set VITE_BUNDLE_BASE_URL");
   }
@@ -78,7 +182,7 @@ function servesRemoteBundle(env: Record<string, string>): boolean {
       "VITE_BUNDLE_MANIFEST_FILE must name a published manifest for when current/latest.json can't be read: manifest_file in infra/cloudflare/bundle-fallback.json",
     );
   }
-  return remote;
+  return remote ? base : null;
 }
 
 function ldrawLibraryPublished(): boolean {
@@ -100,15 +204,19 @@ function requireRemoteLdrawLibrary(env: Record<string, string>): void {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, appRoot, "VITE_");
   requireRemoteLdrawLibrary(env);
-  const remote = servesRemoteBundle(env);
+  const remoteBundle = remoteBundleBaseUrl(env);
+  const shell = startupShell(remoteBundle);
   return {
-    plugins: remote
-      ? [react(), bundleCacheHeaders]
-      : [react(), bundleCacheHeaders, libraryBakeFiles],
-    publicDir: remote ? false : assetBundleRoot,
+    plugins:
+      remoteBundle === null
+        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
+        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
+    worker: { plugins: () => [wasmModulesBuilt] },
+    publicDir: remoteBundle === null ? assetBundleRoot : false,
     build: {
       target: "es2022",
-      assetsInlineLimit: (file: string) => (file.startsWith(startersRoot) ? false : undefined),
+      assetsInlineLimit: (file: string) =>
+        file.startsWith(startersRoot) || WASM_MODULE.test(file) ? false : undefined,
     },
   };
 });

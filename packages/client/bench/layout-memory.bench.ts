@@ -16,6 +16,7 @@ import {
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
+  type PaletteColors,
   type PartPalette,
   type PlanOverlay,
   type RebaseEvent,
@@ -275,6 +276,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -293,8 +295,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colorsSrgb: Uint8Array, colorsAlpha: Uint8Array, colorsEdgeSrgb: Uint8Array): void {
-    this.scene.setColors(colorsSrgb, colorsAlpha, colorsEdgeSrgb);
+  setColors(colors: PaletteColors): void {
+    this.scene.setColors(colors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
@@ -325,6 +327,7 @@ class WindowlessBackend implements ISceneBackend {
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }
@@ -355,6 +358,9 @@ class WindowlessBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.scene.setVehicle(vehicle, model);
   }
@@ -364,16 +370,8 @@ class WindowlessBackend implements ISceneBackend {
   deleteVehicle(vehicle: number): void {
     this.scene.deleteVehicle(vehicle);
   }
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void {
-    this.scene.setView(eyeX, eyeY, eyeZ, atX, atY, atZ, orthoHalfHeightLdu);
+  setView(view: Float64Array): void {
+    this.scene.setView(view);
   }
   resize(width: number, height: number): void {
     this.scene.resize(width, height);

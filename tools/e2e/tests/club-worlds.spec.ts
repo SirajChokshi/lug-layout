@@ -56,8 +56,8 @@ async function generatedPair(): Promise<ModulePair> {
   const bundle = await openBundleParts(BUNDLE_ROOT);
   const pools = blockPools(
     await poolCandidates(bundle, pinnedLdrawFetch()),
-    bundle.parts.values(),
     bundle.colors,
+    bundle.producedColors,
   );
   for (let seed = PAIR_SEED; seed < PAIR_SEED + GENERATOR_ATTEMPTS; seed++) {
     try {
@@ -331,7 +331,7 @@ test("a show assembler adds Alice's, Bob's and Carol's worlds to the show at cho
   await page.screenshot({ path: out("show.png") });
   await editor.chooseMode("plan");
   const partsList = page.getByRole("region", { name: "Parts list" });
-  await partsList.getByRole("button", { name: "Build parts list" }).click();
+  await expect(partsList).toHaveAttribute("data-parts-list", "current");
   const signs = partsList.locator('[data-kind="customParts"] li[data-part$="/sign.dat"]');
   await expect(signs).toHaveCount(2);
   const signIds = await signs.evaluateAll((rows) =>

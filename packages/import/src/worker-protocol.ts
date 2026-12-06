@@ -1,6 +1,7 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
+import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
@@ -40,7 +41,6 @@ export interface ShadowLibrarySource {
 export interface ImportWorkerRequest {
   readonly kind: "import";
   readonly ticket: number;
-  readonly compilerUrl: string;
   readonly bundleBaseUrl: string;
   readonly connectorIndexes: ConnectorIndexPaths;
   readonly connectorVocabulary: string;
@@ -62,22 +62,30 @@ export type RollingDiagnosticsRows = Readonly<Record<string, ReadonlyArray<Unrea
 
 export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
-  readonly compilerUrl: string;
   readonly fileName: string;
   readonly text: string;
 }
 
 export interface StudioSourceRequest {
   readonly kind: "studioSource";
-  readonly compilerUrl: string;
   readonly ldrawLibraryUrl?: string;
   readonly libraryFiles?: LibraryFilesSource;
   readonly input: StudioFileInput;
 }
 
-export interface WarmCompilerRequest {
-  readonly kind: "warmCompiler";
-  readonly compilerUrl: string;
+export interface PostedCompiler {
+  readonly module: WebAssembly.Module;
+  readonly key: string;
+}
+
+export interface UseCompilerRequest extends PostedCompiler {
+  readonly kind: "useCompiler";
+}
+
+export interface ThumbnailRequest {
+  readonly kind: "thumbnail";
+  readonly scene: ThumbnailScene;
+  readonly colors: ReadonlyArray<ThumbnailColor>;
 }
 
 export type ImportWorkerResponse =
@@ -85,6 +93,7 @@ export type ImportWorkerResponse =
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
+  | { readonly kind: "thumbnail"; readonly url: string }
   | {
       readonly kind: "failed";
       readonly message: string;
@@ -155,6 +164,7 @@ function connectorBuffers(connectors: PartConnectors): ArrayBufferLike[] {
 export function transferablesOf(model: ImportResult): Transferable[] {
   return [
     model.partIndex.buffer,
+    model.instanceReference.buffer,
     model.ldrawColor.buffer,
     model.matrices.buffer,
     model.partTransforms.buffer,

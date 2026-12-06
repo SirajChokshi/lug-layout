@@ -1,12 +1,13 @@
 import { ALPHA_OPAQUE, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
-import { ldconfigColors } from "../catalog/inputs.ts";
+import { withRunDirectory } from "../catalog/run-directory.ts";
+import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import {
   extractLibrary,
@@ -29,7 +30,7 @@ const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
-const buildRoot = join(repoRoot, ".cache", "library-bake-build");
+const buildPrefix = join(repoRoot, ".cache", "library-bake-build-");
 const outRoot = join(repoRoot, ".cache", "library-bake");
 const palettePath = join(toolRoot, "palette.json");
 const primitivesPath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
@@ -84,42 +85,41 @@ async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
   const clear = await translucentColors(await restoreLibrary(lock), lock);
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
-  await rm(buildRoot, { recursive: true, force: true });
-  await mkdir(buildRoot, { recursive: true });
   const shards = availableParallelism();
   const started = performance.now();
-  await Promise.all(
-    Array.from({ length: shards }, (_, shard) =>
-      runShard([
-        "--ldraw",
-        ldrawLibraryRoot,
-        "--palette",
-        palettePath,
-        "--primitives",
-        primitivesPath,
-        "--translucent-colors",
-        clear.join(","),
-        "--out",
-        buildRoot,
-        "--shard",
-        `${shard}/${shards}`,
-      ]),
-    ),
-  );
-  const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
-  const primitives = await readPrimitiveTable(primitivesPath);
-  const pin = await assembleLibraryBake({
-    build: buildRoot,
-    out: outRoot,
-    source: pinnedArchive(lock).mirror,
-    options: {
-      studPrimitives: studPrimitives(primitives),
-      unofficialAllowlist: palette.unofficialAllowlist,
-      primitives,
-      translucentColors: clear,
-    },
+  const pin = await withRunDirectory(buildPrefix, async (build) => {
+    await Promise.all(
+      Array.from({ length: shards }, (_, shard) =>
+        runShard([
+          "--ldraw",
+          ldrawLibraryRoot,
+          "--palette",
+          palettePath,
+          "--primitives",
+          primitivesPath,
+          "--translucent-colors",
+          clear.join(","),
+          "--out",
+          build,
+          "--shard",
+          `${shard}/${shards}`,
+        ]),
+      ),
+    );
+    const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
+    const primitives = await readPrimitiveTable(primitivesPath);
+    return assembleLibraryBake({
+      build,
+      out: outRoot,
+      source: pinnedArchive(lock).mirror,
+      options: {
+        studPrimitives: studPrimitives(primitives),
+        unofficialAllowlist: palette.unofficialAllowlist,
+        primitives,
+        translucentColors: clear,
+      },
+    });
   });
-  await rm(buildRoot, { recursive: true, force: true });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records} records, ${pin.failed} failed, index ${pin.index.sha256}`;
   const outcome = await writeOrCheckPin(

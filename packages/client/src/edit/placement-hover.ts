@@ -27,6 +27,7 @@ export interface HoverMateCount {
   readonly kind: ConnectorKindView;
   readonly partnerKinds: ReadonlyArray<ConnectorKindView>;
   readonly connectors: number;
+  readonly seatable: number;
   readonly joints: number;
   readonly jointIds: ReadonlySet<number>;
   readonly partners: ReadonlyArray<PlacedModelView>;
@@ -37,6 +38,8 @@ export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
   readonly partLabel: string;
+  readonly wholeModel: boolean;
+  readonly hasCopies: boolean;
   readonly cellX: number;
   readonly cellZ: number;
   readonly placedBottomLdu: number;
@@ -78,7 +81,18 @@ export interface PlacementHover {
   readonly assistNeighbourhood: AssistNeighbourhood;
   readonly settled: boolean;
   readonly turnSettled: boolean;
+  readonly trackEnds: number;
+  readonly trackJoins: number;
 }
+
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
+}
+
+export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins">;
+
+export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = { trackEnds: 0, trackJoins: 0 };
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,

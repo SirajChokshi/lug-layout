@@ -41,6 +41,7 @@ import {
   NO_ROW,
   PlanRows,
   RowList,
+  SUPPORT_UNMEASURED,
   TRACK_SEGMENT,
 } from "./plan-rows.ts";
 import {
@@ -51,7 +52,17 @@ import {
   tallySeamMeetings,
   type SeamTally,
 } from "./seam-meetings.ts";
-import { trackIssue, TrackIssueRows } from "./track-issue-rows.ts";
+import { NO_LOOP } from "./isolated-loops.ts";
+import { MARK_CONTINUES, MARK_DEAD_END, NO_MARK } from "./marked-ends.ts";
+import {
+  TRACK_OPEN_END,
+  TRACK_REVERSING,
+  TRACK_SIDING_END,
+  loopPieces,
+  trackIssue,
+  TrackIssueRows,
+} from "./track-issue-rows.ts";
+import { pointInRoom, unloadedIssuesInRoom, type UnloadedPoint } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
@@ -64,6 +75,16 @@ const NO_SOURCES: ReadonlySet<number> = new Set();
 interface UnsupportedSources {
   readonly itself: ReadonlySet<number>;
   readonly carriedTrack: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
+function unmeasuredRow(rows: PlanRows, row: number): number {
+  const flagged = ((rows.facts[row * FACT_STRIDE + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0;
+  return flagged || rows.unsupported[row] === SUPPORT_UNMEASURED ? 1 : 0;
+}
+
+function sameOutlines(a: ReadonlyArray<TrackOutline>, b: ReadonlyArray<TrackOutline>): boolean {
+  return a.length === b.length && a.every((outline, i) => outline === b[i]);
 }
 
 function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
@@ -90,6 +111,11 @@ function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<A
   return array.length >= length ? array : new Uint8Array(Math.max(length, array.length * 2));
 }
 
+interface RowIssues {
+  readonly issues: ReadonlyArray<PlanIssue>;
+  readonly written: number;
+}
+
 class RegionState {
   inside: Uint8Array<ArrayBuffer>;
   issues: Uint32Array<ArrayBuffer>;
@@ -98,6 +124,10 @@ class RegionState {
   rowIssueCount = 0;
   trackInside = new Uint8Array(0);
   nextTrackInside = new Uint8Array(0);
+  markMatched = new Uint8Array(0);
+  nextMarkMatched = new Uint8Array(0);
+  loopMatched = new Uint8Array(0);
+  nextLoopMatched = new Uint8Array(0);
   trackCount = 0;
   issueVersion = 0;
   seamVersion = 0;
@@ -111,6 +141,8 @@ class RegionState {
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
   private cachedAt = -1;
+  private rowIssues = new Map<number, RowIssues>();
+  private rowIssuesCtx: PlanRegionContext | null = null;
   private seamsAt = -1;
   private readonly seamIssues: number[] = [];
   private readonly seamRows: number[] = [];
@@ -146,7 +178,7 @@ class RegionState {
     tallySeamMeetings(this.ctx.seams.edges, rows.meetings[row] ?? NO_MEETINGS, sign, this.seams);
     this.roadJoined += sign * (facts[at + FACT_ROAD_JOINED] ?? 0);
     this.roadMismatched += sign * (facts[at + FACT_ROAD_MISMATCHED] ?? 0);
-    this.unmeasured += sign * ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED);
+    this.unmeasured += sign * unmeasuredRow(rows, row);
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
@@ -160,7 +192,9 @@ class RegionState {
     rows: PlanRows,
     track: TrackIssueRows,
     runOf: RunOf,
+    rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
+    unloaded: ReadonlyArray<UnloadedPoint>,
   ): ReadonlyArray<PlanIssue> {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
@@ -168,12 +202,24 @@ class RegionState {
     if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
       return this.cached;
     }
+    if (this.rowIssuesCtx !== this.ctx) {
+      this.rowIssues = new Map();
+      this.rowIssuesCtx = this.ctx;
+    }
     const issues = [...this.ctx.footprintIssues];
+    unloadedIssuesInRoom(this.ctx.room, unloaded, issues);
     bomMappingIssues(this.unmappedRebrickable, this.unmappedBrickLink, issues);
     this.staleSeamRows.clear();
     this.seamIssues.length = 0;
     this.seamRows.length = 0;
+    const kept = new Map<number, RowIssues>();
     for (let row = this.flagged.first(); row !== NO_ROW; row = this.flagged.after(rows, row)) {
+      if (!dependsOnOtherRows(rows, row)) {
+        const entry = this.issuesOfRow(rows, rowWrites, connections, row);
+        kept.set(row, entry);
+        for (const rowIssue of entry.issues) issues.push(rowIssue);
+        continue;
+      }
       const before = issues.length;
       placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections), issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
@@ -183,8 +229,10 @@ class RegionState {
         this.seamRows.push(row);
       }
     }
+    this.rowIssues = kept;
     for (let i = 0; i < track.count; i++) {
-      if (this.trackInside[i] === 1) issues.push(trackIssue(this.ctx.region, track, i));
+      if (this.trackInside[i] !== 1) continue;
+      issues.push(trackIssue(this.ctx.region, track, i, isolatedLoop(this.ctx, track, i)));
     }
     this.cached = issues;
     this.cachedAt = this.issueVersion;
@@ -210,6 +258,28 @@ class RegionState {
     this.staleSeamRows.clear();
     return true;
   }
+
+  private issuesOfRow(
+    rows: PlanRows,
+    rowWrites: Uint32Array,
+    connections: ConnectionCheck | null,
+    row: number,
+  ): RowIssues {
+    const written = rowWrites[row] ?? 0;
+    const known = this.rowIssues.get(row);
+    if (known?.written === written) return known;
+    const issues: PlanIssue[] = [];
+    placementIssues(this.ctx, placementOf(rows, row, null, connections), issues);
+    return { issues, written };
+  }
+}
+
+function dependsOnOtherRows(rows: PlanRows, row: number): boolean {
+  return (
+    rows.segment[row] === TRACK_SEGMENT ||
+    (rows.carried[row] ?? null) !== null ||
+    (rows.facts[row * FACT_STRIDE + FACT_OVERLAP_SEGMENT] ?? -1) >= 0
+  );
 }
 
 function factsOf(rows: PlanRows, row: number): PlacementFacts {
@@ -218,7 +288,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
   const segment = facts[at + FACT_OVERLAP_SEGMENT] ?? -1;
   const partner = segment < 0 ? NO_ROW : rows.find(segment, facts[at + FACT_OVERLAP_SOURCE] ?? -1);
   return {
-    unmeasured: ((facts[at + FACT_FLAGS] ?? 0) & FLAG_UNMEASURED) !== 0,
+    unmeasured: unmeasuredRow(rows, row) === 1,
     overlapWith:
       segment < 0 ? null : partner === NO_ROW ? "another placement" : rows.labelOf(partner),
     roadJoinedCells: facts[at + FACT_ROAD_JOINED] ?? 0,
@@ -289,6 +359,25 @@ function sameHeights(
   return true;
 }
 
+export interface MarkedEndCounts {
+  readonly continues: number;
+  readonly deadEnds: number;
+}
+
+function endMarkable(kind: number | undefined): boolean {
+  return kind === TRACK_OPEN_END || kind === TRACK_SIDING_END;
+}
+
+function isolatedLoop(ctx: PlanRegionContext, track: TrackIssueRows, issue: number): boolean {
+  if (ctx.loops.count === 0 || track.kind[issue] !== TRACK_REVERSING) return false;
+  return ctx.loops.find(loopPieces(track, issue)) !== NO_LOOP;
+}
+
+function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
+  for (let m = 0; m < count; m++) if (a[m] !== b[m]) return false;
+  return true;
+}
+
 export class PlanEvaluation {
   readonly rows = new PlanRows();
   version = 0;
@@ -318,8 +407,12 @@ export class PlanEvaluation {
   private trackRuns = new Int32Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
-  private runOutlines: Map<number, TrackOutline[]> | null = null;
+  private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
+  private readonly runsByFirst = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private readonly soleRuns = new WeakMap<TrackOutline, ReadonlyArray<TrackOutline>>();
+  private rowWrites = new Uint32Array(0);
   private connections: ConnectionCheck | null = null;
+  private unloaded: ReadonlyArray<UnloadedPoint> = [];
 
   constructor() {
     this.fit();
@@ -354,6 +447,7 @@ export class PlanEvaluation {
   issueCount(region: number): number {
     const state = this.state(region);
     return (
+      this.unloadedCount(region) +
       state.ctx.footprintIssues.length +
       state.bomIssueCount() +
       state.rowIssueCount +
@@ -384,7 +478,32 @@ export class PlanEvaluation {
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
-    return this.state(region).issueList(this.rows, this.trackIssues, this.runOf, this.connections);
+    return this.state(region).issueList(
+      this.rows,
+      this.trackIssues,
+      this.runOf,
+      this.rowWrites,
+      this.connections,
+      this.unloaded,
+    );
+  }
+
+  unloadedCount(region: number): number {
+    const { room } = this.state(region).ctx;
+    const unloaded = this.unloaded;
+    let count = 0;
+    for (let i = 0; i < unloaded.length; i++) {
+      const point = unloaded[i];
+      if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
+    }
+    return count;
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    if (points.length === 0 && this.unloaded.length === 0) return;
+    this.unloaded = points;
+    for (const state of this.regions) state.issueVersion++;
+    this.version++;
   }
 
   private readonly runOf: RunOf = (row) => {
@@ -392,14 +511,22 @@ export class PlanEvaluation {
     const outline = rows.outline[row] ?? null;
     if (rows.segment[row] !== TRACK_SEGMENT || outline === null) return null;
     const source = rows.source[row] ?? 0;
-    if (source >= this.trackRunCount) return [outline];
+    if (source >= this.trackRunCount) return this.soleRun(outline);
     const run = this.trackRuns[source] ?? source;
     const known = (this.runOutlines ??= new Map());
     if (!known.has(run)) this.fillRunOutlines(known);
-    return known.get(run) ?? [outline];
+    return known.get(run) ?? this.soleRun(outline);
   };
 
-  private fillRunOutlines(known: Map<number, TrackOutline[]>): void {
+  private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
+    const known = this.soleRuns.get(outline);
+    if (known) return known;
+    const run = [outline];
+    this.soleRuns.set(outline, run);
+    return run;
+  }
+
+  private fillRunOutlines(known: Map<number, ReadonlyArray<TrackOutline>>): void {
     const rows = this.rows;
     const fresh = new Map<number, TrackOutline[]>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
@@ -413,7 +540,35 @@ export class PlanEvaluation {
       members.push(outline);
       fresh.set(run, members);
     }
-    for (const [run, members] of fresh) known.set(run, members);
+    for (const [run, members] of fresh) {
+      const first = members[0];
+      if (first === undefined) continue;
+      const before = this.runsByFirst.get(first);
+      const outlines = before && sameOutlines(before, members) ? before : members;
+      known.set(run, outlines);
+      this.runsByFirst.set(first, outlines);
+    }
+  }
+
+  markedEndCounts(region: number): MarkedEndCounts {
+    const { ctx, markMatched } = this.state(region);
+    let continues = 0;
+    let deadEnds = 0;
+    for (let m = 0; m < ctx.marks.count; m++) {
+      if (markMatched[m] !== 1) continue;
+      const kind = ctx.marks.kind[m];
+      if (kind === MARK_CONTINUES) continues++;
+      else if (kind === MARK_DEAD_END) deadEnds++;
+    }
+    return { continues, deadEnds };
+  }
+
+  markMatches(region: number, mark: number): boolean {
+    return this.state(region).markMatched[mark] === 1;
+  }
+
+  isolatedLoopMatches(region: number, loop: number): boolean {
+    return this.state(region).loopMatched[loop] === 1;
   }
 
   trackIssueInRegions(issue: number): boolean {
@@ -491,7 +646,8 @@ export class PlanEvaluation {
       }
     }
     if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
-    this.trackRuns.set(next.subarray(0, nextCount));
+    const runs = this.trackRuns;
+    for (let piece = 0; piece < nextCount; piece++) runs[piece] = next[piece] ?? NO_RUN;
     this.trackRunCount = nextCount;
     const known = this.runOutlines;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);
@@ -540,20 +696,27 @@ export class PlanEvaluation {
     segment: number,
     itself: ReadonlySet<number>,
     carriedTrack: ReadonlySet<number>,
+    unmeasured: ReadonlySet<number>,
   ): boolean {
     const known = this.unsupportedSources.get(segment);
     if (
       sameMembers(known?.itself ?? NO_SOURCES, itself) &&
-      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack)
+      sameMembers(known?.carriedTrack ?? NO_SOURCES, carriedTrack) &&
+      sameMembers(known?.unmeasured ?? NO_SOURCES, unmeasured)
     ) {
       return false;
     }
     this.unsupportedSources.set(segment, {
       itself: new Set(itself),
       carriedTrack: new Set(carriedTrack),
+      unmeasured: new Set(unmeasured),
     });
     const rows = this.rows;
     const wanted = new Map<number, number>();
+    for (const source of unmeasured) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, SUPPORT_UNMEASURED);
+    }
     for (const source of carriedTrack) {
       const row = rows.find(segment, source);
       if (row !== NO_ROW) wanted.set(row, CARRIED_TRACK_NOT_HELD);
@@ -622,7 +785,8 @@ export class PlanEvaluation {
     const sources = this.unsupportedSources.get(segment);
     if (!sources) return HELD;
     if (sources.itself.has(source)) return NOT_HELD;
-    return sources.carriedTrack.has(source) ? CARRIED_TRACK_NOT_HELD : HELD;
+    if (sources.carriedTrack.has(source)) return CARRIED_TRACK_NOT_HELD;
+    return sources.unmeasured.has(source) ? SUPPORT_UNMEASURED : HELD;
   }
 
   private reflag(row: number, unsupported: number): void {
@@ -685,15 +849,36 @@ export class PlanEvaluation {
     let shown = false;
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
+      const marks = state.ctx.marks.count;
+      const loops = state.ctx.loops.count;
       state.nextTrackInside = roomUint8(state.nextTrackInside, after.count);
-      const count = this.insideTrack(state.ctx, after, state.nextTrackInside);
+      state.nextMarkMatched = roomUint8(state.nextMarkMatched, marks);
+      state.nextLoopMatched = roomUint8(state.nextLoopMatched, loops);
+      const count = this.insideTrack(
+        state.ctx,
+        after,
+        state.nextTrackInside,
+        state.nextMarkMatched,
+        state.nextLoopMatched,
+      );
       if (this.trackSubsetChanged(state, before, after, count)) {
         state.issueVersion++;
         shown = true;
+      } else if (
+        !sameMatches(state.markMatched, state.nextMarkMatched, marks) ||
+        !sameMatches(state.loopMatched, state.nextLoopMatched, loops)
+      ) {
+        state.issueVersion++;
       }
       const swap = state.trackInside;
       state.trackInside = state.nextTrackInside;
       state.nextTrackInside = swap;
+      const swapMatched = state.markMatched;
+      state.markMatched = state.nextMarkMatched;
+      state.nextMarkMatched = swapMatched;
+      const swapLoops = state.loopMatched;
+      state.loopMatched = state.nextLoopMatched;
+      state.nextLoopMatched = swapLoops;
       state.trackCount = count;
     }
     this.currentTrackIssues = after;
@@ -718,7 +903,16 @@ export class PlanEvaluation {
     return false;
   }
 
-  private insideTrack(ctx: PlanRegionContext, track: TrackIssueRows, inside: Uint8Array): number {
+  private insideTrack(
+    ctx: PlanRegionContext,
+    track: TrackIssueRows,
+    inside: Uint8Array,
+    matched: Uint8Array,
+    loopsMatched: Uint8Array,
+  ): number {
+    const { marks, loops } = ctx;
+    matched.fill(0, 0, marks.count);
+    loopsMatched.fill(0, 0, loops.count);
     let count = 0;
     for (let i = 0; i < track.count; i++) {
       let holds = false;
@@ -726,8 +920,18 @@ export class PlanEvaluation {
       for (let owner = track.ownerStart[i] ?? 0; owner < last && !holds; owner++) {
         holds = placementInside(ctx, track.ownerBox, owner * BOX_STRIDE);
       }
-      inside[i] = holds ? 1 : 0;
-      if (!holds) continue;
+      const mark =
+        holds && marks.count > 0 && endMarkable(track.kind[i])
+          ? marks.find(track.x[i] ?? Number.NaN, track.z[i] ?? Number.NaN)
+          : NO_MARK;
+      if (mark !== NO_MARK) matched[mark] = 1;
+      inside[i] = holds && mark === NO_MARK ? 1 : 0;
+      if (inside[i] !== 1) continue;
+      const loop =
+        loops.count > 0 && track.kind[i] === TRACK_REVERSING
+          ? loops.find(loopPieces(track, i))
+          : NO_LOOP;
+      if (loop !== NO_LOOP) loopsMatched[loop] = 1;
       count++;
       this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) + 1;
     }
@@ -737,7 +941,15 @@ export class PlanEvaluation {
   private evaluateTrack(state: RegionState): void {
     const track = this.currentTrackIssues;
     state.trackInside = roomUint8(state.trackInside, track.count);
-    state.trackCount = this.insideTrack(state.ctx, track, state.trackInside);
+    state.markMatched = roomUint8(state.markMatched, state.ctx.marks.count);
+    state.loopMatched = roomUint8(state.loopMatched, state.ctx.loops.count);
+    state.trackCount = this.insideTrack(
+      state.ctx,
+      track,
+      state.trackInside,
+      state.markMatched,
+      state.loopMatched,
+    );
   }
 
   private withdrawTrack(state: RegionState): void {
@@ -747,6 +959,8 @@ export class PlanEvaluation {
       state.trackInside[i] = 0;
       this.trackRegionsIn[i] = (this.trackRegionsIn[i] ?? 0) - 1;
     }
+    state.markMatched.fill(0);
+    state.loopMatched.fill(0);
     state.trackCount = 0;
   }
 
@@ -761,6 +975,7 @@ export class PlanEvaluation {
     if (capacity === this.capacity) return;
     this.regionsIn = grownUint32(this.regionsIn, capacity);
     this.flagged = grownUint32(this.flagged, capacity);
+    this.rowWrites = grownUint32(this.rowWrites, capacity);
     this.flaggedRows.grow(capacity);
     for (let r = 0; r < this.regions.length; r++) this.regions[r]?.grow(capacity);
     this.capacity = capacity;
@@ -786,6 +1001,7 @@ export class PlanEvaluation {
   }
 
   private copyRow(delta: PlanDelta, entry: number, row: number): void {
+    this.noteWritten(row);
     const rows = this.rows;
     rows.write(
       row,
@@ -811,7 +1027,7 @@ export class PlanEvaluation {
   private addRow(delta: PlanDelta, entry: number): void {
     const segment = delta.writeSegment[entry] ?? 0;
     const source = delta.writeSource[entry] ?? 0;
-    const row = this.rows.add(segment, source);
+    const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
     const held = this.unsupportedOf(segment, source);
@@ -849,6 +1065,7 @@ export class PlanEvaluation {
   }
 
   private removeRow(row: number): void {
+    this.noteWritten(row);
     this.lowClearanceRows.delete(row);
     if (this.rows.boxState[row] === BOX_PLAN_UNREADABLE) {
       this.planUnreadableCount--;
@@ -877,7 +1094,12 @@ export class PlanEvaluation {
     this.endRewrite(row, wasUnreadable);
   }
 
+  private noteWritten(row: number): void {
+    this.rowWrites[row] = (this.rowWrites[row] ?? 0) + 1;
+  }
+
   private beginRewrite(row: number): boolean {
+    this.noteWritten(row);
     const wasUnreadable = this.rows.boxState[row] === BOX_PLAN_UNREADABLE;
     for (let r = 0; r < this.regions.length; r++) {
       this.before[r] = this.regions[r]?.issues[row] ?? 0;
@@ -898,7 +1120,7 @@ export class PlanEvaluation {
       const was = this.before[r] ?? 0;
       const now = state.issues[row] ?? 0;
       if (was > 0 && now === 0) state.flagged.unlink(this.rows, row);
-      else if (was === 0 && now > 0) state.flagged.linkInOrder(this.rows, row);
+      else if (was === 0 && now > 0) state.flagged.link(this.rows, row);
       if (was > 0 || now > 0) state.issueVersion++;
     }
     const flaggedNow = this.flagged[row] ?? 0;
@@ -906,7 +1128,7 @@ export class PlanEvaluation {
       this.flaggedRows.unlink(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore === 0 && flaggedNow > 0) {
-      this.flaggedRows.linkInOrder(this.rows, row);
+      this.flaggedRows.link(this.rows, row);
       this.flaggedMembershipChanged = true;
     } else if (flaggedBefore > 0) {
       this.flaggedBoxChanged = true;

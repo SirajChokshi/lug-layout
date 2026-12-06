@@ -1,35 +1,49 @@
 import {
+  Color,
   InstancedMesh,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
+  type Object3D,
   type MeshPhysicalNodeMaterialParameters,
   type MeshStandardNodeMaterialParameters,
   type MRTNode,
   type Node,
   type NodeBuilder,
+  type Texture,
   type TextureNode,
+  type UniformNode,
 } from "three/webgpu";
 import {
   attribute,
   instanceColor,
   int,
   ivec2,
+  mat3,
   mat4,
   materialColor,
+  materialEmissive,
+  materialOpacity,
+  mix,
+  modelViewMatrix,
   mrt,
+  normalize,
   normalLocal,
   positionLocal,
   referenceAttribute,
-  transformNormal,
   uint,
   varying,
+  vec3,
   vec4,
 } from "three/tsl";
+import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
+import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
+import { studDetailAt } from "./stud-detail.ts";
 
 const M0_ROUGHNESS = 0.3;
 const PLASTIC_ROUGHNESS = 0.25;
@@ -43,7 +57,30 @@ export interface StudLookups {
   readonly studBasisTexture: TextureNode;
   readonly linearColorTexture: TextureNode;
   readonly linearEdgeTexture: TextureNode;
+  readonly linearGlowTexture: TextureNode;
+  readonly studPitchPxAtUnitDistance: UniformNode<"float">;
 }
+
+export interface MaterialLook {
+  readonly key: number;
+  readonly alpha: number;
+  readonly finish: number;
+  readonly glow: boolean;
+}
+
+const FINISH_KEY_STRIDE = OPAQUE_ALPHA + 1;
+const GLOW_KEY_STRIDE = FINISH_KEY_STRIDE * PALETTE_FINISHES.length;
+
+export function materialLookOf(alpha: number, finish: number, glow: boolean): MaterialLook {
+  return {
+    key: alpha + finish * FINISH_KEY_STRIDE + (glow ? GLOW_KEY_STRIDE : 0),
+    alpha,
+    finish,
+    glow,
+  };
+}
+
+export const OPAQUE_PLASTIC = materialLookOf(OPAQUE_ALPHA, finishIndexOf(undefined), false);
 
 export const EDGE_OUTPUT = "edge";
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
@@ -60,6 +97,25 @@ export class ColorIndexedMesh extends InstancedMesh {
     super(geometry, material, count);
     this[INSTANCE_COLOR_INDEX] = colorIndices;
   }
+}
+
+const PIECE_STAGE_AMBER = "pieceStageAmber";
+const PIECE_STAGE_AMBER_PATH = `userData.${PIECE_STAGE_AMBER}`;
+
+function isFloatNode(node: Node): node is Node<"float"> {
+  return node.nodeType === "float";
+}
+
+export function pieceStageAmber(): Node<"float"> {
+  const node = referenceAttribute(PIECE_STAGE_AMBER_PATH, "float");
+  if (!isFloatNode(node)) {
+    throw new Error(`${PIECE_STAGE_AMBER_PATH} must read as a float attribute`);
+  }
+  return varying(node);
+}
+
+export function showPieceStageAmber(mesh: Object3D, amber: InstancedBufferAttribute): void {
+  mesh.userData[PIECE_STAGE_AMBER] = amber;
 }
 
 function lookupTexel(index: Node<"uint">): Node {
@@ -95,19 +151,53 @@ function applyStudBasis(lookups: StudLookups): void {
     .bitAnd(uint(STUD_BASIS_INDEX_MASK))
     .mul(uint(STUD_BASIS_TEXELS));
   const bases = lookups.studBasisTexture;
+  const translation = attribute("studTranslations", "vec3");
   const matrix = mat4(
     bases.load(lookupTexel(firstTexel)),
     bases.load(lookupTexel(firstTexel.add(uint(1)))),
     bases.load(lookupTexel(firstTexel.add(uint(2)))),
-    vec4(attribute("studTranslations", "vec3"), 1),
+    vec4(translation, 1),
   );
-  positionLocal.assign(matrix.mul(positionLocal).xyz);
-  normalLocal.assign(transformNormal(normalLocal, matrix));
+  const normalMatrix = mat3(matrix).inverse().transpose();
+  const axis = normalize(normalMatrix.mul(vec3(0, 1, 0)));
+  const detail = studDetailAt(
+    lookups.studPitchPxAtUnitDistance,
+    modelViewMatrix.mul(vec4(translation, 1)).xyz,
+    normalize(modelViewMatrix.mul(vec4(axis, 0)).xyz),
+  );
+  const flattened = vec3(positionLocal.x, positionLocal.y.mul(detail), positionLocal.z);
+  positionLocal.assign(matrix.mul(vec4(flattened, 1)).xyz);
+  normalLocal.assign(normalize(mix(axis, normalize(normalMatrix.mul(normalLocal)), detail)));
   const colorIndex = basisAndColorIndex.shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
   instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(colorIndex)).rgb);
 }
 
-class BasisInstancedStandardMaterial extends MeshStandardNodeMaterial {
+function outputsJoiningPass(builder: NodeBuilder, outputs: MRTNode | null): MRTNode | null {
+  const passOutputs: MRTNode | null = builder.renderer.getMRT();
+  return passOutputs === null ? null : outputs;
+}
+
+class LookStandardMaterial extends MeshStandardNodeMaterial {
+  lookOutputs: MRTNode | null = null;
+
+  override setup(builder: NodeBuilder): void {
+    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
+    super.setup(builder);
+  }
+}
+
+class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
+  lookOutputs: MRTNode | null = null;
+
+  override setup(builder: NodeBuilder): void {
+    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
+    super.setup(builder);
+  }
+}
+
+type LookMaterial = LookStandardMaterial | LookPhysicalMaterial;
+
+class BasisInstancedStandardMaterial extends LookStandardMaterial {
   constructor(
     parameters: MeshStandardNodeMaterialParameters,
     private readonly lookups: StudLookups,
@@ -123,7 +213,7 @@ class BasisInstancedStandardMaterial extends MeshStandardNodeMaterial {
   }
 }
 
-class BasisInstancedPhysicalMaterial extends MeshPhysicalNodeMaterial {
+class BasisInstancedPhysicalMaterial extends LookPhysicalMaterial {
   constructor(
     parameters: MeshPhysicalNodeMaterialParameters,
     private readonly lookups: StudLookups,
@@ -139,10 +229,10 @@ class BasisInstancedPhysicalMaterial extends MeshPhysicalNodeMaterial {
   }
 }
 
-function sharedParameters(vertexColors: boolean, opacity: number) {
+function sharedParameters(vertexColors: boolean, opacity: number, finish: FinishLook) {
   const transparent = opacity < 1;
   return {
-    metalness: 0,
+    metalness: finish.metalness,
     vertexColors,
     transparent,
     opacity,
@@ -150,25 +240,58 @@ function sharedParameters(vertexColors: boolean, opacity: number) {
   };
 }
 
-const PLASTIC_PARAMETERS = {
-  roughness: PLASTIC_ROUGHNESS,
-  clearcoat: PLASTIC_CLEARCOAT,
-  clearcoatRoughness: PLASTIC_CLEARCOAT_ROUGHNESS,
-  specularIntensity: BASE_LAYER_SPECULAR,
-};
-
-function plasticMaterial(plastic: boolean, vertexColors: boolean, opacity: number) {
-  const shared = sharedParameters(vertexColors, opacity);
-  return plastic
-    ? new MeshPhysicalNodeMaterial({ ...shared, ...PLASTIC_PARAMETERS })
-    : new MeshStandardNodeMaterial({ ...shared, roughness: M0_ROUGHNESS });
+function physicalParameters(finish: FinishLook) {
+  return {
+    roughness: finish.roughness ?? PLASTIC_ROUGHNESS,
+    clearcoat: finish.clearcoat ? PLASTIC_CLEARCOAT : 0,
+    clearcoatRoughness: PLASTIC_CLEARCOAT_ROUGHNESS,
+    specularIntensity: BASE_LAYER_SPECULAR,
+  };
 }
 
-function basisInstancedMaterial(plastic: boolean, opacity: number, lookups: StudLookups) {
-  const shared = sharedParameters(false, opacity);
+function plasticMaterial(
+  plastic: boolean,
+  vertexColors: boolean,
+  opacity: number,
+  finish: FinishLook,
+): LookMaterial {
+  const shared = sharedParameters(vertexColors, opacity, finish);
   return plastic
-    ? new BasisInstancedPhysicalMaterial({ ...shared, ...PLASTIC_PARAMETERS }, lookups)
-    : new BasisInstancedStandardMaterial({ ...shared, roughness: M0_ROUGHNESS }, lookups);
+    ? new LookPhysicalMaterial({ ...shared, ...physicalParameters(finish) })
+    : new LookStandardMaterial({ ...shared, roughness: finish.roughness ?? M0_ROUGHNESS });
+}
+
+function basisInstancedMaterial(
+  plastic: boolean,
+  opacity: number,
+  finish: FinishLook,
+  lookups: StudLookups,
+): LookMaterial {
+  const shared = sharedParameters(false, opacity, finish);
+  return plastic
+    ? new BasisInstancedPhysicalMaterial({ ...shared, ...physicalParameters(finish) }, lookups)
+    : new BasisInstancedStandardMaterial(
+        { ...shared, roughness: finish.roughness ?? M0_ROUGHNESS },
+        lookups,
+      );
+}
+
+type EmissiveOver = (own: Node<"vec3">) => Node<"vec3">;
+
+function withLookOutputs(
+  material: LookMaterial,
+  look: MaterialLook,
+  lookups: StudLookups,
+  colorIndex: Node<"uint">,
+  emissiveOver: EmissiveOver | null,
+): MeshStandardNodeMaterial {
+  material.lookOutputs = edgeOutputOf(lookups, colorIndex);
+  const own = look.glow
+    ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
+    : materialEmissive;
+  if (emissiveOver) material.emissiveNode = emissiveOver(own);
+  else if (look.glow) material.emissiveNode = own;
+  return material;
 }
 
 export interface MaterialTint {
@@ -178,16 +301,44 @@ export interface MaterialTint {
 
 export const UNTINTED: MaterialTint = { color: 0xffffff, emissive: 0x000000 };
 
+interface LinearTint {
+  readonly color: Color;
+  readonly emissive: Color;
+}
+
+const linearTints = new WeakMap<MaterialTint, LinearTint>();
+
+function linearTintOf(tint: MaterialTint): LinearTint {
+  let linear = linearTints.get(tint);
+  if (!linear) {
+    linear = { color: new Color(tint.color), emissive: new Color(tint.emissive) };
+    linearTints.set(tint, linear);
+  }
+  return linear;
+}
+
+interface SceneEnvironment {
+  readonly texture: Texture;
+  readonly intensity: number;
+}
+
 export class PlasticMaterials {
   private readonly instanced = new Map<number, MeshStandardNodeMaterial>();
   private readonly fixed = new Map<number, MeshStandardNodeMaterial>();
   private readonly basis = new Map<number, MeshStandardNodeMaterial>();
+  private readonly tinted: MeshStandardNodeMaterial[] = [];
   private shownTint: MaterialTint = UNTINTED;
+  private shownLinear: LinearTint = linearTintOf(UNTINTED);
+  private environment: SceneEnvironment | null = null;
+  private readonly environmentScaled = new Map<MeshStandardNodeMaterial, number>();
+  private inTransparentPass = false;
 
   constructor(
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly hatch: Node<"float"> | null = null,
+    private readonly emissiveOver: EmissiveOver | null = null,
   ) {}
 
   get tint(): MaterialTint {
@@ -196,36 +347,109 @@ export class PlasticMaterials {
 
   set tint(tint: MaterialTint) {
     this.shownTint = tint;
-    for (const cache of [this.instanced, this.fixed, this.basis]) {
-      for (const material of cache.values()) this.applyTint(material);
+    this.shownLinear = linearTintOf(tint);
+    const { tinted } = this;
+    for (let m = 0; m < tinted.length; m++) {
+      const material = tinted[m];
+      if (material) this.applyTint(material);
     }
   }
 
+  setEnvironment(texture: Texture | null, intensity: number): void {
+    this.environment = texture ? { texture, intensity } : null;
+    for (const [material, factor] of this.environmentScaled) {
+      this.applyEnvironment(material, factor);
+    }
+  }
+
+  private scaledByFinish(
+    material: MeshStandardNodeMaterial,
+    look: MaterialLook,
+  ): MeshStandardNodeMaterial {
+    const factor = finishLookAt(look.finish).environmentIntensity;
+    if (factor === 1) return material;
+    this.environmentScaled.set(material, factor);
+    this.applyEnvironment(material, factor);
+    return material;
+  }
+
+  private applyEnvironment(material: MeshStandardNodeMaterial, factor: number): void {
+    material.envMap = this.environment?.texture ?? null;
+    material.envMapIntensity = (this.environment?.intensity ?? 1) * factor;
+    material.needsUpdate = true;
+  }
+
+  drawInTransparentPass(shown: boolean): void {
+    if (shown === this.inTransparentPass) return;
+    this.inTransparentPass = shown;
+    for (const cache of [this.instanced, this.fixed, this.basis]) {
+      for (const material of cache.values()) this.applyPass(material);
+    }
+  }
+
+  private applyPass(material: MeshStandardNodeMaterial): void {
+    const transparent = this.inTransparentPass || material.opacity < 1;
+    if (material.transparent === transparent) return;
+    material.transparent = transparent;
+    material.needsUpdate = true;
+  }
+
   private applyTint(material: MeshStandardNodeMaterial): void {
-    material.color.setHex(this.shownTint.color);
-    material.emissive.setHex(this.shownTint.emissive);
+    material.color.copy(this.shownLinear.color);
+    material.emissive.copy(this.shownLinear.emissive);
   }
 
-  instanceColored(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.instanced, alpha, () => {
-      const material = plasticMaterial(this.plastic, false, this.opacityOf(alpha));
-      material.mrtNode = edgeOutputOf(this.lookups, instanceColorIndex());
-      return material;
-    });
-  }
-
-  vertexColored(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.fixed, alpha, () =>
-      plasticMaterial(this.plastic, true, this.opacityOf(alpha)),
+  instanceColored(look: MaterialLook): MeshStandardNodeMaterial {
+    return this.cached(this.instanced, look.key, () =>
+      this.scaledByFinish(
+        withLookOutputs(
+          plasticMaterial(
+            this.plastic,
+            false,
+            this.opacityOf(look.alpha),
+            finishLookAt(look.finish),
+          ),
+          look,
+          this.lookups,
+          instanceColorIndex(),
+          this.emissiveOver,
+        ),
+        look,
+      ),
     );
   }
 
-  basisInstanced(alpha: number): MeshStandardNodeMaterial {
-    return this.cached(this.basis, alpha, () => {
-      const material = basisInstancedMaterial(this.plastic, this.opacityOf(alpha), this.lookups);
-      material.mrtNode = edgeOutputOf(this.lookups, studColorIndex());
+  vertexColored(alpha: number): MeshStandardNodeMaterial {
+    return this.cached(this.fixed, alpha, () => {
+      const material = plasticMaterial(
+        this.plastic,
+        true,
+        this.opacityOf(alpha),
+        FINISH_LOOKS.plastic,
+      );
+      if (this.emissiveOver) material.emissiveNode = this.emissiveOver(materialEmissive);
       return material;
     });
+  }
+
+  basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
+    return this.cached(this.basis, look.key, () =>
+      this.scaledByFinish(
+        withLookOutputs(
+          basisInstancedMaterial(
+            this.plastic,
+            this.opacityOf(look.alpha),
+            finishLookAt(look.finish),
+            this.lookups,
+          ),
+          look,
+          this.lookups,
+          studColorIndex(),
+          this.emissiveOver,
+        ),
+        look,
+      ),
+    );
   }
 
   private opacityOf(alpha: number): number {
@@ -234,14 +458,17 @@ export class PlasticMaterials {
 
   private cached(
     cache: Map<number, MeshStandardNodeMaterial>,
-    alpha: number,
+    key: number,
     create: () => MeshStandardNodeMaterial,
   ): MeshStandardNodeMaterial {
-    let material = cache.get(alpha);
+    let material = cache.get(key);
     if (!material) {
       material = create();
+      if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
       this.applyTint(material);
-      cache.set(alpha, material);
+      this.applyPass(material);
+      this.tinted.push(material);
+      cache.set(key, material);
     }
     return material;
   }

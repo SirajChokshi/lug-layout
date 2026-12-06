@@ -1,0 +1,126 @@
+import { LINK_PROGRESS_SHARE, type ILinkProgressShare } from "@brr/catalog";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { Container } from "inversify";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import { ENGINE_MODULES } from "../tokens.ts";
+import type { EngineModuleSources, IEngineModules } from "./engine-modules.ts";
+
+const HTTP_NOT_FOUND = 404;
+const HTTP_UNAVAILABLE = 503;
+const ALL_WAITS_MS = 31_000;
+const SILENCE_LIMIT_MS = 55_000;
+const LAYOUT_URL = "https://app.test/assets/brick-layout-0123abcd.wasm";
+const silentPeers: ILinkProgressShare = { share: () => undefined, listen: () => undefined };
+
+async function shippedImports(
+  name: "compiler" | "layout",
+): Promise<WebAssembly.ModuleImportDescriptor[]> {
+  return WebAssembly.Module.imports(new WebAssembly.Module(await engineModuleBytes(name)));
+}
+
+function engineModules(engine: EngineModuleSources): IEngineModules {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused", engine }));
+  container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  return container.get(ENGINE_MODULES);
+}
+
+type Answer = Uint8Array<ArrayBuffer> | number | "network error" | "silence";
+
+function answering(answers: ReadonlyArray<Answer>): { calls: () => number } {
+  let calls = 0;
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    const answer = answers[Math.min(calls, answers.length - 1)] ?? "network error";
+    calls += 1;
+    if (answer === "network error") return Promise.reject(new TypeError("Failed to fetch"));
+    if (answer === "silence") {
+      return new Promise<Response>((_answer, refuse) => {
+        init?.signal?.addEventListener("abort", () =>
+          refuse(new DOMException("aborted", "AbortError")),
+        );
+      });
+    }
+    if (typeof answer === "number") return Promise.resolve(new Response(null, { status: answer }));
+    return Promise.resolve(new Response(answer));
+  });
+  return { calls: () => calls };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("engine modules from the sources a composition root passes", () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, nothing for the layout module", async () => {
+    expect(await shippedImports("compiler")).toEqual([
+      { module: "brr", name: "now", kind: "function" },
+    ]);
+    expect(await shippedImports("layout")).toEqual([]);
+  });
+
+  it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
+    const bytes = await engineModuleBytes("layout");
+    const url = `data:application/wasm;base64,${Buffer.from(bytes).toString("base64")}`;
+    const modules = engineModules({ layout: { url }, compiler: null });
+    const layout = await modules.module("layout");
+    expect(layout).toBeInstanceOf(WebAssembly.Module);
+    expect(WebAssembly.Module.exports(layout as WebAssembly.Module)).toContainEqual({
+      name: "brr_layout_protocol",
+      kind: "function",
+    });
+    expect(await modules.module("layout")).toBe(layout);
+    expect(await modules.module("compiler")).toBeNull();
+  });
+
+  it("names the module and the answer when its url doesn't serve it", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: HTTP_NOT_FOUND })));
+    const modules = engineModules({ layout: { url: "/assets/missing.wasm" }, compiler: null });
+    await expect(modules.module("layout")).rejects.toThrow(
+      "the layout module at /assets/missing.wasm answered 404",
+    );
+  });
+
+  it("downloads a module again after a dropped connection and a 503, as the import worker's reads do", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const network = answering([
+      "network error",
+      HTTP_UNAVAILABLE,
+      await engineModuleBytes("layout"),
+    ]);
+    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null });
+
+    const loading = modules.module("layout");
+    await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
+
+    expect(await loading).toBeInstanceOf(WebAssembly.Module);
+    expect(network.calls()).toBe(3);
+  });
+
+  it("fails a module download that hears nothing for 55 s, naming the file", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    answering(["silence"]);
+    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null });
+
+    const stalled = modules.module("layout");
+    stalled.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS);
+
+    await expect(stalled).rejects.toThrow(`GET ${LAYOUT_URL} sent nothing for 55 s`);
+  });
+
+  it("forgets a module that failed, so the next request downloads it afresh", async () => {
+    const network = answering([HTTP_NOT_FOUND, await engineModuleBytes("layout")]);
+    const modules = engineModules({ layout: { url: LAYOUT_URL }, compiler: null });
+
+    await expect(modules.module("layout")).rejects.toThrow(
+      `the layout module at ${LAYOUT_URL} answered 404`,
+    );
+    const later = await modules.module("layout");
+
+    expect(later).toBeInstanceOf(WebAssembly.Module);
+    expect(await modules.module("layout")).toBe(later);
+    expect(network.calls()).toBe(2);
+  });
+});

@@ -4,7 +4,7 @@ import { AssetResponseError } from "./asset-response-error.ts";
 import { AssetStalledError } from "./asset-stalled-error.ts";
 import { catalogModule } from "./catalog.module.ts";
 import { Peers } from "./link-progress/link-progress.test-support.ts";
-import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-watch.ts";
+import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-limit.ts";
 import type { IAssetFetcher } from "./part-bundle.ts";
 import {
   ASSET_FETCHER,
@@ -179,7 +179,7 @@ it("starts a waiting JSON load before the part mesh loads waiting ahead of it", 
   for (const path of fetcher.started) fetcher.open(path);
 });
 
-it("fetches the manifest again after a failed load instead of replaying the failure", async () => {
+it("after a failed load, asks the pointer again and then the manifest, instead of replaying the failure or its fallback", async () => {
   const container = new Container();
   await container.load(catalogModule);
   container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
@@ -188,11 +188,13 @@ it("fetches the manifest again after a failed load instead of replaying the fail
   const loader = container.get(PART_BUNDLE_LOADER);
 
   await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 3");
-  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 4");
+  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 6");
   expect(fetcher.requested).toEqual([
     POINTER,
     POINTER,
     "standard/manifest.json",
+    POINTER,
+    POINTER,
     "standard/manifest.json",
   ]);
 });

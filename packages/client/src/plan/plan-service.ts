@@ -10,8 +10,12 @@ import {
   NO_ROW,
   PlanEvaluation,
   floorRects,
+  freeTableName,
   isMarker,
   lowestFreeTableNumber,
+  isolatedLoops,
+  markedEnds,
+  reachBands,
   mmRectFromWorld,
   mmRectInWorld,
   MODEL_SEGMENT,
@@ -19,40 +23,68 @@ import {
   regionAround,
   regionAroundEach,
   retypedRegion,
-  tableName,
+  tableJoints,
   TRACK_SEGMENT,
   turnedTable,
   uncheckedPlan,
+  withEndMarked,
+  withLoopIsolated,
+  withoutTable,
+  withTablesJoined,
   withTypeKept,
   WRITE_UPDATE,
   type ConnectionCheck,
+  type EndMark,
+  type IsolatedLoop,
   type LduRect,
+  type MarkedEnd,
+  type MarkedEndCounts,
   type PlacementKey,
   type PlanChange,
   type PlanCheck,
   type PlanDelta,
   type PlanIssue,
   type PlanRegion,
+  type PlanAisle,
   type PlanRegionContext,
   type PlanState,
   type PlanTable,
+  type PieceBox,
   type PlanVenue,
   type PlateHeights,
+  type ReachBands,
+  type ReachContext,
   type SeamTally,
+  type TableJoint,
   type TableTop,
   type TableType,
+  type TrackEndPoint,
+  type UnloadedPoint,
   type VenueItems,
   type VenueList,
 } from "@brr/domain";
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
-import { TABLE_TYPE_ID_MAX, TableTypeRecordV2, type PlanRecordV2 } from "@brr/schema/world";
+import {
+  TABLE_TYPE_ID_MAX,
+  TableTypeRecordV2,
+  type PlanRecordV2,
+  type AisleSide,
+} from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { venueOf } from "./plan-document.ts";
+import {
+  marksOf,
+  planIdAt,
+  tableIdOf,
+  venueItemIdOf,
+  venueOf,
+  withPlanIds,
+} from "./plan-document.ts";
+import { nextTableRect } from "./next-table.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
-export const DEFAULT_MAX_REACH_MM = 700;
+export const DEFAULT_MAX_REACH_MM = 750;
 export const DEFAULT_TABLE_HEIGHT_MM = 750;
 const NO_CARRIERS: ReadonlySet<number> = new Set();
 
@@ -85,6 +117,7 @@ export interface PlanPlacementsView {
   segmentOf(row: number): PlanRowSegment;
   sourceOf(row: number): number;
   refOf(row: number): string;
+  nameOf(row: number): string;
   labelOf(row: number): string;
   keyOf(row: number): PlacementKey;
   minX(row: number): number;
@@ -117,6 +150,19 @@ export interface DrawnTable {
   readonly tableId: string;
 }
 
+export interface MarkedEndView extends MarkedEnd {
+  readonly stale: boolean;
+}
+
+export interface IsolatedLoopView extends IsolatedLoop {
+  readonly stale: boolean;
+}
+
+export interface SupportVerdicts {
+  readonly notHeld: ReadonlySet<number>;
+  readonly unmeasured: ReadonlySet<number>;
+}
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -130,6 +176,8 @@ export interface IPlanService {
   joinedRoadCells(planId: string): number;
   unmeasuredCount(planId: string): number;
   customParts(planId: string): number;
+  unloadedCount(planId: string): number;
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -141,9 +189,9 @@ export interface IPlanService {
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void;
   setLowClearance(
     track: ReadonlyMap<number, PlateHeights>,
@@ -160,9 +208,12 @@ export interface IPlanService {
   updateTableType(typeId: number, patch: Partial<TableTypeInput>): ReadonlyArray<Issue>;
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
+  addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
+  drawAisle(rect: LduRect): string | null;
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void;
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   turnTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
@@ -173,9 +224,20 @@ export interface IPlanService {
     patch: Partial<VenueInput<L>>,
   ): void;
   removeVenueItem(planId: string, list: VenueList, itemId: string): void;
+  tableJoints(planId: string): ReadonlyArray<TableJoint>;
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void;
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView>;
+  markedEndCounts(planId: string): MarkedEndCounts;
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void;
+  isolatedLoops(planId: string): ReadonlyArray<IsolatedLoopView>;
+  markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void;
+  reachShown(): boolean;
+  showReach(shown: boolean): void;
   setTableTopY(y: number): void;
   onEdit(listener: (change: PlanChange) => void): () => void;
+  onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
+  open(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
 
@@ -190,20 +252,46 @@ interface UncheckedIssues {
 }
 
 const HEX_RADIX = 16;
+const AISLE_NOUN = "Aisle";
+const DRAWN_AISLE_SIDE: AisleSide = "crew";
 const HEX_COLOR_DIGITS_FROM = 1;
 const NO_SEAMS_MET: SeamTally = { joined: 0, butted: 0 };
+const NO_MARKED_ENDS: MarkedEndCounts = { continues: 0, deadEnds: 0 };
 
 function tableSrgb(top: TableTop, types: ReadonlyArray<TableType>): number | null {
   const type = top.typeId === undefined ? undefined : types.find((t) => t.id === top.typeId);
   return type ? Number.parseInt(type.color.slice(HEX_COLOR_DIGITS_FROM), HEX_RADIX) : null;
 }
 
+const knownBands = new WeakMap<PlanRegionContext, ReachBands>();
+
+function bandsOf(view: PlanRegionContext, reach: ReachContext): ReachBands {
+  const known = knownBands.get(view);
+  if (known) return known;
+  const bands = reachBands(reach, view.coverage.surfaces);
+  knownBands.set(view, bands);
+  return bands;
+}
+
+const NO_BAND = new Float64Array(0);
+
+function reachOverlay(
+  view: PlanRegionContext | undefined,
+  tableTopY: number,
+  bandShown: boolean,
+): Pick<PlanOverlay, "reach"> {
+  if (!view?.reach) return {};
+  const { within, beyond } = bandsOf(view, view.reach);
+  return { reach: { y: tableTopY, within: bandShown ? within : NO_BAND, beyond } };
+}
+
 function planOverlays(
   plans: ReadonlyArray<PlanRegion>,
-  views: ReadonlyArray<PlanView>,
+  views: ReadonlyArray<PlanRegionContext>,
   tableTopY: number,
   activePlanId: string | null,
   types: ReadonlyArray<TableType>,
+  reachShown: boolean,
 ): PlanOverlay[] {
   return plans.map((plan, i) => {
     const view = views[i];
@@ -244,6 +332,7 @@ function planOverlays(
         ...onFloor(mmRectInWorld(plan, aisle.rect)),
         crew: aisle.side === "crew",
       })),
+      ...reachOverlay(view, tableTopY, reachShown),
       active: plan.id === activePlanId,
     };
   });
@@ -264,23 +353,47 @@ function onlyName(patch: object): boolean {
 
 function withDrawnTable(
   plan: PlanRegion,
-  tableId: string,
   rect: LduRect,
   type: TableType | undefined,
-): PlanRegion {
+): { readonly region: PlanRegion; readonly tableId: string } {
   const grown = regionAround(plan, rect);
   const { tables } = grown.footprint;
   const number = lowestFreeTableNumber(tables);
+  const tableId = tableIdOf(plan.id, number);
   const table: PlanTable = {
     id: tableId,
     number,
-    name: tableName(number),
+    name: freeTableName(tables),
     rect: mmRectFromWorld(grown, rect),
     heightMm: type?.heightMm ?? tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
     ...(type ? { typeId: type.id } : {}),
   };
   const drawn = withTypeKept(table, type ? [type] : []);
-  return { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } };
+  return {
+    region: { ...grown, footprint: { ...grown.footprint, tables: [...tables, drawn] } },
+    tableId,
+  };
+}
+
+function withDrawnAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const { aisles } = grown.footprint;
+  const aisle: PlanAisle = {
+    id: aisleId,
+    name: `${AISLE_NOUN} ${aisles.length + 1}`,
+    rect: mmRectFromWorld(grown, rect),
+    side: DRAWN_AISLE_SIDE,
+  };
+  return { ...grown, footprint: { ...grown.footprint, aisles: [...aisles, aisle] } };
+}
+
+function withPlacedAisle(plan: PlanRegion, aisleId: string, rect: LduRect): PlanRegion {
+  const grown = regionAround(plan, rect);
+  const placed = mmRectFromWorld(grown, rect);
+  const aisles = grown.footprint.aisles.map((aisle) =>
+    aisle.id === aisleId ? { ...aisle, rect: placed } : aisle,
+  );
+  return { ...grown, footprint: { ...grown.footprint, aisles } };
 }
 
 function withPlacedTable(
@@ -310,6 +423,26 @@ function withTurnedTable(plan: PlanRegion, tableId: string): PlanRegion {
   return regionAround(next, mmRectInWorld(next, turned.rect));
 }
 
+export interface PlanRenames {
+  readonly renamed: ReadonlyMap<string, string>;
+  readonly dropped: ReadonlyMap<string, PlanRegion>;
+  readonly returned: ReadonlyMap<string, PlanRegion>;
+  readonly opened: boolean;
+}
+
+export function followedPlanId(planId: string, renames: PlanRenames): string | null {
+  if (renames.opened || renames.dropped.has(planId)) return null;
+  return renames.renamed.get(planId) ?? planId;
+}
+
+const NO_REGIONS: ReadonlyMap<string, PlanRegion> = new Map();
+const OPENED: PlanRenames = {
+  renamed: new Map(),
+  dropped: NO_REGIONS,
+  returned: NO_REGIONS,
+  opened: true,
+};
+
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -327,11 +460,13 @@ export class PlanService implements IPlanService {
   private readonly unreadable = new Map<number, UnreadableBox>();
   private readonly uncheckedIssues = new Map<string, UncheckedIssues>();
   private readonly boxScratch = new Float64Array(BOX_STRIDE);
-  private nextId = 1;
+  private readonly renameListeners = new Set<(renames: PlanRenames) => void>();
+  private readonly shiftedFrom = new WeakMap<PlanRegion, PlanRegion>();
   private regions: ReadonlyArray<PlanRegion> = [];
   private active: string | null = null;
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
+  private reach = false;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -345,6 +480,7 @@ export class PlanService implements IPlanService {
       segmentOf: (row) => segmentName(rows.segment[row] ?? -1),
       sourceOf: (row) => rows.source[row] ?? -1,
       refOf: (row) => rows.refOf(row),
+      nameOf: (row) => rows.nameOf(row),
       labelOf: (row) => rows.labelOf(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
@@ -427,6 +563,18 @@ export class PlanService implements IPlanService {
   customParts(planId: string): number {
     const index = this.indexOf(planId);
     return this.evaluation.unchecked() ? 0 : this.evaluation.customParts(index);
+  }
+
+  unloadedCount(planId: string): number {
+    return this.evaluation.unloadedCount(this.indexOf(planId));
+  }
+
+  setUnloaded(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
   }
 
   seamTally(planId: string): SeamTally {
@@ -555,14 +703,24 @@ export class PlanService implements IPlanService {
   }
 
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void {
     const evaluation = this.evaluation;
     evaluation.resetChanges();
-    const trackChanged = evaluation.setUnsupported(TRACK_SEGMENT, track, NO_CARRIERS);
-    const modelsChanged = evaluation.setUnsupported(MODEL_SEGMENT, models, carriers);
+    const trackChanged = evaluation.setUnsupported(
+      TRACK_SEGMENT,
+      track.notHeld,
+      NO_CARRIERS,
+      track.unmeasured,
+    );
+    const modelsChanged = evaluation.setUnsupported(
+      MODEL_SEGMENT,
+      models,
+      carriers.notHeld,
+      carriers.unmeasured,
+    );
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
@@ -582,10 +740,6 @@ export class PlanService implements IPlanService {
     this.evaluation.resetChanges();
     this.evaluation.checkConnectionsWith(connections);
     this.afterChange(false);
-  }
-
-  private newId(prefix: string): string {
-    return `${prefix}-${this.nextId++}`;
   }
 
   private indexOf(planId: string): number {
@@ -626,8 +780,8 @@ export class PlanService implements IPlanService {
       this.evaluation.resetChanges();
       const index = this.regions.findIndex((plan) => plan.id === planId);
       const plan = this.regions[index];
-      if (plan) {
-        const replaced = next(plan);
+      const replaced = plan && next(plan);
+      if (plan && replaced && replaced !== plan) {
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
@@ -638,7 +792,7 @@ export class PlanService implements IPlanService {
 
   private newRegion(plan: NewPlan): PlanRegion {
     return {
-      id: this.newId("plan"),
+      id: planIdAt(this.regions.length),
       name: plan.name,
       originChunkX: plan.originChunkX,
       originChunkZ: plan.originChunkZ,
@@ -690,8 +844,54 @@ export class PlanService implements IPlanService {
     return () => this.editListeners.delete(listener);
   }
 
+  onRenamed(listener: (renames: PlanRenames) => void): () => void {
+    this.renameListeners.add(listener);
+    return () => this.renameListeners.delete(listener);
+  }
+
+  private announce(renames: PlanRenames): void {
+    for (const listener of this.renameListeners) listener(renames);
+  }
+
+  private renamesTo(target: ReadonlyArray<PlanRegion>): PlanRenames {
+    const renamed = new Map<string, string>();
+    const dropped = new Map<string, PlanRegion>();
+    const kept = new Set<PlanRegion>();
+    for (const region of this.regions) {
+      const origin = this.shiftedFrom.get(region);
+      const next = target.find(
+        (candidate) =>
+          candidate === region ||
+          candidate === origin ||
+          this.shiftedFrom.get(candidate) === region,
+      );
+      if (!next) {
+        dropped.set(region.id, region);
+        continue;
+      }
+      kept.add(next);
+      if (next.id !== region.id) renamed.set(region.id, next.id);
+    }
+    const returned = new Map<string, PlanRegion>();
+    for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
+    return { renamed, dropped, returned, opened: false };
+  }
+
+  open(state: PlanState): void {
+    this.replace(state);
+    this.announce(OPENED);
+  }
+
   restore(state: PlanState): void {
-    if (this.sameState(state)) return;
+    const renames = this.replace(state);
+    if (renames) this.announce(renames);
+  }
+
+  private replace(state: PlanState): PlanRenames | null {
+    if (this.sameState(state)) return null;
+    const renames = sameRegionIds(this.regions, state.regions)
+      ? null
+      : this.renamesTo(state.regions);
     this.types = state.tableTypes;
     this.evaluation.resetChanges();
     const target = state.regions;
@@ -708,12 +908,14 @@ export class PlanService implements IPlanService {
     this.regions = target;
     this.active = state.activePlanId;
     this.afterChange(true);
+    return renames;
   }
 
   addition(plan: PlanRecordV2): PlanChange {
     const { footprint } = plan;
+    const id = planIdAt(this.regions.length);
     const region: PlanRegion = {
-      id: this.newId("plan"),
+      id,
       name: plan.name,
       originChunkX: plan.originChunkX,
       originChunkZ: plan.originChunkZ,
@@ -721,11 +923,12 @@ export class PlanService implements IPlanService {
         roomWidthMm: footprint.roomWidthMm,
         roomDepthMm: footprint.roomDepthMm,
         tables: footprint.tables.map((table, i) => ({
-          id: this.newId("table"),
+          id: tableIdOf(id, i + 1),
           number: i + 1,
           ...table,
         })),
-        ...venueOf(footprint, (list) => this.newId(list)),
+        ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
+        ...marksOf(footprint),
       },
       maxOverhangMm: plan.maxOverhangMm,
       maxReachMm: plan.maxReachMm,
@@ -768,15 +971,30 @@ export class PlanService implements IPlanService {
 
   removePlan(planId: string): void {
     const index = this.indexOf(planId);
+    const removed = this.regions[index];
+    const renamed = new Map<string, string>();
     this.edit(() => {
       this.evaluation.resetChanges();
-      const plans = this.regions.filter((p) => p.id !== planId);
-      this.regions = plans;
-      if (this.active === planId) this.active = plans[0]?.id ?? null;
       this.evaluation.removeRegion(index);
-      this.uncheckedIssues.delete(planId);
+      const plans = this.regions
+        .filter((p) => p.id !== planId)
+        .map((region, i) => {
+          if (i < index) return region;
+          const shifted = withPlanIds(region, i);
+          this.shiftedFrom.set(shifted, region);
+          renamed.set(region.id, shifted.id);
+          this.evaluation.renameRegion(i, shifted);
+          return shifted;
+        });
+      const active = this.active;
+      this.regions = plans;
+      this.active =
+        active === planId ? (plans[0]?.id ?? null) : active && (renamed.get(active) ?? active);
+      this.uncheckedIssues.clear();
       this.afterChange(true);
     });
+    const dropped = new Map(removed ? [[planId, removed]] : []);
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
   }
 
   activatePlan(planId: string | null): void {
@@ -828,17 +1046,41 @@ export class PlanService implements IPlanService {
   }
 
   addTable(planId: string, table: TableInput): string {
-    const id = this.newId("table");
+    const number = lowestFreeTableNumber(this.regionOf(planId)?.footprint.tables ?? []);
+    const id = tableIdOf(planId, number);
     this.editRegion(
       planId,
       (plan) => {
         const { tables } = plan.footprint;
-        const added = { ...table, id, number: lowestFreeTableNumber(tables) };
+        const added = { ...table, id, number };
         return { ...plan, footprint: { ...plan.footprint, tables: [...tables, added] } };
       },
       true,
     );
     return id;
+  }
+
+  addNextTable(planId: string): string | null {
+    const plan = this.regionOf(planId);
+    const rect = plan && nextTableRect(plan);
+    if (!rect) return null;
+    let tableId = "";
+    this.editRegion(
+      planId,
+      (region) => {
+        const typeId = region.footprint.tables.at(-1)?.typeId;
+        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
+        const drawn = withDrawnTable(region, rect, type);
+        tableId = drawn.tableId;
+        return drawn.region;
+      },
+      true,
+    );
+    return tableId;
+  }
+
+  private regionOf(planId: string): PlanRegion | undefined {
+    return this.regions.find((plan) => plan.id === planId);
   }
 
   updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
@@ -858,17 +1100,67 @@ export class PlanService implements IPlanService {
   }
 
   removeTable(planId: string, tableId: string): void {
-    this.editRegion(
-      planId,
-      (plan) => ({
-        ...plan,
-        footprint: {
-          ...plan.footprint,
-          tables: plan.footprint.tables.filter((t) => t.id !== tableId),
-        },
-      }),
-      true,
-    );
+    this.editRegion(planId, (plan) => withoutTable(plan, tableId), true);
+  }
+
+  tableJoints(planId: string): ReadonlyArray<TableJoint> {
+    const region = this.regions[this.indexOf(planId)];
+    return region ? tableJoints(region) : [];
+  }
+
+  joinTables(planId: string, first: number, second: number, oneTop: boolean): void {
+    this.editRegion(planId, (plan) => withTablesJoined(plan, first, second, oneTop), true);
+  }
+
+  markedEnds(planId: string): ReadonlyArray<MarkedEndView> {
+    const index = this.indexOf(planId);
+    const region = this.regions[index];
+    if (!region) return [];
+    const { marks } = this.evaluation.context(index);
+    return markedEnds(region).map((mark) => ({
+      ...mark,
+      stale: this.checkedAndUnmatched(
+        this.evaluation.markMatches(index, marks.find(mark.x, mark.z)),
+      ),
+    }));
+  }
+
+  private checkedAndUnmatched(matched: boolean): boolean {
+    return !matched && !this.evaluation.unchecked();
+  }
+
+  markedEndCounts(planId: string): MarkedEndCounts {
+    const index = this.indexOf(planId);
+    return this.evaluation.unchecked() ? NO_MARKED_ENDS : this.evaluation.markedEndCounts(index);
+  }
+
+  markEnd(planId: string, end: TrackEndPoint, kind: EndMark | null): void {
+    this.editRegion(planId, (plan) => withEndMarked(plan, end, kind), true);
+  }
+
+  isolatedLoops(planId: string): ReadonlyArray<IsolatedLoopView> {
+    const index = this.indexOf(planId);
+    const region = this.regions[index];
+    if (!region) return [];
+    return isolatedLoops(region).map((loop, i) => ({
+      ...loop,
+      stale: this.checkedAndUnmatched(this.evaluation.isolatedLoopMatches(index, i)),
+    }));
+  }
+
+  markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void {
+    this.editRegion(planId, (plan) => withLoopIsolated(plan, pieces, isolated), true);
+  }
+
+  reachShown(): boolean {
+    return this.reach;
+  }
+
+  showReach(shown: boolean): void {
+    if (shown === this.reach) return;
+    this.evaluation.resetChanges();
+    this.reach = shown;
+    this.afterChange(true);
   }
 
   drawTable(rect: LduRect, typeId?: number): DrawnTable {
@@ -883,12 +1175,20 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const tableId = this.newId("table");
-      this.insertRegion(withDrawnTable(region, tableId, rect, type));
-      return { planId: region.id, tableId };
+      const drawn = withDrawnTable(region, rect, type);
+      this.insertRegion(drawn.region);
+      return { planId: region.id, tableId: drawn.tableId };
     }
-    const tableId = this.newId("table");
-    this.editRegion(active, (plan) => withDrawnTable(plan, tableId, rect, type), true);
+    let tableId = "";
+    this.editRegion(
+      active,
+      (plan) => {
+        const drawn = withDrawnTable(plan, rect, type);
+        tableId = drawn.tableId;
+        return drawn.region;
+      },
+      true,
+    );
     return { planId: active, tableId };
   }
 
@@ -900,8 +1200,20 @@ export class PlanService implements IPlanService {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId), true);
   }
 
+  drawAisle(rect: LduRect): string | null {
+    const planId = this.active;
+    if (planId === null) return null;
+    const id = venueItemIdOf(planId, "aisles", this.regionOf(planId)?.footprint.aisles.length ?? 0);
+    this.editRegion(planId, (plan) => withDrawnAisle(plan, id, rect), true);
+    return id;
+  }
+
+  placeAisle(planId: string, aisleId: string, rect: LduRect): void {
+    this.editRegion(planId, (plan) => withPlacedAisle(plan, aisleId, rect), true);
+  }
+
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string {
-    const id = this.newId(list);
+    const id = venueItemIdOf(planId, list, this.regionOf(planId)?.footprint[list].length ?? 0);
     const added = { ...item, id } as VenueItems[L];
     this.editVenue(planId, list, (items) => [...items, added], true);
     return id;
@@ -922,7 +1234,15 @@ export class PlanService implements IPlanService {
   }
 
   removeVenueItem(planId: string, list: VenueList, itemId: string): void {
-    this.editVenue(planId, list, (items) => items.filter((item) => item.id !== itemId), true);
+    this.editVenue(
+      planId,
+      list,
+      (items) =>
+        items
+          .filter((item) => item.id !== itemId)
+          .map((item, i) => ({ ...item, id: venueItemIdOf(planId, list, i) })),
+      true,
+    );
   }
 
   private editVenue<L extends VenueList>(
@@ -956,10 +1276,10 @@ export class PlanService implements IPlanService {
   }
 
   private drawOverlays(): void {
-    const views: PlanView[] = [];
+    const views: PlanRegionContext[] = [];
     for (let i = 0; i < this.regions.length; i++) views.push(this.evaluation.context(i));
     this.backend.setPlanOverlays(
-      planOverlays(this.regions, views, this.topY, this.active, this.types),
+      planOverlays(this.regions, views, this.topY, this.active, this.types, this.reach),
     );
   }
 

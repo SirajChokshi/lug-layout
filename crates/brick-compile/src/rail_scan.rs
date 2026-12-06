@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use num_bigint::BigInt;
 
-use crate::exact::{Exact, ExactRational};
-use crate::exact_tree::{FlatPolygon, PlanPoint};
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
+use brick_math::exact::{Exact, ExactRational};
 
 const SCAN_INWARD_LDU: i64 = 20;
 

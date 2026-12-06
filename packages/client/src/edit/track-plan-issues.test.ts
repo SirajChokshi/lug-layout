@@ -193,11 +193,13 @@ function userModel(
   const held = heldPieces(track, frame, 0);
   const model: PlanModelSource = {
     id: 1,
+    order: 1,
     handle: {
       chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)),
       slot: 0,
       x: MODEL_AT.x,
       z: MODEL_AT.z,
+      name: null,
     },
     placeable: { id: `user:${label}`, label },
     box: boundsOf(instances),
@@ -242,6 +244,7 @@ function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): Track
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -435,7 +438,7 @@ it("joins a user's model's plastic curves to its straight, so the run lists only
   ]);
 });
 
-it("warns that a user's model holds a third-party curve whose connector poses are unverified, with the part and count", () => {
+it("reports as an error that a user's model holds a third-party curve whose connector poses are unverified, with the part and count", () => {
   const at = room();
   place(
     at,
@@ -449,13 +452,13 @@ it("warns that a user's model holds a third-party curve whose connector poses ar
       .map((issue) => [issue.severity, issue.message]),
   ).toEqual([
     [
-      "warning",
+      "error",
       `My wide run ${MODEL_LABEL_AT} holds 1 × FxTrackR56 Fx Bricks Curve R56, ${UNVERIFIED_POSES}`,
     ],
   ]);
 });
 
-it("warns that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
+it("reports as an error that a user's model holds a straight turned off the exact track field, beside the open ends of the straight it was meant to join", () => {
   const at = room();
   place(
     at,
@@ -473,7 +476,7 @@ it("warns that a user's model holds a straight turned off the exact track field,
     ["trackOpenEnd", "error", `Open end at ${KINK} on My bent run ${MODEL_LABEL_AT}`],
     [
       "trackUnidentified",
-      "warning",
+      "error",
       `My bent run ${MODEL_LABEL_AT} holds 1 × 74746 Train Track 9V Straight, ${UNCHECKED_ENDS}`,
     ],
   ]);
@@ -552,6 +555,7 @@ function layAt(at: Room, pieces: ReadonlyArray<readonly [string, Pose16]>): Trac
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -580,7 +584,7 @@ function reversingRows(at: Room) {
   return rows(at.plans.issues(at.planId)).filter(({ rule }) => rule === "trackReversing");
 }
 
-it("warns once about a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
+it("reports once, as an error, a reversing loop that laid track closes through the switch a user's own model holds, naming every laid piece of the loop and the model, at the switch's entry, and clears it while any piece of the loop is lifted", () => {
   const at = room();
   const throat = userModel("My balloon throat", throatOfBalloon());
   place(at, throat);
@@ -599,7 +603,7 @@ it("warns once about a reversing loop that laid track closes through the switch 
   expect(closed).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [
         ...loop.lay.map(({ index }) => at.drawing.footprintAt(index).key),
         { chunkKey: throat.model.handle.chunkKey, slot: 0 },
@@ -611,7 +615,7 @@ it("warns once about a reversing loop that laid track closes through the switch 
   expect(reversingRows(at)).toEqual(closed);
 });
 
-it("warns once about a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
+it("reports once, as an error, a user's own model that holds a whole balloon loop, naming the model once, at its switch's entry", () => {
   const at = room();
   const throat = throatOfBalloon();
   const [turnout] = throat;
@@ -626,7 +630,7 @@ it("warns once about a user's own model that holds a whole balloon loop, naming 
   expect(reversingRows(at)).toEqual([
     {
       rule: "trackReversing",
-      severity: "warning",
+      severity: "error",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
       message: `Reversing loop through My balloon ${MODEL_LABEL_AT}, ${WEST_END}`,
     },

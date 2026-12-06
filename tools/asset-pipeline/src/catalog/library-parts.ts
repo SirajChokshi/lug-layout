@@ -1,3 +1,4 @@
+import { lowestLdrawCodeOfRebrickableColor } from "@brr/catalog/crosswalk";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import {
@@ -22,6 +23,7 @@ export interface LibraryPartsInputs {
   readonly crosswalk: CrosswalkFile;
   readonly inventoryColors: InventoryColorCounts;
   readonly ldrawColors: ReadonlySet<number>;
+  readonly partGroups: ReadonlyMap<string, string>;
 }
 
 export interface LibraryPartsReport {
@@ -31,6 +33,7 @@ export interface LibraryPartsReport {
   readonly unofficial: number;
   readonly withoutRebrickable: number;
   readonly withoutProducedColor: number;
+  readonly withoutGroup: number;
 }
 
 export interface DerivedLibraryParts {
@@ -43,6 +46,8 @@ interface ListedPart {
   readonly facts: LdrawPartFacts;
   readonly category: string;
   readonly rebrickable: string;
+  readonly group: string | null;
+  readonly uses: number;
   readonly colors: ReadonlyArray<number>;
   readonly inventoryCount: number;
 }
@@ -78,23 +83,6 @@ export async function readInventoryColorCounts(path: string): Promise<InventoryC
   return inventoryColorCounts(gunzipSync(await readFile(path)).toString("utf8"));
 }
 
-function ldrawColorOfRebrickable(
-  crosswalk: CrosswalkFile,
-  ldrawColors: ReadonlySet<number>,
-): ReadonlyMap<number, number> {
-  const claims = new Map<number, number[]>();
-  for (const [code, color] of Object.entries(crosswalk.colors)) {
-    if (color.rebrickable === null || !ldrawColors.has(Number(code))) continue;
-    claims.set(color.rebrickable, [...(claims.get(color.rebrickable) ?? []), Number(code)]);
-  }
-  const unique = new Map<number, number>();
-  for (const [rebrickable, codes] of claims) {
-    const [only] = codes;
-    if (codes.length === 1 && only !== undefined) unique.set(rebrickable, only);
-  }
-  return unique;
-}
-
 interface Produced {
   readonly colors: ReadonlyArray<number>;
   readonly inventoryCount: number;
@@ -118,6 +106,12 @@ function produced(
   };
 }
 
+function inventoryUses(counts: ReadonlyMap<number, number> | undefined): number {
+  let uses = 0;
+  for (const count of counts?.values() ?? []) uses += count;
+  return uses;
+}
+
 function byId(a: ListedPart, b: ListedPart): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -126,7 +120,13 @@ export function deriveLibraryParts(
   inputs: LibraryPartsInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): DerivedLibraryParts {
-  const ldrawOf = ldrawColorOfRebrickable(inputs.crosswalk, inputs.ldrawColors);
+  const ldrawOf = lowestLdrawCodeOfRebrickableColor(
+    Object.entries(inputs.crosswalk.colors).map(([code, color]) => [
+      Number(code),
+      color.rebrickable,
+    ]),
+    inputs.ldrawColors,
+  );
   const listed: ListedPart[] = [];
   let unlisted = 0;
   let unofficial = 0;
@@ -147,27 +147,45 @@ export function deriveLibraryParts(
       withoutRebrickable++;
       continue;
     }
-    const { colors, inventoryCount } = produced(inputs.inventoryColors.get(rebrickable), ldrawOf);
+    const inventory = inputs.inventoryColors.get(rebrickable);
+    const { colors, inventoryCount } = produced(inventory, ldrawOf);
     if (colors.length === 0) {
       withoutProducedColor++;
       continue;
     }
-    listed.push({ id, facts, category, rebrickable, colors, inventoryCount });
+    const group = inputs.partGroups.get(rebrickable) ?? null;
+    listed.push({
+      id,
+      facts,
+      category,
+      rebrickable,
+      group,
+      uses: inventoryUses(inventory),
+      colors,
+      inventoryCount,
+    });
   }
   listed.sort(byId);
   const categories = [...new Set(listed.map((part) => part.category))].toSorted();
   const categoryIndex = new Map(categories.map((category, index) => [category, index]));
+  const groups = [...new Set(listed.flatMap((part) => part.group ?? []))].toSorted();
+  const groupIndex = new Map(groups.map((group, index) => [group, index]));
   return {
     file: {
       format: LIBRARY_PARTS_FORMAT,
       sources,
       categories,
+      groups,
       parts: {
         id: listed.map((part) => part.id),
         title: listed.map((part) => part.facts.title),
         category: listed.map((part) => categoryIndex.get(part.category) ?? 0),
         keywords: listed.map((part) => [...part.facts.keywords]),
         rebrickable: listed.map((part) => part.rebrickable),
+        group: listed.map((part) =>
+          part.group === null ? null : (groupIndex.get(part.group) ?? null),
+        ),
+        uses: listed.map((part) => part.uses),
         colorCount: listed.map((part) => part.colors.length),
         colors: listed.flatMap((part) => part.colors),
         inventoryCount: listed.map((part) => part.inventoryCount),
@@ -180,6 +198,7 @@ export function deriveLibraryParts(
       unofficial,
       withoutRebrickable,
       withoutProducedColor,
+      withoutGroup: listed.filter((part) => part.group === null).length,
     },
   };
 }
