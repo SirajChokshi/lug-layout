@@ -2,10 +2,13 @@ import { STUD_LDU } from "@brr/math";
 import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
+  BoxRule,
   CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
+  SelectKinds,
+  SelectionFilter,
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
@@ -147,6 +150,28 @@ function opensText(joins: number): string {
   return note === null ? "" : ` · ${note}`;
 }
 
+const BOX_RULE_TEXT: Readonly<Record<BoxRule, string>> = {
+  inside: "fully inside",
+  touching: "touching the box",
+  side: "past the line",
+};
+
+const PICK_TEXT: Readonly<Record<SelectKinds, string>> = {
+  everything: "",
+  track: "Picking only track",
+  models: "Picking only models",
+};
+
+export function selectionFilterText(filter: SelectionFilter): string | null {
+  const parts = [
+    PICK_TEXT[filter.kinds],
+    filter.shape === "side" ? "drag from a line toward the side to take" : "",
+  ].filter((part) => part !== "");
+  if (parts.length === 0) return null;
+  const text = parts.join(" · ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
 function trackEnds(joins: number): string {
   return counted(joins, "track end", "track ends");
 }
@@ -165,8 +190,8 @@ function gestureView(drag: GestureView): HintView {
     case "box":
       return {
         tone: "select",
-        title: "Box select",
-        detail: `${tallyText(drag)} inside`,
+        title: drag.rule === "side" ? "Select one side" : "Box select",
+        detail: `${tallyText(drag)} ${BOX_RULE_TEXT[drag.rule]}`,
         hints: [gesture("Release", "select them"), key("cancel", "cancel")],
       };
     case "move":
@@ -895,12 +920,21 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
   const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const rotate = key("rotate", turning ? "turn to snap" : "rotate");
+  if (snapshot.keyboardCursor !== null) {
+    return [
+      key("cursor-commit", feedback?.tone === "refused" ? "refused here" : "place here"),
+      key("cursor-forward", "move"),
+      rotate,
+      key("cancel", "hide the cursor"),
+    ];
+  }
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,
     gesture("Drag", "fill an area"),
     key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
-    key("rotate", turning ? "turn to snap" : "rotate"),
+    rotate,
     key("toggle-placement-mode", other),
     holdAlt(`${other} while held`, false),
     key("open-palette", "another part"),
@@ -910,6 +944,25 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
 
 function filledSpeech(filled: Omit<HintView, "hints">): ToolSpeech {
   return { verdict: [filled.title, filled.detail].filter(Boolean).join(". "), turn: null };
+}
+
+function cursorText(snapshot: EditorSnapshot): string | null {
+  const cell = snapshot.keyboardCursor;
+  if (cell === null) return null;
+  return `cursor at ${cell.x / STUD_LDU + 0}, ${cell.z / STUD_LDU + 0} studs`;
+}
+
+function selectDetail(snapshot: EditorSnapshot): string | null {
+  const parts = [selectionFilterText(snapshot.selectionFilter), cursorText(snapshot)].filter(
+    (part) => part !== null,
+  );
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
+  const cursor = cursorText(snapshot);
+  if (verdict === null || cursor === null) return verdict;
+  return `${cursor.charAt(0).toUpperCase()}${cursor.slice(1)}. ${verdict}`;
 }
 
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
@@ -947,9 +1000,12 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
     busy: pending,
     waiting: lines.find(showsLate)?.text ?? null,
     speech: {
-      verdict: feedback
-        ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
-        : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      verdict: withCursor(
+        snapshot,
+        feedback
+          ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
+          : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      ),
       turn: turn ? lineText(turn) : null,
     },
   };
@@ -1156,15 +1212,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: snapshot.selectionRefusal,
-        hints: [
-          gesture("Click", "select"),
-          gesture("Drag", "box-select"),
-          key("paste", "paste"),
-          key("open-palette", "find a part"),
-          key("draw-track", "draw track"),
-          key("show-shortcuts", "all shortcuts"),
-        ],
+        detail: snapshot.selectionRefusal ?? selectDetail(snapshot),
+        hints:
+          snapshot.keyboardCursor === null
+            ? [
+                gesture("Click", "select"),
+                gesture("Drag", "box-select"),
+                key("paste", "paste"),
+                key("open-palette", "find a part"),
+                key("draw-track", "draw track"),
+                key("show-shortcuts", "all shortcuts"),
+              ]
+            : [
+                key("cursor-commit", "select here"),
+                key("cursor-forward", "move the cursor"),
+                key("select-next", "next"),
+                key("cancel", "hide the cursor"),
+              ],
       };
     }
     default: {
