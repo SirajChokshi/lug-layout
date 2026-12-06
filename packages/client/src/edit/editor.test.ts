@@ -19546,6 +19546,7 @@ it("asks the placement search and the track ends the same assist question on eve
   const exemptPerDuring = new Map<unknown, Set<unknown>>();
   const movesPerDuring = new Map<unknown, number>();
   const countsPerDuring = new Map<unknown, number>();
+  const proposalsPerDuring = new Map<unknown, number>();
   let activeDuring: unknown = null;
   const seen = { windows: new Set<unknown>(), poses: new Set<unknown>(), proposals: 0, counts: 0 };
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -19573,6 +19574,7 @@ it("asks the placement search and the track ends the same assist question on eve
     finder.propose = (model, window, out) => {
       seen.windows.add(window);
       seen.proposals++;
+      proposalsPerDuring.set(activeDuring, (proposalsPerDuring.get(activeDuring) ?? 0) + 1);
       propose(model, window, out);
     };
     finder.count = (model, pose) => {
@@ -19638,8 +19640,9 @@ it("asks the placement search and the track ends the same assist question on eve
   const afterNearSweeps = tally();
   for (let sweep = 0; sweep < ASSIST_CHECKED_SWEEPS; sweep++) awayFromIt();
   const moves = (1 + 2 * ASSIST_CHECKED_SWEEPS) * (ASSIST_MOVE_STEPS + 1);
-  const joinSearches = [...movesPerDuring.values()].reduce((most, n) => Math.max(most, n), 0);
-  const asked = [...movesPerDuring].find(([, n]) => n === joinSearches)?.[0];
+  const joinSearchCalls = [...movesPerDuring].filter(([during]) => proposalsPerDuring.has(during));
+  const joinSearches = joinSearchCalls.reduce((most, [, n]) => Math.max(most, n), 0);
+  const asked = joinSearchCalls.find(([, n]) => n === joinSearches)?.[0];
   const everyMove = [...movesPerDuring].filter(([, n]) => n >= moves).map(([during]) => during);
   const countedBetween = (from: ReturnType<typeof tally>, to: ReturnType<typeof tally>) =>
     everyMove.reduce<number>(
