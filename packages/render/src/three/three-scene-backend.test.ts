@@ -11,24 +11,27 @@ import {
   Box3,
   Color,
   DirectionalLight,
+  InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
+  MathNode,
   Matrix4,
   Mesh,
+  MeshStandardNodeMaterial,
   Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   SRGBColorSpace,
+  UniformNode,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
   type BufferGeometry,
   type Camera,
   type LineSegments,
-  type MeshStandardNodeMaterial,
   type Node,
   type WebGPURenderer,
 } from "three/webgpu";
@@ -59,10 +62,15 @@ import {
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
-import { finishIndexOf } from "../scene-backend.ts";
+import {
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
+  finishIndexOf,
+} from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
-import { studBasisIndexOf } from "./instance-page.ts";
+import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
@@ -1079,6 +1087,161 @@ it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and m
     "glows, amber past the stage",
     "no glow, amber past the stage",
   ]);
+});
+
+function stageAmberFactors(emissive: Node | null, stageShown: Node): Node[] {
+  const found: Node[] = [];
+  emissive?.traverse((node) => {
+    if (!(node instanceof MathNode) || node.method !== "mix" || !node.cNode) return;
+    const factors: Node[] = [];
+    node.cNode.traverse((factor) => factors.push(factor));
+    if (factors.includes(stageShown)) found.push(...factors);
+  });
+  return found;
+}
+
+interface InstanceAmber {
+  readonly color: number;
+  readonly kind: "part" | "stud";
+  readonly amber: boolean;
+}
+
+function ghostInstanceAmber(backend: ThreeSceneBackend): InstanceAmber[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const stageShown = backend["ground"]["tableShown"];
+  const reads: InstanceAmber[] = [];
+  ghost?.traverse((object) => {
+    const onStud = object instanceof StudMesh;
+    if (!onStud && !(object instanceof ColorIndexedMesh)) return;
+    const factors = [object.material]
+      .flat()
+      .flatMap((material) =>
+        material instanceof MeshStandardNodeMaterial
+          ? stageAmberFactors(material.emissiveNode, stageShown)
+          : [],
+      );
+    let shared = factors.length > 0 ? 1 : 0;
+    for (const factor of factors) {
+      if (factor instanceof UniformNode && typeof factor.value === "number") shared *= factor.value;
+    }
+    const perPiece = factors.some(
+      (factor) => "property" in factor && factor.property === "userData.pieceStageAmber",
+    );
+    const pieceAmber: unknown = object.userData["pieceStageAmber"];
+    const pieceValues = pieceAmber instanceof InstancedBufferAttribute ? pieceAmber.array : null;
+    const colors = onStud
+      ? Array.from(
+          object.studBasisAndColorIndex.array,
+          (packed) => packed >>> STUD_COLOR_INDEX_SHIFT,
+        )
+      : Array.from(object.instanceColorIndex.array);
+    colors.forEach((color, i) => {
+      const piece = perPiece ? (pieceValues?.[i] ?? 0) : 1;
+      reads.push({ color, kind: onStud ? "stud" : "part", amber: shared * piece > 0 });
+    });
+  });
+  return reads;
+}
+
+function ghostStageAmber(backend: ThreeSceneBackend): string[] {
+  const reads = ghostInstanceAmber(backend).map(({ amber }) =>
+    amber ? "amber past the stage" : "no amber",
+  );
+  return [...new Set(reads)].toSorted();
+}
+
+it("never mixes the past-the-stage amber into a refused ghost, on any of its parts, while a fitting or warned ghost past the stage still takes it", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+  backend.placeGhost(160, 0, 0, 0);
+  const amberWhen = (tone: "fits" | "warns" | "refused") => {
+    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    return ghostStageAmber(backend);
+  };
+
+  expect({
+    fits: amberWhen("fits"),
+    warns: amberWhen("warns"),
+    refused: amberWhen("refused"),
+    fitsAgain: amberWhen("fits"),
+  }).toEqual({
+    fits: ["amber past the stage"],
+    warns: ["amber past the stage"],
+    refused: ["no amber"],
+    fitsAgain: ["amber past the stage"],
+  });
+});
+
+const COLOR_NAMES = new Map([
+  [PLASTIC_RED, "red"],
+  [CHROME_SILVER, "chrome"],
+  [GLOW, "glow"],
+]);
+
+function dragPreview(colorIndex: Uint16Array): ChunkInstances {
+  return {
+    ...coloured(colorIndex),
+    studs: {
+      count: colorIndex.length,
+      primitiveIndex: new Uint8Array(colorIndex.length),
+      colorIndex,
+      matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
+    },
+  };
+}
+
+it("leaves the past-the-stage amber off each refused piece of a track drag, its studs too, and keeps it on the pieces that lay and the ones that warn, whatever their colours, while the drag sends no verdict", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  const marks = Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN, GHOST_PART_WARNED);
+  const dragged = (refused: number, lays: number, warns: number) => {
+    backend.setGhost(dragPreview(Uint16Array.of(refused, lays, warns)), null, {
+      sprites: [],
+      parts: marks,
+      studs: marks,
+    });
+    backend.placeGhost(160, 0, 0, 0);
+    backend.setGhostVerdict(null);
+    return ghostInstanceAmber(backend)
+      .map(
+        ({ color, kind, amber }) =>
+          `${COLOR_NAMES.get(color)} ${kind}: ${amber ? "amber" : "no amber"}`,
+      )
+      .toSorted();
+  };
+
+  expect({
+    redRefused: dragged(PLASTIC_RED, GLOW, CHROME_SILVER),
+    chromeRefused: dragged(CHROME_SILVER, PLASTIC_RED, GLOW),
+  }).toEqual({
+    redRefused: [
+      "chrome part: amber",
+      "chrome stud: amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: no amber",
+      "red stud: no amber",
+    ],
+    chromeRefused: [
+      "chrome part: no amber",
+      "chrome stud: no amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: amber",
+      "red stud: amber",
+    ],
+  });
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {

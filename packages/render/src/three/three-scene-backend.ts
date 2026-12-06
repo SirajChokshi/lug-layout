@@ -39,7 +39,7 @@ import {
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { mix, texture, vec3 } from "three/tsl";
+import { mix, texture, uniform, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -113,6 +113,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
@@ -131,6 +132,7 @@ import {
   TRANSLATION_FLOATS,
   usesAnyShape,
   writeMatrix4,
+  type InstanceMarks,
   type InstancePage,
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
@@ -177,11 +179,17 @@ import {
   OPAQUE_PLASTIC,
   PlasticMaterials,
   materialLookOf,
+  pieceStageAmber,
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
   type StudLookups,
 } from "./plastic-materials.ts";
+import {
+  STAGE_AMBER_HIDDEN,
+  STAGE_AMBER_SHOWN,
+  writePieceStageAmber,
+} from "./piece-stage-amber.ts";
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
@@ -922,11 +930,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
       vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-      this.ground.beyondStage(),
+      this.ground.beyondStage().mul(this.ghostStageAmber).mul(pieceStageAmber()),
     );
   private ghostMaterials = new PlasticMaterials(
     false,
@@ -934,6 +943,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.studLookups,
     this.ghostEmissive,
   );
+  private ghostMarks = new Uint8Array(0);
+  private spareGhostMarks = new Uint8Array(0);
+  private readonly ghostAmberRows: InstancedBufferAttribute[] = [];
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -1330,6 +1342,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.rebuildPages(
       () => true,
       (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
+      (page) => this.regroupedGhostPage(page),
     );
   }
 
@@ -1342,6 +1355,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private rebuildPages(
     affected: (page: InstancePage) => boolean,
     rebuild: (page: InstancePage) => InstancePage = (page) => page,
+    rebuildGhostPage: (page: InstancePage) => InstancePage = rebuild,
   ): void {
     for (const [key, record] of Array.from(this.chunks)) {
       if (affected(record.page)) this.placeChunk(key, rebuild(record.page));
@@ -1350,7 +1364,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (affected(record.body.page)) this.rebuildVehicle(vehicle, rebuild(record.body.page));
     }
     const ghost = this.ghostPage;
-    if (ghost && affected(ghost)) this.rebuildGhost(rebuild(ghost));
+    if (ghost && affected(ghost)) this.rebuildGhost(rebuildGhostPage(ghost));
+  }
+
+  private regroupedGhostPage(page: InstancePage): InstancePage {
+    const into =
+      this.spareGhostMarks.length >= page.instanceCount
+        ? this.spareGhostMarks
+        : new Uint8Array(grownCapacity(this.spareGhostMarks.length, page.instanceCount));
+    const regrouped = regroupedPage(
+      page,
+      this.linearColors,
+      this.colorLookSlot,
+      this.ghostMarks,
+      into,
+    );
+    this.spareGhostMarks = this.ghostMarks;
+    this.ghostMarks = into;
+    return regrouped;
   }
 
   addParts(parts: ReadonlyArray<PartAsset>): void {
@@ -1443,8 +1474,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.paletteCounts;
   }
 
-  private pageFor(instances: ChunkInstances): InstancePage {
-    const page = pageOf(instances, this.linearColors, this.colorLookSlot, this.studBases);
+  private pageFor(
+    instances: ChunkInstances,
+    marks: InstanceMarks | null = null,
+    marksOut: Uint8Array | null = null,
+  ): InstancePage {
+    const page = pageOf(
+      instances,
+      this.linearColors,
+      this.colorLookSlot,
+      this.studBases,
+      marks,
+      marksOut,
+    );
     if (this.studBases.count !== this.uploadedStudBases) {
       refreshLookup(this.studLookups.studBasisTexture, this.studBases.columns);
       this.uploadedStudBases = this.studBases.count;
@@ -1641,7 +1683,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
-    this.showGhost(model ? this.pageFor(model) : null);
+    this.showGhost(model ? this.pageFor(model, glyphs ?? null, this.ghostMarksFor(model)) : null);
+  }
+
+  private ghostMarksFor(model: ChunkInstances): Uint8Array {
+    const needed = model.count + model.studs.count;
+    if (this.ghostMarks.length < needed) {
+      this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
+    }
+    return this.ghostMarks;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -1665,6 +1715,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ghost.matrixAutoUpdate = false;
     ghost.visible = false;
     const ghostMeshes = this.addNearInstances(ghost, page, this.ghostMaterials);
+    writePieceStageAmber(ghost, ghostMeshes, this.ghostMarks, this.ghostAmberRows);
     writeNearEdgeIds(ghost, ghostMeshes, GHOST_EDGE_SLOT);
     this.ghostBodyShown = true;
     this.outlineGhost(ghost, page);
@@ -1723,6 +1774,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
+    const stageAmber = verdict?.tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
+    if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
     this.plan.setHeldTone(verdict?.tone ?? null);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
