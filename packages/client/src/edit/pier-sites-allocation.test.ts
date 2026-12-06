@@ -78,6 +78,8 @@ async function groundOf(
       rot: 0,
       layer: 0,
       group: null,
+      owner: null,
+      name: null,
       placeable,
     });
   }
