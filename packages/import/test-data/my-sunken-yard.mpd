@@ -1,0 +1,29 @@
+0 FILE my-sunken-yard.mpd
+0 My sunken yard: a base on whole plates and a hut set 5 LDU into the ground beside it
+0 Name: my-sunken-yard.mpd
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr
+1 16 120 5 0 1 0 0 0 1 0 0 0 1 hut.ldr
+0
+
+0 FILE base.ldr
+0 Base
+0 Name: base.ldr
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 14 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+0
+
+0 FILE hut.ldr
+0 Hut
+0 Name: hut.ldr
+0 Author: lug-layout test
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat
+1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat
+0

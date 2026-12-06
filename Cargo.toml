@@ -43,6 +43,11 @@ inherits = "test"
 opt-level = 2
 debug = false
 
+[profile.engine-wasm]
+inherits = "release"
+codegen-units = 1
+strip = true
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

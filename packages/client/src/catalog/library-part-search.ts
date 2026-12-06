@@ -1,10 +1,12 @@
-import { LIBRARY_PART_CATALOG, type ILibraryPartCatalog } from "@brr/catalog";
 import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
-import {
+import { LIBRARY_PART_INDEX_SOURCE } from "../tokens.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
+import type {
+  LibraryPartHit,
   LibraryPartIndex,
-  type LibraryPartHit,
-  type LibraryPartView,
+  LibraryPartShelf,
+  LibraryPartView,
 } from "./library-part-index.ts";
 import { LibraryQuery } from "./library-query.ts";
 
@@ -16,6 +18,7 @@ export interface LibrarySearchView {
   readonly hits: ReadonlyArray<LibraryPartHit>;
   readonly total: number;
   readonly parts: number;
+  readonly shelves: ReadonlyArray<LibraryPartShelf>;
   readonly error: string | null;
 }
 
@@ -23,12 +26,14 @@ export interface ILibraryPartSearch {
   view(): LibrarySearchView;
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void;
+  open(): void;
   part(id: string): LibraryPartView | null;
 }
 
-export const LIBRARY_RESULT_LIMIT = 40;
+export const LIBRARY_RESULT_LIMIT = 200;
 const MIN_QUERY_LENGTH = 2;
 const NOTHING_EXCLUDED: ReadonlySet<string> = new Set();
+const NO_SHELVES: ReadonlyArray<LibraryPartShelf> = [];
 
 @injectable()
 export class LibraryPartSearch implements ILibraryPartSearch {
@@ -44,10 +49,13 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     hits: [],
     total: 0,
     parts: 0,
+    shelves: NO_SHELVES,
     error: null,
   };
 
-  constructor(@inject(LIBRARY_PART_CATALOG) private readonly catalog: ILibraryPartCatalog) {}
+  constructor(
+    @inject(LIBRARY_PART_INDEX_SOURCE) private readonly source: ILibraryPartIndexSource,
+  ) {}
 
   view(): LibrarySearchView {
     return this.state;
@@ -59,7 +67,18 @@ export class LibraryPartSearch implements ILibraryPartSearch {
   }
 
   part(id: string): LibraryPartView | null {
-    return this.index?.part(id) ?? null;
+    return (this.index ?? this.source.built())?.part(id) ?? null;
+  }
+
+  open(): void {
+    if (this.index !== null || this.absent || this.loading !== null) return;
+    const built = this.source.built();
+    if (built !== null) {
+      this.set(this.adopted(built));
+      return;
+    }
+    this.set({ ...this.state, status: "loading", error: null });
+    void this.load();
   }
 
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void {
@@ -79,21 +98,30 @@ export class LibraryPartSearch implements ILibraryPartSearch {
       this.set(this.searched(this.index, query));
       return;
     }
+    const built = this.source.built();
+    if (built !== null) {
+      this.set(this.adopted(built));
+      return;
+    }
     this.set({ ...this.state, query: trimmed, status: "loading", hits: [], total: 0, error: null });
     void this.load();
   }
 
+  private adopted(index: LibraryPartIndex): LibrarySearchView {
+    this.index = index;
+    return { ...this.searched(index, this.query), shelves: index.shelves() };
+  }
+
   private load(): Promise<void> {
-    this.loading ??= this.catalog.load().then(
-      (list) => {
+    this.loading ??= this.source.index().then(
+      (index) => {
         this.loading = null;
-        if (list === null) {
+        if (index === null) {
           this.absent = true;
           this.set({ ...this.state, status: "off", hits: [], total: 0 });
           return;
         }
-        this.index = new LibraryPartIndex(list);
-        this.set(this.searched(this.index, this.query));
+        this.set(this.adopted(index));
       },
       (error: unknown) => {
         this.loading = null;
@@ -111,11 +139,20 @@ export class LibraryPartSearch implements ILibraryPartSearch {
 
   private searched(index: LibraryPartIndex, query: LibraryQuery): LibrarySearchView {
     const { text } = query;
+    const { shelves } = this.state;
     if (text.length < MIN_QUERY_LENGTH) {
-      return { query: text, status: "idle", hits: [], total: 0, parts: index.size, error: null };
+      return {
+        query: text,
+        status: "idle",
+        hits: [],
+        total: 0,
+        parts: index.size,
+        shelves,
+        error: null,
+      };
     }
     const { hits, total } = index.search(query, LIBRARY_RESULT_LIMIT, this.excluded);
-    return { query: text, status: "ready", hits, total, parts: index.size, error: null };
+    return { query: text, status: "ready", hits, total, parts: index.size, shelves, error: null };
   }
 
   private set(next: LibrarySearchView): void {
