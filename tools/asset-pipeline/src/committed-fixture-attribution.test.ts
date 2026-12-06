@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { renderCommittedFixtureAttribution } from "./committed-fixture-attribution.ts";
 import type { InputLock } from "./fetch-ldraw.ts";
+import { readThirdPartyTrack } from "./third-party/third-party-sources.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const FIRST_COMMITTED_FIXTURE_SECTION = "## Test data\n";
@@ -16,9 +17,11 @@ it("regenerating the attribution writes back every section the committed file ha
   ) as InputLock;
   if (lock.connectivity === undefined) throw new Error("ldraw.lock.json pins no connectivity");
 
-  const regenerated = (await renderCommittedFixtureAttribution(repoRoot, lock.connectivity)).join(
-    "\n",
-  );
+  const thirdParty = await readThirdPartyTrack(join(repoRoot, BUNDLE_DATA_FILES.thirdPartyTrack));
+
+  const regenerated = (
+    await renderCommittedFixtureAttribution(repoRoot, lock.connectivity, thirdParty)
+  ).join("\n");
 
   expect(regenerated).toContain("## Hand-edited worlds\n");
   expect(regenerated).toBe(attribution.slice(attribution.indexOf(FIRST_COMMITTED_FIXTURE_SECTION)));
