@@ -1,0 +1,209 @@
+import type {
+  AppliedEdit,
+  ConsistHandle,
+  ConsistPose,
+  EditKind,
+  EditSummary,
+  GroupAction,
+  LayerAction,
+  PlacementHandle,
+  TaggedPose,
+  TrackPieceAt,
+} from "@brr/domain";
+import type { Change, Subject } from "@brr/schema/outcome";
+import { CHANGE, SUBJECT, type ChangeCode } from "./outcome-codes.ts";
+import type { OutcomeAction } from "./outcome-text.ts";
+
+export interface EditSubjectNames {
+  placement(refId: number): string;
+  train(pose: ConsistPose): string;
+  trainId(handle: ConsistHandle): string;
+}
+
+export function placementSubject(handle: PlacementHandle, name: string): Subject {
+  return {
+    kind: SUBJECT.placement,
+    id: `${handle.chunkKey}:${handle.slot}:${handle.generation}`,
+    name,
+  };
+}
+
+function pieceSubject({ index }: TrackPieceAt): Subject {
+  return { kind: SUBJECT.trackPiece, id: String(index) };
+}
+
+function placementName(pose: TaggedPose, names: EditSubjectNames): string {
+  return pose.name ?? names.placement(pose.refId);
+}
+
+function keptPlacementChange(kind: EditKind, subject: Subject): Change {
+  return kind === "label"
+    ? { kind: "extension", code: CHANGE.labelled, subjects: [subject] }
+    : { kind: "moved", subject };
+}
+
+function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
+  for (const { from, to, added, removed } of edit.changes) {
+    const before = from && removed ? placementSubject(removed, placementName(from, names)) : null;
+    const after = to && added ? placementSubject(added, placementName(to, names)) : null;
+    if (before && after) {
+      out.push(
+        from?.refId === to?.refId
+          ? keptPlacementChange(edit.kind, after)
+          : { kind: "replaced", subject: before, by: after },
+      );
+    } else if (after) out.push({ kind: "added", subject: after });
+    else if (before) out.push({ kind: "removed", subject: before });
+  }
+}
+
+function trainChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
+  for (const { from, to, added, removed } of edit.consists) {
+    const subject = (handle: ConsistHandle, pose: ConsistPose): Subject => ({
+      kind: SUBJECT.train,
+      id: names.trainId(handle),
+      name: names.train(pose),
+    });
+    const before = from && removed ? subject(removed, from) : null;
+    const after = to && added ? subject(added, to) : null;
+    if (before && after) out.push({ kind: "moved", subject: after });
+    else if (after) out.push({ kind: "added", subject: after });
+    else if (before) out.push({ kind: "removed", subject: before });
+  }
+}
+
+function trackChanges(edit: AppliedEdit, out: Change[]): void {
+  const lifted = new Map(edit.track.lift.map((piece) => [piece.index, piece]));
+  for (const laid of edit.track.lay) {
+    const was = lifted.get(laid.index);
+    lifted.delete(laid.index);
+    if (!was) out.push({ kind: "added", subject: pieceSubject(laid) });
+    else if (was.piece === laid.piece) out.push({ kind: "moved", subject: pieceSubject(laid) });
+    else out.push({ kind: "replaced", subject: pieceSubject(was), by: pieceSubject(laid) });
+  }
+  for (const piece of lifted.values()) out.push({ kind: "removed", subject: pieceSubject(piece) });
+}
+
+const GROUP_CHANGES: Readonly<
+  Record<GroupAction, { readonly code: ChangeCode; readonly named: "before" | "after" }>
+> = {
+  group: { code: CHANGE.grouped, named: "after" },
+  ungroup: { code: CHANGE.ungrouped, named: "before" },
+  label: { code: CHANGE.labelled, named: "after" },
+};
+
+function documentChanges(edit: AppliedEdit, out: Change[]): void {
+  if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
+  if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
+  if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
+  if (edit.layers) {
+    const name = edit.layers.after.layer(edit.layers.layer)?.name;
+    const layer: Subject = {
+      kind: SUBJECT.layer,
+      id: String(edit.layers.layer),
+      ...(name === undefined ? {} : { name }),
+    };
+    out.push({ kind: "extension", code: CHANGE.layerEdited, subjects: [layer] });
+  }
+  if (edit.groups) {
+    const { code, named } = GROUP_CHANGES[edit.groups.action];
+    const groups = edit.groups[named];
+    out.push({
+      kind: "extension",
+      code,
+      subjects: edit.groups.groups.map((id) => {
+        const name = groups.group(id)?.name;
+        return { kind: SUBJECT.group, id: String(id), ...(name === undefined ? {} : { name }) };
+      }),
+    });
+  }
+}
+
+export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+  const changes: Change[] = [];
+  placementChanges(edit, names, changes);
+  trainChanges(edit, names, changes);
+  trackChanges(edit, changes);
+  documentChanges(edit, changes);
+  return changes;
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+}
+
+const LAYER_ACTIONS: Readonly<Record<LayerAction, readonly [string, string]>> = {
+  create: ["New layer", "Made layer"],
+  rename: ["Rename layer to", "Renamed layer to"],
+  move: ["Reorder layer", "Reordered layer"],
+  show: ["Show layer", "Showed layer"],
+  hide: ["Hide layer", "Hid layer"],
+  lock: ["Lock layer", "Locked layer"],
+  unlock: ["Unlock layer", "Unlocked layer"],
+  opacity: ["Set the opacity of layer", "Set the opacity of layer"],
+};
+
+const GROUP_ACTIONS: Readonly<Record<GroupAction, readonly [string, string]>> = {
+  group: ["Group as", "Grouped as"],
+  ungroup: ["Ungroup", "Ungrouped"],
+  label: ["Set the name and owner of group", "Set the name and owner of group"],
+};
+
+function quoted(names: ReadonlyArray<string>): string {
+  return names.map((name) => `"${name}"`).join(", ");
+}
+
+export function editAction(summary: EditSummary): OutcomeAction {
+  switch (summary.kind) {
+    case "place":
+      return { name: "Place", done: "Placed" };
+    case "fill":
+      return { name: "Fill", done: "Filled" };
+    case "replace":
+      return {
+        name: "Replace",
+        done: "Replaced",
+        object: counted(summary.placements, "placed copy", "placed copies"),
+      };
+    case "rotate":
+      return { name: "Rotate", done: "Rotated" };
+    case "move":
+      return { name: "Move", done: "Moved" };
+    case "remove":
+      return { name: "Delete", done: "Deleted" };
+    case "lay-track":
+      return { name: "Lay", done: "Laid" };
+    case "throw-switch":
+      return {
+        name: "Throw",
+        done: "Threw",
+        object: counted(summary.switches.length, "switch", "switches"),
+      };
+    case "plan":
+      return { name: "Edit the plan", done: "Edited the plan", object: "" };
+    case "note":
+      return { name: "Edit notes", done: "Edited notes", object: "" };
+    case "event":
+      return { name: "Edit event details", done: "Edited event details", object: "" };
+    case "label":
+      return { name: "Set the name and owner of", done: "Set the name and owner of" };
+    case "open-plan":
+      return {
+        name: "Open a plan with",
+        done: "Opened a plan with",
+        object: `${counted(summary.placements, "model", "models")} and ${counted(summary.pieces, "track piece", "track pieces")}`,
+      };
+    case "layer": {
+      const [name, done] = LAYER_ACTIONS[summary.action];
+      return { name, done, object: quoted([summary.name]) };
+    }
+    case "group": {
+      const [name, done] = GROUP_ACTIONS[summary.action];
+      return { name, done, object: quoted(summary.names) };
+    }
+    default: {
+      const unhandled: never = summary;
+      throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
