@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type TrackEnd } from "./editor-page.ts";
+import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM, type TrackEnd } from "./editor-page.ts";
 
 const CROSSING = "ldraw:32087";
 const STRAIGHT = "ldraw:74746";
@@ -8,6 +8,10 @@ const STUD = 20;
 const HALF_TURN = 8;
 const LINES_APART = 32 * STUD;
 const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1"]);
+const SIX_WIDE_TRACK = "track:ldraw:53401";
+const PRESSED_DRAG_STEPS = 8;
+const SMART_TRACK_DOES = "Lays a real crossing or switch where a drawn run meets laid track.";
+const SMART_TRACK_OFF = "Smart track off: a drawn run stops where it meets laid track";
 const USERS_YARD = new URL(
   "../../../packages/import/test-data/my-twin-line-yard.ldr",
   import.meta.url,
@@ -51,6 +55,45 @@ test("with Smart track on, a stroke across laid track lays the 9V crossing in pl
   expect(await refs(editor)).not.toContain(CROSSING);
   expect(stopped.pieces).toBeLessThan(crossed.pieces);
   expect(await editor.toolHint()).toContain("would cross the track laid there");
+});
+
+test('the Draw track section says whether Smart track is on and what it does, S says so as it turns it off, and with it off a stroke across or pressed on a laid 6 Studs Wide run says "Smart track is off (S)"', async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.choose(SIX_WIDE_TRACK);
+  const run = await editor.dragTrack({ x: -640, z: 0 }, { x: 640, z: 0 });
+  const panel = page.locator(".track-tool-section");
+  const toggle = panel.locator('[data-action="toggle-smart-track"]');
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(panel).toContainText(SMART_TRACK_DOES);
+  await editor.press("s");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".toast p")).toHaveText(SMART_TRACK_OFF);
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
+  await expect(page.locator(`.palette [data-item="${TRACK_ITEM}"]`)).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await editor.dragTrack({ x: 8 * STUD, z: -640 }, { x: 8 * STUD, z: 640 });
+  const across = await editor.toolHint();
+  await editor.undo();
+  const press = await editor.screenOf({ x: -4 * STUD, z: 0 });
+  const away = await editor.screenOf({ x: -4 * STUD, z: 640 });
+  await page.mouse.move(press.sx, press.sy);
+  await page.mouse.down();
+  for (let step = 1; step <= PRESSED_DRAG_STEPS; step++) {
+    const t = step / PRESSED_DRAG_STEPS;
+    await page.mouse.move(press.sx + (away.sx - press.sx) * t, press.sy + (away.sy - press.sy) * t);
+  }
+  const pressedHint = await editor.toolHint();
+  await page.mouse.up();
+
+  expect(run).toMatchObject({ lastCommit: "laid", pieces: 4, openEnds: 2 });
+  expect(across).toContain("would cross the track laid there; Smart track is off (S)");
+  expect(pressedHint).toContain("would cross the track laid there; Smart track is off (S)");
+  expect((await editor.trackCounts()).pieces).toBe(run.pieces);
 });
 
 test("never cuts into the track of a user's own layout imported from their .ldr, and from its open end lays a crossing through laid track that joins the layout exactly", async ({

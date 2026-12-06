@@ -169,6 +169,12 @@ describe("run scope", () => {
     expect(scopeOf(["clippy.toml"])).toMatchObject({ verifyRust: true });
   });
 
+  it("runs verify's pipeline checks and the e2e shards, without the library jobs, for a change to the shipped starters alone", () => {
+    expect(
+      scopeOf(["apps/web/starters/starters.json", "apps/web/starters/train-loop/manifest.json"]),
+    ).toEqual({ ...CODE_ONLY, verifyPipeline: true, e2e: true });
+  });
+
   it.each([
     "tools/asset-pipeline/src/cli.ts",
     "packages/import/src/index.ts",

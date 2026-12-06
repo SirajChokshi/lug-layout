@@ -96,7 +96,10 @@ export type {
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
+  LabelTarget,
   SelectionItemView,
+  SelectionLabelPatch,
+  SelectionLabels,
   SelectionTally,
   SelectionView,
   TrackSelectionView,
@@ -167,9 +170,11 @@ export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   freeTableName,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
@@ -184,6 +189,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type IsolatedLoopView,
   type MarkedEndView,
   type NewPlan,
   type PlanPatch,
@@ -218,6 +224,11 @@ export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export {
+  CONTRIBUTOR_COLORS,
+  type ContributorPatch,
+  type IContributorRoster,
+} from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,
   LAYER_NAME_MAX_LENGTH,
@@ -301,6 +312,7 @@ export type {
   LduRect,
   MarkedEndCounts,
   MmRect,
+  PieceBox,
   PlacementKey,
   PlanCheck,
   PlanAisle,
@@ -348,6 +360,7 @@ export {
   EVENT_DETAILS,
   LAYOUT_SIZE,
   LAYER_SERVICE,
+  CONTRIBUTOR_ROSTER,
   HOTBAR,
   INPUT_CONTROLLER,
   NOTICES,
@@ -356,6 +369,7 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
 export type {
   ISwitchRoutes,
   SwitchRouteLegView,
@@ -377,7 +391,6 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
-export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -503,6 +516,7 @@ export {
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export { SMART_TRACK_DOES } from "./edit/smart-track-text.ts";
 export {
   hotbarView,
   itemCaption,
@@ -661,9 +675,14 @@ export type {
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
-export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogRow } from "./catalog/catalog-results.ts";
 export { libraryPartItem } from "./catalog/library-part-placer.ts";
-export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
+export type {
+  LibraryPartHit,
+  LibraryPartShelf,
+  LibraryPartView,
+} from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,
   LibrarySearchStatus,
@@ -677,6 +696,7 @@ export type {
 } from "./catalog/library-part-placer.ts";
 export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
+export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
