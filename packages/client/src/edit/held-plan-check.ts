@@ -50,13 +50,21 @@ function clearFacts(facts: HeldPlanFacts): void {
   facts.reach = false;
 }
 
+interface OverhangSource {
+  readonly overhangShownMm: number;
+}
+
+const SHOWN_NOW = 0;
+const SHOWN_BEFORE = 1;
+const SHOWN_NEXT = 2;
+
 class HintTally {
-  overhangMm = 0;
+  readonly overhangMm = new Float64Array(1);
   offTables = false;
   readonly flags = new Map<FlagHint, boolean>(HINT_ORDER.map((kind) => [kind, false]));
 
   clear(): void {
-    this.overhangMm = 0;
+    this.overhangMm[0] = 0;
     this.offTables = false;
     for (let i = 0; i < HINT_ORDER.length; i++) this.flags.set(HINT_ORDER[i] ?? "obstacle", false);
   }
@@ -66,7 +74,7 @@ class HintTally {
       case "fit":
         if (!isOffTable(issue)) this.flags.set("obstacle", true);
         else if (issue.entirelyOffTables) this.offTables = true;
-        else this.overhangMm = Math.max(this.overhangMm, issue.overhangShownMm);
+        else this.tallyOverhang(issue);
         break;
       case "seam":
         this.flags.set("seam", true);
@@ -85,19 +93,23 @@ class HintTally {
   addFacts(facts: HeldPlanFacts): void {
     if (facts.obstacle) this.flags.set("obstacle", true);
     if (facts.offTables) this.offTables = true;
-    this.overhangMm = Math.max(this.overhangMm, facts.overhangShownMm);
+    this.tallyOverhang(facts);
     if (facts.seam) this.flags.set("seam", true);
     if (facts.reach) this.flags.set("reach", true);
     if (facts.planEdge) this.flags.set("planEdge", true);
   }
 
-  matches(hints: ReadonlyArray<HeldPlanHint>): boolean {
+  private tallyOverhang(source: OverhangSource): void {
+    this.overhangMm[0] = Math.max(this.overhangMm[0] ?? 0, source.overhangShownMm);
+  }
+
+  matches(hints: ReadonlyArray<HeldPlanHint>, shownMm: Float64Array, slot: number): boolean {
     let index = 0;
     const size = hints[index];
-    if (this.offTables || this.overhangMm > 0) {
+    if (this.offTables || (this.overhangMm[0] ?? 0) > 0) {
       if (size === undefined) return false;
       if (this.offTables ? size.kind !== "offTables" : size.kind !== "overhang") return false;
-      if (size.kind === "overhang" && size.mm !== this.overhangMm) return false;
+      if (size.kind === "overhang" && shownMm[slot] !== this.overhangMm[0]) return false;
       index++;
     }
     for (let i = 0; i < HINT_ORDER.length; i++) {
@@ -112,7 +124,9 @@ class HintTally {
   hints(): ReadonlyArray<HeldPlanHint> {
     const hints: HeldPlanHint[] = [];
     if (this.offTables) hints.push({ kind: "offTables" });
-    else if (this.overhangMm > 0) hints.push({ kind: "overhang", mm: this.overhangMm });
+    else if ((this.overhangMm[0] ?? 0) > 0) {
+      hints.push({ kind: "overhang", mm: this.overhangMm[0] ?? 0 });
+    }
     for (const kind of HINT_ORDER) if (this.flags.get(kind) === true) hints.push({ kind });
     return hints.length === 0 ? NO_HELD_PLAN_HINTS : hints;
   }
@@ -142,6 +156,7 @@ export class HeldPlanCheck {
   private localBody: Float64Array | null = null;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private before: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
+  private readonly shownMm = new Float64Array(3);
 
   constructor(
     private readonly carriedTrack: CarriedTrackSource,
@@ -174,9 +189,13 @@ export class HeldPlanCheck {
     pose.yPlates = yPlates;
     pose.rot = rot;
     this.evaluate(placeable, regions);
-    const { tally } = this;
-    if (tally.matches(this.hints)) return this.hints;
-    const recalled = tally.matches(this.before) ? this.before : tally.hints();
+    const { tally, shownMm } = this;
+    if (tally.matches(this.hints, shownMm, SHOWN_NOW)) return this.hints;
+    const fromBefore = tally.matches(this.before, shownMm, SHOWN_BEFORE);
+    const recalled = fromBefore ? this.before : tally.hints();
+    shownMm[SHOWN_NEXT] = fromBefore ? (shownMm[SHOWN_BEFORE] ?? 0) : (tally.overhangMm[0] ?? 0);
+    shownMm[SHOWN_BEFORE] = shownMm[SHOWN_NOW] ?? 0;
+    shownMm[SHOWN_NOW] = shownMm[SHOWN_NEXT] ?? 0;
     this.before = this.hints;
     this.hints = recalled;
     return recalled;

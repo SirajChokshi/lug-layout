@@ -19,6 +19,8 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { HeldPlanHint } from "./held-plan-hint.ts";
 import type { Placeable } from "./placeable.ts";
+import { NO_INSTANCES } from "./placed-chunks.ts";
+import { PlanShapes } from "./plan-shapes.ts";
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;
@@ -92,6 +94,25 @@ const TABLE_HEIGHT_MM = 750;
 const NO_REACH_LIMIT_MM = 100_000;
 const RECT_FLOATS = 4;
 
+const MY_TWO_FEET = [
+  "0 my-two-feet.ldr, a user's own table of official parts standing on two 2 x 2 feet",
+  "0 Name: my-two-feet.ldr",
+  "0 Author: lug-layout tests, after screening's two-feet model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 -40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 4 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "",
+].join("\n");
+const MY_NARROW_FOOT = [
+  "0 my-narrow-foot.ldr, a user's own 6 x 6 plate of official parts on one offset 2 x 2 foot",
+  "0 Name: my-narrow-foot.ldr",
+  "0 Author: lug-layout tests, after screening's narrow-foot model",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 4 40 0 20 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 15 0 -8 0 1 0 0 0 1 0 0 0 1 3958.dat",
+  "",
+].join("\n");
 interface Started {
   readonly check: HeldPlanCheck;
   readonly plans: IPlanService;
@@ -118,6 +139,8 @@ async function started(): Promise<Started> {
   for (const [name, text] of [
     ["my-cottage.ldr", MY_COTTAGE],
     ["my-siding.ldr", MY_SIDING],
+    ["my-two-feet.ldr", MY_TWO_FEET],
+    ["my-narrow-foot.ldr", MY_NARROW_FOOT],
   ] as const) {
     const imported = await editor.importModelFile({ name, bytes: new TextEncoder().encode(text) });
     expect(imported).toBe(true);
@@ -326,6 +349,96 @@ it.each(LAYOUTS)(
     const region = regions[0];
     if (region === undefined) throw new Error("the plan has no table region");
     const spots = spotsAcrossTheFrontEdge(region);
+
+    const measured = allocationPerMove(check, placeable, spots, regions);
+
+    expect({
+      ...measured,
+      hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
+    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
+  },
+  240_000,
+);
+
+function footingFront(placeable: Placeable): number {
+  const shape = new PlanShapes().of(placeable, 0, NO_INSTANCES);
+  if (shape === null) throw new Error(`${placeable.id} has no plan shape`);
+  const { footing } = shape;
+  let front = Number.NEGATIVE_INFINITY;
+  for (let at = 0; at < footing.length; at += RECT_FLOATS)
+    front = Math.max(front, footing[at + 3] ?? front);
+  return front;
+}
+
+const FRONT_TABLE: ReadonlyArray<TableMm> = [{ x: 1000, z: 1000, width: 1000, depth: 750 }];
+const FRACTION_PAST_THE_EDGE_LDU = 6;
+
+interface FractionalLayout {
+  readonly layout: string;
+  readonly model: string;
+  readonly tables: ReadonlyArray<TableMm>;
+  readonly spots: (x: number, flushZ: number) => readonly [Spot, Spot];
+  readonly hints: ReadonlyArray<ReadonlyArray<HeldPlanHint>>;
+}
+
+const flushThenPast = (x: number, flushZ: number): readonly [Spot, Spot] => [
+  { x, z: flushZ },
+  { x, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+];
+
+const pastAtTwoStuds = (x: number, flushZ: number): readonly [Spot, Spot] => [
+  { x, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+  { x: x + STUD_LDU, z: flushZ + FRACTION_PAST_THE_EDGE_LDU },
+];
+
+const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
+  {
+    layout: "two abutting tables, on their seam, flush with the front edge and then 6 LDU past it",
+    model: "my-cottage.ldr",
+    tables: ABUTTING_TABLES,
+    spots: flushThenPast,
+    hints: [[{ kind: "seam" }], [{ kind: "overhang", mm: 2.4 }, { kind: "seam" }]],
+  },
+  {
+    layout: "one table, its feet flush with the front edge and then 6 LDU past it",
+    model: "my-two-feet.ldr",
+    tables: FRONT_TABLE,
+    spots: flushThenPast,
+    hints: [[], [{ kind: "overhang", mm: 2.4 }]],
+  },
+  {
+    layout: "one table, its foot 6 LDU past the front edge at two spots a stud apart",
+    model: "my-narrow-foot.ldr",
+    tables: FRONT_TABLE,
+    spots: pastAtTwoStuds,
+    hints: [[{ kind: "overhang", mm: 2.4 }], [{ kind: "overhang", mm: 2.4 }]],
+  },
+];
+
+it.each(FRACTIONAL_LAYOUTS)(
+  "checks $model held across $layout, a fraction of a millimetre over, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
+  async ({ model: name, tables, spots: spotsAt, hints }) => {
+    const { check, plans, models } = await started();
+    const placeable = model(models, name);
+    const planId = plans.createPlan({
+      name: "Hall",
+      roomWidthMm: ROOM_WIDTH_MM,
+      roomDepthMm: ROOM_DEPTH_MM,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    tables.forEach((rect, index) =>
+      plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
+    );
+    plans.updatePlan(planId, { maxReachMm: NO_REACH_LIMIT_MM });
+    const regions = plans.tableRegions();
+    const region = regions[0];
+    if (region === undefined) throw new Error("the plan has no table region");
+    const edges = region.coverage.surfaceEdges;
+    const minX = edges[0] ?? 0;
+    const maxX = edges[2] ?? 0;
+    const x = onStud(edges.length > RECT_FLOATS ? maxX : (minX + maxX) / 2);
+    const spots = spotsAt(x, (edges[3] ?? 0) - footingFront(placeable));
 
     const measured = allocationPerMove(check, placeable, spots, regions);
 
