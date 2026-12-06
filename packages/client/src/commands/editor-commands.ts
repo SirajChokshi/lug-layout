@@ -83,6 +83,7 @@ export type EditorActionId =
   | "zoom-out"
   | "toggle-joins"
   | "toggle-grid"
+  | "toggle-shadows"
   | "toggle-placement-mode"
   | "cycle-tier"
   | "measure-frames";
@@ -699,6 +700,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle grid ground table floor studs lines guides",
   },
   {
+    id: "toggle-shadows",
+    title: "Show shadows",
+    group: "View",
+    keys: [],
+    keywords: "toggle shadows sun light shade depth quality performance",
+  },
+  {
     id: "toggle-showcase",
     title: "Showcase view",
     group: "View",
@@ -910,6 +918,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "toggle-joins") return snapshot.showJoins;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
+  if (id === "toggle-shadows") return snapshot.shadows;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
   if (id === "pick-track-only") return snapshot.selectionFilter.kinds === "track";
   if (id === "pick-models-only") return snapshot.selectionFilter.kinds === "models";
@@ -937,6 +946,7 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "zoom-out",
   "toggle-joins",
   "toggle-grid",
+  "toggle-shadows",
 ]);
 
 const TOOL_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
@@ -1253,6 +1263,7 @@ export function commandEnabled(
     case "ruler-tool":
     case "toggle-joins":
     case "toggle-grid":
+    case "toggle-shadows":
     case "cycle-tier":
     case "measure-frames":
       return true;
@@ -1537,6 +1548,9 @@ export function runEditorAction(
       return;
     case "toggle-grid":
       editor.setShowGrid(!editor.snapshot().showGrid);
+      return;
+    case "toggle-shadows":
+      editor.setShadows(!editor.snapshot().shadows);
       return;
     case "toggle-placement-mode":
       togglePlacementMode(editor);

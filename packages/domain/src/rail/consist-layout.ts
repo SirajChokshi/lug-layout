@@ -1,4 +1,4 @@
-import { isLatticePose, isRot90, type Pose16 } from "@brr/math";
+import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 
 export interface LaidPieceRef {
   readonly kind: "laid";
@@ -66,7 +66,7 @@ function pieceProblem(track: TrackPieceRef): string | null {
       if (!isCount(carrier.refId) || !isCount(carrier.colorId)) {
         return "the model carrying its track has no catalog ref";
       }
-      if (!isLatticePose(carrier.x, carrier.z, carrier.yPlates) || !isRot90(carrier.rot)) {
+      if (!isPlacementPose(carrier.x, carrier.z, carrier.yPlates, carrier.rot)) {
         return "the model carrying its track is not at a lattice pose";
       }
       return null;
