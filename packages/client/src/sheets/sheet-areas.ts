@@ -1,5 +1,5 @@
 import type { LduRect, TableTop } from "@brr/domain";
-import type { PlanSheet, SheetPlacement } from "../plan/plan-sheet.ts";
+import type { PlanSheet, SheetNote, SheetPlacement } from "../plan/plan-sheet.ts";
 import { drawableRings, noteBounds, rectsMeet, ringsBounds } from "./plan-drawing.ts";
 
 export type SheetArea =
@@ -87,6 +87,148 @@ function onTable(
   return sheet.placements.filter((placement) => standsOn(placement, table, tables));
 }
 
+type Spot = readonly [number, number];
+
+function strictlyInside([x, z]: Spot, rect: LduRect): boolean {
+  return x > rect.minX && x < rect.maxX && z > rect.minZ && z < rect.maxZ;
+}
+
+function onOrInside([x, z]: Spot, rect: LduRect): boolean {
+  return x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
+}
+
+function clippedToEdge(
+  polygon: ReadonlyArray<Spot>,
+  inside: (spot: Spot) => boolean,
+  crossing: (from: Spot, to: Spot) => Spot,
+): Spot[] {
+  const clipped: Spot[] = [];
+  polygon.forEach((spot, index) => {
+    const previous = polygon[(index + polygon.length - 1) % polygon.length] ?? spot;
+    if (inside(spot)) {
+      if (!inside(previous)) clipped.push(crossing(previous, spot));
+      clipped.push(spot);
+    } else if (inside(previous)) {
+      clipped.push(crossing(previous, spot));
+    }
+  });
+  return clipped;
+}
+
+function atX(x: number): (from: Spot, to: Spot) => Spot {
+  return ([x0, z0], [x1, z1]) => [x, z0 + ((z1 - z0) * (x - x0)) / (x1 - x0)];
+}
+
+function atZ(z: number): (from: Spot, to: Spot) => Spot {
+  return ([x0, z0], [x1, z1]) => [x0 + ((x1 - x0) * (z - z0)) / (z1 - z0), z];
+}
+
+function areaOf(polygon: ReadonlyArray<Spot>): number {
+  let twice = 0;
+  polygon.forEach(([x0, z0], index) => {
+    const [x1, z1] = polygon[(index + 1) % polygon.length] ?? [x0, z0];
+    twice += x0 * z1 - x1 * z0;
+  });
+  return Math.abs(twice) / 2;
+}
+
+function zoneOverlapsInside(outline: ReadonlyArray<Spot>, rect: LduRect): boolean {
+  let clipped: Spot[] = [...outline];
+  clipped = clippedToEdge(clipped, ([x]) => x >= rect.minX, atX(rect.minX));
+  clipped = clippedToEdge(clipped, ([x]) => x <= rect.maxX, atX(rect.maxX));
+  clipped = clippedToEdge(clipped, ([, z]) => z >= rect.minZ, atZ(rect.minZ));
+  clipped = clippedToEdge(clipped, ([, z]) => z <= rect.maxZ, atZ(rect.maxZ));
+  return clipped.length >= 3 && areaOf(clipped) > 0;
+}
+
+function rulerOverlapsInside([x0, z0]: Spot, [x1, z1]: Spot, rect: LduRect): boolean {
+  let enter = 0;
+  let leave = 1;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  for (const [p, q] of [
+    [-dx, x0 - rect.minX],
+    [dx, rect.maxX - x0],
+    [-dz, z0 - rect.minZ],
+    [dz, rect.maxZ - z0],
+  ] as const) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else if (p < 0) {
+      enter = Math.max(enter, q / p);
+    } else {
+      leave = Math.min(leave, q / p);
+    }
+  }
+  if (enter >= leave) return false;
+  const middle = (enter + leave) / 2;
+  return strictlyInside([x0 + dx * middle, z0 + dz * middle], rect);
+}
+
+function overlapsInside(note: SheetNote, rect: LduRect): boolean {
+  switch (note.kind) {
+    case "zone":
+      return zoneOverlapsInside(note.outline, rect);
+    case "text":
+      return strictlyInside([note.x, note.z], rect);
+    case "ruler":
+      return rulerOverlapsInside(note.from, note.to, rect);
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled sheet note ${String(unhandled)}`);
+    }
+  }
+}
+
+function anchorOf(note: SheetNote): Spot {
+  switch (note.kind) {
+    case "zone": {
+      const bounds = noteBounds(note);
+      return [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
+    }
+    case "text":
+      return [note.x, note.z];
+    case "ruler":
+      return [(note.from[0] + note.to[0]) / 2, (note.from[1] + note.to[1]) / 2];
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled sheet note ${String(unhandled)}`);
+    }
+  }
+}
+
+function tablesOfNote(note: SheetNote, tables: ReadonlyArray<TableTop>): ReadonlyArray<TableTop> {
+  const inside = tables.filter((table) => overlapsInside(note, table.surface));
+  if (inside.length > 0) return inside;
+  const touched = tables.find((table) => rectsMeet(table.surface, noteBounds(note)));
+  return touched ? [touched] : [];
+}
+
+function textTableOf(note: SheetNote, owners: ReadonlyArray<TableTop>): TableTop | undefined {
+  const anchor = anchorOf(note);
+  return (
+    owners.find((table) => strictlyInside(anchor, table.surface)) ??
+    owners.find((table) => onOrInside(anchor, table.surface)) ??
+    owners[0]
+  );
+}
+
+function withoutText(note: SheetNote): SheetNote {
+  return note.kind === "text" ? note : { ...note, textElsewhere: true };
+}
+
+function notesOnTable(
+  sheet: PlanSheet,
+  table: TableTop,
+  tables: ReadonlyArray<TableTop>,
+): PlanSheet["notes"] {
+  return sheet.notes.flatMap((note) => {
+    const owners = tablesOfNote(note, tables);
+    if (!owners.includes(table)) return [];
+    return [textTableOf(note, owners) === table ? note : withoutText(note)];
+  });
+}
+
 function notesReaching(sheet: PlanSheet, crop: LduRect | null): PlanSheet["notes"] {
   return crop === null
     ? sheet.notes
@@ -102,7 +244,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
     sheet: {
       ...sheet,
       placements,
-      notes: notesReaching(sheet, crop),
+      notes: notesOnTable(sheet, table, tables),
       verdict: {
         ...sheet.verdict,
         problems: sheet.verdict.problems.filter((problem) =>

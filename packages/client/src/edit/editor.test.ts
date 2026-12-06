@@ -25337,6 +25337,44 @@ describe("imported models kept with the world", () => {
   }, 240_000);
 });
 
+const NOTES_ROW = "Zone, label or ruler";
+
+async function tableSetupSheets(
+  container: Container,
+  editor: IEditor,
+  planId: string,
+  notes: ReadonlyArray<string>,
+) {
+  const setup = container
+    .get(SHEET_SETS)
+    .sets(planId)
+    .find((set) => set.name === "Table setup sheets");
+  if (!setup) throw new Error("the plan has no table setup sheets");
+  const { layout, ...selection } = setup;
+  const file = written(
+    await container
+      .get(PLAN_SHEET_SERVICE)
+      .download(editor, planId, { selection, layout, format: "svg" }),
+  );
+  const zip = await readZip(file.bytes);
+  const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+    const svg = new TextDecoder().decode(bytes);
+    return {
+      table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
+      texts: sheetTexts(svg),
+    };
+  });
+  return ["Table 1", "Table 2"].map((table) => {
+    const texts = pages.filter((page) => page.table === table).flatMap((page) => page.texts);
+    return {
+      table,
+      scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+      notes: notes.filter((note) => texts.includes(note)),
+      notesRow: texts.includes(NOTES_ROW),
+    };
+  });
+}
+
 describe("notes on sheets", () => {
   it("prints the zones, labels and rulers of shown notes layers on a plan sheet beside a user's own cottage, a zone with its owner, and leaves them off once their layer is hidden", async () => {
     const { editor, backend, container } = await startEditor(
@@ -25429,36 +25467,11 @@ describe("notes on sheets", () => {
     await place(cottage, 1920, 0);
     editor.chooseItem(null);
     await supportChecked(editor);
-    const setup = container
-      .get(SHEET_SETS)
-      .sets(planId)
-      .find((set) => set.name === "Table setup sheets");
-    if (!setup) throw new Error("the plan has no table setup sheets");
-    const { layout, ...selection } = setup;
     const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
-    const perTable = async () => {
-      const file = written(
-        await container
-          .get(PLAN_SHEET_SERVICE)
-          .download(editor, planId, { selection, layout, format: "svg" }),
+    const perTable = async () =>
+      (await tableSetupSheets(container, editor, planId, notes)).map(
+        ({ table, scale, notes: printed }) => ({ table, scale, notes: printed }),
       );
-      const zip = await readZip(file.bytes);
-      const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
-        const svg = new TextDecoder().decode(bytes);
-        return {
-          table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
-          texts: sheetTexts(svg),
-        };
-      });
-      return ["Table 1", "Table 2"].map((table) => {
-        const texts = pages.filter((page) => page.table === table).flatMap((page) => page.texts);
-        return {
-          table,
-          scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
-          notes: notes.filter((note) => texts.includes(note)),
-        };
-      });
-    };
     const withoutNotes = await perTable();
     const priya = roster.add("Priya");
     if (!priya.ok) throw new Error("Priya wasn't added");
@@ -25512,6 +25525,77 @@ describe("notes on sheets", () => {
         { table: "Table 2", scale: "1:5", notes: [] },
       ],
       wholeRoom: notes,
+    });
+  }, 240_000);
+
+  it("keeps a table's setup sheet free of a note on the joined table beside it that only touches their seam, at the scale it has without notes, and prints a ruler lying on the seam whole on the first table's sheet only, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 640, minZ: -640, maxX: 1920, maxZ: 640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1280, 0);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const notes = ["Dev's module", "60 studs · 48 cm"];
+    const sheets = () => tableSetupSheets(container, editor, planId, notes);
+    const withoutNotes = await sheets();
+    const zone = annotations.add({
+      kind: "zone",
+      layer: NOTES_LAYER.id,
+      name: "Dev's module",
+      color: "#1565c0",
+      outline: [
+        [640, -640],
+        [1920, -640],
+        [1920, 640],
+        [640, 640],
+      ],
+    });
+    const withTheZone = await sheets();
+    const ruler = annotations.add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: { on: "point", x: 640, z: -600 },
+      to: { on: "point", x: 640, z: 600 },
+      color: "#c62828",
+    });
+    const withTheSeamRuler = await sheets();
+
+    expect({
+      added: [zone.ok, ruler.ok],
+      withoutNotes,
+      withTheZone,
+      withTheSeamRuler,
+    }).toEqual({
+      added: [true, true],
+      withoutNotes: [
+        { table: "Table 1", scale: "1:5", notes: [], notesRow: false },
+        { table: "Table 2", scale: "1:5", notes: [], notesRow: false },
+      ],
+      withTheZone: [
+        { table: "Table 1", scale: "1:5", notes: [], notesRow: false },
+        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+      ],
+      withTheSeamRuler: [
+        { table: "Table 1", scale: "1:10", notes: ["60 studs · 48 cm"], notesRow: true },
+        { table: "Table 2", scale: "1:10", notes: ["Dev's module"], notesRow: true },
+      ],
     });
   }, 240_000);
 

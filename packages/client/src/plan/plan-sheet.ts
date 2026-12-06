@@ -65,6 +65,7 @@ export interface SheetZone {
   readonly owner: string | null;
   readonly color: string;
   readonly outline: ReadonlyArray<readonly [number, number]>;
+  readonly textElsewhere?: true;
 }
 
 export interface SheetLabel {
@@ -83,6 +84,7 @@ export interface SheetRuler {
   readonly from: readonly [number, number];
   readonly to: readonly [number, number];
   readonly length: string;
+  readonly textElsewhere?: true;
 }
 
 export type SheetNote = SheetZone | SheetLabel | SheetRuler;
