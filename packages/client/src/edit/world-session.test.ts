@@ -1277,7 +1277,7 @@ describe("print sheet sets", () => {
       failed,
       retried: { save: retried.world?.save, unsavedEdits: retried.unsavedEdits },
     }).toEqual({
-      names: ["Main plan", "Table plan", "Yard sheet"],
+      names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
       failed: "failed",
       retried: { save: "saved", unsavedEdits: false },
     });
