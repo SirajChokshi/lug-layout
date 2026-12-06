@@ -1,6 +1,7 @@
 import type {
   CameraSnapshot,
   EditorSnapshot,
+  IEditor,
   IEditorCamera,
   ScrollChoice,
   ShowcaseCommandId,
@@ -19,6 +20,7 @@ export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
 const SCROLL_CHOICES: ReadonlyArray<ScrollChoice> = ["auto", "zoom", "pan"];
 
 interface ViewControlsProps {
+  readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly snapshot: EditorSnapshot;
   readonly compact: boolean;
@@ -27,6 +29,7 @@ interface ViewControlsProps {
 }
 
 export function ViewControls({
+  editor,
   camera,
   snapshot,
   compact,
@@ -80,6 +83,17 @@ export function ViewControls({
       >
         <Icon name="focus" />
         Frame
+      </button>
+      <button
+        type="button"
+        data-action="toggle-shadows"
+        aria-pressed={snapshot.shadows}
+        disabled={plan}
+        title={snapshot.shadows ? "Hide shadows" : "Show shadows"}
+        onClick={() => editor.setShadows(!snapshot.shadows)}
+      >
+        <Icon name="shadows" />
+        <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
       <button
         type="button"

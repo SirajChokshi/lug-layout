@@ -12,7 +12,6 @@ import {
   type LatticePose,
   type LevelCrossing,
   type NetworkMember,
-  type PlacementHandle,
   type PlanDelta,
   type PlateHeights,
   type PlacedOutline,
@@ -77,6 +76,7 @@ import type {
   LayerVisibility,
   PlacedModels,
   PlacedModel,
+  PlanPose,
   RebuildReport,
 } from "./placed-chunks.ts";
 import {
@@ -206,7 +206,8 @@ export interface ITrackWorld extends PlanTrackSource {
     out: ClashOut,
   ): void;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null;
+  carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null;
+  carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
   carrierOf(piece: number): PlacedModel | null;
@@ -628,21 +629,32 @@ export class TrackWorld implements ITrackWorld {
     return parts;
   }
 
-  carriedTrackAt(placeable: Placeable, handle: PlacementHandle): CarriedTrackParts | null {
+  carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
+    const carried = this.modelTrack(placeable);
+    if (!this.track || !carried || carried.pieces.length === 0) return null;
+    const known = this.exactTrackParts.get(placeable.id);
+    if (known) return known;
+    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const instances = new Set<number>();
+    for (const piece of carried.pieces) {
+      if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
+    }
+    if (instances.size === 0) return null;
+    this.exactTrackParts.set(placeable.id, instances);
+    return instances;
+  }
+
+  carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null {
+    const instances = this.carriedInstances(placeable);
     const drawing = this.track;
     const carried = this.modelTrack(placeable);
-    const frame = latticeFrame(handle.x, handle.z, handle.rot);
-    if (!drawing || !carried || !frame) return null;
+    if (instances === null || !drawing || !carried) return null;
+    const frame = latticeFrame(at.x, at.z, at.rot);
+    if (!frame) return null;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const outlined = heldPieces(carried, frame, 0).filter(
       (piece) => piece.catalogIndex < catalogSize,
     );
-    if (outlined.length === 0) return null;
-    let instances = this.exactTrackParts.get(placeable.id);
-    if (!instances) {
-      instances = new Set(outlined.map((piece) => piece.instance));
-      this.exactTrackParts.set(placeable.id, instances);
-    }
     return {
       instances,
       outlines: outlined.map((piece) => drawing.outlineAt(piece.catalogIndex, piece.placement)),
@@ -937,7 +949,7 @@ export class TrackWorld implements ITrackWorld {
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);
-    if (this.track) drawing.useSystem(this.track.activeSystem);
+    if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;
   }
 
