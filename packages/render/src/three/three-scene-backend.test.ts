@@ -5,30 +5,34 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
+import { GCProfiler, getHeapSpaceStatistics, type HeapSpaceStatistics } from "node:v8";
 import {
   Box3,
   Color,
-  DirectionalLight,
+  InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
+  MathNode,
   Matrix4,
   Mesh,
+  MeshStandardNodeMaterial,
   Object3D,
   OrthographicCamera,
   SRGBColorSpace,
+  UniformNode,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
   type BufferGeometry,
   type PerspectiveCamera,
   type Camera,
+  type DirectionalLight,
   type LineSegments,
-  type MeshStandardNodeMaterial,
   type Node,
   type WebGPURenderer,
 } from "three/webgpu";
@@ -44,10 +48,12 @@ import type {
   NeededMeshListener,
   PartPalette,
   PlanOverlay,
+  TrackEndKind,
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
 import {
+  CAMERA_FOV_DEGREES,
   PERSPECTIVE_VIEW,
   RAY_FLOATS,
   RAY_NDC_FLOATS,
@@ -59,11 +65,18 @@ import {
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
-import { finishIndexOf } from "../scene-backend.ts";
+import {
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
+  finishIndexOf,
+} from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
-import { studBasisIndexOf } from "./instance-page.ts";
+import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
+import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
+import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
@@ -328,7 +341,7 @@ function frameDrawn(backend: ThreeSceneBackend): void {
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
-  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open" };
+  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open", widthLdu: null };
 }
 
 const VIEW_WIDTH_PX = 640;
@@ -418,6 +431,90 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
+});
+
+const LARGE_LAYOUT_LDU = 100 * CHUNK_LDU;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
+const TRACK_END_KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
+
+function slotWorldAt(geometry: InstancedBufferGeometry, slot: number): Matrix4 {
+  return new Matrix4().fromArray(
+    [0, 1, 2, 3].flatMap((column) => {
+      const attribute = geometry.getAttribute(`slotWorld${column}`);
+      return [
+        attribute.getX(slot),
+        attribute.getY(slot),
+        attribute.getZ(slot),
+        attribute.getW(slot),
+      ];
+    }),
+  );
+}
+
+function drawnArrowBox(geometry: InstancedBufferGeometry): Box3 {
+  const slotPart = geometry.getAttribute("slotPart");
+  const positions = geometry.getAttribute("position");
+  const rims = geometry.getAttribute("vertexRim");
+  const vertexParts = geometry.getAttribute("vertexPart");
+  const box = new Box3();
+  for (let slot = 0; slot < geometry.instanceCount; slot++) {
+    const world = slotWorldAt(geometry, slot);
+    for (let vertex = 0; vertex < positions.count; vertex++) {
+      if (vertexParts.getX(vertex) !== slotPart.getX(slot)) continue;
+      const surface = new Vector3().fromBufferAttribute(positions, vertex);
+      const rim = new Vector3().fromBufferAttribute(rims, vertex).add(surface);
+      box.expandByPoint(surface.applyMatrix4(world)).expandByPoint(rim.applyMatrix4(world));
+    }
+  }
+  if (box.isEmpty()) throw new Error("no track end arrow is shown");
+  return box;
+}
+
+function screenLengthPx(camera: Camera, from: Vector3, to: Vector3): number {
+  const a = from.clone().project(camera);
+  const b = to.clone().project(camera);
+  return Math.hypot(((b.x - a.x) * VIEW_WIDTH_PX) / 2, ((b.y - a.y) * VIEW_HEIGHT_PX) / 2);
+}
+
+it("keeps a track end's marker, in every state's shape with its outline, no larger on screen than the track end it marks when a large layout is fitted in 3D or in the 2D plan, and at its own size up close", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  const fittedEyeHeightLdu = LARGE_LAYOUT_LDU / 2 / Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
+  const onScreen = (look: () => void) => {
+    look();
+    const camera = backend["camera"];
+    const box = drawnArrowBox(drawnArrows(backend, camera));
+    const size = box.getSize(new Vector3());
+    const at = new Vector3(box.min.x, box.min.y, (box.min.z + box.max.z) / 2);
+    const arrowPx = Math.max(
+      screenLengthPx(camera, at, at.clone().setX(at.x + size.x)),
+      screenLengthPx(camera, at, at.clone().setZ(at.z + size.z)),
+    );
+    const endPx = screenLengthPx(camera, at, at.clone().setZ(at.z + TRACK_WIDTH_LDU));
+    return { arrowPx: Math.round(arrowPx), endPx: Math.round(endPx) };
+  };
+
+  const fitted = TRACK_END_KINDS.flatMap((kind) => {
+    backend.setTrackEnds([{ ...trackEnd(0), kind, widthLdu: TRACK_WIDTH_LDU }]);
+    return [
+      { kind, view: "3D", ...onScreen(() => showView(backend, 0, fittedEyeHeightLdu, 0, 0, 0, 1)) },
+      {
+        kind,
+        view: "plan",
+        ...onScreen(() =>
+          showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, LARGE_LAYOUT_LDU / 2),
+        ),
+      },
+    ];
+  });
+  backend.setTrackEnds([{ ...trackEnd(0), widthLdu: TRACK_WIDTH_LDU }]);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const closeUp = trackEndArrowPx(backend);
+  backend.setTrackEnds([trackEnd(0)]);
+  const closeUpWithoutWidth = trackEndArrowPx(backend);
+
+  expect(fitted.filter(({ arrowPx, endPx }) => arrowPx === 0 || arrowPx > endPx)).toEqual([]);
+  expect(closeUp).toBe(closeUpWithoutWidth);
 });
 
 function edgeMarker(minX: number, minZ = 0): EdgeMarker {
@@ -924,6 +1021,49 @@ it.each<ChunkTier>(["near", "mid"])(
   },
 );
 
+it("tiers a chunk that holds only studs, such as the far corner of a baseplate placed in the next chunk, by where its studs are", () => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  const studsOnly: ChunkInstances = {
+    originX: CHUNK_LDU,
+    originZ: CHUNK_LDU,
+    count: 0,
+    partIndex: new Uint16Array(0),
+    colorIndex: new Uint16Array(0),
+    matrices: new Float32Array(0),
+    studs: {
+      count: 1,
+      primitiveIndex: Uint8Array.of(0),
+      colorIndex: Uint16Array.of(0),
+      matrices: Float32Array.from(IDENTITY),
+    },
+  };
+  backend.setChunk(1, studsOnly);
+  const drawnStuds = () => drawnMeshes(backend).filter((mesh) => mesh instanceof StudMesh).length;
+
+  showView(backend, CHUNK_LDU, CLOSE_EYE_LDU, CHUNK_LDU, CHUNK_LDU, 0, CHUNK_LDU + 1);
+  const close = drawnStuds();
+  showView(backend, CHUNK_LDU, DISTANT_EYE_LDU, CHUNK_LDU, CHUNK_LDU, 0, CHUNK_LDU + 1);
+
+  expect({ close, distant: drawnStuds() }).toEqual({ close: 1, distant: 0 });
+});
+
+it("draws a chunk's studs while any of them could show detail, and skips them once even its nearest stud has faded flat", () => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  backend.setChunk(1, partsAndStudAt(0, 0));
+  const drawnStuds = () => drawnMeshes(backend).filter((mesh) => mesh instanceof StudMesh).length;
+  const focalPx = 480 / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
+  const eyeHeightAt = (pitchPx: number) => 20 + (20 * focalPx) / pitchPx;
+
+  showView(backend, 10, eyeHeightAt(STUD_FLAT_PITCH_PX + 0.5), 0, 10, 0, 1);
+  const fading = drawnStuds();
+  showView(backend, 10, eyeHeightAt(STUD_FLAT_PITCH_PX - 0.5), 0, 10, 0, 1);
+  const flat = drawnStuds();
+
+  expect({ fading, flat }).toEqual({ fading: 1, flat: 0 });
+});
+
 it("keeps edge ids when colours are appended, and refuses colours that change which colours share an look slot", () => {
   const backend = edgeBackend();
   backend.forceTier("near");
@@ -1076,6 +1216,161 @@ it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and m
     "glows, amber past the stage",
     "no glow, amber past the stage",
   ]);
+});
+
+function stageAmberFactors(emissive: Node | null, stageShown: Node): Node[] {
+  const found: Node[] = [];
+  emissive?.traverse((node) => {
+    if (!(node instanceof MathNode) || node.method !== "mix" || !node.cNode) return;
+    const factors: Node[] = [];
+    node.cNode.traverse((factor) => factors.push(factor));
+    if (factors.includes(stageShown)) found.push(...factors);
+  });
+  return found;
+}
+
+interface InstanceAmber {
+  readonly color: number;
+  readonly kind: "part" | "stud";
+  readonly amber: boolean;
+}
+
+function ghostInstanceAmber(backend: ThreeSceneBackend): InstanceAmber[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const stageShown = backend["ground"]["tableShown"];
+  const reads: InstanceAmber[] = [];
+  ghost?.traverse((object) => {
+    const onStud = object instanceof StudMesh;
+    if (!onStud && !(object instanceof ColorIndexedMesh)) return;
+    const factors = [object.material]
+      .flat()
+      .flatMap((material) =>
+        material instanceof MeshStandardNodeMaterial
+          ? stageAmberFactors(material.emissiveNode, stageShown)
+          : [],
+      );
+    let shared = factors.length > 0 ? 1 : 0;
+    for (const factor of factors) {
+      if (factor instanceof UniformNode && typeof factor.value === "number") shared *= factor.value;
+    }
+    const perPiece = factors.some(
+      (factor) => "property" in factor && factor.property === "userData.pieceStageAmber",
+    );
+    const pieceAmber: unknown = object.userData["pieceStageAmber"];
+    const pieceValues = pieceAmber instanceof InstancedBufferAttribute ? pieceAmber.array : null;
+    const colors = onStud
+      ? Array.from(
+          object.studBasisAndColorIndex.array,
+          (packed) => packed >>> STUD_COLOR_INDEX_SHIFT,
+        )
+      : Array.from(object.instanceColorIndex.array);
+    colors.forEach((color, i) => {
+      const piece = perPiece ? (pieceValues?.[i] ?? 0) : 1;
+      reads.push({ color, kind: onStud ? "stud" : "part", amber: shared * piece > 0 });
+    });
+  });
+  return reads;
+}
+
+function ghostStageAmber(backend: ThreeSceneBackend): string[] {
+  const reads = ghostInstanceAmber(backend).map(({ amber }) =>
+    amber ? "amber past the stage" : "no amber",
+  );
+  return [...new Set(reads)].toSorted();
+}
+
+it("never mixes the past-the-stage amber into a refused ghost, on any of its parts, while a fitting or warned ghost past the stage still takes it", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+  backend.placeGhost(160, 0, 0, 0);
+  const amberWhen = (tone: "fits" | "warns" | "refused") => {
+    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    return ghostStageAmber(backend);
+  };
+
+  expect({
+    fits: amberWhen("fits"),
+    warns: amberWhen("warns"),
+    refused: amberWhen("refused"),
+    fitsAgain: amberWhen("fits"),
+  }).toEqual({
+    fits: ["amber past the stage"],
+    warns: ["amber past the stage"],
+    refused: ["no amber"],
+    fitsAgain: ["amber past the stage"],
+  });
+});
+
+const COLOR_NAMES = new Map([
+  [PLASTIC_RED, "red"],
+  [CHROME_SILVER, "chrome"],
+  [GLOW, "glow"],
+]);
+
+function dragPreview(colorIndex: Uint16Array): ChunkInstances {
+  return {
+    ...coloured(colorIndex),
+    studs: {
+      count: colorIndex.length,
+      primitiveIndex: new Uint8Array(colorIndex.length),
+      colorIndex,
+      matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
+    },
+  };
+}
+
+it("leaves the past-the-stage amber off each refused piece of a track drag, its studs too, and keeps it on the pieces that lay and the ones that warn, whatever their colours, while the drag sends no verdict", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  const marks = Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN, GHOST_PART_WARNED);
+  const dragged = (refused: number, lays: number, warns: number) => {
+    backend.setGhost(dragPreview(Uint16Array.of(refused, lays, warns)), null, {
+      sprites: [],
+      parts: marks,
+      studs: marks,
+    });
+    backend.placeGhost(160, 0, 0, 0);
+    backend.setGhostVerdict(null);
+    return ghostInstanceAmber(backend)
+      .map(
+        ({ color, kind, amber }) =>
+          `${COLOR_NAMES.get(color)} ${kind}: ${amber ? "amber" : "no amber"}`,
+      )
+      .toSorted();
+  };
+
+  expect({
+    redRefused: dragged(PLASTIC_RED, GLOW, CHROME_SILVER),
+    chromeRefused: dragged(CHROME_SILVER, PLASTIC_RED, GLOW),
+  }).toEqual({
+    redRefused: [
+      "chrome part: amber",
+      "chrome stud: amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: no amber",
+      "red stud: no amber",
+    ],
+    chromeRefused: [
+      "chrome part: no amber",
+      "chrome stud: no amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: amber",
+      "red stud: amber",
+    ],
+  });
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
@@ -1689,7 +1984,24 @@ const SHADOWS_ONLY = {
   shadows: true,
   oit: false,
 } as const;
-const REST_FRAMES_ALLOWED = 3;
+const HARDWARE = false;
+const SOFTWARE = true;
+const TALL_COLUMN_LDU = 1_200;
+
+function standing(id: string, width: number, height: number): PartAsset {
+  return {
+    ...part(id, width),
+    boundsMax: [width, height, 0],
+    mesh: { ...triangle(width), positions: Float32Array.of(0, 0, 0, width, 0, 0, 0, height, 0) },
+  };
+}
+
+const SHADOWED_PARTS = [...PARTS, standing("tall", 20, TALL_COLUMN_LDU)];
+const TALL_COLUMN_PART = PARTS.length;
+const SHADOWED_PART_SIZES = SHADOWED_PARTS.map(({ boundsMax }) => ({
+  width: boundsMax[0] ?? 0,
+  height: boundsMax[1] ?? 0,
+}));
 
 function frameStats(): FrameStats {
   return {
@@ -1707,34 +2019,27 @@ function frameStats(): FrameStats {
 
 interface ShadowedBackend {
   readonly backend: ThreeSceneBackend;
-  renderedShadowFar(): number;
+  readonly sun: DirectionalLight;
 }
 
 function shadowedBackend(
   chunkOrigins: ReadonlyArray<readonly [number, number]>,
   look: LookSettings = SHADOWS_ONLY,
+  software = HARDWARE,
 ): ShadowedBackend {
   const { backend } = tieredBackend();
-  let rendered: Object3D | undefined;
+  backend.setPalette(palette(SHADOWED_PARTS));
+  backend.resize(640, 480);
   const renderer = {
     shadowMap: { enabled: false },
     info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
-    render: (scene: Object3D) => {
-      rendered = scene;
-    },
+    render: () => undefined,
   } as unknown as WebGPURenderer;
   backend["renderer"] = renderer;
-  backend["light"](renderer, look);
+  backend["light"](renderer, look, software);
   setChunks(backend, chunkOrigins);
-  const renderedShadowFar = (): number => {
-    const sun = rendered?.children.find(
-      (child): child is DirectionalLight => child instanceof DirectionalLight && child.castShadow,
-    );
-    const shadowNode = (sun?.shadow as { shadowNode?: { maxFar: number } } | undefined)?.shadowNode;
-    if (!shadowNode) throw new Error("the rendered scene has no shadow-casting sun");
-    return shadowNode.maxFar;
-  };
-  return { backend, renderedShadowFar };
+  const sun: DirectionalLight = backend["sun"];
+  return { backend, sun };
 }
 
 function setChunks(
@@ -1746,112 +2051,244 @@ function setChunks(
   );
 }
 
-function viewedAlong(backend: ThreeSceneBackend, eyeHeights: ReadonlyArray<number>): void {
-  const stats = frameStats();
-  for (const eyeY of eyeHeights) {
-    showView(backend, 0, eyeY, 0, 0, 0, 1);
-    backend.renderFrame(stats);
-  }
+function shadowMapRedrawn({ backend, sun }: ShadowedBackend): boolean {
+  backend.renderFrame(frameStats());
+  const redrawn = sun.shadow.needsUpdate;
+  sun.shadow.needsUpdate = false;
+  return redrawn;
 }
 
-function rested({ backend, renderedShadowFar }: ShadowedBackend): {
-  asked: number;
-  stillAsking: boolean;
-  far: number;
-} {
-  let asked = 0;
-  while (backend.needsFrame() && asked < REST_FRAMES_ALLOWED) {
-    asked++;
-    backend.renderFrame(frameStats());
-  }
-  return { asked, stillAsking: backend.needsFrame(), far: renderedShadowFar() };
-}
-
-const SPREAD_CHUNKS = [
+const TOWN_CHUNKS = [
   [0, 0],
-  [19_200, 12_800],
+  [CHUNK_LDU, 0],
+  [4 * CHUNK_LDU, 2 * CHUNK_LDU],
 ] as const;
-const RESTING_EYE_LDU = 12_000;
-const FAR_PART_X_LDU = 3_200;
+const TOWN_VIEW = [1_600, 6_000, 9_000, 1_600, 0, 640] as const;
 
-function withFarPart(originX: number, originZ: number): ChunkInstances {
-  return {
-    ...chunkOf(0),
-    originX,
-    originZ,
-    count: 2,
-    partIndex: new Uint16Array(2),
-    colorIndex: new Uint16Array(2),
-    matrices: Float32Array.from([...IDENTITY, ...translatedX(IDENTITY, FAR_PART_X_LDU)]),
-  };
+it("redraws the shadow map only when what casts, a tier or the fitted area changes, and never for a view move inside its fit", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend } = shadowed;
+  showView(backend, ...TOWN_VIEW);
+  const opened = shadowMapRedrawn(shadowed);
+  showView(backend, 1_500, 6_000, 8_900, 1_550, 0, 600);
+  const orbited = shadowMapRedrawn(shadowed);
+  const still = shadowMapRedrawn(shadowed);
+  backend.setChunk(9, { ...chunkOf(0), originX: 2 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placed = shadowMapRedrawn(shadowed);
+  backend.setVehicle(0, chunkOf(0));
+  backend.setVehiclePose(0, 640, 0, 320, 0);
+  const vehicle = shadowMapRedrawn(shadowed);
+  backend.setVehiclePose(0, 640, 0, 320, 0);
+  const vehicleStill = shadowMapRedrawn(shadowed);
+  showView(backend, 1_600, 60_000, 90_000, 1_600, 0, 640);
+  const zoomedOut = shadowMapRedrawn(shadowed);
+  backend.setShadows(false);
+  backend.setVehiclePose(0, 660, 0, 320, 0);
+  const turnedOff = shadowMapRedrawn(shadowed);
+
+  expect({ opened, orbited, still, placed, vehicle, vehicleStill, zoomedOut, turnedOff }).toEqual({
+    opened: true,
+    orbited: false,
+    still: false,
+    placed: true,
+    vehicle: true,
+    vehicleStill: false,
+    zoomedOut: true,
+    turnedOff: false,
+  });
+});
+
+interface PlacedPart {
+  readonly originX: number;
+  readonly originZ: number;
+  readonly partIndex: number;
 }
 
-function restedFresh(chunkOrigins: ReadonlyArray<readonly [number, number]>): number {
-  const fresh = shadowedBackend(chunkOrigins);
-  viewedAlong(fresh.backend, [RESTING_EYE_LDU, RESTING_EYE_LDU]);
-  return rested(fresh).far;
+type ViewPose = readonly [number, number, number, number, number, number];
+
+interface ShadowedScene {
+  readonly scene: string;
+  readonly opened: ReadonlyArray<PlacedPart>;
+  readonly view: ViewPose;
+  readonly placedAfter: ReadonlyArray<PlacedPart>;
 }
 
-it.each([
+const TOWN_PARTS: ReadonlyArray<PlacedPart> = TOWN_CHUNKS.map(([originX, originZ]) => ({
+  originX,
+  originZ,
+  partIndex: 0,
+}));
+const TALL_COLUMN = { originX: 4 * CHUNK_LDU, originZ: 0, partIndex: TALL_COLUMN_PART };
+const ZOOM_LIMIT_CORNER_VIEW = [-636_000, 150_000, -636_500, -495_000, 0, -495_000] as const;
+const MOST_FRAMES_TO_REST = 8;
+
+function drawUntilRest(backend: ThreeSceneBackend): void {
+  const stats = frameStats();
+  let frames = 0;
+  do {
+    backend.renderFrame(stats);
+    frames++;
+  } while (backend.needsFrame() && frames < MOST_FRAMES_TO_REST);
+}
+
+function placeParts(
+  backend: ThreeSceneBackend,
+  placed: ReadonlyArray<PlacedPart>,
+  firstKey: number,
+): void {
+  placed.forEach(({ originX, originZ, partIndex }, index) =>
+    backend.setChunk(firstKey + index, { ...chunkOf(partIndex), originX, originZ }),
+  );
+}
+
+function partsOutsideShadowCamera(
+  { backend, sun }: ShadowedBackend,
+  placed: ReadonlyArray<PlacedPart>,
+): ReadonlyArray<string> {
+  sun.shadow.updateMatrices(sun);
+  const camera = sun.shadow.camera;
+  const renderOriginX: number = backend["renderOriginX"];
+  const renderOriginZ: number = backend["renderOriginZ"];
+  const corner = new Vector3();
+  const outside: string[] = [];
+  for (const { originX, originZ, partIndex } of placed) {
+    const { width, height } = SHADOWED_PART_SIZES[partIndex] ?? { width: 0, height: 0 };
+    for (const y of [0, height]) {
+      for (const x of [originX, originX + width]) {
+        corner.set(x - renderOriginX, y, originZ - renderOriginZ).project(camera);
+        if (Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z)) > 1) {
+          outside.push(`${x}, ${y}, ${originZ}`);
+        }
+      }
+    }
+  }
+  return outside;
+}
+
+it.each<ShadowedScene>([
+  { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
   {
-    path: "from close in, holding a range it outgrew",
-    eyeHeights: [2_000, 6_000, RESTING_EYE_LDU],
-    asked: 1,
+    scene: "a model placed inside the kept fit that stands taller than the rest of the scene",
+    opened: TOWN_PARTS,
+    view: TOWN_VIEW,
+    placedAfter: [TALL_COLUMN],
   },
   {
-    path: "from far away, refitting on its last step",
-    eyeHeights: [90_000, 60_000, 30_000, RESTING_EYE_LDU],
-    asked: 0,
+    scene: "a single part in the corner of the view's reach, seen from the zoom limit",
+    opened: [{ originX: 0, originZ: 0, partIndex: 0 }],
+    view: ZOOM_LIMIT_CORNER_VIEW,
+    placedAfter: [],
   },
 ])(
-  "asks for frames after the view stops only until the shadow range rests, and rests at one range whichever way the view came: $path",
-  ({ eyeHeights, asked }) => {
-    const shadowed = shadowedBackend(SPREAD_CHUNKS);
-    viewedAlong(shadowed.backend, eyeHeights);
+  "fits the sun's shadow camera around $scene, from the ground to the tallest part",
+  ({ opened, view, placedAfter }) => {
+    const shadowed = shadowedBackend([]);
+    placeParts(shadowed.backend, opened, 0);
+    showView(shadowed.backend, ...view);
+    drawUntilRest(shadowed.backend);
+    placeParts(shadowed.backend, placedAfter, opened.length);
+    drawUntilRest(shadowed.backend);
 
-    expect(rested(shadowed)).toEqual({
-      asked,
-      stillAsking: false,
-      far: restedFresh(SPREAD_CHUNKS),
-    });
+    expect(partsOutsideShadowCamera(shadowed, [...opened, ...placedAfter])).toEqual([]);
   },
 );
 
-it("rests at the shadow range the live chunks need once a model leaves a chunk or a chunk is deleted, and keeps it when a chunk is rebuilt with the same parts", () => {
-  const shadowed = shadowedBackend(SPREAD_CHUNKS);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU, RESTING_EYE_LDU]);
-  const before = rested(shadowed).far;
-  setChunks(shadowed.backend, SPREAD_CHUNKS);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const rebuilt = rested(shadowed);
-  const [originX, originZ] = SPREAD_CHUNKS[1];
-  shadowed.backend.setChunk(1, withFarPart(originX, originZ));
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const grown = rested(shadowed);
-  shadowed.backend.setChunk(1, { ...chunkOf(0), originX, originZ });
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const modelLeft = rested(shadowed);
-  shadowed.backend.deleteChunk(1);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
-  const deleted = rested(shadowed);
+it.each([
+  { start: "shadows on a hardware renderer", look: SHADOWS_ONLY, software: HARDWARE, on: true },
+  { start: "no shadows on a software renderer", look: SHADOWS_ONLY, software: SOFTWARE, on: false },
+  {
+    start: "no shadows when the look leaves them out",
+    look: { ...SHADOWS_ONLY, shadows: false },
+    software: HARDWARE,
+    on: false,
+  },
+])("starts with $start", ({ look, software, on }) => {
+  const { sun } = shadowedBackend(TOWN_CHUNKS, look, software);
 
-  expect({ rebuilt, modelLeft, deleted }).toEqual({
-    rebuilt: { asked: 0, stillAsking: false, far: before },
-    modelLeft: { asked: 0, stillAsking: false, far: before },
-    deleted: { asked: 0, stillAsking: false, far: restedFresh(SPREAD_CHUNKS.slice(0, 1)) },
-  });
-  expect(grown.far).toBeGreaterThan(before);
+  expect(sun.castShadow).toBe(on);
 });
 
 it.each([
-  { scene: "without shadows", look: { ...SHADOWS_ONLY, shadows: false }, chunks: SPREAD_CHUNKS },
+  { scene: "without shadows", look: { ...SHADOWS_ONLY, shadows: false }, chunks: TOWN_CHUNKS },
+  { scene: "with shadows", look: SHADOWS_ONLY, chunks: TOWN_CHUNKS },
   { scene: "with shadows and no chunks", look: SHADOWS_ONLY, chunks: [] },
 ])("asks for no further frame once a frame is drawn $scene", ({ look, chunks }) => {
-  const shadowed = shadowedBackend(chunks, look);
-  viewedAlong(shadowed.backend, [RESTING_EYE_LDU]);
+  const { backend } = shadowedBackend(chunks, look);
+  showView(backend, ...TOWN_VIEW);
+  backend.renderFrame(frameStats());
 
-  expect(shadowed.backend.needsFrame()).toBe(false);
+  expect(backend.needsFrame()).toBe(false);
 });
+
+const RESTING_ROW = [
+  [0, 0],
+  [CHUNK_LDU, 0],
+  [2 * CHUNK_LDU, 0],
+  [3 * CHUNK_LDU, 0],
+  [4 * CHUNK_LDU, 0],
+] as const;
+const RESTING_POINTS = [
+  { x: 1_700, z: 100 },
+  { x: 1_900, z: 300 },
+] as const;
+const RESTING_EYE_RISE = 300;
+const PANNED_AWAY_LDU = 200;
+const ZOOMED_OUT_RISE = 1.3 * RESTING_EYE_RISE;
+
+interface RestingPoint {
+  readonly x: number;
+  readonly z: number;
+}
+
+function viewOverRestingPoint(
+  backend: ThreeSceneBackend,
+  at: RestingPoint,
+  panX: number,
+  rise: number,
+): void {
+  const atX = at.x + panX;
+  showView(backend, atX, rise, at.z + rise, atX, 0, at.z);
+}
+
+function restedShadowCamera(backend: ThreeSceneBackend) {
+  drawUntilRest(backend);
+  const sun: DirectionalLight = backend["sun"];
+  sun.shadow.updateMatrices(sun);
+  const camera = sun.shadow.camera;
+  const originX: number = backend["renderOriginX"];
+  const originZ: number = backend["renderOriginZ"];
+  return {
+    sides: [camera.left, camera.right, camera.bottom, camera.top],
+    depth: [camera.near, camera.far],
+    sunTarget: [
+      sun.target.position.x + originX,
+      sun.target.position.y,
+      sun.target.position.z + originZ,
+    ],
+    stillAsking: backend.needsFrame(),
+  };
+}
+
+it.each(RESTING_POINTS)(
+  "rests at the same shadow camera in world space over ($x, $z) whether the view was opened there, panned back to it or zoomed in to it, whichever chunk each session's render origin is left in",
+  (at) => {
+    const opened = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(opened, at, 0, RESTING_EYE_RISE);
+    const openedThere = restedShadowCamera(opened);
+    const panned = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(panned, at, PANNED_AWAY_LDU, RESTING_EYE_RISE);
+    restedShadowCamera(panned);
+    viewOverRestingPoint(panned, at, 0, RESTING_EYE_RISE);
+    const pannedBack = restedShadowCamera(panned);
+    const zoomed = shadowedBackend(RESTING_ROW).backend;
+    viewOverRestingPoint(zoomed, at, 0, ZOOMED_OUT_RISE);
+    restedShadowCamera(zoomed);
+    viewOverRestingPoint(zoomed, at, 0, RESTING_EYE_RISE);
+    const zoomedIn = restedShadowCamera(zoomed);
+
+    expect({ pannedBack, zoomedIn }).toEqual({ pannedBack: openedThere, zoomedIn: openedThere });
+  },
+);
 
 const ORBIT_STEPS = 400;
 const ORBIT_EYE = { x: -1_200, z: 900 };
@@ -1906,6 +2343,81 @@ it("moves the camera over placed chunks allocating under 256 bytes a view once w
   session.disconnect();
 
   expect(bytesIn(profile.head) / MEASURED_VIEWS).toBeLessThan(MOST_BYTES_PER_VIEW);
+});
+
+function drawFrames(backend: ThreeSceneBackend, stats: FrameStats, frames: number): void {
+  for (let frame = 0; frame < frames; frame++) backend.renderFrame(stats);
+}
+
+const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
+const SHADOW_WARM_FRAMES = 100_000;
+const SHADOW_SETTLE_FRAMES = 2_000;
+const SHADOW_WINDOWS = 5;
+const SHADOW_WINDOW_FRAMES = 20_000;
+
+function youngBytesNow(): number {
+  let bytes = 0;
+  for (const space of getHeapSpaceStatistics()) {
+    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
+  }
+  return bytes;
+}
+
+function youngUsed(spaces: ReadonlyArray<HeapSpaceStatistics>): number {
+  let bytes = 0;
+  for (const space of spaces) {
+    if (YOUNG_GENERATION_SPACES.includes(space.spaceName)) bytes += space.spaceUsedSize;
+  }
+  return bytes;
+}
+
+function youngAllocatedBy(run: () => void): number {
+  const profiler = new GCProfiler();
+  profiler.start();
+  const before = youngBytesNow();
+  run();
+  const after = youngBytesNow();
+  let bytes = 0;
+  let segmentStart = before;
+  for (const collection of profiler.stop().statistics) {
+    bytes += youngUsed(collection.beforeGC.heapSpaceStatistics) - segmentStart;
+    segmentStart = youngUsed(collection.afterGC.heapSpaceStatistics);
+  }
+  return bytes + after - segmentStart;
+}
+
+it("draws frames of a held view with shadows on allocating no bytes a frame apart from the same view with shadows off, in alternating windows on one backend", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
+  const stats = frameStats();
+  showView(backend, ...TOWN_VIEW);
+  const windowBytes = new Map<boolean, number[]>([
+    [false, []],
+    [true, []],
+  ]);
+  for (const shadows of [false, true]) {
+    backend.setShadows(shadows);
+    drawFrames(backend, stats, SHADOW_WARM_FRAMES);
+  }
+  for (let w = 0; w < SHADOW_WINDOWS; w++) {
+    for (const shadows of [false, true]) {
+      backend.setShadows(shadows);
+      drawFrames(backend, stats, SHADOW_SETTLE_FRAMES);
+      windowBytes
+        .get(shadows)
+        ?.push(youngAllocatedBy(() => drawFrames(backend, stats, SHADOW_WINDOW_FRAMES)));
+    }
+  }
+  const median = (shadows: boolean) =>
+    (windowBytes.get(shadows) ?? []).toSorted((a, b) => a - b)[Math.floor(SHADOW_WINDOWS / 2)] ?? 0;
+  const bytesPerFrameApart = Math.abs(
+    Math.round((median(true) - median(false)) / SHADOW_WINDOW_FRAMES),
+  );
+
+  expect({ bytesPerFrameApart, shadowsOn: sun.castShadow }).toEqual({
+    bytesPerFrameApart: 0,
+    shadowsOn: true,
+  });
 });
 
 const RAY_NDC_XS = [-1, -0.37, 0, 0.1, 0.83];

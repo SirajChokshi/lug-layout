@@ -23,6 +23,7 @@
         "!src/publication/**",
         "!src/library-connectors/**",
         "!src/input-key-cli.ts",
+        "!src/run-scope/**",
         "!src/shadow-library/**",
         "palette.json",
         "fixture-models.json",
@@ -76,6 +77,7 @@
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/packages/test-fixtures/**",
         "$TURBO_ROOT$/packages/import/test-data/**",
         "$TURBO_ROOT$/apps/web/starters/**"
@@ -89,6 +91,11 @@
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/library-connectors/**",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**"
+      ],
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
