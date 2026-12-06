@@ -14,6 +14,7 @@ brick-compile.workspace = true
 brick-extract.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
+brick-solid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
