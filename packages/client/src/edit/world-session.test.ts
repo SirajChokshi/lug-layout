@@ -81,6 +81,7 @@ import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import type { SheetNote } from "../plan/plan-sheet.ts";
 import type {
   IEditedWorld,
   IWorldSession,
@@ -242,7 +243,7 @@ class BaseplateWorld implements IEditedWorld {
     return this.load(stored);
   }
 
-  async addImportedModel(): Promise<ModelFileOutcome> {
+  async addImportedModel(_file: LibraryImport): Promise<ModelFileOutcome> {
     return { kind: "refused", reason: "this test imports no models" };
   }
 
@@ -284,6 +285,10 @@ class BaseplateWorld implements IEditedWorld {
 
   planSheetShapes(): PlanSheetShapes {
     throw new Error("this test draws no plan sheet");
+  }
+
+  planSheetNotes(): ReadonlyArray<SheetNote> {
+    return [];
   }
 
   worldName(): string {
@@ -429,8 +434,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    return [...this.imports.values()].flatMap((file) => (file.name === name ? [file.number] : []));
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const files = [...this.imports.values()];
+    return new Map(
+      names.map((name) => [
+        name,
+        files.flatMap((file) => (file.name === name ? [file.number] : [])),
+      ]),
+    );
   }
 
   async shardFiles(): Promise<never[]> {
@@ -2764,6 +2777,7 @@ class CountingIndexedDb extends IDBFactory {
 
 class PlanOpeningWorld extends BaseplateWorld {
   importOpensWhenPlaced = Number.NaN;
+  readonly bufferBytesHanded = new Map<string, number>();
   private readonly importOpens: () => number;
 
   constructor(importOpens: () => number) {
@@ -2771,7 +2785,8 @@ class PlanOpeningWorld extends BaseplateWorld {
     this.importOpens = importOpens;
   }
 
-  override async addImportedModel(): Promise<ModelFileOutcome> {
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.bufferBytesHanded.set(file.sha256, file.bytes.buffer.byteLength);
     return { kind: "added", item: "imported" };
   }
 
@@ -2825,7 +2840,7 @@ function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
 }
 
 describe("plan files", () => {
-  it("stores every model file an opened plan carries over one connection, each numbered and holding only its own bytes", async () => {
+  it("looks up the names of every model file an opened plan carries over one connection and stores them over another, each held and stored numbered as only its own bytes", async () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
@@ -2837,21 +2852,27 @@ describe("plan files", () => {
       customModel("my-yard.ldr", 15_000),
     ]);
 
+    const importOpensBefore = indexedDb.opens(IMPORT_DATABASE);
     const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const importOpensToLookUp = edited.importOpensWhenPlaced - importOpensBefore;
     const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
     const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
 
     expect({
       opened,
       fileError: session.view().fileError,
+      importOpensToLookUp,
       importOpensToStore,
+      heldBufferBytes: files.map((file) => edited.bufferBytesHanded.get(file.sha256)),
       numbered: stored.map((file) => `${file?.name} ${file?.number}`).toSorted(),
       storedAsCarried: stored.map((file) => file?.bytes),
       storedBufferBytes: stored.map((file) => file?.bytes.buffer.byteLength),
     }).toEqual({
       opened: true,
       fileError: null,
+      importOpensToLookUp: 1,
       importOpensToStore: 1,
+      heldBufferBytes: files.map((file) => file.bytes.byteLength),
       numbered: [
         "my-cottage.ldr 1",
         "my-module.ldr 1",
@@ -2862,6 +2883,88 @@ describe("plan files", () => {
       storedAsCarried: files.map((file) => file.bytes),
       storedBufferBytes: files.map((file) => file.bytes.byteLength),
     });
+  });
+});
+
+class StoredModelWorld extends BaseplateWorld {
+  readonly heldBufferBytes = new Map<string, number>();
+
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.heldBufferBytes.set(file.sha256, file.bytes.buffer.byteLength);
+    return { kind: "added", item: "imported" };
+  }
+
+  override async load(): Promise<ReadonlyArray<Issue>> {
+    return [];
+  }
+}
+
+it("holds a model file an earlier version stored as a view into its whole archive as only its own bytes when a world placing it opens", async () => {
+  const factory = new IDBFactory();
+  const edited = new StoredModelWorld();
+  const { session, repository } = await sessionOnIndexedDb({ edited, origin: factory });
+  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  const shed = { ...(await customModel("my-shed.ldr", 40)), number: 1 };
+  await repository.putImportedFiles([shed]);
+  await storeTheOldWay(factory, shed);
+  const asStored = await repository.importedFile(shed.sha256);
+  const placing: PlacementRecordV2 = {
+    ref: importRef(shed.sha256),
+    color: 0,
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+  };
+  const world = await repository.create(SHOW, worldShards([placing], []), []);
+
+  const opened = await session.openWorld(world.id);
+
+  expect({
+    storedBufferBytes: asStored?.bytes.buffer.byteLength,
+    opened,
+    heldBufferBytes: edited.heldBufferBytes.get(shed.sha256),
+  }).toEqual({
+    storedBufferBytes: shed.bytes.byteLength + 200_000,
+    opened: true,
+    heldBufferBytes: shed.bytes.byteLength,
+  });
+});
+
+it("numbers a kept, unplaced model an opened world archive carries after the stored model file of its name", async () => {
+  const elsewhere = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
+  const kept = await customModel("my-wall.ldr", 3);
+  elsewhere.session.placementsEdited(elsewhere.edited.place(0));
+  await elsewhere.session.addModelFile({ name: kept.name, bytes: kept.bytes }, "quiet");
+  await vi.waitFor(() => expect(elsewhere.session.view().unsavedEdits).toBe(false));
+  const exported = await elsewhere.session.exportWorld();
+  const archive = await elsewhere.repository.readArchive(exported.bytes);
+
+  const edited = new PlanOpeningWorld(() => 0);
+  const { session, repository } = await sessionOnIndexedDb({ edited });
+  const stored = { ...(await customModel("my-wall.ldr", 2)), number: 1 };
+  await repository.putImportedFiles([stored]);
+  const heldBeforeOpen = edited.bufferBytesHanded.size;
+  const opened = await session.importWorld(exported.bytes);
+
+  expect({
+    exportedModels: archive.ok ? archive.value.manifest.models : archive.issues,
+    exportedPlacesKept: archive.ok
+      ? archive.value.shards.some((shard) =>
+          shard.placements.some((placement) => placement.ref === importRef(kept.sha256)),
+        )
+      : archive.issues,
+    heldBeforeOpen,
+    opened,
+    storedNumber: (await repository.importedFile(stored.sha256))?.number,
+    keptNumber: (await repository.importedFile(kept.sha256))?.number,
+  }).toEqual({
+    exportedModels: [kept.sha256],
+    exportedPlacesKept: false,
+    heldBeforeOpen: 0,
+    opened: true,
+    storedNumber: 1,
+    keptNumber: 2,
   });
 });
 
@@ -2911,6 +3014,25 @@ function showArchive(
     credits: "credits",
     imports: [],
   });
+}
+
+function emptyPlan(id: string, name: string) {
+  return {
+    id,
+    name,
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+    footprint: {
+      roomWidthMm: 4800,
+      roomDepthMm: 3000,
+      tables: [],
+      obstacles: [],
+      aisles: [],
+      rooms: [],
+    },
+  };
 }
 
 describe("schema v2 document data", () => {
@@ -3100,6 +3222,60 @@ describe("schema v2 document data", () => {
       planLayer: "Tables",
       fileError: null,
     });
+  });
+
+  it("keeps the print sheets of a plan whose sets were changed beside the world and out of its manifest, gives them back to that plan when the world reopens, and keeps nothing for a plan left with its default sheets", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb();
+    const sheetSets = container.get(SHEET_SETS);
+    const id = session.view().world?.id ?? "";
+    session.plansEdited({
+      regions: [emptyPlan("plan-0", "Show floor"), emptyPlan("plan-1", "Workshop")],
+      activePlanId: "plan-0",
+      tableTypes: [],
+    });
+    sheetSets.sets("plan-1");
+    const yard = sheetSets.add("plan-0");
+    sheetSets.update("plan-0", yard.id, { name: "Yard plan", format: "svg" });
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const stored = await repository.read(id);
+    const kept = await repository.sheetSets(id);
+
+    expect(await session.newWorld("Other")).toBe(true);
+    expect(await session.openWorld(id)).toBe(true);
+    const names = (planId: string) => sheetSets.sets(planId).map((set) => [set.name, set.format]);
+
+    expect({
+      manifestSheets: stored.ok ? stored.value.manifest.sheets : stored.issues,
+      kept,
+    }).toEqual({
+      manifestSheets: undefined,
+      kept: {
+        version: 2,
+        plans: {
+          "plan-0": [
+            expect.objectContaining({ name: "Main plan" }),
+            expect.objectContaining({ name: "Table setup sheets" }),
+            expect.objectContaining({ name: "Table plan" }),
+            expect.objectContaining({ name: "Yard plan", format: "svg" }),
+          ],
+        },
+      },
+    });
+    await vi.waitFor(() =>
+      expect({ first: names("plan-0"), second: names("plan-1") }).toEqual({
+        first: [
+          ["Main plan", "pdf"],
+          ["Table setup sheets", "pdf"],
+          ["Table plan", "pdf"],
+          ["Yard plan", "svg"],
+        ],
+        second: [
+          ["Main plan", "pdf"],
+          ["Table setup sheets", "pdf"],
+          ["Table plan", "pdf"],
+        ],
+      }),
+    );
   });
 
   it("opens a world whose placements are in nested groups, keeps each one's group when its shard is rewritten, saves an ungroup and leaves the group list out once it's empty", async () => {
