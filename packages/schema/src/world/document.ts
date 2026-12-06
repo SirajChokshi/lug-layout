@@ -150,7 +150,12 @@ export const LayerTableV2 = v.pipe(
 );
 
 export const GroupRecordV2 = v.strictObject(
-  { id: GroupId, name: Label, parent: v.exactOptional(GroupId) },
+  {
+    id: GroupId,
+    name: Label,
+    parent: v.exactOptional(GroupId),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 export type GroupRecordV2 = v.InferOutput<typeof GroupRecordV2>;
@@ -254,7 +259,12 @@ export const TableTypeTableV2 = v.pipe(
 );
 
 export const PlanTableV2 = v.strictObject(
-  { ...PlanTableV1.entries, number: TableNumber, type: v.exactOptional(TableTypeId) },
+  {
+    ...PlanTableV1.entries,
+    number: TableNumber,
+    type: v.exactOptional(TableTypeId),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 export type PlanTableV2 = v.InferOutput<typeof PlanTableV2>;
@@ -296,7 +306,11 @@ export const PlanObstacleV2 = v.strictObject(
 export const PlanRoomV2 = v.strictObject({ name: v.string(), rect: PlanRectV1 }, strictMessage);
 
 export const PlanAisleV2 = v.strictObject(
-  { ...PlanRoomV2.entries, side: v.picklist(AISLE_SIDES, `must be ${quoted(AISLE_SIDES)}`) },
+  {
+    ...PlanRoomV2.entries,
+    side: v.picklist(AISLE_SIDES, `must be ${quoted(AISLE_SIDES)}`),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 
@@ -573,6 +587,30 @@ export class WorldDocumentIndex {
 export function plansOnPlanLayers(document: Pick<WorldDocument, "layers" | "plans">): boolean {
   const index = new WorldDocumentIndex({ layers: document.layers });
   return (document.plans ?? []).every((plan) => index.layerIssue(plan.layer, "plan") === null);
+}
+
+export function documentOwners(
+  document: Pick<WorldDocument, "groups" | "plans">,
+): ReadonlyArray<number> {
+  const owners: number[] = [];
+  for (const group of document.groups ?? [])
+    if (group.owner !== undefined) owners.push(group.owner);
+  for (const plan of document.plans ?? []) {
+    for (const table of plan.footprint.tables)
+      if (table.owner !== undefined) owners.push(table.owner);
+    for (const aisle of plan.footprint.aisles ?? []) {
+      if (aisle.owner !== undefined) owners.push(aisle.owner);
+    }
+  }
+  return owners;
+}
+
+export function ownersListed(
+  document: Pick<WorldDocument, "contributors">,
+  owners: ReadonlyArray<number>,
+): boolean {
+  const listed = new Set((document.contributors ?? []).map((contributor) => contributor.id));
+  return owners.every((owner) => listed.has(owner));
 }
 
 export function activePlanListed(document: Pick<WorldDocument, "plans" | "activePlan">): boolean {
