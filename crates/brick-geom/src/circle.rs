@@ -5,8 +5,8 @@ use brick_math::identify::{identifies, IDENTIFY_LDU, IDENTIFY_REPRESENTATION_GUA
 
 pub type Direction = [Exact; 2];
 
-pub(crate) const TURNS: i32 = 48;
-pub(crate) const ATAN2_SLACK: f64 = 64.0 * f64::EPSILON;
+pub const TURNS: i32 = 48;
+pub const ATAN2_SLACK: f64 = 64.0 * f64::EPSILON;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Bearing {
@@ -231,11 +231,11 @@ fn half_turned_bearing(bearing: &Bearing) -> Bearing {
     }
 }
 
-pub(crate) fn half_turned(arc: &ArcSpan) -> ArcSpan {
+pub fn half_turned(arc: &ArcSpan) -> ArcSpan {
     (half_turned_bearing(&arc.0), half_turned_bearing(&arc.1))
 }
 
-pub(crate) fn wraps(arc: &ArcSpan) -> bool {
+pub fn wraps(arc: &ArcSpan) -> bool {
     bearing_order(&arc.1, &arc.0) == Ordering::Less
 }
 
@@ -386,7 +386,7 @@ fn float_covers(arcs: &[ApproximateSpan], optimistic: bool) -> Option<bool> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Junction<K> {
+pub struct Junction<K> {
     pub approximate: Approximate,
     pub key: K,
 }
@@ -488,7 +488,7 @@ fn uncertain_raw_ends<K>(junctions: &[Junction<K>]) -> Vec<bool> {
     needed
 }
 
-pub(crate) fn certainly_uncovered<K>(arcs: &[(Junction<K>, Junction<K>)]) -> bool {
+pub fn certainly_uncovered<K>(arcs: &[(Junction<K>, Junction<K>)]) -> bool {
     let spans: Vec<ApproximateSpan> = arcs
         .iter()
         .map(|(low, high)| (low.approximate, high.approximate))
@@ -496,7 +496,7 @@ pub(crate) fn certainly_uncovered<K>(arcs: &[(Junction<K>, Junction<K>)]) -> boo
     float_covers(&spans, true) == Some(false)
 }
 
-pub(crate) fn covers_circle_filtered<K: Copy>(
+pub fn covers_circle_filtered<K: Copy>(
     arcs: &[(Junction<K>, Junction<K>)],
     exact: &mut impl FnMut(K) -> Option<Bearing>,
 ) -> Option<bool> {
@@ -536,7 +536,7 @@ pub(crate) fn covers_circle_filtered<K: Copy>(
     Some(reached.1 == 2)
 }
 
-pub(crate) fn inner_turns((low, high): &ApproximateSpan) -> Option<Vec<(f64, f64)>> {
+pub fn inner_turns((low, high): &ApproximateSpan) -> Option<Vec<(f64, f64)>> {
     let half = f64::from(TURNS / 2);
     let spread = low.error() + high.error();
     if spread > 0.0 && (high.nominal() - low.nominal()).abs() <= spread {
@@ -551,7 +551,7 @@ pub(crate) fn inner_turns((low, high): &ApproximateSpan) -> Option<Vec<(f64, f64
     })
 }
 
-pub(crate) fn inner_complete(inner: &[(f64, f64)]) -> bool {
+pub fn inner_complete(inner: &[(f64, f64)]) -> bool {
     let half = f64::from(TURNS / 2);
     matches!(inner, [(low, high)] if *low <= -half && *high >= half)
 }

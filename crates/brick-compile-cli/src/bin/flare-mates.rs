@@ -7,13 +7,13 @@ use brick_compile::connect::{
     parse_metas, ConnectorExtractor, InferredFeatures, Meta, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
-use brick_compile::library::{resolve_reference, Lod};
-use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
 use brick_connect::{
     mating_faces, FaceSection, Gender, MatingFace, SectionShape, Shape, AXLE, FLARE_JOINS_NEXT,
     FLARE_JOINS_PREVIOUS, ROUND, SQUARE,
 };
+use brick_ldraw::library::{resolve_reference, Lod};
+use brick_ldraw::model::{bake_model, official_reference};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, IDENTIFY_LDU};
 use serde_json::{json, Value};

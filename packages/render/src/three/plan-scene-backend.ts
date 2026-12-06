@@ -1,6 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
+  AlwaysDepth,
   BufferAttribute,
   Color,
   DoubleSide,
@@ -74,6 +75,7 @@ import {
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
 import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { PLAN_MARKER_RENDER_ORDER, PLAN_TRACK_LINE_RENDER_ORDER } from "./render-orders.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -101,7 +103,6 @@ const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
-const LINE_RENDER_ORDER = 2;
 const OUTLINE_COLOR = 0x262626;
 const CENTRELINE_COLOR = 0xd96c1f;
 const COLUMN_Y_X = 4;
@@ -220,6 +221,7 @@ function dotMaterial(): MeshBasicNodeMaterial {
 function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
+    transparent: true,
     alphaTest: STROKE_SHOWN_THRESHOLD,
   });
   const corner = positionGeometry.xz;
@@ -330,8 +332,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
-  private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
+  private readonly outlines = new LineBasicNodeMaterial({
+    color: OUTLINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
+  private readonly centrelines = new LineBasicNodeMaterial({
+    color: CENTRELINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
@@ -453,7 +463,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     bounds.sphereOf(geometry);
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = LINE_RENDER_ORDER;
+    mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
     this.markerGroup.add(mesh);
     this.markerAnchorX = anchorX;
     this.markerAnchorZ = anchorZ;
@@ -874,7 +884,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
-    lines.renderOrder = LINE_RENDER_ORDER;
+    lines.renderOrder = PLAN_TRACK_LINE_RENDER_ORDER;
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }

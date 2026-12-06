@@ -433,6 +433,8 @@ export class PlacementSearch implements IPlacementSearch {
   private moving = NO_PLACEMENT;
   private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
+  private readonly withdrawing: Array<[number, Placed]> = [];
+  private withdrawingCount = 0;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
   private standing = NO_PLACEMENT;
@@ -1222,18 +1224,28 @@ export class PlacementSearch implements IPlacementSearch {
 
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const removed: Array<readonly [number, Placed]> = [];
-    for (const placement of placements) {
-      const placed = this.placed.get(placement);
-      if (placed) removed.push([placement, placed]);
-    }
+    this.withdrawingCount = 0;
+    placements.forEach(this.collectWithdrawn);
     this.withheld = placements;
     try {
-      return this.solver.withdrawn(removed, during);
+      return this.solver.withdrawn(this.withdrawing, during, this.withdrawingCount);
     } finally {
       this.withheld = NO_PLACEMENTS;
     }
   }
+
+  private readonly collectWithdrawn = (placement: number): void => {
+    const placed = this.placed.get(placement);
+    if (!placed) return;
+    const entry = this.withdrawing[this.withdrawingCount];
+    if (entry) {
+      entry[0] = placement;
+      entry[1] = placed;
+    } else {
+      this.withdrawing.push([placement, placed]);
+    }
+    this.withdrawingCount++;
+  };
 
   has(placement: number): boolean {
     return this.placed.has(placement);
