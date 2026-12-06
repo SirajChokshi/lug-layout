@@ -4104,23 +4104,39 @@ function storingNoModelFiles(
   });
 }
 
-it("lets the builder leave a world whose model file this browser can't store once an export holding that file has been made, not after an export that failed, and doesn't hold the next world back for it", async () => {
-  let archiveFails = false;
-  const { editor, backend, container } = await startEditor(
+async function editorStoringNoModelFiles(archiveFails: () => boolean = () => false) {
+  const started = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
     [USER_BRICK],
     (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-      const repository = storingNoModelFiles(bound.get(WORLD_REPOSITORY), () => archiveFails);
+      const repository = storingNoModelFiles(bound.get(WORLD_REPOSITORY), archiveFails);
       bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
     },
   );
+  const exportAndDeliver = async (): Promise<ReadonlyArray<string>> => {
+    const exported = await started.editor.exportWorld();
+    exported.delivered();
+    const archive = decodedOrThrow(
+      await started.container.get(WORLD_REPOSITORY).readArchive(exported.bytes),
+      "the export can't be read",
+    );
+    return archive.imports.map((file) => file.name).toSorted();
+  };
+  return { ...started, place: placer(started.editor, started.backend), exportAndDeliver };
+}
+
+type EditorStoringNoModelFiles = Awaited<ReturnType<typeof editorStoringNoModelFiles>>;
+
+it("lets the builder leave a world whose model file this browser can't store once an export holding that file has been made, not after an export that failed, and doesn't hold the next world back for it", async () => {
+  let archiveFails = false;
+  const { editor, place, exportAndDeliver } = await editorStoringNoModelFiles(() => archiveFails);
   const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
-  const place = placer(editor, backend);
   await place(BASEPLATE, 0, 1280);
   await place(pile, 0, 1280);
   await vi.waitFor(() =>
@@ -4136,11 +4152,7 @@ it("lets the builder leave a world whose model file this browser can't store onc
   archiveFails = false;
   const leftAfterTheFailedExport = await editor.newWorld("Fresh");
   const toldAfterTheFailedExport = editor.snapshot().fileError;
-  const { bytes } = await editor.exportWorld();
-  const exported = decodedOrThrow(
-    await container.get(WORLD_REPOSITORY).readArchive(bytes),
-    "the export can't be read",
-  );
+  const exportedModels = await exportAndDeliver();
   const left = await editor.newWorld("Fresh");
   const opened = editor.snapshot().world?.name;
   const leftTheNextWorld = await editor.newWorld("Third");
@@ -4150,7 +4162,7 @@ it("lets the builder leave a world whose model file this browser can't store onc
     failedExport,
     leftAfterTheFailedExport,
     toldAfterTheFailedExport,
-    exportedModels: exported.imports.map((file) => file.name),
+    exportedModels,
     left,
     opened,
     leftTheNextWorld,
@@ -4163,6 +4175,107 @@ it("lets the builder leave a world whose model file this browser can't store onc
     left: true,
     opened: "Fresh",
     leftTheNextWorld: true,
+  });
+}, 240_000);
+
+const needsItsModelFile: ReadonlyArray<{
+  readonly need: string;
+  readonly world: string;
+  readonly model: string;
+  readonly build: (tab: EditorStoringNoModelFiles) => Promise<void>;
+}> = [
+  {
+    need: "keeps a model file it doesn't place",
+    world: "World 1",
+    model: "custom-pile.ldr",
+    build: async ({ editor, place }) => {
+      await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+      await place(BASEPLATE, 0, 1280);
+    },
+  },
+  {
+    need: "places a model file imported in another world",
+    world: "Second",
+    model: "custom-pile.ldr",
+    build: async ({ editor, place, exportAndDeliver }) => {
+      const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+      await exportAndDeliver();
+      expect(await editor.newWorld("Second")).toBe(true);
+      await place(BASEPLATE, 0, 1280);
+      await place(pile, 0, 1280);
+    },
+  },
+  {
+    need: "runs the builder's own wagons only as a train",
+    world: "Second",
+    model: "my-container-and-tank-wagons.ldr",
+    build: async ({ editor, backend, place, exportAndDeliver }) => {
+      const wagons = await importUserFile(
+        editor,
+        "my-container-and-tank-wagons.ldr",
+        await readFile(MY_WAGONS),
+      );
+      await exportAndDeliver();
+      expect(await editor.newWorld("Second")).toBe(true);
+      drawOval(editor, backend);
+      await place(wagons, -500, 0);
+      editor.chooseItem(null);
+      expect(editor.snapshot()).toMatchObject({ placements: 0, trains: [expect.anything()] });
+    },
+  },
+];
+
+it.each(needsItsModelFile)(
+  "refuses to leave a world that $need until an export holding that file has been made, when this browser can't store it",
+  async ({ world, model, build }) => {
+    const tab = await editorStoringNoModelFiles();
+    await build(tab);
+    await vi.waitFor(() => expect(tab.editor.snapshot().world?.name).toBe(world));
+
+    const leftBeforeExporting = await tab.editor.newWorld("Next");
+    const told = tab.editor.snapshot().fileError;
+    const exportedModels = await tab.exportAndDeliver();
+    const left = await tab.editor.newWorld("Next");
+
+    expect({ leftBeforeExporting, told, exportedModels, left }).toEqual({
+      leftBeforeExporting: false,
+      told: `new world failed: "${world}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
+      exportedModels: [model],
+      left: true,
+    });
+  },
+  240_000,
+);
+
+it("refuses to leave again when a model file this browser can't store is added after the export, until an export holds that file too", async () => {
+  const { editor, place, exportAndDeliver } = await editorStoringNoModelFiles();
+  const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+  await place(BASEPLATE, 0, 1280);
+  await place(pile, 0, 1280);
+  const firstExport = await exportAndDeliver();
+  const signalBox = await importUserFile(
+    editor,
+    "my-signal-box.ldr",
+    usersBricks("my-signal-box.ldr", [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(BASEPLATE, 1280, 1280);
+  await place(signalBox, 1280, 1280);
+  await vi.waitFor(() => expect(editor.snapshot().world).toMatchObject({ placements: 4 }));
+
+  const leftWithTheNewFile = await editor.newWorld("Fresh");
+  const told = editor.snapshot().fileError;
+  const secondExport = await exportAndDeliver();
+  const left = await editor.newWorld("Fresh");
+
+  expect({ firstExport, leftWithTheNewFile, told, secondExport, left }).toEqual({
+    firstExport: ["custom-pile.ldr"],
+    leftWithTheNewFile: false,
+    told: REFUSED_LEAVING_WORLD_1,
+    secondExport: ["custom-pile.ldr", "my-signal-box.ldr"],
+    left: true,
   });
 }, 240_000);
 
@@ -4346,6 +4459,25 @@ describe("a world whose stored copy the browser clears", () => {
       left: true,
       told: null,
       unsaved: false,
+    });
+  }, 240_000);
+
+  it("keeps refusing to leave a world whose cleared copy can't be stored again, even when an export of it has been made", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false, true);
+    (await club.editor.exportWorld()).delivered();
+
+    await clearSiteData(factory);
+    const left = await club.editor.newWorld("Next layout");
+
+    expect({
+      left,
+      told: club.editor.snapshot().fileError,
+      open: club.editor.snapshot().world?.name,
+    }).toEqual({
+      left: false,
+      told: `new world failed: "Club layout" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
+      open: "Club layout",
     });
   }, 240_000);
 

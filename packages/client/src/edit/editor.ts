@@ -523,6 +523,7 @@ import type {
   StoredContents,
   StoredPlan,
   WorldContents,
+  WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
 import {
@@ -11145,7 +11146,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.discardUnsavedEdits();
   }
 
-  exportWorld(): Promise<ExportedWorld> {
+  exportWorld(): Promise<WorldExport> {
     return this.session.exportWorld();
   }
 

@@ -234,6 +234,10 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
+export interface WorldExport extends ExportedWorld {
+  delivered(): void;
+}
+
 export type StorageKept = "persisted" | "best-effort" | "unknown";
 export type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
@@ -343,7 +347,7 @@ export interface IWorldFiles {
   retrySave(): Promise<void>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
-  exportWorld(): Promise<ExportedWorld>;
+  exportWorld(): Promise<WorldExport>;
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
   openPlan(bytes: Uint8Array): Promise<boolean>;
@@ -1868,7 +1872,7 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  exportWorld(): Promise<ExportedWorld> {
+  exportWorld(): Promise<WorldExport> {
     return this.inFileQueue(async () => {
       await this.saveNow();
       void this.checkStorageKept();
@@ -1883,8 +1887,14 @@ export class WorldSession implements IWorldSession {
       const { contents, shards, notes, manifest } = this.persisted(current);
       const imports = this.loadedImports(shards, contents.consists, manifest.models ?? []);
       const bytes = this.repository.packArchive({ manifest, shards, notes, credits, imports });
-      if (current.id !== null) this.modelsExported(current.id, imports);
-      return { fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION), bytes };
+      const worldId = current.id;
+      return {
+        fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
+        bytes,
+        delivered: () => {
+          if (worldId !== null) this.modelsExported(worldId, imports);
+        },
+      };
     });
   }
 
