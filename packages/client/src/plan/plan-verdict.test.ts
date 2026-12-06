@@ -24,6 +24,7 @@ function issueOf(rule: PlanRuleId, severity: IssueSeverity): PlanIssue {
     placements: [],
     message: "",
     overhangMm: 0,
+    overhangShownMm: 0,
     nearestTableMm: 0,
     entirelyOffTables: false,
     offTableMm2: 0,
