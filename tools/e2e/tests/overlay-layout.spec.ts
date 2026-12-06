@@ -129,7 +129,8 @@ async function enterMode(page: Page, mode: Mode): Promise<void> {
 function measureOverlays(stepPx: number): OverlayBox[] {
   const root = document.querySelector(".editor");
   if (!root) throw new Error("the editor is not mounted");
-  const panels = [...root.children]
+  const landmarks = [...root.querySelectorAll(":scope > main, :scope > section")];
+  const panels = [...root.children, ...landmarks.flatMap((landmark) => [...landmark.children])]
     .filter((element): element is HTMLElement => element instanceof HTMLElement)
     .filter(
       (element) => !element.matches("canvas.scene, svg.scene-labels, .overlay, .placement-chip"),
@@ -402,7 +403,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       const unreachable: Record<string, ReadonlyArray<string>> = {};
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
@@ -439,7 +440,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await expect(page.locator(".canvas-key")).toBeVisible();
       for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
         await showDrawer(page, toggle);
@@ -451,7 +452,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await enterMode(page, "place");
       await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
@@ -533,10 +534,10 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
+      test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({
         page,
       }) => {
-        await openEditor(page, "station-stop");
+        await openEditor(page, "station-street");
         await chooseShellMode(page, "play");
         await showDrawer(page, "toggle-side-drawer");
         const cab = page.locator("section.play-panel");
@@ -551,10 +552,10 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
-      test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+      test("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
         page,
       }) => {
-        await openEditor(page, "main-street");
+        await openEditor(page, "station-street");
         const key = page.locator(".canvas-key");
         await expect(key).toBeVisible();
         await expect(key.locator("[data-cue]")).not.toHaveCount(0);

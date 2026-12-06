@@ -7,11 +7,10 @@
       "footingCell": [1709,0],
       "footingInstance": [1709,0],
       "footprint": [1013,0],
-      "partBoxes": [3901,6576],
-      "partCell": [1709,1096],
-      "partInstance": [2805,1096],
-      "unenclosed": [1013,0],
-      "visibleBits": [10477,28]
+      "partBoxes": [6109,13200],
+      "partCell": [1709,2200],
+      "partInstance": [3909,2200],
+      "visibleBits": [19309,28]
     },
     "cover": {
       "cells": {"bottomY":-8.0,"origin":[-290.0,-60.0],"size":[29,6]},

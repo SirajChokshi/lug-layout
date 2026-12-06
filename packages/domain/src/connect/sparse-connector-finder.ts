@@ -48,7 +48,7 @@ const WALKS_PER_PROBE = 8;
 const GATHER_MARGIN = 2 * STUD_SIXTEENTHS;
 const NO_SLOT = MISSING;
 const CELL_KEY_INTS = 3;
-const MODEL_KEY_INTS = 4;
+const LINE_INDEX_KEY_INTS = 3;
 const BOX_INTS = 6;
 const INITIAL_SLOTS = 256;
 const UNCLASSED = -1;
@@ -105,17 +105,15 @@ function latticeKey(pose: LatticePose): number {
 function writeLineKey(
   position: Int32Array,
   axis: Int8Array,
-  n: number,
   size: number,
-  m: number,
+  i: number,
   key: Int32Array,
 ): void {
-  const dimension = axisDimension(axis[m] ?? 0);
-  const at = m * VECTOR_FLOATS;
-  key[0] = Math.floor(m / n);
-  key[1] = dimension;
-  key[2] = cellOf(position[at + ((dimension + 1) % VECTOR_FLOATS)] ?? 0, size);
-  key[3] = cellOf(position[at + ((dimension + 2) % VECTOR_FLOATS)] ?? 0, size);
+  const dimension = axisDimension(axis[i] ?? 0);
+  const at = i * VECTOR_FLOATS;
+  key[0] = dimension;
+  key[1] = cellOf(position[at + ((dimension + 1) % VECTOR_FLOATS)] ?? 0, size);
+  key[2] = cellOf(position[at + ((dimension + 2) % VECTOR_FLOATS)] ?? 0, size);
 }
 
 function lineIndex(
@@ -124,28 +122,26 @@ function lineIndex(
   n: number,
   size: number,
 ): readonly [IntKeyMap, Int32Array<ArrayBuffer>, Int32Array<ArrayBuffer>, Int32Array<ArrayBuffer>] {
-  const total = QUARTER_TURNS * n;
-  const key = new Int32Array(MODEL_KEY_INTS);
-  const lineOf = new Int32Array(total);
-  const lines = new IntKeyMap(MODEL_KEY_INTS);
+  const key = new Int32Array(LINE_INDEX_KEY_INTS);
+  const lineOf = new Int32Array(n);
+  const lines = new IntKeyMap(LINE_INDEX_KEY_INTS);
   let count = 0;
-  for (let m = 0; m < total; m++) {
-    writeLineKey(position, axis, n, size, m, key);
+  for (let i = 0; i < n; i++) {
+    writeLineKey(position, axis, size, i, key);
     let line = lines.get(key);
     if (line === MISSING) {
       line = count++;
       lines.set(key, line);
     }
-    lineOf[m] = line;
+    lineOf[i] = line;
   }
   const start = new Int32Array(count + 1);
-  for (let m = 0; m < total; m++)
-    start[(lineOf[m] ?? 0) + 1] = (start[(lineOf[m] ?? 0) + 1] ?? 0) + 1;
+  for (let i = 0; i < n; i++) start[(lineOf[i] ?? 0) + 1] = (start[(lineOf[i] ?? 0) + 1] ?? 0) + 1;
   for (let line = 0; line < count; line++)
     start[line + 1] = (start[line + 1] ?? 0) + (start[line] ?? 0);
-  const alongOf = (m: number): number =>
-    position[m * VECTOR_FLOATS + axisDimension(axis[m] ?? 0)] ?? 0;
-  const order = Int32Array.from({ length: total }, (_, m) => m).toSorted(
+  const alongOf = (i: number): number =>
+    position[i * VECTOR_FLOATS + axisDimension(axis[i] ?? 0)] ?? 0;
+  const order = Int32Array.from({ length: n }, (_, i) => i).toSorted(
     (a, b) => (lineOf[a] ?? 0) - (lineOf[b] ?? 0) || alongOf(a) - alongOf(b) || a - b,
   );
   return [lines, start, order, Int32Array.from(order, alongOf)];
@@ -166,39 +162,36 @@ function platePhaseOf(y16: number): number {
   return ((y16 % PLATE_SIXTEENTHS) + PLATE_SIXTEENTHS) % PLATE_SIXTEENTHS;
 }
 
-function offAxisPhaseKey(rot: number, axis: number, x16: number, y16: number, z16: number): number {
+function offAxisPhaseKey(axis: number, x16: number, y16: number, z16: number): number {
   const dimension = axisDimension(axis);
   const across = (dimension + 1) % VECTOR_FLOATS;
   const beyond = (dimension + 2) % VECTOR_FLOATS;
   const acrossPhase = across === Y ? platePhaseOf(y16) : phaseOf(across === X ? x16 : z16);
   const beyondPhase = beyond === Y ? platePhaseOf(y16) : phaseOf(beyond === X ? x16 : z16);
-  return ((rot * AXIS_CODES + axis) * PHASE_RADIX + acrossPhase) * PHASE_RADIX + beyondPhase;
+  return (axis * PHASE_RADIX + acrossPhase) * PHASE_RADIX + beyondPhase;
 }
 
-function offAxisPhaseIndex(turned: TurnedModel, n: number): Int32Array<ArrayBuffer> {
-  const total = QUARTER_TURNS * n;
-  const keys = new Int32Array(total);
-  for (let m = 0; m < total; m++) {
-    const at = m * VECTOR_FLOATS;
-    keys[m] = offAxisPhaseKey(
-      Math.floor(m / n),
-      turned.axis[m] ?? 0,
-      turned.position[at + X] ?? 0,
-      turned.position[at + Y] ?? 0,
-      turned.position[at + Z] ?? 0,
+function offAxisPhaseIndex(turn: TurnedTurn, n: number): Int32Array<ArrayBuffer> {
+  const keys = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const at = i * VECTOR_FLOATS;
+    keys[i] = offAxisPhaseKey(
+      turn.axis[i] ?? 0,
+      turn.position[at + X] ?? 0,
+      turn.position[at + Y] ?? 0,
+      turn.position[at + Z] ?? 0,
     );
   }
   keys.sort();
   let distinct = 0;
-  for (let k = 0; k < total; k++) {
+  for (let k = 0; k < n; k++) {
     if (k === 0 || keys[k] !== keys[k - 1]) keys[distinct++] = keys[k] ?? 0;
   }
   return keys.slice(0, distinct);
 }
 
 function rowIndex(
-  turned: TurnedModel,
-  n: number,
+  turn: TurnedTurn,
 ): readonly [
   Int32Array<ArrayBuffer>,
   Int32Array<ArrayBuffer>,
@@ -206,51 +199,49 @@ function rowIndex(
   Int32Array<ArrayBuffer>,
   Int32Array<ArrayBuffer>,
 ] {
-  const lines = turned.columnStart.length - 1;
-  const key = new Int32Array(MODEL_KEY_INTS);
-  const lineTurnedDimension = new Int32Array(lines);
+  const lines = turn.columnStart.length - 1;
+  const key = new Int32Array(LINE_INDEX_KEY_INTS);
+  const lineDimension = new Int32Array(lines);
   const lineAcross = new Int32Array(lines);
   const lineBeyond = new Int32Array(lines);
   for (let line = 0; line < lines; line++) {
     writeLineKey(
-      turned.position,
-      turned.axis,
-      n,
+      turn.position,
+      turn.axis,
       CELL_SIXTEENTHS,
-      turned.columnOrder[turned.columnStart[line] ?? 0] ?? 0,
+      turn.columnOrder[turn.columnStart[line] ?? 0] ?? 0,
       key,
     );
-    lineTurnedDimension[line] = (key[0] ?? 0) * VECTOR_FLOATS + (key[1] ?? 0);
-    lineAcross[line] = key[2] ?? 0;
-    lineBeyond[line] = key[3] ?? 0;
+    lineDimension[line] = key[0] ?? 0;
+    lineAcross[line] = key[1] ?? 0;
+    lineBeyond[line] = key[2] ?? 0;
   }
   const order = Int32Array.from({ length: lines }, (_, line) => line).toSorted(
     (a, b) =>
-      (lineTurnedDimension[a] ?? 0) - (lineTurnedDimension[b] ?? 0) ||
+      (lineDimension[a] ?? 0) - (lineDimension[b] ?? 0) ||
       (lineAcross[a] ?? 0) - (lineAcross[b] ?? 0) ||
       (lineBeyond[a] ?? 0) - (lineBeyond[b] ?? 0),
   );
-  const turnedDimensions = QUARTER_TURNS * VECTOR_FLOATS;
-  const dimensionRowStart = new Int32Array(turnedDimensions + 1);
+  const dimensionRowStart = new Int32Array(VECTOR_FLOATS + 1);
   const rowAcross = new Int32Array(lines);
   const rowStart = new Int32Array(lines + 1);
   let rows = 0;
-  let rowTurnedDimension = -1;
-  let filledTurnedDimensions = 0;
+  let rowDimension = -1;
+  let filledDimensions = 0;
   for (let k = 0; k < lines; k++) {
     const line = order[k] ?? 0;
-    const turnedDimension = lineTurnedDimension[line] ?? 0;
+    const dimension = lineDimension[line] ?? 0;
     const across = lineAcross[line] ?? 0;
-    if (turnedDimension === rowTurnedDimension && across === (rowAcross[rows - 1] ?? 0)) continue;
-    for (; filledTurnedDimensions <= turnedDimension; filledTurnedDimensions++)
-      dimensionRowStart[filledTurnedDimensions] = rows;
-    rowTurnedDimension = turnedDimension;
+    if (dimension === rowDimension && across === (rowAcross[rows - 1] ?? 0)) continue;
+    for (; filledDimensions <= dimension; filledDimensions++)
+      dimensionRowStart[filledDimensions] = rows;
+    rowDimension = dimension;
     rowAcross[rows] = across;
     rowStart[rows] = k;
     rows++;
   }
-  for (; filledTurnedDimensions <= turnedDimensions; filledTurnedDimensions++)
-    dimensionRowStart[filledTurnedDimensions] = rows;
+  for (; filledDimensions <= VECTOR_FLOATS; filledDimensions++)
+    dimensionRowStart[filledDimensions] = rows;
   rowStart[rows] = lines;
   return [
     dimensionRowStart,
@@ -262,41 +253,34 @@ function rowIndex(
 }
 
 function hasOffAxisPhase(
-  turned: TurnedModel,
-  rot: number,
+  turn: TurnedTurn,
   wanted: number,
   sx: number,
   sy: number,
   sz: number,
 ): boolean {
-  const key = offAxisPhaseKey(rot, wanted, sx, sy, sz);
-  const keys = turned.offAxisPhases;
+  const key = offAxisPhaseKey(wanted, sx, sy, sz);
+  const keys = turn.offAxisPhases;
   const k = firstAtLeast(keys, 0, keys.length, key);
   return k < keys.length && (keys[k] ?? 0) === key;
 }
 
-class TurnedModel {
-  constructor(readonly model: ModelConnectors | null) {}
+class TurnedTurn {
+  position = new Int32Array(0);
+  axis = new Int8Array(0);
+  readonly box = new Int32Array(BOX_INTS);
+  axes = 0;
   order = new Int32Array(0);
   connectorGroupKey = new Int32Array(0);
   groupKey = new Int32Array(0);
   groupEnd = new Int32Array(0);
-  readonly groupsOfTurn = new Int32Array(QUARTER_TURNS + 1);
-  readonly axesOfTurn = new Uint8Array(QUARTER_TURNS);
-  connectorClass = new Int32Array(0);
-  classes = new Int32Array(0);
-  classCount = 0;
   axisClasses = new Uint8Array(0);
   pairable = new Uint8Array(0);
-  pairsWith = new Uint8Array(0);
-  position = new Int32Array(0);
-  axis = new Int8Array(0);
-  readonly box = new Int32Array(QUARTER_TURNS * BOX_INTS);
-  exactLines = new IntKeyMap(MODEL_KEY_INTS);
+  exactLines = new IntKeyMap(LINE_INDEX_KEY_INTS);
   exactStart = new Int32Array(1);
   exactOrder = new Int32Array(0);
   exactAlong = new Int32Array(0);
-  columnLines = new IntKeyMap(MODEL_KEY_INTS);
+  columnLines = new IntKeyMap(LINE_INDEX_KEY_INTS);
   columnStart = new Int32Array(1);
   columnOrder = new Int32Array(0);
   columnAlong = new Int32Array(0);
@@ -306,7 +290,17 @@ class TurnedModel {
   rowStart: Int32Array<ArrayBuffer> = UNBUILT_ROWS;
   rowBeyond: Int32Array<ArrayBuffer> = UNBUILT_ROWS;
   rowLine: Int32Array<ArrayBuffer> = UNBUILT_ROWS;
+}
+
+class TurnedModel {
+  constructor(readonly model: ModelConnectors | null) {}
+  connectorClass = new Int32Array(0);
+  classes = new Int32Array(0);
+  classCount = 0;
+  pairsWith = new Uint8Array(0);
   lineShared = new Uint8Array(0);
+  readonly turns: Array<TurnedTurn | null> = [null, null, null, null];
+  builtTurns = 0;
 }
 
 export class SparseConnectorFinder implements PartNamingFinder {
@@ -317,10 +311,10 @@ export class SparseConnectorFinder implements PartNamingFinder {
   private readonly regions = new IntKeyMap(CELL_KEY_INTS);
   private readonly chunks = new IntKeyMap(CELL_KEY_INTS);
   private readonly cellKey = new Int32Array(CELL_KEY_INTS);
-  private readonly modelKey = new Int32Array(MODEL_KEY_INTS);
+  private readonly lineKey = new Int32Array(LINE_INDEX_KEY_INTS);
   private turned = new TurnedModel(null);
   private readonly turnedModels = new ModelCache<TurnedModel>(
-    MODEL_CACHE_CONNECTORS,
+    QUARTER_TURNS * MODEL_CACHE_CONNECTORS,
     MODEL_CACHE_MODELS,
   );
   private slotX = new Int32Array(INITIAL_SLOTS);
@@ -364,13 +358,17 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    const turned = this.turn(model);
+    const turned = this.headerOf(model);
+    const cos = turnCos(pose.rot);
+    const sin = turnSin(pose.rot);
     for (let i = 0; i < model.count; i++) {
-      const at = (pose.rot * model.count + i) * VECTOR_FLOATS;
-      const x = (turned.position[at + X] ?? 0) + sixteenths(pose.x);
-      const y = (turned.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
-      const z = (turned.position[at + Z] ?? 0) + sixteenths(pose.z);
-      const axis = turned.axis[pose.rot * model.count + i] ?? 0;
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const x = cos * mx + sin * mz + sixteenths(pose.x);
+      const y = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const z = -sin * mx + cos * mz + sixteenths(pose.z);
+      const axis = rotatedAxis(model.axis[i] ?? 0, pose.rot);
       if (isLatticeStud(axis, x, z)) continue;
       const slot = this.allocate();
       this.slotX[slot] = x;
@@ -399,21 +397,56 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    const turned = this.turn(model);
-    for (let i = 0; i < model.count; i++) {
-      const at = (pose.rot * model.count + i) * VECTOR_FLOATS;
-      const x = (turned.position[at + X] ?? 0) + sixteenths(pose.x);
-      const y = (turned.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
-      const z = (turned.position[at + Z] ?? 0) + sixteenths(pose.z);
-      const axis = turned.axis[pose.rot * model.count + i] ?? 0;
-      if (isLatticeStud(axis, x, z)) continue;
-      const slot = this.unlinkCell(x, y, z, owner, i);
-      this.unlinkRegion(slot);
-      this.countChunk(x, y, z, -1);
-      this.slotNext[slot] = this.freeSlot;
-      this.freeSlot = slot;
-    }
+    const turned = this.turned.model === model ? this.turned : this.turnedModels.get(model);
+    const turn = turned?.turns[pose.rot] ?? null;
+    if (turn === null) this.removeUnturned(model, pose, owner);
+    else this.removeTurned(turn, model, pose, owner);
     this.revision++;
+  }
+
+  private removeTurned(
+    turn: TurnedTurn,
+    model: ModelConnectors,
+    pose: LatticePose,
+    owner: number,
+  ): void {
+    for (let i = 0; i < model.count; i++) {
+      const at = i * VECTOR_FLOATS;
+      const x = (turn.position[at + X] ?? 0) + sixteenths(pose.x);
+      const y = (turn.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const z = (turn.position[at + Z] ?? 0) + sixteenths(pose.z);
+      this.unlinkPlaced(x, y, z, turn.axis[i] ?? 0, owner, i);
+    }
+  }
+
+  private removeUnturned(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    const cos = turnCos(pose.rot);
+    const sin = turnSin(pose.rot);
+    for (let i = 0; i < model.count; i++) {
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const x = cos * mx + sin * mz + sixteenths(pose.x);
+      const y = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const z = -sin * mx + cos * mz + sixteenths(pose.z);
+      this.unlinkPlaced(x, y, z, rotatedAxis(model.axis[i] ?? 0, pose.rot), owner, i);
+    }
+  }
+
+  private unlinkPlaced(
+    x: number,
+    y: number,
+    z: number,
+    axis: number,
+    owner: number,
+    connector: number,
+  ): void {
+    if (isLatticeStud(axis, x, z)) return;
+    const slot = this.unlinkCell(x, y, z, owner, connector);
+    this.unlinkRegion(slot);
+    this.countChunk(x, y, z, -1);
+    this.slotNext[slot] = this.freeSlot;
+    this.freeSlot = slot;
   }
 
   clear(): void {
@@ -431,6 +464,10 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
     this.turnedModels.pin(models);
+  }
+
+  reach(): number {
+    return this.classes.reach();
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
@@ -462,18 +499,6 @@ export class SparseConnectorFinder implements PartNamingFinder {
     }
     progress.revision = this.revision;
     const turned = this.turn(model);
-    if (latticeOnly && turned.offAxisPhases === UNBUILT_OFF_AXIS_PHASES) {
-      turned.offAxisPhases = offAxisPhaseIndex(turned, model.count);
-    }
-    if (latticeOnly && turned.rowStart === UNBUILT_ROWS) {
-      [
-        turned.dimensionRowStart,
-        turned.rowAcross,
-        turned.rowStart,
-        turned.rowBeyond,
-        turned.rowLine,
-      ] = rowIndex(turned, model.count);
-    }
     const reach = this.modelTravel(turned);
     const spanXZ = window.cells * STUD_SIXTEENTHS + reach;
     const spanY = window.plates * PLATE_SIXTEENTHS + reach;
@@ -483,13 +508,14 @@ export class SparseConnectorFinder implements PartNamingFinder {
     let left = slotBudget;
     for (let t = progress.turn; t < window.turns; t++) {
       const rot = (window.rot + t) % QUARTER_TURNS;
-      const b = rot * BOX_INTS;
-      const minX = baseX + (turned.box[b] ?? 0) - spanXZ;
-      const maxX = baseX + (turned.box[b + 3] ?? 0) + spanXZ;
-      const minY = baseY + (turned.box[b + 1] ?? 0) - spanY;
-      const maxY = baseY + (turned.box[b + 4] ?? 0) + spanY;
-      const minZ = baseZ + (turned.box[b + 2] ?? 0) - spanXZ;
-      const maxZ = baseZ + (turned.box[b + 5] ?? 0) + spanXZ;
+      const turn = this.turnAt(turned, rot);
+      if (latticeOnly) this.indexLattice(turn, model.count);
+      const minX = baseX + (turn.box[0] ?? 0) - spanXZ;
+      const maxX = baseX + (turn.box[3] ?? 0) + spanXZ;
+      const minY = baseY + (turn.box[1] ?? 0) - spanY;
+      const maxY = baseY + (turn.box[4] ?? 0) + spanY;
+      const minZ = baseZ + (turn.box[2] ?? 0) - spanXZ;
+      const maxZ = baseZ + (turn.box[5] ?? 0) + spanXZ;
       const fromX = cellOf(minX, REGION_SIXTEENTHS);
       const fromY = cellOf(minY, REGION_SIXTEENTHS);
       const fromZ = cellOf(minZ, REGION_SIXTEENTHS);
@@ -521,11 +547,11 @@ export class SparseConnectorFinder implements PartNamingFinder {
           left--;
           const next = this.slotRegionNext[slot] ?? NO_SLOT;
           if (
-            (!latticeOnly || this.pairableSlot(turned, slot, rot)) &&
+            (!latticeOnly || this.pairableSlot(turn, slot)) &&
             this.reachable(slot, near, 0, reach)
           ) {
             const travel = Math.min(reach, this.travelOf(this.slotClass[slot] ?? UNCLASSED));
-            this.proposeFromSlot(slot, model.count, rot, window, travel, latticeOnly, out);
+            this.proposeFromSlot(slot, turn, rot, window, travel, latticeOnly, out);
           }
           slot = next;
         }
@@ -553,30 +579,33 @@ export class SparseConnectorFinder implements PartNamingFinder {
     partnerInstance: number,
   ): boolean {
     checkPose(pose);
-    const turned = this.turn(model);
+    const turn = this.turnAt(this.turn(model), pose.rot);
     const skipped = latticeKey(pose);
-    const first = pose.rot * model.count;
     this.joints.clear();
     const from = model.instanceStart[instance] ?? 0;
     const to = model.instanceStart[instance + 1] ?? 0;
     for (let i = from; i < to; i++) {
-      const m = first + i;
-      if (turned.connectorGroupKey[m] === skipped) continue;
-      if (this.connectorMates(model, m, pose, null, partner, partnerInstance) > 0) return true;
+      if (turn.connectorGroupKey[i] === skipped) continue;
+      if (this.connectorMates(model, turn, i, pose, null, partner, partnerInstance) > 0) {
+        return true;
+      }
     }
     return false;
   }
 
   private matesAt(model: ModelConnectors, pose: LatticePose, out: MateReport | null): number {
     const turned = this.turn(model);
+    const turn = this.turnAt(turned, pose.rot);
     this.joints.clear();
     const skipped = latticeKey(pose);
-    const own = model.count - this.latticeGroupSize(turned, pose.rot, skipped, model.count);
+    const own = model.count - this.latticeGroupSize(turn, skipped);
     if (own === 0) return 0;
-    const near = this.gatherNear(turned, pose, own);
-    if (near === WALK_MODEL) return this.matesFromModel(model, pose, skipped, out);
+    const near = this.gatherNear(turned, turn, pose, own);
+    if (near === WALK_MODEL) return this.matesFromModel(model, turn, pose, skipped, out);
     let n = 0;
-    for (let k = 0; k < near; k++) n += this.slotMates(model, this.nearby[k] ?? 0, pose, out);
+    for (let k = 0; k < near; k++) {
+      n += this.slotMates(model, turn, this.nearby[k] ?? 0, pose, out);
+    }
     return n;
   }
 
@@ -594,40 +623,38 @@ export class SparseConnectorFinder implements PartNamingFinder {
     return travel;
   }
 
-  private latticeGroupSize(
-    turned: TurnedModel,
-    rot: number,
-    key: number,
-    connectors: number,
-  ): number {
-    const first = turned.groupsOfTurn[rot] ?? 0;
-    let low = first;
-    let high = (turned.groupsOfTurn[rot + 1] ?? 0) - 1;
+  private latticeGroupSize(turn: TurnedTurn, key: number): number {
+    let low = 0;
+    let high = turn.groupKey.length - 1;
     while (low <= high) {
       const middle = (low + high) >> 1;
-      const at = turned.groupKey[middle] ?? 0;
+      const at = turn.groupKey[middle] ?? 0;
       if (at < key) low = middle + 1;
       else if (at > key) high = middle - 1;
       else {
-        const from = middle === first ? rot * connectors : (turned.groupEnd[middle - 1] ?? 0);
-        return (turned.groupEnd[middle] ?? 0) - from;
+        const from = middle === 0 ? 0 : (turn.groupEnd[middle - 1] ?? 0);
+        return (turn.groupEnd[middle] ?? 0) - from;
       }
     }
     return 0;
   }
 
-  private gatherNear(turned: TurnedModel, pose: LatticePose, own: number): number {
+  private gatherNear(
+    turned: TurnedModel,
+    turn: TurnedTurn,
+    pose: LatticePose,
+    own: number,
+  ): number {
     const reach = this.modelTravel(turned);
     const rot = pose.rot;
     const box = this.poseBox;
-    const b = rot * BOX_INTS;
-    box[0] = sixteenths(pose.x) + (turned.box[b] ?? 0);
-    box[1] = pose.yPlates * PLATE_SIXTEENTHS + (turned.box[b + 1] ?? 0);
-    box[2] = sixteenths(pose.z) + (turned.box[b + 2] ?? 0);
-    box[3] = sixteenths(pose.x) + (turned.box[b + 3] ?? 0);
-    box[4] = pose.yPlates * PLATE_SIXTEENTHS + (turned.box[b + 4] ?? 0);
-    box[5] = sixteenths(pose.z) + (turned.box[b + 5] ?? 0);
-    if (!this.gatheredCovers(rot, reach, box)) this.regather(rot, reach, box, own);
+    box[0] = sixteenths(pose.x) + (turn.box[0] ?? 0);
+    box[1] = pose.yPlates * PLATE_SIXTEENTHS + (turn.box[1] ?? 0);
+    box[2] = sixteenths(pose.z) + (turn.box[2] ?? 0);
+    box[3] = sixteenths(pose.x) + (turn.box[3] ?? 0);
+    box[4] = pose.yPlates * PLATE_SIXTEENTHS + (turn.box[4] ?? 0);
+    box[5] = sixteenths(pose.z) + (turn.box[5] ?? 0);
+    if (!this.gatheredCovers(rot, reach, box)) this.regather(turn, rot, reach, box, own);
     if (this.gatheredDense[rot] === 1) return WALK_MODEL;
     const list = this.gathered[rot] ?? this.nearby;
     const count = this.gatheredCount[rot] ?? 0;
@@ -663,14 +690,14 @@ export class SparseConnectorFinder implements PartNamingFinder {
     );
   }
 
-  private pairsWithTurn(slot: number, rot: number): boolean {
-    const turned = this.turned;
+  private pairsWithTurn(turn: TurnedTurn, slot: number): boolean {
+    const classCount = this.turned.classCount;
     const classes = this.classes;
     const own = this.slotClass[slot] ?? UNCLASSED;
-    const row = (rot * AXIS_CODES + oppositeAxis(this.slotAxis[slot] ?? 0)) * turned.classCount;
+    const row = oppositeAxis(this.slotAxis[slot] ?? 0) * classCount;
     for (let p = classes.pairStart[own] ?? 0; p < (classes.pairStart[own + 1] ?? 0); p++) {
       const partner = classes.pairClass[p] ?? UNCLASSED;
-      if (partner < turned.classCount && turned.axisClasses[row + partner] === 1) return true;
+      if (partner < classCount && turn.axisClasses[row + partner] === 1) return true;
     }
     return false;
   }
@@ -690,7 +717,13 @@ export class SparseConnectorFinder implements PartNamingFinder {
     );
   }
 
-  private regather(rot: number, reach: number, box: Int32Array, own: number): void {
+  private regather(
+    turn: TurnedTurn,
+    rot: number,
+    reach: number,
+    box: Int32Array,
+    own: number,
+  ): void {
     const wide = this.gatheredBox;
     const at = rot * BOX_INTS;
     for (let k = 0; k < BOX_INTS; k++) {
@@ -732,7 +765,7 @@ export class SparseConnectorFinder implements PartNamingFinder {
                   slot !== NO_SLOT;
                   slot = this.slotRegionNext[slot] ?? NO_SLOT
                 ) {
-                  if (!this.reachable(slot, wide, at, reach) || !this.pairsWithTurn(slot, rot))
+                  if (!this.reachable(slot, wide, at, reach) || !this.pairsWithTurn(turn, slot))
                     continue;
                   if (count >= limit) {
                     this.gatheredDense[rot] = 1;
@@ -755,24 +788,21 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   private matesFromModel(
     model: ModelConnectors,
+    turn: TurnedTurn,
     pose: LatticePose,
     skipped: number,
     out: MateReport | null,
   ): number {
-    const turned = this.turned;
     let n = 0;
-    let from = pose.rot * model.count;
-    for (
-      let g = turned.groupsOfTurn[pose.rot] ?? 0;
-      g < (turned.groupsOfTurn[pose.rot + 1] ?? 0);
-      g++
-    ) {
-      const to = turned.groupEnd[g] ?? from;
-      if (turned.groupKey[g] !== skipped) {
+    let from = 0;
+    for (let g = 0; g < turn.groupKey.length; g++) {
+      const to = turn.groupEnd[g] ?? from;
+      if (turn.groupKey[g] !== skipped) {
         for (let k = from; k < to; k++) {
           n += this.connectorMates(
             model,
-            turned.order[k] ?? 0,
+            turn,
+            turn.order[k] ?? 0,
             pose,
             out,
             EVERY_PARTNER,
@@ -787,26 +817,25 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   private connectorMates(
     model: ModelConnectors,
-    m: number,
+    turn: TurnedTurn,
+    i: number,
     pose: LatticePose,
     out: MateReport | null,
     partner: number,
     partnerInstance: number,
   ): number {
-    const turned = this.turned;
     const classes = this.classes;
-    const i = m % model.count;
-    const own = turned.connectorClass[i] ?? UNCLASSED;
+    const own = this.turned.connectorClass[i] ?? UNCLASSED;
     const low = classes.lineLow[own] ?? 0;
     const high = classes.lineHigh[own] ?? 0;
     if (low > high) return 0;
     const ownSource = model.source[i] ?? 0;
     const ownStatus = model.status[i] ?? 0;
-    const at = m * VECTOR_FLOATS;
-    const x = (turned.position[at + X] ?? 0) + sixteenths(pose.x);
-    const y = (turned.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
-    const z = (turned.position[at + Z] ?? 0) + sixteenths(pose.z);
-    const axis = turned.axis[m] ?? 0;
+    const at = i * VECTOR_FLOATS;
+    const x = (turn.position[at + X] ?? 0) + sixteenths(pose.x);
+    const y = (turn.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+    const z = (turn.position[at + Z] ?? 0) + sixteenths(pose.z);
+    const axis = turn.axis[i] ?? 0;
     const partnerAxis = oppositeAxis(axis);
     const dimension = axisDimension(axis);
     const dx = axisStep(axis, X);
@@ -861,16 +890,16 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   private slotMates(
     model: ModelConnectors,
+    turn: TurnedTurn,
     slot: number,
     pose: LatticePose,
     out: MateReport | null,
   ): number {
     const turned = this.turned;
     const classes = this.classes;
-    const rot = pose.rot;
     const slotAxis = this.slotAxis[slot] ?? 0;
     const wanted = oppositeAxis(slotAxis);
-    if (((turned.axesOfTurn[rot] ?? 0) & (1 << wanted)) === 0) return 0;
+    if ((turn.axes & (1 << wanted)) === 0) return 0;
     const slotClass = this.slotClass[slot] ?? UNCLASSED;
     const low = classes.lineLow[slotClass] ?? 0;
     const high = classes.lineHigh[slotClass] ?? 0;
@@ -887,35 +916,32 @@ export class SparseConnectorFinder implements PartNamingFinder {
     const along = dimension === X ? tx : dimension === Y ? ty : tz;
     const ta = across === X ? tx : across === Y ? ty : tz;
     const tb = beyond === X ? tx : beyond === Y ? ty : tz;
-    this.modelKey[0] = rot;
-    this.modelKey[1] = dimension;
-    this.modelKey[2] = ta;
-    this.modelKey[3] = tb;
-    const line = turned.exactLines.get(this.modelKey);
+    this.lineKey[0] = dimension;
+    this.lineKey[1] = ta;
+    this.lineKey[2] = tb;
+    const line = turn.exactLines.get(this.lineKey);
     if (line === MISSING) return 0;
     const first = along + Math.min(Math.imul(sign, low), Math.imul(sign, high));
     const last = along + Math.max(Math.imul(sign, low), Math.imul(sign, high));
-    const end = turned.exactStart[line + 1] ?? 0;
-    const base = rot * model.count;
+    const end = turn.exactStart[line + 1] ?? 0;
     let n = 0;
     for (
-      let k = firstAtLeast(turned.exactAlong, turned.exactStart[line] ?? 0, end, first);
-      k < end && (turned.exactAlong[k] ?? 0) <= last;
+      let k = firstAtLeast(turn.exactAlong, turn.exactStart[line] ?? 0, end, first);
+      k < end && (turn.exactAlong[k] ?? 0) <= last;
       k++
     ) {
-      const m = turned.exactOrder[k] ?? 0;
-      if (turned.axis[m] !== wanted) continue;
-      const i = m - base;
-      const d = Math.imul((turned.exactAlong[k] ?? 0) - along, sign);
+      const i = turn.exactOrder[k] ?? 0;
+      if (turn.axis[i] !== wanted) continue;
+      const d = Math.imul((turn.exactAlong[k] ?? 0) - along, sign);
       if (!classes.engagesAt(slotClass, turned.connectorClass[i] ?? UNCLASSED, d)) continue;
       if (!out && !this.sharesLine(i, slot)) {
         n++;
         continue;
       }
-      const at = m * VECTOR_FLOATS;
-      const x = (turned.position[at + X] ?? 0) + sixteenths(pose.x);
-      const y = (turned.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
-      const z = (turned.position[at + Z] ?? 0) + sixteenths(pose.z);
+      const at = i * VECTOR_FLOATS;
+      const x = (turn.position[at + X] ?? 0) + sixteenths(pose.x);
+      const y = (turn.position[at + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const z = (turn.position[at + Z] ?? 0) + sixteenths(pose.z);
       if (!out) {
         n += this.newJoint(model, i, slot, wanted, x, y, z);
         continue;
@@ -1006,7 +1032,7 @@ export class SparseConnectorFinder implements PartNamingFinder {
 
   private proposeFromSlot(
     slot: number,
-    connectors: number,
+    turn: TurnedTurn,
     rot: number,
     window: SnapWindow,
     travel: number,
@@ -1016,12 +1042,12 @@ export class SparseConnectorFinder implements PartNamingFinder {
     const turned = this.turned;
     const classes = this.classes;
     const wanted = oppositeAxis(this.slotAxis[slot] ?? 0);
-    if (((turned.axesOfTurn[rot] ?? 0) & (1 << wanted)) === 0) return;
+    if ((turn.axes & (1 << wanted)) === 0) return;
     const slotClass = this.slotClass[slot] ?? UNCLASSED;
     const sx = (this.slotX[slot] ?? 0) - sixteenths(window.x);
     const sy = (this.slotY[slot] ?? 0) - window.yPlates * PLATE_SIXTEENTHS;
     const sz = (this.slotZ[slot] ?? 0) - sixteenths(window.z);
-    if (latticeOnly && !hasOffAxisPhase(turned, rot, wanted, sx, sy, sz)) return;
+    if (latticeOnly && !hasOffAxisPhase(turn, wanted, sx, sy, sz)) return;
     const spanXZ = window.cells * STUD_SIXTEENTHS;
     const spanY = window.plates * PLATE_SIXTEENTHS;
     const ax = Math.abs(axisStep(wanted, X)) * travel;
@@ -1042,16 +1068,16 @@ export class SparseConnectorFinder implements PartNamingFinder {
     block[4] = cellOf(sy + spanY + ay, CELL_SIXTEENTHS);
     block[5] = cellOf(sz + spanXZ + az, CELL_SIXTEENTHS);
     const found = latticeOnly
-      ? this.inBlockPairing(rot, wanted, block, slotClass)
-      : this.inBlock(rot, wanted, block);
+      ? this.inBlockPairing(turn, wanted, block, slotClass)
+      : this.inBlock(turn, wanted, block);
     for (let j = 0; j < found; j++) {
-      const m = this.candidates[j] ?? 0;
-      const at = m * VECTOR_FLOATS;
+      const i = this.candidates[j] ?? 0;
+      const at = i * VECTOR_FLOATS;
       if (
         !shiftFitsWindow(
-          wantedDimension === X ? 0 : sx - (turned.position[at + X] ?? 0),
-          wantedDimension === Y ? 0 : sy - (turned.position[at + Y] ?? 0),
-          wantedDimension === Z ? 0 : sz - (turned.position[at + Z] ?? 0),
+          wantedDimension === X ? 0 : sx - (turn.position[at + X] ?? 0),
+          wantedDimension === Y ? 0 : sy - (turn.position[at + Y] ?? 0),
+          wantedDimension === Z ? 0 : sz - (turn.position[at + Z] ?? 0),
           planStep,
           spanXZ,
           window.plates,
@@ -1059,9 +1085,8 @@ export class SparseConnectorFinder implements PartNamingFinder {
       ) {
         continue;
       }
-      const i = m - rot * connectors;
       const own = turned.connectorClass[i] ?? UNCLASSED;
-      const along = sAlong - (turned.position[at + wantedDimension] ?? 0);
+      const along = sAlong - (turn.position[at + wantedDimension] ?? 0);
       const lowest = Math.imul(wantedSign, along) - spanAlong;
       const highest = Math.imul(wantedSign, along) + spanAlong;
       for (let p = classes.pairStart[own] ?? 0; p < (classes.pairStart[own + 1] ?? 0); p++) {
@@ -1079,9 +1104,9 @@ export class SparseConnectorFinder implements PartNamingFinder {
             d <= top;
             d += latticeStep
           ) {
-            const shiftX = sx - axisStep(wanted, X) * d - (turned.position[at + X] ?? 0);
-            const shiftY = sy - axisStep(wanted, Y) * d - (turned.position[at + Y] ?? 0);
-            const shiftZ = sz - axisStep(wanted, Z) * d - (turned.position[at + Z] ?? 0);
+            const shiftX = sx - axisStep(wanted, X) * d - (turn.position[at + X] ?? 0);
+            const shiftY = sy - axisStep(wanted, Y) * d - (turn.position[at + Y] ?? 0);
+            const shiftZ = sz - axisStep(wanted, Z) * d - (turn.position[at + Z] ?? 0);
             if (!shiftFitsWindow(shiftX, shiftY, shiftZ, planStep, spanXZ, window.plates)) continue;
             out.add(
               window.x + shiftX / SIXTEENTHS_PER_LDU,
@@ -1095,8 +1120,7 @@ export class SparseConnectorFinder implements PartNamingFinder {
     }
   }
 
-  private inBlock(rot: number, wanted: number, block: Int32Array): number {
-    const turned = this.turned;
+  private inBlock(turn: TurnedTurn, wanted: number, block: Int32Array): number {
     const dimension = axisDimension(wanted);
     const across = (dimension + 1) % VECTOR_FLOATS;
     const beyond = (dimension + 2) % VECTOR_FLOATS;
@@ -1105,26 +1129,25 @@ export class SparseConnectorFinder implements PartNamingFinder {
     let found = 0;
     for (let a = block[across] ?? 0; a <= (block[across + VECTOR_FLOATS] ?? 0); a++) {
       for (let b = block[beyond] ?? 0; b <= (block[beyond + VECTOR_FLOATS] ?? 0); b++) {
-        this.modelKey[0] = rot;
-        this.modelKey[1] = dimension;
-        this.modelKey[2] = a;
-        this.modelKey[3] = b;
-        const line = turned.columnLines.get(this.modelKey);
+        this.lineKey[0] = dimension;
+        this.lineKey[1] = a;
+        this.lineKey[2] = b;
+        const line = turn.columnLines.get(this.lineKey);
         if (line === MISSING) continue;
-        const end = turned.columnStart[line + 1] ?? 0;
+        const end = turn.columnStart[line + 1] ?? 0;
         for (
-          let k = firstAtLeast(turned.columnAlong, turned.columnStart[line] ?? 0, end, alongLow);
-          k < end && (turned.columnAlong[k] ?? 0) <= alongHigh;
+          let k = firstAtLeast(turn.columnAlong, turn.columnStart[line] ?? 0, end, alongLow);
+          k < end && (turn.columnAlong[k] ?? 0) <= alongHigh;
           k++
         ) {
-          const m = turned.columnOrder[k] ?? 0;
-          if (turned.axis[m] !== wanted) continue;
+          const i = turn.columnOrder[k] ?? 0;
+          if (turn.axis[i] !== wanted) continue;
           let j = found++;
-          while (j > 0 && this.scansBefore(m, this.candidates[j - 1] ?? 0)) {
+          while (j > 0 && this.scansBefore(turn, i, this.candidates[j - 1] ?? 0)) {
             this.candidates[j] = this.candidates[j - 1] ?? 0;
             j--;
           }
-          this.candidates[j] = m;
+          this.candidates[j] = i;
         }
       }
     }
@@ -1132,7 +1155,7 @@ export class SparseConnectorFinder implements PartNamingFinder {
   }
 
   private inBlockPairing(
-    rot: number,
+    turn: TurnedTurn,
     wanted: number,
     block: Int32Array,
     slotClass: number,
@@ -1146,47 +1169,45 @@ export class SparseConnectorFinder implements PartNamingFinder {
     const acrossHigh = block[across + VECTOR_FLOATS] ?? 0;
     const beyondLow = block[beyond] ?? 0;
     const beyondHigh = block[beyond + VECTOR_FLOATS] ?? 0;
-    const turnedDimension = rot * VECTOR_FLOATS + dimension;
-    const rowsEnd = turned.dimensionRowStart[turnedDimension + 1] ?? 0;
-    const connectors = turned.connectorClass.length;
+    const rowsEnd = turn.dimensionRowStart[dimension + 1] ?? 0;
     const classCount = turned.classCount;
     let found = 0;
     for (
       let r = firstAtLeast(
-        turned.rowAcross,
-        turned.dimensionRowStart[turnedDimension] ?? 0,
+        turn.rowAcross,
+        turn.dimensionRowStart[dimension] ?? 0,
         rowsEnd,
         block[across] ?? 0,
       );
-      r < rowsEnd && (turned.rowAcross[r] ?? 0) <= acrossHigh;
+      r < rowsEnd && (turn.rowAcross[r] ?? 0) <= acrossHigh;
       r++
     ) {
-      const rowEnd = turned.rowStart[r + 1] ?? 0;
+      const rowEnd = turn.rowStart[r + 1] ?? 0;
       for (
-        let c = firstAtLeast(turned.rowBeyond, turned.rowStart[r] ?? 0, rowEnd, beyondLow);
-        c < rowEnd && (turned.rowBeyond[c] ?? 0) <= beyondHigh;
+        let c = firstAtLeast(turn.rowBeyond, turn.rowStart[r] ?? 0, rowEnd, beyondLow);
+        c < rowEnd && (turn.rowBeyond[c] ?? 0) <= beyondHigh;
         c++
       ) {
-        const line = turned.rowLine[c] ?? 0;
-        const end = turned.columnStart[line + 1] ?? 0;
+        const line = turn.rowLine[c] ?? 0;
+        const end = turn.columnStart[line + 1] ?? 0;
         for (
-          let k = firstAtLeast(turned.columnAlong, turned.columnStart[line] ?? 0, end, alongLow);
-          k < end && (turned.columnAlong[k] ?? 0) <= alongHigh;
+          let k = firstAtLeast(turn.columnAlong, turn.columnStart[line] ?? 0, end, alongLow);
+          k < end && (turn.columnAlong[k] ?? 0) <= alongHigh;
           k++
         ) {
-          const m = turned.columnOrder[k] ?? 0;
-          if (turned.axis[m] !== wanted) continue;
-          const own = turned.connectorClass[m - rot * connectors] ?? UNCLASSED;
+          const i = turn.columnOrder[k] ?? 0;
+          if (turn.axis[i] !== wanted) continue;
+          const own = turned.connectorClass[i] ?? UNCLASSED;
           if (own < 0 || turned.pairsWith[own * classCount + slotClass] !== 1) continue;
-          this.candidates[found++] = m;
+          this.candidates[found++] = i;
         }
       }
     }
     return found;
   }
 
-  private scansBefore(a: number, b: number): boolean {
-    const position = this.turned.position;
+  private scansBefore(turn: TurnedTurn, a: number, b: number): boolean {
+    const position = turn.position;
     for (let d = 0; d < VECTOR_FLOATS; d++) {
       const ca = cellOf(position[a * VECTOR_FLOATS + d] ?? 0, CELL_SIXTEENTHS);
       const cb = cellOf(position[b * VECTOR_FLOATS + d] ?? 0, CELL_SIXTEENTHS);
@@ -1196,7 +1217,9 @@ export class SparseConnectorFinder implements PartNamingFinder {
   }
 
   private turn(model: ModelConnectors): TurnedModel {
-    return this.turned.model === model ? this.turned : this.switchTurned(model);
+    return this.turned.model === model && this.turned.classCount === this.classes.count
+      ? this.turned
+      : this.switchTurned(model);
   }
 
   private switchTurned(model: ModelConnectors): TurnedModel {
@@ -1204,7 +1227,7 @@ export class SparseConnectorFinder implements PartNamingFinder {
     if (cached !== undefined && cached.classCount === this.classes.count) {
       this.turned = cached;
     } else {
-      this.turned = this.turnModel(model);
+      this.turned = this.turnedModel(model);
       this.turnedModels.set(model, this.turned);
     }
     if (this.nearby.length < model.count) this.nearby = new Int32Array(model.count);
@@ -1213,128 +1236,155 @@ export class SparseConnectorFinder implements PartNamingFinder {
     return this.turned;
   }
 
-  private turnModel(model: ModelConnectors): TurnedModel {
+  private headerOf(model: ModelConnectors): TurnedModel {
+    if (this.turned.model === model) return this.turned;
+    const cached = this.turnedModels.get(model);
+    if (cached !== undefined) return cached;
+    const turned = this.turnedModel(model);
+    this.turnedModels.set(model, turned);
+    return turned;
+  }
+
+  private turnedModel(model: ModelConnectors): TurnedModel {
     const turned = new TurnedModel(model);
-    const n = model.count;
     turned.connectorClass = this.classes.classesOf(model);
-    turned.position = new Int32Array(QUARTER_TURNS * n * VECTOR_FLOATS);
-    turned.axis = new Int8Array(QUARTER_TURNS * n);
     turned.classes = Int32Array.from(new Set(turned.connectorClass));
     turned.classCount = this.classes.count;
-    turned.axisClasses = new Uint8Array(QUARTER_TURNS * AXIS_CODES * turned.classCount);
-    turned.axesOfTurn.fill(0);
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      const cos = turnCos(rot);
-      const sin = turnSin(rot);
-      const b = rot * BOX_INTS;
-      turned.box.fill(0, b, b + BOX_INTS);
-      for (let i = 0; i < n; i++) {
-        const o = i * VECTOR_FLOATS;
-        const m = rot * n + i;
-        const mx = model.origin[o + X] ?? 0;
-        const mz = model.origin[o + Z] ?? 0;
-        const x = cos * mx + sin * mz;
-        const y = model.origin[o + Y] ?? 0;
-        const z = -sin * mx + cos * mz;
-        turned.position[m * VECTOR_FLOATS + X] = x;
-        turned.position[m * VECTOR_FLOATS + Y] = y;
-        turned.position[m * VECTOR_FLOATS + Z] = z;
-        turned.axis[m] = rotatedAxis(model.axis[i] ?? 0, rot);
-        turned.axisClasses[
-          (rot * AXIS_CODES + (turned.axis[m] ?? 0)) * turned.classCount +
-            (turned.connectorClass[i] ?? 0)
-        ] = 1;
-        turned.axesOfTurn[rot] = (turned.axesOfTurn[rot] ?? 0) | (1 << (turned.axis[m] ?? 0));
-        this.grow(turned.box, b, x, y, z, i === 0);
+    turned.pairsWith = new Uint8Array(turned.classCount * turned.classCount);
+    for (const own of turned.classes) {
+      if (own < 0) continue;
+      for (
+        let p = this.classes.pairStart[own] ?? 0;
+        p < (this.classes.pairStart[own + 1] ?? 0);
+        p++
+      ) {
+        const partner = this.classes.pairClass[p] ?? UNCLASSED;
+        if (partner >= 0) turned.pairsWith[own * turned.classCount + partner] = 1;
       }
     }
-    this.markPairable(turned);
-    this.groupByPhase(turned, n);
-    this.indexLines(turned, n);
     turned.lineShared = sharedLines(model);
     return turned;
   }
 
-  private markPairable(turned: TurnedModel): void {
+  private turnAt(turned: TurnedModel, rot: number): TurnedTurn {
+    const built = turned.turns[rot];
+    if (built) return built;
+    const model = turned.model;
+    if (model === null) throw new RangeError("no model is turned");
+    const turn = this.turnedTurn(turned, model, rot);
+    turned.turns[rot] = turn;
+    turned.builtTurns++;
+    this.turnedModels.recharge(model, model.count * turned.builtTurns);
+    return turn;
+  }
+
+  private turnedTurn(turned: TurnedModel, model: ModelConnectors, rot: number): TurnedTurn {
+    const turn = new TurnedTurn();
+    const n = model.count;
+    const classCount = turned.classCount;
+    turn.position = new Int32Array(n * VECTOR_FLOATS);
+    turn.axis = new Int8Array(n);
+    turn.axisClasses = new Uint8Array(AXIS_CODES * classCount);
+    const cos = turnCos(rot);
+    const sin = turnSin(rot);
+    for (let i = 0; i < n; i++) {
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const x = cos * mx + sin * mz;
+      const y = model.origin[o + Y] ?? 0;
+      const z = -sin * mx + cos * mz;
+      turn.position[o + X] = x;
+      turn.position[o + Y] = y;
+      turn.position[o + Z] = z;
+      const axis = rotatedAxis(model.axis[i] ?? 0, rot);
+      turn.axis[i] = axis;
+      turn.axisClasses[axis * classCount + (turned.connectorClass[i] ?? 0)] = 1;
+      turn.axes |= 1 << axis;
+      this.grow(turn.box, 0, x, y, z, i === 0);
+    }
+    this.markPairable(turned, turn);
+    this.groupByPhase(turn, n);
+    this.indexLines(turn, n);
+    return turn;
+  }
+
+  private markPairable(turned: TurnedModel, turn: TurnedTurn): void {
     const classes = this.classes;
     const classCount = turned.classCount;
-    turned.pairable = new Uint8Array(QUARTER_TURNS * classCount * AXIS_CODES);
-    turned.pairsWith = new Uint8Array(classCount * classCount);
+    turn.pairable = new Uint8Array(classCount * AXIS_CODES);
     for (const own of turned.classes) {
       if (own < 0) continue;
-      for (let p = classes.pairStart[own] ?? 0; p < (classes.pairStart[own + 1] ?? 0); p++) {
-        const partner = classes.pairClass[p] ?? UNCLASSED;
-        if (partner >= 0) turned.pairsWith[own * classCount + partner] = 1;
-      }
-    }
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      for (const own of turned.classes) {
-        if (own < 0) continue;
-        for (let axis = 0; axis < AXIS_CODES; axis++) {
-          if (turned.axisClasses[(rot * AXIS_CODES + axis) * classCount + own] !== 1) continue;
-          const slotAxis = oppositeAxis(axis);
-          for (let p = classes.pairStart[own] ?? 0; p < (classes.pairStart[own + 1] ?? 0); p++) {
-            const partner = classes.pairClass[p] ?? UNCLASSED;
-            if (partner < 0) continue;
-            turned.pairable[(rot * classCount + partner) * AXIS_CODES + slotAxis] = 1;
-          }
+      for (let axis = 0; axis < AXIS_CODES; axis++) {
+        if (turn.axisClasses[axis * classCount + own] !== 1) continue;
+        const slotAxis = oppositeAxis(axis);
+        for (let p = classes.pairStart[own] ?? 0; p < (classes.pairStart[own + 1] ?? 0); p++) {
+          const partner = classes.pairClass[p] ?? UNCLASSED;
+          if (partner < 0) continue;
+          turn.pairable[partner * AXIS_CODES + slotAxis] = 1;
         }
       }
     }
   }
 
-  private pairableSlot(turned: TurnedModel, slot: number, rot: number): boolean {
+  private pairableSlot(turn: TurnedTurn, slot: number): boolean {
+    const classCount = this.turned.classCount;
     const slotClass = this.slotClass[slot] ?? UNCLASSED;
-    if (slotClass < 0 || slotClass >= turned.classCount) return false;
+    if (slotClass < 0 || slotClass >= classCount) return false;
     const slotAxis = this.slotAxis[slot] ?? 0;
-    return turned.pairable[(rot * turned.classCount + slotClass) * AXIS_CODES + slotAxis] === 1;
+    return turn.pairable[slotClass * AXIS_CODES + slotAxis] === 1;
   }
 
-  private indexLines(turned: TurnedModel, n: number): void {
-    [turned.exactLines, turned.exactStart, turned.exactOrder, turned.exactAlong] = lineIndex(
-      turned.position,
-      turned.axis,
+  private indexLines(turn: TurnedTurn, n: number): void {
+    [turn.exactLines, turn.exactStart, turn.exactOrder, turn.exactAlong] = lineIndex(
+      turn.position,
+      turn.axis,
       n,
       1,
     );
-    [turned.columnLines, turned.columnStart, turned.columnOrder, turned.columnAlong] = lineIndex(
-      turned.position,
-      turned.axis,
+    [turn.columnLines, turn.columnStart, turn.columnOrder, turn.columnAlong] = lineIndex(
+      turn.position,
+      turn.axis,
       n,
       CELL_SIXTEENTHS,
     );
   }
 
-  private groupByPhase(turned: TurnedModel, n: number): void {
-    const keyOf = new Int32Array(QUARTER_TURNS * n);
-    for (let m = 0; m < QUARTER_TURNS * n; m++) {
-      const at = m * VECTOR_FLOATS;
-      keyOf[m] =
-        verticalSign(turned.axis[m] ?? 0) === 0
-          ? AXIAL_GROUP
-          : phaseKey(turned.position[at + X] ?? 0, turned.position[at + Z] ?? 0);
+  private indexLattice(turn: TurnedTurn, n: number): void {
+    if (turn.offAxisPhases === UNBUILT_OFF_AXIS_PHASES) {
+      turn.offAxisPhases = offAxisPhaseIndex(turn, n);
     }
-    turned.order = Int32Array.from({ length: QUARTER_TURNS * n }, (_, m) => m);
+    if (turn.rowStart === UNBUILT_ROWS) {
+      [turn.dimensionRowStart, turn.rowAcross, turn.rowStart, turn.rowBeyond, turn.rowLine] =
+        rowIndex(turn);
+    }
+  }
+
+  private groupByPhase(turn: TurnedTurn, n: number): void {
+    const keyOf = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      const at = i * VECTOR_FLOATS;
+      keyOf[i] =
+        verticalSign(turn.axis[i] ?? 0) === 0
+          ? AXIAL_GROUP
+          : phaseKey(turn.position[at + X] ?? 0, turn.position[at + Z] ?? 0);
+    }
+    turn.order = Int32Array.from({ length: n }, (_, i) => i);
+    turn.order.sort((a, b) => (keyOf[a] ?? 0) - (keyOf[b] ?? 0));
     const keys: number[] = [];
     const ends: number[] = [];
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      turned.groupsOfTurn[rot] = keys.length;
-      const turn = turned.order.subarray(rot * n, (rot + 1) * n);
-      turn.sort((a, b) => (keyOf[a] ?? 0) - (keyOf[b] ?? 0));
-      for (let k = 0; k < n; k++) {
-        const key = keyOf[turn[k] ?? 0] ?? 0;
-        if (k === 0 || key !== keys[keys.length - 1]) {
-          keys.push(key);
-          ends.push(rot * n + k + 1);
-        } else {
-          ends[ends.length - 1] = rot * n + k + 1;
-        }
+    for (let k = 0; k < n; k++) {
+      const key = keyOf[turn.order[k] ?? 0] ?? 0;
+      if (k === 0 || key !== keys[keys.length - 1]) {
+        keys.push(key);
+        ends.push(k + 1);
+      } else {
+        ends[ends.length - 1] = k + 1;
       }
     }
-    turned.groupsOfTurn[QUARTER_TURNS] = keys.length;
-    turned.connectorGroupKey = keyOf;
-    turned.groupKey = Int32Array.from(keys);
-    turned.groupEnd = Int32Array.from(ends);
+    turn.connectorGroupKey = keyOf;
+    turn.groupKey = Int32Array.from(keys);
+    turn.groupEnd = Int32Array.from(ends);
   }
 
   private grow(box: Int32Array, b: number, x: number, y: number, z: number, first: boolean): void {

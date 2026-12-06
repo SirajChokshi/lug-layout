@@ -2,7 +2,6 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
@@ -15,8 +14,7 @@ import {
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
@@ -171,29 +169,7 @@ function ModelImportStatus({
           {replaceOfferText(replaces)}
         </button>
       )}
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails
-            report={view.report}
-            studio={view.studio}
-            offLattice={view.offLattice}
-            restTie={view.restTie}
-            refused={view.status === "refused"}
-          >
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      <ModelImportReport view={view} />
     </section>
   );
 }
@@ -207,6 +183,20 @@ function useUnloadGuard(unsavedEdits: boolean): void {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [unsavedEdits]);
+}
+
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
 }
 
 export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
@@ -224,6 +214,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const modelImport = snapshot.modelImport;
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -231,6 +222,12 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
     void editor.newWorld(newName).then((created) => {
       if (created) setNewName("");
     });
+  };
+
+  const onDiscard = (): void => {
+    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
+      void editor.discardUnsavedEdits();
+    }
   };
 
   const onExport = (): void => {
@@ -282,7 +279,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
@@ -301,6 +302,16 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           {world.save === "failed" && (
             <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
               Retry
+            </button>
+          )}
+          {world.save === "failed" && storageError === null && (
+            <button
+              type="button"
+              className="world-discard"
+              data-action="discard-unsaved"
+              onClick={onDiscard}
+            >
+              Discard unsaved edits
             </button>
           )}
         </p>
