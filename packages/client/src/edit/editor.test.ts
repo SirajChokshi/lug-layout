@@ -19205,6 +19205,7 @@ it("constructs no Set or typed array once warm while a double oval just laid on 
     }
   };
   sweep();
+  await supportChecked(editor);
   seen.length = 0;
 
   const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);

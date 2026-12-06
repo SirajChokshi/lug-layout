@@ -9369,6 +9369,7 @@ export class Editor implements IEditor, IEditedWorld {
     during: (withdrawn: ReadonlySet<number>) => T,
   ): T {
     const moving = this.searchIdsInto(edit.exempt, this.refusalIds);
+    if (edit.pieces.length === 0) return during(moving);
     const carried = this.carriedLaidOf(edit, moving);
     if (carried.supports.length === 0) return during(moving);
     const withdrawn = new Set(moving);
