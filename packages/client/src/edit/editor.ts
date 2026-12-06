@@ -112,7 +112,11 @@ import {
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
+  isPlacementLdu,
+  isPlacementPose,
   isRot90,
+  isStudLatticeLdu,
+  offStudLatticeLdu,
   normalizeHeading16,
   QUARTER_TURN_16,
   composePose16,
@@ -150,7 +154,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
-import type { ImportReport, LayoutPart, StudioReport } from "@brr/import";
+import type { AuthoredPlacement, ImportReport, LayoutPart, StudioReport } from "@brr/import";
 import {
   BASE_LAYER_ID,
   decodeTrackPosition,
@@ -180,6 +184,7 @@ import {
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
+import { EDITOR_LOD } from "../startup-shell.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { IEventDetails } from "../event/event-details.ts";
 import {
@@ -323,6 +328,7 @@ import {
   type ViewUpdate,
 } from "./placed-chunks.ts";
 import { modelKey, pieceKey, trainKey, withActivePlan } from "./kept-selection.ts";
+import { heightApartReason, unseatedReason } from "./layout-reasons.ts";
 import {
   NO_OFF_LATTICE_PARTS,
   offLatticeParts,
@@ -426,7 +432,9 @@ import {
   NOTE_EDIT_SESSION,
   PLAN_SERVICE,
   TABLE_GROUND,
+  VIEW_PREFERENCES_STORE,
 } from "../tokens.ts";
+import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
@@ -715,7 +723,8 @@ export type ModelImportStatus =
   | "placeable"
   | "check-failed"
   | "refused"
-  | "held";
+  | "held"
+  | "opened";
 
 export interface NotRunningModelView {
   readonly item: string;
@@ -797,6 +806,7 @@ export interface EditorSnapshot
   readonly credits: EditorCredits | null;
   readonly roads: RoadJoinView;
   readonly showJoins: boolean;
+  readonly shadows: boolean;
   readonly snapRoads: boolean;
   readonly allowThirdParty: boolean;
   readonly thirdPartyVendors: ReadonlyArray<string>;
@@ -976,6 +986,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
   setShowJoins(show: boolean): void;
+  setShadows(on: boolean): void;
   setSmartTrack(on: boolean): void;
   setPlayView(on: boolean): void;
   setAllowThirdParty(allow: boolean): void;
@@ -1009,7 +1020,6 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   dump(): EditorDump;
 }
 
-const EDITOR_LOD: BundleLod = "standard";
 const ASSIST_TOLERANCE_PX = 32;
 const TRACK_END_PICK_PX = 16;
 const ASSIST_FLOOR_LDU = STUD_LDU;
@@ -1836,31 +1846,55 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
 interface LayoutPiece {
   readonly refId: number;
   readonly placeable: Placeable;
+  readonly placedAt: AuthoredPlacement | null;
+}
+
+interface UnplacedPiece {
+  readonly part: LayoutPart;
+  readonly reason: string;
+  readonly noLattice: boolean;
+}
+
+function unplacedText({ part, reason, noLattice }: UnplacedPiece, anchor?: LayoutPiece): string {
+  const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.placedAt };
+  const unseated = noLattice ? unseatedReason(part.placedAt, placement ?? null) : null;
+  return `${part.name}: ${unseated ?? reason}`;
 }
 
 interface LayoutMembers {
   readonly members: ReadonlyArray<ModelMember>;
+  readonly offLattice: ReadonlyArray<string>;
   readonly leftOut: ReadonlyArray<string>;
+}
+
+function offLatticeText(label: string, x: number, z: number): string | null {
+  const along = [
+    ...(isStudLatticeLdu(x) ? [] : [`${offStudLatticeLdu(x)} LDU in x`]),
+    ...(isStudLatticeLdu(z) ? [] : [`${offStudLatticeLdu(z)} LDU in z`]),
+  ];
+  return along.length === 0 ? null : `${label} by ${along.join(" and ")}`;
 }
 
 function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): LayoutMembers {
   const [anchor] = pieces;
-  if (!anchor) return { members: [], leftOut: [] };
+  if (!anchor) return { members: [], offLattice: [], leftOut: [] };
   const [anchorX, anchorY, anchorZ] = anchor.placeable.frameShift;
   const members: ModelMember[] = [];
+  const offLattice: string[] = [];
   const leftOut: string[] = [];
-  for (const { refId, placeable } of pieces) {
+  for (const { refId, placeable, placedAt } of pieces) {
     const [shiftX, shiftY, shiftZ] = placeable.frameShift;
     const plates = (anchorY - shiftY) / PLATE_LDU;
     const yPlates = Math.round(plates);
     if (Math.abs(plates - yPlates) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU) {
-      leftOut.push(
-        `${placeable.label}: its height isn't a whole number of plates from ${anchor.placeable.label}'s`,
-      );
+      const reason = heightApartReason(anchorY - shiftY, placedAt, anchor.placeable.label);
+      leftOut.push(`${placeable.label}: ${reason}`);
       continue;
     }
     const x = anchorX - shiftX + 0;
     const z = anchorZ - shiftZ + 0;
+    const off = offLatticeText(placeable.label, x, z);
+    if (off !== null) offLattice.push(off);
     const pose = {
       refId,
       colorId: placeable.worldColor,
@@ -1880,8 +1914,29 @@ function layoutMembers(pieces: ReadonlyArray<LayoutPiece>, layer: number): Layou
       ...member,
       pose: { ...member.pose, yPlates: member.pose.yPlates + resting },
     })),
+    offLattice,
     leftOut,
   };
+}
+
+function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): string | null {
+  const notes = [
+    ...(offLattice.length === 0
+      ? []
+      : [`Kept as authored, off the stud grid: ${offLattice.join("; ")}.`]),
+    ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
+  ];
+  return notes.length === 0 ? null : notes.join(" ");
+}
+
+function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
+  const unstorable = [
+    ...(isPlacementLdu(pose.x) ? [] : [`x = ${pose.x} LDU`]),
+    ...(isPlacementLdu(pose.z) ? [] : [`z = ${pose.z} LDU`]),
+    ...(isLatticePose(0, 0, pose.yPlates) ? [] : [`${pose.yPlates} plates up`]),
+    ...(isRot90(pose.rot) ? [] : [`turn ${pose.rot}`]),
+  ];
+  return `${label} would sit at ${unstorable.join(", ")}, which a world can't store (whole LDU within int32, whole plates within int16, a quarter turn), so it can't be placed there.`;
 }
 
 function firstByPlacement(
@@ -2274,6 +2329,7 @@ export class Editor implements IEditor, IEditedWorld {
     credits: null,
     roads: EMPTY_ROADS,
     showJoins: true,
+    shadows: false,
     allowThirdParty: false,
     thirdPartyVendors: [],
     thirdPartyCatalog: [],
@@ -2664,6 +2720,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(PLAN_SCENE_BACKEND) plan: IPlanSceneBackend,
     @inject(LAYER_SERVICE) private readonly layers: ILayerService,
     @inject(SNAP_MATING) mating: SnapMating,
+    @inject(VIEW_PREFERENCES_STORE) private readonly viewPreferences: IViewPreferencesStore,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -2885,6 +2942,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.canvas = canvas;
     try {
       const started = performance.now();
+      const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
+      firstIndexLoad.catch(() => undefined);
       const backend = await this.backend.init({
         canvas,
         api: options.api,
@@ -2892,8 +2951,11 @@ export class Editor implements IEditor, IEditedWorld {
         antialias: true,
         look: options.look,
       });
+      const shadows = this.viewPreferences.load().shadows ?? backend.shadows;
+      this.backend.setShadows(shadows);
+      this.update({ shadows });
       this.frames.forceTier(options.tier);
-      const index = await this.reachIndex();
+      const index = await this.reachIndex(firstIndexLoad);
       void this.installLayoutModule();
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
@@ -2944,13 +3006,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.startRetry.now();
   }
 
-  private async reachIndex(): Promise<BundleIndex> {
+  private async reachIndex(firstLoad: Promise<BundleIndex>): Promise<BundleIndex> {
     for (let attempt = 0; ; attempt++) {
       const stopWatching = watchSilence(this.link, () => {
         if (this.state.status === "loading") this.update({ startNotice: "waiting" });
       });
       try {
-        const index = await this.loader.loadIndex(EDITOR_LOD);
+        const index = await (attempt === 0 ? firstLoad : this.loader.loadIndex(EDITOR_LOD));
         this.update({ status: "loading", error: null, startNotice: null });
         return index;
       } catch (error) {
@@ -3051,7 +3113,11 @@ export class Editor implements IEditor, IEditedWorld {
         if (announced) {
           this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
         }
-        return { kind: "refused", reason: outcome.refusal };
+        return {
+          kind: "refused",
+          reason: outcome.refusal,
+          ...(outcome.lattice ? { noLattice: true } : {}),
+        };
       }
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
@@ -3720,21 +3786,24 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     const pieces: LayoutPiece[] = [];
-    const unplaced: string[] = [];
+    const unplaced: UnplacedPiece[] = [];
     for (const part of parts) {
       const piece = await this.layoutPiece(part);
-      if (typeof piece === "string") unplaced.push(`${part.name}: ${piece}`);
+      if ("reason" in piece) unplaced.push(piece);
       else pieces.push(piece);
     }
-    const { members, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
-    const omitted = [...unplaced, ...leftOut].join("; ");
+    const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
+    const [anchor] = pieces;
+    const omitted = [...unplaced.map((piece) => unplacedText(piece, anchor)), ...leftOut].join(
+      "; ",
+    );
     const [frame] = members;
     if (!frame) {
       const reason = omitted === "" ? NOTHING_DRAWN : omitted;
       this.update({ modelImport: { ...layout, status: "refused", reason } });
       return false;
     }
-    const reason = omitted === "" ? null : `Left out: ${omitted}.`;
+    const reason = layoutHeldReason(offLattice, omitted);
     this.update({ modelImport: { ...layout, status: "held", reason } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
@@ -3756,13 +3825,15 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | string> {
+  private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
     const bytes = new TextEncoder().encode(part.text);
     const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
-    if (added.kind === "refused") return added.reason;
+    if (added.kind === "refused") {
+      return { part, reason: added.reason, noLattice: added.noLattice === true };
+    }
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
-    return { refId, placeable: this.placeableAt(refId) };
+    return { refId, placeable: this.placeableAt(refId), placedAt: part.placedAt };
   }
 
   private requestMeshes(placeable: Placeable): void {
@@ -7543,6 +7614,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   }
 
+  setShadows(on: boolean): void {
+    if (on === this.state.shadows) return;
+    this.backend.setShadows(on);
+    this.viewPreferences.save({ shadows: on });
+    this.update({ shadows: on });
+  }
+
   setSmartTrack(on: boolean): void {
     this.tracks.setSmart(on);
     this.update(this.tracks.view());
@@ -9445,6 +9523,9 @@ export class Editor implements IEditor, IEditedWorld {
       const member = members[index];
       if (!pose || !member) continue;
       const { placeable, component } = member;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
+        return refusedAt(placeable.id, pose, unstorablePoseRefusal(placeable.label, pose));
+      }
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
@@ -10192,7 +10273,7 @@ export class Editor implements IEditor, IEditedWorld {
   async reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     const kept = new Set(this.selection.members.map((member) => this.memberKey(member)));
     const pivot = this.selection.rememberedPivot;
-    const issues = await this.load({
+    const issues = await this.loadContents({
       ...stored,
       plans: withActivePlan(stored.plans, this.plans.activePlanId()),
     });
@@ -10238,7 +10319,34 @@ export class Editor implements IEditor, IEditedWorld {
     return members;
   }
 
-  async load(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+  async load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>> {
+    const issues = await this.loadContents(stored);
+    if (issues.length === 0) this.reportOffLattice(worldName);
+    return issues;
+  }
+
+  private reportOffLattice(worldName: string): void {
+    const offLattice = this.placed.models().flatMap(({ placeable, handle }) => {
+      const off = offLatticeText(placeable.label, handle.x, handle.z);
+      return off === null ? [] : [off];
+    });
+    if (offLattice.length > 0) {
+      const reason = `Kept as authored, off the stud grid: ${offLattice.join("; ")}.`;
+      const opened = {
+        file: worldName,
+        item: null,
+        report: null,
+        studio: null,
+        offLattice: NO_OFF_LATTICE_PARTS,
+        restTie: null,
+      } as const;
+      this.update({ modelImport: { ...opened, status: "opened", reason } });
+    } else if (this.state.modelImport?.status === "opened") {
+      this.update({ modelImport: null });
+    }
+  }
+
+  private async loadContents(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
@@ -10592,6 +10700,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   retrySave(): Promise<void> {
     return this.session.retrySave();
+  }
+
+  keepStoredWorld(): Promise<void> {
+    return this.session.keepStoredWorld();
+  }
+
+  discardUnsavedEdits(): Promise<boolean> {
+    return this.session.discardUnsavedEdits();
   }
 
   exportWorld(): Promise<ExportedWorld> {

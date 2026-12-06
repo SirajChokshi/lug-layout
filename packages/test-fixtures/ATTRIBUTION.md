@@ -93,6 +93,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/1-8stud4.dat` | Stud Tube Open 0.125 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-8tang.dat` | Disc Negative Tangent 0.125 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/1-8tndis.dat` | Disc Negative Truncated 0.125 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/11-16cyli.dat` | Cylinder 0.6875 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/13-16chr.dat` | ~Moved to 13-16chrd | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/13-16chrd.dat` | Chord 0.8125 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/13-16cyli.dat` | Cylinder 0.8125 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -119,6 +120,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/2-4ring18.dat` | Ring 18 x 0.5 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/2-4ring19.dat` | Ring 19 x 0.5 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/2-4ring2.dat` | Ring 2 x 0.5 | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/2-4ring25.dat` | Ring 25 x 0.5 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/2-4ring3.dat` | Ring 3 x 0.5 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/2-4ring4.dat` | Ring 4 x 0.5 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/2-4ring5.dat` | Ring 5 x 0.5 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -172,6 +174,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/3-8con20.dat` | Cone 20 x 0.375 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-8con3.dat` | Cone 3 x 0.375 | Ulrich Röder [UR] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-8con34.dat` | Cone 34 x 0.375 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/3-8con4.dat` | Cone 4 x 0.375 | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-8cyli.dat` | Cylinder 0.375 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-8cylo.dat` | Cylinder Open 0.375 | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-8cyls.dat` | Cylinder Sloped 0.375 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -335,6 +338,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/48/2-4edge.dat` | Hi-Res Circle 0.5 | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/2-4ndis.dat` | Hi-Res Disc Negative 0.5 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/3-16chrd.dat` | Hi-Res Chord 0.1875 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/48/3-16con1.dat` | Hi-Res Cone 1 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/3-16cyli2.dat` | Hi-Res Cylinder 0.1875 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/3-16disc.dat` | Hi-Res Disc 0.1875 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/3-16edge.dat` | Hi-Res Circle 0.1875 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1530,6 +1534,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/6628.dat` | Technic Pin Towball with Friction | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/6632.dat` | Technic Beam 3 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/6636.dat` | Tile 1 x 6 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/69636.dat` | Technic Steering Wheel Bearing with 4 Pegholes and Shock Absorber Socket | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/69729.dat` | Tile 2 x 6 | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/69958.dat` | Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70023.dat` | ~Magnet Cylindrical (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2001,6 +2006,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/6567s01.dat` | ~Windscreen 2 x 6 x 2 with Integral Glass - Transparent Section | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6567s02.dat` | ~Windscreen 2 x 6 x 2 with Integral Glass - Opaque Section | Deanna Earley [DeannaEarley] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6636s01.dat` | ~Tile 1 x 6 without Top Face | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/69636s01.dat` | ~Technic Steering Wheel Bearing with 4 Pegholes and Shock Absorber Socket Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/69729s01.dat` | ~Tile 2 x 6 without Top | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/69958s01.dat` | ~Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs without Patternable Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/69958s02.dat` | ~Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs - Quarter | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2226,9 +2232,29 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
+| `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
+| `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
+| `packages/import/test-data/my-mixed-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `my-signal-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3031, 3022 and 3005, after screener six's yard |
+| `packages/import/test-data/my-signal-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-signal-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `my-sunken-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
+| `packages/import/test-data/my-turned-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
+| `packages/import/test-data/my-turned-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
+| `packages/import/test-data/my-turned-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `my-unbuilt-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `sign.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-unbuilt-yard.mpd` | `lamp.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2252,6 +2278,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-steering-pins.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 
 ## Hand-edited worlds
 

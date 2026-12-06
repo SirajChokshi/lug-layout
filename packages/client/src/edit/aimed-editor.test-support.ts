@@ -56,6 +56,7 @@ export class AimedBackend implements ISceneBackend {
       adapter: "none",
       backgroundSrgb: 0,
       look: NO_LOOK,
+      shadows: false,
     };
   }
   setPalette(): void {}
@@ -73,6 +74,7 @@ export class AimedBackend implements ISceneBackend {
   setSelectionBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
