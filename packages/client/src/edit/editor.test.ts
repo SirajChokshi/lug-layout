@@ -14875,6 +14875,67 @@ describe("selection groups with laid track", () => {
     });
   }, 120_000);
 
+  it("says after an R with nothing held or an arrow-key nudge how many joins with unselected track it opened for a user's own track model, keeps the edit and undoes it, and says nothing when an edit opens none", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const file = await importUserFile(
+      editor,
+      "my-9v-run.ldr",
+      userRoadFile("my-9v-run.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    trackDrawer(editor, backend)([-ONE_STRAIGHT_LDU, 0], [-3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const laid = groupOutcome(editor);
+    const shown = () => toolHints(editor.snapshot()).detail;
+    const counts = () => {
+      const { joins, openEnds, poses } = groupOutcome(editor);
+      return { joins, openEnds, poses };
+    };
+
+    expect(selectAt(editor, backend, 0, 0)?.item).toBe(file);
+    editor.rotate(0, 1);
+    const turned = { hint: shown(), ...counts() };
+    editor.undo(0);
+    const turnUndone = counts();
+
+    boxSelect(
+      editor,
+      backend,
+      [-ONE_STRAIGHT_LDU - STUD, -5 * STUD],
+      [3 * ONE_STRAIGHT_LDU + STUD, 5 * STUD],
+    );
+    const selected = selectedItems(editor);
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudged = { hint: shown(), ...counts() };
+    editor.moveSelectionBy(STUD, 0, 0);
+    const nudgedAgain = shown();
+    editor.undo(0);
+    editor.undo(0);
+    const nudgeUndone = { hint: shown(), ...counts() };
+
+    expect(turned).toMatchObject({
+      hint: "90° · opens 2 joins",
+      joins: (laid.joins ?? 0) - 2,
+      openEnds: (laid.openEnds ?? 0) + 4,
+    });
+    expect(selected).toEqual([file, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted());
+    expect(nudged).toMatchObject({
+      hint: "opens 1 join",
+      joins: (laid.joins ?? 0) - 1,
+      openEnds: (laid.openEnds ?? 0) + 2,
+    });
+    expect(nudgedAgain).toBeNull();
+    const restored = { joins: laid.joins, openEnds: laid.openEnds, poses: laid.poses };
+    expect({ turnUndone, nudgeUndone }).toEqual({
+      turnUndone: restored,
+      nudgeUndone: { hint: null, ...restored },
+    });
+  }, 120_000);
+
   it("drags a lone laid piece along its line until it joins the open end exactly, nudges it off that join and back by undo, and pastes a copy of it on the cursor in one undo step", async () => {
     const { editor, backend } = await startEditor([]);
     editor.chooseItem(TRACK_ITEM_ID);
