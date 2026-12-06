@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
-use crate::flatten::Triangle;
+use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
 use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
