@@ -74,6 +74,7 @@ import {
   type KitPart,
   type PreviewGhost,
   type TrackBlueprint,
+  type TrackPreviewSupport,
   type TrackSystemView,
 } from "./track-drawing.ts";
 import type { ExtensionRun, ExtensionTurn, TrackExtendView } from "./track-extension.ts";
@@ -162,6 +163,8 @@ export interface TrackView {
   readonly lowClearance: number | null;
   readonly lastLowClearance: TrackLowClearanceView | null;
   readonly height: TrackHeightView;
+  readonly preview: TrackPreviewSupport | null;
+  readonly lastPiers: number;
   readonly smart: boolean;
   readonly lastSmartSkip: SmartSkip | null;
 }
@@ -172,6 +175,8 @@ export interface TrackHeightView {
   readonly rampPlates: number;
   readonly rampRates: ReadonlyArray<number>;
   readonly tallestTrain: TallestTrain | null;
+  readonly buildPiers: boolean;
+  readonly straightStuds: number;
 }
 
 export interface TrackToolView {
@@ -322,6 +327,9 @@ export interface ITrackEditSession {
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
   setPiering(on: boolean): void;
+  notePiers(count: number): void;
+  buildsPiers(): boolean;
+  setBuildPiers(on: boolean): void;
   abandonLay(): void;
   refuseOnLayer(): void;
   raise(plates: number): number | null;
@@ -615,6 +623,11 @@ export class TrackEditSession implements ITrackEditSession {
   private laidVerdicts = new WeakMap<Pose16, boolean>();
   private laidVerdictsBands = -1;
   private lastUnsupported: TrackUnsupportedView | null = null;
+  private lastPiers = 0;
+  private buildPiers = true;
+  private trackPreview: TrackPreviewSupport | null = null;
+  private trackBuildPiers = true;
+  private trackLastPiers = 0;
   private lastOverhangs = 0;
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
@@ -1196,6 +1209,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastWithheld = null;
     this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
     this.lastSmartSkip = null;
     this.lastLow = null;
@@ -1278,6 +1292,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastWithheld = null;
     this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
     this.lastSmartSkip = null;
     this.lastLow = null;
@@ -1371,6 +1386,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastWithheld = null;
     this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
     this.lastSmartSkip = null;
     this.lastLow = null;
@@ -1391,6 +1407,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastWithheld = null;
     this.lastNoFit = null;
     this.lastUnsupported = null;
+    this.lastPiers = 0;
     this.lastOverhangs = 0;
     this.lastSmartSkip = null;
     this.lastLow = null;
@@ -1576,6 +1593,18 @@ export class TrackEditSession implements ITrackEditSession {
 
   setPiering(on: boolean): void {
     this.placingPiers = on;
+  }
+
+  notePiers(count: number): void {
+    this.lastPiers = count;
+  }
+
+  buildsPiers(): boolean {
+    return this.buildPiers;
+  }
+
+  setBuildPiers(on: boolean): void {
+    this.buildPiers = on;
   }
 
   abandonLay(): void {
@@ -2022,6 +2051,7 @@ export class TrackEditSession implements ITrackEditSession {
     const loops = track.loops();
     const solve = track.solveStats();
     const lowClearance = this.trackWorld.lowClearanceCount();
+    const preview = this.held ? null : track.previewSupport();
     const last = this.lastTrack;
     if (
       last !== null &&
@@ -2047,6 +2077,9 @@ export class TrackEditSession implements ITrackEditSession {
       this.placingPiers === this.trackPiers &&
       lowClearance === this.trackLowCount &&
       this.lastLow === this.trackLastLow &&
+      preview === this.trackPreview &&
+      this.buildPiers === this.trackBuildPiers &&
+      this.lastPiers === this.trackLastPiers &&
       track.drawingPlates === this.trackDrawingPlates &&
       track.rampPlates === this.trackRampPlates &&
       track.tallestTrain === this.trackTallest &&
@@ -2090,8 +2123,12 @@ export class TrackEditSession implements ITrackEditSession {
         rampPlates: track.rampPlates,
         rampRates: RAMP_RATES,
         tallestTrain: track.tallestTrain,
+        buildPiers: this.buildPiers,
+        straightStuds: Number(track.kit.straightStuds),
       },
       solve,
+      preview,
+      lastPiers: this.lastPiers,
       smart: this.smartOn,
       lastSmartSkip: this.lastSmartSkip,
     };
@@ -2116,6 +2153,9 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackLoops = loops;
     this.trackSolve = solve;
     this.trackPiers = this.placingPiers;
+    this.trackPreview = preview;
+    this.trackBuildPiers = this.buildPiers;
+    this.trackLastPiers = this.lastPiers;
     this.trackLowCount = lowClearance;
     this.trackLastLow = this.lastLow;
     this.trackDrawingPlates = track.drawingPlates;
