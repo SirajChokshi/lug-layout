@@ -108,6 +108,20 @@ function replaced(list: ReadonlyArray<Json>, index: number, patch: Json): Json[]
 }
 
 const RICH_MANIFEST = jsonOf(RICH, MANIFEST_FILE);
+const TRAIN: Json = {
+  ref: "omr:10020-1",
+  color: 0,
+  track: {
+    on: "track",
+    ref: "ldraw:53401",
+    heading: 0,
+    position: ["0", "0", "0", "0", "0", "0", "0", "0"],
+    yPlates: 0,
+  },
+  route: 0,
+  reversed: false,
+  offsetLdu: 0,
+};
 const RICH_SHARD = jsonOf(RICH, "shards/0_0.json");
 const RICH_NOTES = jsonOf(RICH, "notes/0_0.json");
 const LAYERS = rows(RICH_MANIFEST, "layers");
@@ -435,6 +449,50 @@ describe("world schema v2", () => {
   ])("rejects a manifest with %s", (_name, value, message) => {
     const decoded = decode(WorldManifestV2, value);
     expect(decoded.ok ? [] : decoded.issues).toContainEqual({ path: "$.plans", message });
+    expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
+  });
+
+  it("keeps the owners of groups, tables, aisles and trains, and the name and owner of a train, when the roster lists each owner", () => {
+    const owned = manifestWith({
+      groups: [
+        { id: 1, name: "Station", owner: 4 },
+        { id: 2, name: "Platform", parent: 1 },
+      ],
+      plans: replaced(PLANS, 0, {
+        footprint: {
+          ...FOOTPRINT,
+          tables: replaced(TABLES, 0, { owner: 0 }),
+          aisles: replaced(AISLES, 1, { owner: 4 }),
+        },
+      }),
+      consists: [{ ...TRAIN, name: "Santa Fe express", owner: 0 }],
+    });
+    const decoded = decode(WorldManifestV2, owned);
+
+    expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(owned));
+    expect(decode(WorldHeader, worldHeaderFields(owned)).ok).toBe(true);
+  });
+
+  it.each([
+    [
+      "a group",
+      manifestWith({
+        groups: [
+          { id: 1, name: "Station", owner: 9 },
+          { id: 2, name: "Platform", parent: 1 },
+        ],
+      }),
+    ],
+    ["a table", tableWith(0, { owner: 9 })],
+    ["an aisle", footprintWith({ aisles: replaced(AISLES, 0, { owner: 9 }) })],
+    ["a train", manifestWith({ consists: [{ ...TRAIN, owner: 9 }] })],
+  ])("rejects %s owned by a contributor the roster doesn't list", (_name, value) => {
+    const decoded = decode(WorldManifestV2, value);
+    expect(decoded.ok ? [] : decoded.issues).toContainEqual({
+      path: "$.contributors",
+      message:
+        "must list every contributor its groups, tables, aisles and trains name as their owner",
+    });
     expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
   });
 

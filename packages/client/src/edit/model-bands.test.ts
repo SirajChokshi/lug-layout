@@ -195,6 +195,8 @@ function liveHandle(
     rot,
     layer: 0,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },

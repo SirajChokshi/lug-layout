@@ -11,10 +11,12 @@ import {
   type CommandId,
   type EditorActionId,
   type EditorSnapshot,
+  type IContributorRoster,
   type IEditor,
   type Lever,
   type PlaySnapshot,
   type SelectionItemView,
+  type SelectionLabels,
   type SelectionView,
   type ShellCommandId,
   type TrainSelectionView,
@@ -25,6 +27,7 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { PLATFORM, shortcutText } from "./keys.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
+import { OwnerField } from "./builders.tsx";
 import { useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -431,6 +434,54 @@ function KitSaver({ editor, disabled }: { readonly editor: IEditor; readonly dis
   );
 }
 
+interface LabelFieldsProps {
+  readonly editor: IEditor;
+  readonly roster: IContributorRoster;
+  readonly labels: SelectionLabels;
+  readonly disabled: boolean;
+}
+
+function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const named = labels.target !== "models";
+  return (
+    <div className="selection-labels">
+      {named && (
+        <label className="selection-field">
+          <span className="selection-field-label">
+            {labels.target === "group" ? "Group name" : "Name"}
+          </span>
+          <input
+            type="text"
+            value={draft ?? labels.name ?? ""}
+            placeholder={labels.unnamed}
+            maxLength={editor.worldNameMaxLength}
+            disabled={disabled}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onBlur={(event) => {
+              if (draft !== null && draft !== (labels.name ?? "")) {
+                editor.labelSelection({ name: draft }, event.timeStamp);
+              }
+              setDraft(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setDraft(labels.name ?? "");
+              if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+            }}
+          />
+        </label>
+      )}
+      <OwnerField
+        roster={roster}
+        owner={labels.owner}
+        mixed={labels.mixedOwners}
+        disabled={disabled}
+        onChange={(owner, timeStamp) => editor.labelSelection({ owner }, timeStamp)}
+      />
+    </div>
+  );
+}
+
 function setLeversText(levers: ReadonlyArray<Lever>): string {
   const branching = levers.filter((lever) => lever === "branching").length;
   if (levers.length === 1) return `Set ${levers[0] ?? "straight"}`;
@@ -446,9 +497,11 @@ export function SelectionPanel({
   editor,
   snapshot,
   play,
+  roster,
   onEditorAction,
 }: PanelProps & {
   readonly play: PlaySnapshot;
+  readonly roster: IContributorRoster;
   readonly onEditorAction: (id: EditorActionId, eventTimeMs: number) => void;
 }) {
   const { selection } = snapshot;
@@ -486,6 +539,15 @@ export function SelectionPanel({
             </p>
           )}
         </>
+      )}
+      {selection.labels && (
+        <LabelFields
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          editor={editor}
+          roster={roster}
+          labels={selection.labels}
+          disabled={snapshot.readOnly || snapshot.status !== "ready" || snapshot.gesture !== null}
+        />
       )}
       {movable && pivotStuds && (
         <>

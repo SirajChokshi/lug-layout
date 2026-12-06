@@ -110,6 +110,8 @@ export {
   compareEndPoints,
   compareIsolatedLoops,
   comparePieceBoxes,
+  documentOwners,
+  ownersListed,
   tableFitsType,
   worldDocument,
   type AisleSide,
@@ -149,6 +151,8 @@ export {
   type NoteKind,
 } from "./notes.ts";
 export {
+  ConsistListV2,
+  ConsistRecordV2,
   PlacementRecordV2,
   TrackRecordV2,
   WorldHeader,
