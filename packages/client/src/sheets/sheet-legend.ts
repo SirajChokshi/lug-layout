@@ -1,4 +1,4 @@
-import type { Box, DrawItem, Paint, Point, TextStyle } from "./draw-list.ts";
+import type { Box, DrawItem, Paint, Point } from "./draw-list.ts";
 import type { SheetLayerId } from "./plan-drawing.ts";
 import type { LegendEntry } from "./sheet-blocks.ts";
 import { isMarker } from "@brr/domain";
@@ -6,35 +6,29 @@ import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS, type AisleSide, type ObstacleKind } from "@brr/schema/world";
 import { cmText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
-import {
-  AISLE_PAINTS,
-  OBSTACLE_PAINTS,
-  PAINTS,
-  PAPER,
-  SMALL_MM,
-  textStyle,
-} from "./sheet-paints.ts";
+import { AISLE_PAINTS, OBSTACLE_PAINTS, PAINTS, PAPER, textStyle } from "./sheet-paints.ts";
 import type { TableHeights } from "./table-heights.ts";
 
 export type LegendExtra = "issue" | "tile" | "registration" | "seam";
 
 const REGISTRATION_RING = 0.6;
+const SWATCH_DIGIT = 0.6;
+const SWATCH_DIGIT_DROP = 0.225;
 
 function swatchRect(paint: Paint, role = "swatch"): (box: Box) => DrawItem[] {
   return (box) => [{ kind: "rect", role, paint, box }];
 }
 
-const SWATCH_NUMERAL = textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true });
-const SWATCH_FLAGGED_NUMERAL: TextStyle = { ...SWATCH_NUMERAL, color: PAPER };
-
-function numberMark(center: Point, radius: number, paint: Paint, numeral: TextStyle): DrawItem[] {
+function numberMark(center: Point, radius: number, paint: Paint, flagged: boolean): DrawItem[] {
+  const size = 2 * radius;
+  const numeral = textStyle(size * SWATCH_DIGIT, { anchor: "middle", bold: true });
   return [
     { kind: "circle", role: "swatch", paint, center, radius },
     {
       kind: "text",
       role: "swatch",
-      style: numeral,
-      at: [center[0], center[1] + SMALL_MM * 0.3],
+      style: flagged ? { ...numeral, color: PAPER } : numeral,
+      at: [center[0], center[1] + size * SWATCH_DIGIT_DROP],
       text: "1",
       turn: "none",
     },
@@ -157,8 +151,8 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         {
           kind: "text",
           role: "swatch",
-          style: textStyle(SMALL_MM * 0.8, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + SMALL_MM * 0.3],
+          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
+          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
           text: "1",
           turn: "none",
         },
@@ -172,7 +166,7 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
         [box.x + box.height / 2, box.y + box.height / 2],
         box.height / 2,
         PAINTS.number,
-        SWATCH_NUMERAL,
+        false,
       ),
   },
 };
@@ -186,7 +180,7 @@ const EXTRA_ENTRIES: Readonly<Record<LegendExtra, LegendEntry>> = {
         [box.x + box.width - box.height / 2, box.y + box.height / 2],
         box.height / 2,
         PAINTS.numberFlagged,
-        SWATCH_FLAGGED_NUMERAL,
+        true,
       ),
     ],
   },

@@ -12,6 +12,7 @@ import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
 import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
+import type { ILibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
@@ -19,6 +20,7 @@ import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
 import type { IPaletteDrag } from "./catalog/palette-drag.ts";
 import type { IPaletteMemory, IPaletteMemoryStore } from "./catalog/palette-memory.ts";
+import type { IViewPreferencesStore } from "./view/view-preferences.ts";
 import type { ILibraryFilterStore } from "./catalog/library-filters.ts";
 import type { ITrackBrushStore } from "./edit/track-brush-store.ts";
 import type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -28,6 +30,7 @@ import type { IThumbnailRenderer } from "./catalog/worker-thumbnails.ts";
 import type { IPlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import type { ICommandPaletteSearch } from "./commands/command-palette-search.ts";
 import type { IHotbar } from "./commands/hotbar.ts";
+import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
@@ -119,8 +122,14 @@ export const PALETTE_SEARCH: ServiceIdentifier<IPaletteSearch> = Symbol.for(
 export const COMMAND_PALETTE_SEARCH: ServiceIdentifier<ICommandPaletteSearch> = Symbol.for(
   "brr.client.CommandPaletteSearch",
 );
+export const COMMAND_LIBRARY_PART_SEARCH: ServiceIdentifier<ILibraryPartSearch> = Symbol.for(
+  "brr.client.CommandLibraryPartSearch",
+);
 export const LIBRARY_PART_SEARCH: ServiceIdentifier<ILibraryPartSearch> = Symbol.for(
   "brr.client.LibraryPartSearch",
+);
+export const LIBRARY_PART_INDEX_SOURCE: ServiceIdentifier<ILibraryPartIndexSource> = Symbol.for(
+  "brr.client.LibraryPartIndexSource",
 );
 export const LIBRARY_PART_PLACER: ServiceIdentifier<ILibraryPartPlacer> = Symbol.for(
   "brr.client.LibraryPartPlacer",
@@ -241,6 +250,9 @@ export const TRACK_BRUSH_STORE: ServiceIdentifier<ITrackBrushStore> = Symbol.for
   "brr.client.TrackBrushStore",
 );
 export const HOTBAR: ServiceIdentifier<IHotbar> = Symbol.for("brr.client.Hotbar");
+export const INPUT_CONTROLLER: ServiceIdentifier<IInputController> = Symbol.for(
+  "brr.client.InputController",
+);
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
@@ -253,6 +265,9 @@ export const PANEL_LAYOUT_STORE: ServiceIdentifier<IPanelLayoutStore> = Symbol.f
   "brr.client.PanelLayoutStore",
 );
 export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.client.PanelLayout");
+export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
+  "brr.client.ViewPreferencesStore",
+);
 export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
   "brr.client.SmartTrackStore",
 );

@@ -11,7 +11,12 @@ export const LOOK_FEATURES = ["plastic", "gtao", "outlines", "bevel", "shadows",
 
 export type LookFeature = (typeof LOOK_FEATURES)[number];
 
-export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = ["plastic", "outlines", "bevel"];
+export const DEFAULT_LOOK_FEATURES: ReadonlyArray<LookFeature> = [
+  "plastic",
+  "outlines",
+  "bevel",
+  "shadows",
+];
 
 export type LookSettings = Readonly<Record<LookFeature, boolean>>;
 
@@ -29,6 +34,7 @@ export interface BackendInfo {
   readonly adapter: string;
   readonly backgroundSrgb: number;
   readonly look: LookSettings;
+  readonly shadows: boolean;
   readonly webGpuFailure?: string;
 }
 
@@ -163,6 +169,7 @@ export const GHOST_PART_HIDDEN = 0;
 export const GHOST_PART_PLAIN = 1;
 export const GHOST_PART_REFUSED = 2;
 export const GHOST_PART_WARNED = 3;
+export const GHOST_PART_LIFTED = 4;
 
 export interface GhostSprite {
   readonly sprite: number;
@@ -172,8 +179,9 @@ export interface GhostSprite {
 }
 
 export interface GhostGlyphs {
-  readonly sprites: ReadonlyArray<GhostSprite>;
+  readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -202,6 +210,7 @@ export interface TrackEndMarker {
   readonly zLdu: number;
   readonly headingRadians: number;
   readonly kind: TrackEndKind;
+  readonly widthLdu: number | null;
 }
 
 export const RAY_FLOATS = 6;
@@ -294,6 +303,12 @@ export interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
 }
 
+export interface PlanReachOverlay {
+  readonly y: number;
+  readonly within: Float64Array;
+  readonly beyond: Float64Array;
+}
+
 export interface PlanOverlay {
   readonly room: WorldBox;
   readonly floors: ReadonlyArray<WorldBox>;
@@ -301,6 +316,7 @@ export interface PlanOverlay {
   readonly obstacles: ReadonlyArray<WorldBox>;
   readonly markers: ReadonlyArray<WorldBox>;
   readonly aisles: ReadonlyArray<PlanAisleOverlay>;
+  readonly reach?: PlanReachOverlay;
   readonly active: boolean;
 }
 
@@ -337,6 +353,7 @@ export interface ISceneBackend {
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void;
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void;
   setGround(ground: GroundSettings | null): void;
+  setShadows(on: boolean): void;
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;

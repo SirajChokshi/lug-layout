@@ -339,6 +339,7 @@ describe("the plan scene", () => {
       backend.plan.holdGlyphs(ghost, {
         sprites: sprites.map((sprite, at) => ({ sprite, x: at * 40, z: 0, rot: 0 })),
         parts: null,
+        studs: null,
       });
       backend.plan.placeHeld(0, 0, 0, 0);
       backend.plan.prepare(planScale(1, 1));

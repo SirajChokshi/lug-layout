@@ -10,6 +10,7 @@ const TILE_CELLS = WORD_BITS * TILE_ROWS;
 const MAX_STACKED = 255;
 const GROWTH_MARGIN_TILES = 4;
 const NO_TILE = -1;
+const NO_WORD = -1;
 const MIXED_TILE = -2;
 const INITIAL_STACK_ENTRIES = 16;
 
@@ -136,6 +137,7 @@ export class StudLevel {
     if (firstRow > lastRow || firstWord > lastWord) return 0;
     const shift = cellX & WORD_MASK;
     const column = (cellX >> WORD_SHIFT) - this.tileX0;
+    const bits = this.bits;
     let n = 0;
     for (let j = firstRow; j <= lastRow; j++) {
       const row = cellZ + j;
@@ -144,11 +146,11 @@ export class StudLevel {
       const slotRow = tileRow * this.tilesW;
       const r = row & TILE_ROW_MASK;
       const from = offset + j * words;
-      const firstSlot = this.slotIn(slotRow, column + firstWord);
-      let current = firstSlot === NO_TILE ? 0 : (this.bits[firstSlot * TILE_ROWS + r] ?? 0);
+      const first = this.wordAt(slotRow, column + firstWord, r);
+      let current = first === NO_WORD ? 0 : (bits[first] ?? 0);
       for (let w = firstWord; w <= lastWord; w++) {
-        const nextSlot = this.slotIn(slotRow, column + w + 1);
-        const next = nextSlot === NO_TILE ? 0 : (this.bits[nextSlot * TILE_ROWS + r] ?? 0);
+        const following = this.wordAt(slotRow, column + w + 1, r);
+        const next = following === NO_WORD ? 0 : (bits[following] ?? 0);
         const window = shift === 0 ? current : (current >>> shift) | (next << (WORD_BITS - shift));
         n += popcount32(window & (raster[from + w] ?? 0));
         current = next;
@@ -273,9 +275,10 @@ export class StudLevel {
     this.stackNext = next;
   }
 
-  private slotIn(slotRow: number, column: number): number {
-    if (column < 0 || column >= this.tilesW) return NO_TILE;
-    return this.slotOf[slotRow + column] ?? NO_TILE;
+  private wordAt(slotRow: number, column: number, row: number): number {
+    if (column < 0 || column >= this.tilesW) return NO_WORD;
+    const slot = this.slotOf[slotRow + column] ?? NO_TILE;
+    return slot === NO_TILE ? NO_WORD : slot * TILE_ROWS + row;
   }
 
   private slotAt(tileX: number, tileZ: number): number {

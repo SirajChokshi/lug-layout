@@ -759,7 +759,7 @@ export class TrackWorld implements ITrackWorld {
   private newDrawing(bundle: TrackBundle): TrackDrawing {
     const drawing = new TrackDrawing(bundle, this.catalog.parts(), this.catalog.colors());
     drawing.adoptPieces(this.derived);
-    if (this.track) drawing.useSystem(this.track.activeSystem);
+    if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;
   }
 
