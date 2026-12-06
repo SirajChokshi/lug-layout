@@ -135,6 +135,8 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: cargo build --release -p brick-compile-cli --bin library-connectors
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        uses: ./.github/actions/library-connector-records
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run test --concurrency=1
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/import test:bundle-models

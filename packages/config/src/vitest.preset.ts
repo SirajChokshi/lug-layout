@@ -24,7 +24,12 @@ export const domPreset = defineConfig({
   },
 });
 
-export function nodeProjectsWithAllocation(name: string, execArgv: ReadonlyArray<string> = []) {
+export function nodeProjectsWithAllocation(
+  name: string,
+  execArgv: ReadonlyArray<string> = [],
+  globalSetup: ReadonlyArray<string> = [],
+  setupFiles: ReadonlyArray<string> = [],
+) {
   return defineConfig({
     test: {
       projects: [
@@ -34,6 +39,8 @@ export function nodeProjectsWithAllocation(name: string, execArgv: ReadonlyArray
             name,
             exclude: [...configDefaults.exclude, ALLOCATION_TESTS],
             execArgv: [...execArgv],
+            globalSetup: [...globalSetup],
+            setupFiles: [...setupFiles],
           },
         },
         {
@@ -44,6 +51,7 @@ export function nodeProjectsWithAllocation(name: string, execArgv: ReadonlyArray
             fileParallelism: false,
             sequence: { groupOrder: 1 },
             execArgv: ALLOCATION_EXEC_ARGV,
+            setupFiles: [...setupFiles],
           },
         },
       ],
