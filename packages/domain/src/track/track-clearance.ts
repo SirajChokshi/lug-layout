@@ -380,6 +380,7 @@ export class TrackClearance {
   private visit = new Uint32Array(64);
   private generation = 0;
   private readonly pointBox = new Float64Array(OUTLINE_BOX_FLOATS);
+  private readonly covering: number[] = [];
   private cellX0 = 0;
   private cellZ0 = 0;
   private cellX1 = -1;
@@ -581,6 +582,12 @@ export class TrackClearance {
   }
 
   covers(x: number, z: number): boolean {
+    this.coveringIds(x, z, this.covering);
+    return this.covering.length > 0;
+  }
+
+  coveringIds(x: number, z: number, out: number[]): void {
+    out.length = 0;
     const box = this.pointBox;
     box[0] = x;
     box[1] = z;
@@ -592,12 +599,12 @@ export class TrackClearance {
         const members = this.cells.get(cx)?.get(cz);
         if (!members) continue;
         for (let m = 0; m < members.length; m++) {
-          const outline = this.outlines[members[m] ?? NO_OBSTACLE];
-          if (outline && outlineContains(outline, x, z)) return true;
+          const id = members[m] ?? NO_OBSTACLE;
+          const outline = this.outlines[id];
+          if (outline && outlineContains(outline, x, z) && !out.includes(id)) out.push(id);
         }
       }
     }
-    return false;
   }
 
   private membersAt(cx: number, cz: number): number[] {

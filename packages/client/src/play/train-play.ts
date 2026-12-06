@@ -55,6 +55,7 @@ export interface PlayTrainView {
   readonly blockedBy: string | null;
   readonly heldBy: string | null;
   readonly heldByTrain: number | null;
+  readonly endAhead: boolean;
   readonly xLdu: number;
   readonly zLdu: number;
 }
@@ -78,6 +79,8 @@ export interface PlaySnapshot {
   readonly trainXLdu: number;
   readonly trainZLdu: number;
   readonly switches: ReadonlyArray<PlaySwitchView>;
+  readonly openEnds: number;
+  readonly derailAtOpenEnds: boolean;
   readonly following: boolean;
   readonly tick: number;
 }
@@ -92,6 +95,7 @@ export interface ITrainPlay {
   throwSwitch(index: number): void;
   rerail(): void;
   follow(camera: FollowCamera | null): void;
+  setDerailAtOpenEnds(on: boolean): void;
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
@@ -191,6 +195,8 @@ const IDLE: PlaySnapshot = {
   trainXLdu: 0,
   trainZLdu: 0,
   switches: [],
+  openEnds: 0,
+  derailAtOpenEnds: false,
   following: false,
   tick: 0,
 };
@@ -245,7 +251,7 @@ export class TrainPlay implements ITrainPlay {
     this.session++;
     this.enteredView = this.editorCamera.captureView();
     this.editor.chooseItem(null);
-    this.update({ ...IDLE, status: "waiting", following: this.state.following });
+    this.update({ ...this.kept(), status: "waiting" });
     await this.startWhenReady(this.session);
   }
 
@@ -356,7 +362,7 @@ export class TrainPlay implements ITrainPlay {
       capacity: { trains: loads.length, vehicles: vehicleCount },
       trains: loads,
       autopilotSeed: null,
-      openEnds: "derail",
+      openEnds: this.state.derailAtOpenEnds ? "derail" : "brake",
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
     for (let s = 0; s < rails.switchStates.length; s++) {
@@ -393,7 +399,11 @@ export class TrainPlay implements ITrainPlay {
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
     this.setByTrain = new Uint8Array(rails.switchStates.length);
     this.refusedSwitch = NO_SWITCH;
-    this.update({ driven: 0, switches: this.switchViews(rails.switchStates, null) });
+    this.update({
+      driven: 0,
+      switches: this.switchViews(rails.switchStates, null),
+      openEnds: rails.graph.openEnds.length,
+    });
     this.poseVehicles();
     this.publishStatus();
     return true;
@@ -407,7 +417,19 @@ export class TrainPlay implements ITrainPlay {
     const view = this.enteredView;
     this.enteredView = null;
     if (view) this.editorCamera.resumeView(view);
-    this.update({ ...IDLE, following: this.state.following });
+    this.update(this.kept());
+  }
+
+  private kept(): PlaySnapshot {
+    const { following, derailAtOpenEnds } = this.state;
+    return { ...IDLE, following, derailAtOpenEnds };
+  }
+
+  setDerailAtOpenEnds(on: boolean): void {
+    if (on === this.state.derailAtOpenEnds) return;
+    this.update({ derailAtOpenEnds: on });
+    if (this.state.status !== "running") return;
+    void this.sim.command({ kind: "openEnds", rule: on ? "derail" : "brake" });
   }
 
   private halt(): void {
@@ -650,6 +672,7 @@ export class TrainPlay implements ITrainPlay {
         blockedBy: this.obstacleLabels[train.blockedBy - 1] ?? null,
         heldBy: this.heldByLabel(data[layout.trainHeldStart + t]),
         heldByTrain: heldTrain(data[layout.trainHeldStart + t]),
+        endAhead: (data[layout.trainEndAheadStart + t] ?? 0) === 1,
         xLdu: this.trainX(data, layout, train),
         zLdu: this.trainZ(data, layout, train),
       };
