@@ -6,6 +6,7 @@ import {
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
+  type Object3D,
   type MeshPhysicalNodeMaterialParameters,
   type MeshStandardNodeMaterialParameters,
   type MRTNode,
@@ -94,6 +95,25 @@ export class ColorIndexedMesh extends InstancedMesh {
     super(geometry, material, count);
     this[INSTANCE_COLOR_INDEX] = colorIndices;
   }
+}
+
+const PIECE_STAGE_AMBER = "pieceStageAmber";
+const PIECE_STAGE_AMBER_PATH = `userData.${PIECE_STAGE_AMBER}`;
+
+function isFloatNode(node: Node): node is Node<"float"> {
+  return node.nodeType === "float";
+}
+
+export function pieceStageAmber(): Node<"float"> {
+  const node = referenceAttribute(PIECE_STAGE_AMBER_PATH, "float");
+  if (!isFloatNode(node)) {
+    throw new Error(`${PIECE_STAGE_AMBER_PATH} must read as a float attribute`);
+  }
+  return varying(node);
+}
+
+export function showPieceStageAmber(mesh: Object3D, amber: InstancedBufferAttribute): void {
+  mesh.userData[PIECE_STAGE_AMBER] = amber;
 }
 
 function lookupTexel(index: Node<"uint">): Node {
