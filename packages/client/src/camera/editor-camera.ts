@@ -58,6 +58,7 @@ export interface IEditorCamera {
   pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
   twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void;
+  orbitRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
@@ -378,6 +379,11 @@ export class EditorCamera implements IEditorCamera {
     const spreads = (move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0;
     if (spreads) this.limitZoomOut();
     return spreads;
+  }
+
+  orbitRequest(request: Float64Array): void {
+    this.view.orbitRequest(request);
+    this.view.apply(this.backend);
   }
 
   zoomBy(scaleRatio: number): void {
