@@ -25628,6 +25628,8 @@ describe("imported models kept with the world", () => {
 });
 
 const NOTES_ROW = "Zone, label or ruler";
+const LEFT_OFF_LINES =
+  /Left off this sheet|· (?:Label|Zone name|Ruler length) "[^"]*", (?:too big to print at this sheet's scale|no clear spot (?:on its zone|where it's placed|by its ruler))/gu;
 const ZIP_MAGIC = [0x50, 0x4b];
 
 function leftOffAtFullScale(label: string) {
@@ -25635,7 +25637,7 @@ function leftOffAtFullScale(label: string) {
     scale: "1:5",
     printed: false,
     notesRow: false,
-    leftOff: ["Left off this sheet", `· Label "${label}", no room`],
+    leftOff: ["Left off this sheet", `· Label "${label}", too big to print at this sheet's scale`],
   };
 }
 
@@ -25659,8 +25661,70 @@ async function setPages(container: Container, editor: IEditor, planId: string, s
     return {
       table: zipped ? (/· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "") : setName,
       texts: sheetTexts(svg),
+      svg,
     };
   });
+}
+
+function zoneNameOnItsZone(svg: string, name: string): boolean {
+  const shapes = /<g class="note-shapes" transform="scale\(([\d.]+)\)"[^>]*>([\s\S]*?)<\/g>/u.exec(
+    svg,
+  );
+  const outline = /<path class="note zone" d="([^"]*)"/u.exec(shapes?.[2] ?? "")?.[1];
+  const label = [
+    ...svg.matchAll(
+      /<text class="note zone-name" x="(-?[\d.]+)" y="(-?[\d.]+)"[^>]*>([^<]*)<\/text>/gu,
+    ),
+  ].find((match) => match[3] === name);
+  if (!shapes || outline === undefined || !label) return false;
+  const scale = Number(shapes[1]);
+  const corners = [...outline.matchAll(/(-?[\d.]+) (-?[\d.]+)/gu)].map(
+    ([, x, z]) => [Number(x) * scale, Number(z) * scale] as const,
+  );
+  const xs = corners.map(([x]) => x);
+  const zs = corners.map(([, z]) => z);
+  const [x, y] = [Number(label[1]), Number(label[2])];
+  return (
+    x >= Math.min(...xs) && x <= Math.max(...xs) && y >= Math.min(...zs) && y <= Math.max(...zs)
+  );
+}
+
+async function twoTablesWithCottages() {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  plans.drawTable({ minX: -640, minZ: 1280, maxX: 640, maxZ: 2560 });
+  await editor.importModelFile({
+    name: "my-cottage.ldr",
+    bytes: new TextEncoder().encode(MY_COTTAGE),
+  });
+  const cottage = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(cottage, 0, 0);
+  await place(cottage, 0, 1920);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  const tableOne = async (notes: ReadonlyArray<string>) => {
+    const texts = (await setPages(container, editor, planId, "Table setup sheets"))
+      .filter((page) => page.table === "Table 1")
+      .flatMap((page) => page.texts);
+    const read = texts.join(" ").replaceAll(/\s+/gu, " ");
+    return {
+      scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
+      printed: notes.filter((note) => texts.includes(note)),
+      notesRow: texts.includes(NOTES_ROW),
+      leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
+    };
+  };
+  return { annotations: container.get(ANNOTATION_SERVICE), tableOne };
 }
 
 async function setSheets(
@@ -25824,14 +25888,19 @@ describe("notes on sheets", () => {
     ];
     const withNotes = await perTable();
     const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const priyasNameOnHerZone = (await setPages(container, editor, planId, "Table setup sheets"))
+      .filter((page) => page.table === "Table 1")
+      .some((page) => zoneNameOnItsZone(page.svg, "Station · Priya"));
 
     expect({
       added: added.map((note) => note.ok),
       withoutNotes,
       withNotes,
+      priyasNameOnHerZone,
       wholeRoom: notes.filter((note) => wholeRoom.includes(note)),
     }).toEqual({
       added: [true, true, true],
+      priyasNameOnHerZone: true,
       withoutNotes: [
         { table: "Table 1", scale: "1:5", notes: [] },
         { table: "Table 2", scale: "1:5", notes: [] },
@@ -25986,6 +26055,61 @@ describe("notes on sheets", () => {
     });
   }, 240_000);
 
+  it("keeps a table's setup sheet at the scale it has without notes when a user's label is too big to print there, listing it as too big at that scale, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const withoutNotes = await tableOne(["ENGINE SHED"]);
+    const shed = annotations.add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "ENGINE SHED",
+      x: -620,
+      z: -100,
+      rot: 0,
+      heightStuds: 15,
+      color: "#16222c",
+    });
+
+    expect({ added: shed.ok, withoutNotes, withTheShed: await tableOne(["ENGINE SHED"]) }).toEqual({
+      added: true,
+      withoutNotes: { scale: "1:5", printed: [], notesRow: false, leftOff: [] },
+      withTheShed: {
+        scale: "1:5",
+        printed: [],
+        notesRow: false,
+        leftOff: [
+          "Left off this sheet",
+          `· Label "ENGINE SHED", too big to print at this sheet's scale`,
+        ],
+      },
+    });
+  }, 240_000);
+
+  it("lists a zone's name that can't move clear of its table's dimensions and stay on its zone, drawing the zone, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const zone = annotations.add({
+      kind: "zone",
+      layer: NOTES_LAYER.id,
+      name: "Crew only",
+      color: "#6a1b9a",
+      outline: [
+        [-640, -400],
+        [-600, -400],
+        [-600, -200],
+        [-640, -200],
+      ],
+    });
+
+    expect({ added: zone.ok, tableOne: await tableOne(["Crew only"]) }).toEqual({
+      added: true,
+      tableOne: {
+        scale: "1:10",
+        printed: [],
+        notesRow: true,
+        leftOff: ["Left off this sheet", '· Zone name "Crew only", no clear spot on its zone'],
+      },
+    });
+  }, 240_000);
+
   it("lists a user's label too big for its table's setup sheet and the Main plan beside the key, with no notes row in the legend and no scale step lost to it, with a user's own cottage on each table", async () => {
     const { editor, backend, container } = await startEditor(
       [],
@@ -26019,11 +26143,7 @@ describe("notes on sheets", () => {
         scale: texts.map((text) => /drawn at (1:\d+)/u.exec(text)?.[1]).find(Boolean) ?? null,
         printed: texts.includes(label),
         notesRow: texts.includes(NOTES_ROW),
-        leftOff: [
-          ...read.matchAll(
-            /Left off this sheet|· (?:Label|Zone name|Ruler length) "[^"]*", no room/gu,
-          ),
-        ].map((match) => match[0]),
+        leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
       };
     };
     const sheets = async (label: string) => ({
