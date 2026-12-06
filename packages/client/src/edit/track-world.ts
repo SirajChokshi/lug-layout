@@ -65,6 +65,7 @@ import {
   PosedPlaceable,
   clashOut,
   type ClashOut,
+  type SolidKernel,
 } from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
@@ -97,6 +98,8 @@ import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
+
+const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -971,7 +974,7 @@ export class TrackWorld implements ITrackWorld {
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);
     this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
-    this.clash ??= new PartClash(solids);
+    this.clash ??= new PartClash(solids, this.layoutKernel ?? WITHOUT_LAYOUT_MODULE);
     this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), out);
     if (out.kind === "waiting") {
       this.awaitingSolids = true;
