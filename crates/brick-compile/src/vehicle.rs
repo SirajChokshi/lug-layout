@@ -14,11 +14,11 @@ use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_connect::{
     FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
 };
+use brick_ldraw::authored::is_signed_permutation;
 use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
 use brick_ldraw::model::ModelInstance;
-use brick_ldraw::authored::is_signed_permutation;
 use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
