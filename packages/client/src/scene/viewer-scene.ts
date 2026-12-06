@@ -122,7 +122,7 @@ export class ColorTable {
   toSrgb(): Uint8Array {
     const lookup = ldrawColors(this.bundle);
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
-    this.codes.forEach((code, i) => writeSrgb(srgb, i, colorOf(lookup, code).srgb));
+    this.codes.forEach((code, i) => writeSrgb(srgb, i, ldrawColorOf(lookup, code).srgb));
     return srgb;
   }
 
@@ -170,13 +170,13 @@ export class ColorTable {
 
   toAlpha(): Uint8Array {
     const lookup = ldrawColors(this.bundle);
-    return Uint8Array.from(this.codes, (code) => colorOf(lookup, code).alpha);
+    return Uint8Array.from(this.codes, (code) => ldrawColorOf(lookup, code).alpha);
   }
 
   thumbnailColors(codes: Iterable<number>): ReadonlyArray<ThumbnailColor> {
     const lookup = ldrawColors(this.bundle);
     return Array.from(codes, (code) => {
-      const { srgb, alpha } = colorOf(lookup, code);
+      const { srgb, alpha } = ldrawColorOf(lookup, code);
       return { code, rgb: `#${srgb.toString(HEX_RADIX).padStart(SRGB_HEX_DIGITS, "0")}`, alpha };
     });
   }
@@ -192,7 +192,7 @@ function writeSrgb(out: Uint8Array, index: number, srgb: number): void {
   out[index * COLOR_CHANNELS + 2] = srgb & 0xff;
 }
 
-function colorOf(lookup: ReadonlyMap<number, LdrawColor>, code: number): LdrawColor {
+export function ldrawColorOf(lookup: ReadonlyMap<number, LdrawColor>, code: number): LdrawColor {
   if (isDirectColor(code)) return { srgb: directColorSrgb(code), alpha: DIRECT_COLOR_ALPHA };
   const color = lookup.get(code);
   if (color === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);

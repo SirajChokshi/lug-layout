@@ -285,6 +285,7 @@ export {
 export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export {
   freeTableName,
+  lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
   retypedRegion,

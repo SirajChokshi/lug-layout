@@ -95,6 +95,8 @@ const SHEET: PlanSheet = {
       label: "my-cottage.ldr at -1000, 900",
       parts: 13,
       segment: "model",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-1060, 840],
@@ -103,7 +105,7 @@ const SHEET: PlanSheet = {
           [-1060, 960],
         ],
       ],
-      flagged: false,
+      issue: null,
     },
     {
       number: 2,
@@ -111,6 +113,8 @@ const SHEET: PlanSheet = {
       label: "Train Track 9V Curve #1",
       parts: 1,
       segment: "track",
+      top: 0,
+      colours: [],
       rings: [
         [
           [-700.1234567, 1000],
@@ -118,7 +122,7 @@ const SHEET: PlanSheet = {
           [-610, 1100.0004],
         ],
       ],
-      flagged: true,
+      issue: { severity: "error", rules: ["open end"] },
     },
   ],
   partsList: { placements: 2, parts: 14, lines: 3, uncounted: 1 },
@@ -130,6 +134,7 @@ const SHEET: PlanSheet = {
     unchecked: null,
     problems: [],
   },
+  tableShortfalls: [],
   disclaimer: "Not affiliated with any brick maker.",
 };
 
@@ -139,12 +144,14 @@ async function planSheetPdf(sheet: PlanSheet): Promise<string> {
   return new TextDecoder("latin1").decode(file.bytes);
 }
 
+const OPEN_END = { severity: "error", rules: ["open end"] } as const;
+
 function flagging(number: number): PlanSheet {
   return {
     ...SHEET,
     placements: SHEET.placements.map((placement) => ({
       ...placement,
-      flagged: placement.number === number,
+      issue: placement.number === number ? OPEN_END : null,
     })),
   };
 }
@@ -317,7 +324,7 @@ describe("the whole plan sheet", () => {
       "Track piece outline",
       "Dimension in studs and cm",
       "Placement number (see key)",
-      "Placement with a plan issue",
+      "Placement with a plan error (see key)",
     ]);
     expect(key.slice(0, 13)).toEqual([
       "Key: numbers on the plan, by table",
@@ -330,7 +337,7 @@ describe("the whole plan sheet", () => {
       "my-cottage.ldr",
       "2",
       "1",
-      "Train Track 9V Curve #1 · plan issue",
+      "Train Track 9V Curve #1 · error: open end",
       "14",
       "Total: 2 placements",
     ]);
@@ -369,6 +376,8 @@ describe("the whole plan sheet", () => {
           label: "a stored model at an unreadable pose",
           parts: 4,
           segment: "model",
+          top: 0,
+          colours: [],
           rings: [
             [
               [Number.NaN, 0],
@@ -376,7 +385,7 @@ describe("the whole plan sheet", () => {
               [0, Number.NEGATIVE_INFINITY],
             ],
           ],
-          flagged: false,
+          issue: null,
         },
       ],
     });

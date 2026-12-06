@@ -170,14 +170,17 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export {
   NO_ROW,
   freeTableName,
+  lowestFreePlanName,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
   planPointText,
   roomOriginCentredOn,
   tableName,
+  tableNeeds,
 } from "@brr/domain";
 export type { TableNeeds, TableTypeNeed, UntypedTableNeed } from "@brr/domain";
+export { shortTableTypes, tableShortText } from "./plan/table-owned.ts";
 export {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
@@ -236,6 +239,7 @@ export {
   buildableAsPlanned,
   issueTally,
   issueTallyText,
+  planTally,
   type IssueTally,
   type UncheckedPlanRule,
 } from "./plan/plan-verdict.ts";

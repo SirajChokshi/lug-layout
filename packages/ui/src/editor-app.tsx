@@ -55,6 +55,7 @@ import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
+import { PrintRequestContext } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
 import { PlanPanel } from "./plan-panel.tsx";
@@ -306,6 +307,12 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const [printRequests, setPrintRequests] = useState(0);
+  const requestPrint = useCallback(() => setPrintRequests((count) => count + 1), []);
+  const printRequest = useMemo(
+    () => ({ count: printRequests, request: requestPrint }),
+    [printRequests, requestPrint],
+  );
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -330,8 +337,9 @@ export function EditorApp({
       }
       setOverlay(null);
       chooseMode(next);
+      if (id === "print-sheets") requestPrint();
     },
-    [chooseMode, mode, narrow, panels, showcase],
+    [chooseMode, mode, narrow, panels, showcase, requestPrint],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
@@ -370,205 +378,216 @@ export function EditorApp({
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
   const ghostTone = placementFeedback(snapshot)?.tone ?? "";
   return (
-    <div
-      ref={setRoot}
-      className="editor"
-      data-layout={layout}
-      data-drawer={shownDrawer ?? undefined}
-      data-status={snapshot.status}
-      data-far-tier={snapshot.farTier}
-      data-meshes={meshesSettled(snapshot.meshes) ? "settled" : "loading"}
-      data-hover={snapshot.hover ? `${snapshot.hover.x},${snapshot.hover.z}` : ""}
-      data-selection={snapshot.selection?.primary.item ?? ""}
-      data-selection-count={snapshot.selection?.members.length ?? 0}
-      data-gesture={snapshot.gesture?.kind ?? ""}
-      data-ghost-rot={snapshot.ghostRot}
-      data-ghost={ghostTone}
-      data-snap={snapshot.snap?.state === "snapped" ? snapshot.snap.joinedCells : ""}
-      data-snap-state={snapshot.snap?.state ?? ""}
-      data-refused={snapshot.refusedClicks}
-      data-road-joined={snapshot.roads.joinedCells}
-      data-road-open={snapshot.roads.openCells}
-      data-road-flush={snapshot.roads.flushCells}
-      data-road-mismatch={snapshot.roads.mismatchedCells}
-      data-world={snapshot.world?.id ?? ""}
-      data-save={snapshot.world?.save ?? ""}
-      data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
-      data-road-pieces={snapshot.roads.placements}
-      data-mode={snapshot.mode}
-      data-shell-mode={mode}
-      data-showcase={showcaseOn ? "on" : "off"}
-      data-latency-samples={snapshot.latencies.length}
-    >
-      <SkipLinks
-        libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
-        sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
-      />
-      <EditorCanvas
-        editor={editor}
-        input={input}
-        showcase={showcase}
-        paletteDrag={palette.drag}
-        options={options}
+    <PrintRequestContext.Provider value={printRequest}>
+      <div
+        ref={setRoot}
+        className="editor"
+        data-layout={layout}
+        data-drawer={shownDrawer ?? undefined}
+        data-status={snapshot.status}
+        data-far-tier={snapshot.farTier}
+        data-meshes={meshesSettled(snapshot.meshes) ? "settled" : "loading"}
+        data-hover={snapshot.hover ? `${snapshot.hover.x},${snapshot.hover.z}` : ""}
+        data-selection={snapshot.selection?.primary.item ?? ""}
+        data-selection-count={snapshot.selection?.members.length ?? 0}
+        data-gesture={snapshot.gesture?.kind ?? ""}
+        data-ghost-rot={snapshot.ghostRot}
+        data-ghost={ghostTone}
+        data-snap={snapshot.snap?.state === "snapped" ? snapshot.snap.joinedCells : ""}
+        data-snap-state={snapshot.snap?.state ?? ""}
+        data-refused={snapshot.refusedClicks}
+        data-road-joined={snapshot.roads.joinedCells}
+        data-road-open={snapshot.roads.openCells}
+        data-road-flush={snapshot.roads.flushCells}
+        data-road-mismatch={snapshot.roads.mismatchedCells}
+        data-world={snapshot.world?.id ?? ""}
+        data-save={snapshot.world?.save ?? ""}
+        data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
+        data-road-pieces={snapshot.roads.placements}
+        data-mode={snapshot.mode}
+        data-shell-mode={mode}
+        data-showcase={showcaseOn ? "on" : "off"}
+        data-latency-samples={snapshot.latencies.length}
       >
-        <PlanScaleBar scaleBar={scaleBar} />
-      </EditorCanvas>
-      <NoteTexts notes={notes} />
-      <SceneLabels editor={editor} snapshot={snapshot} />
-      <SwitchRoutes routes={switchRoutes} />
-      <TrainTags play={play} />
-      <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        shellMode={mode}
-        onTryAgain={() => editor.retryStart()}
-      />
-      <CanvasKey snapshot={snapshot} shellMode={mode} />
-      <PlacementChip snapshot={snapshot} />
-      <Toasts notices={notices} />
-      <header className="chrome">
-        <div className="menubar">
-          <h1 className="brand">
-            <Icon name="track" size={20} />
-            Brick Railroad
-          </h1>
-          <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
-          <span className="menubar-title">{snapshot.world?.name}</span>
-        </div>
-        <div className="toolstrip" onFocus={revealFocused}>
-          {narrow && (
-            <DrawerToggles open={shownDrawer} libraryShown={libraryShown} onToggle={toggleDrawer} />
-          )}
-          <PlacementToolbar
-            editor={editor}
-            snapshot={snapshot}
-            play={playSnapshot}
-            editing={mode !== "play"}
-            onEditorAction={runAction}
-            onShellCommand={runShellCommand}
-          />
-          <ViewControls
-            camera={camera}
-            snapshot={snapshot}
-            compact={layout !== "wide"}
-            showcaseOn={showcaseOn}
-            onShowcaseCommand={runShowcase}
-          />
-        </div>
-      </header>
-      <ShowcaseBar showcase={showcase} input={input} />
-      <LibraryColumn
-        panels={panels}
-        hidden={!libraryShown}
-        drawerOpen={narrow ? shownDrawer === "library" : null}
-      >
-        <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
-        <KitLibrary editor={editor} snapshot={snapshot} />
-      </LibraryColumn>
-      <SidePanel
-        panels={panels}
-        compact={layout !== "wide"}
-        drawerOpen={narrow ? shownDrawer === "side" : null}
-      >
-        <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
-          <LayersPanel
-            layers={layers}
-            readOnly={snapshot.readOnly}
-            open={layersOpen}
-            onOpenChange={setLayersOpen}
-            revealed={layersRevealed}
-          />
-          <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
-          <TrackBrushPanel editor={editor} snapshot={snapshot} />
-          <TrackHeightPanel editor={editor} snapshot={snapshot} />
-          <TrackExtendPanel editor={editor} snapshot={snapshot} />
-          <TrackLoopsPanel editor={editor} snapshot={snapshot} />
-          {snapshot.mode === "select" && (
-            <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
-          )}
-          <SelectionPanel
-            editor={editor}
-            snapshot={snapshot}
-            play={playSnapshot}
-            onEditorAction={runAction}
-          />
-          <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
-        </ShellSection>
-        <ShellSection mode={mode} modes={IN_3D}>
-          <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
-        </ShellSection>
-        <ShellSection mode={mode} modes={PLAYING}>
-          <PlayPanel
-            editor={editor}
-            camera={camera}
-            play={play}
-            runningGear={runningGear}
-            returnTo={chosenMode}
-            onLeave={() => chooseMode(chosenMode)}
-          />
-        </ShellSection>
-        <ShellSection mode={mode} modes={PLANNING}>
-          <EventPanel
-            events={events}
-            size={layoutSize}
-            editable={snapshot.status === "ready" && !snapshot.readOnly}
-          />
-          <PlanPanel
-            camera={camera}
-            editor={editor}
-            drawing={snapshot.mode === "table"}
-            held={heldItem(snapshot)}
-            fillGridStuds={snapshot.fillGridStuds}
-            plans={plans}
-            sheets={sheets}
-            sheetSets={sheetSets}
-            ready={snapshot.status === "ready"}
-            readOnly={snapshot.readOnly}
-            armedType={snapshot.armedTable?.typeId ?? null}
-            drawingAisles={snapshot.drawingAisles}
-          />
-        </ShellSection>
-        <ShellSection mode={mode} modes={EDITING}>
-          {snapshot.status === "ready" && (
-            <BomPanel
-              service={bomService}
-              ownedParts={ownedParts}
-              source={editor}
-              selectionLabel={selectionLabel(snapshot.selection)}
-              plans={plans}
-              thumbnails={palette.thumbnails}
-              defaultOpen={mode === "plan"}
-            />
-          )}
-        </ShellSection>
-        {devReadouts && (
-          <ShellSection mode={mode} modes={SHELL_MODES}>
-            <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
-          </ShellSection>
-        )}
-      </SidePanel>
-      {showState && <EditorState editor={editor} />}
-      {showState && <PlanState plans={plans} />}
-      {showState && <NoteState annotations={annotations} />}
-      {showState && <CameraState camera={camera} />}
-      <EditorFooter disclaimer={disclaimer} />
-      {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
-      {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
-      {overlay === "open-palette" && (
-        <CommandPalette
+        <SkipLinks
+          libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
+          sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
+        />
+        <EditorCanvas
           editor={editor}
           input={input}
-          play={play}
-          search={palette.commandSearch}
+          showcase={showcase}
+          paletteDrag={palette.drag}
+          options={options}
+        >
+          <PlanScaleBar scaleBar={scaleBar} />
+        </EditorCanvas>
+        <NoteTexts notes={notes} />
+        <SceneLabels editor={editor} snapshot={snapshot} />
+        <SwitchRoutes routes={switchRoutes} />
+        <TrainTags play={play} />
+        <SwitchLevers play={play} />
+        <ToolHud
           snapshot={snapshot}
-          showcaseOn={showcaseOn}
-          onClose={closeOverlay}
-          onShellCommand={runShellCommand}
+          play={playSnapshot}
+          hotbar={hotbar}
+          shellMode={mode}
+          onTryAgain={() => editor.retryStart()}
         />
-      )}
-    </div>
+        <CanvasKey snapshot={snapshot} shellMode={mode} />
+        <PlacementChip snapshot={snapshot} />
+        <Toasts notices={notices} />
+        <header className="chrome">
+          <div className="menubar">
+            <h1 className="brand">
+              <Icon name="track" size={20} />
+              Brick Railroad
+            </h1>
+            <ShellModeSwitch mode={mode} play={playSnapshot} onChoose={chooseMode} />
+            <span className="menubar-title">{snapshot.world?.name}</span>
+          </div>
+          <div className="toolstrip" onFocus={revealFocused}>
+            {narrow && (
+              <DrawerToggles
+                open={shownDrawer}
+                libraryShown={libraryShown}
+                onToggle={toggleDrawer}
+              />
+            )}
+            <PlacementToolbar
+              editor={editor}
+              snapshot={snapshot}
+              play={playSnapshot}
+              editing={mode !== "play"}
+              onEditorAction={runAction}
+              onShellCommand={runShellCommand}
+            />
+            <ViewControls
+              camera={camera}
+              snapshot={snapshot}
+              compact={layout !== "wide"}
+              showcaseOn={showcaseOn}
+              onShowcaseCommand={runShowcase}
+            />
+          </div>
+        </header>
+        <ShowcaseBar showcase={showcase} input={input} />
+        <LibraryColumn
+          panels={panels}
+          hidden={!libraryShown}
+          drawerOpen={narrow ? shownDrawer === "library" : null}
+        >
+          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+          <KitLibrary editor={editor} snapshot={snapshot} />
+        </LibraryColumn>
+        <SidePanel
+          panels={panels}
+          compact={layout !== "wide"}
+          drawerOpen={narrow ? shownDrawer === "side" : null}
+        >
+          <ShellSection mode={mode} modes={EDITING}>
+            <WorldMenu
+              editor={editor}
+              snapshot={snapshot}
+              starters={starters}
+              showcase={showcase}
+            />
+            <LayersPanel
+              layers={layers}
+              readOnly={snapshot.readOnly}
+              open={layersOpen}
+              onOpenChange={setLayersOpen}
+              revealed={layersRevealed}
+            />
+            <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
+            <TrackBrushPanel editor={editor} snapshot={snapshot} />
+            <TrackHeightPanel editor={editor} snapshot={snapshot} />
+            <TrackExtendPanel editor={editor} snapshot={snapshot} />
+            <TrackLoopsPanel editor={editor} snapshot={snapshot} />
+            {snapshot.mode === "select" && (
+              <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
+            )}
+            <SelectionPanel
+              editor={editor}
+              snapshot={snapshot}
+              play={playSnapshot}
+              onEditorAction={runAction}
+            />
+            <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />
+          </ShellSection>
+          <ShellSection mode={mode} modes={IN_3D}>
+            <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
+          </ShellSection>
+          <ShellSection mode={mode} modes={PLAYING}>
+            <PlayPanel
+              editor={editor}
+              camera={camera}
+              play={play}
+              runningGear={runningGear}
+              returnTo={chosenMode}
+              onLeave={() => chooseMode(chosenMode)}
+            />
+          </ShellSection>
+          <ShellSection mode={mode} modes={PLANNING}>
+            <EventPanel
+              events={events}
+              size={layoutSize}
+              editable={snapshot.status === "ready" && !snapshot.readOnly}
+            />
+            <PlanPanel
+              camera={camera}
+              editor={editor}
+              drawing={snapshot.mode === "table"}
+              held={heldItem(snapshot)}
+              fillGridStuds={snapshot.fillGridStuds}
+              plans={plans}
+              sheets={sheets}
+              sheetSets={sheetSets}
+              ready={snapshot.status === "ready"}
+              readOnly={snapshot.readOnly}
+              armedType={snapshot.armedTable?.typeId ?? null}
+              drawingAisles={snapshot.drawingAisles}
+            />
+          </ShellSection>
+          <ShellSection mode={mode} modes={EDITING}>
+            {snapshot.status === "ready" && (
+              <BomPanel
+                service={bomService}
+                ownedParts={ownedParts}
+                source={editor}
+                selectionLabel={selectionLabel(snapshot.selection)}
+                plans={plans}
+                thumbnails={palette.thumbnails}
+                defaultOpen={mode === "plan"}
+              />
+            )}
+          </ShellSection>
+          {devReadouts && (
+            <ShellSection mode={mode} modes={SHELL_MODES}>
+              <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
+            </ShellSection>
+          )}
+        </SidePanel>
+        {showState && <EditorState editor={editor} />}
+        {showState && <PlanState plans={plans} />}
+        {showState && <NoteState annotations={annotations} />}
+        {showState && <CameraState camera={camera} />}
+        <EditorFooter disclaimer={disclaimer} />
+        {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
+        {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
+        {overlay === "open-palette" && (
+          <CommandPalette
+            editor={editor}
+            input={input}
+            play={play}
+            search={palette.commandSearch}
+            snapshot={snapshot}
+            showcaseOn={showcaseOn}
+            onClose={closeOverlay}
+            onShellCommand={runShellCommand}
+          />
+        )}
+      </div>
+    </PrintRequestContext.Provider>
   );
 }

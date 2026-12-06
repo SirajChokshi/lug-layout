@@ -1,5 +1,6 @@
 import type { PlanIssue } from "@brr/domain";
 import type { IPlanService } from "./plan-service.ts";
+import { shortTableTypes } from "./table-owned.ts";
 
 export interface UncheckedPlanRule {
   readonly id: string;
@@ -48,6 +49,20 @@ export function issueTally(issues: ReadonlyArray<PlanIssue>): IssueTally {
   let warnings = 0;
   for (const issue of issues) if (issue.severity === "warning") warnings++;
   return { errors: issues.length - warnings, warnings };
+}
+
+export function tableShortfallCount(
+  plans: Pick<IPlanService, "plans" | "tableTypes">,
+  planId: string,
+): number {
+  const region = plans.plans().find((plan) => plan.id === planId);
+  if (!region) return 0;
+  return shortTableTypes(region, plans.tableTypes()).length;
+}
+
+export function planTally(plans: IPlanService, planId: string): IssueTally {
+  const tally = issueTally(plans.issues(planId));
+  return { ...tally, warnings: tally.warnings + tableShortfallCount(plans, planId) };
 }
 
 function counted(count: number, one: string, many: string): string {
