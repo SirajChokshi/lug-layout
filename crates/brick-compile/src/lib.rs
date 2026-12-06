@@ -1,13 +1,9 @@
 pub mod bake;
-pub mod bands;
 pub mod bluebrick;
-pub mod bore;
 pub mod compile;
-pub mod connect;
 pub mod cover;
 pub mod end_faces;
 pub mod end_rails;
-pub mod ends;
 pub mod glb;
 pub mod glyph;
 pub mod inline;
@@ -29,7 +25,6 @@ pub mod stud_fit;
 pub mod studio;
 pub mod surface;
 pub mod table;
-pub mod technic;
 pub mod top_surface;
 pub mod track_ends;
 pub mod track_gate;
@@ -42,4 +37,3 @@ pub mod wheelset;
 pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};
-pub use technic::TechnicPrimitives;

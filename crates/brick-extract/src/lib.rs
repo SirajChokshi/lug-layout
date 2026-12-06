@@ -1,6 +1,11 @@
+#![doc = include_str!("../README.md")]
+
 mod axle;
+pub mod bands;
+pub mod bore;
 mod covered;
 mod depth_bands;
+pub mod ends;
 mod inferred;
 mod meta;
 mod primitive;
@@ -8,6 +13,7 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod technic;
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +37,7 @@ pub use records::{
     PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
+pub use technic::TechnicPrimitives;
 
 const UNIT_SCALE_TOLERANCE: f64 = 1e-3;
 const ROTATION_DUST: f64 = 1e-9;

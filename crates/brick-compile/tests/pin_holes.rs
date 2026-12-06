@@ -9,13 +9,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use brick_compile::connect::{
-    ConnectorExtractor, Extraction, InferredFeatures, Issue, PrimitiveConnectors, PrimitiveTable,
-    SectionVocabulary, ShadowSnaps, Uninferred,
-};
 use brick_connect::{
     mating_faces, Caps, Connector, Gender, Mate, MatingFace, Section, SectionShape, Shape,
     SnapShape, Source, Status,
+};
+use brick_extract::{
+    ConnectorExtractor, Extraction, InferredFeatures, Issue, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowSnaps, Uninferred,
 };
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::bake_model;
