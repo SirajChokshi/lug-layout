@@ -1,12 +1,14 @@
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { withRunDirectory } from "./run-directory.ts";
+import { replaceDirectory, withRunDirectory } from "./run-directory.ts";
 import { scratchOfChild, type ChildEnding } from "./scratch-owner.test-support.ts";
 
 const RUN_DIRECTORY = new URL("./run-directory.ts", import.meta.url).href;
 const INIT_PID = 1;
+const ASSEMBLED_FILE = "index.json";
+const ASSEMBLED_TEXT = "{}";
 
 function signalRefused(pid: number): boolean {
   try {
@@ -59,6 +61,46 @@ it("removes the build directory of a run that was killed and the old shared one,
     before: ["build", basename(killed.path), basename(running.path)].toSorted(),
     during: [during.own, basename(running.path)].toSorted(),
     after: [basename(running.path)],
+  });
+});
+
+function assemblyOfChild(out: string, ending: ChildEnding) {
+  return scratchOfChild(
+    [
+      `import { replaceDirectory } from ${JSON.stringify(RUN_DIRECTORY)};`,
+      "let staging = '';",
+      `const assembly = replaceDirectory(${JSON.stringify(out)}, (made) => { staging = made; return new Promise(() => undefined); });`,
+      "while (staging === '') await new Promise((resolve) => setTimeout(resolve, 5));",
+    ].join("\n"),
+    "staging",
+    ending,
+  );
+}
+
+it("removes the staging of an assembly that was killed while filling, keeps a running assembly's, and leaves the output in place of its own", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "run-directory-"));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const out = join(parent, "records");
+  const running = await assemblyOfChild(out, "running");
+  cleanups.push(() => running.stop());
+  const killed = await assemblyOfChild(out, "killed");
+  const before = (await readdir(parent)).toSorted();
+
+  const during = await replaceDirectory(out, async (own) => {
+    await writeFile(join(own, ASSEMBLED_FILE), ASSEMBLED_TEXT);
+    return { own: basename(own), entries: (await readdir(parent)).toSorted() };
+  });
+
+  expect({
+    before,
+    during: during.entries,
+    after: (await readdir(parent)).toSorted(),
+    assembled: await readFile(join(out, ASSEMBLED_FILE), "utf8"),
+  }).toEqual({
+    before: [basename(killed.path), basename(running.path)].toSorted(),
+    during: [during.own, basename(running.path)].toSorted(),
+    after: [basename(out), basename(running.path)].toSorted(),
+    assembled: ASSEMBLED_TEXT,
   });
 });
 
