@@ -1,12 +1,14 @@
-import { allocationWindows } from "@brr/config/allocation";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU, ZETA16_ZERO, pose16, zeta16 } from "@brr/math";
 import { expect, it } from "vitest";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
 import { ConnectionSolver } from "./connection-solver.ts";
 import { SnapMating } from "./mating.ts";
+import { MODEL_CACHE_MODELS } from "./model-cache.ts";
 import { ModelConnectors } from "./model-connectors.ts";
 import { SnapShapes } from "./snap-shapes.ts";
+import { studs } from "./stud-models.test-support.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
 
 const WINDOW_RANKINGS = 100;
@@ -14,6 +16,11 @@ const WARM_WINDOWS = 4_000;
 const WINDOWS = 20;
 const TEST_TIMEOUT_MS = 5_000;
 const NOTHING = { young: 0, old: 0 };
+const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
+const STUDDED_MODELS = MODEL_CACHE_MODELS + 1;
+const TURNS_PER_ROUND = STUDDED_MODELS + 1;
+const ROUNDS_PER_WINDOW = 10;
+const ROUND_WARM_WINDOWS = 7;
 const mating = new SnapMating(new SnapShapes());
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const AROUND_THE_JOINT: SnapWindow = {
@@ -75,6 +82,29 @@ it(
       windows: Array.from({ length: WINDOWS }, () => NOTHING),
       everyRankingFound: true,
     });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "keeps a track model's turned ends cached while it turns more studded models without track ends than the cache holds, allocating 0 young and 0 old bytes and no collection in every window once warm",
+  () => {
+    const finder = new TrackEndFinder();
+    const curve = trackModel([end([-10, 0, 0, 40, -40, 0, 0, 0], 10)]);
+    const studded = Array.from({ length: STUDDED_MODELS }, () => studs(1));
+    let turns = 0;
+    const turnInRounds = () => {
+      const slot = turns++ % TURNS_PER_ROUND;
+      finder.count(slot === 0 ? curve : (studded[slot - 1] ?? curve), ORIGIN);
+    };
+
+    const windows = allocationWindows(turnInRounds, {
+      windowCalls: ROUNDS_PER_WINDOW * TURNS_PER_ROUND,
+      warmWindows: ROUND_WARM_WINDOWS,
+      windows: WINDOWS,
+    });
+
+    expect(windows).toEqual(Array.from({ length: WINDOWS }, () => QUIET));
   },
   TEST_TIMEOUT_MS,
 );

@@ -117,6 +117,10 @@ export class TrackEndFinder implements PartNamingFinder {
     this.turnedEnds.pin(models);
   }
 
+  reach(): number {
+    return 0;
+  }
+
   proposeOnLattice(
     model: ModelConnectors,
     window: SnapWindow,
@@ -326,6 +330,10 @@ export class TrackEndFinder implements PartNamingFinder {
 
   private turn(model: ModelConnectors): void {
     if (this.turnedModel === model) return;
+    if (model.trackEndCount === 0) {
+      this.turnedModel = model;
+      return;
+    }
     const cached = this.turnedEnds.get(model);
     if (cached === undefined) {
       this.turnEnds(model);

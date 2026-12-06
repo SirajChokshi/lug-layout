@@ -1,7 +1,7 @@
 import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { shortcutText } from "./keys.tsx";
-import { keepTabInside } from "./keep-tab-inside.ts";
+import { useDialogFocus } from "./use-dialog-focus.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -52,7 +52,7 @@ export function WelcomeCard({
   readonly view: WelcomeView;
 }) {
   const dialog = useRef<HTMLElement>(null);
-  useEffect(() => dialog.current?.focus(), []);
+  useDialogFocus(dialog);
   const reading = view.shelf === "unread" || view.shelf === "reading";
   return (
     <div
@@ -66,7 +66,6 @@ export function WelcomeCard({
         aria-modal="true"
         aria-labelledby="welcome-title"
         tabIndex={-1}
-        onKeyDown={keepTabInside}
         data-shelf={view.shelf}
         data-opening={view.opening ?? ""}
       >

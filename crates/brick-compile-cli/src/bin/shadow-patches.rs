@@ -6,9 +6,8 @@ use std::process::ExitCode;
 use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
 use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_compile::connect::{
-    mating_faces, parse_metas, same_connector, Caps, Connector, ConnectorExtractor, DrawnReceptor,
-    Gender, IncludeRefusal, InferredFeatures, Meta, Openness, PrimitiveConnectors, PrimitiveTable,
-    SectionShape, SectionVocabulary, ShadowPatches, ShadowSnaps, Shape, Source, Status,
+    parse_metas, ConnectorExtractor, DrawnReceptor, IncludeRefusal, InferredFeatures, Meta,
+    Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_compile::ends::{cylinder_ends, read_end, Reading};
 use brick_compile::flatten::{Flattener, Triangle};
@@ -18,6 +17,9 @@ use brick_compile::technic::is_circular_primitive;
 use brick_compile_cli::{
     library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
     LazyLibrary,
+};
+use brick_connect::{
+    mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
 };
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};

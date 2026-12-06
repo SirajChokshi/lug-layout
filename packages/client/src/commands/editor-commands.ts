@@ -1,15 +1,26 @@
 import type { PlacementKey } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
-import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor, SelectKinds } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
+import type { LatticeCell } from "../input/keyboard-aim.ts";
 import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
+
+export type CursorMoveId =
+  | "cursor-left"
+  | "cursor-right"
+  | "cursor-forward"
+  | "cursor-back"
+  | "cursor-left-far"
+  | "cursor-right-far"
+  | "cursor-forward-far"
+  | "cursor-back-far";
 
 export type EditorActionId =
   | "cancel"
@@ -39,6 +50,10 @@ export type EditorActionId =
   | "raise-track-brick"
   | "lower-track-brick"
   | "delete"
+  | "select-all"
+  | "pick-track-only"
+  | "pick-models-only"
+  | "select-one-side"
   | "throw-switch"
   | "duplicate"
   | "copy"
@@ -48,6 +63,10 @@ export type EditorActionId =
   | "undo"
   | "redo"
   | NudgeId
+  | CursorMoveId
+  | "cursor-commit"
+  | "select-next"
+  | "select-previous"
   | "focus"
   | "fit-all"
   | "toggle-plan-view"
@@ -102,6 +121,7 @@ export interface CommandSpec {
   readonly keywords?: string;
   readonly whileTyping?: boolean;
   readonly repeats?: boolean;
+  readonly claimsKey?: boolean;
 }
 
 export type CommandMatch =
@@ -122,6 +142,96 @@ export const COMMAND_GROUPS: ReadonlyArray<CommandGroup> = [
 ];
 
 export const PLAY_THROTTLE_STEP_LDU_PER_S = 40;
+const FAR_STUDS = 8;
+
+interface CursorMove {
+  readonly id: CursorMoveId;
+  readonly title: string;
+  readonly key: string;
+  readonly shift: boolean;
+  readonly rightPx: number;
+  readonly downPx: number;
+  readonly studs: number;
+}
+
+const CURSOR_MOVES: ReadonlyArray<CursorMove> = [
+  {
+    id: "cursor-left",
+    title: "Cursor left",
+    key: "ArrowLeft",
+    shift: false,
+    rightPx: -1,
+    downPx: 0,
+    studs: 1,
+  },
+  {
+    id: "cursor-right",
+    title: "Cursor right",
+    key: "ArrowRight",
+    shift: false,
+    rightPx: 1,
+    downPx: 0,
+    studs: 1,
+  },
+  {
+    id: "cursor-forward",
+    title: "Cursor up",
+    key: "ArrowUp",
+    shift: false,
+    rightPx: 0,
+    downPx: -1,
+    studs: 1,
+  },
+  {
+    id: "cursor-back",
+    title: "Cursor down",
+    key: "ArrowDown",
+    shift: false,
+    rightPx: 0,
+    downPx: 1,
+    studs: 1,
+  },
+  {
+    id: "cursor-left-far",
+    title: `Cursor ${FAR_STUDS} studs left`,
+    key: "ArrowLeft",
+    shift: true,
+    rightPx: -1,
+    downPx: 0,
+    studs: FAR_STUDS,
+  },
+  {
+    id: "cursor-right-far",
+    title: `Cursor ${FAR_STUDS} studs right`,
+    key: "ArrowRight",
+    shift: true,
+    rightPx: 1,
+    downPx: 0,
+    studs: FAR_STUDS,
+  },
+  {
+    id: "cursor-forward-far",
+    title: `Cursor ${FAR_STUDS} studs up`,
+    key: "ArrowUp",
+    shift: true,
+    rightPx: 0,
+    downPx: -1,
+    studs: FAR_STUDS,
+  },
+  {
+    id: "cursor-back-far",
+    title: `Cursor ${FAR_STUDS} studs down`,
+    key: "ArrowDown",
+    shift: true,
+    rightPx: 0,
+    downPx: 1,
+    studs: FAR_STUDS,
+  },
+];
+
+const CURSOR_MOVE_BY_ID: ReadonlyMap<CommandId, CursorMove> = new Map(
+  CURSOR_MOVES.map((move) => [move.id, move]),
+);
 const PLATES_PER_BRICK = BRICK_LDU / PLATE_LDU;
 
 export const COMMANDS: ReadonlyArray<CommandSpec> = [
@@ -258,6 +368,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "finish polygon complete corners",
   },
   {
+    id: "cursor-commit",
+    title: "Place or select at the keyboard cursor",
+    group: "Edit",
+    keys: [{ key: "Enter" }],
+    keywords: "keyboard cursor place drop select here enter",
+  },
+  {
     id: "next-track-choice",
     title: "Next track choice",
     group: "Edit",
@@ -325,6 +442,35 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "remove erase",
   },
   {
+    id: "select-all",
+    title: "Select everything",
+    group: "Edit",
+    keys: [{ key: "a", mod: true }],
+    keywords: "select all every whole layout everything",
+    claimsKey: true,
+  },
+  {
+    id: "pick-track-only",
+    title: "Pick only track",
+    group: "Edit",
+    keys: [],
+    keywords: "select filter track rails only box stretch oval without baseplates",
+  },
+  {
+    id: "pick-models-only",
+    title: "Pick only models",
+    group: "Edit",
+    keys: [],
+    keywords: "select filter models sets baseplates buildings only without track",
+  },
+  {
+    id: "select-one-side",
+    title: "Select one side of a line",
+    group: "Edit",
+    keys: [],
+    keywords: "select cut side half beyond line stretch split move apart",
+  },
+  {
     id: "throw-switch",
     title: "Throw switch",
     group: "Edit",
@@ -337,6 +483,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "d", mod: true }],
     keywords: "duplicate copy clone again pick",
+    claimsKey: true,
   },
   {
     id: "copy",
@@ -415,6 +562,30 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "ArrowDown" }],
     keywords: "nudge step shift arrow",
+    repeats: true,
+  },
+  ...CURSOR_MOVES.map(({ id, title, key, shift }): CommandSpec => ({
+    id,
+    title,
+    group: "Edit",
+    keys: [shift ? { key, shift } : { key }],
+    keywords: "keyboard cursor move aim lattice stud ghost arrow",
+    repeats: true,
+  })),
+  {
+    id: "select-next",
+    title: "Select the next placement",
+    group: "Edit",
+    keys: [{ key: "]" }],
+    keywords: "keyboard next cycle step tab placement model track",
+    repeats: true,
+  },
+  {
+    id: "select-previous",
+    title: "Select the previous placement",
+    group: "Edit",
+    keys: [{ key: "[" }],
+    keywords: "keyboard previous cycle step back placement model track",
     repeats: true,
   },
   {
@@ -628,7 +799,11 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
   { gesture: "Click", action: "Place or select" },
   { gesture: "Shift-click", action: "Add to or remove from selection" },
   { gesture: "Drag", action: "Lay track, or fill an area" },
-  { gesture: "Drag from outside the selection", action: "Box select (Ctrl or Cmd adds)" },
+  {
+    gesture: "Drag from outside the selection",
+    action:
+      "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
+  },
   { gesture: "Drag a selected model or track piece", action: "Move the selection" },
   { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
@@ -750,6 +925,9 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-placement-mode") return snapshot.placementMode === "precise";
+  if (id === "pick-track-only") return snapshot.selectionFilter.kinds === "track";
+  if (id === "pick-models-only") return snapshot.selectionFilter.kinds === "models";
+  if (id === "select-one-side") return snapshot.selectionFilter.shape === "side";
   return false;
 }
 
@@ -904,6 +1082,17 @@ function groupingEnabled(snapshot: EditorSnapshot): boolean {
   );
 }
 
+function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
+  if (snapshot.gesture !== null) return false;
+  if (snapshot.mode === "place" || snapshot.mode === "track") return !snapshot.readOnly;
+  return snapshot.mode === "select" && snapshot.selection?.movable !== true;
+}
+
+function keyboardCursorCommits(snapshot: EditorSnapshot): boolean {
+  if (!keyboardCursorApplies(snapshot)) return false;
+  return snapshot.mode !== "track" || snapshot.track?.held != null;
+}
+
 export function commandEnabled(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -922,6 +1111,7 @@ export function commandEnabled(
   switch (id) {
     case "cancel":
       return (
+        (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
         snapshot.gesture !== null ||
         snapshot.fillDraft !== null ||
         snapshot.armedTable !== null ||
@@ -973,6 +1163,12 @@ export function commandEnabled(
         return snapshot.noteTool.selected !== null || snapshot.noteTool.draft === "polygon";
       }
       return snapshot.selection !== null && snapshot.gesture === null && !snapshot.readOnly;
+    case "select-all":
+      return snapshot.mode === "select" && snapshot.gesture === null;
+    case "pick-track-only":
+    case "pick-models-only":
+    case "select-one-side":
+      return snapshot.gesture === null;
     case "throw-switch":
       return (
         snapshot.mode === "select" &&
@@ -1010,6 +1206,20 @@ export function commandEnabled(
         snapshot.gesture === null &&
         !snapshot.readOnly
       );
+    case "cursor-left":
+    case "cursor-right":
+    case "cursor-forward":
+    case "cursor-back":
+    case "cursor-left-far":
+    case "cursor-right-far":
+    case "cursor-forward-far":
+    case "cursor-back-far":
+      return keyboardCursorApplies(snapshot);
+    case "cursor-commit":
+      return snapshot.keyboardCursor !== null && keyboardCursorCommits(snapshot);
+    case "select-next":
+    case "select-previous":
+      return snapshot.mode === "select" && snapshot.gesture === null;
     case "focus":
       return snapshot.selection !== null;
     case "undo":
@@ -1067,6 +1277,11 @@ export function commandEnabled(
   }
 }
 
+function pickOnly(editor: IEditor, kinds: SelectKinds): void {
+  const filter = editor.snapshot().selectionFilter;
+  editor.setSelectionFilter({ ...filter, kinds: filter.kinds === kinds ? "everything" : kinds });
+}
+
 function studStep({ x, z }: GroundDirection): { readonly dx: number; readonly dz: number } {
   return Math.abs(x) >= Math.abs(z)
     ? { dx: Math.sign(x) * STUD_LDU + 0, dz: 0 }
@@ -1077,6 +1292,43 @@ function nudge(editor: IEditor, camera: IEditorCamera, id: NudgeId, eventTimeMs:
   const [rightPx, downPx] = NUDGE_SCREEN[id];
   const { dx, dz } = studStep(camera.groundDirection(rightPx, downPx));
   editor.moveSelectionBy(dx, dz, eventTimeMs);
+}
+
+function onStud(ldu: number): number {
+  return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
+}
+
+function cursorStart(editor: IEditor, camera: IEditorCamera): LatticeCell {
+  const { hover } = editor.snapshot();
+  const from = hover ?? camera.target();
+  return { x: onStud(from.x), z: onStud(from.z) };
+}
+
+function follow(camera: IEditorCamera, x: number, z: number): void {
+  if (!camera.showsGround(x, z)) camera.lookAt(x, z, true);
+}
+
+function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): void {
+  const move = CURSOR_MOVE_BY_ID.get(id);
+  if (!move) throw new Error(`no cursor move ${id}`);
+  const from = editor.snapshot().keyboardCursor;
+  if (from === null) {
+    const cell = cursorStart(editor, camera);
+    editor.aimKeyboard({ kind: "keyboard-step", cell, dx: 0, dz: 0 });
+    follow(camera, cell.x, cell.z);
+    return;
+  }
+  const step = studStep(camera.groundDirection(move.rightPx, move.downPx));
+  const dx = step.dx * move.studs;
+  const dz = step.dz * move.studs;
+  const cell = { x: from.x + dx, z: from.z + dz };
+  editor.aimKeyboard({ kind: "keyboard-step", cell, dx, dz });
+  follow(camera, cell.x, cell.z);
+}
+
+function followSelection(editor: IEditor, camera: IEditorCamera): void {
+  const box = editor.snapshot().selection?.box;
+  if (box) follow(camera, (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
 }
 
 export function pickPlacement(editor: IEditor, camera: IEditorCamera, key: PlacementKey): void {
@@ -1162,6 +1414,20 @@ export function runEditorAction(
     case "delete":
       editor.deleteSelection(eventTimeMs);
       return;
+    case "select-all":
+      editor.selectAll();
+      return;
+    case "pick-track-only":
+      pickOnly(editor, "track");
+      return;
+    case "pick-models-only":
+      pickOnly(editor, "models");
+      return;
+    case "select-one-side": {
+      const filter = editor.snapshot().selectionFilter;
+      editor.setSelectionFilter({ ...filter, shape: filter.shape === "side" ? "box" : "side" });
+      return;
+    }
     case "throw-switch":
       editor.throwSelectedSwitches(eventTimeMs);
       return;
@@ -1185,6 +1451,27 @@ export function runEditorAction(
     case "nudge-forward":
     case "nudge-back":
       nudge(editor, camera, id, eventTimeMs);
+      return;
+    case "cursor-left":
+    case "cursor-right":
+    case "cursor-forward":
+    case "cursor-back":
+    case "cursor-left-far":
+    case "cursor-right-far":
+    case "cursor-forward-far":
+    case "cursor-back-far":
+      moveCursor(editor, camera, id);
+      return;
+    case "cursor-commit":
+      editor.commitKeyboard(eventTimeMs);
+      return;
+    case "select-next":
+      editor.selectNext(1);
+      followSelection(editor, camera);
+      return;
+    case "select-previous":
+      editor.selectNext(-1);
+      followSelection(editor, camera);
       return;
     case "undo":
       editor.undo(eventTimeMs);

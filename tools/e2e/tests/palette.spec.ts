@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
+import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM } from "./editor-page.ts";
 
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const TAN_BASEPLATE = "ldraw:3811@19";
@@ -41,6 +41,7 @@ test("picking the track tool or a track piece again puts it down, and picking a 
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
   const search = page.locator(".palette-search");
   const pickTwice = async (
     target: Locator,
@@ -84,7 +85,8 @@ test("picking the track tool or a track piece again puts it down, and picking a 
 });
 
 test("mirroring a held switch shows only the mirrored switch as picked", async ({ page }) => {
-  await EditorPage.open(page);
+  const editor = await EditorPage.open(page);
+  await editor.chooseTrackSystem(NINE_VOLT_TRACK);
   const pieces = page.locator(".palette .palette-pieces [data-item]");
   const pressed = page.locator('.palette .palette-pieces [aria-pressed="true"]');
   const switchPiece = pieces.filter({ hasText: "Switch" }).first();

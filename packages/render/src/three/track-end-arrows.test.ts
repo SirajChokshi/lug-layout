@@ -41,7 +41,7 @@ function marker(
   kind: TrackEndKind = "open",
   yLdu = 16,
 ): TrackEndMarker {
-  return { xLdu, yLdu, zLdu, headingRadians, kind };
+  return { xLdu, yLdu, zLdu, headingRadians, kind, widthLdu: null };
 }
 
 function withMarkers(

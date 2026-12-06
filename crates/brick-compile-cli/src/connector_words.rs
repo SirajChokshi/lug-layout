@@ -1,4 +1,5 @@
-use brick_compile::connect::{Gender as SnapGender, MatingFace, TierRecord};
+use brick_compile::connect::TierRecord;
+use brick_connect::{Gender as SnapGender, MatingFace};
 use brick_layout::connector_words::encode;
 use brick_layout::face::RecordFace;
 use brick_layout::{Axis, ConnectorId, Gender, Section, Shape};

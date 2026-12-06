@@ -7,9 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
-use crate::connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
-};
+
 use crate::cover::PartSolid;
 use crate::flatten::{FlattenError, Flattened, Flattener, Triangle};
 use crate::library::{Library, Lod};
@@ -18,6 +16,9 @@ use crate::model::ModelInstance;
 use crate::pieces::PieceNumbering;
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_connect::{
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
 use brick_math::trig::{atan2, planar_length};

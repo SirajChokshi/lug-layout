@@ -7,6 +7,7 @@ const BOOTH = userFile("my-booth-with-extras.mpd");
 const SIGN = userFile("my-sign.ldr");
 const OWNED = "my-owned.csv";
 const FX_CURVE = '.palette [data-item*="FxTrackR56"]';
+const FX_BRICKS = "thirdparty-fxbricks";
 const LIST_TIMEOUT_MS = 120_000;
 const WANTED_ITEM = /<ITEM>([\s\S]*?)<\/ITEM>/gu;
 const QUANTITY_COLUMN = 2;
@@ -73,6 +74,7 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
   expect(shopSign.status, shopSign.text).toBe("placeable");
   await editor.placeAt(shopSign.item, { x: 400, z: 0 });
   await editor.escape();
+  await editor.chooseTrackSystem(FX_BRICKS);
   await page.getByRole("checkbox", { name: /Third-party track/u }).check();
   const curve = (await page.locator(FX_CURVE).first().getAttribute("data-item")) ?? "";
   await editor.placeAt(curve, { x: 800, z: 0 });

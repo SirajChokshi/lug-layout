@@ -129,6 +129,7 @@ export class TrackEndMarkers {
       yLdu: track.bandBottomLdu(view.yPlates),
       zLdu: view.zLdu,
       headingRadians: view.heading * TRACK_HEADING_RADIANS,
+      widthLdu: track.openEndWidths()[end] ?? null,
       kind,
     };
     this.byKind[slot] = made;

@@ -6,14 +6,14 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use brick_compile::connect::{
-    mating_faces, published_faces, Connector, ConnectorExtractor, CoveredFloor, Gender,
-    InferredFeatures, Issue, MatingFace, PrimitiveConnectors, PrimitiveTable, SectionShape,
-    ShadowSnaps, Shape, Source, Uninferred, Withholding,
+    published_faces, ConnectorExtractor, CoveredFloor, InferredFeatures, Issue,
+    PrimitiveConnectors, PrimitiveTable, ShadowSnaps, Uninferred, Withholding,
 };
 use brick_compile::ldraw::{parse, Line};
 use brick_compile::library::{resolve_reference, Library, Lod};
 use brick_compile::model::{bake_model, official_reference};
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
+use brick_connect::{mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{self, identifies};
 use brick_math::units::SIXTEENTHS_PER_LDU;

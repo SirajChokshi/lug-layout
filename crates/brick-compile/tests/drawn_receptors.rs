@@ -5,12 +5,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::connect::{
-    mating_faces, Caps, ConnectorExtractor, Gender, InferredFeatures, Mate, MatingFace,
-    PrimitiveConnectors, PrimitiveTable, SectionShape, SectionVocabulary, ShadowPatches,
-    ShadowSnaps, Shape, SnapShape, Source, Status,
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, SectionVocabulary,
+    ShadowPatches, ShadowSnaps,
 };
 use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::bake_model;
+use brick_connect::{
+    mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
+};
 use brick_math::affine::Affine;
 use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, library_at, restored_library, MemoryLibrary};
