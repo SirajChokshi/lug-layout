@@ -36,6 +36,7 @@ import type {
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
+  GHOST_PART_LIFTED,
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
   GHOST_PART_WARNED,
@@ -175,6 +176,7 @@ import {
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
+  INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
   PALETTE_SEARCH,
@@ -188,6 +190,7 @@ import {
   RAIL_YARD,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
+  SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
   SNAP_SHAPES,
@@ -201,6 +204,8 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
+import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
+import type { IInputController, InputShell, PointerInput } from "../input/input-controller.ts";
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
@@ -223,6 +228,7 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
+import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -240,7 +246,11 @@ import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
-import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
+import {
+  TYPED_ARRAYS,
+  constructedDuring,
+  typedArraysConstructedDuring,
+} from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback } from "./placement-feedback.ts";
 import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
@@ -620,7 +630,10 @@ class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
-  projectToNdc(): void {}
+  projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
+    out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
+    out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;
+  }
   private aimX = 0;
   private aimZ = 0;
   private aimSlope = 0;
@@ -3372,7 +3385,7 @@ describe("groups", () => {
     }).toEqual({ poses: redone, groups, clicked: { selected: twoCottages, ...group1 } });
   }, 240_000);
 
-  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection, and deleting the group then undoing gives every member its group back", async () => {
+  it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection and out of Select everything, and deleting the group then undoing gives every member its group back", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
     const created = layers.create("Scenery", "parts");
@@ -3402,6 +3415,8 @@ describe("groups", () => {
     const lockedClick = groupedSelection(editor);
     boxSelect(editor, backend, [-800, -400], [800, 1800]);
     const lockedBox = groupedSelection(editor);
+    editor.selectAll();
+    const lockedAll = groupedSelection(editor);
     layers.setLocked(scenery, false);
     layers.setVisible(scenery, false);
     selectAt(editor, backend, 0, 0);
@@ -3431,6 +3446,7 @@ describe("groups", () => {
         refusal: null,
       },
     });
+    expect(lockedAll).toEqual(lockedBox);
     expect({ lockedClick, lockedBox, hiddenClick }).toEqual({
       lockedClick: {
         selected: [],
@@ -3456,6 +3472,281 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("places a user's own model and selects it from the keyboard alone: the arrows walk a cursor over the lattice that the ghost follows, Enter places at the cursor and selects what stands there, ] and [ step through placements, and Esc hides the cursor before it drops the part", async () => {
+    const { editor, backend, container, frame } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 0);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await chosen(editor, brick);
+    const press = (key: string, shiftKey = false) =>
+      input.keyDown({
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+    const cursor = () => editor.snapshot().keyboardCursor;
+    const walkTo = (x: number, z: number) => {
+      for (let guard = 0; guard < 100; guard++) {
+        const at = cursor();
+        if (!at || (at.x === x && at.z === z)) return;
+        if (at.x !== x) press(at.x < x ? "ArrowRight" : "ArrowLeft");
+        else press(at.z < z ? "ArrowDown" : "ArrowUp");
+      }
+    };
+
+    const firstPress = press("ArrowRight");
+    const shown = cursor();
+    if (!shown) throw new Error("the first arrow showed no cursor");
+    press("ArrowRight");
+    press("ArrowRight");
+    press("ArrowDown", true);
+    const moved = cursor();
+    const hover = await settledHover(editor, frame);
+    const enter = press("Enter");
+    await queueSettled(editor);
+    const placedBrick = editor
+      .dump()
+      .placements.refId.map((ref, i) => ({ ref, i }))
+      .filter(({ ref }) => editor.dump().refs[ref] === brick)
+      .map(({ i }) => [editor.dump().placements.x[i], editor.dump().placements.z[i]]);
+    press("Escape");
+    const afterFirstEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("Escape");
+    const afterSecondEscape = { cursor: cursor(), mode: editor.snapshot().mode };
+    press("ArrowUp");
+    walkTo(moved?.x ?? 0, moved?.z ?? 0);
+    press("Enter");
+    const selected = editor.snapshot().selection?.primary.item ?? null;
+    press("]");
+    const next = editor.snapshot().selection?.primary.item ?? null;
+    press("[");
+    const back = editor.snapshot().selection?.primary.item ?? null;
+
+    expect({
+      firstPress,
+      moved,
+      ghost: hover && [hover.x, hover.z],
+      enter,
+      placedBrick,
+      afterFirstEscape,
+      afterSecondEscape,
+      selected,
+      next,
+      back,
+    }).toEqual({
+      firstPress: "editor",
+      moved: { x: shown.x + 2 * STUD, z: shown.z + 8 * STUD },
+      ghost: [shown.x + 2 * STUD, shown.z + 8 * STUD],
+      enter: "editor",
+      placedBrick: [[shown.x + 2 * STUD, shown.z + 8 * STUD]],
+      afterFirstEscape: { cursor: null, mode: "place" },
+      afterSecondEscape: { cursor: null, mode: "select" },
+      selected: brick,
+      next: baseplate,
+      back: brick,
+    });
+  }, 240_000);
+
+  it("picks only track, only models or one layer in a box, in Select everything and on a click, takes everything past a dragged line, and a leftward box takes what it touches where a rightward one needs it fully inside", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const boxed = (from: Ground, to: Ground, filter: Partial<SelectionFilter> = {}) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      const { inside } = boxSelect(editor, backend, from, to);
+      return { rule: inside?.kind === "box" ? inside.rule : null, picked: picked() };
+    };
+    const filtered = (filter: Partial<SelectionFilter>) =>
+      boxed([-800, -400], [800, 1800], filter).picked;
+    const clicked = (filter: Partial<SelectionFilter>, at: Ground) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      return selectAt(editor, backend, ...at)?.item ?? null;
+    };
+    const everything = filtered({});
+    const track = everything.filter((member) => member !== baseplate);
+    const eastOf100 = track.filter((member) => Number(member.split(" ").at(-1)) > 100);
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "track" });
+    editor.selectAll();
+    const allTrack = picked();
+
+    expect({
+      laid: track.length > 1 && eastOf100.length > 0 && eastOf100.length < track.length,
+      trackOnly: filtered({ kinds: "track" }),
+      modelsOnly: filtered({ kinds: "models" }),
+      onScenery: filtered({ layer: scenery }),
+      onBase: filtered({ layer: BASE_LAYER_ID }),
+      allTrack,
+      trackClickOnBaseplate: clicked({ kinds: "track" }, onBaseplate),
+      modelsClickOnTrack: clicked({ kinds: "models" }, [0, 0]),
+      clickOnBaseplate: clicked({}, onBaseplate),
+      pastLineSouth: boxed([0, 600], [0, 900], { shape: "side" }),
+      pastLineNorth: boxed([0, 600], [0, 300], { shape: "side" }),
+      pastLineEast: boxed([100, 600], [400, 600], { shape: "side", kinds: "track" }),
+      tooShort: boxed([0, 600], [0, 610], { shape: "side" }),
+      rightwardPart: boxed([-100, 1100], [100, 1500]),
+      leftwardPart: boxed([100, 1100], [-100, 1500]),
+    }).toEqual({
+      laid: true,
+      trackOnly: track,
+      modelsOnly: [baseplate],
+      onScenery: [baseplate],
+      onBase: track,
+      allTrack: track,
+      trackClickOnBaseplate: null,
+      modelsClickOnTrack: null,
+      clickOnBaseplate: baseplate,
+      pastLineSouth: { rule: "side", picked: [baseplate] },
+      pastLineNorth: { rule: "side", picked: track },
+      pastLineEast: { rule: "side", picked: eastOf100 },
+      tooShort: { rule: "side", picked: [] },
+      rightwardPart: { rule: "inside", picked: [] },
+      leftwardPart: { rule: "touching", picked: [baseplate] },
+    });
+  }, 240_000);
+
+  it("drops a layer filter once its layer is gone, so Ctrl+A selects everything again: after Undo takes the layer back, and after opening another world, even one with a layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const selectAll = (): ReadonlyArray<string> => {
+      input.keyDown({
+        key: "a",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+      return picked();
+    };
+    const filterLayer = () => editor.snapshot().selectionFilter.layer;
+    const everything = selectAll();
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    const onEmptyLayer = { layer: filterLayer(), picked: selectAll() };
+    editor.undo(0);
+    const afterUndo = { layer: filterLayer(), picked: selectAll() };
+
+    editor.redo(0);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    const first = editor.snapshot().world?.id;
+    if (!first) throw new Error("no current world");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    expect(await editor.newWorld("Second")).toBe(true);
+    const inSecond = filterLayer();
+    const trees = layers.create("Trees", "parts");
+    if (!trees.ok) throw new Error("the second world's layer wasn't created");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: trees.value });
+    expect(await editor.openWorld(first)).toBe(true);
+    const reopened = {
+      sameId: trees.value === scenery,
+      sceneryBack: layers.table().layer(scenery)?.name ?? null,
+      layer: filterLayer(),
+      picked: selectAll(),
+    };
+
+    expect(everything.length).toBeGreaterThan(1);
+    expect({ onEmptyLayer, afterUndo, inSecond, reopened }).toEqual({
+      onEmptyLayer: { layer: scenery, picked: [] },
+      afterUndo: { layer: null, picked: everything },
+      inSecond: null,
+      reopened: { sameId: true, sceneryBack: "Scenery", layer: null, picked: everything },
+    });
+  }, 240_000);
+
+  it("draws a layer's models and track only while the layer is shown: hiding it, Undo, Redo and showing it again each draw the layout as it was before that layer's parts were placed, or with them", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const withoutScenery = drawnChunks(backend);
+
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, -1280], [24 * STUD, -1280]);
+    editor.chooseItem(null);
+    const withScenery = drawnChunks(backend);
+
+    expect(layers.setVisible(scenery, false)).toEqual([]);
+    const hidden = drawnChunks(backend);
+    editor.undo(0);
+    const shownByUndo = drawnChunks(backend);
+    editor.redo(0);
+    const hiddenByRedo = drawnChunks(backend);
+    expect(layers.setVisible(scenery, true)).toEqual([]);
+    const shown = drawnChunks(backend);
+
+    expect(withScenery).not.toBe(withoutScenery);
+    expect({ hidden, shownByUndo, hiddenByRedo, shown }).toEqual({
+      hidden: withoutScenery,
+      shownByUndo: withScenery,
+      hiddenByRedo: withoutScenery,
+      shown: withScenery,
     });
   }, 240_000);
 
@@ -7119,7 +7410,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   expect(editor.snapshot().track).toMatchObject({
     lastCommit: "laid",
     lastBlock: { kind: "track" },
-    lastNoFit: false,
+    lastNoFit: null,
   });
 }, 120_000);
 
@@ -7174,7 +7465,7 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -7218,7 +7509,7 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const laid = laidRefs(editor);
 
   expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: false });
+  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -14489,7 +14780,7 @@ describe("selection groups", () => {
     }).toEqual({
       boxed: {
         kind: "box",
-        inside: { kind: "box", models: 2, pieces: 0, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 2, pieces: 0, trains: 0 },
         selected: [PLAIN_MODULE, SET].toSorted(),
         outlined: 2,
       },
@@ -14872,7 +15163,7 @@ describe("selection groups with laid track", () => {
     expect({ partial, pulledOff, rejoined }).toEqual({
       partial: {
         kind: "box",
-        inside: { kind: "box", models: 1, pieces: 1, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0 },
         selected: [HELD_BRICK, STRAIGHT_PIECE].toSorted(),
         outlined: 2,
       },
@@ -17725,6 +18016,35 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const SHORT_LAID_RUN_STRAIGHTS = 3;
+
+it("says a passing siding held over a short run laid off a user's own track file is too long for that straight, naming both lengths and ',' while a shorter siding exists, and how short the straight is once none does", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
+  const onRun: PlanPoint = [runStart - ONE_STRAIGHT_LDU * 1.5, 0];
+  const runStuds = (SHORT_LAID_RUN_STRAIGHTS * ONE_STRAIGHT_LDU) / STUD_LDU;
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const held = heldDetail(editor, backend, onRun);
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  const shortest = heldDetail(editor, backend, onRun);
+
+  expect({ held, shortest }).toEqual({
+    held: `too long for this straight: it's ${runStuds} studs and this passing siding spans 128; press , for a shorter one`,
+    shortest: `this straight is ${runStuds} studs, too short for a passing siding that spans 96`,
+  });
+}, 120_000);
+
 it("says how big the held oval is in its holding line, one straight longer on each '.', the size of the oval it then lays", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
@@ -17742,7 +18062,7 @@ it("says how big the held oval is in its holding line, one straight longer on ea
   boxSelect(editor, backend, [x - reach, z - reach], [x + reach, z + reach]);
   const laid = editor.snapshot().labels.find((label) => label.kind === "selection")?.text;
   const sized = held.map((title) =>
-    /^Holding Oval · (\d+) a side · ([\d.]+) × ([\d.]+)$/u.exec(title),
+    /^Holding Oval · (\d+) straights? a side · ([\d.]+) × ([\d.]+) studs$/u.exec(title),
   );
   const [first] = sized;
   const straightStuds = ONE_STRAIGHT_LDU / STUD;
@@ -17936,7 +18256,7 @@ it("drops a crossover across the two runs laid off a user's own double-track fil
   editor.undo(0);
 
   expect({ title, detail }).toEqual({
-    title: "Holding Crossover, tracks 32 studs apart",
+    title: "Holding Crossover, tracks 32 studs apart · 96 studs long",
     detail: "replaces 4 pieces",
   });
   expect(crossed).toEqual({
@@ -18103,6 +18423,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.rotate(0);
   editor.click(0, 0, 0);
   const listedBeforeStop = overhanging(planId).length;
+  editor.setSmartTrack(false);
   trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
   const { title: stopTitle, detail: stopDetail } = shown();
   const listedByStop = overhanging(planId).length - listedBeforeStop;
@@ -18141,8 +18462,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(listedAfterHeld).toHaveLength(marked + 2);
   expect({ stopTitle, stopDetail, listedByStop }).toEqual({
     stopTitle: "Stopped short",
-    stopDetail:
-      "would cross the track laid there; no part fits there exactly; 1 piece overhangs the tables",
+    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
@@ -18340,7 +18660,7 @@ it("tells a track warning that still lays from a refusal: a straight held over a
     tone: "caution",
     detail: expect.stringMatching(/^replaces .+ studs out of step, so it can't join both$/u),
     ghost: "warns",
-    marks: [GHOST_PART_PLAIN],
+    marks: [GHOST_PART_PLAIN, GHOST_PART_LIFTED],
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
@@ -18473,14 +18793,21 @@ it("gives every open end of a user's own 9V crossing, a track system with no str
 const TABLE_BASEPLATES_ACROSS = 9;
 const TABLE_BASEPLATES_DEEP = 6;
 const TABLE_BASEPLATE_PITCH_LDU = 640;
-const DOUBLE_OVAL_LONGER_STEPS = 4;
+const DOUBLE_OVAL_SIZE_STEPS = 4;
+const SIDING_SHORTER_STEPS = 2;
+const FITTING_GHOST_CODE = 10;
+const LIFTED_GHOST_CODE = 26;
 
-function baseplateTable(name: string): Uint8Array {
+function baseplateTable(
+  name: string,
+  wide = TABLE_BASEPLATES_ACROSS,
+  rows = TABLE_BASEPLATES_DEEP,
+): Uint8Array {
   const lines: string[] = [];
-  for (let across = 0; across < TABLE_BASEPLATES_ACROSS; across++) {
-    for (let deep = 0; deep < TABLE_BASEPLATES_DEEP; deep++) {
-      const x = (across - (TABLE_BASEPLATES_ACROSS - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
-      const z = (deep - (TABLE_BASEPLATES_DEEP - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+  for (let across = 0; across < wide; across++) {
+    for (let deep = 0; deep < rows; deep++) {
+      const x = (across - (wide - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
+      const z = (deep - (rows - 1) / 2) * TABLE_BASEPLATE_PITCH_LDU;
       lines.push(`1 2 ${x} 0 ${z} 1 0 0 0 1 0 0 0 1 3811.dat`);
     }
   }
@@ -18506,8 +18833,8 @@ function straightSides(editor: IEditor): ReadonlyArray<readonly [number, PlanPoi
     .map(([z, xs]) => [z, [(xs.reduce((sum, x) => sum + x, 0) / xs.length) * STUD, z * STUD]]);
 }
 
-it("lays a double oval on a user's own table of baseplates as one undo step, every end joined and on the table, '.' making both loops longer, then drops a crossover between its two loops in place of a stretch of each; 6-wide plastic, which has no switch, offers none", async () => {
-  const { editor, backend, container } = await startImportingEditor();
+it("lays the default double oval on a user's own table of baseplates as one undo step, every end joined and on the table, then drops a crossover between its loops and a passing siding on its outer loop in place of whole straights, its ghost tinted and the straights it lifts marked; the siding is too long for the inner loop until ',' shortens it; ',' and '.' size the double oval; 6-wide plastic, which has no switch, offers none", async () => {
+  const { editor, backend, container, catalog } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
   const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
   await placer(editor, backend)(table, 0, 0);
@@ -18515,15 +18842,28 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
   const offers = (system: string): boolean =>
     editor.snapshot().catalog.some((item) => item.id === blueprintId("double-oval", system));
   const offered = { nineVolt: offers(TRACK_SYSTEM), plastic: offers(PLASTIC_SYSTEM) };
+  const title = () => toolHints(editor.snapshot()).title;
+  const ghostCodes = () => {
+    const codes = backend.ghostColors.map((index) => catalog.colors().codeAt(index));
+    return {
+      fitting: codes.filter((code) => code === FITTING_GHOST_CODE).length,
+      lifted: codes.filter((code) => code === LIFTED_GHOST_CODE).length,
+    };
+  };
 
   editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
   const detail = heldDetail(editor, backend, [0, 0]);
-  const shorter = toolHints(editor.snapshot()).title;
-  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
+  const held = title();
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  const shorter = title();
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
     runEditorAction(editor, camera, "next-track-choice", 0);
   }
   heldDetail(editor, backend, [0, 0]);
-  const longer = toolHints(editor.snapshot()).title;
+  const longerAgain = title();
   editor.click(0, 0, 0);
   await supportChecked(editor);
   const laid = trackTally(editor);
@@ -18534,20 +18874,38 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
   );
   const unsupported = editor.snapshot().track?.unsupported;
   const sides = straightSides(editor);
-  const innerSide = sides[1]?.[1];
-  if (!innerSide) throw new Error("the double oval has no inner straight side");
+  const [outerNear, innerNear, innerFar, outerFar] = sides.map(([, side]) => side);
+  if (!outerNear || !innerNear || !innerFar || !outerFar) {
+    throw new Error("the double oval has no four straight sides");
+  }
   editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
-  const crossing = heldDetail(editor, backend, innerSide);
+  const crossing = heldDetail(editor, backend, innerNear);
+  const crossingGhost = ghostCodes();
   editor.click(0, 0, 0);
   const crossed = trackTally(editor);
-  editor.undo(0);
-  editor.undo(0);
+  const onTheCrossover = heldDetail(editor, backend, innerNear);
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const sidingOnInner = heldDetail(editor, backend, innerFar);
+  const refusedGhost = ghostCodes();
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  const shortSidingOnInner = heldDetail(editor, backend, innerFar);
+  for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+    runEditorAction(editor, camera, "next-track-choice", 0);
+  }
+  const sidingOnOuter = heldDetail(editor, backend, outerFar);
+  editor.click(0, 0, 0);
+  const sided = trackTally(editor);
+  for (let step = 0; step < 3; step++) editor.undo(0);
 
   expect(offered).toEqual({ nineVolt: true, plastic: false });
-  expect({ detail, shorter, longer }).toEqual({
+  expect({ detail, held, shorter, longerAgain }).toEqual({
     detail: null,
-    shorter: "Holding Double oval · inner 2 a side · 32 apart · 184 × 152",
-    longer: "Holding Double oval · inner 6 a side · 32 apart · 248 × 152",
+    held: "Holding Double oval · inner 6 straights a side · lines 32 studs apart · 248 × 152 studs",
+    shorter:
+      "Holding Double oval · inner 2 straights a side · lines 32 studs apart · 184 × 152 studs",
+    longerAgain: held,
   });
   expect(laid).toMatchObject({ openEnds: 0, undoLabel: `lay ${laid.pieces} pieces` });
   expect(laid.joins).toBe(laid.pieces);
@@ -18556,14 +18914,285 @@ it("lays a double oval on a user's own table of baseplates as one undo step, eve
     unsupported: 0,
     sides: 4,
   });
-  expect(crossing).toBe("replaces 4 pieces");
+  expect({ crossing, crossingGhost, onTheCrossover }).toEqual({
+    crossing: "replaces 4 pieces",
+    crossingGhost: { fitting: 4, lifted: 4 },
+    onTheCrossover: "move off it to lay another",
+  });
   expect(crossed).toMatchObject({
     pieces: laid.pieces,
     openEnds: 0,
     lastCommit: "joined",
     undoLabel: "lay 4 pieces in place of 4",
   });
+  expect({ sidingOnInner, refusedGhost, shortSidingOnInner, sidingOnOuter }).toEqual({
+    sidingOnInner:
+      "too long for this straight: it's 96 studs and this passing siding spans 128; press , for a shorter one",
+    refusedGhost: { fitting: 0, lifted: 0 },
+    shortSidingOnInner: "replaces 6 pieces",
+    sidingOnOuter: "replaces 8 pieces",
+  });
+  expect(sided).toMatchObject({
+    openEnds: 0,
+    lastCommit: "joined",
+    undoLabel: "lay 10 pieces in place of 8",
+  });
   expect(laidState(editor)).toEqual({ laid: 0, ends: 0, undo: expect.any(String) });
+}, 120_000);
+
+it("says a crossover held over a short double oval laid on a user's own table needs straight along both lines, and once a blueprint is laid shows no refusal while it is still held over what it laid, only off it", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  const shown = () => {
+    const { title, detail, hints } = toolHints(editor.snapshot());
+    return { title, detail, click: hints[0]?.text, ghost: backend.ghostInstances > 0 };
+  };
+
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  for (let step = 0; step < DOUBLE_OVAL_SIZE_STEPS; step++) {
+    runEditorAction(editor, camera, "previous-track-choice", 0);
+  }
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  heldDetail(editor, backend, [ONE_STRAIGHT_LDU, 0]);
+  const onWhatItLaid = shown();
+  heldDetail(editor, backend, OPEN_GROUND);
+  const offIt = shown();
+  const innerSide = straightSides(editor)[1]?.[1];
+  if (!innerSide) throw new Error("the double oval has no inner straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(editor, backend, innerSide);
+  editor.undo(0);
+
+  expect({ onWhatItLaid, offIt }).toEqual({
+    onWhatItLaid: {
+      title: expect.stringMatching(/^Laid Double oval · inner 2 straights a side/u),
+      detail: "move off it to lay another",
+      click: "lay another off it",
+      ghost: false,
+    },
+    offIt: {
+      title: expect.stringMatching(/^Holding Double oval · inner 2 straights a side/u),
+      detail: null,
+      click: "lay it",
+      ghost: true,
+    },
+  });
+  expect(crossover).toBe(
+    "would cross the other line: a crossover needs 96 studs of straight along both lines",
+  );
+}, 120_000);
+
+it("names only what was laid as laid: '.' over a double oval just laid on a user's own table, or X over a crossover just laid into it, changes the held blueprint, which is then shown held at the cursor with its own ghost and fit", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  const shown = () => {
+    const { title, detail } = toolHints(editor.snapshot());
+    return { title, detail, ghost: backend.ghostInstances > 0 };
+  };
+
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  const laidOval = shown();
+  runEditorAction(editor, camera, "next-track-choice", 0);
+  const longerOverIt = shown();
+  const innerNear = straightSides(editor)[1]?.[1];
+  if (!innerNear) throw new Error("the double oval has no inner straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  heldDetail(editor, backend, innerNear);
+  editor.click(0, 0, 0);
+  const laidCrossover = shown();
+  runEditorAction(editor, camera, "flip-switch", 0);
+  const mirroredOverIt = shown();
+
+  expect({ laidOval, longerOverIt }).toEqual({
+    laidOval: {
+      title: expect.stringMatching(/^Laid Double oval · inner 6 straights a side/u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    longerOverIt: {
+      title: expect.stringMatching(/^Holding Double oval · inner 7 straights a side/u),
+      detail: "would cross the track laid there",
+      ghost: true,
+    },
+  });
+  expect({ laidCrossover, mirroredOverIt }).toEqual({
+    laidCrossover: {
+      title: expect.stringMatching(/^Laid Crossover/u),
+      detail: "move off it to lay another",
+      ghost: false,
+    },
+    mirroredOverIt: {
+      title: expect.stringMatching(/^Holding Crossover/u),
+      detail: expect.any(String),
+      ghost: true,
+    },
+  });
+}, 120_000);
+
+const SPAN_IN_LABEL = /· (\d+) studs long$/u;
+const SPAN_IN_REASON = /that spans (\d+)$/u;
+const RAMP_PLATES_A_STEP = 2;
+const RAMP_TOP_PLATES = 8;
+
+it("says why a held crossover or passing siding can't drop from the track's own geometry: over a short straight of an oval on a user's own table the crossover's reason gives the span its name does, and over a straight ramp a siding is told the track climbs, not that it's curved", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+
+  editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+  runEditorAction(editor, camera, "previous-track-choice", 0);
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  editor.dropTrackEnd();
+  const shortSideZ = straightSides(editor)[0]?.[1][1];
+  if (shortSideZ === undefined) throw new Error("the oval has no straight side");
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const overShort = heldDetail(editor, backend, [0, shortSideZ]);
+  const crossoverName = toolHints(editor.snapshot()).title;
+  editor.undo(0);
+
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [-16 * STUD, 0]);
+  editor.setTrackRampPlates(RAMP_PLATES_A_STEP);
+  editor.raiseTrack(RAMP_TOP_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [32 * STUD, 0]);
+  editor.raiseTrack(-RAMP_TOP_PLATES);
+  editor.dropTrackEnd();
+  editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+  const overRamp = heldDetail(editor, backend, [-8 * STUD, 0]);
+  const rampUnder = laidHeights(editor).some(
+    ([yPlates = 0, rise = 0]) => yPlates === 0 && rise > 0,
+  );
+
+  expect(overShort).toMatch(
+    /^this straight is 16 studs, too short for a crossover that spans \d+$/u,
+  );
+  expect(overShort?.match(SPAN_IN_REASON)?.[1]).toBe(crossoverName.match(SPAN_IN_LABEL)?.[1]);
+  expect(rampUnder).toBe(true);
+  expect(overRamp).toBe("this straight climbs: a passing siding drops only into level track");
+}, 120_000);
+
+const SWEEP_HALF_LDU = 10 * STUD;
+
+it("constructs no Set or typed array once warm while a double oval just laid on a user's own table stays held and the pointer sweeps inside it, the held ghost moving a stud at every step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const table = await importUserFile(editor, "my-table.ldr", baseplateTable("my-table.ldr"));
+  await placer(editor, backend)(table, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
+  heldDetail(editor, backend, [0, 0]);
+  editor.click(0, 0, 0);
+  const seen: EditorSnapshot[] = [];
+  const sweep = () => {
+    for (let x = -SWEEP_HALF_LDU; x <= SWEEP_HALF_LDU; x += STUD) {
+      backend.aim(x, STUD);
+      editor.pointerMove(0, 0);
+      seen.push(editor.snapshot());
+    }
+  };
+  sweep();
+  seen.length = 0;
+
+  const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
+  const steps = new Set(seen.map((snapshot) => snapshot.hover?.x));
+  const details = new Set(seen.map((snapshot) => toolHints(snapshot).detail));
+
+  expect({ constructed, steps: steps.size, details: [...details] }).toEqual({
+    constructed: 0,
+    steps: (2 * SWEEP_HALF_LDU) / STUD + 1,
+    details: ["move off it to lay another"],
+  });
+}, 120_000);
+
+const YARD_BASEPLATES_ACROSS = 6;
+const YARD_BASEPLATES_DEEP = 3;
+const OVAL_LONGER_STEPS = 4;
+const OUTER_HALF_LDU = 2 * STUD_LDU;
+const HANGS_OFF = /pieces? would hang off the edge of what's under (it|them)$/u;
+
+it("offers a siding or crossover held over an oval near the edge of a user's own baseplates in the pose that stays on them first, wherever on the straight the cursor is, and warns without refusing when it is turned to hang off; over open ground nothing is said", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const yardFile = baseplateTable(
+    "my-baseplate-yard.ldr",
+    YARD_BASEPLATES_ACROSS,
+    YARD_BASEPLATES_DEEP,
+  );
+  const yard = await importUserFile(editor, "my-baseplate-yard.ldr", yardFile);
+  await placer(editor, backend)(yard, 0, 0);
+  await supportChecked(editor);
+  const edgeStuds = (YARD_BASEPLATES_DEEP * TABLE_BASEPLATE_PITCH_LDU) / 2 / STUD_LDU;
+  const onYard = () => laidTrackStuds(editor).every(({ z }) => Math.abs(z) <= edgeStuds);
+  const layOval = (at: PlanPoint) => {
+    editor.chooseItem(blueprintId("oval", TRACK_SYSTEM));
+    for (let step = 0; step < OVAL_LONGER_STEPS; step++) {
+      runEditorAction(editor, camera, "next-track-choice", 0);
+    }
+    heldDetail(editor, backend, at);
+    editor.click(0, 0, 0);
+    editor.dropTrackEnd();
+  };
+  const holdShortSiding = () => {
+    editor.chooseItem(blueprintId("passing-siding", TRACK_SYSTEM));
+    for (let step = 0; step < SIDING_SHORTER_STEPS; step++) {
+      runEditorAction(editor, camera, "previous-track-choice", 0);
+    }
+  };
+
+  layOval([0, 0]);
+  const [, top] = straightSides(editor)[0] ?? [];
+  if (!top) throw new Error("the oval has no straight side");
+  const outerHalf: PlanPoint = [top[0], top[1] - OUTER_HALF_LDU];
+  holdShortSiding();
+  const siding = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const sidingOnYard = onYard();
+  editor.undo(0);
+  holdShortSiding();
+  heldDetail(editor, backend, outerHalf);
+  editor.rotate(0);
+  const turned = toolHints(editor.snapshot());
+  editor.click(0, 0, 0);
+  const turnedOnYard = onYard();
+  const turnedUndo = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  editor.chooseItem(blueprintId("crossover", TRACK_SYSTEM));
+  const crossover = heldDetail(editor, backend, outerHalf);
+  editor.click(0, 0, 0);
+  const crossoverOnYard = onYard();
+  editor.undo(0);
+  editor.undo(0);
+  const away = 2 * YARD_BASEPLATES_ACROSS * TABLE_BASEPLATE_PITCH_LDU;
+  layOval([0, away]);
+  const [, groundTop] = straightSides(editor)[0] ?? [];
+  if (!groundTop) throw new Error("the oval on open ground has no straight side");
+  holdShortSiding();
+  const onGround = heldDetail(editor, backend, [groundTop[0], groundTop[1] - OUTER_HALF_LDU]);
+
+  expect({ siding, sidingOnYard }).toEqual({ siding: "replaces 6 pieces", sidingOnYard: true });
+  expect(turned.detail).toMatch(/^replaces 6 pieces; \d+ /u);
+  expect(turned.detail).toMatch(HANGS_OFF);
+  expect(turned.hints[0]?.text).toBe("lay it");
+  expect({ turnedOnYard, turnedUndo }).toEqual({
+    turnedOnYard: false,
+    turnedUndo: "lay 6 pieces in place of 6",
+  });
+  expect({ crossover, crossoverOnYard }).toEqual({
+    crossover: "replaces 2 pieces · 2 ends open",
+    crossoverOnYard: true,
+  });
+  expect(onGround).toBe("replaces 6 pieces");
 }, 120_000);
 
 it("says how far out of step the other run of a user's own staggered double-track file is, at every place a crossover could go, since none joins both runs", async () => {
@@ -24720,14 +25349,10 @@ const SEAM_MOVE = /Move (\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
-  const camera = container.get(EDITOR_CAMERA);
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(BEFORE_OVAL_SEAM);
   plans.drawTable(AFTER_OVAL_SEAM);
   editor.chooseItem(blueprintId("double-oval", TRACK_SYSTEM));
-  for (let step = 0; step < DOUBLE_OVAL_LONGER_STEPS; step++) {
-    runEditorAction(editor, camera, "next-track-choice", 0);
-  }
   heldDetail(editor, backend, [0, 0]);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
@@ -24817,6 +25442,65 @@ it("seats a user's own minifig torso with arms and hands on the user's own hips 
   }).toEqual({ refusal: null, accepted: true, yPlates: HIPS_TOP_PLATES, joints: HIP_PEGS });
 }, 180_000);
 
+function tablePointer(clientX: number): PointerInput {
+  return {
+    pointerId: 1,
+    touch: false,
+    button: 0,
+    clientX,
+    clientY: 0,
+    ndcX: 0,
+    ndcY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 1, bottom: 1 },
+  };
+}
+
+it("takes a table press through the input controller: over a drawn table's edge it publishes a resize cursor, inside it a move cursor, none once the tool is put down, and a drag from the edge resizes the table", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const input = container.get(INPUT_CONTROLLER);
+  const plans = container.get(PLAN_SERVICE);
+  const tables = () =>
+    (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+      ({ rect }) => rect,
+    );
+  const hover = (at: Ground): void => {
+    backend.aim(...at);
+    input.pointerMove(tablePointer(0));
+  };
+  const drag = (from: Ground, to: Ground): void => {
+    hover(from);
+    input.pointerDown(tablePointer(0));
+    backend.aim(...to);
+    input.pointerMove(tablePointer(40));
+    input.pointerUp(tablePointer(40), false);
+  };
+  const leftEdge: Ground = [1285, 1700];
+  const inside: Ground = [1700, 1700];
+  editor.setTableTool(true);
+  drag([1290, 1300], [2250, 2090]);
+  const drawn = tables();
+  hover(leftEdge);
+  const overEdge = input.snapshot().tableCursor;
+  hover(inside);
+  const overInside = input.snapshot().tableCursor;
+  drag(leftEdge, inside);
+  const resized = tables();
+  editor.setTableTool(false);
+
+  expect(drawn).toHaveLength(1);
+  expect({
+    overEdge,
+    overInside,
+    putDown: input.snapshot().tableCursor,
+    narrowed: (resized[0]?.width ?? Number.POSITIVE_INFINITY) < (drawn[0]?.width ?? 0),
+  }).toEqual({ overEdge: "ew-resize", overInside: "move", putDown: null, narrowed: true });
+}, 240_000);
+
 async function copiesOverTheOrigin(
   editor: IEditor,
   backend: AimedBackend,
@@ -24895,3 +25579,191 @@ it("counts a user's model's placed copies through place, delete, undo, redo, ope
     checkedOne: false,
   });
 }, 240_000);
+
+const SHOWCASE_CLICKED_BUTTON: KeyFocus = {
+  kind: "control",
+  role: "button",
+  origin: "pointer",
+  inDialog: false,
+};
+function pressKey(input: IInputController, key: string, focus: KeyFocus = LAYOUT_FOCUS): void {
+  input.keyDown({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    repeat: false,
+    composing: false,
+    timeStampMs: 0,
+    focus,
+  });
+}
+
+async function selectedUserBaseplate() {
+  const { editor, backend, container } = await startImportingEditor();
+  const baseplate = await importUserFile(
+    editor,
+    "my-baseplate.ldr",
+    userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+  );
+  await placer(editor, backend)(baseplate, 0, 1280);
+  editor.chooseItem(null);
+  editor.selectAll();
+  const selected = (): ReadonlyArray<string> =>
+    (editor.snapshot().selection?.members ?? []).map((member) => member.item);
+  const placements = (): number => editor.snapshot().placements;
+  expect(selected()).toEqual([baseplate]);
+  return {
+    editor,
+    input: container.get(INPUT_CONTROLLER),
+    showcase: container.get(SHOWCASE),
+    selected,
+    placements,
+  };
+}
+
+describe("the showcase view, through the input controller", () => {
+  it("H turns the showcase view on, putting down a held tool, and H again turns it off", async () => {
+    const { editor, input, showcase } = await selectedUserBaseplate();
+    editor.chooseItem(TRACK_ITEM_ID);
+
+    pressKey(input, "h");
+    const on = { on: showcase.snapshot().on, mode: editor.snapshot().mode };
+    pressKey(input, "h");
+
+    expect({ on, off: showcase.snapshot().on }).toEqual({
+      on: { on: true, mode: "select" },
+      off: false,
+    });
+  }, 240_000);
+
+  it("Esc leaves the showcase view and keeps the selection", async () => {
+    const { input, showcase, selected } = await selectedUserBaseplate();
+    const before = selected();
+
+    pressKey(input, "h");
+    pressKey(input, "Escape");
+
+    expect({ on: showcase.snapshot().on, selected: selected() }).toEqual({
+      on: false,
+      selected: before,
+    });
+  }, 240_000);
+
+  it("Delete in the showcase view deletes nothing", async () => {
+    const { input, showcase, selected, placements } = await selectedUserBaseplate();
+    const before = { selected: selected(), placements: placements() };
+
+    pressKey(input, "h");
+    pressKey(input, "Delete");
+
+    expect({ on: showcase.snapshot().on, selected: selected(), placements: placements() }).toEqual({
+      on: true,
+      ...before,
+    });
+  }, 240_000);
+
+  it("T in the showcase view doesn't pick up Draw track", async () => {
+    const { editor, input, showcase } = await selectedUserBaseplate();
+
+    pressKey(input, "h");
+    pressKey(input, "t");
+
+    expect({ on: showcase.snapshot().on, mode: editor.snapshot().mode }).toEqual({
+      on: true,
+      mode: "select",
+    });
+  }, 240_000);
+
+  it("refuses a table press in the showcase view: B doesn't pick up the table tool and, even with the tool up, a drawn table's edge shows no resize cursor and a drag from it resizes nothing", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const plans = container.get(PLAN_SERVICE);
+    const tables = () =>
+      (plans.plans().find((plan) => plan.id === plans.activePlanId())?.footprint.tables ?? []).map(
+        ({ rect }) => rect,
+      );
+    const hover = (at: Ground): void => {
+      backend.aim(...at);
+      input.pointerMove(tablePointer(0));
+    };
+    const drag = (from: Ground, to: Ground): void => {
+      hover(from);
+      input.pointerDown(tablePointer(0));
+      backend.aim(...to);
+      input.pointerMove(tablePointer(40));
+      input.pointerUp(tablePointer(40), false);
+    };
+    const leftEdge: Ground = [1285, 1700];
+    editor.setTableTool(true);
+    drag([1290, 1300], [2250, 2090]);
+    const drawn = tables();
+
+    pressKey(input, "h");
+    pressKey(input, "b");
+    const mode = editor.snapshot().mode;
+    editor.setTableTool(true);
+    hover(leftEdge);
+    const cursor = input.snapshot().tableCursor;
+    drag(leftEdge, [1700, 1700]);
+
+    expect(drawn).toHaveLength(1);
+    expect({ mode, cursor, tables: tables() }).toEqual({
+      mode: "select",
+      cursor: null,
+      tables: drawn,
+    });
+  }, 240_000);
+
+  it("Space in the showcase view stops a running train, even with the bar's Save picture button focused by a click, and saves no second picture", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, catalog } = await startEditor(
+      [LOCOMOTIVE.slice(4)],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      },
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+    editor.chooseItem(null);
+    await loadCatalogItem(catalog, LOCOMOTIVE);
+    await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+    editor.chooseItem(null);
+    const play = container.get(TRAIN_PLAY);
+    const showcase = container.get(SHOWCASE);
+    const input = container.get(INPUT_CONTROLLER);
+    let pictures = 0;
+    const shell: InputShell = {
+      runShellCommand: () => {},
+      savePicture: () => {
+        pictures += 1;
+      },
+      overlayOpen: () => false,
+      closeOverlay: () => {},
+    };
+    input.setShell(shell);
+    await play.start();
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+    sim.advance(THROUGH_TUNNEL_TICKS);
+    play.chooseDriven(0);
+    const moving = play.snapshot().speedLduPerS;
+
+    pressKey(input, "h");
+    input.run("save-picture", 0);
+    pressKey(input, " ", SHOWCASE_CLICKED_BUTTON);
+
+    expect(moving).toBeGreaterThan(0);
+    expect({
+      on: showcase.snapshot().on,
+      target: play.snapshot().targetLduPerS,
+      pictures,
+    }).toEqual({ on: true, target: 0, pictures: 1 });
+    play.stop();
+  }, 240_000);
+});
