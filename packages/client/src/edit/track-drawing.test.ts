@@ -2811,7 +2811,7 @@ function solidBox(
   });
 }
 
-it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails or clear above the rails passes, and one in its sleepers, on studs it doesn't take, or across a rail is refused", async () => {
+it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
   const layout = await bareDrawing();
   layout.setSupport(await kitSupport(layout));
   const halfLength = Number(layout.kit.straightStuds) / 2;
@@ -2821,6 +2821,8 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
     layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
   const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
+  const atStudHeight = (minX: number, minZ: number) =>
+    solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
 
   expect({
     seated: blocker(outsideRails(onStuds), STUD_TAKEN),
@@ -2828,12 +2830,16 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
     inSleepers: blocker(outsideRails(underside), STUD_TAKEN),
     onStudsNotTaken: blocker(outsideRails(onStuds), STUD_NOT_TAKEN),
     acrossRail: blocker(solidBox(60, 40, 100, 80, onStuds, onStuds + PLATE_LDU), STUD_TAKEN),
+    inAStudsCornerGap: blocker(atStudHeight(63.5, 63.5), STUD_NOT_TAKEN),
+    inAStudsRoundSection: blocker(atStudHeight(65.5, 65.5), STUD_NOT_TAKEN),
   }).toEqual({
     seated: null,
     clearAbove: null,
     inSleepers: { kind: "track" },
     onStudsNotTaken: { kind: "track" },
     acrossRail: { kind: "track" },
+    inAStudsCornerGap: null,
+    inAStudsRoundSection: { kind: "track" },
   });
 });
 
