@@ -348,6 +348,18 @@
         "path": "^(packages|apps|tools)/",
         "pathNot": "^packages/(test-fixtures|engine-wasm)/"
       }
+    },
+    {
+      "name": "deferred-panels-load-on-demand",
+      "severity": "error",
+      "from": {
+        "pathNot": "^packages/ui/src/deferred-panels\\.ts$"
+      },
+      "to": {
+        "path": "^packages/ui/src/(deferred-panels\\.ts|plan-panel\\.tsx|event-panel\\.tsx|play-panel\\.tsx|editor-hud\\.tsx)$",
+        "dynamic": false,
+        "dependencyTypesNot": ["type-only"]
+      }
     }
   ],
   "options": {
