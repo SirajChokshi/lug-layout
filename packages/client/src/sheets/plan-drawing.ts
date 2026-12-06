@@ -28,7 +28,7 @@ import {
   SMALL_MM,
   textStyle,
 } from "./sheet-paints.ts";
-import { LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
+import { contains, LabelPlacer, TextFrame, type LabelSpot } from "./sheet-labels.ts";
 import { wrappedName } from "./sheet-names.ts";
 import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
@@ -75,6 +75,11 @@ export interface SheetDrawing {
   readonly denominator: number;
   readonly extent: Box;
   readonly layers: ReadonlyArray<SheetLayer>;
+}
+
+interface SheetLabels {
+  readonly notes: ReadonlyArray<TextItem>;
+  readonly dimensions: ReadonlyArray<DrawItem>;
 }
 
 export interface DrawingOptions {
@@ -646,10 +651,11 @@ export class PlanDrawing implements IPlanDrawing {
   ): SheetDrawing {
     const frame = new DrawingFrame(sheet, framingOf(sheet, layers, options), denominator);
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
+    const labels = this.sheetLabels(sheet, frame, layers, markers);
     const drawn: SheetLayer[] = [];
     for (const id of SHEET_LAYER_IDS) {
       if (!layers.has(id)) continue;
-      const items = this.layerItems(id, sheet, frame, options.heights, layers, markers);
+      const items = this.layerItems(id, sheet, frame, options.heights, markers, labels);
       if (items.length === 0) continue;
       drawn.push({
         id,
@@ -672,7 +678,10 @@ export class PlanDrawing implements IPlanDrawing {
     if (!layers.has("dimensions")) return () => [];
     const frame = new DrawingFrame(sheet, framingOf(sheet, layers, options), denominator);
     const markers = layers.has("numbers") ? this.numberItems(sheet, frame, layers) : [];
-    const keptClear = this.keptClear(sheet, frame, layers, markers);
+    const keptClear = [
+      ...this.badgeBoxes(sheet, frame, layers, markers),
+      ...(layers.has("notes") ? this.boxesOf(this.noteTexts(sheet.notes, frame)) : []),
+    ];
     return (window) => {
       const near = keptClear.filter((box) => boxesOverlap(box, window));
       const items = this.dimensionItems(sheet, frame, near, window);
@@ -685,8 +694,8 @@ export class PlanDrawing implements IPlanDrawing {
     sheet: PlanSheet,
     frame: DrawingFrame,
     heights: TableHeights | null,
-    layers: ReadonlySet<SheetLayerId>,
     markers: ReadonlyArray<DrawItem>,
+    labels: SheetLabels,
   ): DrawItem[] {
     switch (id) {
       case "room":
@@ -735,9 +744,9 @@ export class PlanDrawing implements IPlanDrawing {
           .filter(drawableRings)
           .map((ramp) => path("ramp", PAINTS.ramp, frame.localRings(ramp)));
       case "notes":
-        return this.noteItems(sheet.notes, frame);
+        return this.noteItems(sheet.notes, frame, labels.notes);
       case "dimensions":
-        return this.dimensionItems(sheet, frame, this.keptClear(sheet, frame, layers, markers));
+        return [...labels.dimensions];
       case "numbers":
         return [...markers];
       case "table-numbers":
@@ -765,9 +774,12 @@ export class PlanDrawing implements IPlanDrawing {
       );
   }
 
-  private noteItems(notes: ReadonlyArray<SheetNote>, frame: DrawingFrame): DrawItem[] {
+  private noteItems(
+    notes: ReadonlyArray<SheetNote>,
+    frame: DrawingFrame,
+    texts: ReadonlyArray<TextItem>,
+  ): DrawItem[] {
     const shapes = notes.flatMap((note) => noteShapes(note, frame));
-    const texts = this.noteTexts(notes, frame);
     return [
       ...(shapes.length > 0
         ? [group("note-shapes", shapes, frame.lduTransform, frame.localClip)]
@@ -782,6 +794,57 @@ export class PlanDrawing implements IPlanDrawing {
       const fitted = text === null ? null : this.fittedText(text, frame);
       return fitted === null ? [] : [fitted];
     });
+  }
+
+  private sheetLabels(
+    sheet: PlanSheet,
+    frame: DrawingFrame,
+    layers: ReadonlySet<SheetLayerId>,
+    markers: ReadonlyArray<DrawItem>,
+  ): SheetLabels {
+    const fitted = layers.has("notes") ? this.noteTexts(sheet.notes, frame) : [];
+    const dimensions = layers.has("dimensions")
+      ? this.dimensionItems(
+          sheet,
+          frame,
+          this.badgeBoxes(sheet, frame, layers, markers),
+          null,
+          this.boxesOf(fitted),
+        )
+      : [];
+    const taken = this.boxesOf(dimensions);
+    return {
+      notes: fitted.flatMap((text) => this.clearedText(text, taken, frame) ?? []),
+      dimensions,
+    };
+  }
+
+  private clearedText(
+    text: TextItem,
+    taken: ReadonlyArray<Box>,
+    frame: DrawingFrame,
+  ): TextItem | null {
+    const box = this.bounds.boxOf(text);
+    if (box === null || !taken.some((claim) => boxesOverlap(claim, box))) return text;
+    const clip = frame.clip;
+    const moves = taken
+      .filter((claim) => boxesOverlap(claim, box))
+      .flatMap((claim): Point[] => [
+        [claim.x - (box.x + box.width), 0],
+        [claim.x + claim.width - box.x, 0],
+        [0, claim.y - (box.y + box.height)],
+        [0, claim.y + claim.height - box.y],
+      ])
+      .toSorted(
+        ([ax, ay], [bx, by]) => Math.abs(ax) + Math.abs(ay) - (Math.abs(bx) + Math.abs(by)),
+      );
+    for (const [dx, dy] of moves) {
+      const moved = { ...box, x: box.x + dx, y: box.y + dy };
+      if (clip !== null && !contains(clip, moved)) continue;
+      if (taken.some((claim) => boxesOverlap(claim, moved))) continue;
+      return { ...text, at: [text.at[0] + dx, text.at[1] + dy] };
+    }
+    return null;
   }
 
   private fittedText(text: TextItem, frame: DrawingFrame): TextItem | null {
@@ -799,11 +862,15 @@ export class PlanDrawing implements IPlanDrawing {
     frame: DrawingFrame,
     keptClear: ReadonlyArray<Box>,
     window: Box | null = null,
+    yielding: ReadonlyArray<Box> = [],
   ): DrawItem[] {
-    const placer = new LabelPlacer(this.bounds, window ?? frame.extent, keptClear);
+    const placer = new LabelPlacer(this.bounds, window ?? frame.extent, keptClear, yielding);
     const items: DrawItem[] = [];
     const add = (spots: ReadonlyArray<LabelSpot>): void => {
       items.push(...placer.place(spots));
+    };
+    const addOverYielding = (spots: ReadonlyArray<LabelSpot>): void => {
+      items.push(...placer.placeOverYielding(spots));
     };
     const shown = (box: Box): Box | null => (window === null ? box : boxIntersection(box, window));
     const venueInset = frame.type.mm(VENUE_TEXT_INSET_MM);
@@ -837,24 +904,30 @@ export class PlanDrawing implements IPlanDrawing {
       const box = frame.box(surface);
       const across = lengthText(surface.maxX - surface.minX);
       const down = lengthText(surface.maxZ - surface.minZ);
-      add(this.dimensionSpots(frame, TextFrame.flat(box), across, BEFORE_FIRST, window));
-      add(this.dimensionSpots(frame, TextFrame.turned(box), down, BEFORE_FIRST, window));
+      addOverYielding(
+        this.dimensionSpots(frame, TextFrame.flat(box), across, BEFORE_FIRST, window),
+      );
+      addOverYielding(
+        this.dimensionSpots(frame, TextFrame.turned(box), down, BEFORE_FIRST, window),
+      );
     }
     return items;
   }
 
-  private keptClear(
+  private badgeBoxes(
     sheet: PlanSheet,
     frame: DrawingFrame,
     layers: ReadonlySet<SheetLayerId>,
     markers: ReadonlyArray<DrawItem>,
   ): ReadonlyArray<Box> {
-    const badges = [
+    return this.boxesOf([
       ...markers,
       ...(layers.has("table-numbers") ? this.tableNumberItems(sheet, frame) : []),
-      ...(layers.has("notes") ? this.noteTexts(sheet.notes, frame) : []),
-    ];
-    return badges.flatMap((item) => this.bounds.boxOf(item) ?? []);
+    ]);
+  }
+
+  private boxesOf(items: ReadonlyArray<DrawItem>): Box[] {
+    return items.flatMap((item) => this.bounds.boxOf(item) ?? []);
   }
 
   private tableSpots(
