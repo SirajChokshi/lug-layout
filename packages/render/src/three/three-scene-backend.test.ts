@@ -23,13 +23,13 @@ import {
   MeshStandardNodeMaterial,
   Object3D,
   OrthographicCamera,
+  PerspectiveCamera,
   SRGBColorSpace,
   UniformNode,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
   BufferGeometry,
-  type PerspectiveCamera,
   type Camera,
   type DirectionalLight,
   type LineSegments,
@@ -366,12 +366,14 @@ function drawnArrows(backend: ThreeSceneBackend, camera: Camera): InstancedBuffe
     throw new Error("no track-end arrow mesh");
   }
   camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
   mesh.onBeforeRender(
     null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
     backend["scene"],
     camera,
     mesh.geometry,
-    mesh.material,
+    material,
     arrows.group,
   );
   return mesh.geometry;
@@ -2285,6 +2287,244 @@ it.each([
   backend.renderFrame(frameStats());
 
   expect(backend.needsFrame()).toBe(false);
+});
+
+const OPAQUE_INDEX = 0;
+const TRANSLUCENT_RED = 36;
+const ROW_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 252, 252, 252, 201, 26, 9, 0, 32, 160);
+const ROW_COLOURS_ALPHA = Uint8Array.of(OPAQUE, TRANSLUCENT, TRANSLUCENT, TRANSLUCENT);
+const ROW_Z_LDU = [0, 40, 80];
+const ROW_COLOR_INDICES = [1, 2, 3];
+const OPAQUE_Z_LDU = -200;
+const EYE_DISTANCE_LDU = 1_000;
+
+function brickWithStud(): PartAsset {
+  return {
+    ...part("brick", 20),
+    studPrimitiveIndex: Uint8Array.of(0),
+    studColors: Uint16Array.of(INHERIT_COLOR),
+    studMatrices: Float32Array.from(IDENTITY),
+  };
+}
+
+function matrixAtZ(z: number): number[] {
+  return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z];
+}
+
+interface PlacedAlongZ {
+  readonly z: number;
+  readonly color: number;
+  readonly studColor?: number;
+}
+
+function placedAlong(placed: ReadonlyArray<PlacedAlongZ>): ChunkInstances {
+  const matrices = Float32Array.from(placed.flatMap(({ z }) => matrixAtZ(z)));
+  const colorIndex = Uint16Array.from(placed, ({ color }) => color);
+  return {
+    originX: 0,
+    originZ: 0,
+    count: placed.length,
+    partIndex: new Uint16Array(placed.length),
+    colorIndex,
+    matrices,
+    studs: {
+      count: placed.length,
+      primitiveIndex: new Uint8Array(placed.length),
+      colorIndex: Uint16Array.from(placed, ({ color, studColor }) => studColor ?? color),
+      matrices,
+    },
+  };
+}
+
+function oneOpaqueAndARow(): ChunkInstances {
+  return placedAlong([
+    { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+    ...ROW_Z_LDU.map((z, i) => ({ z, color: ROW_COLOR_INDICES[i] ?? OPAQUE_INDEX })),
+  ]);
+}
+
+function drawnRow(
+  backend: ThreeSceneBackend,
+  mesh: ColorIndexedMesh,
+  eyeZ: number,
+): Array<[number, number]> {
+  const camera = new PerspectiveCamera(40, 4 / 3, 20, 100_000);
+  camera.position.set(0, EYE_DISTANCE_LDU / 4, eyeZ);
+  camera.lookAt(0, 0, ROW_Z_LDU[1] ?? 0);
+  camera.updateMatrixWorld();
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
+  mesh.onBeforeRender(
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[0],
+    backend["scene"],
+    camera,
+    mesh.geometry,
+    material,
+    null as unknown as Parameters<Mesh["onBeforeRender"]>[5],
+  );
+  const placed = new Matrix4();
+  return Array.from({ length: mesh.count }, (_, i) => [
+    placed.fromArray(mesh.instanceMatrix.array, i * 16).elements[14] ?? 0,
+    mesh.instanceColorIndex.array[i] ?? -1,
+  ]);
+}
+
+it("draws a chunk's transparent parts back to front from either side, each with its own studs and colour index, and keeps an opaque part's studs in the stud stream", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB, ROW_COLOURS_ALPHA),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc80000, alpha: OPAQUE }],
+      [TRANSLUCENT_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }],
+    ]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  const studMeshes = children.filter((child) => child instanceof StudMesh);
+  const translucent = children.find(
+    (child): child is ColorIndexedMesh =>
+      child instanceof ColorIndexedMesh &&
+      !Array.isArray(child.material) &&
+      child.material.transparent,
+  );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(
+    studMeshes.map((mesh) => ({
+      studs: mesh.geometry.instanceCount,
+      translucent: mesh.material.transparent,
+    })),
+  ).toEqual([{ studs: 1, translucent: false }]);
+  expect(translucent.geometry.index?.count).toBe(
+    (triangle(20).groups[0]?.indices.length ?? 0) + stud().mesh.indices.length,
+  );
+  expect(drawnRow(backend, translucent, EYE_DISTANCE_LDU)).toEqual([
+    [0, 1],
+    [40, 2],
+    [80, 3],
+  ]);
+  expect(drawnRow(backend, translucent, -EYE_DISTANCE_LDU)).toEqual([
+    [80, 3],
+    [40, 2],
+    [0, 1],
+  ]);
+});
+
+const CHROME_INDEX = 2;
+const CHROME_LOOK_SLOT = 2;
+const CHROME_ROW_Z_LDU = [0, 40];
+const OPAQUE_TRANSLUCENT_CHROME_SRGB = Uint8Array.of(200, 0, 0, 201, 26, 9, 0xce, 0xce, 0xce);
+
+function partMeshes(backend: ThreeSceneBackend): ReadonlyArray<ColorIndexedMesh> {
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  return children.filter((child): child is ColorIndexedMesh => child instanceof ColorIndexedMesh);
+}
+
+function studsInStream(backend: ThreeSceneBackend): number {
+  const children = backend["chunks"].get(1)?.group.children ?? [];
+  return children
+    .filter((child) => child instanceof StudMesh)
+    .reduce((studs, mesh) => studs + mesh.geometry.instanceCount, 0);
+}
+
+function materialOf(mesh: ColorIndexedMesh): MeshStandardNodeMaterial {
+  const material = mesh.material;
+  if (Array.isArray(material)) throw new Error("a part mesh draws with one material");
+  return material as MeshStandardNodeMaterial;
+}
+
+it("keeps an opaque chrome part in a later look slot out of the blending path: its studs stay in the stud stream, its body draws without them and it keeps its order", () => {
+  const colors = plasticColors(
+    OPAQUE_TRANSLUCENT_CHROME_SRGB,
+    Uint8Array.of(OPAQUE, TRANSLUCENT, OPAQUE),
+  );
+  colors.finish[CHROME_INDEX] = finishIndexOf("chrome");
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors,
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setChunk(1, placedAlong(CHROME_ROW_Z_LDU.map((z) => ({ z, color: CHROME_INDEX }))));
+  const chrome = partMeshes(backend).find(
+    (mesh) => materialOf(mesh).metalness === FINISH_LOOKS.chrome.metalness,
+  );
+  if (!chrome) throw new Error("the chunk draws no chrome part");
+
+  expect({
+    lookSlot: backend["colorLookSlot"][CHROME_INDEX],
+    studsInStream: studsInStream(backend),
+    bodyIndices: chrome.geometry.index?.count,
+    transparent: materialOf(chrome).transparent,
+    fromFront: drawnRow(backend, chrome, EYE_DISTANCE_LDU),
+    fromBehind: drawnRow(backend, chrome, -EYE_DISTANCE_LDU),
+  }).toEqual({
+    lookSlot: CHROME_LOOK_SLOT,
+    studsInStream: CHROME_ROW_Z_LDU.length,
+    bodyIndices: triangle(20).groups[0]?.indices.length,
+    transparent: false,
+    fromFront: [
+      [0, CHROME_INDEX],
+      [40, CHROME_INDEX],
+    ],
+    fromBehind: [
+      [0, CHROME_INDEX],
+      [40, CHROME_INDEX],
+    ],
+  });
+});
+
+const TRANSLUCENT_RED_INDEX = 1;
+
+function transRedFaceWithTransRedStud(): PartAsset {
+  return {
+    ...part("trans-red-face", 20),
+    mesh: {
+      ...triangle(20),
+      groups: [{ ldrawColor: TRANSLUCENT_RED, indices: Uint32Array.of(0, 1, 2) }],
+    },
+    studPrimitiveIndex: Uint8Array.of(0),
+    studColors: Uint16Array.of(TRANSLUCENT_RED),
+    studMatrices: Float32Array.from(IDENTITY),
+  };
+}
+
+it("draws a part's translucent fixed-colour face back to front with its translucent stud in the same geometry, once, and leaves that stud out of the stud stream", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [transRedFaceWithTransRedStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB.slice(0, 6), Uint8Array.of(OPAQUE, TRANSLUCENT)),
+    ldrawColors: new Map([[TRANSLUCENT_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }]]),
+  });
+  backend.setChunk(
+    1,
+    placedAlong(
+      ROW_Z_LDU.map((z) => ({ z, color: OPAQUE_INDEX, studColor: TRANSLUCENT_RED_INDEX })),
+    ),
+  );
+  const fixed = partMeshes(backend).find((mesh) => materialOf(mesh).transparent);
+  if (!fixed) throw new Error("the chunk draws no translucent fixed-colour geometry");
+
+  expect({
+    studsInStream: studsInStream(backend),
+    fixedIndices: fixed.geometry.index?.count,
+    fromFront: drawnRow(backend, fixed, EYE_DISTANCE_LDU),
+    fromBehind: drawnRow(backend, fixed, -EYE_DISTANCE_LDU),
+  }).toEqual({
+    studsInStream: 0,
+    fixedIndices: (triangle(20).groups[0]?.indices.length ?? 0) + stud().mesh.indices.length,
+    fromFront: [
+      [0, OPAQUE_INDEX],
+      [40, OPAQUE_INDEX],
+      [80, OPAQUE_INDEX],
+    ],
+    fromBehind: [
+      [80, OPAQUE_INDEX],
+      [40, OPAQUE_INDEX],
+      [0, OPAQUE_INDEX],
+    ],
+  });
 });
 
 const RESTING_ROW = [
