@@ -1061,8 +1061,23 @@ export class EditorPage {
     const swatch = this.page.locator(`.palette-library [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
     if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const refused = this.page.locator(
+      `.palette-library [data-library-refused="${number}@${color}"]`,
+    );
     await swatch.click();
-    return this.importOutcome(`${number} ${partInColor}.ldr`);
+    await expect
+      .poll(
+        async () =>
+          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    if ((await refused.count()) > 0) {
+      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
+    }
+    this.bake.expectIndexServed();
+    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
+    return { status: PLACEABLE, item: held ?? "", text: partInColor };
   }
 
   async searchSets(query: string): Promise<Locator> {
