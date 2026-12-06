@@ -143,6 +143,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -439,7 +440,7 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
 
-it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, which still shows its first colour", async () => {
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, through the choice of the colour it's made in", async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
@@ -464,7 +465,7 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
   expect(index).toBeGreaterThanOrEqual(0);
   expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
     brush: nineVolt.id,
-    color: first.ldraw,
+    color: second.ldraw,
     system: "ldraw:74746",
   });
 });
@@ -975,6 +976,8 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     outlineOwners: new Int32Array(0),
     labels: ["Road plate"],
     seats: new Set(),
+    flatTops: new Float64Array(0),
+    flatTopOwners: new Int32Array(0),
   };
 }
 
@@ -2729,7 +2732,7 @@ function layAt(layout: TrackDrawing, pose: Pose16, yPlates: number, rise = 0): n
   const piece = placeableIndex(layout, NINE_VOLT_STRAIGHT);
   layout.applyTrack({
     lift: [],
-    lay: [{ index, piece, pose, yPlates, rise, layer: 0, group: null }],
+    lay: [{ index, piece, pose, yPlates, rise, layer: 0, group: null, color: null }],
   });
   return index;
 }
@@ -3672,6 +3675,7 @@ it(
                   rise,
                   layer: 0,
                   group: null,
+                  color: null,
                 },
               ],
             });

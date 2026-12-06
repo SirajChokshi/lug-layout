@@ -102,7 +102,7 @@ describe("seams between two tables pushed together", () => {
   it("reports a placement whose footing stands on both tables, naming the pair", () => {
     const issues = checkPlan(sideBySide, [placed(0, 1000, 500)]).issues;
     expect(issues.map((issue) => issue.message)).toEqual([
-      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements.',
+      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
     ]);
   });
 
@@ -119,6 +119,71 @@ describe("seams between two tables pushed together", () => {
   it("only counts the seam where the two tables share an edge", () => {
     const short = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 500)]);
     expect(rulesOf(checkPlan(short, [placed(0, 1000, 800)]).issues)).toEqual([["fit", [0]]]);
+  });
+});
+
+function numbered(number: number, name: string, rect: readonly [number, number, number, number]) {
+  const [x, z, width, depth] = rect;
+  return { ...table(name, x, z, width, depth), id: name, number };
+}
+
+const ONE_TOP_HINT = "If these tables are one fixed top, mark them as one top under Tables.";
+
+describe("tables butted into one top", () => {
+  const shelf = [
+    numbered(1, "Left arm", [0, 0, 1000, 1000]),
+    numbered(2, "Back", [1000, 0, 1000, 2000]),
+    numbered(3, "Right arm", [0, 1000, 1000, 1000]),
+  ];
+  const acrossTheFirstJoint = placed(0, 1000, 500);
+  const acrossTheLastJoint = placed(1, 500, 1000);
+
+  it("has no seam where tables are marked one top, and the tops are the connected pairs, so two tables joined only through a third are one top too", () => {
+    const oneTop = region(shelf);
+    const joined = {
+      ...oneTop,
+      footprint: {
+        ...oneTop.footprint,
+        joinedTables: [
+          [1, 2],
+          [2, 3],
+        ] as const,
+      },
+    };
+    expect(checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues).toEqual([]);
+  });
+
+  it("keeps a real seam a seam: a table butted to the joined tables but not joined to them still parts them", () => {
+    const partly = region(shelf);
+    const joined = {
+      ...partly,
+      footprint: { ...partly.footprint, joinedTables: [[1, 2]] as const },
+    };
+    expect(
+      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues.map((i) => i.message),
+    ).toEqual([
+      `brick 1 stands across the seam between tables "Left arm" and "Right arm"; a seam must fall between placements. Move it 1 stud toward "Left arm" or 1 stud toward "Right arm". ${ONE_TOP_HINT}`,
+    ]);
+  });
+});
+
+describe("overhang judged by where a model stands on studs", () => {
+  const edge = region([table("A", 0, 0, 1000, 1000)]);
+  const pins = { footing: BRICK_FOOTING, occupancy: [-60, -20, 60, 20] };
+
+  it("lets parts that only reach past the table edge, like a module's end pins, hang over it", () => {
+    expect(checkPlan(edge, [placed(0, 984, 500, pins)]).issues).toEqual([]);
+  });
+
+  it("reports a footing that really overhangs, naming the plan's Overhang limit, and passes it within that limit", () => {
+    const [fit] = checkPlan(edge, [placed(0, 992, 500, pins)]).issues;
+    expect([fit?.rule, fit?.overhangMm, fit?.message]).toEqual([
+      "fit",
+      8,
+      "brick 0 overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 128 mm² of its footing off the table tops.",
+    ]);
+    const limited = region([table("A", 0, 0, 1000, 1000)], { maxOverhangMm: 8 });
+    expect(checkPlan(limited, [placed(0, 992, 500, pins)]).issues).toEqual([]);
   });
 });
 

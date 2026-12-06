@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { readFile } from "node:fs/promises";
 import type { BlueBrickBrickLayer, BlueBrickMap } from "@brr/schema/bluebrick";
 import { CrosswalkFile } from "@brr/schema/bundle";
@@ -37,9 +38,7 @@ async function bundleJson(file: string): Promise<unknown> {
 
 async function bundleMapper(): Promise<{ compiler: BrickCompiler; mapper: BlueBrickPartMapper }> {
   const manifest = (await bundleJson("manifest.json")) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const crosswalk = decodedOrThrow(
     decode(CrosswalkFile, await bundleJson(manifest.crosswalk.file)),
     manifest.crosswalk.file,

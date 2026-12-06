@@ -257,7 +257,10 @@ function joinedBoxes(parts: ReadonlyArray<Float64Array>): Float64Array {
   return out;
 }
 
-function vehicleBoxes(model: PlayModel, vehicles: ReadonlyArray<ConsistVehicle>): Float64Array {
+export function vehicleBoxes(
+  model: PlayModel,
+  vehicles: ReadonlyArray<ConsistVehicle>,
+): Float64Array {
   const boxes = new Float64Array(vehicles.length * BOX_FLOATS);
   const source = model.gear.instanceBoxes;
   vehicles.forEach((consistVehicle, v) => {

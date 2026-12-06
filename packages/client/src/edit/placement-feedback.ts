@@ -19,6 +19,7 @@ import {
   type PlacementMode,
   type SectionProfile,
 } from "./placement-hover.ts";
+import { NO_HELD_PLAN_HINTS, heldPlanText, type HeldPlanHint } from "./held-plan-hint.ts";
 import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
@@ -45,6 +46,7 @@ export type PlacementLineKind =
   | "track"
   | "turn"
   | "rails"
+  | "plan"
   | "leaves"
   | "stage"
   | "road"
@@ -66,6 +68,7 @@ export interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
+  readonly plan?: ReadonlyArray<HeldPlanHint>;
   readonly pastStage?: boolean;
 }
 
@@ -512,7 +515,12 @@ function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTon
   if (view.pendingItem !== null) return "waiting";
   const tone = placementTone(hover);
   const placeable = tone === "fits" || tone === "mates";
-  return placeable && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS) ? "warns" : tone;
+  return placeable && needsAttention(view, hover) ? "warns" : tone;
+}
+
+function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
+  const planWarns = (hover.plan ?? NO_HELD_PLAN_HINTS).length > 0;
+  return planWarns || roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS);
 }
 
 const NO_PARTNERS: ReadonlyArray<RoadPartnerInput> = [];
@@ -643,6 +651,10 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
   const lines = heldLines(hover, tone);
   if (lands) lines.push(...roadLines(view));
+  const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
+  if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
+    lines.push(line("plan", heldPlanText(plan)));
+  }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
   if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));

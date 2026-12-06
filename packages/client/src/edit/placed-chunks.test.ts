@@ -56,6 +56,7 @@ class ChunkRecorder implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -111,7 +112,8 @@ async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
   const index = await loader.loadIndex("standard");
   const catalogBaseplate = index.catalogParts.find((part) => part.id === BASEPLATE);
   if (!catalogBaseplate) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const baseplate = await loader.loadPartShape("standard", catalogBaseplate);
+  const [baseplate] = await loader.loadPartShapes("standard", [catalogBaseplate]);
+  if (!baseplate) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
     partPlaceable(
@@ -160,6 +162,8 @@ function placementHandle(
     rot,
     layer,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },

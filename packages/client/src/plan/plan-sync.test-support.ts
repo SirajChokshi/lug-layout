@@ -16,6 +16,8 @@ import {
   floorRects,
   freeTableName,
   isMarker,
+  reachBands,
+  regionContext,
   LABEL_NUMBERED,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
@@ -37,6 +39,7 @@ import {
   type PlanCheck,
   type PlanPlacement,
   type PlanRegion,
+  type ReachBands,
   type PlanShape,
   type PlanState,
   type TrainBlock,
@@ -152,6 +155,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
   };
 }
 
+const NO_BAND = new Float64Array(0);
 const TODAYS_HOME_HALF_LDU = 640;
 const TODAYS_HOME_BOX: WorldBox = {
   minX: -TODAYS_HOME_HALF_LDU,
@@ -222,6 +226,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: {
         plastic: false,
         gtao: false,
@@ -250,6 +255,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -375,6 +381,7 @@ class TodaysPlanService {
   private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
   private trainGap: TrainClearanceGap | null = null;
   private unmeasuredCarriers: ReadonlySet<number> = new Set();
+  private readonly reachBandsByPlan = new WeakMap<PlanRegion, ReachBands | null>();
   private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
   private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
   private lowTrain = "";
@@ -718,6 +725,14 @@ class TodaysPlanService {
   }
 
   private draw(): void {
+    const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
+      const known = this.reachBandsByPlan.get(plan);
+      if (known !== undefined) return known;
+      const { reach, coverage } = regionContext(plan);
+      const bands = reach ? reachBands(reach, coverage.surfaces) : null;
+      this.reachBandsByPlan.set(plan, bands);
+      return bands;
+    };
     const { plans, checks, placements, tableTopY, activePlanId } = this.state;
     const overlays: PlanOverlay[] = plans.map((plan, i) => {
       const check = checks[i];
@@ -741,6 +756,7 @@ class TodaysPlanService {
       });
       const onFloor = (rect: LduRect) => ({ ...rect, minY: floorY, maxY: floorY });
       const room = check?.room;
+      const bands = todaysReachBands(plan);
       return {
         room: {
           minX: room?.minX ?? 0,
@@ -758,6 +774,7 @@ class TodaysPlanService {
           ...onFloor(mmRectInWorld(plan, aisle.rect)),
           crew: aisle.side === "crew",
         })),
+        ...(bands ? { reach: { y: tableTopY, within: NO_BAND, beyond: bands.beyond } } : {}),
         active: plan.id === activePlanId,
       };
     });
@@ -1030,6 +1047,7 @@ export class Pair {
         slot: this.nextSlot++,
         x,
         z,
+        name: null,
       },
       placeable: { id: `ref-${this.int(5)}`, label: `Item ${this.int(5)}` },
       box,

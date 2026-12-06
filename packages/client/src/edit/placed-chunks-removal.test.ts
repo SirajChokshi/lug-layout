@@ -1,8 +1,10 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { EditHistory, World, type PlacementRef } from "@brr/domain";
+import { CHUNK_LDU, chunkOf } from "@brr/math";
 import {
   SCENE_BACKEND,
   type BufferMemory,
+  type ChunkInstances,
   type ISceneBackend,
   type RebaseEvent,
 } from "@brr/render";
@@ -11,12 +13,13 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { partPlaceable } from "./placeable.ts";
+import { modelPlaceable, partPlaceable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811";
+const GREEN_GROCER = "10185-1";
 const ROW_Z = 320;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
@@ -40,8 +43,8 @@ class NullBackend implements ISceneBackend {
   setFarStuds(): void {}
   setFarModelMesh(): void {}
   setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
+  setChunk(_key: number, _chunk: ChunkInstances): void {}
+  deleteChunk(_key: number): void {}
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
@@ -50,6 +53,7 @@ class NullBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -125,4 +129,62 @@ it("removes, in one edit, two placements whose columns share a chunk", async () 
 
   expect(() => placed.apply(both, () => placeable)).not.toThrow();
   expect(placed.models()).toEqual([]);
+});
+
+class ChunkPartCounts extends NullBackend {
+  readonly parts = new Map<number, number>();
+
+  override setChunk(key: number, chunk: ChunkInstances): void {
+    this.parts.set(key, chunk.count);
+  }
+
+  override deleteChunk(key: number): void {
+    this.parts.delete(key);
+  }
+}
+
+it("draws a placed set's parts from one chunk, so each part type is drawn once, though its box crosses chunk corners", async () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  const { bundle, model, entry } = await container
+    .get(PART_BUNDLE_LOADER)
+    .loadModel("standard", GREEN_GROCER);
+  const placeable = modelPlaceable(
+    `${entry.origin}:${GREEN_GROCER}`,
+    GREEN_GROCER,
+    GREEN_GROCER,
+    model,
+    { name: GREEN_GROCER, source: entry.source, sections: model.sections },
+    bundle.parts,
+    new ColorTable(bundle),
+    null,
+  );
+  const backend = new ChunkPartCounts();
+  const placed = new PlacedChunks(backend, new RecordingPlanScene());
+  const history = new EditHistory(new World());
+  placed.apply(
+    history.place({
+      refId: 0,
+      colorId: 0,
+      x: CHUNK_LDU,
+      z: CHUNK_LDU,
+      yPlates: 0,
+      rot: 0,
+      layer: 0,
+      group: null,
+    }),
+    () => placeable,
+  );
+  const [box] = placed.models().map((placedModel) => placedModel.box);
+  if (!box) throw new Error("the set wasn't placed");
+
+  expect({
+    crossesChunkCorner:
+      chunkOf(box.minX) !== chunkOf(box.maxX) && chunkOf(box.minZ) !== chunkOf(box.maxZ),
+    partCountsOfChunksWithParts: [...backend.parts.values()].filter((count) => count > 0),
+  }).toEqual({
+    crossesChunkCorner: true,
+    partCountsOfChunksWithParts: [placeable.parts.count],
+  });
 });

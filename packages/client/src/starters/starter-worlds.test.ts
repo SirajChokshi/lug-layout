@@ -22,7 +22,8 @@ import type { PlanArchive } from "@brr/schema/plan";
 import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema/starters";
 import {
   CREDITS_FILE,
-  WorldShardV2,
+  MANIFEST_FILE,
+  WorldShardV3,
   canonicalJson,
   readWorldFiles,
   noteShardEntry,
@@ -34,14 +35,18 @@ import {
   type WorldArchive,
   type WorldFiles,
   type WorldManifestV2,
+  type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
   type WorldIndexEntry,
+  importedSha256,
+  parseImportPath,
 } from "@brr/schema/world";
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -55,9 +60,14 @@ import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import { starterImporter } from "../import/in-thread-importer.test-support.ts";
+import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
-import { sourceInstances, type SourceInstance } from "./source-orientation.test-support.ts";
+import {
+  importedInstances,
+  sourceInstances,
+  type SourceInstance,
+} from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -118,6 +128,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -144,6 +155,7 @@ class HeadlessBackend implements ISceneBackend {
   setSelectionBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -203,8 +215,12 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
+  failSaves = false;
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository) {
@@ -227,6 +243,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, _imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return { listed: stored, manifest: stored, missingImports: [] };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -244,6 +269,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -257,6 +283,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (this.failSaves) throw new DOMException("", "QuotaExceededError");
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -273,6 +300,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 
   async remove(id: string): Promise<void> {
     this.worlds.delete(id);
+  }
+
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
   }
 
   async shardFiles(): Promise<never[]> {
@@ -311,33 +350,46 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class MemoryStarterFiles implements IStarterFiles {
-  constructor(private readonly files: ReadonlyMap<string, Uint8Array>) {}
+  constructor(
+    private readonly files: ReadonlyMap<string, Uint8Array>,
+    private readonly undownloadable: ReadonlySet<string>,
+  ) {}
 
   paths(): ReadonlyArray<string> {
     return [...this.files.keys()];
   }
 
   async read(path: string): Promise<Uint8Array> {
+    if (this.undownloadable.has(path)) throw new TypeError("Failed to fetch");
     const bytes = this.files.get(path);
     if (!bytes) throw new Error(`no starter file ${path}`);
     return bytes;
   }
 }
 
-async function startEditor(starterFiles: ReadonlyMap<string, Uint8Array>) {
+async function startEditor(
+  starterFiles: ReadonlyMap<string, Uint8Array>,
+  undownloadable: ReadonlySet<string> = new Set(),
+) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const shipped = container.get(PART_BUNDLE_LOADER);
-  container
-    .rebind(PART_BUNDLE_LOADER)
-    .toConstantValue(new WithFixtureModels(shipped, [SYNTHETIC_BRICK]));
+  const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
+  container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+  container.rebind(MODEL_IMPORTER).toConstantValue(
+    starterImporter(loader, {
+      read: (partId) => loader.readPartConnectors(STANDARD, partId),
+    }),
+  );
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  container.rebind(STARTER_FILES).toConstantValue(new MemoryStarterFiles(starterFiles));
+  container
+    .rebind(STARTER_FILES)
+    .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
   const starters = container.get(STARTER_WORLDS);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -414,7 +466,7 @@ function withMissingPart(files: ReadonlyMap<string, Uint8Array>): ReadonlyMap<st
     [...files].map(([name, bytes]) => {
       if (!name.startsWith("shards/")) return [name, bytes];
       const shard = decodedOrThrow(
-        decode(WorldShardV2, JSON.parse(decoder.decode(bytes)), name),
+        decode(WorldShardV3, JSON.parse(decoder.decode(bytes)), name),
         "the exported shard is invalid",
       );
       const placements = shard.placements.map((p) =>
@@ -627,6 +679,56 @@ it("offers the starters for each world that opens empty, not again after Start e
   ]);
 }, 120_000);
 
+it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
+  const downloadFails = "download-fails";
+  const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
+  const files = shelfFiles(
+    {
+      starters: [
+        {
+          world: LOOP,
+          summary: "A train on a run of track beside a baseplate with a brick on it.",
+        },
+        { world: downloadFails, summary: "The same world, but a file of it can't be downloaded." },
+      ],
+    },
+    new Map([
+      [LOOP, authored.files],
+      [downloadFails, authored.files],
+    ]),
+  );
+  const { editor, backend, repository, starters } = await startEditor(
+    files,
+    new Set([starterFilePath(downloadFails, shard ?? "")]),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+
+  const downloaded = await starters.open(downloadFails);
+  const afterDownload = starters.view();
+  const opened = await starters.open(LOOP);
+  const afterRefusal = starters.view();
+
+  expect({
+    downloaded,
+    error: afterDownload.error,
+    discard: afterDownload.blockedByUnsaved,
+  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
+    opened: false,
+    discard: { starter: LOOP, world: "World 1" },
+  });
+  expect({ unsaved: editor.snapshot().unsavedEdits, placed: placed(editor) }).toEqual({
+    unsaved: true,
+    placed: [`${GREEN_BASEPLATE} 0,0 y0 r0`],
+  });
+}, 120_000);
+
 const AXES = 3;
 const ROW_FLOATS = 4;
 const IDENTITY_ORIENTATION: Orientation = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -669,18 +771,20 @@ async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   return files;
 }
 
-function starterContents(
-  files: ReadonlyMap<string, Uint8Array>,
-  world: string,
-): Omit<WorldFiles, "imports"> {
+function starterContents(files: ReadonlyMap<string, Uint8Array>, world: string): WorldFiles {
   const prefix = starterFilePath(world, "");
   const decoder = new TextDecoder();
-  const texts = new Map(
-    [...files]
-      .filter(([path]) => path.startsWith(prefix))
-      .map(([path, bytes]) => [path.slice(prefix.length), decoder.decode(bytes)]),
-  );
-  return decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  const texts = new Map<string, string>();
+  const imports: ImportedFile[] = [];
+  for (const [path, bytes] of files) {
+    if (!path.startsWith(prefix)) continue;
+    const name = path.slice(prefix.length);
+    const carried = parseImportPath(name);
+    if (carried) imports.push({ ...carried, bytes });
+    else texts.set(name, decoder.decode(bytes));
+  }
+  const read = decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  return { ...read, imports };
 }
 
 function jsonFile(files: ReadonlyMap<string, Uint8Array>, path: string): unknown {
@@ -811,11 +915,20 @@ function omrModelName(ref: string): string | null {
 async function sourcePlacedParts(
   container: Container,
   shards: ReadonlyArray<WorldShardV2>,
+  imports: ReadonlyArray<ImportedFile>,
 ): Promise<ReadonlyArray<string>> {
   const keys: string[] = [];
+  const decoder = new TextDecoder();
   for (const placement of shards.flatMap((shard) => shard.placements)) {
     const name = omrModelName(placement.ref);
-    if (name !== null) {
+    const sha256 = importedSha256(placement.ref);
+    const imported = imports.find((file) => file.sha256 === sha256);
+    if (imported) {
+      for (const instance of importedInstances(decoder.decode(imported.bytes))) {
+        const stored = instance.orientation.map((value) => Math.fround(value));
+        keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
+      }
+    } else if (name !== null) {
       const { source } = await modelSource(container, name);
       for (const instance of source) {
         const stored = instance.orientation.map((value) => Math.fround(value));
@@ -824,7 +937,9 @@ async function sourcePlacedParts(
     } else if (PART_REF.test(placement.ref)) {
       keys.push(orientationKey(placement.ref, quarterTurned(IDENTITY_ORIENTATION, placement.rot)));
     } else {
-      throw new Error(`starter placement ${placement.ref} is neither an OMR model nor a part`);
+      throw new Error(
+        `starter placement ${placement.ref} is neither an OMR model, a part nor a file the starter carries`,
+      );
     }
   }
   return keys;
@@ -861,9 +976,13 @@ async function consistSources(
   manifest: WorldManifestV2,
 ): Promise<ReadonlyArray<RigidBodySource>> {
   const bodies: RigidBodySource[] = [];
-  for (const consist of manifest.consists ?? []) {
-    const name = omrModelName(consist.ref);
-    if (name === null) throw new Error(`consist ${consist.ref} is not an OMR model`);
+  const vehicleRefs = (manifest.consists ?? []).flatMap((consist) => [
+    consist.ref,
+    ...(consist.coupled ?? []).map((vehicle) => vehicle.ref),
+  ]);
+  for (const ref of vehicleRefs) {
+    const name = omrModelName(ref);
+    if (name === null) throw new Error(`consist vehicle ${ref} is not an OMR model`);
     const walked = await modelSource(container, name);
     const riding = new Set<number>();
     for (const vehicle of walked.model.vehicles) {
@@ -926,7 +1045,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
   });
 }, 120_000);
 
-it("draws every shipped starter's parts in the orientations their pinned LDraw sources give them, mirrored parts, standing trains and the figures beside them included", async () => {
+it("draws every shipped starter's parts in the orientations their sources give them: pinned OMR sets, the files the starter carries compiled offline from pinned LDraw files, coupled cars, mirrored parts and the figures beside trains included, and no suggested crossing ramp as a part", async () => {
   const files = await shippedStarterFiles();
   const shelf = decodedOrThrow(
     decode(StarterShelfV1, jsonFile(files, STARTER_SHELF_FILE), STARTER_SHELF_FILE),
@@ -934,11 +1053,11 @@ it("draws every shipped starter's parts in the orientations their pinned LDraw s
   );
   const results: StarterOrientations[] = [];
   for (const { world } of shelf.starters) {
-    const { manifest, shards } = starterContents(files, world);
+    const { manifest, shards, imports } = starterContents(files, world);
     const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     expect(await starters.open(world)).toBe(true);
-    const expected = tally(await sourcePlacedParts(container, shards));
+    const expected = tally(await sourcePlacedParts(container, shards, imports));
     const drawn = tally(drawnPlacedParts(backend, shards));
     const vehicles = unmatchedVehicles(backend, await consistSources(container, manifest));
     results.push({

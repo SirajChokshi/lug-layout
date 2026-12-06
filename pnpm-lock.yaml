@@ -263,6 +263,12 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../config
+      '@brr/engine-wasm':
+        specifier: workspace:*
+        version: link:../engine-wasm
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -634,6 +640,21 @@ importers:
       oxlint:
         specifier: 1.93.0
         version: 1.93.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: 5.1.0
+        version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.8(@types/node@22.20.5)(esbuild@0.28.2))
+
+  tools/rust-boundary-check:
+    devDependencies:
+      '@brr/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
       typescript:
         specifier: 7.0.2
         version: 7.0.2
