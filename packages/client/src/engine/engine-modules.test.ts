@@ -13,6 +13,12 @@ const SILENCE_LIMIT_MS = 55_000;
 const LAYOUT_URL = "https://app.test/assets/brick-layout-0123abcd.wasm";
 const silentPeers: ILinkProgressShare = { share: () => undefined, listen: () => undefined };
 
+async function shippedImports(
+  name: "compiler" | "layout",
+): Promise<WebAssembly.ModuleImportDescriptor[]> {
+  return WebAssembly.Module.imports(new WebAssembly.Module(await engineModuleBytes(name)));
+}
+
 function engineModules(engine: EngineModuleSources): IEngineModules {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused", engine }));
@@ -47,6 +53,13 @@ afterEach(() => {
 });
 
 describe("engine modules from the sources a composition root passes", () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, nothing for the layout module", async () => {
+    expect(await shippedImports("compiler")).toEqual([
+      { module: "brr", name: "now", kind: "function" },
+    ]);
+    expect(await shippedImports("layout")).toEqual([]);
+  });
+
   it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
     const bytes = await engineModuleBytes("layout");
     const url = `data:application/wasm;base64,${Buffer.from(bytes).toString("base64")}`;
