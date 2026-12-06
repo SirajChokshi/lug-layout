@@ -1,4 +1,4 @@
-use super::{
+use crate::faces::{
     FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
     FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };

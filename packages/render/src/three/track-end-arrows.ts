@@ -1,5 +1,6 @@
 import { attribute, positionLocal, select, vec3 } from "three/tsl";
 import {
+  Box3,
   BoxGeometry,
   Color,
   ConeGeometry,
@@ -84,6 +85,7 @@ const SLOT_PART_OFFSET = OVERLAY_SLOT_FLOATS;
 const ARROW_SLOT_FLOATS = SLOT_PART_OFFSET + 1;
 
 const ENDS_GROUP_WORLD = new Matrix4();
+const NATURAL_SIZE_SCALE = 1;
 const PART_LOCAL = new Matrix4();
 const TURN_FLOATS = 9;
 
@@ -138,6 +140,7 @@ interface ArrowTemplate {
   readonly vertexParts: Float32Array;
   readonly indices: Uint32Array;
   readonly partSpheres: readonly [Sphere, Sphere];
+  readonly headPlanExtents: Float64Array;
 }
 
 function shaped(
@@ -254,6 +257,29 @@ function boundingSphereOf(pieces: ReadonlyArray<ShapedPiece>): Sphere {
   return sphere;
 }
 
+function headPlanExtentsOf(
+  positions: Float32Array,
+  rims: Float32Array,
+  vertexParts: Float32Array,
+): Float64Array {
+  const extents = new Float64Array(TRACK_END_HEAD_SHAPES.length);
+  const box = new Box3();
+  const point = new Vector3();
+  const rim = new Vector3();
+  for (let head = 0; head < extents.length; head++) {
+    box.makeEmpty();
+    for (let vertex = 0; vertex < vertexParts.length; vertex++) {
+      const part = vertexParts[vertex];
+      if (part !== head && part !== POST) continue;
+      box.expandByPoint(point.fromArray(positions, vertex * XYZ_FLOATS));
+      box.expandByPoint(point.add(rim.fromArray(rims, vertex * XYZ_FLOATS)));
+    }
+    const size = box.getSize(point);
+    extents[head] = Math.max(size.x, size.z);
+  }
+  return extents;
+}
+
 function arrowTemplate(): ArrowTemplate {
   const pieces = [
     ...TRACK_END_HEAD_SHAPES.flatMap((shape, part) => headPieces(shape, part)),
@@ -287,7 +313,15 @@ function arrowTemplate(): ArrowTemplate {
   const posts = pieces.filter(({ part }) => part === POST);
   const partSpheres = [boundingSphereOf(heads), boundingSphereOf(posts)] as const;
   for (const { geometry } of pieces) geometry.dispose();
-  return { positions, normals, rims, vertexParts, indices, partSpheres };
+  return {
+    positions,
+    normals,
+    rims,
+    vertexParts,
+    indices,
+    partSpheres,
+    headPlanExtents: headPlanExtentsOf(positions, rims, vertexParts),
+  };
 }
 
 function markerAt(markers: ReadonlyArray<TrackEndMarker>, arrow: number): TrackEndMarker {
@@ -341,6 +375,7 @@ export class TrackEndArrows {
   private arrowCount = 0;
   private records = new Float32Array(0);
   private worlds = new Float64Array(0);
+  private caps = new Float64Array(0);
   private turns = new Float64Array(0);
   private readonly scale = new Float64Array(1);
   private slots = new SlotBuffer(new Float32Array(0), ARROW_SLOT_FLOATS);
@@ -383,7 +418,14 @@ export class TrackEndArrows {
     const items = this.arrowCount * PARTS_PER_ARROW;
     if (items > this.slots.count) this.reserve(items);
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
-      const { kind, headingRadians } = markerAt(markers, arrow);
+      const { kind, headingRadians, widthLdu } = markerAt(markers, arrow);
+      this.caps[arrow] =
+        widthLdu === null
+          ? Number.POSITIVE_INFINITY
+          : Math.max(
+              NATURAL_SIZE_SCALE,
+              widthLdu / (this.template.headPlanExtents[this.headParts[kind]] ?? 0),
+            );
       this.writeTurn(arrow, headingRadians);
       const color = this.kindColors[kind];
       for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
@@ -403,6 +445,8 @@ export class TrackEndArrows {
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {
       const marker = markerAt(this.markers, arrow);
       this.scaleOf(marker, this.scale);
+      const cap = this.caps[arrow] ?? Number.POSITIVE_INFINITY;
+      if (cap < (this.scale[0] ?? 1)) this.scale[0] = cap;
       this.composeArrow(arrow, marker, renderOriginX, renderOriginZ);
       this.arrowWorld.multiplyMatrices(ENDS_GROUP_WORLD, this.arrowLocal);
       this.partWorld.multiplyMatrices(this.arrowWorld, PART_LOCAL);
@@ -493,6 +537,7 @@ export class TrackEndArrows {
     while (capacity < items) capacity *= 2;
     this.records = new Float32Array(capacity * ARROW_SLOT_FLOATS);
     this.worlds = new Float64Array((capacity / PARTS_PER_ARROW) * MATRIX4_FLOATS);
+    this.caps = new Float64Array(capacity / PARTS_PER_ARROW);
     this.turns = new Float64Array((capacity / PARTS_PER_ARROW) * TURN_FLOATS);
     this.slots = new SlotBuffer(new Float32Array(capacity * ARROW_SLOT_FLOATS), ARROW_SLOT_FLOATS);
     this.projection.reserve(capacity);

@@ -251,7 +251,11 @@ it("draws every marker in one item after every part, nearer or farther, before t
   const arrows = new TrackEndArrows((_marker, out) => {
     out[0] = 1;
   });
-  arrows.set([{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open" }], 0, 0);
+  arrows.set(
+    [{ xLdu: 0, yLdu: 0, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: null }],
+    0,
+    0,
+  );
   arrows.group.children.forEach(
     (child, index) => (child.name = index === 0 ? "arrows" : "arrow rims"),
   );
