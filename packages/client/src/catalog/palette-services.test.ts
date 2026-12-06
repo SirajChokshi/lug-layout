@@ -1130,6 +1130,46 @@ describe("parts library", () => {
     });
   }, 120_000);
 
+  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is picked", async () => {
+    const { container, editor } = await startEditor((loading) =>
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    const hotbar = container.get(HOTBAR);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const held = editor.snapshot().activeItem;
+    editor.chooseItem(GREEN_BASEPLATE);
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const searched = shownItems(search);
+    search.setQuery("");
+    search.setTab("sets");
+    const sets = sectionOf(search, "sets").rows.flatMap((row) => row.items.map((item) => item.id));
+
+    expect({
+      again: editor.snapshot().activeItem,
+      label: editor.snapshot().catalog.find((item) => item.id === held)?.label,
+      listed: [...searched, ...sets].includes(held ?? ""),
+      slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
+    }).toEqual({
+      again: held,
+      label: "3001 Brick 2 x 4, Red",
+      listed: false,
+      slots: [
+        [`ldraw:${BRICK_2_X_4}@${RED}`, held],
+        [GREEN_BASEPLATE, GREEN_BASEPLATE],
+      ],
+    });
+  }, 120_000);
+
   it("hands the editor's import a one-part LDraw file of the picked part in the picked colour, and keeps the failure on that part", async () => {
     const importer = new UnreachableWorkerImporter();
     const { container } = await startEditor((loading) =>
