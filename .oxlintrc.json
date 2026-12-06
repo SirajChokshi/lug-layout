@@ -61,10 +61,5 @@
       }
     }
   ],
-  "ignorePatterns": [
-    "**/dist/**",
-    "**/node_modules/**",
-    "**/coverage/**",
-    "packages/compile-wasm/**"
-  ]
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/coverage/**"]
 }
