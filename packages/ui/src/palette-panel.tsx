@@ -417,7 +417,7 @@ function TrackSection({
     return (
       <Section id="track" title="Track" count={`${track.brushes.length} systems`}>
         <p className="palette-hint" data-track-category-prompt="">
-          Pick a track system to see its pieces
+          Pick a track system to see its blueprints and pieces
         </p>
         <TrackCategories track={track} editor={editor} snapshot={snapshot} />
       </Section>
@@ -454,30 +454,13 @@ function TrackSection({
           </button>
         );
       })}
-      <ul className="palette-pieces" aria-label="Single track pieces">
-        {pieces.map((item) => (
-          <li key={item.id}>
-            <button
-              type="button"
-              className="catalog-item"
-              data-item={item.id}
-              aria-pressed={snapshot.activeItem === item.id}
-              onClick={() => choosePaletteItem(editor, snapshot, item)}
-            >
-              <span className="catalog-name">
-                {item.label} <ThirdPartyBadge item={item} />
-              </span>
-              <span className="catalog-meta">
-                {item.studsWide}×{item.studsDeep} studs
-              </span>
-            </button>
-            <FavoriteStar entryKey={item.id} title={item.label} />
-          </li>
-        ))}
-      </ul>
       {blueprints.length > 0 && (
-        <>
-          <ul className="palette-pieces" aria-label="Track blueprints">
+        <section className="palette-track-group" aria-label="Track blueprints">
+          <h3 className="palette-shelf-title">
+            <span>Blueprints</span>
+            <span className="palette-count">{blueprints.length}</span>
+          </h3>
+          <ul className="palette-blueprints">
             {blueprints.map((item) => (
               <li key={item.id}>
                 <button
@@ -486,16 +469,49 @@ function TrackSection({
                   data-item={item.id}
                   aria-pressed={snapshot.activeItem === item.id}
                   disabled={snapshot.readOnly}
+                  title={item.label}
                   onClick={() => choosePaletteItem(editor, snapshot, item)}
                 >
-                  <span className="catalog-name">{item.label}</span>
-                  <span className="catalog-meta">blueprint</span>
+                  <Thumbnail item={item} />
+                  <span className="catalog-name">{item.shortLabel}</span>
+                  <span className="catalog-meta">
+                    {item.studsWide}×{item.studsDeep} studs
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
             ))}
           </ul>
-        </>
+        </section>
+      )}
+      {pieces.length > 0 && (
+        <section className="palette-track-group" aria-label="Single track pieces">
+          <h3 className="palette-shelf-title">
+            <span>Pieces</span>
+            <span className="palette-count">{pieces.length}</span>
+          </h3>
+          <ul className="palette-pieces">
+            {pieces.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  className="catalog-item"
+                  data-item={item.id}
+                  aria-pressed={snapshot.activeItem === item.id}
+                  onClick={() => choosePaletteItem(editor, snapshot, item)}
+                >
+                  <span className="catalog-name">
+                    {item.label} <ThirdPartyBadge item={item} />
+                  </span>
+                  <span className="catalog-meta">
+                    {item.studsWide}×{item.studsDeep} studs
+                  </span>
+                </button>
+                <FavoriteStar entryKey={item.id} title={item.label} />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </Section>
   );
