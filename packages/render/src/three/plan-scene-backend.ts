@@ -193,6 +193,32 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
   return material;
 }
 
+function partGlyphMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+  const material = new MeshBasicNodeMaterial({
+    transparent: true,
+    premultipliedAlpha: true,
+    depthWrite: true,
+    side: DoubleSide,
+    alphaTest: ALPHA_FLOOR / 2,
+  });
+  const corner = positionGeometry.xz;
+  const box = attribute("partBox", "vec4");
+  const axes = attribute("partAxes", "vec4");
+  const at = attribute("partAt", "vec4");
+  const rect = attribute("partRect", "vec4");
+  const local = mix(box.xy, box.zw, corner);
+  material.positionNode = vec3(
+    axes.x.mul(local.x).add(axes.y.mul(local.y)).add(at.x),
+    at.y,
+    axes.z.mul(local.x).add(axes.w.mul(local.y)).add(at.z),
+  );
+  const texel = varying(rect.xy.add(corner.mul(rect.zw)).div(page.size));
+  const sampled = texture(page.texture, texel);
+  material.colorNode = sampled.rgb.div(max(sampled.a, float(ALPHA_FLOOR)));
+  material.opacityNode = sampled.a;
+  return material;
+}
+
 function dotMaterial(): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
@@ -329,6 +355,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
   private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
   private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
@@ -488,6 +515,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void {
     this.unpackedParts.push([partIndex, sprite, outline]);
+    if (this.partLines[partIndex]) for (const batch of this.batches.values()) this.markDirty(batch);
     if (this.heldGlyphs?.parts) this.heldStale = true;
     this.source.changed();
   }
@@ -656,6 +684,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) this.spriteMaterials.push(spriteMaterial(atlasPage));
     }
+    for (let page = this.partGlyphMaterials.length; page < this.atlas.pages.length; page++) {
+      const atlasPage = this.atlas.pages[page];
+      if (atlasPage) this.partGlyphMaterials.push(partGlyphMaterial(atlasPage));
+    }
   }
 
   private batchAt(originX: number, originZ: number): PlanBatch {
@@ -694,6 +726,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       return;
     }
     this.addSprites(batch);
+    this.addPartGlyphs(batch);
     this.addDots(batch);
     this.addLines(batch);
     batch.group.updateMatrixWorld(true);
@@ -773,6 +806,81 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       bounds.sphereOf(geometry);
       this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
     }
+  }
+
+  private addPartGlyphs(batch: PlanBatch): void {
+    const perPage = new Uint32Array(this.partGlyphMaterials.length);
+    for (const page of batch.parts.values()) {
+      for (let n = 0; n < page.partCount; n++) {
+        const slot = this.laidGlyphSlot(page.shape[n] ?? 0);
+        if (slot) perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
+      }
+    }
+    for (let atlasPage = 0; atlasPage < perPage.length; atlasPage++) {
+      const count = perPage[atlasPage] ?? 0;
+      const material = this.partGlyphMaterials[atlasPage];
+      if (count === 0 || !material) continue;
+      const box = new Float32Array(count * VEC4);
+      const axes = new Float32Array(count * VEC4);
+      const at = new Float32Array(count * VEC4);
+      const rect = new Float32Array(count * VEC4);
+      const bounds = new Bounds();
+      let k = 0;
+      for (const page of batch.parts.values()) {
+        const offsetX = page.originX - batch.originX;
+        const offsetZ = page.originZ - batch.originZ;
+        const e = page.matrices;
+        for (let n = 0; n < page.partCount; n++) {
+          const part = page.shape[n] ?? 0;
+          const slot = this.laidGlyphSlot(part);
+          if (!slot || slot.page !== atlasPage) continue;
+          const m = n * MATRIX4_FLOATS;
+          const top = this.partLines[part]?.topY ?? 0;
+          const o = k * VEC4;
+          box[o] = slot.minX;
+          box[o + 1] = slot.minZ;
+          box[o + 2] = slot.maxX;
+          box[o + 3] = slot.maxZ;
+          axes[o] = e[m] ?? 0;
+          axes[o + 1] = e[m + 8] ?? 0;
+          axes[o + 2] = e[m + 2] ?? 0;
+          axes[o + 3] = e[m + 10] ?? 0;
+          at[o] = offsetX + (e[m + 4] ?? 0) * top + (e[m + 12] ?? 0);
+          at[o + 1] = (e[m + 5] ?? 0) * top + (e[m + 13] ?? 0);
+          at[o + 2] = offsetZ + (e[m + 6] ?? 0) * top + (e[m + 14] ?? 0);
+          rect[o] = slot.texelX;
+          rect[o + 1] = slot.texelY;
+          rect[o + 2] = slot.width;
+          rect[o + 3] = slot.depth;
+          for (const [x, z] of [
+            [slot.minX, slot.minZ],
+            [slot.maxX, slot.maxZ],
+            [slot.minX, slot.maxZ],
+            [slot.maxX, slot.minZ],
+          ] as const) {
+            bounds.add(
+              (axes[o] ?? 0) * x + (axes[o + 1] ?? 0) * z + (at[o] ?? 0),
+              at[o + 1] ?? 0,
+              (axes[o + 2] ?? 0) * x + (axes[o + 3] ?? 0) * z + (at[o + 2] ?? 0),
+            );
+          }
+          k++;
+        }
+      }
+      const geometry = instancedQuad(count, {
+        partBox: box,
+        partAxes: axes,
+        partAt: at,
+        partRect: rect,
+      });
+      bounds.sphereOf(geometry);
+      this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+    }
+  }
+
+  private laidGlyphSlot(part: number): AtlasSlot | null {
+    if (!this.partLines[part]) return null;
+    return this.partSlots[part] ?? null;
   }
 
   private addDots(batch: PlanBatch): void {

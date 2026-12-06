@@ -789,16 +789,38 @@ it(
 );
 
 it(
-  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line for open ground still lays its switch, on a generated line and on a user's own layout",
+  "a stroke traced along laid track without leaving it lays and lifts nothing, while one that leaves the line for open ground still lays its switch, and one that leaves the line and comes back lays its switches where the loop closes exactly and lays nothing, saying no part fits, where it doesn't, on a generated line and on a user's own layout",
   async () => {
-    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
-      (layout) => {
-        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
-        return Promise.resolve();
-      },
-      usersYardLaid,
+    const closesExactly = {
+      laysSwitches: true,
+      lifts: true,
+      lays: true,
+      refusal: null,
+      noFit: null,
+    };
+    const noPartFits = {
+      laysSwitches: false,
+      lifts: false,
+      lays: false,
+      refusal: "blocked",
+      noFit: "no-exact",
+    };
+    const layouts: ReadonlyArray<
+      readonly [
+        lay: (layout: TrackDrawing) => Promise<unknown>,
+        cameBackLays: typeof closesExactly | typeof noPartFits,
+      ]
+    > = [
+      [
+        (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        closesExactly,
+      ],
+      [usersYardLaid, noPartFits],
     ];
-    for (const lay of layouts) {
+    for (const [lay, cameBackLays] of layouts) {
       const traced = drawing(true);
       await lay(traced);
       const before = traced.records();
@@ -820,6 +842,17 @@ it(
           [64, -20],
         ]),
       );
+      const returned = drawing(true);
+      await lay(returned);
+      const cameBack = stroke(
+        returned,
+        polyline([
+          [8, 0.3],
+          [24, -28],
+          [64, -28],
+          [88, 0.3],
+        ]),
+      );
 
       expect(along.view).toMatchObject({ replaces: 0, noFit: "along", pieces: 0 });
       expect(along.outcome.change).toEqual({ lift: [], lay: [] });
@@ -827,6 +860,14 @@ it(
       expect(laidTurnouts(looped)).toHaveLength(1);
       expect(loop.outcome.change.lift).toHaveLength(2);
       expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+      expect({
+        laysSwitches: laidTurnouts(returned).length > 0,
+        lifts: cameBack.outcome.change.lift.length > 0,
+        lays: cameBack.outcome.change.lay.length > 0,
+        refusal: cameBack.outcome.refusal,
+        noFit: cameBack.outcome.noFit,
+      }).toEqual(cameBackLays);
+      expect(endsJoinedOrOpen(returned, allPieces(returned))).toEqual([]);
     }
   },
   TIMEOUT_MS,
