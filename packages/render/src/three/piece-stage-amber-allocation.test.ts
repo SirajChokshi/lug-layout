@@ -8,7 +8,6 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import { GHOST_PART_PLAIN, GHOST_PART_REFUSED, GHOST_PART_WARNED } from "../scene-backend.ts";
-import { MESH_KIND_BODY, MESH_KIND_STUD, type MeshPage } from "./mesh-page.ts";
 import {
   STAGE_AMBER_HIDDEN,
   STAGE_AMBER_SHOWN,
@@ -36,21 +35,6 @@ function ghostMarks(pieces: ReadonlyArray<number>): Uint8Array {
     marks.fill(mark, first, first + STUDS_PER_PIECE);
   });
   return marks;
-}
-
-function bodyAndStudRows(): MeshPage {
-  return {
-    kind: Uint8Array.of(MESH_KIND_BODY, MESH_KIND_STUD),
-    shape: new Uint16Array(2),
-    lookSlot: new Uint8Array(2),
-    geometryIndex: new Uint16Array(2),
-    start: Uint32Array.of(0, PIECES),
-    nearCount: Uint32Array.of(PIECES, STUDS),
-    shellCount: new Uint32Array(2),
-    shellFromDetailed: new Uint8Array(2),
-    shellAtFar: new Uint8Array(2),
-    mirrored: new Uint8Array(2),
-  };
 }
 
 function ghostHolder(): Group {
@@ -83,12 +67,22 @@ function amberOf(pieces: ReadonlyArray<number>): ReadonlyArray<number> {
   );
 }
 
-it("writes each ghost piece's past-the-stage amber, off for a refused piece and its studs and on for the rest, into the rows it keeps, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+it("writes each ghost piece's past-the-stage amber, off for a refused piece and its studs and on for the rest, into each row's own amber, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
   const holder = ghostHolder();
-  const meshes = bodyAndStudRows();
   const intoTheWall = ghostMarks(INTO_THE_WALL);
   const shortOfTheWall = ghostMarks(SHORT_OF_THE_WALL);
-  const rows: InstancedBufferAttribute[] = [];
+  const rows = [
+    new InstancedBufferAttribute(new Float32Array(PIECES), 1),
+    new InstancedBufferAttribute(new Float32Array(STUDS), 1),
+  ];
+  const [pieceMesh, studMesh] = holder.children;
+  if (!pieceMesh || !studMesh) throw new Error("the ghost holder has no rows");
+  const [pieceAmber, studAmber] = rows;
+  if (!pieceAmber || !studAmber) throw new Error("the rows have no amber");
+  const writeAmber = (marks: Uint8Array): void => {
+    writePieceStageAmber(pieceMesh, pieceAmber, marks, 0, PIECES);
+    writePieceStageAmber(studMesh, studAmber, marks, PIECES, STUDS);
+  };
   const shown = () => ({
     pieces: [...(rows[0]?.array.subarray(0, PIECES) ?? [])],
     firstStudOfEachPiece: Array.from(
@@ -97,14 +91,14 @@ it("writes each ghost piece's past-the-stage amber, off for a refused piece and 
     ),
     meshesRead: holder.children.map((mesh, row) => mesh.userData["pieceStageAmber"] === rows[row]),
   });
-  writePieceStageAmber(holder, meshes, intoTheWall, rows);
+  writeAmber(intoTheWall);
   const wallShown = shown();
-  writePieceStageAmber(holder, meshes, shortOfTheWall, rows);
+  writeAmber(shortOfTheWall);
   const shortShown = shown();
   let intoTheWallNext = true;
   const windows = allocationWindows(
     () => {
-      writePieceStageAmber(holder, meshes, intoTheWallNext ? intoTheWall : shortOfTheWall, rows);
+      writeAmber(intoTheWallNext ? intoTheWall : shortOfTheWall);
       intoTheWallNext = !intoTheWallNext;
     },
     { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },

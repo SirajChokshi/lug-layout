@@ -23,7 +23,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
-  WorldShardV2,
+  WorldShardV3,
   canonicalJson,
   readWorldFiles,
   noteShardEntry,
@@ -35,9 +35,12 @@ import {
   type WorldArchive,
   type WorldFiles,
   type WorldManifestV2,
+  type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
   type WorldIndexEntry,
+  importedSha256,
+  parseImportPath,
 } from "@brr/schema/world";
 import {
   WORLD_REPOSITORY,
@@ -57,9 +60,14 @@ import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import { starterImporter } from "../import/in-thread-importer.test-support.ts";
+import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
-import { sourceInstances, type SourceInstance } from "./source-orientation.test-support.ts";
+import {
+  importedInstances,
+  sourceInstances,
+  type SourceInstance,
+} from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -368,9 +376,13 @@ async function startEditor(
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const shipped = container.get(PART_BUNDLE_LOADER);
-  container
-    .rebind(PART_BUNDLE_LOADER)
-    .toConstantValue(new WithFixtureModels(shipped, [SYNTHETIC_BRICK]));
+  const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
+  container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+  container.rebind(MODEL_IMPORTER).toConstantValue(
+    starterImporter(loader, {
+      read: (partId) => loader.readPartConnectors(STANDARD, partId),
+    }),
+  );
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
@@ -453,7 +465,7 @@ function withMissingPart(files: ReadonlyMap<string, Uint8Array>): ReadonlyMap<st
     [...files].map(([name, bytes]) => {
       if (!name.startsWith("shards/")) return [name, bytes];
       const shard = decodedOrThrow(
-        decode(WorldShardV2, JSON.parse(decoder.decode(bytes)), name),
+        decode(WorldShardV3, JSON.parse(decoder.decode(bytes)), name),
         "the exported shard is invalid",
       );
       const placements = shard.placements.map((p) =>
@@ -758,18 +770,20 @@ async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   return files;
 }
 
-function starterContents(
-  files: ReadonlyMap<string, Uint8Array>,
-  world: string,
-): Omit<WorldFiles, "imports"> {
+function starterContents(files: ReadonlyMap<string, Uint8Array>, world: string): WorldFiles {
   const prefix = starterFilePath(world, "");
   const decoder = new TextDecoder();
-  const texts = new Map(
-    [...files]
-      .filter(([path]) => path.startsWith(prefix))
-      .map(([path, bytes]) => [path.slice(prefix.length), decoder.decode(bytes)]),
-  );
-  return decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  const texts = new Map<string, string>();
+  const imports: ImportedFile[] = [];
+  for (const [path, bytes] of files) {
+    if (!path.startsWith(prefix)) continue;
+    const name = path.slice(prefix.length);
+    const carried = parseImportPath(name);
+    if (carried) imports.push({ ...carried, bytes });
+    else texts.set(name, decoder.decode(bytes));
+  }
+  const read = decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  return { ...read, imports };
 }
 
 function jsonFile(files: ReadonlyMap<string, Uint8Array>, path: string): unknown {
@@ -900,11 +914,20 @@ function omrModelName(ref: string): string | null {
 async function sourcePlacedParts(
   container: Container,
   shards: ReadonlyArray<WorldShardV2>,
+  imports: ReadonlyArray<ImportedFile>,
 ): Promise<ReadonlyArray<string>> {
   const keys: string[] = [];
+  const decoder = new TextDecoder();
   for (const placement of shards.flatMap((shard) => shard.placements)) {
     const name = omrModelName(placement.ref);
-    if (name !== null) {
+    const sha256 = importedSha256(placement.ref);
+    const imported = imports.find((file) => file.sha256 === sha256);
+    if (imported) {
+      for (const instance of importedInstances(decoder.decode(imported.bytes))) {
+        const stored = instance.orientation.map((value) => Math.fround(value));
+        keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
+      }
+    } else if (name !== null) {
       const { source } = await modelSource(container, name);
       for (const instance of source) {
         const stored = instance.orientation.map((value) => Math.fround(value));
@@ -913,7 +936,9 @@ async function sourcePlacedParts(
     } else if (PART_REF.test(placement.ref)) {
       keys.push(orientationKey(placement.ref, quarterTurned(IDENTITY_ORIENTATION, placement.rot)));
     } else {
-      throw new Error(`starter placement ${placement.ref} is neither an OMR model nor a part`);
+      throw new Error(
+        `starter placement ${placement.ref} is neither an OMR model, a part nor a file the starter carries`,
+      );
     }
   }
   return keys;
@@ -950,9 +975,13 @@ async function consistSources(
   manifest: WorldManifestV2,
 ): Promise<ReadonlyArray<RigidBodySource>> {
   const bodies: RigidBodySource[] = [];
-  for (const consist of manifest.consists ?? []) {
-    const name = omrModelName(consist.ref);
-    if (name === null) throw new Error(`consist ${consist.ref} is not an OMR model`);
+  const vehicleRefs = (manifest.consists ?? []).flatMap((consist) => [
+    consist.ref,
+    ...(consist.coupled ?? []).map((vehicle) => vehicle.ref),
+  ]);
+  for (const ref of vehicleRefs) {
+    const name = omrModelName(ref);
+    if (name === null) throw new Error(`consist vehicle ${ref} is not an OMR model`);
     const walked = await modelSource(container, name);
     const riding = new Set<number>();
     for (const vehicle of walked.model.vehicles) {
@@ -1015,7 +1044,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
   });
 }, 120_000);
 
-it("draws every shipped starter's parts in the orientations their pinned LDraw sources give them, mirrored parts, standing trains and the figures beside them included", async () => {
+it("draws every shipped starter's parts in the orientations their sources give them: pinned OMR sets, the files the starter carries compiled offline from pinned LDraw files, coupled cars, mirrored parts and the figures beside trains included, and no suggested crossing ramp as a part", async () => {
   const files = await shippedStarterFiles();
   const shelf = decodedOrThrow(
     decode(StarterShelfV1, jsonFile(files, STARTER_SHELF_FILE), STARTER_SHELF_FILE),
@@ -1023,11 +1052,11 @@ it("draws every shipped starter's parts in the orientations their pinned LDraw s
   );
   const results: StarterOrientations[] = [];
   for (const { world } of shelf.starters) {
-    const { manifest, shards } = starterContents(files, world);
+    const { manifest, shards, imports } = starterContents(files, world);
     const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
     expect(await starters.open(world)).toBe(true);
-    const expected = tally(await sourcePlacedParts(container, shards));
+    const expected = tally(await sourcePlacedParts(container, shards, imports));
     const drawn = tally(drawnPlacedParts(backend, shards));
     const vehicles = unmatchedVehicles(backend, await consistSources(container, manifest));
     results.push({

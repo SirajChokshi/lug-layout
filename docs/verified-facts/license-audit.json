@@ -12,20 +12,20 @@
     "root": ""
   },
   "bundleClosure": {
-    "files": 2092,
+    "files": 2080,
     "licenses": {
-      "Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt": 145,
-      "Licensed under CC BY 4.0 : see CAreadme.txt": 1947
+      "Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt": 144,
+      "Licensed under CC BY 4.0 : see CAreadme.txt": 1936
     },
     "withoutLicense": [],
     "nonCaLicense": [],
     "unofficial": []
   },
   "auditClosure": {
-    "files": 487,
+    "files": 391,
     "licenses": {
       "Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt": 3,
-      "Licensed under CC BY 4.0 : see CAreadme.txt": 484
+      "Licensed under CC BY 4.0 : see CAreadme.txt": 388
     },
     "withoutLicense": [],
     "nonCaLicense": [],
@@ -46,7 +46,7 @@
   "ldcadShadow": {
     "licenseFileFirstLine": "Attribution-ShareAlike 4.0 International",
     "patchFileLicenses": {
-      "CC BY-SA 4.0, see LICENSE.md": 78
+      "CC BY-SA 4.0, see LICENSE.md": 26
     }
   },
   "parts": [

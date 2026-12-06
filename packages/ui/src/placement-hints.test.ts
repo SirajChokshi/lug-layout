@@ -117,6 +117,7 @@ function placing(
       waiting,
       pastStage: false,
       placement: hovered,
+      plan: [],
     },
   };
 }
