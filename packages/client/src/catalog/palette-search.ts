@@ -1,15 +1,19 @@
 import { inject, injectable } from "inversify";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
+import { idleTime } from "../edit/idle-time.ts";
 import {
   CATALOG_SEARCH,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_SEARCH,
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
+import { rankedRows, type CatalogRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
+import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
@@ -80,6 +84,7 @@ export interface PaletteSearchSnapshot {
   readonly sections: ReadonlyArray<PaletteSection>;
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
+  readonly ranked: ReadonlyArray<CatalogRow>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly status: CatalogSearchStatus;
@@ -129,6 +134,10 @@ function paletteFilter(tab: PaletteTab): PaletteFilter {
 function shownCategories(tab: PaletteTab): ReadonlyArray<PaletteCategory> {
   if (tab === "all") return PALETTE_CATEGORIES;
   return tab === "favorites" || tab === "parts" ? [] : [tab];
+}
+
+function ownRow(tab: PaletteTab, row: CatalogRow): boolean {
+  return tab === "parts" ? row.kind === "part" : row.kind === "item" || row.kind === "unplaceable";
 }
 
 function libraryCount(library: LibrarySearchView, searching: boolean): number | null {
@@ -250,6 +259,7 @@ export class PaletteSearch implements IPaletteSearch {
   private readonly listeners = new Set<() => void>();
   private filters: LibraryFilters;
   private state: PaletteSearchSnapshot;
+  private preparing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -259,9 +269,12 @@ export class PaletteSearch implements IPaletteSearch {
     @inject(LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(LIBRARY_FILTER_STORE) private readonly store: ILibraryFilterStore,
     @inject(OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
+    @inject(LIBRARY_PART_INDEX_SOURCE)
+    private readonly partIndex: Pick<ILibraryPartIndexSource, "prepare">,
   ) {
     this.filters = store.load();
     this.state = this.searched();
+    this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
@@ -322,8 +335,15 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private reindexed(): void {
+    this.prepareWhenListed();
     this.searchLibraries(this.currentQuery());
     this.update();
+  }
+
+  private prepareWhenListed(): void {
+    if (this.preparing || this.catalog.snapshot().catalog.length === 0) return;
+    this.preparing = true;
+    void idleTime().then(() => this.partIndex.prepare());
   }
 
   private update(): void {
@@ -351,10 +371,13 @@ export class PaletteSearch implements IPaletteSearch {
       return searching && tab !== "parts" ? found : [];
     };
     const hits = listed(results.hits);
-    const unplaceableHere = listed(unplaceable.search(parsed, filter)).flatMap(({ entry }) =>
-      skipped.filter((model) => model.item.id === entry.key),
+    const unplaceableHits = listed(unplaceable.search(parsed, filter)).flatMap(
+      ({ entry, quality }) =>
+        skipped.filter((model) => model.item.id === entry.key).map((model) => ({ model, quality })),
     );
+    const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
+    const libraryView = this.library.view();
     const shownCounts = new Map<PaletteTab, number>([
       ...[...results.counts].map(
         ([option, count]) =>
@@ -362,14 +385,27 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       ["favorites", localCount(index, "favorites", parsed, isFavorite)],
     ]);
-    const parts = libraryCount(this.library.view(), searching);
+    const parts = libraryCount(libraryView, searching);
     if (parts !== null) shownCounts.set("parts", parts);
     if (parts !== null && searching) shownCounts.set("all", (shownCounts.get("all") ?? 0) + parts);
     const countsForThisQuery = scope === "shared";
     const counts = countsForThisQuery
       ? shownCounts
       : this.perTabCounts(index, shownCounts, isFavorite);
-    const listsNoItems = hits.length === 0 && unplaceableHere.length === 0;
+    const rows = hits.map(({ entry, items, quality }) => {
+      const chosen = index.defaultItem(items, color);
+      return {
+        row: { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) },
+        quality,
+      };
+    });
+    const ranked = rankedRows({
+      items: rows,
+      unplaceable: unplaceableHits,
+      parts: searching && listsLibraryParts(tab) ? libraryView.hits : [],
+      sets: searching && listsOnDemandSets(tab) ? onDemandSets.hits : [],
+    });
+    const listsOwn = ranked.some((row) => ownRow(tab, row));
     return {
       query,
       searching,
@@ -380,13 +416,11 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       color,
       sections: shownCategories(tab).map((category) => section(catalog, category, color, names)),
-      hits: hits.map(({ entry, items }) => {
-        const chosen = index.defaultItem(items, color);
-        return { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) };
-      }),
+      hits: rows.map(({ row }) => row),
       unplaceable: unplaceableHere,
+      ranked,
       counts,
-      elsewhere: searching && countsForThisQuery && listsNoItems ? tabsMatching(counts, tab) : [],
+      elsewhere: searching && countsForThisQuery && !listsOwn ? tabsMatching(counts, tab) : [],
       status: results.status,
       library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
