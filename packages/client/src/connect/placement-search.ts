@@ -551,6 +551,7 @@ export class PlacementSearch implements IPlacementSearch {
   private leader: Placed | null = null;
   private readonly restingPlaced: Array<Placed | undefined> = [];
   private strandCandidates = new Int32Array(INITIAL_STRAND_CANDIDATES);
+  private readonly strandPartners = new Set<number>();
 
   private readonly ahead: OwnerOrder = (owner, than) => {
     const placed = this.placedAt(owner);
@@ -1060,13 +1061,13 @@ export class PlacementSearch implements IPlacementSearch {
     const across = 2 * window.cells + 1;
     const levels = 2 * window.plates + 1;
     let rest = key;
-    const j = rest % across;
+    const j = (rest % across) | 0;
     rest = (rest - j) / across;
-    const i = rest % across;
+    const i = (rest % across) | 0;
     rest = (rest - i) / across;
-    const level = rest % levels;
+    const level = (rest % levels) | 0;
     rest = (rest - level) / levels;
-    const turnRank = rest % TURN_KEYS;
+    const turnRank = (rest % TURN_KEYS) | 0;
     out.x = window.x + (i - window.cells) * STUD_LDU;
     out.z = window.z + (j - window.cells) * STUD_LDU;
     out.yPlates = window.yPlates + level - window.plates;
@@ -1281,7 +1282,8 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
-    const partners = new Set<number>();
+    const partners = this.strandPartners;
+    partners.clear();
     for (const [, placed] of removed) {
       this.solver.partMates(placed.model, placed.pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
