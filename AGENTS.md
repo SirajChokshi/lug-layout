@@ -33,7 +33,8 @@ packages/
   ui  workers/*         L5 (planned)
   engine-wasm           the one package of shipped Rust modules: builds crates/brick-compile-wasm into dist/brick-compile.wasm and crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app. Its only TypeScript is the build's publish step (src/publish.ts, Node built-ins), which renames each module into dist so builds running at once never collide. Only apps/web, tools/e2e and test-fixtures import it
   test-fixtures         test data, and engineModuleBytes() for tests and Node roots that load an engine module
-crates/                 brick-compile (lib), brick-compile-cli; -wasm (planned)
+crates/                 brick-compile (lib), brick-compile-cli
+                        brick-compile-wasm: the compiler module (wasm32-unknown-unknown) and its framed request and reply exports
                         brick-layout (lib): the layout engine core, generic LEGO lattice math with no app rules
                         brick-layout-wasm: the layout module (wasm32-unknown-unknown) and its numeric exports
                         brick-math (lib): exact numbers the engine is built on: sixteenth identification, exact decimals, ℤ[ζ₁₆], LDraw matrices, libm trig; its `constants.json` holds the units and the identification limit `@brr/schema` and `@brr/math` read
@@ -89,7 +90,7 @@ docs/                   architecture.md, verified-facts.md
 - `pnpm lint:boundaries` runs dependency-cruiser (`.dependency-cruiser.json`) against the §14.2 layer table; CI and `pnpm check` run it
 - `pnpm check:infra` runs `terraform fmt -check`, `init -backend=false` and `validate` on `infra/cloudflare` (needs Terraform ≥ 1.10); CI and `pnpm check` run it
 - `pnpm --filter @brr/catalog-api dev`, `load-release` and `measure` run the catalog Worker locally, load a release into D1 and R2, and measure it (see `apps/catalog-api/README.md`)
-- Later: `turbo run bench`, `turbo run wasm`
+- Later: `turbo run bench`
 
 Before you finish: `pnpm check` is green.
 

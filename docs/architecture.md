@@ -1068,8 +1068,8 @@ packages/
   domain/                 world/chunk store, placements, joins, track and road graph derivation, layout and plan rules, BOM engine, profiles
   sim/                    fixed-timestep simulation core (consists, routing, occupancy, later IDM-lite)
   catalog/                asset-bundle client: manifest, part records, connector tables, element-existence table, GLB loading
-  import/                 import pipeline orchestration around compile-wasm: resolve, badges, bake
-  compile-wasm/           generated wasm-bindgen output of crates/brick-compile (build artifact, not hand-written)
+  import/                 import pipeline orchestration around the compiler module: resolve, badges, bake
+  engine-wasm/            the shipped Rust modules, brick-compile.wasm and brick-layout.wasm, built by cargo into dist/ (build artifacts, not hand-written)
   render/                 SceneBackend interface, three.js backend, GPU buffer pools, look/post passes, plan overlay
   storage/                IndexedDB repositories (world shards, model blobs, collections, settings) and the asset cache
   rpc/                    typed worker message protocol, transferable typed-array envelopes, proxy helpers
@@ -1084,7 +1084,7 @@ packages/
 crates/
   brick-compile/          Rust: LDraw parse/flatten, BFC, normals, stud extraction, LODs, bake (lib)
   brick-compile-cli/      offline pipeline entry
-  brick-compile-wasm/     wasm-bindgen wrapper → packages/compile-wasm
+  brick-compile-wasm/     the compiler module: framed requests and replies over a small exported ABI, built into packages/engine-wasm
 tools/
   asset-pipeline/         Node CLI: fetch/pin inputs, attribution, Rebrickable → SQLite → shards, connector merge, OMR ingest, publish
 infra/
@@ -1114,7 +1114,7 @@ L0  math
 | `storage` | schema, inversify |
 | `rpc` | schema, inversify |
 | `sim` | math, schema, domain (graph types) |
-| `import` | math, schema, domain, catalog, compile-wasm |
+| `import` | math, schema, domain, catalog |
 | `client` | math, schema (`@brr/schema/decode`, bundle wire types and running-gear overrides, world files), domain, catalog, render, storage, rpc, plus *types only* from sim and import (it reaches them through worker proxies) |
 | `workers/*` | rpc plus their engine (`sim`, `import`, later `render`) and its dependencies, plus inversify. `workers/import-worker` also depends on `storage`, whose IndexedDB asset cache (`brr-assets`) holds the precompiled library-bake and connector records it reads; persistence runs in the main thread and the worker (§4). |
 | `ui` | client (service interfaces, tokens, view models), schema types |
@@ -1129,7 +1129,7 @@ L0  math
 - Only `client`, `workers/*`, `apps/web` and the L2 adapter packages `storage`, `render`, `catalog` and `rpc` import `inversify` (owner decision, 2026-11-16). Only `apps/web` and each worker entry **create containers**; they are the composition roots. `tools/e2e` is the one test-tooling composition root (owner ruling, 2026-11-19): it imports `inversify` and builds a container from `mainThreadModules`, rebinding only boundary tokens.
 - `ui` never imports `domain`, `render` or `storage` directly. It goes through `client`.
 - CI checks the boundaries with dependency-cruiser (§11 item 29, closed): one allow-list rule per package covering packages and third-party modules, global rules restricting `inversify` to the DI packages and `three` to `render`, and a rule failing any unresolvable import. `tsc --build` project references that mirror the table are still to come.
-- Turbo tasks: `build`, `typecheck`, `lint`, `test`, `bench`, `wasm` (cached and keyed on `crates/**`). `apps/web#build` depends on `^build` and `compile-wasm#wasm`.
+- Turbo tasks: `build`, `typecheck` and `test`, plus `e2e` and `e2e:library-bake` in `@brr/e2e`; `bench` comes later. `@brr/engine-wasm#build` compiles the Rust modules, cached on `crates/**`, the Cargo files and `rust-toolchain.toml`, and `apps/web#build` reaches it through `^build`.
 
 ### 14.3 Services and dependency injection
 - Application logic lives in **OOP service classes behind interfaces** (`ILayoutService`, `IPlanService`, `IBomService`, `ISimClient`, `IImportClient`, `ISceneBackend`, `IWorldRepository`, …). Pure engines from `domain` and `sim` are plain classes with constructor parameters, wrapped by services.
@@ -1159,7 +1159,7 @@ export class LayoutService implements ILayoutService {
 - Each thread owns **its own Inversify container**, built in its worker entry from that worker's modules. No singletons and no service instances are shared across threads.
   - **Main thread:** client, render (MVP), storage and ui-facing modules. Remote engines are bound to **proxy implementations** from `rpc`: `SIM_CLIENT → SimWorkerProxy`, `IMPORT_CLIENT → ImportWorkerProxy`.
   - **Sim worker:** `sim` engine, a track/road graph snapshot and a clock. It exposes `ISimEngine` over `rpc`.
-  - **Import worker:** `import`, `catalog` (read-only), compile-wasm, `storage`'s `assetCacheModule` (only the asset cache, shared with the main thread through IndexedDB; `storageModule` binds the same plus the main thread's repositories) and `catalog`'s `linkProgressModule` (only `LinkProgress`, which shares download progress with the other threads; `catalogModule` binds the same plus the main thread's catalog services). It exposes `IImportEngine`.
+  - **Import worker:** `import`, `catalog` (read-only), the compiler module (the app resolves `@brr/engine-wasm/brick-compile.wasm` and posts the compiled module to the worker), `storage`'s `assetCacheModule` (only the asset cache, shared with the main thread through IndexedDB; `storageModule` binds the same plus the main thread's repositories) and `catalog`'s `linkProgressModule` (only `LinkProgress`, which shares download progress with the other threads; `catalogModule` binds the same plus the main thread's catalog services). It exposes `IImportEngine`.
   - **Render worker (only if a measured budget needs it):** `render`, `catalog` and the OffscreenCanvas. The main thread then binds `SCENE_BACKEND → RenderWorkerProxy`.
 - Cross-thread traffic only goes through `rpc` messages:
   - typed request and response unions;
