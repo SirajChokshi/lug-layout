@@ -5,6 +5,7 @@ import { EditorPage } from "./editor-page.ts";
 
 const STRAIGHT = "ldraw:74746";
 const FX_CURVE = "fxbricks:FxTrackR56";
+const FX_BRICKS = "thirdparty-fxbricks";
 const STRAIGHT_STUDS = 16;
 const ZETA16_COEFFICIENTS = 8;
 const DISCLAIMER =
@@ -85,5 +86,6 @@ test("a hand-made world laying Fx track without allowing third-party parts, or w
 
   expect({ withoutFlag, flagFalse }).toEqual({ withoutFlag: REFUSAL, flagFalse: REFUSAL });
   expect((await editor.laidTrack()).map((piece) => piece.ref)).toEqual([STRAIGHT, FX_CURVE]);
+  await editor.chooseTrackSystem(FX_BRICKS);
   await expect(page.getByRole("checkbox", { name: /Third-party track/u })).toBeChecked();
 });
