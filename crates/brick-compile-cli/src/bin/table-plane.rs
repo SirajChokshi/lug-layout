@@ -4,10 +4,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
-    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, ShadowPatches,
-    ShadowSnaps,
-};
 use brick_compile::lattice::lattice_receptors;
 use brick_compile::table::{table_depth, table_footing, TableFooting};
 use brick_compile_cli::errata::{apply_omr_errata, PinnedModel};
@@ -16,6 +12,10 @@ use brick_compile_cli::shipped::{
 };
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+};
+use brick_extract::{
+    ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable, ShadowPatches,
+    ShadowSnaps,
 };
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::resolve_reference;
