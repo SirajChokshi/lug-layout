@@ -167,9 +167,9 @@ function groupPlan(group: HeldGroupGesture): ReadonlyArray<HeldPlanHint> {
   return group.kind === "train" ? NO_HELD_PLAN_HINTS : (group.plan ?? NO_HELD_PLAN_HINTS);
 }
 
-function groupTone<T extends PlacementTone>(group: HeldGroupGesture, placed: T): T | "warns" {
+function warnedTone<T extends PlacementTone>(placed: T, warned: boolean): T | "warns" {
   const placeable = placed === "fits" || placed === "mates";
-  return placeable && groupPlan(group).length > 0 ? "warns" : placed;
+  return placeable && warned ? "warns" : placed;
 }
 
 function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementFeedback {
@@ -186,13 +186,13 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
     if (left !== null && placement.accepted) {
       lines.push(line("leaves", `Unjoins from ${left.names} (${jointCount(left.joints)})`));
     }
-    const tone = groupTone(group, placed);
+    const tone = warnedTone(placed, plan.length > 0);
     if (tone === "warns") lines.push(line("plan", heldPlanText(plan)));
     return { tone, mode: placement.mode, lines };
   }
   if (group.refusal !== null)
     return { tone: "refused", mode, lines: [line("refusal", group.refusal)] };
-  const tone = groupTone(group, "fits");
+  const tone = warnedTone("fits", plan.length > 0);
   return { tone, mode, lines: tone === "warns" ? [line("plan", heldPlanText(plan))] : NO_LINES };
 }
 
@@ -516,9 +516,7 @@ export function queuedText({ x, z }: QueuedPlacementView): string {
 
 function heldTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
   if (view.pendingItem !== null) return "waiting";
-  const tone = placementTone(hover);
-  const placeable = tone === "fits" || tone === "mates";
-  return placeable && needsAttention(view, hover) ? "warns" : tone;
+  return warnedTone(placementTone(hover), needsAttention(view, hover));
 }
 
 function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolean {
@@ -703,10 +701,10 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
     if (placement) {
       const placed = placementTone({ refusal: group.refusal, placement });
       if (placed === "pending" || placed === "waiting") return { tone: null, hit: null, precise };
-      return { tone: groupTone(group, placed), hit: null, precise };
+      return { tone: warnedTone(placed, groupPlan(group).length > 0), hit: null, precise };
     }
     return {
-      tone: groupTone(group, group.refusal === null ? "fits" : "refused"),
+      tone: warnedTone(group.refusal === null ? "fits" : "refused", groupPlan(group).length > 0),
       hit: null,
       precise,
     };

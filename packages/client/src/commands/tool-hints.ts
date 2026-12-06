@@ -174,7 +174,7 @@ function planText(plan: ReadonlyArray<HeldPlanHint>): string {
   return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
 }
 
-function groupTone(tone: PlacementTone | undefined, fits: ToolTone): ToolTone {
+function hintTone(tone: PlacementTone | undefined, fits: ToolTone): ToolTone {
   if (tone === "refused") return "warn";
   return tone === "warns" ? "caution" : fits;
 }
@@ -209,7 +209,7 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "move":
       return {
-        tone: groupTone(tone, "select"),
+        tone: hintTone(tone, "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
@@ -222,7 +222,7 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "paste":
       return {
-        tone: groupTone(tone, "place"),
+        tone: hintTone(tone, "place"),
         title: `Pasting ${tallyText(drag)}`,
         detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
@@ -896,12 +896,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
-  const tone =
-    feedback?.tone === "refused"
-      ? "warn"
-      : feedback?.tone === "warns" || unsnapped
-        ? "caution"
-        : "place";
+  const tone = hintTone(feedback?.tone, unsnapped ? "caution" : "place");
   return {
     tone,
     title,
