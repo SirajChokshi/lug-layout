@@ -10,12 +10,15 @@ use std::thread;
 use std::time::Duration;
 
 use brick_compile::connect::{
-    mating_faces, Caps, Connector, ConnectorExtractor, Extraction, Gender, InferredFeatures, Issue,
-    Mate, MatingFace, PrimitiveConnectors, PrimitiveTable, Section, SectionShape,
-    SectionVocabulary, ShadowSnaps, Shape, SnapShape, Source, Status, Uninferred,
+    ConnectorExtractor, Extraction, InferredFeatures, Issue, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowSnaps, Uninferred,
 };
 use brick_compile::library::{resolve_reference, Lod};
 use brick_compile::model::bake_model;
+use brick_connect::{
+    mating_faces, Caps, Connector, Gender, Mate, MatingFace, Section, SectionShape, Shape,
+    SnapShape, Source, Status,
+};
 use brick_math::affine::Affine;
 use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, restored_library, MemoryLibrary};
