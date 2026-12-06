@@ -15,8 +15,22 @@ const QUARTER_TURN = 1;
 const ONE_PEG = 1;
 const OVERVIEW_ZOOM = 120;
 const TILTS_TOWARD_TOP_DOWN = 4;
+const TILT_STEP_PX = 52;
 const ZOOM_IN_STEPS = 3;
 const ZOOM_IN_STEP = -120;
+
+async function tiltTowardTopDown(page: Page): Promise<void> {
+  const box = await page.locator("canvas.scene").boundingBox();
+  if (!box) throw new Error("the scene canvas has no box to drag the view from");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(x, y + TILTS_TOWARD_TOP_DOWN * TILT_STEP_PX, {
+    steps: TILTS_TOWARD_TOP_DOWN,
+  });
+  await page.mouse.up({ button: "right" });
+}
 
 async function frameTheFigure(editor: EditorPage, at: LatticePoint): Promise<void> {
   for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(at, ZOOM_IN_STEP);
@@ -69,7 +83,7 @@ test("a library torso with arms seats on both hip pegs of library hips and legs 
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM);
-  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
+  await tiltTowardTopDown(page);
   await editor.placeAt(BASEPLATE, LEGS_AT);
   await editor.escape();
   await editor.searchPalette(HIPS_AND_LEGS.number);
@@ -105,7 +119,7 @@ test("a user's own figure files built from the library's printed hips and legs a
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   await editor.zoom(OVERVIEW_ZOOM);
-  for (let tilt = 0; tilt < TILTS_TOWARD_TOP_DOWN; tilt++) await editor.press("Shift+ArrowUp");
+  await tiltTowardTopDown(page);
   const legsFile = test.info().outputPath("my-printed-legs.ldr");
   const torsoFile = test.info().outputPath("my-torso-with-arms.ldr");
   await writeFile(
