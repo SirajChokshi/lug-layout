@@ -9970,9 +9970,10 @@ it("rests a user's file that seats on nothing by the grid offset most of its upr
 
 const MY_SHED_FILE = "my-shed.mpd";
 const STUDIO_STYLE_COPY = "60581 - 3001.dat";
+const PINNED_LIBRARY_PARTS = new URL("../../../../.cache/ldraw/parts/", import.meta.url);
 
 async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
-  const official = await readFile(new URL("3001.dat", AUDITED_PARTS), "utf8");
+  const official = await readFile(new URL("3001.dat", PINNED_LIBRARY_PARTS), "utf8");
   return new TextEncoder().encode(
     [
       `0 FILE ${MY_SHED_FILE}`,
