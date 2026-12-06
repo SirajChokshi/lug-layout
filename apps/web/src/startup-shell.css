@@ -126,12 +126,6 @@
   margin: 0 0 0 auto;
 }
 
-.startup-legal a {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: var(--control-min-size);
-}
-
 @media (max-width: 1339px) {
   .startup-shell {
     --left-column: 248px;

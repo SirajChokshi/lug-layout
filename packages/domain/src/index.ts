@@ -674,10 +674,11 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
+export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   CANDIDATE_GAP,
   CANDIDATE_HEADING,
@@ -744,16 +745,19 @@ export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   VolumeIndex,
   FootprintGrid,
+  NearFootprints,
   CELL_BOX_INTS,
   HEIGHT_BOX_INTS,
   NO_OVERLAP,
   NO_PART_INSTANCE,
   firstOverlap,
   firstOverlapFrom,
+  overlapsAt,
   type CellParts,
   type CellVolumes,
   type OverlapHit,
   type OwnerFilter,
+  type OwnerSkip,
   type PairExcuse,
   type VolumeHit,
 } from "./volume-index.ts";

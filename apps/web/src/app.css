@@ -289,7 +289,8 @@ footer {
   margin: 0 0 0 auto;
 }
 
-.status-legal a {
+.status-legal a,
+.startup-legal a {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--control-min-size);
@@ -780,7 +781,7 @@ footer {
 }
 
 .layer-table th:last-child {
-  width: calc(var(--control-height-sm) * 2 + var(--space-2));
+  width: calc(var(--control-min-size) * 2 + var(--space-2));
 }
 
 @media (pointer: coarse) {
@@ -823,8 +824,8 @@ footer {
 }
 
 .layer-order button {
-  min-width: var(--control-height-sm);
-  height: var(--control-height-sm);
+  min-width: var(--control-min-size);
+  height: var(--control-min-size);
   padding: 0;
 }
 
@@ -954,7 +955,7 @@ footer {
   box-sizing: border-box;
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
@@ -1470,7 +1471,7 @@ button.plan-issue:hover {
   min-width: 0;
   height: var(--control-height-sm);
   padding: 0 var(--space-3);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
@@ -1909,7 +1910,7 @@ button.plan-issue:hover {
   box-sizing: border-box;
   width: 100%;
   height: var(--control-height-sm);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
@@ -3236,7 +3237,7 @@ footer a {
 
 .sheet-layers {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1) var(--space-3);
   margin: var(--space-3) 0;
   padding: var(--space-3);
@@ -3270,10 +3271,4 @@ footer a {
   margin: var(--space-2) 0 0;
   color: var(--text-secondary);
   font-size: var(--text-caption);
-}
-
-@media (pointer: coarse) {
-  .sheet-layers {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

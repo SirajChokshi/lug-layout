@@ -15,6 +15,7 @@ import type {
 import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
+import { heldPlanText, type HeldPlanHint } from "../edit/held-plan-hint.ts";
 import type { LeftJoinView } from "../edit/placement-hover.ts";
 import type { TablePress } from "../edit/table-tool.ts";
 import {
@@ -172,6 +173,15 @@ export function selectionFilterText(filter: SelectionFilter): string | null {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+function planText(plan: ReadonlyArray<HeldPlanHint>): string {
+  return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
+}
+
+function hintTone(tone: PlacementTone | undefined, fits: ToolTone): ToolTone {
+  if (tone === "refused") return "warn";
+  return tone === "warns" ? "caution" : fits;
+}
+
 function trackEnds(joins: number): string {
   return counted(joins, "track end", "track ends");
 }
@@ -180,12 +190,18 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
+function pasteDetail(trackJoins: number, plan: ReadonlyArray<HeldPlanHint>): string | null {
+  const parts = trackJoins > 0 ? [`Joins ${trackEnds(trackJoins)}`] : [];
+  if (plan.length > 0) parts.push(heldPlanText(plan));
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
 function leavesText(leaves: ReadonlyArray<LeftJoinView>): string {
   const left = leftJoins(leaves);
   return left === null ? "" : ` · unjoins from ${left.names}`;
 }
 
-function gestureView(drag: GestureView): HintView {
+function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
   switch (drag.kind) {
     case "box":
       return {
@@ -196,11 +212,11 @@ function gestureView(drag: GestureView): HintView {
       };
     case "move":
       return {
-        tone: drag.refusal === null ? "select" : "warn",
+        tone: hintTone(tone, "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -209,10 +225,9 @@ function gestureView(drag: GestureView): HintView {
       };
     case "paste":
       return {
-        tone: drag.refusal === null ? "place" : "warn",
+        tone: hintTone(tone, "place"),
         title: `Pasting ${tallyText(drag)}`,
-        detail:
-          drag.refusal ?? (drag.trackJoins > 0 ? `Joins ${trackEnds(drag.trackJoins)}` : null),
+        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -1009,12 +1024,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const said = byPointer ? [] : lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
-  const tone =
-    feedback?.tone === "refused"
-      ? "warn"
-      : feedback?.tone === "warns" || unsnapped
-        ? "caution"
-        : "place";
+  const tone = hintTone(feedback?.tone, unsnapped ? "caution" : "place");
   return {
     tone,
     title,
@@ -1177,7 +1187,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return snapshot.noteTool ? noteView(snapshot.noteTool) : NOTE_TOOL_STARTING;
     case "select": {
       const { selection } = snapshot;
-      if (snapshot.gesture) return gestureView(snapshot.gesture);
+      if (snapshot.gesture) return gestureView(snapshot.gesture, placementFeedback(snapshot)?.tone);
       const primary = selection?.primary;
       if (primary?.kind === "train") {
         return {
