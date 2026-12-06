@@ -1248,6 +1248,52 @@ it("leaves the past-the-stage amber off each refused piece of a track drag, its 
   });
 });
 
+it("leaves the past-the-stage amber off a refused piece's stud by the stud's own mark when the studs don't follow the part order, and keeps it on the rest", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  const studColors = Uint16Array.of(GLOW, CHROME_SILVER, PLASTIC_RED);
+  backend.setGhost(
+    {
+      ...coloured(Uint16Array.of(PLASTIC_RED, GLOW, CHROME_SILVER)),
+      studs: {
+        count: studColors.length,
+        primitiveIndex: new Uint8Array(studColors.length),
+        colorIndex: studColors,
+        matrices: Float32Array.from(Array.from(studColors, () => IDENTITY).flat()),
+      },
+    },
+    null,
+    {
+      sprites: [],
+      parts: Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN, GHOST_PART_WARNED),
+      studs: Uint8Array.of(GHOST_PART_PLAIN, GHOST_PART_WARNED, GHOST_PART_REFUSED),
+    },
+  );
+  backend.placeGhost(160, 0, 0, 0);
+  backend.setGhostVerdict(null);
+
+  expect(
+    ghostInstanceAmber(backend)
+      .map(
+        ({ color, kind, amber }) =>
+          `${COLOR_NAMES.get(color)} ${kind}: ${amber ? "amber" : "no amber"}`,
+      )
+      .toSorted(),
+  ).toEqual([
+    "chrome part: amber",
+    "chrome stud: amber",
+    "glow part: amber",
+    "glow stud: amber",
+    "red part: no amber",
+    "red stud: no amber",
+  ]);
+});
+
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {
   const rebuiltOnArrival = edgeBackend();
   rebuiltOnArrival.forceTier("mid");
