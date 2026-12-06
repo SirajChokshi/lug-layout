@@ -58,6 +58,10 @@ export class SparseFinder implements PartNamingFinder {
     this.finder.clear();
   }
 
+  reach(): number {
+    return this.finder.reach();
+  }
+
   placedChanged(): void {
     this.finder.placedChanged();
   }

@@ -97,6 +97,7 @@ class Backend implements ISceneBackend {
       adapter: "none",
       backgroundSrgb: 0,
       look: NO_LOOK,
+      shadows: false,
     };
   }
   setPalette(): void {}
@@ -123,6 +124,7 @@ class Backend implements ISceneBackend {
   setGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
+  setShadows(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {
     this.aimX = x;

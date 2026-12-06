@@ -465,8 +465,8 @@ export type KernelClearance =
       readonly zLdu: number;
     };
 
-const CLEAR: KernelClearance = { kind: "clear" };
-const UNSURE: KernelClearance = { kind: "unsure" };
+const CLEARANCE_CLEAR: KernelClearance = { kind: "clear" };
+const CLEARANCE_UNSURE: KernelClearance = { kind: "unsure" };
 
 function boxCount(boxes: Float64Array): number {
   if (boxes.length % ENVELOPE_BOX_FLOATS !== 0) {
@@ -1124,9 +1124,9 @@ export class LayoutKernel {
       case WORK_PENDING:
         return null;
       case ENVELOPE_CLEAR:
-        return CLEAR;
+        return CLEARANCE_CLEAR;
       case ENVELOPE_UNSURE:
-        return UNSURE;
+        return CLEARANCE_UNSURE;
       case ENVELOPE_CONFLICT: {
         const floats = this.memoryFloats();
         const words = this.memoryWords();

@@ -97,6 +97,10 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     this.kernel.sparseClear(this.finder);
   }
 
+  reach(): number {
+    return this.classes.reach();
+  }
+
   placedChanged(): void {
     this.kernel.sparseChanged(this.finder);
   }
