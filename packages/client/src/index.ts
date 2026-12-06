@@ -170,6 +170,7 @@ export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   freeTableName,
@@ -368,6 +369,7 @@ export {
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
 export type {
   ISwitchRoutes,
   SwitchRouteLegView,
@@ -389,7 +391,6 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
-export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,

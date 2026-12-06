@@ -38,6 +38,7 @@ import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
 import { PaletteDrag } from "./catalog/palette-drag.ts";
 import { LocalStoragePaletteMemoryStore, PaletteMemoryService } from "./catalog/palette-memory.ts";
+import { LocalStorageViewPreferencesStore } from "./view/view-preferences.ts";
 import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
 import { LocalStorageTrackBrushStore } from "./edit/track-brush-store.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -165,6 +166,7 @@ import {
   THUMBNAIL_RENDERER,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
+  VIEW_PREFERENCES_STORE,
   SMART_TRACK_STORE,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
@@ -324,6 +326,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_PREFETCH).to(PalettePrefetch).inSingletonScope();
   bind(PALETTE).to(Palette).inSingletonScope();
   bind(PANEL_LAYOUT_STORE).to(LocalStoragePanelLayoutStore).inSingletonScope();
+  bind(VIEW_PREFERENCES_STORE).to(LocalStorageViewPreferencesStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();

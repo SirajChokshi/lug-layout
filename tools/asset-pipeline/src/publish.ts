@@ -9,6 +9,7 @@ import {
   CrosswalkFile,
   decodePlanGlyph,
   ElementExistenceFile,
+  encodeCatalogPack,
   FarMeshGltfDocument,
   GltfDocument,
   type HashedFileRef,
@@ -33,6 +34,7 @@ import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
+import { constants as zlib, gzipSync } from "node:zlib";
 import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
@@ -47,6 +49,7 @@ export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 export const LIBRARY_FILES_FILE = "library-files.json";
 export const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
+const CATALOG_PACK_FILE = "catalog-pack.bin";
 const GLB_MAGIC = 0x46546c67;
 const GLB_JSON_LENGTH_OFFSET = 12;
 const GLB_JSON_OFFSET = 20;
@@ -488,6 +491,19 @@ export async function publishBundle(
     await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
   }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
+  const catalogContents = await Promise.all(
+    manifest.catalogParts
+      .flatMap(({ shape, glyph }) => (glyph === undefined ? [shape] : [shape, glyph]))
+      .map(async ({ file }) => {
+        const name = publishedName(renamed, file);
+        return [name, await readFile(join(directory, name))] as const;
+      }),
+  );
+  await writeFile(
+    join(directory, CATALOG_PACK_FILE),
+    gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
+  );
+  await publish(CATALOG_PACK_FILE);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [
     ["connectors", manifest.connectors.file],
     ["connectivity", manifest.connectivity.file],
@@ -539,7 +555,8 @@ export async function publishBundle(
     connectivity: { file: requiredPack(packs, "connectivity") },
     connectors: { file: requiredPack(packs, "connectors") },
   };
-  const body = { ...addressed, connectorPacks, inputs };
+  const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
+  const body = { ...addressed, connectorPacks, catalogPack, inputs };
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);

@@ -224,6 +224,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: {
         plastic: false,
         gtao: false,
@@ -252,6 +253,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
