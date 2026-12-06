@@ -1,5 +1,6 @@
 export interface KernelPolicy {
   readonly kernel: ReadonlyArray<string>;
+  readonly other: ReadonlyArray<string>;
   readonly allowed: ReadonlyArray<string>;
 }
 
@@ -8,8 +9,18 @@ export interface PackageFacts {
   readonly procMacro: boolean;
 }
 
+export interface CrateGraph {
+  readonly members: ReadonlyArray<string>;
+  readonly packages: ReadonlyMap<string, PackageFacts>;
+  readonly trees: ReadonlyMap<string, ReadonlyArray<string>>;
+}
+
+export type PolicyList = "kernel" | "other";
+
 export type GraphViolation =
-  | { readonly kind: "missing-kernel"; readonly crate: string }
+  | { readonly kind: "unclassified"; readonly crate: string }
+  | { readonly kind: "classified-twice"; readonly crate: string }
+  | { readonly kind: "missing"; readonly crate: string; readonly list: PolicyList }
   | { readonly kind: "proc-macro"; readonly crate: string; readonly dependency: string }
   | { readonly kind: "app-crate"; readonly crate: string; readonly dependency: string }
   | { readonly kind: "unlisted"; readonly crate: string; readonly dependency: string };
@@ -25,6 +36,31 @@ export function treePackages(output: string): ReadonlyArray<string> {
   return [...names];
 }
 
+function classificationViolations(
+  policy: KernelPolicy,
+  members: ReadonlyArray<string>,
+): GraphViolation[] {
+  const kernel = new Set(policy.kernel);
+  const other = new Set(policy.other);
+  const present = new Set(members);
+  const violations: GraphViolation[] = [];
+  for (const crate of members) {
+    if (kernel.has(crate) && other.has(crate)) violations.push({ kind: "classified-twice", crate });
+    else if (!kernel.has(crate) && !other.has(crate))
+      violations.push({ kind: "unclassified", crate });
+  }
+  const lists: ReadonlyArray<[PolicyList, ReadonlyArray<string>]> = [
+    ["kernel", policy.kernel],
+    ["other", policy.other],
+  ];
+  for (const [list, crates] of lists) {
+    for (const crate of crates) {
+      if (!present.has(crate)) violations.push({ kind: "missing", crate, list });
+    }
+  }
+  return violations;
+}
+
 function dependencyViolation(
   crate: string,
   dependency: string,
@@ -37,21 +73,20 @@ function dependencyViolation(
   return { kind: "unlisted", crate, dependency };
 }
 
-export function kernelViolations(
-  policy: KernelPolicy,
-  packages: ReadonlyMap<string, PackageFacts>,
-  trees: ReadonlyMap<string, ReadonlyArray<string>>,
-): GraphViolation[] {
+export function kernelViolations(policy: KernelPolicy, graph: CrateGraph): GraphViolation[] {
   const permitted = new Set([...policy.kernel, ...policy.allowed]);
-  const violations: GraphViolation[] = [];
+  const present = new Set(graph.members);
+  const violations = classificationViolations(policy, graph.members);
   for (const crate of policy.kernel) {
-    if (packages.get(crate)?.workspace !== true) {
-      violations.push({ kind: "missing-kernel", crate });
-      continue;
-    }
-    for (const dependency of trees.get(crate) ?? []) {
+    if (!present.has(crate)) continue;
+    for (const dependency of graph.trees.get(crate) ?? []) {
       if (dependency === crate) continue;
-      const violation = dependencyViolation(crate, dependency, packages.get(dependency), permitted);
+      const violation = dependencyViolation(
+        crate,
+        dependency,
+        graph.packages.get(dependency),
+        permitted,
+      );
       if (violation !== null) violations.push(violation);
     }
   }

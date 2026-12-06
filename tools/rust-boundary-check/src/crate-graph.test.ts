@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { kernelViolations, treePackages, type PackageFacts } from "./crate-graph.ts";
+import {
+  kernelViolations,
+  treePackages,
+  type KernelPolicy,
+  type PackageFacts,
+} from "./crate-graph.ts";
 
-const POLICY = { kernel: ["brick-math", "brick-geom"], allowed: ["libm", "brick-tablegen"] };
+const POLICY: KernelPolicy = {
+  kernel: ["brick-math", "brick-geom"],
+  other: ["brick-tablegen", "brick-outcome"],
+  allowed: ["libm", "brick-tablegen"],
+};
 const WORKSPACE: PackageFacts = { workspace: true, procMacro: false };
 const REGISTRY: PackageFacts = { workspace: false, procMacro: false };
 const PROC_MACRO: PackageFacts = { workspace: false, procMacro: true };
 
+const MEMBERS = ["brick-math", "brick-geom", "brick-tablegen", "brick-outcome"];
 const PACKAGES = new Map<string, PackageFacts>([
   ["brick-math", WORKSPACE],
   ["brick-geom", WORKSPACE],
@@ -16,12 +26,16 @@ const PACKAGES = new Map<string, PackageFacts>([
   ["serde_derive", PROC_MACRO],
 ]);
 
-function violationsWith(geomDependencies: ReadonlyArray<string>, policy = POLICY) {
+function violationsWith(
+  geomDependencies: ReadonlyArray<string>,
+  policy = POLICY,
+  members = MEMBERS,
+) {
   const trees = new Map<string, ReadonlyArray<string>>([
     ["brick-math", ["brick-math", "libm", "brick-tablegen"]],
     ["brick-geom", ["brick-geom", "brick-math", "libm", ...geomDependencies]],
   ]);
-  return kernelViolations(policy, PACKAGES, trees);
+  return kernelViolations(policy, { members, packages: PACKAGES, trees });
 }
 
 describe("treePackages", () => {
@@ -39,7 +53,7 @@ describe("treePackages", () => {
 });
 
 describe("kernelViolations", () => {
-  it("accepts kernel crates that depend only on lower kernel crates and the allowlist", () => {
+  it("accepts kernel crates that depend only on kernel crates and the allowlist", () => {
     expect(violationsWith([])).toEqual([]);
   });
 
@@ -58,8 +72,21 @@ describe("kernelViolations", () => {
     ]);
   });
 
-  it("refuses a listed kernel crate the workspace doesn't have, so a typo can't skip the check", () => {
-    const policy = { ...POLICY, kernel: [...POLICY.kernel, "brick-sold"] };
-    expect(violationsWith([], policy)).toEqual([{ kind: "missing-kernel", crate: "brick-sold" }]);
+  it("fails closed on a workspace crate the policy doesn't classify, so a new kernel crate can't go unchecked", () => {
+    expect(violationsWith([], POLICY, [...MEMBERS, "brick-facts"])).toEqual([
+      { kind: "unclassified", crate: "brick-facts" },
+    ]);
+  });
+
+  it("refuses a crate classified twice, and a listed crate the workspace doesn't have", () => {
+    const policy = {
+      ...POLICY,
+      kernel: [...POLICY.kernel, "brick-sold"],
+      other: [...POLICY.other, "brick-geom"],
+    };
+    expect(violationsWith([], policy)).toEqual([
+      { kind: "classified-twice", crate: "brick-geom" },
+      { kind: "missing", crate: "brick-sold", list: "kernel" },
+    ]);
   });
 });

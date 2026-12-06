@@ -7,6 +7,18 @@
     "brick-extract",
     "brick-solid"
   ],
+  "other": [
+    "brick-compile",
+    "brick-compile-cli",
+    "brick-compile-wasm",
+    "brick-layout",
+    "brick-layout-wasm",
+    "brick-outcome",
+    "brick-plugin",
+    "brick-tablegen",
+    "brick-track",
+    "lug-engine"
+  ],
   "allowed": [
     "brick-tablegen",
     "autocfg",
