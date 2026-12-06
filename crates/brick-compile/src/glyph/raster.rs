@@ -5,10 +5,10 @@ use super::{
     resolve_color, Glyph, GlyphError, MAX_COLORS, MAX_PIXELS, MAX_SIDE_PIXELS, PIXELS_PER_STUD,
     SAMPLES_PER_PIXEL_SIDE,
 };
-use crate::mesh::Mesh;
 use brick_math::affine::Affine;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::units::STUD_LDU;
+use brick_solid::mesh::Mesh;
 
 const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
 const PIXEL_SIXTEENTHS: i64 = STUD_SIXTEENTHS / PIXELS_PER_STUD as i64;

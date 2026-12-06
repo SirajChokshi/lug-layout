@@ -4,8 +4,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::lattice::lattice_receptors;
-use brick_compile::table::{table_depth, table_footing, TableFooting};
 use brick_compile_cli::errata::{apply_omr_errata, PinnedModel};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
@@ -22,6 +20,8 @@ use brick_ldraw::library::resolve_reference;
 use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_ldraw::Lod;
 use brick_math::exact::Exact;
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::table::{table_depth, table_footing, TableFooting};
 use serde_json::{json, Value};
 
 const LDRAW_NAMESPACE: &str = "ldraw";
