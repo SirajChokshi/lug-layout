@@ -90,6 +90,29 @@ class Withdrawal {
     return count;
   }
 
+  forget(owner: number, model: ModelConnectors, pose: LatticePose): boolean {
+    for (let k = 0; k < this.count; k++) {
+      const at = k * POSE_INTS;
+      if (
+        this.owners[k] !== owner ||
+        this.models[k] !== model ||
+        this.poses[at + POSE_X] !== pose.x ||
+        this.poses[at + POSE_Z] !== pose.z ||
+        this.poses[at + POSE_Y_PLATES] !== pose.yPlates ||
+        this.poses[at + POSE_ROT] !== pose.rot
+      ) {
+        continue;
+      }
+      this.owners.copyWithin(k, k + 1, this.count);
+      this.poses.copyWithin(at, at + POSE_INTS, this.count * POSE_INTS);
+      this.models.splice(k, 1);
+      this.count--;
+      if (this.count === 0) this.owed = false;
+      return true;
+    }
+    return false;
+  }
+
   ownerAt(k: number): number {
     return this.owners[k] ?? 0;
   }
@@ -174,6 +197,11 @@ export class ConnectionSolver {
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    if (this.withdrawal.owed && this.withdrawal.forget(owner, model, pose)) {
+      this.placedRevision++;
+      for (let f = 0; f < this.finders.length; f++) this.finders[f]?.placedChanged();
+      return;
+    }
     this.reinsertWithdrawn();
     this.placedRevision++;
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.remove(model, pose, owner);
