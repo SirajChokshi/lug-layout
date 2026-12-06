@@ -1,5 +1,5 @@
-use crate::flatten::{ReferenceSpan, Triangle};
 use crate::technic::is_circular_primitive;
+use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, IDENTIFY_LDU};
 
