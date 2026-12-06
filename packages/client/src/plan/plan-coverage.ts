@@ -28,7 +28,7 @@ export type RuleCoverage =
   | { readonly kind: "nothingToCheck" };
 
 export interface PlanRuleRow {
-  readonly rule: CheckedPlanRuleId;
+  readonly rule: ShownRuleId;
   readonly label: string;
   readonly failingLabel: string;
   readonly coverage: RuleCoverage;
@@ -77,6 +77,18 @@ function acrossSeams(scope: (contents: PlanContents) => CoverageScope) {
     contents.seams > 0 ? scope(contents) : NOTHING_IN_SCOPE;
 }
 
+function modelsAndTrackScope(contents: PlanContents): CoverageScope {
+  const scopes = [
+    modelScope(contents),
+    scopeOf(contents.trackPieces, "track piece", "track pieces"),
+  ].filter(({ count }) => count > 0);
+  if (scopes.length === 0) return NOTHING_IN_SCOPE;
+  return {
+    count: scopes.reduce((sum, { count }) => sum + count, 0),
+    text: scopes.map(({ text }) => text).join(" and "),
+  };
+}
+
 function roadScope(contents: PlanContents): CoverageScope {
   return scopeOf(contents.roadCells, "road edge cell", "road edge cells");
 }
@@ -103,6 +115,14 @@ function reachGap(contents: PlanContents): Gap {
     : { count: contents.placements, why: "needs tables and a reach limit to measure from" };
 }
 
+const FOLDED_INTO = { trackSeam: "seam" } as const satisfies Partial<
+  Record<CheckedPlanRuleId, CheckedPlanRuleId>
+>;
+
+type FoldedRuleId = keyof typeof FOLDED_INTO;
+
+type ShownRuleId = Exclude<CheckedPlanRuleId, FoldedRuleId>;
+
 const CHECKED_RULES = {
   footprint: { label: "Room and tables", failing: "Room and table problems", scope: roomScope },
   crossesRegion: {
@@ -124,9 +144,9 @@ const CHECKED_RULES = {
     gap: noTrainMeasured,
   },
   seam: {
-    label: "Models clear of seams",
-    failing: "Models across table seams",
-    scope: acrossSeams(modelScope),
+    label: "Clear of seams",
+    failing: "Across table seams",
+    scope: acrossSeams(modelsAndTrackScope),
   },
   reach: { label: "Within reach", failing: "Out of reach", scope: placementScope, gap: reachGap },
   overlap: { label: "No overlaps", failing: "Overlaps", scope: modelScope, gap: notMeasuredYet },
@@ -164,19 +184,26 @@ const CHECKED_RULES = {
     failing: "Track off the tables",
     scope: trackScope,
   },
-  trackSeam: {
-    label: "Track clear of seams",
-    failing: "Track across seams",
-    scope: acrossSeams(trackScope),
-  },
-} satisfies Record<CheckedPlanRuleId, CheckedRule>;
+} satisfies Record<ShownRuleId, CheckedRule>;
 
-function isCheckedRule(rule: string): rule is CheckedPlanRuleId {
+function isShownRule(rule: string): rule is ShownRuleId {
   return rule in CHECKED_RULES;
 }
 
-const CHECKED_RULE_IDS: ReadonlyArray<CheckedPlanRuleId> =
-  Object.keys(CHECKED_RULES).filter(isCheckedRule);
+function isFoldedRule(rule: string): rule is FoldedRuleId {
+  return rule in FOLDED_INTO;
+}
+
+const SHOWN_RULE_IDS: ReadonlyArray<ShownRuleId> = Object.keys(CHECKED_RULES).filter(isShownRule);
+
+function rulesOfCheck(check: ShownRuleId): ReadonlyArray<CheckedPlanRuleId> {
+  return [
+    check,
+    ...Object.keys(FOLDED_INTO)
+      .filter(isFoldedRule)
+      .filter((rule) => FOLDED_INTO[rule] === check),
+  ];
+}
 
 const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
@@ -262,8 +289,8 @@ export function planCoverage(plans: IPlanService, planId: string): PlanCoverage 
   const issues = plans.issues(planId);
   const contents = plans.contents(planId);
   const byRule = Map.groupBy(issues, (issue) => issue.rule);
-  const rules = CHECKED_RULE_IDS.map((rule): PlanRuleRow => {
-    const ruleIssues = byRule.get(rule) ?? NO_ISSUES;
+  const rules = SHOWN_RULE_IDS.map((rule): PlanRuleRow => {
+    const ruleIssues = rulesOfCheck(rule).flatMap((folded) => byRule.get(folded) ?? NO_ISSUES);
     const definition: CheckedRule = CHECKED_RULES[rule];
     return {
       rule,
