@@ -6,15 +6,16 @@ import {
   ModelConnectors,
   SnapMating,
   SnapShapes,
+  SparseConnectorFinder,
   type KernelHeld,
   type LatticePose,
   type LayoutKernel,
-  type PlacementNamingFinder,
 } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { SparseFinder } from "../connect/sparse-finder.ts";
 import { StudFinder } from "../connect/stud-finder.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
@@ -29,12 +30,49 @@ const POSES = 16;
 const QUARTER_TURNS = 4;
 const STUD_LDU = 20;
 const NEAR = { min: [-4000, -4000, -4000], max: [4000, 4000, 4000] } as const;
-const PLACED_PLATE = "ldraw:3958";
-const HELD_BRICK = "ldraw:3001";
-const PLATE_OWNER = 7;
+const HALF_STUD_LDU = 10;
+const PLACED_OWNER = 7;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as const;
-const ON_THE_PLATE: LatticePose = { x: 0, z: 0, yPlates: 3, rot: 0 };
-const TURNED_ON_THE_PLATE: LatticePose = { x: STUD_LDU, z: STUD_LDU, yPlates: 3, rot: 1 };
+
+interface CountsMates {
+  insert(model: ModelConnectors, pose: LatticePose, owner: number): void;
+  placedChanged(): void;
+  count(model: ModelConnectors, pose: LatticePose): number;
+}
+
+interface SwitchesToKernel extends CountsMates {
+  readonly onKernel: boolean;
+  useKernel(kernel: LayoutKernel): void;
+}
+
+interface MateCountCase {
+  readonly placed: string;
+  readonly held: string;
+  readonly poses: readonly [LatticePose, LatticePose];
+  readonly oracle: (mating: SnapMating) => CountsMates;
+  readonly finder: (mating: SnapMating) => SwitchesToKernel;
+}
+
+const STUDS_UNDER_A_BRICK_ON_A_PLATE: MateCountCase = {
+  placed: "ldraw:3958",
+  held: "ldraw:3001",
+  poses: [
+    { x: 0, z: 0, yPlates: 3, rot: 0 },
+    { x: STUD_LDU, z: STUD_LDU, yPlates: 3, rot: 1 },
+  ],
+  oracle: (mating) => new LatticeStudFinder(mating),
+  finder: (mating) => new StudFinder(mating),
+};
+const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
+  placed: "ldraw:3001",
+  held: "ldraw:3001",
+  poses: [
+    { x: HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 0 },
+    { x: -HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 1 },
+  ],
+  oracle: (mating) => new SparseConnectorFinder(mating),
+  finder: (mating) => new SparseFinder(mating),
+};
 
 async function kernelHoldingAPartWithNoFaces(): Promise<LayoutKernel> {
   const layout = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
@@ -58,10 +96,52 @@ async function officialModel(part: string, mating: SnapMating): Promise<ModelCon
   );
 }
 
-function studMates(finder: PlacementNamingFinder, plate: ModelConnectors, brick: ModelConnectors) {
-  finder.insert(plate, { x: 0, z: 0, yPlates: 0, rot: 0 }, PLATE_OWNER);
+function matesAt(
+  finder: CountsMates,
+  placed: ModelConnectors,
+  held: ModelConnectors,
+  poses: ReadonlyArray<LatticePose>,
+): number[] {
+  finder.insert(placed, { x: 0, z: 0, yPlates: 0, rot: 0 }, PLACED_OWNER);
   finder.placedChanged();
-  return [finder.count(brick, ON_THE_PLATE), finder.count(brick, TURNED_ON_THE_PLATE)];
+  return poses.map((pose) => finder.count(held, pose));
+}
+
+async function measuredMateCounts(test: MateCountCase) {
+  const mating = new SnapMating(new SnapShapes());
+  const placed = await officialModel(test.placed, mating);
+  const held = await officialModel(test.held, mating);
+  const finder = test.finder(mating);
+  finder.useKernel(await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))));
+  const expected = matesAt(test.oracle(mating), placed, held, test.poses);
+  const first = matesAt(finder, placed, held, test.poses);
+  const [here, there] = test.poses;
+  let pose = here;
+  let fewest = Number.POSITIVE_INFINITY;
+  const count = (): void => {
+    pose = pose === here ? there : here;
+    fewest = Math.min(fewest, finder.count(held, pose));
+  };
+
+  const bytesPerCall = medianBytesPerCall(count);
+  const constructed = await typedArraysConstructedDuring(() => {
+    for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
+  });
+
+  return {
+    expected,
+    measured: { bytesPerCall, constructed, onKernel: finder.onKernel, first, fewest },
+  };
+}
+
+function withoutAllocating(expected: ReadonlyArray<number>) {
+  return {
+    bytesPerCall: 0,
+    constructed: 0,
+    onKernel: true,
+    first: expected,
+    fewest: Math.min(...expected),
+  };
 }
 
 function heldAt(x: number, rot: number): KernelHeld {
@@ -127,31 +207,15 @@ it("counts what a held part joins at a batch of poses into the caller's buffer w
 });
 
 it("counts a held model's stud mates on the layout module's stud lattice without allocating, with inlining off", async () => {
-  const mating = new SnapMating(new SnapShapes());
-  const plate = await officialModel(PLACED_PLATE, mating);
-  const brick = await officialModel(HELD_BRICK, mating);
-  const studs = new StudFinder(mating);
-  studs.useKernel(await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))));
-  const expected = studMates(new LatticeStudFinder(mating), plate, brick);
-  const first = studMates(studs, plate, brick);
-  let pose = ON_THE_PLATE;
-  let fewest = Number.POSITIVE_INFINITY;
-  const count = (): void => {
-    pose = pose === ON_THE_PLATE ? TURNED_ON_THE_PLATE : ON_THE_PLATE;
-    fewest = Math.min(fewest, studs.count(brick, pose));
-  };
+  const { expected, measured } = await measuredMateCounts(STUDS_UNDER_A_BRICK_ON_A_PLATE);
 
-  const bytesPerCall = medianBytesPerCall(count);
-  const constructed = await typedArraysConstructedDuring(() => {
-    for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
-  });
+  expect(measured).toEqual(withoutAllocating(expected));
+  expect(Math.min(...expected)).toBeGreaterThan(0);
+});
 
-  expect({ bytesPerCall, constructed, onKernel: studs.onKernel, first, fewest }).toEqual({
-    bytesPerCall: 0,
-    constructed: 0,
-    onKernel: true,
-    first: expected,
-    fewest: Math.min(...expected),
-  });
+it("counts a held model's mates on the layout module's sparse finder without allocating, with inlining off", async () => {
+  const { expected, measured } = await measuredMateCounts(STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE);
+
+  expect(measured).toEqual(withoutAllocating(expected));
   expect(Math.min(...expected)).toBeGreaterThan(0);
 });
