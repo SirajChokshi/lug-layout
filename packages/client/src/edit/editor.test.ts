@@ -24157,6 +24157,13 @@ function flatPier(plates: number): string {
   return `track-pier-2x2-${plates}-plates-flat.ldr`;
 }
 
+async function storedPierNumbers(
+  repository: MemoryRepository,
+  name: string,
+): Promise<ReadonlyArray<number> | undefined> {
+  return (await repository.importNumbers([name])).get(name);
+}
+
 function studPierTitle(plates: number): string {
   return `Track pier 2 x 4, ${plates} plates`;
 }
@@ -24259,7 +24266,7 @@ it("prepares the stud pier a raised straight and the flat-topped pier a raised c
     piers: placedImports(editor).length,
   };
   await vi.waitFor(async () =>
-    expect(await repository.importNumbers(flatPier(higher))).toHaveLength(1),
+    expect(await storedPierNumbers(repository, flatPier(higher))).toHaveLength(1),
   );
   const placedPiers = [
     ...new Set(placedImports(editor).map((pier) => importedSha256(pier.ref))),
@@ -24286,9 +24293,9 @@ it("prepares the stud pier a raised straight and the flat-topped pier a raised c
     [flatPierTitle(higher), studPierTitle(higher)].toSorted(),
   );
   expect(preparedPiers(catalog)).toEqual(everyHeight.toSorted());
-  expect(await repository.importNumbers(studPier(higher))).toHaveLength(1);
-  expect(await repository.importNumbers(studPier(PIER_PLATES))).toEqual([]);
-  expect(await repository.importNumbers(flatPier(PIER_PLATES))).toEqual([]);
+  expect(await storedPierNumbers(repository, studPier(higher))).toHaveLength(1);
+  expect(await storedPierNumbers(repository, studPier(PIER_PLATES))).toEqual([]);
+  expect(await storedPierNumbers(repository, flatPier(PIER_PLATES))).toEqual([]);
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
@@ -24780,7 +24787,7 @@ it("builds, lists and stores no flat-topped pier under a raised straight whose s
   ]);
   expect(laidHeights(editor)).toEqual([[PIER_PLATES, 0]]);
   expect(pierImportLabels(editor)).toEqual([]);
-  expect(await repository.importNumbers(flatPier(PIER_PLATES))).toEqual([]);
+  expect(await storedPierNumbers(repository, flatPier(PIER_PLATES))).toEqual([]);
   expect(flatPiers(editor)).toEqual([]);
   expect(placedImports(editor).map((model) => model.ref)).toEqual([ring]);
   expect(editor.snapshot().track?.unsupported).toBe(1);
