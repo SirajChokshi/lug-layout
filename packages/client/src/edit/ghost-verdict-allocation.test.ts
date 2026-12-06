@@ -3,6 +3,8 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   SCENE_BACKEND,
   type BackendInfo,
+  type ChunkInstances,
+  type GhostGlyphs,
   type GhostVerdict,
   type ISceneBackend,
   type LookSettings,
@@ -14,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 
@@ -32,7 +34,18 @@ const USERS_WALL = [
   "1 14 80 -48 0 1 0 0 0 1 0 0 0 1 3007.dat",
   "",
 ].join("\n");
+const SHORT_WALL = "my-short-wall.ldr";
+const USERS_SHORT_WALL = [
+  `0 ${SHORT_WALL}, a user's own three-brick wall of official parts`,
+  `0 Name: ${SHORT_WALL}`,
+  "0 Author: lug-layout test",
+  "1 1 -80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 2 80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "",
+].join("\n");
 const PAST_THE_STAGE_LDU = 300;
+const REBUILD_WINDOW_CALLS = 1_000;
 const RAY_HEIGHT_LDU = 10_000;
 const WINDOW_CALLS = 10_000;
 const WARM_WINDOWS = 20;
@@ -117,7 +130,7 @@ async function startOnTheRealBackend() {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend, aim };
+  return { editor, backend, aim, container };
 }
 
 async function holdingASecondWallPastTheStage() {
@@ -157,6 +170,48 @@ const ALLOCATES_NOTHING: ReadonlyArray<HeapAllocation> = Array.from({ length: WI
   collections: 0,
 }));
 
+interface ShownGhost {
+  readonly instances: ChunkInstances;
+  readonly glyphs: GhostGlyphs | null;
+}
+
+function windowsRebuilding(
+  backend: ISceneBackend,
+  ghosts: ReadonlyArray<ShownGhost>,
+): ReadonlyArray<HeapAllocation> {
+  let call = 0;
+  return allocationWindows(
+    () => {
+      const ghost = ghosts[call % ghosts.length];
+      backend.setGhost(ghost?.instances ?? null, null, ghost?.glyphs ?? null);
+      call++;
+    },
+    { windowCalls: REBUILD_WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+  );
+}
+
+async function importedItem(editor: Editor, name: string, ldraw: string): Promise<string> {
+  expect(await editor.importModelFile({ name, bytes: new TextEncoder().encode(ldraw) })).toBe(true);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error(`${name} didn't import`);
+  return item;
+}
+
+async function heldGhostOf(
+  editor: Editor,
+  backend: ISceneBackend,
+  item: string,
+): Promise<ShownGhost> {
+  const shown = vi.spyOn(backend, "setGhost");
+  await chosen(editor, item);
+  editor.pointerMove(0, 0);
+  const [instances, , glyphs] = shown.mock.lastCall ?? [];
+  shown.mockRestore();
+  if (!instances) throw new Error(`holding ${item} showed no ghost`);
+  return { instances, glyphs: glyphs ?? null };
+}
+
 it("changes the verdict on a held user's wall past the stage, refused to warned and back, with and without a hit box, whole or on a sixteenths band, repeats it and clears it, and changes it with nothing held, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
   const { editor, backend, wall } = await holdingASecondWallPastTheStage();
   const held = { placements: editor.snapshot().placements, holding: editor.snapshot().activeItem };
@@ -189,4 +244,40 @@ it("changes the verdict on a held user's wall past the stage, refused to warned 
     clearedAndBack: ALLOCATES_NOTHING,
     nothingHeld: ALLOCATES_NOTHING,
   });
+}, 240_000);
+
+it("rebuilds the held ghost from a user's six-brick wall to a user's three-brick wall and back, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
+  const { editor, backend, aim } = await startOnTheRealBackend();
+  const wall = await importedItem(editor, WALL, USERS_WALL);
+  const shortWall = await importedItem(editor, SHORT_WALL, USERS_SHORT_WALL);
+  aim.x = PAST_THE_STAGE_LDU;
+  const held = [
+    await heldGhostOf(editor, backend, wall),
+    await heldGhostOf(editor, backend, shortWall),
+  ];
+
+  expect({
+    parts: held.map(({ instances }) => instances.count),
+    rebuilt: windowsRebuilding(backend, held),
+  }).toEqual({ parts: [6, 3], rebuilt: ALLOCATES_NOTHING });
+}, 240_000);
+
+it("rebuilds the ghost between two of a 9V drag's previews, four pieces and seven, curves and a straight, allocating nothing in either generation once warm, in every measured window, with inlining off", async () => {
+  const { backend, container } = await startOnTheRealBackend();
+  const drawing = container.get(TRACK_WORLD).drawing();
+  if (!drawing) throw new Error("the editor has no track drawing");
+  const previewTo = (x: number, z: number): ShownGhost => {
+    drawing.beginDrag(-400, -600, -400, -600);
+    drawing.moveDrag(x, z);
+    const ghost = drawing.ghost();
+    drawing.cancelDrag();
+    if (!ghost) throw new Error(`a drag to ${x}, ${z} previews nothing`);
+    return { instances: ghost.instances, glyphs: ghost.glyphs };
+  };
+  const previews = [previewTo(800, 0), previewTo(1600, 400)];
+
+  expect({
+    pieces: previews.map(({ instances }) => instances.count),
+    rebuilt: windowsRebuilding(backend, previews),
+  }).toEqual({ pieces: [4, 7], rebuilt: ALLOCATES_NOTHING });
 }, 240_000);
