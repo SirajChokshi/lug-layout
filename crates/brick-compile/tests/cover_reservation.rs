@@ -6,8 +6,8 @@ use std::path::Path;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, PartSpan};
 use brick_compile::cover::{CellsCause, CellsTooLarge, CoverShard};
-use brick_compile::model::ModelInstance;
 use brick_compile::{compile_part, CompileError, CompileOptions};
+use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
 use brick_math::units;
 use common::{fixture_library, MemoryLibrary};

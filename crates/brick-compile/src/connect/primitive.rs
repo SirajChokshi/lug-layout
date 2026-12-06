@@ -3,10 +3,10 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::ldraw::{self, Line};
-use crate::library::{resolve_reference, Library, Lod};
-use crate::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
-use crate::pieces::{PieceMap, PieceNumbering};
+use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
+use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 

@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 brick-connect.workspace = true
+brick-geom.workspace = true
+brick-ldraw.workspace = true
 brick-math.workspace = true
 num-bigint.workspace = true
 miniz_oxide.workspace = true

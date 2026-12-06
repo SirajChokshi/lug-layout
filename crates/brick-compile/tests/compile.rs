@@ -6,11 +6,12 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::compile::{stud_primitives_from_table, RollingMode};
-use brick_compile::flatten::{FlattenError, INHERIT_COLOR};
 use brick_compile::inline::compare_inline_part;
-use brick_compile::malformed::{Malformation, MalformedGeometry};
 use brick_compile::technic::{Line, Pin, TechnicPart};
-use brick_compile::{compile_part, CompileError, CompileOptions, Library, Lod, TechnicPrimitives};
+use brick_compile::{compile_part, CompileError, CompileOptions, TechnicPrimitives};
+use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR};
+use brick_ldraw::malformed::{Malformation, MalformedGeometry};
+use brick_ldraw::{Library, Lod};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use common::{fixture_library, MemoryLibrary};

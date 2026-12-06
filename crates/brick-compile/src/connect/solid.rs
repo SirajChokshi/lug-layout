@@ -6,15 +6,15 @@ use std::rc::Rc;
 
 use super::depth_bands::DepthBands;
 use super::profile::Point;
-use crate::circle::{
+use brick_geom::circle::{
     approximate_span, certainly_uncovered, contains as arc_contains,
     covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns, span,
     wraps as arc_wraps, Approximate, ApproximateSpan, ArcSpan, Bearing, Direction, Junction,
     ATAN2_SLACK, TURNS,
 };
-use crate::flatten::{ExactTriangle, Triangle};
-use crate::homogeneous::{clip_between, ray_crosses, touches_origin, Homogeneous};
-pub use crate::round::{plan_axes, RoundShape};
+use brick_geom::homogeneous::{clip_between, ray_crosses, touches_origin, Homogeneous};
+use brick_ldraw::flatten::{ExactTriangle, Triangle};
+pub use brick_ldraw::round::{plan_axes, RoundShape};
 use brick_math::affine::Vec3;
 use brick_math::exact::{Decimal, Exact, ExactVec3};
 use brick_math::trig::planar_length;
