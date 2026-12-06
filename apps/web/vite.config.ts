@@ -26,6 +26,7 @@ const REVALIDATE = "no-cache";
 const DISCLAIMER_SLOT = "%TRADEMARK_DISCLAIMER%";
 const BUNDLE_POINTER_FILE = "current/latest.json";
 const EDITOR_LOD_DIRECTORY = "standard/";
+const POINTED_MANIFEST_FILE = /^manifest\.[0-9a-f]{16}\.json$/u;
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
   "&": "&amp;",
   "<": "&lt;",
@@ -41,7 +42,7 @@ function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
   const base = new URL(bundleBaseUrl.replace(/\/?$/u, "/"));
   const pointer = JSON.stringify(new URL(BUNDLE_POINTER_FILE, base).href);
   const manifests = JSON.stringify(new URL(EDITOR_LOD_DIRECTORY, base).href);
-  const warmUp = `fetch(${pointer}).then((r) => r.ok ? r.json() : null).then((p) => /^manifest\\.[0-9a-f]{16}\\.json$/.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
+  const warmUp = `fetch(${pointer}).then((r) => (r.ok ? r.json() : null)).then((p) => ${POINTED_MANIFEST_FILE}.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
   return [
     {
       tag: "link",
@@ -135,8 +136,9 @@ const bundleCacheHeaders: Plugin = {
   },
 };
 
-function servesRemoteBundle(env: Record<string, string>): boolean {
-  const remote = ABSOLUTE_HTTP_URL.test(env["VITE_BUNDLE_BASE_URL"] ?? "");
+function remoteBundleBaseUrl(env: Record<string, string>): string | null {
+  const base = env["VITE_BUNDLE_BASE_URL"] ?? "";
+  const remote = ABSOLUTE_HTTP_URL.test(base);
   if (process.env["VERCEL"] && !remote) {
     throw new Error("Vercel builds load the part bundle from R2: set VITE_BUNDLE_BASE_URL");
   }
@@ -145,7 +147,7 @@ function servesRemoteBundle(env: Record<string, string>): boolean {
       "VITE_BUNDLE_MANIFEST_FILE must name a published manifest for when current/latest.json can't be read: manifest_file in infra/cloudflare/bundle-fallback.json",
     );
   }
-  return remote;
+  return remote ? base : null;
 }
 
 function ldrawLibraryPublished(): boolean {
@@ -167,14 +169,15 @@ function requireRemoteLdrawLibrary(env: Record<string, string>): void {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, appRoot, "VITE_");
   requireRemoteLdrawLibrary(env);
-  const remote = servesRemoteBundle(env);
-  const shell = startupShell(remote ? (env["VITE_BUNDLE_BASE_URL"] ?? null) : null);
+  const remoteBundle = remoteBundleBaseUrl(env);
+  const shell = startupShell(remoteBundle);
   return {
-    plugins: remote
-      ? [react(), wasmModulesBuilt, bundleCacheHeaders, shell]
-      : [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell],
+    plugins:
+      remoteBundle === null
+        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
+        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
     worker: { plugins: () => [wasmModulesBuilt] },
-    publicDir: remote ? false : assetBundleRoot,
+    publicDir: remoteBundle === null ? assetBundleRoot : false,
     build: {
       target: "es2022",
       assetsInlineLimit: (file: string) =>
