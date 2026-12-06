@@ -25,6 +25,7 @@ import {
   mat4,
   materialColor,
   materialEmissive,
+  materialOpacity,
   mix,
   modelViewMatrix,
   mrt,
@@ -39,6 +40,7 @@ import {
 } from "three/tsl";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
 import { studDetailAt } from "./stud-detail.ts";
@@ -340,6 +342,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly hatch: Node<"float"> | null = null,
     private readonly emissiveOver: EmissiveOver | null = null,
   ) {}
 
@@ -466,6 +469,7 @@ export class PlasticMaterials {
     let material = cache.get(key);
     if (!material) {
       material = create();
+      if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
       this.applyTint(material);
       this.applyPass(material);
       this.tinted.push(material);
