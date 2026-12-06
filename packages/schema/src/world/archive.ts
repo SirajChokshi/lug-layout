@@ -76,8 +76,9 @@ export interface PlacedRefs {
 export function referencedImports(
   shards: ReadonlyArray<PlacedRefs>,
   consists: ReadonlyArray<ConsistRecordV1>,
+  kept: ReadonlyArray<string> = [],
 ): ReadonlySet<string> {
-  const referenced = new Set<string>();
+  const referenced = new Set<string>(kept);
   const refs = [
     ...shards.flatMap((shard) => shard.placements.map((placement) => placement.ref)),
     ...consists.flatMap((consist) => [

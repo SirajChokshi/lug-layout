@@ -9623,6 +9623,60 @@ const HALF_TURN = 2;
 const WORKER_CRASH = "the import worker crashed";
 const FAILED_STUD_CHECK = "the stud cover bake stopped";
 const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
+const MY_FAILS_LATER_FILE = "my-fails-later-brick.ldr";
+
+class FailsLaterStudCheckImporter implements IModelImporter {
+  private readonly gate = Promise.withResolvers<void>();
+
+  constructor(
+    private readonly inner: IModelImporter,
+    private readonly failFile: string,
+  ) {}
+
+  async warmCompiler(): Promise<void> {}
+
+  release(): void {
+    this.gate.resolve();
+  }
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (fileName !== this.failFile) return result;
+    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
+    const { bake, report, studio: _studio, ...shape } = result;
+    const { studCover: _studCover, ...placement } = bake;
+    onPlaced?.({
+      ...shape,
+      sections: report.sections,
+      fileInstanceCount: report.instanceCount,
+      refusedConnectorRecords: report.refusedConnectorRecords,
+      bake: placement,
+    });
+    await this.gate.promise;
+    throw new Error(FAILED_STUD_CHECK);
+  }
+
+  importStudio(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
+  }
+
+  studioSource(fileName: string): Promise<StudioSource> {
+    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+}
 
 class FailingStudCheckImporter implements IModelImporter {
   constructor(private readonly inner: IModelImporter) {}
@@ -10034,6 +10088,109 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
   });
 }, 120_000);
 
+it("records a user's off-lattice parts in the saved import report through a stud check, and shows them when the file is announced again", async () => {
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(
+      new InThreadModelImporter(
+        bound.get(PART_BUNDLE_LOADER),
+        servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+      ),
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+  });
+  const bytes = await shedWithEmbeddedCopy();
+  const importing = editor.importModelFile({ name: MY_SHED_FILE, bytes });
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 1);
+  (importer as StudsLandLaterImporter | null)?.release();
+  expect(await importing).toBe(true);
+  await snapshotWhen(editor, (snapshot) => snapshot.studChecks === 0);
+  const live = editor.snapshot().modelImport;
+  const item = live?.item;
+  if (!item) throw new Error("the shed didn't import");
+  expect(live?.status).toBe("placeable");
+  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
+
+  expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes })).toBe(true);
+  expect(editor.snapshot().modelImport?.offLattice).toEqual(live?.offLattice);
+}, 120_000);
+
+it("records a user's off-lattice parts in the saved import report when the model's stud check fails, not only in the live Import report", async () => {
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new FailingStudCheckImporter(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+      );
+  });
+  const item = await importUserFile(
+    editor,
+    MY_STRAY_BRICK_FILE,
+    usersBricks(MY_STRAY_BRICK_FILE, [
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const live = editor.snapshot().modelImport;
+  expect(live?.status).toBe("check-failed");
+  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
+}, 120_000);
+
+it("records a failed import's off-lattice list from its own report, not a later import's live list, when its check fails with no report", async () => {
+  let failing: FailsLaterStudCheckImporter | null = null;
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    failing = new FailsLaterStudCheckImporter(
+      new InThreadModelImporter(
+        bound.get(PART_BUNDLE_LOADER),
+        servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+      ),
+      MY_FAILS_LATER_FILE,
+    );
+    bound.rebind(MODEL_IMPORTER).toConstantValue(failing);
+  });
+  expect(
+    await editor.importModelFile({
+      name: MY_FAILS_LATER_FILE,
+      bytes: usersBricks(MY_FAILS_LATER_FILE, [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    }),
+  ).toBe(true);
+  const failingItem = editor.snapshot().modelImport?.item;
+  if (!failingItem) throw new Error("the failing import didn't announce");
+
+  const laterBytes = await shedWithEmbeddedCopy();
+  expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes: laterBytes })).toBe(true);
+  const later = await snapshotWhen(
+    editor,
+    (snapshot) =>
+      snapshot.modelImport?.item !== failingItem &&
+      (snapshot.modelImport?.offLattice.length ?? 0) > 0,
+  );
+  const laterOffLattice = later.modelImport?.offLattice;
+  expect(laterOffLattice?.length ?? 0).toBeGreaterThan(0);
+
+  (failing as FailsLaterStudCheckImporter | null)?.release();
+  await snapshotWhen(
+    editor,
+    (snapshot) => snapshot.importReports.get(failingItem)?.status === "check-failed",
+  );
+  const failed = editor.snapshot().importReports.get(failingItem);
+  expect(failed?.offLattice).not.toEqual(laterOffLattice);
+  expect(failed?.offLattice.length ?? -1).toBe(0);
+}, 120_000);
+
 const OUT_OF_ASSIST_REACH_LDU = 400;
 
 function placementOf(result: ImportResult): PlacedImport {
@@ -10370,6 +10527,98 @@ it("places an import while its studs are checked, offers none of them to the sta
   });
   expect(drawnPending - (editor.snapshot().studs?.drawn ?? 0)).toBe(2 * covered);
   expect(posesOf(editor)).toEqual(posesPending);
+}, 120_000);
+
+it("counts a kept, unplaced import once across a fill drag of several copies while its reopen stud check is still running, keeping the count through undo and redo", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, backend } = await pierEditor(repository, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
+    timeout: 60_000,
+  });
+  const before = editor.snapshot().studChecks;
+  const placementsBefore = editor.snapshot().placements;
+  await chosen(editor, mine);
+  dragFill(editor, backend, [0, 0], [1300, 10]);
+  const copies = editor.snapshot().placements - placementsBefore;
+  const whilePending = editor.snapshot().studChecks;
+  editor.undo(0);
+  editor.redo(0);
+  const afterUndoRedo = editor.snapshot().studChecks;
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  expect(copies).toBeGreaterThan(1);
+  expect({ before, whilePending, afterUndoRedo }).toEqual({
+    before: 0,
+    whilePending: 1,
+    afterUndoRedo: 1,
+  });
+}, 120_000);
+
+function pierEditorOnDb(factory: IDBFactory, loads: PierEditorLoads = {}) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    const inThread = new InThreadModelImporter(loader, records);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(loads.importer?.(inThread) ?? inThread);
+    bound.rebind(INDEXED_DB).toConstantValue(factory);
+  });
+}
+
+it("counts a kept, unplaced import once when a kit commit places it while its reopen stud check is still running, rather than skipping it", async () => {
+  const factory = new IDBFactory();
+  const first = await pierEditorOnDb(factory);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  placerNow(first.editor, first.backend)(mine, 0, 256);
+  selectFromSide(first.editor, first.backend, 0, 256);
+  const kitSaved = await first.editor.saveKit("Pier kit", "personal");
+  if (kitSaved === null) throw new Error(`kit not saved: ${first.editor.snapshot().fileError}`);
+  selectFromSide(first.editor, first.backend, 0, 256);
+  first.editor.deleteSelection(0);
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, backend } = await pierEditorOnDb(factory, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
+    timeout: 60_000,
+  });
+  const [heldKit] = editor.snapshot().kits;
+  if (!heldKit) throw new Error("the kit wasn't listed on reopen");
+  const before = editor.snapshot().studChecks;
+  if (!(await editor.placeKit(heldKit.id))) {
+    throw new Error(`placeKit failed: ${editor.snapshot().fileError}`);
+  }
+  clickGround(editor, backend, 0, 256);
+  const whilePending = editor.snapshot().studChecks;
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  expect({ before, whilePending }).toEqual({ before: 0, whilePending: 1 });
 }, 120_000);
 
 async function checkingImport(
@@ -24144,6 +24393,83 @@ function trackNotHeld(piece: number): string {
   return `Train Track 9V Straight #${piece} isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.`;
 }
 
+it("keeps a user's own imported model that was never placed in the library only, so reopening a world takes no stud-seat check and draws no plan issue for it even while its studs are still loading", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  const firstPlans = first.container.get(PLAN_SERVICE);
+  const { planId } = firstPlans.drawTable({ minX: -320, minZ: -320, maxX: 320, maxZ: 320 });
+  await vi.waitFor(() => expect(firstPlans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, container } = await pierEditor(repository, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  const plans = container.get(PLAN_SERVICE);
+  await vi.waitFor(() => expect(plans.plans()).toHaveLength(1));
+  const reopened = plans.plans()[0]?.id ?? "";
+  await vi.waitFor(() => expect(plans.unmeasuredCount(reopened)).toBe(0), { timeout: 60_000 });
+  const whileLoading = {
+    studChecks: editor.snapshot().studChecks,
+    issues: planVerdict(plans, reopened),
+    listed: listedLabel(editor, mine),
+  };
+  (studs as StudsLandLaterImporter | null)?.release();
+
+  expect(whileLoading).toEqual({
+    studChecks: 0,
+    issues: { unmeasured: 0, unsupported: [], blocking: 0 },
+    listed: "my-viaduct-pier.ldr",
+  });
+});
+
+it("counts a kept, unplaced import in the stud checks once the user places it while its reopen stud check is still running, and clears the count when the studs land", async () => {
+  const repository = new MemoryRepository();
+  const first = await pierEditor(repository);
+  await placer(first.editor, first.backend)(BASEPLATE, 0, 0);
+  await first.editor.importModelFile({
+    name: "my-viaduct-pier.ldr",
+    bytes: new TextEncoder().encode(MY_PIER),
+  });
+  const mine = first.editor.snapshot().modelImport?.item ?? "";
+  await vi.waitFor(() => expect(first.editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(first.editor.snapshot().world?.save).toBe("saved"));
+
+  let studs: StudsLandLaterImporter | null = null;
+  const { editor, backend } = await pierEditor(repository, {
+    importer: (inThread) => {
+      studs = new StudsLandLaterImporter(inThread);
+      return studs;
+    },
+  });
+  await vi.waitFor(() => expect(listedLabel(editor, mine)).toBe("my-viaduct-pier.ldr"), {
+    timeout: 60_000,
+  });
+  const before = {
+    studChecks: editor.snapshot().studChecks,
+    placements: editor.snapshot().placements,
+  };
+  const placed = placerNow(editor, backend)(mine, 0, 0);
+  const afterPlace = editor.snapshot().studChecks;
+  (studs as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+
+  expect({ before: before.studChecks, placed: placed.placements, afterPlace }).toEqual({
+    before: 0,
+    placed: before.placements + 1,
+    afterPlace: 1,
+  });
+});
+
 it("counts a reopened plan's raised track over a user's own pier as not measured yet, never as held, while the track's support parts and then the piers' stud seats load, and once they land gives each piece its real verdict: held on the user's pier, unsupported where its generated pier was taken away", async () => {
   const repository = new MemoryRepository();
   const first = await pierEditor(repository);
@@ -26896,6 +27222,73 @@ describe("names and owners", () => {
         },
         undo: 'name and owner of group "Maria\'s street"',
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
+      },
+    });
+  }, 240_000);
+});
+
+function importedSha256(item: string): string {
+  return item.slice("import:".length);
+}
+
+describe("imported models kept with the world", () => {
+  it("keeps a user's imported model the world doesn't place through a reopen and an export, and keeps each model's import report reachable from its placement after the reopen", async () => {
+    const indexedDb = new IDBFactory();
+    const start = () =>
+      startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(INDEXED_DB).toConstantValue(indexedDb);
+      });
+    const { editor, backend, container } = await start();
+    const repository = container.get(WORLD_REPOSITORY);
+    const corner = await importUserFile(
+      editor,
+      "my-corner.mpd",
+      userFileWithOwnPart("my-corner.mpd", CC_BY_4),
+    );
+    const straight = await importUserFile(
+      editor,
+      "my-straight.mpd",
+      userFileWithOwnPart("my-straight.mpd", CC_BY_4),
+    );
+    await placer(editor, backend)(straight, 0, 0);
+    const kept = async () => {
+      const [entry] = await repository.list();
+      const read = entry ? await repository.read(entry.id) : null;
+      return read?.ok ? (read.value.manifest.models ?? []) : [];
+    };
+    await vi.waitFor(async () =>
+      expect(await kept()).toEqual([importedSha256(corner), importedSha256(straight)].toSorted()),
+    );
+
+    const reopened = await start();
+    const catalog = reopened.editor.snapshot().catalog.map((item) => item.id);
+    selectAt(reopened.editor, reopened.backend, 0, 0);
+    const selected = reopened.editor.snapshot().selection?.primary.item;
+    const report = selected ? reopened.editor.snapshot().importReports.get(selected) : undefined;
+    const exported = await repository.readArchive((await reopened.editor.exportWorld()).bytes);
+
+    expect({
+      listed: [corner, straight].map((item) => catalog.includes(item)),
+      selected,
+      report: report && {
+        file: report.file,
+        status: report.status,
+        reported: report.report !== null,
+      },
+      exported: exported.ok && {
+        models: exported.value.manifest.models,
+        files: exported.value.imports.map((file) => file.name).toSorted(),
+      },
+    }).toEqual({
+      listed: [true, true],
+      selected: straight,
+      report: { file: "my-straight.mpd", status: "placeable", reported: true },
+      exported: {
+        models: [importedSha256(corner), importedSha256(straight)].toSorted(),
+        files: ["my-corner.mpd", "my-straight.mpd"],
       },
     });
   }, 240_000);

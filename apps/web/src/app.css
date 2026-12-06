@@ -3126,6 +3126,15 @@ footer a {
   min-height: var(--target-min);
 }
 
+.selection-import {
+  margin: var(--space-2) 0;
+}
+
+.selection-import-file {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+}
+
 @media (pointer: coarse) {
   .sheet-layers {
     grid-template-columns: repeat(2, minmax(0, 1fr));

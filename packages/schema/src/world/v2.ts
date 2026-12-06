@@ -132,6 +132,28 @@ export const ConsistListV2 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV2), v.minLength(1, "is empty: leave it out instead")),
 );
 
+const SHA256_HEX = /^[0-9a-f]{64}$/u;
+
+function ascendingStrings(values: ReadonlyArray<string>): boolean {
+  for (let i = 1; i < values.length; i++) {
+    const previous = values[i - 1];
+    const current = values[i];
+    if (previous === undefined || current === undefined || previous >= current) return false;
+  }
+  return true;
+}
+
+export const KeptModelListV2 = v.exactOptional(
+  v.pipe(
+    v.array(v.pipe(v.string(), v.regex(SHA256_HEX, "must be a SHA-256 in lowercase hex"))),
+    v.minLength(1, "is empty: leave it out instead"),
+    v.check(
+      (models) => ascendingStrings(models),
+      "must list each SHA-256 once, in ascending order",
+    ),
+  ),
+);
+
 const WorldManifestFieldsV2 = v.strictObject(
   {
     format: v.literal(WORLD_FORMAT, `must be "${WORLD_FORMAT}"`),
@@ -147,6 +169,7 @@ const WorldManifestFieldsV2 = v.strictObject(
     credits: v.literal(CREDITS_FILE, `must be "${CREDITS_FILE}"`),
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
     consists: ConsistListV2,
+    models: KeptModelListV2,
     ...WorldDocumentEntries,
   },
   strictMessage,
@@ -224,6 +247,7 @@ export const WorldHeader = v.pipe(
     "view",
     "disclaimer",
     "consists",
+    "models",
     "layers",
     "groups",
     "contributors",
@@ -338,6 +362,7 @@ export function worldHeader(manifest: WorldManifestV2): WorldHeader {
     view: manifest.view,
     disclaimer: manifest.disclaimer,
     ...(manifest.consists ? { consists: manifest.consists } : {}),
+    ...(manifest.models ? { models: manifest.models } : {}),
     ...worldDocument(manifest),
   };
 }
@@ -366,6 +391,7 @@ export function worldManifest(
     credits: CREDITS_FILE,
     disclaimer: header.disclaimer,
     ...(header.consists ? { consists: header.consists } : {}),
+    ...(header.models ? { models: header.models } : {}),
     ...worldDocument(header),
   };
 }
