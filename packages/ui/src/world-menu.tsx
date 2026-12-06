@@ -2,7 +2,6 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
@@ -15,8 +14,7 @@ import {
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
@@ -171,29 +169,7 @@ function ModelImportStatus({
           {replaceOfferText(replaces)}
         </button>
       )}
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails
-            report={view.report}
-            studio={view.studio}
-            offLattice={view.offLattice}
-            restTie={view.restTie}
-            refused={view.status === "refused"}
-          >
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      <ModelImportReport view={view} />
     </section>
   );
 }

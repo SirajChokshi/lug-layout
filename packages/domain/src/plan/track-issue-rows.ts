@@ -282,7 +282,13 @@ export function trackIssue(
   }
   const at = planPosition(region, rows, issue);
   const kind = rows.kind[issue];
-  const fit = { overhangMm: 0, nearestTableMm: 0, entirelyOffTables: false, offTableMm2: 0 };
+  const fit = {
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+  };
   switch (kind) {
     case TRACK_OPEN_END:
       return {

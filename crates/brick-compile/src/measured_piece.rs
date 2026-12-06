@@ -1,17 +1,21 @@
 use std::f64::consts::PI;
 
+use num_bigint::BigInt;
+
 use crate::end_rails::{identify_end_rail, rational_from_f64, EndFaceLine, EndRail, MeasuredRail};
 use crate::exact_tree::{FlatPolygon, PlanPoint};
 use crate::measured_curve::{CurveMeasurement, MeasuredEnd};
-use crate::rail_scan::{rail_heads_at_end, rail_section, RailSection};
+use crate::rail_scan::{rail_heads_at_end, rail_section, Interval, RailSection};
 use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use crate::track_piece::{
     entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
     signed_turn, to_part_frame, unit, EntryFrame, PartFrame,
 };
-use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
+use brick_math::exact::ExactRational;
+use brick_math::identify::{sixteenths, IDENTIFY_ACCEPTED_LDU};
 use brick_math::trig::{atan2, cos, sin};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::zeta16::{
     js_round, scale, step_radians, subtract, to_studs, Zeta16, HALF_TURN, ORDER, ZERO,
 };
@@ -34,6 +38,8 @@ pub struct MeasuredEndResult {
     pub residual_ldu: f64,
     pub rail: EndRail,
     pub section: Option<RailSection>,
+    pub face_span_ldu: [f64; 2],
+    pub face_across: Option<Interval>,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +58,18 @@ pub struct MeasuredOutcome {
     pub turn: Option<f64>,
     pub reason: MeasuredReason,
     pub piece: Option<MeasuredPiece>,
+}
+
+fn identified_face_across(end: &MeasuredEnd, radius_ldu: f64) -> Option<Interval> {
+    let across = |span: f64| {
+        let steps = sixteenths(span - radius_ldu)?;
+        ExactRational::new(BigInt::from(steps), BigInt::from(SIXTEENTHS_PER_LDU))
+    };
+    let [inner, outer] = end.face_span_ldu;
+    Some(Interval {
+        from: across(inner)?,
+        to: across(outer)?,
+    })
 }
 
 fn identified_steps(turn: f64, step: f64) -> Option<f64> {
@@ -271,6 +289,8 @@ pub fn build_measured_curve(
                     residual_ldu: reference_residual,
                     rail: entry_rail,
                     section: entry_section,
+                    face_span_ldu: entry_end.face_span_ldu,
+                    face_across: identified_face_across(entry_end, radius_ldu),
                 },
                 MeasuredEndResult {
                     position: exit_position,
@@ -278,6 +298,8 @@ pub fn build_measured_curve(
                     residual_ldu: exit_residual,
                     rail: exit_rail,
                     section: exit_section,
+                    face_span_ldu: exit_end.face_span_ldu,
+                    face_across: identified_face_across(exit_end, radius_ldu),
                 },
             ],
             path,
