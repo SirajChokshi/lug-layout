@@ -26,6 +26,7 @@ import {
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
@@ -62,6 +63,8 @@ const USERS_MILS_CORNER = new URL(
   import.meta.url,
 );
 const STRAIGHT = "ldraw:74746";
+const SIX_WIDE_STRAIGHT = "ldraw:53401";
+const SWITCH_BLOCKING_STUDS = 16;
 const LINE_STRAIGHTS = 8;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
@@ -127,8 +130,9 @@ function layLine(
   heading: number,
   count: number,
   yPlates = 0,
+  id = STRAIGHT,
 ): void {
-  const straight = pieceIndex(STRAIGHT);
+  const straight = pieceIndex(id);
   const along = heading === 0 ? [1, 0] : [0, 1];
   for (let i = 0; i < count; i++) {
     const pose = studPose(
@@ -628,6 +632,152 @@ it(
       expect(openEnds).toBe(3);
     }
     expect(sides[0]?.turnouts[0]?.id).not.toBe(sides[1]?.turnouts[0]?.id);
+  },
+  TIMEOUT_MS,
+);
+
+interface SideCase {
+  readonly layout: string;
+  readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+  readonly lineZStuds: number;
+  readonly toward: ReadonlyArray<StudPoint>;
+  readonly hand: "left" | "right";
+  readonly away: ReadonlyArray<StudPoint> | null;
+}
+
+function twoLines(metLine: string) {
+  return (layout: TrackDrawing): Promise<unknown> => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS - 1, 0, metLine);
+    layLine(layout, [16, SWITCH_BLOCKING_STUDS], 0, LINE_STRAIGHTS - 2);
+    return Promise.resolve();
+  };
+}
+
+const SIDE_CASES: ReadonlyArray<SideCase> = [
+  {
+    layout: "two 9V lines, drawn east",
+    lay: twoLines(STRAIGHT),
+    lineZStuds: 0,
+    toward: [
+      [10, 0.4],
+      [50, SWITCH_BLOCKING_STUDS],
+    ],
+    hand: "right",
+    away: [
+      [10, -0.4],
+      [50, -SWITCH_BLOCKING_STUDS],
+    ],
+  },
+  {
+    layout: "two 9V lines, drawn west",
+    lay: twoLines(STRAIGHT),
+    lineZStuds: 0,
+    toward: [
+      [90, 0.4],
+      [50, SWITCH_BLOCKING_STUDS],
+    ],
+    hand: "left",
+    away: [
+      [90, -0.4],
+      [50, -SWITCH_BLOCKING_STUDS],
+    ],
+  },
+  {
+    layout: "a 6 Studs Wide run beside a 9V line",
+    lay: twoLines(SIX_WIDE_STRAIGHT),
+    lineZStuds: 0,
+    toward: [
+      [10, 0.4],
+      [50, SWITCH_BLOCKING_STUDS],
+    ],
+    hand: "right",
+    away: null,
+  },
+  {
+    layout: "a user's own yard with a third line laid beside it",
+    lay: async (layout) => {
+      await usersYardLaid(layout);
+      layLine(layout, [8, SWITCH_BLOCKING_STUDS], 0, 6);
+    },
+    lineZStuds: 0,
+    toward: [
+      [80, 0.4],
+      [40, SWITCH_BLOCKING_STUDS],
+    ],
+    hand: "left",
+    away: [
+      [20, -0.4],
+      [60, -20],
+    ],
+  },
+];
+
+function laidViews(layout: TrackDrawing) {
+  return allPieces(layout).map((p) => layout.laidPieceView(p));
+}
+
+function newlyLaid(
+  before: ReturnType<typeof laidViews>,
+  after: ReturnType<typeof laidViews>,
+): ReturnType<typeof laidViews> {
+  const key = (piece: (typeof before)[number]): string =>
+    `${piece.piece}@${piece.xLdu},${piece.zLdu}`;
+  const kept = new Map<string, number>();
+  for (const piece of before) kept.set(key(piece), (kept.get(key(piece)) ?? 0) + 1);
+  return after.filter((piece) => {
+    const left = kept.get(key(piece)) ?? 0;
+    kept.set(key(piece), left - 1);
+    return left <= 0;
+  });
+}
+
+it(
+  "chooses a switch's hand only from the stroke's side: pressed on laid track toward a line that blocks the switch toward it, a stroke lays nothing and names that switch and what's in its way, and away from it lays the switch on its own side, on two 9V lines, a 6 Studs Wide run beside a 9V line and a user's own yard",
+  async () => {
+    const observed = [];
+    for (const { layout: name, lay, lineZStuds, toward, away } of SIDE_CASES) {
+      const blocked = drawing(true);
+      await lay(blocked);
+      const records = blocked.records();
+      const refused = stroke(blocked, polyline(toward));
+      let awaySide = null;
+      if (away) {
+        const free = drawing(true);
+        await lay(free);
+        const before = laidViews(free);
+        const branched = stroke(free, polyline(away));
+        const side = Math.sign((away[away.length - 1]?.[1] ?? 0) - lineZStuds);
+        const sides = newlyLaid(before, laidViews(free)).map((piece) =>
+          Math.sign(piece.zLdu / STUD_LDU - lineZStuds),
+        );
+        awaySide = {
+          switches: branched.laid.filter(isTurnout).length,
+          farSide: sides.filter((laidSide) => laidSide !== 0 && laidSide !== side).length,
+          onSide: sides.filter((laidSide) => laidSide === side).length > 0,
+        };
+      }
+      observed.push({
+        layout: name,
+        laid: refused.laid,
+        lifted: refused.outcome.change.lift.length,
+        unchanged: isDeepStrictEqual(blocked.records(), records),
+        drawing: refused.view?.noFit,
+        released: refused.outcome.noFit,
+        away: awaySide,
+      });
+    }
+
+    expect(observed).toEqual(
+      SIDE_CASES.map(({ layout, hand, away }) => ({
+        layout,
+        laid: [],
+        lifted: 0,
+        unchanged: true,
+        drawing: { hand, block: { kind: "track" } },
+        released: { hand, block: { kind: "track" } },
+        away: away && { switches: 1, farSide: 0, onSide: true },
+      })),
+    );
   },
   TIMEOUT_MS,
 );

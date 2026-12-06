@@ -3,7 +3,9 @@ import {
   ZETA16_COEFFICIENT_COUNT,
   chunkOf,
   isLatticePose,
+  isPlacementLdu,
   isRot90,
+  isStudLatticeLdu,
   zeta16,
   zeta16FloorStuds,
   type Zeta16,
@@ -15,8 +17,8 @@ import { decode, type Decoded, type Issue } from "../decode/index.ts";
 export const WORLD_FORMAT = "brr.world";
 export const SHARD_FORMAT = "brr.shard";
 export const NOTE_SHARD_FORMAT = "brr.notes";
-export const WORLD_SCHEMA_VERSION = 2;
-export const WORLD_SCHEMA_VERSIONS = [1, WORLD_SCHEMA_VERSION] as const;
+export const WORLD_SCHEMA_VERSION = 3;
+export const WORLD_SCHEMA_VERSIONS = [1, 2, WORLD_SCHEMA_VERSION] as const;
 export type WorldSchemaVersion = (typeof WORLD_SCHEMA_VERSIONS)[number];
 export const SUPER_CHUNK_CHUNKS = 8;
 export const MANIFEST_FILE = "manifest.json";
@@ -50,7 +52,10 @@ export function schemaVersionField<const Version extends WorldSchemaVersion>(ver
 const SchemaVersionOnly = v.looseObject(
   {
     schemaVersion: v.picklist(WORLD_SCHEMA_VERSIONS, (issue) =>
-      newerVersionMessage(issue.input, WORLD_SCHEMA_VERSIONS.join(" or ")),
+      newerVersionMessage(
+        issue.input,
+        `${WORLD_SCHEMA_VERSIONS.slice(0, -1).join(", ")} or ${WORLD_SCHEMA_VERSION}`,
+      ),
     ),
   },
   "must be an object",
@@ -68,7 +73,7 @@ export const Ldu = v.config(
   v.pipe(
     v.number(),
     v.safeInteger("must be an integer"),
-    v.check((ldu) => isLatticePose(ldu, 0, 0), "is outside the int32 LDU range"),
+    v.check(isPlacementLdu, "is outside the int32 LDU range"),
   ),
   { abortPipeEarly: true },
 );
@@ -77,8 +82,8 @@ export const LatticeLdu = v.config(
   v.pipe(
     v.number(),
     v.safeInteger("must be an integer"),
-    v.check((ldu) => isLatticePose(ldu, 0, 0), "is outside the int32 LDU range"),
-    v.check((ldu) => ldu % STUD_LDU === 0, `must be a multiple of ${STUD_LDU} LDU`),
+    v.check(isPlacementLdu, "is outside the int32 LDU range"),
+    v.check(isStudLatticeLdu, `must be a multiple of ${STUD_LDU} LDU`),
   ),
   { abortPipeEarly: true },
 );
@@ -164,7 +169,7 @@ function onLattice(position: ReadonlyArray<string>): boolean {
   return isLatticePose(Number(floor.x), Number(floor.z), 0);
 }
 
-const Coefficient = v.config(
+export const Coefficient = v.config(
   v.pipe(
     v.string(),
     v.regex(COEFFICIENT_TEXT, "must be a canonical decimal integer"),
