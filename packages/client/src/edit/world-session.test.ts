@@ -1628,6 +1628,7 @@ describe("schema v2 document data", () => {
         plans: {
           "plan-0": [
             expect.objectContaining({ name: "Main plan" }),
+            expect.objectContaining({ name: "Table setup sheets" }),
             expect.objectContaining({ name: "Table plan" }),
             expect.objectContaining({ name: "Yard plan", format: "svg" }),
           ],
@@ -1638,11 +1639,13 @@ describe("schema v2 document data", () => {
       expect({ first: names("plan-0"), second: names("plan-1") }).toEqual({
         first: [
           ["Main plan", "pdf"],
+          ["Table setup sheets", "pdf"],
           ["Table plan", "pdf"],
           ["Yard plan", "svg"],
         ],
         second: [
           ["Main plan", "pdf"],
+          ["Table setup sheets", "pdf"],
           ["Table plan", "pdf"],
         ],
       }),

@@ -4638,6 +4638,7 @@ function activePlanSheets(container: Container) {
 
 const YARD_SHEET_SETS = [
   { name: "Main plan", layers: MAIN_PLAN_LAYERS, format: "pdf" },
+  { name: "Table setup sheets", layers: MAIN_PLAN_LAYERS, format: "pdf" },
   { name: "Table plan", layers: TABLE_PLAN_LAYERS, format: "pdf" },
   { name: "Yard sheet", layers: ["tables", "models", "notes"], format: "svg" },
 ];
@@ -4715,11 +4716,11 @@ it("says why a plan file's print sheets aren't saved when it opens into a user's
     afterReload: setNames(reloaded.container),
   }).toEqual({
     opened: true,
-    inTab: ["Main plan", "Table plan", "Yard sheet"],
+    inTab: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
     told: NEWER_SHEET_SETS,
     stored: JSON.stringify(newer),
     reopened: tab.id,
-    afterReload: ["Main plan", "Table plan"],
+    afterReload: ["Main plan", "Table setup sheets", "Table plan"],
   });
 }, 240_000);
 
@@ -4756,8 +4757,8 @@ it("waits for the print sheets kept beside a user's own world to load before wri
       : worldFile.issues,
   }).toEqual({
     loadingAtExport: true,
-    plan: ["Main plan", "Table plan", "Yard sheet"],
-    world: [[0, ["Main plan", "Table plan", "Yard sheet"]]],
+    plan: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    world: [[0, ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"]]],
   });
 }, 240_000);
 
@@ -4772,7 +4773,7 @@ it("exports the print sheets kept beside a user's own world in its .brr.zip, and
     archive.ok
       ? archive.value.manifest.sheets?.map(({ plan, sets }) => [plan, sets.map((set) => set.name)])
       : archive.issues,
-  ).toEqual([[0, ["Main plan", "Table plan", "Yard sheet"]]]);
+  ).toEqual([[0, ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"]]]);
   await vi.waitFor(() => expect(activePlanSheets(importing.container)).toEqual(YARD_SHEET_SETS));
 }, 240_000);
 
@@ -4794,7 +4795,14 @@ it("keeps the print sheets an imported .brr.zip carries beside the world it open
   const repository = importing.container.get(WORLD_REPOSITORY);
   await vi.waitFor(async () =>
     expect(await repository.sheetSets(id)).toMatchObject({
-      plans: { "plan-0": [{ name: "Main plan" }, { name: "Table plan" }, { name: "Yard sheet" }] },
+      plans: {
+        "plan-0": [
+          { name: "Main plan" },
+          { name: "Table setup sheets" },
+          { name: "Table plan" },
+          { name: "Yard sheet" },
+        ],
+      },
     }),
   );
   const stored = await repository.read(id);

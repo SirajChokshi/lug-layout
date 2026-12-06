@@ -248,12 +248,12 @@ it("saves a plan's changed sheets with it when an earlier plan is deleted, when 
   expect({ earlierDeleted, earlierBack, itselfDeleted, itselfBack, opened: saved() }).toEqual({
     earlierDeleted: [
       ["Yard", 0],
-      ["Harbour", 3],
+      ["Harbour", 4],
     ],
     earlierBack: [
       ["Yard", 0],
       ["Station", 0],
-      ["Harbour", 3],
+      ["Harbour", 4],
     ],
     itselfDeleted: [
       ["Yard", 0],
@@ -262,7 +262,7 @@ it("saves a plan's changed sheets with it when an earlier plan is deleted, when 
     itselfBack: [
       ["Yard", 0],
       ["Station", 0],
-      ["Harbour", 3],
+      ["Harbour", 4],
     ],
     opened: [
       ["Yard", 0],
