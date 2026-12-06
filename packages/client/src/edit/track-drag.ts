@@ -1,3 +1,4 @@
+import type { PieceKind } from "@brr/schema/bundle";
 import {
   NO_OBSTACLE,
   RUN_CROSSING,
@@ -28,7 +29,14 @@ import {
   type Pose16,
   planeHypot,
 } from "@brr/math";
-import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
+import {
+  NO_REPLACEMENTS,
+  type NoFit,
+  type Replacements,
+  type SideMiss,
+  type SmartRoute,
+  type SmartRun,
+} from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 
 export type ClosureState =
@@ -49,6 +57,38 @@ export type TrackBlockView =
   | { readonly kind: "model"; readonly label: string; readonly unseated: boolean }
   | { readonly kind: "locked"; readonly layer: string };
 
+export type SmartSkip =
+  | { readonly kind: "off" }
+  | { readonly kind: "model"; readonly label: string };
+
+export const SMART_OFF: SmartSkip = { kind: "off" };
+
+export type SmartSkipOf = (field: DragField, blocker: number) => SmartSkip | null;
+
+export interface PieceCount {
+  readonly kind: PieceKind;
+  readonly count: number;
+}
+
+export interface NamedPieceCount extends PieceCount {
+  readonly part: string;
+}
+
+export interface RailMismatch {
+  readonly piece: string;
+  readonly part: string;
+  readonly run: string;
+  readonly pieceRailsLdu: string | null;
+  readonly runRailsLdu: string | null;
+}
+
+export interface SmartPieces {
+  readonly inserted: ReadonlyArray<NamedPieceCount>;
+  readonly leads: ReadonlyArray<PieceCount>;
+  readonly lifted: ReadonlyArray<PieceCount>;
+  readonly mismatched: ReadonlyArray<RailMismatch>;
+}
+
 export function trackBlockText(block: TrackBlockView): string {
   switch (block.kind) {
     case "track":
@@ -68,18 +108,49 @@ export function trackBlockText(block: TrackBlockView): string {
   }
 }
 
+const NO_PART_FITS = "no part fits there exactly";
+const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
+const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
+const ALONG_TRACK = "the stroke follows the track laid there";
+
+function sideMissText({ hand, block }: SideMiss): string {
+  if (hand === null) return "no switch toward the stroke fits here";
+  const wanted = `a ${hand} switch toward the stroke`;
+  return block === null ? `${wanted} doesn't fit here` : `${wanted} would ${trackBlockText(block)}`;
+}
+
+export function noFitText(noFit: NoFit): string {
+  if (typeof noFit !== "string") return sideMissText(noFit);
+  switch (noFit) {
+    case "no-exact":
+      return NO_PART_FITS;
+    case "curved":
+      return STRAIGHT_TRACK_ONLY;
+    case "spacing":
+      return NOT_CROSSOVER_SPACING;
+    case "along":
+      return ALONG_TRACK;
+    default: {
+      const unhandled: never = noFit;
+      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
+    }
+  }
+}
+
 export interface TrackDragView {
   readonly pieces: number;
   readonly straights: number;
   readonly curves: number;
+  readonly smart: SmartPieces | null;
   readonly missStuds: number;
   readonly closure: ClosureState;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly fromOpenEnd: boolean;
+  readonly smartSkip: SmartSkip | null;
   readonly solveMs: number;
   readonly replaces: number;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 export interface DragTargetView {
@@ -123,10 +194,11 @@ export interface DragRoute {
   readonly closure: ClosureState;
   readonly goal: Pose16 | null;
   readonly goalEnd: number | null;
+  readonly smartSkip: SmartSkip | null;
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -147,6 +219,7 @@ const RUN_BLOCK: TrackBlockView = { kind: "run" };
 
 export class DragField {
   readonly clearance = new TrackClearance();
+  readonly flatTops = new TrackClearance();
   readonly support: SupportSite;
   private readonly rectViews = new Map<number, TrackBlockView>();
   private readonly outlineViews = new Map<number, TrackBlockView>();
@@ -195,10 +268,23 @@ export class DragField {
     this.solidRectOf = Int32Array.from(solid);
     this.studlessRectOf = Int32Array.from(studless);
     for (const outline of obstacles.outlines) this.clearance.add(outline);
+    const { flatTops } = obstacles;
+    for (let at = 0; at < flatTops.length; at += OBSTACLE_RECT_FLOATS) {
+      this.flatTops.addRect(
+        flatTops[at] ?? 0,
+        flatTops[at + 1] ?? 0,
+        flatTops[at + 2] ?? 0,
+        flatTops[at + 3] ?? 0,
+      );
+    }
   }
 
   pieceOwner(placement: number | undefined): number {
     return placement === undefined ? NO_OBSTACLE : (this.pieceIds[placement] ?? NO_OBSTACLE);
+  }
+
+  flatTopOwner(flatTop: number): number {
+    return this.obstacles.flatTopOwners[flatTop] ?? NO_OBSTACLE;
   }
 
   get tracks(): number {
@@ -312,6 +398,10 @@ export class TrackDrag {
   private runStart: Pose16 | null = null;
   private smartRoute: SmartRoute | null = null;
   private routeSmart: SmartRoute | null = null;
+  private smartSkip: SmartSkip | null = null;
+  private skipBlocker = NO_OBSTACLE;
+  private skipField: DragField | null = null;
+  private skipFound: SmartSkip | null = null;
 
   constructor(
     private readonly wholeClosure: WholeClosureOf,
@@ -323,6 +413,7 @@ export class TrackDrag {
     field: DragField,
     seatsPending: boolean,
     private readonly smart: SmartRun | null = null,
+    private readonly skipOf: SmartSkipOf | null = null,
     private readonly clearedIn: (field: DragField) => ClearedBlock | null = NO_CLEARING,
   ) {
     this.stroke = new StrokePath(press.hitX, press.hitZ, STROKE_SPACING_LDU);
@@ -405,8 +496,19 @@ export class TrackDrag {
       this.joinOrWithhold(start, followed, goal);
       if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
+    this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
     const end = this.runEnd(this.runStart, this.moves);
     this.missStuds = planeHypot(end.endXStuds - hitX / STUD_LDU, end.endZStuds - hitZ / STUD_LDU);
+  }
+
+  private skipAt(blocker: number): SmartSkip | null {
+    if (!this.skipOf || this.seatsPending) return null;
+    if (blocker !== this.skipBlocker || this.field !== this.skipField) {
+      this.skipBlocker = blocker;
+      this.skipField = this.field;
+      this.skipFound = this.skipOf(this.field, blocker);
+    }
+    return this.skipFound;
   }
 
   private smartPlan(
@@ -607,6 +709,7 @@ export class TrackDrag {
       last.closure === this.closure &&
       last.goal === this.goal &&
       last.withheld === this.withheld &&
+      last.smartSkip === this.smartSkip &&
       this.routeBlocker === this.blocker &&
       this.routeField === this.field &&
       this.routeSmart === smart
@@ -620,10 +723,11 @@ export class TrackDrag {
       closure: this.closure,
       goal: this.goal,
       goalEnd: this.goal === null ? null : this.target,
+      smartSkip: this.smartSkip,
       blocked: this.field.describe(this.blocker),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
-      noFit: smart?.noFit ?? false,
+      noFit: smart?.noFit ?? null,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
@@ -646,11 +750,13 @@ export class TrackDrag {
       pieces: moves.length,
       straights,
       curves: moves.length - straights,
+      smart: null,
       missStuds: this.missStuds,
       closure: this.closure,
       blocked: route.blocked,
       withheld: this.withheld,
       fromOpenEnd: this.fromEnd !== null,
+      smartSkip: this.smartSkip,
       solveMs,
       replaces: route.replaces.pieces.length,
       noFit: route.noFit,

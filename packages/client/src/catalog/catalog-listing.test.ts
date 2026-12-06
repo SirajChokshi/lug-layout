@@ -122,7 +122,7 @@ describe("catalog listing of an imported file", () => {
   it("names a track pier the track tool generates by its own title and keeps it out of the library's listing", () => {
     const stack = [brickCourse(0), brickCourse(0)];
     const pier = pierFile(
-      { footprint: { narrow: 1, wide: 1 }, courses: stack, stacking: new Uint8Array() },
+      { footprint: { narrow: 1, wide: 1 }, courses: stack, stacking: new Uint8Array(), caps: [] },
       stack,
       [72, 72],
     );
@@ -135,7 +135,7 @@ describe("catalog listing of an imported file", () => {
           ["ldraw:3005", 72],
         ]),
       ),
-    ).toEqual({ kind: "generated", label: "Track pier 1 x 1, 6 plates" });
+    ).toEqual({ kind: "generated", label: "Track pier 1 x 1, 6 plates, flat top" });
   });
 });
 

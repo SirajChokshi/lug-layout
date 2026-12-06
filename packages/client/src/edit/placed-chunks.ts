@@ -6,6 +6,7 @@ import {
   FACT_STRIDE,
   NO_MEETINGS,
   LayerTable,
+  NO_STUD,
   cellChunkKey,
   clearFacts,
   type AppliedEdit,
@@ -69,6 +70,7 @@ export interface PlacedModel {
   studCellZ(stud: number): number;
   studBaseLdu(stud: number): number;
   seatsStudAt(cellX: number, cellZ: number, baseLdu: number): boolean;
+  flatTopsAt(baseLdu: number, out: number[]): void;
   readonly shape: PlanShape | null;
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
@@ -420,6 +422,35 @@ export function posedSeatsStudAt(
   );
 }
 
+const FLAT_ROAD_CELL = 1;
+
+export function writeFlatTopsAt(
+  placeable: Placeable,
+  x: number,
+  z: number,
+  rot: number,
+  yLdu: number,
+  baseLdu: number,
+  out: number[],
+): void {
+  const surface = placeable.road;
+  if (!surface) return;
+  const pose = posingScratch.at(x, z, rot);
+  const top = (baseLdu - yLdu) * SIXTEENTHS_PER_LDU;
+  const cellX0 = surface.minX / STUD_LDU;
+  const cellZ0 = surface.minZ / STUD_LDU;
+  for (let row = 0; row < surface.rows; row++) {
+    for (let column = 0; column < surface.columns; column++) {
+      const cell = row * surface.columns + column;
+      if (surface.road[cell] !== FLAT_ROAD_CELL || surface.topSixteenths[cell] !== top) continue;
+      if (surface.studSixteenths[cell] !== NO_STUD) continue;
+      const cellX = pose.worldCellX(cellX0 + column, cellZ0 + row);
+      const cellZ = pose.worldCellZ(cellX0 + column, cellZ0 + row);
+      out.push(cellX * STUD_LDU, cellZ * STUD_LDU, (cellX + 1) * STUD_LDU, (cellZ + 1) * STUD_LDU);
+    }
+  }
+}
+
 export function posedPartBoxes(
   partBoxes: Float32Array,
   x: number,
@@ -691,6 +722,10 @@ class PlacedEntry implements PlacedModel {
       this.pose.localCellZ(cellX, cellZ),
       baseLdu - this.yLdu,
     );
+  }
+
+  flatTopsAt(baseLdu: number, out: number[]): void {
+    writeFlatTopsAt(this.placeable, this.x, this.z, this.rot, this.yLdu, baseLdu, out);
   }
 
   private isStudCulled(
