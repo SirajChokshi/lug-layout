@@ -50,6 +50,9 @@ export const TWO_FINGER_TO_NDC_X = 2;
 export const TWO_FINGER_TO_NDC_Y = 3;
 export const TWO_FINGER_SPREAD_RATIO = 4;
 export const TWO_FINGER_FLOATS = 5;
+export const ORBIT_REQUEST_DX_PX = 0;
+export const ORBIT_REQUEST_DY_PX = 1;
+export const ORBIT_REQUEST_FLOATS = 2;
 const ZOOM_ANCHOR_X = 0;
 const ZOOM_ANCHOR_Y = 1;
 const ZOOM_ANCHOR_Z = 2;
@@ -195,6 +198,19 @@ export class ViewCamera {
     this.pose.pitch = clamp(
       this.pose.pitch + dyPx * ORBIT_RADIANS_PER_PX,
       MIN_PITCH,
+      MAX_ORBIT_PITCH,
+    );
+  }
+
+  orbitRequest(request: Float64Array): void {
+    if (this.mode === "plan") return;
+    this.settle();
+    this.pose.yaw += (request[ORBIT_REQUEST_DX_PX] ?? 0) * ORBIT_RADIANS_PER_PX;
+    this.pose.pitch = Math.min(
+      Math.max(
+        this.pose.pitch + (request[ORBIT_REQUEST_DY_PX] ?? 0) * ORBIT_RADIANS_PER_PX,
+        MIN_PITCH,
+      ),
       MAX_ORBIT_PITCH,
     );
   }
@@ -595,6 +611,33 @@ export class ViewCamera {
     zoom[ZOOM_LOG_SCALE] = part;
     const moved = this.zoomAboutAnchor();
     this.glideLog = moved ? this.glideLog - part : 0;
+  }
+
+  showsGround(x: number, z: number, marginShare: number): boolean {
+    const { pose } = this;
+    const cosPitch = Math.cos(pose.pitch);
+    const sinPitch = Math.sin(pose.pitch);
+    const cosYaw = Math.cos(pose.yaw);
+    const sinYaw = Math.sin(pose.yaw);
+    const eyeDistance = this.orthographic ? PLAN_EYE_HEIGHT_LDU : pose.distance;
+    const dx = x - (pose.targetX + eyeDistance * cosPitch * cosYaw);
+    const dy = GROUND_Y_LDU - (pose.targetY + eyeDistance * sinPitch);
+    const dz = z - (pose.targetZ + eyeDistance * cosPitch * sinYaw);
+    const ahead = -dx * cosPitch * cosYaw - dy * sinPitch - dz * cosPitch * sinYaw;
+    const across = dx * sinYaw - dz * cosYaw;
+    const along = -dx * sinPitch * cosYaw + dy * cosPitch - dz * sinPitch * sinYaw;
+    if (!this.orthographic && ahead <= 0) return false;
+    const halfX = this.orthographic
+      ? this.halfHeight * this.aspect
+      : ahead * this.tanHalfFov * this.aspect;
+    const halfY = this.orthographic ? this.halfHeight : ahead * this.tanHalfFov;
+    const ndcX = across / halfX;
+    const ndcY = along / halfY;
+    const left = -1 + (2 * this.safeLeftPx) / this.widthPx + marginShare;
+    const right = 1 - (2 * this.safeRightPx) / this.widthPx - marginShare;
+    const bottom = -1 + (2 * this.safeBottomPx) / this.heightPx + marginShare;
+    const top = 1 - (2 * this.safeTopPx) / this.heightPx - marginShare;
+    return ndcX >= left && ndcX <= right && ndcY >= bottom && ndcY <= top;
   }
 
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
