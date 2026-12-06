@@ -136,6 +136,7 @@ export interface IWorldRepository {
   remove(id: string): Promise<void>;
   tombstone(id: string): Promise<void>;
   tombstoned(id: string): Promise<boolean>;
+  untombstone(id: string): Promise<void>;
   shardFiles(id: string): Promise<ReadonlyArray<ShardFile>>;
   packArchive(archive: WorldArchive): Uint8Array;
   readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>>;
@@ -486,13 +487,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     return this.write(crypto.randomUUID(), wholeWorld(header, shards, notes), "fresh");
   }
 
-  restore(
+  async restore(
     id: string,
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    return this.write(id, wholeWorld(header, shards, notes), "fresh");
+    const summary = await this.write(id, wholeWorld(header, shards, notes), "fresh");
+    await this.untombstone(id);
+    return summary;
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -655,6 +658,14 @@ export class IndexedDbWorldRepository implements IWorldRepository {
           db.transaction(DELETED_WORLDS_STORE).objectStore(DELETED_WORLDS_STORE).count(id),
         )) > 0,
     );
+  }
+
+  async untombstone(id: string): Promise<void> {
+    await this.withDeletedWorlds(async (db) => {
+      const transaction = db.transaction(DELETED_WORLDS_STORE, "readwrite");
+      transaction.objectStore(DELETED_WORLDS_STORE).delete(id);
+      await transactionDone(transaction);
+    });
   }
 
   private async withDeletedWorlds<T>(use: (db: IDBDatabase) => Promise<T>): Promise<T> {

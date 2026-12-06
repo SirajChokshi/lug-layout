@@ -141,7 +141,7 @@ function unstoredModelsText(name: string, error: unknown): string {
 }
 
 function deletedWorldText(name: string): string {
-  return `${name} was deleted, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.`;
+  return `${name} was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.`;
 }
 
 class WorldDeleted extends Error {
@@ -882,7 +882,8 @@ export class WorldSession implements IWorldSession {
 
   private syncUnsaved(): void {
     const unsavedEdits =
-      this.unsavedContent() || this.unstoredContent() || this.sheetSetsUnsaved() || this.copyLost;
+      !this.openWorldDeleted() &&
+      (this.unsavedContent() || this.unstoredContent() || this.sheetSetsUnsaved() || this.copyLost);
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
   }
 
@@ -1158,6 +1159,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private openStored(id: string): Promise<void> {
+    this.deletedWorlds.delete(id);
     return this.openHolding(id, (next) => this.loadWorld(id, "opened", next));
   }
 
@@ -1452,6 +1454,7 @@ export class WorldSession implements IWorldSession {
 
   private unsavedRefusal(action: string): string | null {
     if (
+      this.openWorldDeleted() ||
       this.state.storageError !== null ||
       (this.dirty.size === 0 && !this.notesDirty && !this.documentDirty && !this.plansDirty)
     ) {
@@ -1547,7 +1550,9 @@ export class WorldSession implements IWorldSession {
           if (this.state.readOnly || !lease?.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
           this.stopWatchingStoredCopy();
           await this.forgetWorld(id);
+          this.copyLost = false;
           this.releaseLease();
+          this.syncUnsaved();
           await this.openLatestOrNew();
         } else if (!(await this.removeUnopened(id))) {
           throw new Error(OPEN_IN_ANOTHER_TAB);
@@ -1559,14 +1564,31 @@ export class WorldSession implements IWorldSession {
   }
 
   private async forgetWorld(id: string): Promise<void> {
-    this.deletedWorlds.add(id);
     await this.repository.tombstone(id);
-    await this.repository.remove(id);
+    this.deletedWorlds.add(id);
+    try {
+      await this.repository.remove(id);
+    } catch (error) {
+      if (await this.ownCopyStored(id).catch(() => false)) {
+        this.deletedWorlds.delete(id);
+        await this.repository.untombstone(id).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  private async ownCopyStored(id: string): Promise<boolean> {
+    return (await this.repository.checkStored(id, [])).manifest;
+  }
+
+  private openWorldDeleted(): boolean {
+    const id = this.current?.id;
+    return id !== null && id !== undefined && this.deletedWorlds.has(id);
   }
 
   private async deletedWorld(id: string): Promise<boolean> {
     if (this.deletedWorlds.has(id)) return true;
-    if (!(await this.repository.tombstoned(id))) return false;
+    if (!(await this.repository.tombstoned(id).catch(() => false))) return false;
     this.deletedWorlds.add(id);
     return true;
   }

@@ -318,6 +318,46 @@ it("takes a removed world off the list at once while another tab still has its d
   });
 });
 
+it("keeps a deleted world's tombstone in a database of its own, apart from the world list, until it's taken back or the world is restored under its id", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const deleted = await worlds.create(HEADER, [], []);
+  const takenBack = await worlds.create(HEADER, [], []);
+  const untouched = await worlds.create(HEADER, [], []);
+
+  await worlds.tombstone(deleted.id);
+  await worlds.tombstone(takenBack.id);
+  const written = {
+    deleted: await worlds.tombstoned(deleted.id),
+    takenBack: await worlds.tombstoned(takenBack.id),
+    untouched: await worlds.tombstoned(untouched.id),
+    databases: (await factory.databases()).map(({ name }) => name),
+  };
+  await worlds.untombstone(takenBack.id);
+  await worlds.remove(deleted.id);
+  const removed = await worlds.tombstoned(deleted.id);
+  await worlds.restore(deleted.id, HEADER, [], []);
+
+  expect({
+    written,
+    afterTakingBack: await worlds.tombstoned(takenBack.id),
+    removed,
+    afterRestore: await worlds.tombstoned(deleted.id),
+    listed: (await worlds.list()).map(({ id }) => id).toSorted(),
+  }).toEqual({
+    written: {
+      deleted: true,
+      takenBack: true,
+      untouched: false,
+      databases: expect.arrayContaining(["brr-deleted-worlds"]),
+    },
+    afterTakingBack: false,
+    removed: true,
+    afterRestore: false,
+    listed: [deleted.id, takenBack.id, untouched.id].toSorted(),
+  });
+});
+
 it("refuses to update the model file database while a tab of an older version has it open, rather than waiting, and updates it once that tab lets go, leaving no connection behind", async () => {
   const factory = new IDBFactory();
   const olderTab = await openDatabase(factory, IMPORT_DATABASE, [
