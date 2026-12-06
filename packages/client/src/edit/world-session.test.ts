@@ -1379,6 +1379,34 @@ describe("print sheet sets", () => {
     });
   });
 
+  it("keep Ctrl+S from saying the world is saved until a write still in flight lands, and then it says so once", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    const before = outcomes.latest()?.serial ?? 0;
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    let answered = false;
+    const saving = session.saveWorld().then((saved) => {
+      answered = true;
+      return saved;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWriting = { answered, saved: savedSince(outcomes, before) };
+    repository.settle();
+
+    expect({
+      whileWriting,
+      saved: await saving,
+      reported: savedSince(outcomes, before),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({
+      whileWriting: { answered: false, saved: 0 },
+      saved: true,
+      reported: 1,
+      unsavedEdits: false,
+    });
+  });
+
   it("say the world is saved once the next change stores print sheets a full storage refused, in place of the refusal", async () => {
     const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
     repository.failSheetSets = true;
