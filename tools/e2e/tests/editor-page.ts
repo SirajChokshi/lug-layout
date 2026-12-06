@@ -11,6 +11,8 @@ import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
 export const TRACK_ITEM = "track:ldraw:74746";
+export const NINE_VOLT_TRACK = "rebrickable-theme:236";
+const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
@@ -653,8 +655,29 @@ export class EditorPage {
     );
   }
 
+  async chooseTrackSystem(brush: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
+    const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
+    await category.click();
+    await expect(category).toHaveAttribute("aria-checked", "true");
+  }
+
+  private async revealTrackItem(item: string): Promise<void> {
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
+    await showDrawer(this.page, "toggle-library");
+    const systems = this.page.locator(".palette [data-track-category]");
+    const count = await systems.count();
+    for (let system = 0; system < count; system++) {
+      await systems.nth(system).click();
+      if ((await button.count()) > 0) return;
+    }
+    throw new Error(`no track system in the library lists ${item}`);
+  }
+
   async pick(item: string): Promise<void> {
     await showDrawer(this.page, "toggle-library");
+    await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -751,6 +774,7 @@ export class EditorPage {
   }
 
   async itemStuds(item: string): Promise<{ readonly wide: number; readonly deep: number }> {
+    await this.revealTrackItem(item);
     const meta = await this.page
       .locator(`.palette [data-item="${item}"]`)
       .evaluate(

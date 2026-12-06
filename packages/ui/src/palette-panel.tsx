@@ -22,6 +22,7 @@ import {
   type CatalogItemView,
   type CatalogRow,
   type EditorSnapshot,
+  type HiddenThirdPartyMatches,
   type IEditor,
   type IPalette,
   type IPaletteDrag,
@@ -38,7 +39,9 @@ import {
   type PaletteSection,
   type PaletteShelf,
   type PaletteTab,
+  type PaletteTrackCategories,
   type SkippedCatalogModel,
+  type TrackBrushChoice,
 } from "@brr/client";
 import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
@@ -361,19 +364,78 @@ function colorCount(entries: ReadonlyArray<PaletteEntry>): string {
   return `${entries.length} ${entries.length === 1 ? "part" : "parts"}, ${items} colours`;
 }
 
-function TrackSection({
-  rows,
+function categoryMeta(choice: TrackBrushChoice): string {
+  if (choice.pieces === 0) return "not in the catalog yet";
+  return `${choice.pieces} ${choice.pieces === 1 ? "piece" : "pieces"}`;
+}
+
+function TrackCategories({
+  track,
   editor,
   snapshot,
-}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly rows: ReadonlyArray<PaletteRow> }) {
+}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly track: PaletteTrackCategories }) {
+  return (
+    <div className="palette-track-systems" role="radiogroup" aria-label="Track system">
+      {track.brushes.map((choice) => (
+        <button
+          key={choice.brush}
+          type="button"
+          role="radio"
+          className="palette-track-system"
+          data-track-category={choice.brush}
+          aria-checked={track.chosen?.brush === choice.brush}
+          title={`${choice.name}: ${categoryMeta(choice)}`}
+          onClick={() => editor.chooseTrackBrush(choice.brush)}
+          disabled={snapshot.status !== "ready"}
+        >
+          <span
+            className="palette-track-swatch"
+            aria-hidden="true"
+            style={{ background: choice.color?.rgb ?? "transparent" }}
+          />
+          {choice.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function TrackSection({
+  section,
+  editor,
+  snapshot,
+}: Pick<PaletteProps, "editor" | "snapshot"> & { readonly section: PaletteSection }) {
+  const { rows, track } = section;
+  const chosen = track?.chosen ?? null;
   const items = rows.flatMap((row) => row.items);
   const blueprints = items.filter((item) => item.group === TRACK_BLUEPRINT_GROUP);
   const pieces = items.filter((item) => item.group === TRACK_PIECE_GROUP);
   const tools = items.filter(
     (item) => item.group !== TRACK_PIECE_GROUP && item.group !== TRACK_BLUEPRINT_GROUP,
   );
+  if (track !== null && chosen === null) {
+    return (
+      <Section id="track" title="Track" count={`${track.brushes.length} systems`}>
+        <p className="palette-hint" data-track-category-prompt="">
+          Pick a track system to see its pieces
+        </p>
+        <TrackCategories track={track} editor={editor} snapshot={snapshot} />
+      </Section>
+    );
+  }
   return (
     <Section id="track" title="Track" count={`${pieces.length} pieces`}>
+      {track && <TrackCategories track={track} editor={editor} snapshot={snapshot} />}
+      {(chosen === null || chosen.thirdPartyVendor !== null) && (
+        <ThirdPartyToggle editor={editor} snapshot={snapshot} />
+      )}
+      {chosen !== null && pieces.length === 0 && (
+        <p className="palette-hint" data-track-category-empty={chosen.brush}>
+          {chosen.pieces === 0
+            ? `No ${chosen.name} pieces are in the catalog yet`
+            : `Turn on third-party track to place ${chosen.name} pieces`}
+        </p>
+      )}
       {tools.map((tool) => {
         const drawing = snapshot.activeItem === tool.id;
         const state = snapshot.trackTools.find((candidate) => candidate.item === tool.id);
@@ -392,7 +454,6 @@ function TrackSection({
           </button>
         );
       })}
-      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
       <ul className="palette-pieces" aria-label="Single track pieces">
         {pieces.map((item) => (
           <li key={item.id}>
@@ -460,6 +521,26 @@ function ThirdPartyToggle({ editor, snapshot }: Pick<PaletteProps, "editor" | "s
           {snapshot.thirdPartyRefusal}
         </p>
       )}
+    </div>
+  );
+}
+
+function HiddenThirdParty({
+  matches,
+  query,
+  editor,
+  snapshot,
+}: Pick<PaletteProps, "editor" | "snapshot"> & {
+  readonly matches: HiddenThirdPartyMatches;
+  readonly query: string;
+}) {
+  const pieces = `${matches.count} third-party ${matches.count === 1 ? "piece" : "pieces"}`;
+  return (
+    <div className="palette-third-party" data-hidden-third-party={matches.count}>
+      <p className="palette-note">
+        {`${pieces} from ${matches.vendors.join(", ")} ${matches.count === 1 ? "matches" : "match"} “${query.trim()}”, hidden while this world leaves third-party track off`}
+      </p>
+      <ThirdPartyToggle editor={editor} snapshot={snapshot} />
     </div>
   );
 }
@@ -553,7 +634,7 @@ function CategorySection({
   const { category } = section;
   switch (category) {
     case "track":
-      return <TrackSection rows={section.rows} editor={editor} snapshot={snapshot} />;
+      return <TrackSection section={section} editor={editor} snapshot={snapshot} />;
     case "baseplates":
     case "road":
       return (
@@ -637,6 +718,12 @@ function ResultRow({
         </span>
         <span className="palette-result-meta">
           <span className="palette-tag">{CATEGORY_LABEL[entry.category]}</span>
+          {row.trackBrush !== null && (
+            <span className="palette-tag" data-track-brush-tag="">
+              {row.trackBrush}
+            </span>
+          )}
+          {chosen && <ThirdPartyBadge item={chosen} />}
           {chosen?.aliases.map((alias) => (
             <span key={alias} className="palette-alias" title="Rebrickable part number">
               {alias}
@@ -900,6 +987,7 @@ export const PalettePanel = memo(function PalettePanel({
     ranked,
     setFilter,
     browsingSets,
+    hiddenThirdParty,
   } = usePaletteSearchSnapshot(search);
   const partPlacement = useLibraryPlacement(libraryPlacer);
   const setPlacement = useOmrPlacement(palette.omrSetPlacer);
@@ -1094,6 +1182,14 @@ export const PalettePanel = memo(function PalettePanel({
                 data-omr-status={omrSets?.status ?? "off"}
                 data-omr-total={omrSets?.total ?? 0}
               >
+                {hiddenThirdParty !== null && (
+                  <HiddenThirdParty
+                    matches={hiddenThirdParty}
+                    query={query}
+                    editor={editor}
+                    snapshot={snapshot}
+                  />
+                )}
                 {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}

@@ -105,6 +105,7 @@ export interface CatalogItemView {
   readonly unverified?: true;
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
+  readonly trackBrush?: string;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
 }

@@ -9,6 +9,7 @@ export interface RankedItem {
   readonly items: ReadonlyArray<CatalogItemView>;
   readonly chosen: CatalogItemView | undefined;
   readonly preview: CatalogItemView | undefined;
+  readonly trackBrush: string | null;
 }
 
 export type CatalogRow =

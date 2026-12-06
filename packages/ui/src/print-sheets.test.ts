@@ -54,7 +54,7 @@ function file(name: string, pages: number, format: SheetFormat): SheetFile {
   };
 }
 
-function setUp(refusing: () => ReadonlyArray<string> = () => []) {
+function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = () => []) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -92,9 +92,7 @@ function setUp(refusing: () => ReadonlyArray<string> = () => []) {
     downloads.push(this.download);
   });
   const sheetSets = container.get(SHEET_SETS);
-  render(
-    createElement(PrintSheets, { editor: container.get(EDITOR), sheets, sheetSets, plan: PLAN }),
-  );
+  render(createElement(PrintSheets, { editor: container.get(EDITOR), sheets, sheetSets, plan }));
   return { single, all, downloads, sheetSets };
 }
 
@@ -104,9 +102,11 @@ it("downloads the sheet chosen with its saved layers, layout and format, remembe
 
   fireEvent.click(download);
   const note = (await screen.findByText(/prints as "\?"/u)).textContent;
-  fireEvent.change(field("sheet-set"), { target: { value: sheetSets.sets(PLAN.id)[1]?.id } });
+  const tablePlan = sheetSets.sets(PLAN.id).find((set) => set.name === "Table plan");
+  fireEvent.change(field("sheet-set"), { target: { value: tablePlan?.id } });
   const tablePlanForm = {
     content: field("sheet-content").value,
+    area: field("sheet-area").value,
     layout: field("sheet-layout").value,
     paper: field("sheet-paper").value,
     scaleDisabled: field("sheet-scale").disabled,
@@ -124,6 +124,7 @@ it("downloads the sheet chosen with its saved layers, layout and format, remembe
       selection: {
         name: "Main plan",
         content: "placements",
+        area: { kind: "tables" },
         layers: sheetSets.sets(PLAN.id)[0]?.layers,
       },
       layout: { kind: "fit", paper: "a3", orientation: "auto" },
@@ -133,6 +134,7 @@ it("downloads the sheet chosen with its saved layers, layout and format, remembe
       selection: {
         name: "Setup crew",
         content: "tables",
+        area: { kind: "room" },
         layers: ["room", "aisles", "tables", "dimensions", "table-numbers"],
       },
       layout: { kind: "fit", paper: "a3", orientation: "auto" },
@@ -142,11 +144,26 @@ it("downloads the sheet chosen with its saved layers, layout and format, remembe
   expect(note).toBe('1 character prints as "?": Ω.');
   expect(tablePlanForm).toEqual({
     content: "tables",
+    area: "room",
     layout: "fit",
     paper: "a3",
     scaleDisabled: true,
   });
-  expect(all).toEqual([{ requests: single, format: "svg" }]);
+  expect(all).toEqual([
+    {
+      requests: [
+        single[0],
+        expect.objectContaining({
+          selection: expect.objectContaining({
+            name: "Table setup sheets",
+            area: { kind: "each-table" },
+          }),
+        }),
+        single[1],
+      ],
+      format: "svg",
+    },
+  ]);
   expect(downloads).toEqual(["Main plan.pdf", "Setup crew.svg", "all.svg"]);
 });
 
@@ -192,10 +209,34 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
   };
   fireEvent.click(screen.getByRole("button", { name: "Delete sheet" }));
 
-  expect(added).toEqual({ chosen: "Sheet 3", count: 3 });
+  expect(added).toEqual({ chosen: "Sheet 4", count: 4 });
   expect(refused).toEqual({ single: true, all: true, message: true });
-  expect(sheetSets.sets(PLAN.id).map((set) => set.name)).toEqual(["Main plan", "Table plan"]);
+  expect(sheetSets.sets(PLAN.id).map((set) => set.name)).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+  ]);
   expect(field("sheet-name").value).toBe("Main plan");
+});
+
+function savedLine(): string | null {
+  return screen.queryByText(/^Saved /u)?.textContent ?? null;
+}
+
+it("clears what the last download saved when a sheet is added or deleted, as it does when another sheet is chosen", async () => {
+  setUp();
+  const download = screen.getByRole("button", { name: "Download sheet" });
+
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Add sheet" }));
+  const afterAdd = savedLine();
+  fireEvent.click(download);
+  await screen.findByText(/^Saved /u);
+  fireEvent.click(screen.getByRole("button", { name: "Delete sheet" }));
+  const afterDelete = savedLine();
+
+  expect({ afterAdd, afterDelete }).toEqual({ afterAdd: null, afterDelete: null });
 });
 
 it("keeps a sheet's paper and orientation through a change of layout to Image and back, and its pixels per stud through a change to Fit and back, for one sheet and for all", async () => {
@@ -227,6 +268,7 @@ it("keeps a sheet's paper and orientation through a change of layout to Image an
   ]);
   expect(all.flatMap(({ requests }) => requests.map(({ layout }) => layout))).toEqual([
     { kind: "fit", paper: "a3", orientation: "landscape" },
+    { kind: "fit", paper: "a4", orientation: "auto" },
     { kind: "fit", paper: "a3", orientation: "auto" },
   ]);
 });
@@ -250,6 +292,44 @@ it("asks for an image at the largest pixels per stud that fits one image until a
     { kind: "image", pixelsPerStud: "auto" },
     { kind: "image", pixelsPerStud: 8 },
     { kind: "image", pixelsPerStud: "auto" },
+  ]);
+});
+
+it("offers the tables, each table, the room and every one of the plan's tables as the area a sheet draws, and downloads the area chosen", async () => {
+  const withTables: PlanRegion = {
+    ...PLAN,
+    footprint: {
+      ...PLAN.footprint,
+      tables: [
+        {
+          id: "t1",
+          number: 1,
+          name: "Table 1",
+          rect: { x: 0, z: 0, width: 1800, depth: 750 },
+          heightMm: 750,
+        },
+        {
+          id: "t2",
+          number: 2,
+          name: "North wall",
+          rect: { x: 0, z: 750, width: 1800, depth: 750 },
+          heightMm: 750,
+        },
+      ],
+    },
+  };
+  const { single } = setUp(withTables);
+  const area = field("sheet-area");
+  const offered = [...(area instanceof HTMLSelectElement ? area.options : [])].map(
+    (option) => option.text,
+  );
+  fireEvent.change(area, { target: { value: "table:t2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+
+  expect(offered).toEqual(["The tables", "Each table", "The room", "Table 1 only", "Table 2 only"]);
+  expect(single.map((request) => request.selection.area)).toEqual([
+    { kind: "table", tableId: "t2" },
   ]);
 });
 
@@ -278,7 +358,7 @@ it("says each saved file as polite status, and says it again when the same sheet
 it("shows why a sheet can't be written and downloads nothing, then downloads once it can be", async () => {
   const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
   let refusing = true;
-  const { single, all, downloads } = setUp(() => (refusing ? [tooLarge] : []));
+  const { single, all, downloads } = setUp(PLAN, () => (refusing ? [tooLarge] : []));
 
   fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
   fireEvent.click(screen.getByRole("button", { name: "Download all sheets" }));
@@ -304,7 +384,7 @@ it("shows why a sheet can't be written and downloads nothing, then downloads onc
 
 it("says why a sheet can't be written as polite status, and says it again when the same sheet is refused again", async () => {
   const tooLarge = "Too big for one PDF page (6,037 × 4,028 mm): use Tiled at 1:1, or SVG.";
-  setUp(() => [tooLarge]);
+  setUp(PLAN, () => [tooLarge]);
   const download = screen.getByRole("button", { name: "Download sheet" });
   const status = screen.getByRole("status");
   fireEvent.click(download);

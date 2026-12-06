@@ -19,6 +19,7 @@ function item(key: string): RankedItem {
     items: [],
     chosen: undefined,
     preview: undefined,
+    trackBrush: null,
   };
 }
 
