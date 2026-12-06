@@ -152,7 +152,7 @@ function libraryCount(library: LibrarySearchView, searching: boolean): number | 
 type BrushNames = ReadonlyMap<string, string>;
 
 function brushNameOf(names: BrushNames, items: ReadonlyArray<CatalogItemView>): string | null {
-  const brush = items[0]?.trackBrush;
+  const brush = items[0]?.trackBrushes?.[0];
   return brush === undefined ? null : (names.get(brush) ?? null);
 }
 
@@ -187,7 +187,9 @@ function trackCategories(
 function inTrackCategory(row: PaletteRow, track: PaletteTrackCategories | null): boolean {
   if (track === null) return true;
   const chosen = track.chosen?.brush;
-  return chosen !== undefined && row.entry.items.some((item) => item.trackBrush === chosen);
+  return (
+    chosen !== undefined && row.entry.items.some((item) => item.trackBrushes?.includes(chosen))
+  );
 }
 
 function shelfOf(item: CatalogItemView | undefined): LibraryShelf {

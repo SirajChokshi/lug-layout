@@ -112,6 +112,7 @@ export interface LaidTrackPiece {
   readonly heading: number;
   readonly position: ReadonlyArray<string>;
   readonly yPlates: number;
+  readonly color?: number;
 }
 
 export interface TrackChoice {

@@ -384,7 +384,7 @@ function TrackCategories({
           className="palette-track-system"
           data-track-category={choice.brush}
           aria-checked={track.chosen?.brush === choice.brush}
-          title={`${choice.name}: ${categoryMeta(choice)}`}
+          title={`${choice.label}: ${categoryMeta(choice)}`}
           onClick={() => editor.chooseTrackBrush(choice.brush)}
           disabled={snapshot.status !== "ready"}
         >
@@ -393,7 +393,7 @@ function TrackCategories({
             aria-hidden="true"
             style={{ background: choice.color?.rgb ?? "transparent" }}
           />
-          {choice.name}
+          {choice.label}
         </button>
       ))}
     </div>
@@ -432,8 +432,8 @@ function TrackSection({
       {chosen !== null && pieces.length === 0 && (
         <p className="palette-hint" data-track-category-empty={chosen.brush}>
           {chosen.pieces === 0
-            ? `No ${chosen.name} pieces are in the catalog yet`
-            : `Turn on third-party track to place ${chosen.name} pieces`}
+            ? `No ${chosen.label} pieces are in the catalog yet`
+            : `Turn on third-party track to place ${chosen.label} pieces`}
         </p>
       )}
       {tools.map((tool) => {
