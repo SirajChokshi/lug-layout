@@ -201,7 +201,10 @@ export {
   SHEET_ORIENTATIONS,
   SHEET_PAPERS,
   SHEET_PIXELS_PER_STUD_MAX,
+  SHEETS_OF_UNLISTED_TABLES,
+  SheetAreaV2,
   SheetLayoutV2,
   SheetSetListV2,
   SheetSetRecordV2,
+  tableAreasListed,
 } from "./sheets.ts";

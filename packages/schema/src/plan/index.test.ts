@@ -105,6 +105,14 @@ const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
     layout: { kind: "tiled", paper: "a4", orientation: "landscape", denominator: 2, overlapMm: 10 },
     format: "svg",
   },
+  {
+    name: "Table 2 setup",
+    content: "placements",
+    area: { kind: "table", table: 2 },
+    layers: ["tables", "models"],
+    layout: { kind: "fit", paper: "a4", orientation: "auto" },
+    format: "pdf",
+  },
 ];
 
 function showPlanFiles(): Map<string, string> {
@@ -297,6 +305,16 @@ describe("plan archive files", () => {
           message: "is new in plan schema 4, and this file says it's older",
         },
       ],
+    ],
+    [
+      "a print sheet of a table the plan doesn't list",
+      (files: Map<string, string>) =>
+        withManifest(files, {
+          sheets: [
+            { ...SHEETS[0], area: { kind: "table", table: plan.footprint.tables.length + 1 } },
+          ],
+        }),
+      [{ path: `${MANIFEST_FILE}.sheets`, message: "must each name a table its plan lists" }],
     ],
     [
       "a placement count that disagrees with the shards",

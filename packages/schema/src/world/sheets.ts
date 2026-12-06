@@ -56,10 +56,28 @@ export const SheetLayoutV2 = v.variant(
 );
 export type SheetLayoutV2 = v.InferOutput<typeof SheetLayoutV2>;
 
+export const SheetAreaV2 = v.variant(
+  "kind",
+  [
+    v.strictObject({ kind: v.literal("tables") }, strictMessage),
+    v.strictObject({ kind: v.literal("each-table") }, strictMessage),
+    v.strictObject(
+      {
+        kind: v.literal("table"),
+        table: v.pipe(SafeInteger, v.minValue(1, "must be a table number, 1 or more")),
+      },
+      strictMessage,
+    ),
+  ],
+  `must be an area of kind "tables", "each-table" or "table", or left out for the room`,
+);
+export type SheetAreaV2 = v.InferOutput<typeof SheetAreaV2>;
+
 export const SheetSetRecordV2 = v.strictObject(
   {
     name: Label,
     content: v.picklist(SHEET_CONTENTS, `must be ${quoted(SHEET_CONTENTS)}`),
+    area: v.exactOptional(SheetAreaV2),
     layers: v.array(
       v.pipe(v.string(), v.regex(/^[a-z]+(?:-[a-z]+)*$/u, "must be a sheet layer id")),
     ),
@@ -69,6 +87,15 @@ export const SheetSetRecordV2 = v.strictObject(
   strictMessage,
 );
 export type SheetSetRecordV2 = v.InferOutput<typeof SheetSetRecordV2>;
+
+export const SHEETS_OF_UNLISTED_TABLES = "must each name a table its plan lists";
+
+export function tableAreasListed(
+  sets: ReadonlyArray<SheetSetRecordV2>,
+  tables: ReadonlyArray<unknown>,
+): boolean {
+  return sets.every((set) => set.area?.kind !== "table" || set.area.table <= tables.length);
+}
 
 export const SheetSetListV2 = v.pipe(
   v.array(SheetSetRecordV2),

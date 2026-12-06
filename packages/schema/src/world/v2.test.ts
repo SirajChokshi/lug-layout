@@ -357,6 +357,20 @@ describe("world schema v2", () => {
       "$.sheets.0.sets.0.layout.paper",
     ],
     [
+      "a print sheet of a table its plan doesn't list",
+      manifestWith({
+        sheets: [
+          { plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "table", table: TABLES.length + 1 } }] },
+        ],
+      }),
+      "$.sheets",
+    ],
+    [
+      "a print sheet of an area this app doesn't print",
+      manifestWith({ sheets: [{ plan: 0, sets: [{ ...YARD_SHEET, area: { kind: "aisle" } }] }] }),
+      "$.sheets.0.sets.0.area.kind",
+    ],
+    [
       "a kept model that isn't a SHA-256",
       manifestWith({ models: ["my-module.ldr"] }),
       "$.models.0",
@@ -470,13 +484,24 @@ describe("world schema v2", () => {
     expect(decode(WorldHeader, worldHeaderFields(value)).ok).toBe(false);
   });
 
-  it("keeps a plan's print sheets in the manifest, and in the header it writes", () => {
-    const sheeted = manifestWith({ sheets: [{ plan: 0, sets: [YARD_SHEET] }] });
-    const decoded = decode(WorldManifestV2, sheeted);
+  it.each([
+    ["the room, which it leaves out", {}],
+    ["the plan's tables", { area: { kind: "tables" } }],
+    ["each of the plan's tables", { area: { kind: "each-table" } }],
+    [
+      "one table, by its place in the plan's list",
+      { area: { kind: "table", table: TABLES.length } },
+    ],
+  ])(
+    "keeps a plan's print sheet of %s in the manifest, and in the header it writes",
+    (_area, area) => {
+      const sheeted = manifestWith({ sheets: [{ plan: 0, sets: [{ ...YARD_SHEET, ...area }] }] });
+      const decoded = decode(WorldManifestV2, sheeted);
 
-    expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(sheeted));
-    expect(decode(WorldHeader, worldHeaderFields(sheeted)).ok).toBe(true);
-  });
+      expect(decoded.ok && canonicalJson(decoded.value)).toBe(canonicalJson(sheeted));
+      expect(decode(WorldHeader, worldHeaderFields(sheeted)).ok).toBe(true);
+    },
+  );
 
   it("keeps the owners of groups, tables, aisles and trains, and the name and owner of a train, when the roster lists each owner", () => {
     const owned = manifestWith({

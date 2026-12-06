@@ -271,3 +271,55 @@ it("saves a plan's changed sheets with it when an earlier plan is deleted, when 
     ],
   });
 });
+
+it("writes each sheet's area into its plan's record, the room left out and one table by its place in the plan's list, and gives a plan restored from the record the same areas on its own tables", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const threeTables = (name: string) => {
+    const planId = plans.createPlan({ name, ...NEW_PLAN });
+    const tables = [0, 1, 2].map((i) =>
+      plans.addTable(planId, {
+        name: `Table ${i + 1}`,
+        rect: { x: i * 300, z: 0, width: 300, depth: 300 },
+        heightMm: 750,
+      }),
+    );
+    return { planId, tables };
+  };
+  const hall = threeTables("Hall");
+  const reopened = threeTables("Reopened hall");
+  const [room, tables, each, second] = [0, 1, 2, 3].map(() => sets.add(hall.planId));
+  if (!room || !tables || !each || !second) throw new Error("the sheets were added");
+  sets.update(hall.planId, room.id, { name: "Room", area: { kind: "room" } });
+  sets.update(hall.planId, tables.id, { name: "Tables", area: { kind: "tables" } });
+  sets.update(hall.planId, each.id, { name: "Each table", area: { kind: "each-table" } });
+  sets.update(hall.planId, second.id, {
+    name: "Second table",
+    area: { kind: "table", tableId: hall.tables[1] ?? "" },
+  });
+
+  const records = (sets.records(hall.planId) ?? []).slice(-4);
+  sets.restore(reopened.planId, records);
+
+  expect({
+    written: records.map((record) => [record.name, record.area]),
+    restored: sets
+      .sets(reopened.planId)
+      .map(({ name, area }) => [name, area])
+      .slice(-4),
+  }).toEqual({
+    written: [
+      ["Room", undefined],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", table: 2 }],
+    ],
+    restored: [
+      ["Room", { kind: "room" }],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", tableId: reopened.tables[1] }],
+    ],
+  });
+});

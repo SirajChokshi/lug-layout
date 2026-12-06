@@ -34,7 +34,12 @@ import {
   trackInside,
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
-import { PlanSheetsListV2 } from "./sheets.ts";
+import {
+  PlanSheetsListV2,
+  SHEETS_OF_UNLISTED_TABLES,
+  tableAreasListed,
+  type SheetSetRecordV2,
+} from "./sheets.ts";
 import {
   ConsistRecordV1,
   PlacementRecordV1,
@@ -178,6 +183,21 @@ function sheetsOfListedPlans(manifest: {
   return (manifest.sheets ?? []).every((entry) => entry.plan < plans);
 }
 
+function sheetsNameListedTables(manifest: {
+  readonly sheets?: ReadonlyArray<{
+    readonly plan: number;
+    readonly sets: ReadonlyArray<SheetSetRecordV2>;
+  }>;
+  readonly plans?: ReadonlyArray<{
+    readonly footprint: { readonly tables: ReadonlyArray<unknown> };
+  }>;
+}): boolean {
+  return (manifest.sheets ?? []).every((entry) => {
+    const plan = manifest.plans?.[entry.plan];
+    return plan === undefined || tableAreasListed(entry.sets, plan.footprint.tables);
+  });
+}
+
 const OWNERS_UNLISTED =
   "must list every contributor its groups, tables, aisles and trains name as their owner";
 
@@ -243,6 +263,10 @@ export const WorldManifestV2 = v.pipe(
     v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
     ["sheets"],
   ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
+    ["sheets"],
+  ),
 );
 export type WorldManifestV2 = v.InferOutput<typeof WorldManifestV2>;
 
@@ -283,6 +307,10 @@ export const WorldHeader = v.pipe(
   ),
   v.forward(
     v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
+    ["sheets"],
+  ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
     ["sheets"],
   ),
 );
