@@ -6,7 +6,7 @@ import {
   type PartBundle,
 } from "@brr/catalog";
 import type { ThumbnailColor } from "@brr/catalog/thumbnail";
-import type { ModelSection } from "@brr/schema/bundle";
+import type { ColorFinish, ColorMaterial, ModelSection } from "@brr/schema/bundle";
 import { COLOR_CHANNELS, finishIndexOf, type LdrawColor, type PaletteColors } from "@brr/render";
 
 const HEX_RADIX = 16;
@@ -25,12 +25,23 @@ export interface DefinedColor {
   readonly srgb: number;
   readonly alpha: number;
   readonly edgeSrgb: number;
+  readonly finish?: ColorFinish;
+  readonly luminance?: number;
+  readonly material?: ColorMaterial;
 }
 
 const FIRST_DEFINED_COLOR = 0x9000000;
 
 function sameDefinition(a: DefinedColor, b: DefinedColor): boolean {
-  return a.name === b.name && a.srgb === b.srgb && a.alpha === b.alpha && a.edgeSrgb === b.edgeSrgb;
+  return (
+    a.name === b.name &&
+    a.srgb === b.srgb &&
+    a.alpha === b.alpha &&
+    a.edgeSrgb === b.edgeSrgb &&
+    a.finish === b.finish &&
+    a.luminance === b.luminance &&
+    JSON.stringify(a.material) === JSON.stringify(b.material)
+  );
 }
 
 export class ColorTable {
@@ -101,7 +112,7 @@ export class ColorTable {
     const grainSrgb = new Uint8Array(count * COLOR_CHANNELS);
     const grainFraction = new Float32Array(count);
     this.codes.forEach((code, i) => {
-      const entry = isDirectColor(code) ? undefined : entries.get(code);
+      const entry = isDirectColor(code) ? undefined : (this.defined.get(code) ?? entries.get(code));
       finish[i] = finishIndexOf(entry?.finish);
       luminance[i] = entry?.luminance ?? 0;
       const grain = entry?.material;

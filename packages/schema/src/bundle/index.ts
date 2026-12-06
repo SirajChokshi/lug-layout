@@ -1303,7 +1303,7 @@ const ColorMaterial = v.variant("kind", [
   v.object({ kind: v.literal("speckle"), ...ColorGrains }),
   v.object({ kind: v.literal("fabric"), fabric: v.string() }),
 ]);
-type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
 
 export const BundleColor = v.object({
   code: Integer,
@@ -2195,6 +2195,12 @@ export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
 const HexRgb = v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u));
 
+const FileColorMaterial = v.variant("kind", [
+  v.strictObject({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.strictObject({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.strictObject({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+
 export const FileColor = v.pipe(
   v.strictObject({
     section: v.string(),
@@ -2205,9 +2211,12 @@ export const FileColor = v.pipe(
     edge: v.nullable(HexRgb),
     drawnAs: Count,
     instances: Count,
+    finish: v.optional(ColorFinish),
+    luminance: v.optional(ColorChannel),
+    material: v.optional(FileColorMaterial),
   }),
   v.description(
-    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one is drawn as the direct colour of its VALUE. A translucent one is drawn under a code of the model's own in the translucent file colour range, never under its own code, which LDConfig may define as another colour; its VALUE, ALPHA and `edge` (the file's EDGE when it's given as #RRGGBB, else null) say how. That code means this colour only within this model",
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one with none of CHROME, PEARLESCENT, RUBBER, MATTE_METALLIC, METAL, LUMINANCE or MATERIAL is drawn as the direct colour of its VALUE. Any other is drawn under a code of the model's own, never under its own code, which LDConfig may define as another colour: a translucent one in the translucent file colour range, an opaque one in the finished file colour range. Its VALUE, ALPHA, `edge` (the file's EDGE when it's given as #RRGGBB, else null), `finish`, `luminance` and `material` say how, read as LDConfig's own colours are. That code means this colour only within this model",
   ),
 );
 export type FileColor = v.InferOutput<typeof FileColor>;

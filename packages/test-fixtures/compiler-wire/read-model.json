@@ -2,8 +2,8 @@
   "reply": {
     "authoredIdentification": {
       "carried": {"onto":[1],"part":[2],"via":[2]},
-      "excludedRotated": {"line":[3],"lineKind":["instance"]},
-      "excludedTrack": {"line":[4],"lineKind":["instance"]},
+      "excludedRotated": {"line":[9],"lineKind":["instance"]},
+      "excludedTrack": {"line":[10],"lineKind":["instance"]},
       "rows": {
         "axis": [2],
         "grid": ["whole"],
@@ -16,13 +16,13 @@
       "ruleVersion": 6
     },
     "blobs": {
-      "instanceColor": [24,24],
-      "instanceLsynth": [748,24],
-      "instancePart": [0,24],
-      "instanceSubmodel": [624,24],
-      "instanceTransform": [48,576],
-      "submodelMatrix": [652,96],
-      "submodelParent": [648,4]
+      "instanceColor": [48,48],
+      "instanceLsynth": [1396,48],
+      "instancePart": [0,48],
+      "instanceSubmodel": [1248,48],
+      "instanceTransform": [96,1152],
+      "submodelMatrix": [1300,96],
+      "submodelParent": [1296,4]
     },
     "fileColors": [
       {
@@ -34,10 +34,93 @@
         "name": "Corpus_Teal",
         "section": "corpus.mpd",
         "value": "#20A0A0"
+      },
+      {
+        "alpha": 255,
+        "code": 501,
+        "drawnAs": 167772160,
+        "edge": "#333333",
+        "finish": "chrome",
+        "instances": 1,
+        "name": "Corpus_Chrome",
+        "section": "corpus.mpd",
+        "value": "#E0E0E0"
+      },
+      {
+        "alpha": 128,
+        "code": 502,
+        "drawnAs": 134217728,
+        "edge": "#9A2A66",
+        "instances": 1,
+        "luminance": 5,
+        "material": {"fraction":0.17,"kind":"glitter","rgb":"#923978","size":1.0,"vfraction":0.2},
+        "name": "Corpus_Glitter",
+        "section": "corpus.mpd",
+        "value": "#DF6695"
+      },
+      {
+        "alpha": 255,
+        "code": 503,
+        "drawnAs": 167772161,
+        "edge": "#595959",
+        "instances": 1,
+        "material": {
+          "alpha": 200.0,
+          "fraction": 0.3,
+          "kind": "glitter",
+          "luminance": 3.0,
+          "maxSize": 2.0,
+          "minSize": 1.0,
+          "rgb": "#FFFFFF",
+          "vfraction": 0.1
+        },
+        "name": "Corpus_Sparkle",
+        "section": "corpus.mpd",
+        "value": "#1E1E1E"
+      },
+      {
+        "alpha": 255,
+        "code": 504,
+        "drawnAs": 167772162,
+        "edge": "#595959",
+        "instances": 1,
+        "material": {
+          "alpha": 255.0,
+          "fraction": 0.4,
+          "kind": "speckle",
+          "luminance": 2.0,
+          "rgb": "#595959",
+          "size": 1.0
+        },
+        "name": "Corpus_Speckle",
+        "section": "corpus.mpd",
+        "value": "#3F3F3F"
+      },
+      {
+        "alpha": 255,
+        "code": 505,
+        "drawnAs": 167772163,
+        "edge": "#333333",
+        "instances": 1,
+        "material": {"fraction":0.2,"kind":"speckle","maxSize":3.0,"minSize":1.0,"rgb":"#A0A0A0"},
+        "name": "Corpus_Granite",
+        "section": "corpus.mpd",
+        "value": "#6D6E5C"
+      },
+      {
+        "alpha": 255,
+        "code": 506,
+        "drawnAs": 167772164,
+        "edge": "#333333",
+        "instances": 1,
+        "material": {"fabric":"VELVET","kind":"fabric"},
+        "name": "Corpus_Velvet",
+        "section": "corpus.mpd",
+        "value": "#6C0B4A"
       }
     ],
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 6,
+    "instances": 12,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
     "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
     "parts": ["3001.dat","3024.dat","74746.dat"],
@@ -67,6 +150,6 @@
       "omrAuthoringIdentification": true,
       "op": "readModel"
     },
-    "segments": {"source":[0,727]}
+    "segments": {"source":[0,1696]}
   }
 }

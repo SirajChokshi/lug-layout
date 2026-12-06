@@ -36,7 +36,7 @@ import {
   type CustomCycle,
   type CustomSource,
 } from "./custom-parts.ts";
-import { isDirectColor, isTranslucentFileColor, MAIN_COLOR } from "@brr/catalog/colors";
+import { isDirectColor, MAIN_COLOR } from "@brr/catalog/colors";
 import { parseGlb } from "@brr/catalog/glb";
 import {
   CONNECTIVITY_LICENSE,
@@ -1724,8 +1724,8 @@ function assemble(
   custom: CustomPass,
 ): Assembled {
   const ldconfig = new Set(job.ldconfigCodes);
-  const translucentFileColors = new Set(
-    read.fileColors.map((fileColor) => fileColor.drawnAs).filter(isTranslucentFileColor),
+  const fileColorCodes = new Set(
+    read.fileColors.map((fileColor) => fileColor.drawnAs).filter((code) => !isDirectColor(code)),
   );
   const unknownColors = new Map<number, number>();
   const directColors = new Set<number>();
@@ -1752,7 +1752,7 @@ function assemble(
     if (!resolved || !isDrawable(resolved)) continue;
     if (isDirectColor(code)) {
       directColors.add(code);
-    } else if (!translucentFileColors.has(code) && !ldconfig.has(code)) {
+    } else if (!fileColorCodes.has(code) && !ldconfig.has(code)) {
       unknownColors.set(code, (unknownColors.get(code) ?? 0) + 1);
       continue;
     }

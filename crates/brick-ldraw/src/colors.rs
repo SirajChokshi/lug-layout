@@ -65,6 +65,7 @@ const OPAQUE: u8 = 255;
 const FIRST_ATTRIBUTE: usize = 3;
 const DIRECT_COLOUR_TAG: u32 = 0x0200_0000;
 pub const TRANSLUCENT_FILE_COLOURS: std::ops::Range<u32> = 0x0800_0000..0x0900_0000;
+pub const FINISHED_FILE_COLOURS: std::ops::Range<u32> = 0x0A00_0000..0x0B00_0000;
 
 pub fn is_translucent_file_colour(code: u32) -> bool {
     TRANSLUCENT_FILE_COLOURS.contains(&code)
@@ -73,6 +74,14 @@ pub fn is_translucent_file_colour(code: u32) -> bool {
 impl Colour {
     pub fn is_opaque(&self) -> bool {
         self.alpha == OPAQUE
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finish.is_some() || self.luminance.is_some() || self.material.is_some()
+    }
+
+    pub fn draws_as_direct_colour(&self) -> bool {
+        self.is_opaque() && !self.is_finished()
     }
 
     pub fn direct_code(&self) -> u32 {
