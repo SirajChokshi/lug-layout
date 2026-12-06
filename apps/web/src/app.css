@@ -569,6 +569,13 @@ footer {
   font-size: var(--text-small);
 }
 
+.property-check {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-3);
+}
+
 .property-label {
   color: var(--text-secondary);
   font-size: var(--text-small);
