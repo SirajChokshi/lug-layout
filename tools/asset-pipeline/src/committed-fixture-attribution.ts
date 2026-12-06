@@ -5,12 +5,13 @@ import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
 import type { ThirdPartyTrackFile } from "./third-party/third-party-sources.ts";
 
-export const PINNED_USER_FILES = join("packages", "test-fixtures", "user-files");
+export const MILS_FIXTURES = join("packages", "test-fixtures", "mils");
+export const USER_FILES = join("packages", "test-fixtures", "user-files");
 const TEST_DATA_DIRECTORIES = [
   join("packages", "import", "test-data"),
   join("packages", "test-fixtures", "ldconfig"),
-  join("packages", "test-fixtures", "mils"),
-  PINNED_USER_FILES,
+  MILS_FIXTURES,
+  USER_FILES,
 ];
 
 export async function renderCommittedFixtureAttribution(

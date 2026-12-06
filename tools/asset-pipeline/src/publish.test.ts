@@ -436,11 +436,19 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
       category: [0],
       keywords: [[]],
       rebrickable: ["3001"],
+      group: [0],
+      uses: [12],
       colorCount: [2],
       colors,
       inventoryCount: [3],
     };
-    const file = { format: LIBRARY_PARTS_FORMAT, sources: {}, categories: ["Brick"], parts };
+    const file = {
+      format: LIBRARY_PARTS_FORMAT,
+      sources: {},
+      categories: ["Brick"],
+      groups: ["Bricks"],
+      parts,
+    };
     files.set(LIBRARY_PARTS, Buffer.from(JSON.stringify(file)));
   };
 }
