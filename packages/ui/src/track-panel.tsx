@@ -1,4 +1,5 @@
 import {
+  SMART_TRACK_DOES,
   TOO_STEEP,
   colorDisplayName,
   commandSpec,
@@ -6,6 +7,7 @@ import {
   libraryPieceEndText,
   lowClearanceText,
   studsText,
+  noFitText,
   trackBlockText,
   type CrossingView,
   type EditorSnapshot,
@@ -21,6 +23,7 @@ import {
   type TrackPieceView,
   type TrackView,
 } from "@brr/client";
+import { useId } from "react";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -67,6 +70,7 @@ function closureText(drag: TrackDragView): string {
     case "impossible":
       return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
     case "blocked":
+      if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
       return drag.blocked
         ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
@@ -78,6 +82,9 @@ function closureText(drag: TrackDragView): string {
     case "pending":
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return `the first piece would ${trackBlockText(drag.blocked)}: release lays nothing`;
+      }
       if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
       return drag.pieces === 0
         ? "drag away from the start"
@@ -491,9 +498,35 @@ export function TrackHeightPanel({
         ))}
       </div>
       <SmartTrackToggle editor={editor} snapshot={snapshot} />
-      {snapshot.track?.placingPiers && <p role="status">Building piers…</p>}
+      <label className="track-height-row">
+        <input
+          type="checkbox"
+          checked={height.buildPiers}
+          disabled={snapshot.readOnly}
+          onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
+        />
+        Build piers under raised track
+      </label>
+      {drawingPlates > 0 && <p>{rampPlanText(drawingPlates, rampPlates, height.straightStuds)}</p>}
+      {snapshot.track?.placingPiers ? (
+        <p role="status">Building piers…</p>
+      ) : (
+        (snapshot.track?.lastPiers ?? 0) > 0 && (
+          <p role="status">{builtPiersText(snapshot.track?.lastPiers ?? 0)}</p>
+        )
+      )}
     </section>
   );
+}
+
+function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: number): string {
+  const pieceCount = Math.ceil(drawingPlates / rampPlates);
+  const plates = `${drawingPlates} ${drawingPlates === 1 ? "plate" : "plates"}`;
+  return `A new run starts at ${plates}. Climbing to it from the table takes ${piecesText(pieceCount)} (${integer.format(pieceCount * straightStuds)} studs of straights) at this ramp.`;
+}
+
+function builtPiersText(count: number): string {
+  return `Built ${integer.format(count)} ${count === 1 ? "pier" : "piers"} under the last run.`;
 }
 
 function SmartTrackToggle({
@@ -504,20 +537,25 @@ function SmartTrackToggle({
   readonly snapshot: EditorSnapshot;
 }) {
   const smart = snapshot.track?.smart === true;
+  const noteId = useId();
   const { title, keys } = commandSpec("toggle-smart-track");
   return (
-    <div className="track-height-row">
-      <button
-        type="button"
-        aria-pressed={smart}
-        aria-keyshortcuts={keys[0]?.key}
-        data-action="toggle-smart-track"
-        disabled={snapshot.readOnly}
-        title={`${title} (${shortcutText("toggle-smart-track")})`}
-        onClick={() => editor.setSmartTrack(!smart)}
-      >
-        {title}
-      </button>
+    <div className="track-smart">
+      <div className="track-height-row">
+        <button
+          type="button"
+          aria-pressed={smart}
+          aria-keyshortcuts={keys[0]?.key}
+          aria-describedby={noteId}
+          data-action="toggle-smart-track"
+          disabled={snapshot.readOnly}
+          title={`${title} (${shortcutText("toggle-smart-track")})`}
+          onClick={() => editor.setSmartTrack(!smart)}
+        >
+          {`${title}: ${smart ? "on" : "off"}`}
+        </button>
+      </div>
+      <p id={noteId}>{SMART_TRACK_DOES}</p>
     </div>
   );
 }

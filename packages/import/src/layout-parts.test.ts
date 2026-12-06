@@ -1,10 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { beforeAll, expect, it } from "vitest";
 import { BrickCompiler, type ModelRead } from "./brick-compiler.ts";
 import { mpdSections } from "./custom-parts.ts";
 import { layoutParts } from "./layout-parts.ts";
 
-const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const MATRIX_FLOATS = 12;
 
 const BLUEBRICK_STYLE_LAYOUT = [
@@ -45,12 +44,7 @@ const BLUEBRICK_STYLE_LAYOUT = [
 let compiler: BrickCompiler;
 
 beforeAll(async () => {
-  const manifest = JSON.parse(await readFile(new URL("manifest.json", bundleRoot), "utf8")) as {
-    readonly compiler: { readonly file: string };
-  };
-  compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
 });
 
 function drawnInstances(read: ModelRead): ReadonlyArray<string> {
