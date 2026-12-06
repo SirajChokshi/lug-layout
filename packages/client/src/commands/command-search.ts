@@ -1,6 +1,14 @@
 import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
-import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
+import {
+  catalogItemOf,
+  catalogKind,
+  catalogView,
+  type CatalogKind,
+} from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
+import type { LibraryPartHit } from "../catalog/library-part-index.ts";
+import { libraryPartItem } from "../catalog/library-part-placer.ts";
+import type { LibrarySearchView } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
 import { workerHitsFor } from "../catalog/palette-results.ts";
@@ -21,23 +29,32 @@ export interface CommandResult {
 export interface ItemResult {
   readonly kind: "item";
   readonly item: CatalogItemView;
+  readonly catalogKind: CatalogKind;
+  readonly recent: boolean;
+}
+
+export interface PartResult {
+  readonly kind: "part";
+  readonly hit: LibraryPartHit;
   readonly recent: boolean;
 }
 
 export interface PlacedResult {
   readonly kind: "placed";
   readonly item: CatalogItemView;
+  readonly catalogKind: CatalogKind;
   readonly key: PlacementKey;
   readonly label: string;
 }
 
-export type PaletteResult = CommandResult | ItemResult | PlacedResult;
+export type PaletteResult = CommandResult | ItemResult | PartResult | PlacedResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
   readonly remote: CatalogSearchView;
+  readonly library: Pick<LibrarySearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
   readonly placed: (items: ReadonlySet<string>) => ReadonlyArray<PlacedCopy>;
 }
@@ -50,6 +67,7 @@ const RECENT_BONUS = 20;
 const DISABLED_PENALTY = 30;
 const OTHER_COLOR_PENALTY = 5;
 const RESULT_LIMIT = 60;
+const PART_RESULT_LIMIT = 30;
 const LISTED = COMMANDS.filter((spec): spec is PaletteCommandSpec => !isHotbarCommand(spec.id));
 const DIMENSION = /(\d)\s*[x×]\s*(\d)/gu;
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
@@ -93,10 +111,17 @@ function commandExtra(spec: CommandSpec): string {
   return `${spec.group} ${spec.keywords ?? ""}`;
 }
 
+interface Matched {
+  readonly item: CatalogItemView;
+  readonly score: number;
+  readonly fuzzy: boolean;
+}
+
 interface Scored {
   readonly result: PaletteResult;
   readonly score: number;
   readonly order: number;
+  readonly fuzzy: boolean;
 }
 
 function titleLength(scored: Scored): number {
@@ -118,10 +143,15 @@ function itemsInHitOrder(
   return preferred ? [preferred, ...items.filter((item) => item !== preferred)] : items;
 }
 
+function itemResult(item: CatalogItemView, recent: boolean): ItemResult {
+  return { kind: "item", item, catalogKind: catalogKind(item), recent };
+}
+
 function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
   return {
     kind: "placed",
     item,
+    catalogKind: catalogKind(item),
     key: copy.key,
     label: placementLabel(LABEL_AT, item.label, copy.x, copy.z),
   };
@@ -130,7 +160,7 @@ function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
 function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   const recent = sources.recent.flatMap((id): ItemResult[] => {
     const item = catalogView(sources.catalog, id);
-    return item ? [{ kind: "item", item, recent: true }] : [];
+    return item ? [itemResult(item, true)] : [];
   });
   const commands = LISTED.map((spec): CommandResult => ({
     kind: "command",
@@ -158,7 +188,7 @@ function serverItems(
   return workerHits.flatMap((hit): ItemResult[] => {
     const item = byId.get(hit.id);
     if (item === undefined || shown.has(item.id) || !index.admits(item.id, query)) return [];
-    return [{ kind: "item", item, recent: recent.includes(catalogItemOf(item)) }];
+    return [itemResult(item, recent.includes(catalogItemOf(item)))];
   });
 }
 
@@ -179,20 +209,30 @@ export function searchPalette(
       result: { kind: "command", spec, enabled },
       score: enabled ? score : score - DISABLED_PENALTY,
       order: scored.length,
+      fuzzy: false,
     });
   }
   const parsed = LibraryQuery.parse(query);
-  const matched = new Map<string, { readonly item: CatalogItemView; readonly score: number }>();
+  const parts = partResults(parsed, sources);
+  const partOf = new Map(
+    parts.flatMap(({ hit }) =>
+      hit.colors.map((color) => [libraryPartItem(hit.part.id, color.code), hit.part.id] as const),
+    ),
+  );
+  const matched = new Map<string, Matched>();
   for (const hit of sources.index.search(parsed, "all")) {
     const narrowed = hit.items.length < hit.entry.items.length;
     itemsInHitOrder(sources.index, hit.items, narrowed).forEach((item, variant) => {
       const recent = sources.recent.includes(catalogItemOf(item));
       const score = variant === 0 ? hit.score : hit.score - OTHER_COLOR_PENALTY;
-      matched.set(catalogItemOf(item), { item, score });
+      const fuzzy = hit.quality === "fuzzy";
+      matched.set(catalogItemOf(item), { item, score, fuzzy });
+      if (partOf.has(catalogItemOf(item))) return;
       scored.push({
-        result: { kind: "item", item, recent },
+        result: itemResult(item, recent),
         score: recent ? score + RECENT_BONUS : score,
         order: scored.length,
+        fuzzy,
       });
     });
   }
@@ -202,15 +242,35 @@ export function searchPalette(
       return matched.has(item) ? [[view.id, item] as const] : [];
     }),
   );
+  const copiesOfPart = new Map<string, PlacedResult[]>();
   for (const copy of sources.placed(new Set(standingFor.keys()))) {
-    const match = matched.get(standingFor.get(copy.item) ?? "");
+    const item = standingFor.get(copy.item) ?? "";
+    const match = matched.get(item);
     if (!match) continue;
-    scored.push({
-      result: placedResult(match.item, copy),
-      score: match.score,
-      order: scored.length,
-    });
+    const part = partOf.get(item);
+    const placed = placedResult(match.item, copy);
+    if (part !== undefined) {
+      copiesOfPart.set(part, [...(copiesOfPart.get(part) ?? []), placed]);
+      continue;
+    }
+    scored.push({ result: placed, score: match.score, order: scored.length, fuzzy: match.fuzzy });
   }
-  const ranked = scored.toSorted(byScore).map((entry) => entry.result);
+  const sorted = scored.toSorted(byScore);
+  const strong = sorted.filter((entry) => !entry.fuzzy).map((entry) => entry.result);
+  const fuzzy = sorted.filter((entry) => entry.fuzzy).map((entry) => entry.result);
+  const partRows = parts.flatMap((row) => [row, ...(copiesOfPart.get(row.hit.part.id) ?? [])]);
+  const ranked = [...strong, ...partRows, ...fuzzy];
   return [...ranked, ...serverItems(parsed, sources, ranked)].slice(0, RESULT_LIMIT);
+}
+
+function partResults(
+  query: LibraryQuery,
+  { library, recent }: PaletteSources,
+): ReadonlyArray<PartResult> {
+  if (library.query !== query.text) return [];
+  return library.hits.slice(0, PART_RESULT_LIMIT).map((hit) => ({
+    kind: "part",
+    hit,
+    recent: hit.colors.some((color) => recent.includes(libraryPartItem(hit.part.id, color.code))),
+  }));
 }
