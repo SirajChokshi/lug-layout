@@ -59,6 +59,10 @@ export function nearestStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
+export function nearestStudAt(values: Float64Array, at: number): number {
+  return Math.round((values[at] ?? 0) / STUD_LDU) * STUD_LDU + 0;
+}
+
 export function latticeCentre(box: WorldBox): LatticePoint {
   return { x: nearestStud((box.minX + box.maxX) / 2), z: nearestStud((box.minZ + box.maxZ) / 2) };
 }

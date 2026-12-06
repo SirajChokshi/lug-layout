@@ -41,9 +41,9 @@ class Withdrawal {
   private readonly models: ModelConnectors[] = [];
   private readonly pose = new CandidatePose();
 
-  holds(placements: ReadonlyArray<WithdrawnPlacement>): boolean {
-    if (placements.length !== this.count) return false;
-    for (let k = 0; k < placements.length; k++) {
+  holds(placements: ReadonlyArray<WithdrawnPlacement>, count: number): boolean {
+    if (count !== this.count) return false;
+    for (let k = 0; k < count; k++) {
       const entry = placements[k];
       if (!entry) return false;
       const { model, pose } = entry[1];
@@ -62,13 +62,13 @@ class Withdrawal {
     return true;
   }
 
-  record(placements: ReadonlyArray<WithdrawnPlacement>): void {
-    if (this.owners.length < placements.length) {
-      this.owners = new Int32Array(placements.length * 2);
-      this.poses = new Int32Array(placements.length * 2 * POSE_INTS);
+  record(placements: ReadonlyArray<WithdrawnPlacement>, count: number): void {
+    if (this.owners.length < count) {
+      this.owners = new Int32Array(count * 2);
+      this.poses = new Int32Array(count * 2 * POSE_INTS);
     }
     this.models.length = 0;
-    for (let k = 0; k < placements.length; k++) {
+    for (let k = 0; k < count; k++) {
       const entry = placements[k];
       if (!entry) continue;
       const { model, pose } = entry[1];
@@ -218,9 +218,13 @@ export class ConnectionSolver {
     for (let f = 0; f < this.finders.length; f++) this.finders[f]?.clear();
   }
 
-  withdrawn<T>(placements: ReadonlyArray<WithdrawnPlacement>, during: () => T): T {
+  withdrawn<T>(
+    placements: ReadonlyArray<WithdrawnPlacement>,
+    during: () => T,
+    count: number = placements.length,
+  ): T {
     const withdrawal = this.withdrawal;
-    if (withdrawal.owed && withdrawal.holds(placements)) {
+    if (withdrawal.owed && withdrawal.holds(placements, count)) {
       withdrawal.owed = false;
       this.placedRevision++;
       for (let f = 0; f < this.finders.length; f++) this.finders[f]?.placedChanged();
@@ -230,14 +234,14 @@ export class ConnectionSolver {
       }
       this.reinsertWithdrawn();
       this.placedRevision++;
-      for (let k = 0; k < placements.length; k++) {
+      for (let k = 0; k < count; k++) {
         const entry = placements[k];
         if (!entry) continue;
         const { model, pose } = entry[1];
         for (let f = 0; f < this.finders.length; f++)
           this.finders[f]?.remove(model, pose, entry[0]);
       }
-      withdrawal.record(placements);
+      withdrawal.record(placements, count);
     }
     try {
       return during();
