@@ -11,12 +11,12 @@ mod solid;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::library::Library;
-use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_connect::{
     column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
     MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
 };
+use brick_ldraw::library::Library;
+use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
