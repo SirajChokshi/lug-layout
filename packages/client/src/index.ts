@@ -102,6 +102,13 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./edit/selection-filter.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
@@ -515,6 +522,7 @@ export {
   TOO_STEEP,
   libraryPieceEndText,
   lowClearanceText,
+  selectionFilterText,
   tallyText,
   toolHints,
   unjoinedText,

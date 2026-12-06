@@ -226,6 +226,7 @@ import { chainedPoses, instancesAt } from "../connect/track-instances.test-suppo
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
+import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import { TRACK_PIECE_PREFIX, blueprintId, trackToolId } from "./track-edit-session.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
@@ -3395,6 +3396,191 @@ describe("groups", () => {
       deleted: { poses: [], track: laid.slice(1) },
       restored: { poses: [`${baseplate} 0,1280 in 0`], track: groupedTrack },
       reselected: together,
+    });
+  }, 240_000);
+
+  it("picks only track, only models or one layer in a box, in Select everything and on a click, takes everything past a dragged line, and a leftward box takes what it touches where a rightward one needs it fully inside", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const boxed = (from: Ground, to: Ground, filter: Partial<SelectionFilter> = {}) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      const { inside } = boxSelect(editor, backend, from, to);
+      return { rule: inside?.kind === "box" ? inside.rule : null, picked: picked() };
+    };
+    const filtered = (filter: Partial<SelectionFilter>) =>
+      boxed([-800, -400], [800, 1800], filter).picked;
+    const clicked = (filter: Partial<SelectionFilter>, at: Ground) => {
+      editor.setSelectionFilter({ ...ANY_SELECTION, ...filter });
+      return selectAt(editor, backend, ...at)?.item ?? null;
+    };
+    const everything = filtered({});
+    const track = everything.filter((member) => member !== baseplate);
+    const eastOf100 = track.filter((member) => Number(member.split(" ").at(-1)) > 100);
+    editor.setSelectionFilter({ ...ANY_SELECTION, kinds: "track" });
+    editor.selectAll();
+    const allTrack = picked();
+
+    expect({
+      laid: track.length > 1 && eastOf100.length > 0 && eastOf100.length < track.length,
+      trackOnly: filtered({ kinds: "track" }),
+      modelsOnly: filtered({ kinds: "models" }),
+      onScenery: filtered({ layer: scenery }),
+      onBase: filtered({ layer: BASE_LAYER_ID }),
+      allTrack,
+      trackClickOnBaseplate: clicked({ kinds: "track" }, onBaseplate),
+      modelsClickOnTrack: clicked({ kinds: "models" }, [0, 0]),
+      clickOnBaseplate: clicked({}, onBaseplate),
+      pastLineSouth: boxed([0, 600], [0, 900], { shape: "side" }),
+      pastLineNorth: boxed([0, 600], [0, 300], { shape: "side" }),
+      pastLineEast: boxed([100, 600], [400, 600], { shape: "side", kinds: "track" }),
+      tooShort: boxed([0, 600], [0, 610], { shape: "side" }),
+      rightwardPart: boxed([-100, 1100], [100, 1500]),
+      leftwardPart: boxed([100, 1100], [-100, 1500]),
+    }).toEqual({
+      laid: true,
+      trackOnly: track,
+      modelsOnly: [baseplate],
+      onScenery: [baseplate],
+      onBase: track,
+      allTrack: track,
+      trackClickOnBaseplate: null,
+      modelsClickOnTrack: null,
+      clickOnBaseplate: baseplate,
+      pastLineSouth: { rule: "side", picked: [baseplate] },
+      pastLineNorth: { rule: "side", picked: track },
+      pastLineEast: { rule: "side", picked: eastOf100 },
+      tooShort: { rule: "side", picked: [] },
+      rightwardPart: { rule: "inside", picked: [] },
+      leftwardPart: { rule: "touching", picked: [baseplate] },
+    });
+  }, 240_000);
+
+  it("drops a layer filter once its layer is gone, so Ctrl+A selects everything again: after Undo takes the layer back, and after opening another world, even one with a layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const picked = (): ReadonlyArray<string> =>
+      (editor.snapshot().selection?.members ?? [])
+        .map((member) =>
+          member.kind === "track" ? `${member.item} ${member.centreX}` : member.item,
+        )
+        .toSorted();
+    const selectAll = (): ReadonlyArray<string> => {
+      input.keyDown({
+        key: "a",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+      return picked();
+    };
+    const filterLayer = () => editor.snapshot().selectionFilter.layer;
+    const everything = selectAll();
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    const onEmptyLayer = { layer: filterLayer(), picked: selectAll() };
+    editor.undo(0);
+    const afterUndo = { layer: filterLayer(), picked: selectAll() };
+
+    editor.redo(0);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("saved"));
+    const first = editor.snapshot().world?.id;
+    if (!first) throw new Error("no current world");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: scenery });
+    expect(await editor.newWorld("Second")).toBe(true);
+    const inSecond = filterLayer();
+    const trees = layers.create("Trees", "parts");
+    if (!trees.ok) throw new Error("the second world's layer wasn't created");
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer: trees.value });
+    expect(await editor.openWorld(first)).toBe(true);
+    const reopened = {
+      sameId: trees.value === scenery,
+      sceneryBack: layers.table().layer(scenery)?.name ?? null,
+      layer: filterLayer(),
+      picked: selectAll(),
+    };
+
+    expect(everything.length).toBeGreaterThan(1);
+    expect({ onEmptyLayer, afterUndo, inSecond, reopened }).toEqual({
+      onEmptyLayer: { layer: scenery, picked: [] },
+      afterUndo: { layer: null, picked: everything },
+      inSecond: null,
+      reopened: { sameId: true, sceneryBack: "Scenery", layer: null, picked: everything },
+    });
+  }, 240_000);
+
+  it("draws a layer's models and track only while the layer is shown: hiding it, Undo, Redo and showing it again each draw the layout as it was before that layer's parts were placed, or with them", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const withoutScenery = drawnChunks(backend);
+
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, -1280], [24 * STUD, -1280]);
+    editor.chooseItem(null);
+    const withScenery = drawnChunks(backend);
+
+    expect(layers.setVisible(scenery, false)).toEqual([]);
+    const hidden = drawnChunks(backend);
+    editor.undo(0);
+    const shownByUndo = drawnChunks(backend);
+    editor.redo(0);
+    const hiddenByRedo = drawnChunks(backend);
+    expect(layers.setVisible(scenery, true)).toEqual([]);
+    const shown = drawnChunks(backend);
+
+    expect(withScenery).not.toBe(withoutScenery);
+    expect({ hidden, shownByUndo, hiddenByRedo, shown }).toEqual({
+      hidden: withoutScenery,
+      shownByUndo: withScenery,
+      hiddenByRedo: withoutScenery,
+      shown: withScenery,
     });
   }, 240_000);
 
@@ -14428,7 +14614,7 @@ describe("selection groups", () => {
     }).toEqual({
       boxed: {
         kind: "box",
-        inside: { kind: "box", models: 2, pieces: 0, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 2, pieces: 0, trains: 0 },
         selected: [PLAIN_MODULE, SET].toSorted(),
         outlined: 2,
       },
@@ -14811,7 +14997,7 @@ describe("selection groups with laid track", () => {
     expect({ partial, pulledOff, rejoined }).toEqual({
       partial: {
         kind: "box",
-        inside: { kind: "box", models: 1, pieces: 1, trains: 0 },
+        inside: { kind: "box", rule: "inside", models: 1, pieces: 1, trains: 0 },
         selected: [HELD_BRICK, STRAIGHT_PIECE].toSorted(),
         outlined: 2,
       },

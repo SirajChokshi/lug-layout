@@ -1083,6 +1083,24 @@ button.plan-issue:hover {
   margin: 0;
 }
 
+.select-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.select-filter-legend {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+}
+
+.inspector .select-filter-hint {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+}
+
 .selection-panel .selection-name {
   margin: 0;
   color: var(--text-primary);
