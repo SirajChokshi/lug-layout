@@ -27,7 +27,6 @@ import {
   type BundleCredit,
   type BundleLod,
   type BundleManifest,
-  type CatalogPackFiles,
   type CatalogPart,
   type ConnectorPacks,
   type HashedFileRef,
@@ -161,9 +160,13 @@ function connectorIndexPaths(
 
 const utf8 = new TextDecoder();
 
-async function gunzipped(bytes: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>> {
+async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  try {
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (error) {
+    throw new Error(`${path} isn't a whole gzip-compressed catalog pack`, { cause: error });
+  }
 }
 
 function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer {
@@ -247,7 +250,6 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly connectorRecords = new Map<BundleLod, Promise<ConnectorRecords>>();
   private readonly partConnectorReads = new Map<string, Promise<ConnectorLoad>>();
   private readonly connectorPackFiles = new Map<BundleLod, Promise<ReadonlyMap<string, unknown>>>();
-  private readonly catalogPacks = new Map<BundleLod, Promise<CatalogPackFiles | null>>();
   private readonly sectionVocabularies = new Map<
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
@@ -350,34 +352,45 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.studPrimitives(lod, await this.loadIndex(lod));
   }
 
-  async loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    const [index, shapeBytes, glyph] = await Promise.all([
-      this.loadIndex(lod),
-      this.catalogFile(lod, part.shape.file),
-      part.glyph && this.catalogFile(lod, part.glyph.file),
-    ]);
-    const path = `${lod}/${part.shape.file}`;
-    const shape = decodedOrThrow(decode(PartShape, JSON.parse(utf8.decode(shapeBytes))), path);
-    return {
-      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
-      ...(glyph ? { glyph } : {}),
-      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+  async loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    const index = await this.loadIndex(lod);
+    const read = await this.catalogFiles(lod, index.catalogPack);
+    const names = studPrimitiveNamesOf(index);
+    return Promise.all(
+      parts.map(async (part) => {
+        const [shapeBytes, glyph] = await Promise.all([
+          read(part.shape.file),
+          part.glyph && read(part.glyph.file),
+        ]);
+        const path = `${lod}/${part.shape.file}`;
+        const shape = decodedOrThrow(decode(PartShape, JSON.parse(utf8.decode(shapeBytes))), path);
+        return {
+          ...shapeRecord(shape, names),
+          ...(glyph ? { glyph } : {}),
+          ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+        };
+      }),
+    );
+  }
+
+  private async catalogFiles(
+    lod: BundleLod,
+    pack: BundleIndex["catalogPack"],
+  ): Promise<(file: string) => Promise<Uint8Array<ArrayBuffer>>> {
+    if (pack === undefined) {
+      return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
+    }
+    const path = `${lod}/${pack.file}`;
+    const unpacked = await gunzipped(await this.bytes(path, "structural"), path);
+    const files = decodedOrThrow(decodeCatalogPack(unpacked), path);
+    return async (file) => {
+      const packed = files.get(file);
+      if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
+      return packed.slice();
     };
-  }
-
-  private async catalogFile(lod: BundleLod, file: string): Promise<Uint8Array<ArrayBuffer>> {
-    const packed = (await this.catalogPackFiles(lod))?.get(file);
-    return packed?.slice() ?? new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
-  }
-
-  private catalogPackFiles(lod: BundleLod): Promise<CatalogPackFiles | null> {
-    return this.cached(this.catalogPacks, lod, async () => {
-      const { catalogPack } = await this.loadIndex(lod);
-      if (catalogPack === undefined) return null;
-      const path = `${lod}/${catalogPack.file}`;
-      const pack = await gunzipped(await this.bytes(path, "structural"));
-      return decodedOrThrow(decodeCatalogPack(pack), path);
-    });
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {

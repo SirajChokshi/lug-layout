@@ -424,8 +424,11 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.loader.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.loader.loadPartShapes(lod, parts);
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
