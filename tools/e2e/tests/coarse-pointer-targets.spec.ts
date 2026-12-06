@@ -20,6 +20,7 @@ const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
+const HALF_TURN_CURVES = HEADINGS / 2;
 const MIN_TARGET_PX = 24;
 const TAP_PROBES = [0.25, 0.5, 0.75];
 const LAYER_NAME = "Scenery";
@@ -179,7 +180,20 @@ for (const pointer of POINTERS) {
       await page.setViewportSize(opened);
       await editor.zoom(700);
       await editor.choose(TRACK_ITEM);
-      await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+      const run = await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+      const extending = [
+        ...Array<string>(HALF_TURN_CURVES).fill("a"),
+        ...Array<string>(run.pieces).fill("w"),
+        ...Array<string>(HALF_TURN_CURVES / 2).fill("a"),
+      ];
+      for (const key of extending) await editor.press(key);
+      expect(await editor.trackChoice()).not.toBeNull();
+      expect(await editor.loopOffers()).not.toHaveLength(0);
+      small.push(
+        ...(await smallTargetsAtEveryViewport(page, "Draw track while extending", [SIDE_DRAWER])),
+      );
+      await page.setViewportSize(opened);
+      for (let step = 0; step < extending.length; step++) await editor.undo();
       const ends = await editor.trackEnds();
       const east = ends.find((end) => end.heading === EAST);
       const west = ends.find((end) => end.heading === WEST);
