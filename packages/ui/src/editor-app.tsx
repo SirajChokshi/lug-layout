@@ -450,6 +450,7 @@ export function EditorApp({
             onShellCommand={runShellCommand}
           />
           <ViewControls
+            editor={editor}
             camera={camera}
             snapshot={snapshot}
             compact={layout !== "wide"}
@@ -503,7 +504,6 @@ export function EditorApp({
         <ShellSection mode={mode} modes={PLAYING}>
           <PlayPanel
             editor={editor}
-            camera={camera}
             play={play}
             runningGear={runningGear}
             returnTo={chosenMode}
