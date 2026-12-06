@@ -26,7 +26,13 @@ import {
   type Pose16,
   planeHypot,
 } from "@brr/math";
-import { NO_REPLACEMENTS, type Replacements, type SmartRoute, type SmartRun } from "./smart-run.ts";
+import {
+  NO_REPLACEMENTS,
+  type NoFit,
+  type Replacements,
+  type SmartRoute,
+  type SmartRun,
+} from "./smart-run.ts";
 import { OBSTACLE_RECT_FLOATS, type TrackObstacles } from "./track-obstacles.ts";
 
 export type ClosureState =
@@ -66,6 +72,28 @@ export function trackBlockText(block: TrackBlockView): string {
   }
 }
 
+const NO_PART_FITS = "no part fits there exactly";
+const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
+const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
+const ALONG_TRACK = "the stroke follows the track laid there";
+
+export function noFitText(noFit: NoFit): string {
+  switch (noFit) {
+    case "no-exact":
+      return NO_PART_FITS;
+    case "curved":
+      return STRAIGHT_TRACK_ONLY;
+    case "spacing":
+      return NOT_CROSSOVER_SPACING;
+    case "along":
+      return ALONG_TRACK;
+    default: {
+      const unhandled: never = noFit;
+      throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
+    }
+  }
+}
+
 export interface TrackDragView {
   readonly pieces: number;
   readonly straights: number;
@@ -77,7 +105,7 @@ export interface TrackDragView {
   readonly fromOpenEnd: boolean;
   readonly solveMs: number;
   readonly replaces: number;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 export interface DragTargetView {
@@ -124,7 +152,7 @@ export interface DragRoute {
   readonly blocked: TrackBlockView | null;
   readonly withheld: JoinWithheld | null;
   readonly replaces: Replacements;
-  readonly noFit: boolean;
+  readonly noFit: NoFit | null;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -144,6 +172,7 @@ const RUN_BLOCK: TrackBlockView = { kind: "run" };
 
 export class DragField {
   readonly clearance = new TrackClearance();
+  readonly flatTops = new TrackClearance();
   readonly support: SupportSite;
   private readonly rectViews = new Map<number, TrackBlockView>();
   private readonly outlineViews = new Map<number, TrackBlockView>();
@@ -189,10 +218,23 @@ export class DragField {
     this.solidRectOf = Int32Array.from(solid);
     this.studlessRectOf = Int32Array.from(studless);
     for (const outline of obstacles.outlines) this.clearance.add(outline);
+    const { flatTops } = obstacles;
+    for (let at = 0; at < flatTops.length; at += OBSTACLE_RECT_FLOATS) {
+      this.flatTops.addRect(
+        flatTops[at] ?? 0,
+        flatTops[at + 1] ?? 0,
+        flatTops[at + 2] ?? 0,
+        flatTops[at + 3] ?? 0,
+      );
+    }
   }
 
   pieceOwner(placement: number | undefined): number {
     return placement === undefined ? NO_OBSTACLE : (this.pieceIds[placement] ?? NO_OBSTACLE);
+  }
+
+  flatTopOwner(flatTop: number): number {
+    return this.obstacles.flatTopOwners[flatTop] ?? NO_OBSTACLE;
   }
 
   get tracks(): number {
@@ -565,7 +607,7 @@ export class TrackDrag {
       blocked: this.field.describe(this.blocker),
       withheld: this.withheld,
       replaces: smart?.replaces ?? NO_REPLACEMENTS,
-      noFit: smart?.noFit ?? false,
+      noFit: smart?.noFit ?? null,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
