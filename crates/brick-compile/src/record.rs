@@ -1,9 +1,9 @@
 use crate::compile::CompiledPart;
 use crate::cover::{tree_order, PartSolid};
-use crate::flatten::StudReference;
 use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
-use crate::round::{PlacedRound, RoundShape};
+use brick_ldraw::flatten::StudReference;
+use brick_ldraw::round::{PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
 
 pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE3";

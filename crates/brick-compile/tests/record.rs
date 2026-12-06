@@ -7,10 +7,11 @@ use std::sync::Arc;
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::cover::{tree_order, CoverShard, PartSolid};
-use brick_compile::model::bake_model;
 use brick_compile::record::{BakeRecord, RecordError};
 use brick_compile::vehicle::{part_bounds, RailHeadBand};
-use brick_compile::{compile_part, CompileOptions, Lod};
+use brick_compile::{compile_part, CompileOptions};
+use brick_ldraw::model::bake_model;
+use brick_ldraw::Lod;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 

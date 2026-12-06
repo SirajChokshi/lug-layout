@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
+import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { PlacedCopy } from "../edit/editor.ts";
@@ -100,6 +101,21 @@ const catalog: ReadonlyArray<CatalogItemView> = [
 
 const index = new PaletteIndex(catalog);
 const SERVER_OFF: CatalogSearchView = { query: "", status: "off", hits: [] };
+const NO_PARTS = { query: "", hits: [] };
+const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
+const TREE: LibraryPartHit = {
+  part: {
+    id: "3470",
+    title: "Plant Tree Oval 4 x 4 x 6",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 70,
+    rebrickable: "3470",
+    colors: [LIBRARY_GREEN],
+  },
+  colors: [LIBRARY_GREEN],
+  quality: "exact",
+};
 
 function served(query: string, ids: ReadonlyArray<string>): CatalogSearchView {
   return {
@@ -119,6 +135,7 @@ function search(
   query: string,
   recent: ReadonlyArray<string> = [],
   remote: CatalogSearchView = SERVER_OFF,
+  library: { readonly query: string; readonly hits: ReadonlyArray<LibraryPartHit> } = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
 ) {
   return searchPalette(query, {
@@ -126,6 +143,7 @@ function search(
     index,
     recent,
     remote,
+    library,
     enabled: (id: CommandId) => id !== "delete",
     placed: (items) => placed.filter((copy) => items.has(copy.item)),
   });
@@ -136,10 +154,28 @@ function name(result: PaletteResult | undefined): string {
   switch (result.kind) {
     case "item":
       return result.item.id;
+    case "part":
+      return `part:${result.hit.part.id}`;
     case "command":
       return result.spec.id;
     case "placed":
       return result.label;
+    default: {
+      const unhandled: never = result;
+      throw new Error(`unhandled palette result ${String(unhandled)}`);
+    }
+  }
+}
+
+function kindOf(result: PaletteResult): string {
+  switch (result.kind) {
+    case "item":
+    case "placed":
+      return result.catalogKind;
+    case "part":
+      return "part";
+    case "command":
+      return "command";
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -230,13 +266,26 @@ describe("palette search", () => {
     );
   });
 
+  it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
+    const trees = { query: "tree", hits: [TREE] };
+    const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
+    const typos = search("tree").map(name);
+
+    expect({
+      typos: typos.length > 0,
+      order: results.map(name),
+      recent: results[0]?.kind === "part" && results[0].recent,
+      stale: search("tre", [], SERVER_OFF, trees).map(name).includes("part:3470"),
+    }).toEqual({ typos: true, order: ["part:3470", ...typos], recent: true, stale: false });
+  });
+
   it("lists each placed copy of a matching part at its stud, ranked with its own colour's row, and no copy of a part that doesn't match", () => {
     const placed = [
       copyOf("ldraw:3811@10", 1, 640, 0),
       copyOf("ldraw:3811@2", 2, 0, -320),
       copyOf("ldraw:3867@2", 3, 0, 0),
     ];
-    const names = search("green 32x32", [], SERVER_OFF, placed).map(name);
+    const names = search("green 32x32", [], SERVER_OFF, NO_PARTS, placed).map(name);
 
     expect(names.filter((found) => found.includes("3811"))).toEqual([
       "ldraw:3811@2",
@@ -245,6 +294,57 @@ describe("palette search", () => {
       "3811 Baseplate 32 x 32, Bright_Green at stud 32, 0",
     ]);
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
+  });
+
+  it("lists a picked library part once, as a part, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant or, when the parts library lists the part, for the picked file", () => {
+    const tree: CatalogItemView = {
+      ...baseplate("3470", 4, 2, "Green", "#00852B"),
+      id: "import:tree",
+      label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      group: "import:tree",
+      groupLabel: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      kind: "model",
+      listing: { kind: "part", item: "ldraw:3470@2" },
+    };
+    const variant: CatalogItemView = {
+      ...tree,
+      id: "import:tree-variant",
+      group: "import:tree-variant",
+      listing: { kind: "variant", item: "ldraw:3470@2" },
+    };
+    const withTree = [...catalog, tree, variant];
+    const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
+    const sources = {
+      catalog: withTree,
+      index: new PaletteIndex([...catalog, tree]),
+      recent: [],
+      remote: SERVER_OFF,
+      enabled: () => true,
+      placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
+    };
+    const treeRows = (library: {
+      readonly query: string;
+      readonly hits: ReadonlyArray<LibraryPartHit>;
+    }) =>
+      searchPalette("tree", { ...sources, library })
+        .map((result) => `${name(result)} (${kindOf(result)})`)
+        .filter((found) => found.includes("tree") || found.includes("3470"));
+
+    expect({
+      picked: treeRows(NO_PARTS),
+      inTheLibrary: treeRows({ query: "tree", hits: [TREE] }),
+    }).toEqual({
+      picked: [
+        "import:tree (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
+      ],
+      inTheLibrary: [
+        "part:3470 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
+        "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
+      ],
+    });
   });
 
   it("lists every matching part once before any part's other colours", () => {

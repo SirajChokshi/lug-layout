@@ -60,6 +60,10 @@ export class StudFinder implements PlacementNamingFinder {
     this.finder.placedChanged();
   }
 
+  reach(): number {
+    return this.finder.reach();
+  }
+
   pinModels(models: ReadonlySet<ModelConnectors>): void {
     this.placed?.pin(models);
     this.finder.pinModels(models);

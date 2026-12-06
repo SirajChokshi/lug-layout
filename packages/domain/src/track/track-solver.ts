@@ -205,6 +205,10 @@ function buildTurnSequenceTable(kit: DrawingKit): TurnSequenceTable {
   };
 }
 
+export function prepareTurnSequences(kit: DrawingKit): void {
+  turnSequenceTable(kit);
+}
+
 function turnSequenceTable(kit: DrawingKit): TurnSequenceTable {
   const known = turnSequencesByKit.get(kit);
   if (known) return known;
