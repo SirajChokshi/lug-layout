@@ -342,7 +342,7 @@ The index is two levels, so a reader fetches only what its parts need:
 
 `pnpm library-bake:check` runs both, as does CI's `library-bake` job whenever the run touches the pipeline's inputs; the required `check` status needs it.
 
-**Reusing `main`'s pass on pull requests.**
+**Reusing `main`'s pass on pull requests and branch pushes.**
 - **The key:** a SHA-256 over the path and SHA-256 of every tracked file under the inputs that `tools/asset-pipeline/src/library-bake/parity-key.ts` lists:
   - every crate and the Cargo and toolchain files;
   - the workspace packages the parity scripts load;
@@ -351,8 +351,8 @@ The index is two levels, so a reader fetches only what its parts need:
   - the lockfiles;
   - `ci.yml`.
 - **On `main`:** every run (each push, the nightly schedule, and a dispatch) runs the three sweeps in full: `library-bake-parity`, `wheelset-rides-parity` and `track-geometry-parity`. When all three pass and no marker exists for the key yet, the run saves one to the Actions cache under it. The nightly has its own concurrency group, so it never cancels a push run or is cancelled by one.
-- **On a pull request that touches the pipeline's inputs,** so its `library-bake` job runs: CI skips the three sweeps, and the WASM, `wheelset-rides` and `track-geometry` builds only they use, only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full. A pull request that touches none of the pipeline's inputs skips the whole job.
-- **What still runs on such a pull request:** `library-bake --check` in the same job, and `glyph-parity` in the `library-connectors` job, whatever the key finds.
+- **On a pull request, or a push to a branch other than `main` or a queue tail (`BRANCH_PUSH` in `ci.yml`), that touches the pipeline's inputs,** so its `library-bake` job runs: CI skips the three sweeps, and the WASM, `wheelset-rides` and `track-geometry` builds only they use, only when its own key finds `main`'s marker exactly. Any other run, and any miss, runs them in full. A pull request that touches none of the pipeline's inputs skips the whole job.
+- **What still runs on such a run:** `library-bake --check` in the same job, and `glyph-parity` in the `library-connectors` job, whatever the key finds.
 - **A failed sweep on `main`** shows as a red run there. It deletes no marker: a pull request can still reuse an earlier marker for the same key until the key changes or the marker goes unused for 7 days.
 - **The guard:** `parity-key.test.ts` fails when a file under an input could change without the key changing, when an input no longer matches a tracked file, or when a gated step loads a module or reads a repository file the key doesn't hash.
 
