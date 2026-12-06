@@ -271,6 +271,30 @@ fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
 }
 
 #[test]
+fn my_car_riding_on_one_bogie_and_nothing_else_is_refused_because_its_running_gear_cannot_carry_it()
+{
+    let one_bogie: String = FIRST_WAGON
+        .lines()
+        .filter(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let x: f64 = fields.get(2).and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            !(-200.0..=-80.0).contains(&x)
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+
+    let refusal = Pipeline::new()
+        .vehicles(&one_bogie)
+        .expect_err("a car on one bogie has nothing under its other end")
+        .to_string();
+
+    assert_eq!(
+        refusal,
+        "a vehicle in it can't be carried by its running gear as read: its outermost axles stand to one side of the middle of its length"
+    );
+}
+
+#[test]
 fn a_wagon_without_couplers_ends_where_its_own_parts_end() {
     let text: String = FIRST_WAGON
         .lines()

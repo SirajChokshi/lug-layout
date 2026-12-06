@@ -203,6 +203,7 @@ pub enum VehicleError {
     UnseparatedWheels { part: String },
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
+    RunningGearCannotCarry { guide_kind: GuideKind },
     DuplicateCoupler { part: String },
     Surfaces(Box<BakeError>),
 }
@@ -243,6 +244,14 @@ impl std::fmt::Display for VehicleError {
                 "a vehicle in it rides on {} and {}, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies",
                 counted(*bogies, "bogie", "bogies"),
                 counted(*fixed_axles, "fixed axle", "fixed axles")
+            ),
+            VehicleError::RunningGearCannotCarry { guide_kind } => write!(
+                f,
+                "a vehicle in it can't be carried by its running gear as read: its {} stand to one side of the middle of its length",
+                match guide_kind {
+                    GuideKind::BogiePivot => "bogie pivots",
+                    GuideKind::FixedAxle => "outermost axles",
+                }
             ),
             VehicleError::DuplicateCoupler { part } => write!(
                 f,
@@ -1980,6 +1989,22 @@ fn analyse<L: Library>(
         cos: forward[0] / plan_length,
         sin: forward[2] / plan_length,
     };
+    let ends = members
+        .iter()
+        .zip(&local)
+        .flat_map(|(&i, &own)| corners(&instances[i].matrix, own))
+        .map(|corner| frame.local(corner)[0])
+        .fold(
+            [f64::NEG_INFINITY, f64::INFINITY],
+            |[front, rear], along| [front.max(along), rear.min(along)],
+        );
+    let half = norm([forward[0], 0.0, forward[2]]) / 2.0;
+    let length_centre = (ends[0] + ends[1]) / 2.0;
+    if length_centre.abs() > half {
+        return Err(VehicleError::RunningGearCannotCarry {
+            guide_kind: guides.kind,
+        });
+    }
     let bogies = bogie_members
         .iter()
         .map(|(pivot, group)| Bogie {
@@ -2042,17 +2067,7 @@ fn analyse<L: Library>(
             }
         })
         .collect();
-    let ends = members
-        .iter()
-        .zip(&local)
-        .flat_map(|(&i, &own)| corners(&instances[i].matrix, own))
-        .map(|corner| frame.local(corner)[0])
-        .fold(
-            [f64::NEG_INFINITY, f64::INFINITY],
-            |[front, rear], along| [front.max(along), rear.min(along)],
-        );
     let body = members.iter().copied().filter(|&i| !on_bogie(i)).collect();
-    let half = norm([forward[0], 0.0, forward[2]]) / 2.0;
     Ok(Vehicle {
         origin: frame.origin,
         yaw,
