@@ -679,8 +679,15 @@ export class EditorPage {
     await showDrawer(this.page, "toggle-library");
     await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
+    if ((await button.count()) === 0) await this.chooseShelfColor(item);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
+  }
+
+  private async chooseShelfColor(item: string): Promise<void> {
+    const [group, color] = item.split("@");
+    const shelf = this.page.locator(`.palette-section:has(.palette-row[data-group="${group}"])`);
+    await shelf.locator(`.palette-color[data-color="${color}"]`).click();
   }
 
   async choose(item: string): Promise<void> {
