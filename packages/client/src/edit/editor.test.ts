@@ -241,6 +241,7 @@ import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
 import type { SheetFile } from "../sheets/sheet-document.ts";
+import { planCoverage } from "../plan/plan-coverage.ts";
 import {
   UNCHECKED_PLAN_RULES,
   blockingIssueCount,
@@ -11602,6 +11603,7 @@ it.each([
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_PLASTIC_RUN = "my-plastic-run.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
+const MY_VIADUCT_MODULE = "my-viaduct-module.ldr";
 const GENERATED_PINNED_MODULE = "mils-module-528882929.mpd";
 const GENERATED_HOLED_PARTNER = "mils-partner-528882929.mpd";
 const GENERATED_PARTNER_FLUSH_Z = -640;
@@ -11622,6 +11624,91 @@ function startMilsEditor() {
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
   });
 }
+it("checks headroom over the track a user's module raises on its own piers, counting its raised pieces, while a module whose track lies on its baseplate has nothing to check", async () => {
+  const { editor, backend, container } = await startMilsEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 1280, maxZ: 640 });
+  const place = placer(editor, backend);
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance")?.coverage;
+  const flat = await importUserFile(
+    editor,
+    "my-flat-run.ldr",
+    userRoadFile("my-flat-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await place(flat, -640, 0);
+  await supportChecked(editor);
+  const flatOnly = headroom();
+  await place(await milsModule(editor, MY_VIADUCT_MODULE), 640, 0);
+  await supportChecked(editor);
+  const raisedNoTrain = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+
+  expect({ flatOnly, raisedNoTrain, measured }).toEqual({
+    flatOnly: { kind: "nothingToCheck" },
+    raisedNoTrain: {
+      kind: "notChecked",
+      notChecked: { count: 2, text: "2 raised track pieces" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 2, text: "2 raised track pieces" } },
+  });
+}, 120_000);
+
+it("reads a table seam crossed by the track a user's own model carries, and one crossed by laid track alone, as the one failing seam check, with no separate row for track across seams", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const seamX = 1280;
+  const rowZ = 1440;
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: seamX, maxZ: 2 * seamX });
+  plans.drawTable({ minX: seamX, minZ: 0, maxX: 2 * seamX, maxZ: 2 * seamX });
+  const halt = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const seamRows = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return planCoverage(plans, planId)
+      .rules.filter(({ label, failingLabel }) => `${label} ${failingLabel}`.includes("seams"))
+      .map(({ label, failingLabel, coverage, issues }) => ({
+        reads: coverage.kind === "failing" ? failingLabel : label,
+        coverage: coverage.kind,
+        issues: issues.map((issue) => issue.rule),
+      }));
+  };
+
+  await placer(editor, backend)(halt, seamX - 4 * STUD, rowZ);
+  const carriedAcross = await seamRows();
+  editor.undo(0);
+  trackDrawer(editor, backend)(
+    [seamX - ONE_STRAIGHT_LDU / 2, rowZ],
+    [seamX + ONE_STRAIGHT_LDU / 2, rowZ],
+  );
+  editor.chooseItem(null);
+  const laidAcross = await seamRows();
+
+  const oneFailingSeamCheck = [
+    { reads: "Across table seams", coverage: "failing", issues: ["trackSeam"] },
+  ];
+  expect({ carriedAcross, laidAcross, laidPieces: editor.dump().laidTrack.length }).toEqual({
+    carriedAcross: oneFailingSeamCheck,
+    laidAcross: oneFailingSeamCheck,
+    laidPieces: 1,
+  });
+}, 120_000);
+
 const CHAIN_ROW_Z = 320;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
 
@@ -21085,6 +21172,17 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan, by table") + 4);
+  const notChecked = texts
+    .slice(texts.indexOf("Not checked yet:") + 1)
+    .join(" ")
+    .replaceAll(/\s+/gu, " ");
+
+  expect(
+    [
+      "Models held up only by their neighbours (not checked for 2 models)",
+      "Aisle width (not checked for 2 tables)",
+    ].filter((line) => !notChecked.includes(`· ${line}`)),
+  ).toEqual([]);
 
   expect(texts).toEqual(
     expect.arrayContaining([

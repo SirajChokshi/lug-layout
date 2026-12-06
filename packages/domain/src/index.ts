@@ -366,7 +366,12 @@ export {
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
 export { pointInRoom, unloadedIssue, type UnloadedPoint } from "./plan/unloaded-placements.ts";
-export { PlanEvaluation, type MarkedEndCounts, type PlateHeights } from "./plan/plan-evaluation.ts";
+export {
+  PlanEvaluation,
+  type MarkedEndCounts,
+  type PlanContents,
+  type PlateHeights,
+} from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
 export {

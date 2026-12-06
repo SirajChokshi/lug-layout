@@ -20,6 +20,7 @@ import {
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
+import { planCoverage } from "./plan-coverage.ts";
 import { planRecord } from "./plan-document.ts";
 
 class IssueBoxBackend implements ISceneBackend {
@@ -142,6 +143,67 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
     ["unchecked", 'Plan "Room" could not be checked: Error: box is gone'],
   ]);
   expect(backend.issueBoxes).toEqual([]);
+});
+
+function carrier(id: number, x: number, minY: number) {
+  return {
+    id,
+    order: id,
+    handle: { chunkKey: 5, slot: id, x, z: 320 },
+    placeable: { id: "my-run.ldr", label: "my-run.ldr" },
+    box: { minX: x - 160, minY, minZ: 160, maxX: x + 160, maxY: minY + 24, maxZ: 480 },
+    shape: null,
+    carried: { outlines: [], bodyBox: null },
+    facts: emptyFacts(),
+    meetings: NO_MEETINGS,
+  };
+}
+
+it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 2400, depth: 1200 },
+    heightMm: 750,
+  });
+  const delta = new PlanDelta();
+  const headroom = () =>
+    planCoverage(plans, planId).rules.find((rule) => rule.rule === "clearance");
+  const flatOnTheTable = carrier(1, 320, 0);
+  const floating = carrier(2, 960, 24);
+  const viaductOnTheTable = carrier(3, 1600, 0);
+  writeFullRebuild(delta, [flatOnTheTable, floating, viaductOnTheTable], null);
+  plans.apply(delta);
+
+  const nothingReported = headroom();
+  plans.setRaisedTrack(new Map(), new Map([[viaductOnTheTable.id, 3]]));
+  const viaductReported = headroom();
+  plans.setLowClearance(new Map(), new Map(), "Burlington Northern Santa Fe Locomotive");
+  const measured = headroom();
+
+  expect({
+    nothingReported: nothingReported?.coverage,
+    viaductReported: viaductReported?.coverage,
+    measured: measured?.coverage,
+  }).toEqual({
+    nothingReported: { kind: "nothingToCheck" },
+    viaductReported: {
+      kind: "notChecked",
+      notChecked: { count: 3, text: "3 raised track pieces" },
+      why: "until a train is measured",
+    },
+    measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
+  });
 });
 
 const ONE_STUD = 20;

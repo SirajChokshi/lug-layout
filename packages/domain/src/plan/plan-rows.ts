@@ -254,6 +254,7 @@ export class PlanRows {
   unsupported = new Uint8Array(INITIAL_ROWS);
   clearanceNeed = new Int16Array(INITIAL_ROWS);
   clearanceHas = new Int16Array(INITIAL_ROWS);
+  raisedPieces = new Int32Array(INITIAL_ROWS);
   clearanceTrain = "";
   shape = new Int32Array(INITIAL_ROWS).fill(NO_PLAN_SHAPE);
   facts = new Int32Array(INITIAL_ROWS * FACT_STRIDE);
@@ -277,6 +278,7 @@ export class PlanRows {
     this.unsupported[row] = 0;
     this.clearanceNeed[row] = 0;
     this.clearanceHas[row] = 0;
+    this.raisedPieces[row] = 0;
     this.shape[row] = NO_PLAN_SHAPE;
     this.outline[row] = null;
     this.carried[row] = null;
@@ -380,6 +382,7 @@ export class PlanRows {
     this.unsupported = grownUint8(this.unsupported, capacity);
     this.clearanceNeed = grownInt16(this.clearanceNeed, capacity);
     this.clearanceHas = grownInt16(this.clearanceHas, capacity);
+    this.raisedPieces = grownInt32(this.raisedPieces, capacity);
     this.shape = grownInt32(this.shape, capacity, NO_PLAN_SHAPE);
     this.facts = grownInt32(this.facts, capacity * FACT_STRIDE);
     for (let row = this.outline.length; row < capacity; row++) this.outline.push(null);

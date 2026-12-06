@@ -67,6 +67,20 @@ import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
 
+export interface PlanContents {
+  readonly placements: number;
+  readonly models: number;
+  readonly trackPieces: number;
+  readonly trackCarriers: number;
+  readonly raisedTrack: number;
+  readonly tables: number;
+  readonly seams: number;
+  readonly roadCells: number;
+  readonly unmeasured: number;
+  readonly reachMeasured: boolean;
+  readonly clearanceMeasured: boolean;
+}
+
 const BOM_SUMS = 2;
 const NO_RUN = -1;
 const NO_RUNS = new Int32Array(0);
@@ -137,6 +151,9 @@ class RegionState {
   unmappedRebrickable = 0;
   unmappedBrickLink = 0;
   customParts = 0;
+  trackPieces = 0;
+  trackCarriers = 0;
+  raisedTrack = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -169,6 +186,9 @@ class RegionState {
     this.unmappedRebrickable = 0;
     this.unmappedBrickLink = 0;
     this.customParts = 0;
+    this.trackPieces = 0;
+    this.trackCarriers = 0;
+    this.raisedTrack = 0;
     this.seams.fill(0);
   }
 
@@ -182,6 +202,24 @@ class RegionState {
     this.unmappedRebrickable += sign * (facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0);
     this.unmappedBrickLink += sign * (facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0);
     this.customParts += sign * (facts[at + FACT_CUSTOM_PARTS] ?? 0);
+    if (rows.segment[row] === TRACK_SEGMENT) this.trackPieces += sign;
+    else if ((rows.carried[row] ?? null) !== null) this.trackCarriers += sign;
+    this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
+  }
+
+  contents(): Omit<PlanContents, "clearanceMeasured"> {
+    return {
+      placements: this.insideCount,
+      models: this.insideCount - this.trackPieces,
+      trackPieces: this.trackPieces,
+      trackCarriers: this.trackCarriers,
+      raisedTrack: this.raisedTrack,
+      tables: this.ctx.tables.length,
+      seams: this.ctx.seams.pairs.length,
+      roadCells: this.roadJoined + this.roadMismatched,
+      unmeasured: this.unmeasured,
+      reachMeasured: this.ctx.reach !== null,
+    };
   }
 
   bomIssueCount(): number {
@@ -347,6 +385,15 @@ function placementOf(
   };
 }
 
+function sameCounts(
+  known: ReadonlyMap<number, number> | undefined,
+  wanted: ReadonlyMap<number, number>,
+): boolean {
+  if ((known?.size ?? 0) !== wanted.size) return false;
+  for (const [source, count] of wanted) if (known?.get(source) !== count) return false;
+  return true;
+}
+
 function sameHeights(
   known: ReadonlyMap<number, PlateHeights> | undefined,
   wanted: ReadonlyMap<number, PlateHeights>,
@@ -400,6 +447,8 @@ export class PlanEvaluation {
   private readonly unsupportedSources = new Map<number, UnsupportedSources>();
   private readonly lowClearanceRows = new Set<number>();
   private readonly lowClearanceSources = new Map<number, ReadonlyMap<number, PlateHeights>>();
+  private readonly raisedRows = new Set<number>();
+  private readonly raisedSources = new Map<number, ReadonlyMap<number, number>>();
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -465,6 +514,10 @@ export class PlanEvaluation {
 
   customParts(region: number): number {
     return this.state(region).customParts;
+  }
+
+  contents(region: number): PlanContents {
+    return { ...this.state(region).contents(), clearanceMeasured: this.rows.clearanceTrain !== "" };
   }
 
   seamTally(region: number): SeamTally {
@@ -772,6 +825,33 @@ export class PlanEvaluation {
     };
   }
 
+  setRaisedTrack(segment: number, sources: ReadonlyMap<number, number>): boolean {
+    if (sameCounts(this.raisedSources.get(segment), sources)) return false;
+    this.raisedSources.set(segment, new Map(sources));
+    const rows = this.rows;
+    const wanted = new Map<number, number>();
+    for (const [source, count] of sources) {
+      const row = rows.find(segment, source);
+      if (row !== NO_ROW) wanted.set(row, count);
+    }
+    for (const row of this.raisedRows) {
+      if (rows.segment[row] === segment && !wanted.has(row)) this.rewriteRaised(row, 0);
+    }
+    for (const [row, count] of wanted) {
+      if (rows.raisedPieces[row] !== count) this.rewriteRaised(row, count);
+    }
+    this.version++;
+    return true;
+  }
+
+  private rewriteRaised(row: number, count: number): void {
+    if (count > 0) this.raisedRows.add(row);
+    else this.raisedRows.delete(row);
+    const wasUnreadable = this.beginRewrite(row);
+    this.rows.raisedPieces[row] = count;
+    this.endRewrite(row, wasUnreadable);
+  }
+
   private rewriteClearance(row: number, heights: PlateHeights | null): void {
     if (heights) this.lowClearanceRows.add(row);
     else this.lowClearanceRows.delete(row);
@@ -985,6 +1065,7 @@ export class PlanEvaluation {
     this.rows.clear();
     this.unsupportedRows.clear();
     this.lowClearanceRows.clear();
+    this.raisedRows.clear();
     for (let r = 0; r < this.regions.length; r++) {
       const state = this.state(r);
       state.insideCount = 0;
@@ -1035,6 +1116,11 @@ export class PlanEvaluation {
       this.rows.unsupported[row] = held;
       this.unsupportedRows.add(row);
     }
+    const raised = this.raisedSources.get(segment)?.get(source) ?? 0;
+    if (raised > 0) {
+      this.rows.raisedPieces[row] = raised;
+      this.raisedRows.add(row);
+    }
     const low = this.lowClearanceSources.get(segment)?.get(source);
     if (low) {
       this.rows.clearanceNeed[row] = low.needPlates;
@@ -1083,6 +1169,7 @@ export class PlanEvaluation {
     }
     this.withdraw(row);
     this.unsupportedRows.delete(row);
+    this.raisedRows.delete(row);
     this.rows.remove(row);
   }
 
