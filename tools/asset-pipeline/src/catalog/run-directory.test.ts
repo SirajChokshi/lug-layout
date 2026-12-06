@@ -6,6 +6,16 @@ import { withRunDirectory } from "./run-directory.ts";
 import { scratchOfChild, type ChildEnding } from "./scratch-owner.test-support.ts";
 
 const RUN_DIRECTORY = new URL("./run-directory.ts", import.meta.url).href;
+const INIT_PID = 1;
+
+function signalRefused(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return error instanceof Error && "code" in error && error.code === "EPERM";
+  }
+}
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -51,3 +61,17 @@ it("removes the build directory of a run that was killed and the old shared one,
     after: [basename(running.path)],
   });
 });
+
+it.runIf(signalRefused(INIT_PID))(
+  "keeps a build directory whose owner is alive but refuses this process's signal",
+  async () => {
+    const parent = await mkdtemp(join(tmpdir(), "run-directory-"));
+    cleanups.push(() => rm(parent, { recursive: true, force: true }));
+    const refused = `build-${INIT_PID}-unsignalled`;
+    await mkdir(join(parent, refused));
+
+    await withRunDirectory(join(parent, "build-"), async () => undefined);
+
+    expect(await readdir(parent)).toEqual([refused]);
+  },
+);
