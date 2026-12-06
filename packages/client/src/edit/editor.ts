@@ -1713,6 +1713,9 @@ const WHOLE_GROUP_COMPONENT = 0;
 const NO_PIECES: ReadonlyArray<PieceMember> = [];
 const NO_LIFTED: ReadonlyArray<PlacedModel> = [];
 const NO_SWAPPING: ReadonlySet<number> = new Set();
+const NO_CARRIED_PIECES: ReadonlySet<number> = new Set();
+const NO_MATED: ReadonlySet<PlacedModel> = new Set();
+const NO_CARRIED_RANGE: readonly [number, number] = [0, 0];
 const NO_PLACED_VIEWS: ReadonlyArray<PlacedModelView> = [];
 const NO_LEFT_JOINS: ReadonlyArray<LeftJoinView> = [];
 const TRACK_KEPT: SupportAfter = { kind: "kept" };
@@ -2576,6 +2579,12 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly copyBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
+  private carriedPieces: ReadonlySet<number> = NO_CARRIED_PIECES;
+  private coveredTrack: TrackDrawing | null = null;
+  private coveredOwn: ReadonlySet<number> = NO_CARRIED_PIECES;
+  private readonly coveredByTrack: TableCellCovered = (cellX, cellZ) =>
+    this.coveredTrack?.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, this.coveredOwn) ??
+    false;
   private readonly planTrack: PlanTrackFacts = {
     overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
     tableCovered: (model) => this.tableCoveredUnder(model),
@@ -6457,7 +6466,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placement = drawing.modelTrackPlacement(
       this.solidRectsIn,
       held,
-      this.carriedBy(drawing, [model, ...mated]),
+      this.carriedBy(drawing, model, mated),
       this.probeSeatsStud,
     );
     if (placement === NO_OBSTACLE) return null;
@@ -6471,20 +6480,56 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing || drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
       return BARE_TABLE;
     }
-    const own = this.carriedBy(drawing, [model]);
-    return (cellX, cellZ) => drawing.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, own);
+    this.coveredTrack = drawing;
+    this.coveredOwn = this.carriedBy(drawing, model, NO_MATED);
+    return this.coveredByTrack;
   }
 
   private carriedBy(
     drawing: TrackDrawing,
-    models: ReadonlyArray<PlacedModel>,
+    model: PlacedModel,
+    mated: ReadonlySet<PlacedModel>,
   ): ReadonlySet<number> {
-    const pieces = new Set<number>();
-    for (const model of models) {
-      const [first, last] = this.trackWorld.carriedRange(model) ?? [0, 0];
-      for (let carried = first; carried < last; carried++) pieces.add(drawing.pieceCount + carried);
+    const kept = this.carriedPieces;
+    let count = this.carriedCount(model);
+    let same = this.keepsCarried(kept, drawing, model);
+    if (mated.size > 0) {
+      for (const other of mated) {
+        count += this.carriedCount(other);
+        same = this.keepsCarried(kept, drawing, other) && same;
+      }
     }
+    if (count === 0) return NO_CARRIED_PIECES;
+    if (same && count === kept.size) return kept;
+    const pieces = new Set<number>();
+    this.addCarried(pieces, drawing, model);
+    for (const other of mated) this.addCarried(pieces, drawing, other);
+    this.carriedPieces = pieces;
     return pieces;
+  }
+
+  private carriedCount(model: PlacedModel): number {
+    const range = this.trackWorld.carriedRange(model) ?? NO_CARRIED_RANGE;
+    return range[1] - range[0];
+  }
+
+  private keepsCarried(
+    kept: ReadonlySet<number>,
+    drawing: TrackDrawing,
+    model: PlacedModel,
+  ): boolean {
+    const range = this.trackWorld.carriedRange(model) ?? NO_CARRIED_RANGE;
+    for (let carried = range[0]; carried < range[1]; carried++) {
+      if (!kept.has(drawing.pieceCount + carried)) return false;
+    }
+    return true;
+  }
+
+  private addCarried(pieces: Set<number>, drawing: TrackDrawing, model: PlacedModel): void {
+    const range = this.trackWorld.carriedRange(model) ?? NO_CARRIED_RANGE;
+    for (let carried = range[0]; carried < range[1]; carried++) {
+      pieces.add(drawing.pieceCount + carried);
+    }
   }
 
   private carrierOf(carried: number): PlacedModel | null {

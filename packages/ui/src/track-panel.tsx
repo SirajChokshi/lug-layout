@@ -6,6 +6,7 @@ import {
   libraryPieceEndText,
   lowClearanceText,
   studsText,
+  noFitText,
   trackBlockText,
   type CrossingView,
   type EditorSnapshot,
@@ -67,6 +68,7 @@ function closureText(drag: TrackDragView): string {
     case "impossible":
       return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
     case "blocked":
+      if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
       return drag.blocked
         ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
@@ -78,6 +80,9 @@ function closureText(drag: TrackDragView): string {
     case "pending":
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
+      if (drag.blocked && drag.pieces === 0) {
+        return `the first piece would ${trackBlockText(drag.blocked)}: release lays nothing`;
+      }
       if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
       return drag.pieces === 0
         ? "drag away from the start"
