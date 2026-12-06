@@ -1,9 +1,11 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { MateReport, type PlacementPose } from "@brr/domain";
+import { PLATE_LDU } from "@brr/math";
 import { expect, it } from "vitest";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { translated } from "./group-transform.ts";
+import { posedBox } from "./placed-chunks.ts";
 import {
   importUsersBricks,
   startAimedEditor,
@@ -175,22 +177,34 @@ it(
 );
 
 it(
-  "builds the selection boxes of a held group of a user's nine display bases stud after stud into the boxes it reuses, allocating nothing in either generation and collecting nothing once warm",
+  "builds the selection boxes of a held group of a user's nine display bases stud after stud into the boxes it reuses, one box per member at its target, allocating nothing in either generation and collecting nothing once warm",
   async () => {
     const { editor, held } = await holdingMyNineBases();
     const targets = targetsOf(held);
+    const lead = held.models[0];
+    if (!lead) throw new Error("the held group has no models");
+    const leadMinX = Float64Array.from(targets, ({ modelPoses }) => {
+      const pose = modelPoses[0] ?? lead.pose;
+      return posedBox(lead.placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot).minX;
+    });
     let step = 0;
-    let boxes = 0;
+    let boxed = 0;
+    let astray = 0;
     const box = (): void => {
       const target = targets[step];
-      if (target) boxes += editor["placedBoxes"](held.pieces, target).length;
+      if (target) {
+        const boxes = editor["placedBoxes"](held.pieces, target);
+        if (boxes.length !== held.models.length || boxes[0]?.minX !== leadMinX[step]) astray++;
+        boxed += boxes.length;
+      }
       step = (step + 1) % targets.length;
     };
 
     const windows = allocationWindows(box, AIM_WINDOWS);
 
-    expect({ boxed: boxes > 0, windows }).toEqual({
+    expect({ boxed: boxed > 0, astray, windows }).toEqual({
       boxed: true,
+      astray: 0,
       windows: Array.from({ length: AIM_WINDOWS.windows }, () => QUIET_WINDOW),
     });
   },
