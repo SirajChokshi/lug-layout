@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
 use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::relay;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::flatten::Flattener;
@@ -158,6 +159,15 @@ impl Session {
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
+            Operation::RelayBlueBrick { query } => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => match relay(&map, query) {
+                        Ok(relay) => Reply::BlueBrickRelayed { relay },
+                        Err(message) => Reply::Error { message },
+                    },
                     Err(error) => Reply::from(error),
                 })
             }
