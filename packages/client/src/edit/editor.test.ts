@@ -22401,15 +22401,30 @@ const MY_PIER = `0 My viaduct pier
 1 15 0 -16 0 1 0 0 0 1 0 0 0 1 3022.dat
 `;
 
-function importedRefs(editor: IEditor): number {
-  return editor.dump().refs.filter((ref) => ref.startsWith("import:")).length;
+function studPier(plates: number): string {
+  return `track-pier-2x4-${plates}-plates.ldr`;
 }
 
-async function piersPrepared(editor: IEditor, imports: number): Promise<void> {
+function flatPier(plates: number): string {
+  return `track-pier-2x2-${plates}-plates-flat.ldr`;
+}
+
+function preparedPiers(catalog: IPlaceableCatalog): ReadonlyArray<string> {
+  return catalog
+    .placeables()
+    .flatMap((placeable) => (placeable?.label.startsWith("track-pier-") ? [placeable.label] : []))
+    .toSorted();
+}
+
+async function piersReady(
+  editor: IEditor,
+  catalog: IPlaceableCatalog,
+  labels: ReadonlyArray<string>,
+): Promise<void> {
   await vi.waitFor(
     () =>
-      expect({ imports: importedRefs(editor), checking: editor.snapshot().studChecks }).toEqual({
-        imports,
+      expect({ prepared: preparedPiers(catalog), checking: editor.snapshot().studChecks }).toEqual({
+        prepared: labels.toSorted(),
         checking: 0,
       }),
     { timeout: 60_000 },
@@ -22438,7 +22453,7 @@ function layAtOnce(
 }
 
 it("holds raised track on a user's own pier of official parts exactly like a generated one, builds piers only where nothing holds a piece already, and lays that run at once on the pier prepared when the track was raised", async () => {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, catalog } = await raisedEditor([]);
   const imported = await editor.importModelFile({
     name: "my-viaduct-pier.ldr",
     bytes: new TextEncoder().encode(MY_PIER),
@@ -22447,7 +22462,7 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   const placed = placerNow(editor, backend)(mine, -8 * STUD, 0);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await piersPrepared(editor, 2);
+  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
   const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   const imports = placedImports(editor);
 
@@ -22466,19 +22481,30 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   expect(editor.snapshot().track?.unsupported).toBe(0);
 }, 180_000);
 
-it("prepares the pier for each raised drawing height as soon as the track is raised without listing or storing it, lays the first raised run on its prepared piers at once, and then lists and stores only the pier that run placed", async () => {
+it("prepares the stud pier a raised straight and the flat-topped pier a raised curve need at each drawing height as soon as the track is raised, without listing or storing them, lays the first raised run and the curve after it at once on them, and then lists and stores only the piers those runs placed", async () => {
   const repository = new MemoryRepository();
-  const { editor, backend } = await raisedEditor([], repository);
+  const { editor, backend, catalog } = await raisedEditor([], repository);
   const higher = PIER_PLATES + 1;
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await piersPrepared(editor, 1);
+  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
   editor.raiseTrack(1);
-  await piersPrepared(editor, 2);
+  const everyHeight = [PIER_PLATES, higher].flatMap((plates) => [
+    studPier(plates),
+    flatPier(plates),
+  ]);
+  await piersReady(editor, catalog, everyHeight);
   const listedBefore = pierLabels(editor);
   const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  const placedPier = `track-pier-2x4-${higher}-plates.ldr`;
-  await vi.waitFor(async () => expect(await repository.importNumbers(placedPier)).toHaveLength(1));
+  editor.extendTrack("left", 0);
+  const curved = {
+    placing: editor.snapshot().track?.placingPiers,
+    pieces: laidHeights(editor).length,
+    piers: placedImports(editor).length,
+  };
+  await vi.waitFor(async () =>
+    expect(await repository.importNumbers(flatPier(higher))).toHaveLength(1),
+  );
 
   expect(listedBefore).toEqual([]);
   expect(laid).toEqual({
@@ -22489,10 +22515,33 @@ it("prepares the pier for each raised drawing height as soon as the track is rai
     ],
     piers: 2,
   });
+  expect(curved).toEqual({ placing: false, pieces: 3, piers: 3 });
   expect(editor.snapshot().modelImport).toBeNull();
-  expect(pierLabels(editor)).toEqual([placedPier]);
-  expect(await repository.importNumbers(`track-pier-2x4-${PIER_PLATES}-plates.ldr`)).toEqual([]);
+  expect(pierLabels(editor).toSorted()).toEqual([flatPier(higher), studPier(higher)].toSorted());
+  expect(preparedPiers(catalog)).toEqual(everyHeight.toSorted());
+  expect(await repository.importNumbers(studPier(higher))).toHaveLength(1);
+  expect(await repository.importNumbers(studPier(PIER_PLATES))).toEqual([]);
+  expect(await repository.importNumbers(flatPier(PIER_PLATES))).toEqual([]);
   expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("prepares no pier in the background while the builder has turned Build piers off, whether the track is raised or a raised run is drawn, and prepares the drawing height's piers once it's turned back on", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  const higher = PIER_PLATES + 1;
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.raiseTrack(1);
+  editor.setTrackBuildPiers(true);
+  await piersReady(editor, catalog, [studPier(higher), flatPier(higher)]);
+
+  expect(laidHeights(editor)).toEqual([
+    [PIER_PLATES, 0],
+    [PIER_PLATES, 0],
+  ]);
+  expect(placedImports(editor)).toEqual([]);
+  expect(preparedPiers(catalog)).toEqual([flatPier(higher), studPier(higher)].toSorted());
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
@@ -22933,13 +22982,14 @@ function pierImportLabels(editor: IEditor): ReadonlyArray<string> {
     .map((item) => item.label);
 }
 
-it("builds and imports no flat-topped pier under a raised straight whose stud-pier sites all clutch it but have no room inside a user's own plate ring, though a flat-topped pier would fit the ring's hole: the piece stays unsupported", async () => {
+it("builds, lists and stores no flat-topped pier under a raised straight whose stud-pier sites all clutch it but have no room inside a user's own plate ring, though a flat-topped pier would fit the ring's hole and one is prepared for curves at that height: the piece stays unsupported", async () => {
   const bare = await raisedEditor([]);
   bare.editor.chooseItem(TRACK_ITEM_ID);
   bare.editor.raiseTrack(PIER_PLATES);
   await layRaised(bare.editor, bare.backend, [-16 * STUD, 0], [0, 0]);
-  const [studPier] = placedImports(bare.editor);
-  const { editor, backend } = await raisedEditor([]);
+  const [barePier] = placedImports(bare.editor);
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog } = await raisedEditor([], repository);
   await editor.importModelFile({
     name: "my-platform-ring.ldr",
     bytes: new TextEncoder().encode(MY_PLATFORM_RING),
@@ -22947,21 +22997,23 @@ it("builds and imports no flat-topped pier under a raised straight whose stud-pi
   const ring = editor.snapshot().modelImport?.item ?? "";
   editor.setPlacementMode("precise");
   await chosen(editor, ring);
-  const placed = placerNow(editor, backend)(ring, studPier?.x ?? 0, studPier?.z ?? 0);
+  const placed = placerNow(editor, backend)(ring, barePier?.x ?? 0, barePier?.z ?? 0);
   const ringPlaced = placedImports(editor);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-16 * STUD, 0], [0, 0]);
   const studPierLabel = `Track pier 2 x 4, ${PIER_PLATES} plates`;
+  await piersReady(editor, catalog, [studPier(PIER_PLATES), flatPier(PIER_PLATES)]);
 
-  expect(catalogLabel(bare.editor, studPier?.ref ?? "")).toBe(studPierLabel);
+  expect(catalogLabel(bare.editor, barePier?.ref ?? "")).toBe(studPierLabel);
   expect(bare.editor.snapshot().track?.unsupported).toBe(0);
   expect(placed).toMatchObject({ refusedClicks: 0 });
   expect(ringPlaced).toEqual([
-    { ref: ring, x: studPier?.x, z: studPier?.z, yPlates: 0, rot: expect.any(Number) },
+    { ref: ring, x: barePier?.x, z: barePier?.z, yPlates: 0, rot: expect.any(Number) },
   ]);
   expect(laidHeights(editor)).toEqual([[PIER_PLATES, 0]]);
-  expect(pierImportLabels(editor)).toEqual([studPierLabel]);
+  expect(pierImportLabels(editor)).toEqual([]);
+  expect(await repository.importNumbers(flatPier(PIER_PLATES))).toEqual([]);
   expect(flatPiers(editor)).toEqual([]);
   expect(placedImports(editor).map((model) => model.ref)).toEqual([ring]);
   expect(editor.snapshot().track?.unsupported).toBe(1);
