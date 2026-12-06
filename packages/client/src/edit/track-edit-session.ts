@@ -54,7 +54,7 @@ import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import type { DragTargetView } from "./track-drag.ts";
+import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
@@ -161,6 +161,7 @@ export interface TrackView {
   readonly lastNoFit: NoFit | null;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
+  readonly lastMismatched: ReadonlyArray<RailMismatch>;
   readonly unsupported: number | null;
   readonly crossings: ReadonlyArray<CrossingView>;
   readonly solve: TrackSolveStats | null;
@@ -171,6 +172,7 @@ export interface TrackView {
   readonly preview: TrackPreviewSupport | null;
   readonly lastPiers: number;
   readonly smart: boolean;
+  readonly lastSmartSkip: SmartSkip | null;
 }
 
 export interface TrackHeightView {
@@ -226,7 +228,9 @@ export interface TrackClickRefusal {
 export type LayOrigin =
   | {
       readonly kind: "drag";
+      readonly mismatched: ReadonlyArray<RailMismatch>;
       readonly goal: Pose16 | null;
+      readonly smartSkip: SmartSkip | null;
       readonly end: Pose16 | null;
       readonly blocked: TrackBlockView | null;
       readonly withheld: JoinWithheld | null;
@@ -305,6 +309,7 @@ export interface ITrackEditSession {
     thirdParty: boolean,
   ): void;
   moveDrag(hitX: number, hitZ: number): TrackEditView;
+  continueClosure(deadlineMs: number): TrackEditView | null;
   endDrag(
     hit: boolean,
     hitX: number,
@@ -327,7 +332,8 @@ export interface ITrackEditSession {
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
-  finishLay(lay: TrackLayRequest): void;
+  finishLay(lay: TrackLayRequest, change: TrackChange): void;
+  edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
@@ -341,6 +347,7 @@ export interface ITrackEditSession {
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
   clearEnds(): void;
+  resetWorld(): void;
   targetEnds(targets: ReadonlyArray<number>): void;
   turnHeld(direction: TurnDirection): void;
   nextConnector(): void;
@@ -482,6 +489,7 @@ function pieceToolOf(track: TrackDrawing, catalogIndex: number): string | null {
 }
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
 const NO_ENDS: ReadonlyArray<number> = [];
+const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const JOINABLE_REACH_LDU = Number.POSITIVE_INFINITY;
 const VERDICT_UNKNOWN = 0;
 const VERDICT_JOINS = 1;
@@ -657,6 +665,8 @@ export class TrackEditSession implements ITrackEditSession {
   private trackBuildPiers = true;
   private trackLastPiers = 0;
   private lastOverhangs = 0;
+  private lastMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
+  private layMismatches = new WeakMap<TrackChange, ReadonlyArray<RailMismatch>>();
   private snapTargetsEnd: number | null = null;
   private snapTargets: ReadonlyArray<number> = NO_ENDS;
   private dragEndsFor: DragTargetView | null = null;
@@ -703,6 +713,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
+  private trackMismatched: ReadonlyArray<RailMismatch> = NO_MISMATCHES;
   private trackDrag: TrackDragView | null = null;
   private trackExtend: TrackExtendView | null = null;
   private trackOverhangs = 0;
@@ -715,12 +726,14 @@ export class TrackEditSession implements ITrackEditSession {
   private trackDrawingPlates = 0;
   private trackRampPlates = 0;
   private trackTallest: TallestTrain | null = null;
+  private trackSmartSkip: SmartSkip | null = null;
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
   private blockedBands = -1;
   private blockedLayers: LayerTable | null = null;
   private smartOn: boolean;
+  private lastSmartSkip: SmartSkip | null = null;
 
   constructor(
     @inject(TRACK_WORLD) private readonly trackWorld: ITrackWorld,
@@ -742,6 +755,7 @@ export class TrackEditSession implements ITrackEditSession {
   setSmart(on: boolean): void {
     if (on === this.smartOn) return;
     this.smartOn = on;
+    this.clearLayOutcome();
     this.smartStore.save(on);
     this.trackWorld.drawing()?.setSmart(on);
   }
@@ -879,12 +893,14 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.requestPieceMeshes();
     this.lastCommit = null;
     this.lastBlock = null;
+    this.lastMismatched = NO_MISMATCHES;
     return true;
   }
 
   drop(): void {
     const track = this.trackWorld.drawing();
     this.held = null;
+    this.lastMismatched = NO_MISMATCHES;
     track?.cancelDrag();
     track?.extension.drop();
     this.showGhost(null);
@@ -1229,6 +1245,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     this.showGhost(null);
     this.showTrackEnds(NO_ENDS, NO_ENDS);
@@ -1238,6 +1255,16 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return this.view();
     track.moveDrag(hitX, hitZ);
+    return this.dragShown(track);
+  }
+
+  continueClosure(deadlineMs: number): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track?.isDragging() || !track.continueDragClosure(deadlineMs)) return null;
+    return this.dragShown(track);
+  }
+
+  private dragShown(track: TrackDrawing): TrackEditView {
     this.aimTables(track);
     this.showTrackGhost(track);
     const target = track.dragTarget();
@@ -1279,7 +1306,9 @@ export class TrackEditSession implements ITrackEditSession {
           sample: { item: trackToolId(track.activeTool), rot: 0, x: latticeX, z: latticeZ },
           origin: {
             kind: "drag",
+            mismatched: outcome.mismatched,
             goal: outcome.goal,
+            smartSkip: outcome.smartSkip,
             end: outcome.end,
             blocked: outcome.blocked,
             withheld: outcome.withheld,
@@ -1291,6 +1320,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
     this.lastNoFit = outcome.noFit;
+    this.lastSmartSkip = outcome.smartSkip;
     return { kind: "settled" };
   }
 
@@ -1309,6 +1339,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (plan.run.choice.blocked !== null) {
       this.lastCommit = null;
@@ -1371,7 +1402,13 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   dropExtension(): boolean {
+    this.lastMismatched = NO_MISMATCHES;
     return this.trackWorld.drawing()?.extension.drop() ?? false;
+  }
+
+  edited(redone: TrackChange | null): void {
+    this.lastMismatched =
+      redone === null ? NO_MISMATCHES : (this.layMismatches.get(redone) ?? NO_MISMATCHES);
   }
 
   scanLoops(deadlineMs: number): TrackEditView | null {
@@ -1402,6 +1439,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     return {
       change: plan.change,
@@ -1422,6 +1460,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
+    this.lastSmartSkip = null;
     this.lastLow = null;
     if (block) {
       const label = this.heldLabel(track, held);
@@ -1535,10 +1574,12 @@ export class TrackEditSession implements ITrackEditSession {
     return layer?.locked ? layer.name : null;
   }
 
-  finishLay(lay: TrackLayRequest): void {
+  finishLay(lay: TrackLayRequest, change: TrackChange): void {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
+    this.lastMismatched = origin.kind === "drag" ? origin.mismatched : NO_MISMATCHES;
+    if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
     const laid = new Set(lay.change.lay.map((at) => at.index));
@@ -1582,6 +1623,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
         this.lastNoFit = origin.noFit;
+        this.lastSmartSkip = origin.smartSkip;
         return;
       case "extension":
       case "loop":
@@ -1655,6 +1697,23 @@ export class TrackEditSession implements ITrackEditSession {
 
   clearEnds(): void {
     this.showTrackEnds(NO_ENDS, NO_ENDS);
+  }
+
+  resetWorld(): void {
+    this.clearLayOutcome();
+    this.layMismatches = new WeakMap();
+    this.clearEnds();
+  }
+
+  private clearLayOutcome(): void {
+    this.lastCommit = null;
+    this.lastBlock = null;
+    this.lastWithheld = null;
+    this.lastUnsupported = null;
+    this.lastOverhangs = 0;
+    this.lastLow = null;
+    this.lastSmartSkip = null;
+    this.lastMismatched = NO_MISMATCHES;
   }
 
   targetEnds(targets: ReadonlyArray<number>): void {
@@ -2098,6 +2157,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
+      this.lastMismatched === this.trackMismatched &&
       drag === this.trackDrag &&
       extend === this.trackExtend &&
       this.shownOverhangs === this.trackOverhangs &&
@@ -2112,7 +2172,8 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastPiers === this.trackLastPiers &&
       track.drawingPlates === this.trackDrawingPlates &&
       track.rampPlates === this.trackRampPlates &&
-      track.tallestTrain === this.trackTallest
+      track.tallestTrain === this.trackTallest &&
+      this.lastSmartSkip === this.trackSmartSkip
     ) {
       return last;
     }
@@ -2141,6 +2202,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastNoFit: this.lastNoFit,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
+      lastMismatched: this.lastMismatched,
       unsupported,
       crossings,
       placingPiers: this.placingPiers,
@@ -2159,6 +2221,7 @@ export class TrackEditSession implements ITrackEditSession {
       preview,
       lastPiers: this.lastPiers,
       smart: this.smartOn,
+      lastSmartSkip: this.lastSmartSkip,
     };
     this.lastTrack = view;
     this.trackDrawing = track;
@@ -2174,6 +2237,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;
+    this.trackMismatched = this.lastMismatched;
     this.trackDrag = drag;
     this.trackExtend = extend;
     this.trackOverhangs = this.shownOverhangs;
@@ -2189,6 +2253,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackDrawingPlates = track.drawingPlates;
     this.trackRampPlates = track.rampPlates;
     this.trackTallest = track.tallestTrain;
+    this.trackSmartSkip = this.lastSmartSkip;
     return view;
   }
 }

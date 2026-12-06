@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use super::{corner_box, inverse, world_box, CoverInstance, PartSolid, StudShape};
-use crate::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
+use brick_geom::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::planar_length;
 use brick_math::units;
@@ -269,10 +269,10 @@ fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flatten::Triangle;
     use crate::lattice::{AxisPose, LatticeInstance};
     use crate::mesh;
-    use crate::round::{PlacedRound, RoundShape};
+    use brick_ldraw::flatten::Triangle;
+    use brick_ldraw::round::{PlacedRound, RoundShape};
     use brick_math::trig::{cos, sincos};
 
     const OPAQUE: u32 = 4;
