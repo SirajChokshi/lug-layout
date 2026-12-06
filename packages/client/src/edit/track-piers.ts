@@ -1,11 +1,10 @@
 import {
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
-  type CatalogCrosswalk,
   type ILibraryPartCatalog,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod, LibraryPartsFile, ManifestPart } from "@brr/schema/bundle";
+import type { BundleLod, ManifestPart } from "@brr/schema/bundle";
 import {
   AXIS_POS_Y,
   ConnectorTable,
@@ -35,6 +34,7 @@ import {
   type PierKit,
 } from "./pier-kit.ts";
 import { posedBox, posedCell } from "./placed-chunks.ts";
+import { producedColors } from "./produced-colors.ts";
 import { cellKey } from "./track-obstacles.ts";
 
 const ON_LATTICE = 1;
@@ -260,27 +260,6 @@ function flatTopLdu(pier: Placeable): number {
 
 function planOverlap(a: WorldBox, b: WorldBox): boolean {
   return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
-}
-
-function producedColors(
-  file: LibraryPartsFile,
-  crosswalk: CatalogCrosswalk,
-): ReadonlyMap<string, ReadonlyArray<number>> {
-  const { rebrickable, colorCount, colors } = file.parts;
-  const byRebrickable = new Map<string, ReadonlyArray<number>>();
-  let at = 0;
-  for (let i = 0; i < rebrickable.length; i++) {
-    const count = colorCount[i] ?? 0;
-    const element = rebrickable[i] ?? "";
-    if (!byRebrickable.has(element)) byRebrickable.set(element, colors.slice(at, at + count));
-    at += count;
-  }
-  const byPart = new Map<string, ReadonlyArray<number>>();
-  for (const [part, ids] of crosswalk.parts) {
-    const produced = ids.rebrickable === null ? undefined : byRebrickable.get(ids.rebrickable);
-    if (produced) byPart.set(part, produced);
-  }
-  return byPart;
 }
 
 function hasUpwardStud(table: ConnectorTable): boolean {

@@ -2237,6 +2237,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-twin-line-yard.ldr` | `` | Brick Railroad tests, a user's own 9V double line with a curved end, placed by hand | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-wagon-in-a-crane-yard.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/plates-and-a-brick-on-the-table.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/technic-bricks-and-loose-pins.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/terrain-module.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/ldconfig/edge-cases.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/mils/mils-module-528882929.mpd` | `mils-module-528882929.mpd` | lug-layout held-out generator | Licensed under CC BY 4.0 : see CAreadme.txt |  |

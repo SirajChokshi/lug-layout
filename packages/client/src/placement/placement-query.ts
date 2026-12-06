@@ -14,9 +14,11 @@ import {
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
+  NO_BRIDGES,
   NO_CARRIED_TRACK_JOINS,
   type AssistNeighbourhood,
   type CarriedTrackJoins,
+  type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
   type MagnetOffset,
@@ -72,6 +74,7 @@ export interface KeptJoints {
 
 export interface PlacementHost<Group> {
   mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -532,6 +535,7 @@ export class PlacementQuery<Group> {
       hit: joining || lifting ? null : hit,
       mates,
       joints,
+      bridges: this.host.bridgeCounts(connected, pose),
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
@@ -584,6 +588,7 @@ export class PlacementQuery<Group> {
       hit: null,
       mates,
       joints,
+      bridges: NO_BRIDGES,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
       lifts: verdict.lifts,

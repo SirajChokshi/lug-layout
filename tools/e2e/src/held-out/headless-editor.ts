@@ -428,6 +428,14 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  while (editor.snapshot().engine.layout.state === "loading") {
+    await new Promise<void>((resolve) => {
+      const stop = editor.subscribe(() => {
+        stop();
+        resolve();
+      });
+    });
+  }
   const { layout } = editor.snapshot().engine;
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);

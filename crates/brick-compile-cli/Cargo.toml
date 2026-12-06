@@ -13,7 +13,9 @@ path = "src/main.rs"
 brick-connect.workspace = true
 brick-compile.workspace = true
 brick-layout.workspace = true
+brick-layout-wasm = { path = "../brick-layout-wasm" }
 brick-math.workspace = true
+lug-engine.workspace = true
 serde_json.workspace = true
 
 [lints]
