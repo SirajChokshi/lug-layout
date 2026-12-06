@@ -504,6 +504,7 @@ footer {
 }
 
 .plan-glance,
+.deferred-glance,
 .road-joins-summary,
 .minimap-legend {
   min-width: 0;
@@ -2583,11 +2584,26 @@ footer a {
 }
 
 .play-panel,
+.deferred-play,
 .play-controls,
-.play-empty {
+.play-empty,
+.deferred-failure {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.deferred-glance {
+  color: var(--text-muted);
+}
+
+.deferred-failure {
+  align-items: flex-start;
+}
+
+.deferred-failure p {
+  margin: 0;
+  color: var(--status-danger);
 }
 
 .play-empty p {

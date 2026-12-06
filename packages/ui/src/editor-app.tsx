@@ -40,19 +40,11 @@ import {
   type ShellMode,
   type ShowcaseCommandId,
 } from "@brr/client";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
+import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
@@ -88,6 +80,7 @@ import { ToolHud } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
+import { useDeferredPanels } from "./use-deferred-panels.ts";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 import { useAnnotationVersion } from "./use-annotation-version.ts";
@@ -98,18 +91,8 @@ import { WelcomeCard } from "./welcome-card.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
-const EditorHud = lazy(() =>
-  import("./deferred-panels.ts").then((panels) => ({ default: panels.EditorHud })),
-);
-const EventPanel = lazy(() =>
-  import("./deferred-panels.ts").then((panels) => ({ default: panels.EventPanel })),
-);
-const PlanPanel = lazy(() =>
-  import("./deferred-panels.ts").then((panels) => ({ default: panels.PlanPanel })),
-);
-const PlayPanel = lazy(() =>
-  import("./deferred-panels.ts").then((panels) => ({ default: panels.PlayPanel })),
-);
+const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
+const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
 
 const EDITING: ReadonlyArray<ShellMode> = ["build", "plan"];
 const IN_3D: ReadonlyArray<ShellMode> = ["build", "play"];
@@ -325,6 +308,8 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
+  const [deferred, retryDeferred] = useDeferredPanels();
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -520,39 +505,55 @@ export function EditorApp({
           <Minimap editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
         </ShellSection>
         <ShellSection mode={mode} modes={PLAYING}>
-          <Suspense>
-            <PlayPanel
+          {deferred.status === "loaded" ? (
+            <deferred.panels.PlayPanel
               editor={editor}
               camera={camera}
               play={play}
               runningGear={runningGear}
               returnTo={chosenMode}
-              onLeave={() => chooseMode(chosenMode)}
+              onLeave={leavePlay}
             />
-          </Suspense>
+          ) : (
+            <PlayPanelFallback
+              status={deferred.status}
+              onRetry={retryDeferred}
+              play={playSnapshot}
+              returnTo={chosenMode}
+              onLeave={leavePlay}
+            />
+          )}
         </ShellSection>
         <ShellSection mode={mode} modes={PLANNING}>
-          <Suspense>
-            <EventPanel
-              events={events}
-              size={layoutSize}
-              editable={snapshot.status === "ready" && !snapshot.readOnly}
+          {deferred.status === "loaded" ? (
+            <>
+              <deferred.panels.EventPanel
+                events={events}
+                size={layoutSize}
+                editable={snapshot.status === "ready" && !snapshot.readOnly}
+              />
+              <deferred.panels.PlanPanel
+                camera={camera}
+                editor={editor}
+                drawing={snapshot.mode === "table"}
+                held={heldItem(snapshot)}
+                fillGridStuds={snapshot.fillGridStuds}
+                plans={plans}
+                sheets={sheets}
+                sheetSets={sheetSets}
+                ready={snapshot.status === "ready"}
+                readOnly={snapshot.readOnly}
+                armedType={snapshot.armedTable?.typeId ?? null}
+                drawingAisles={snapshot.drawingAisles}
+              />
+            </>
+          ) : (
+            <DeferredPanelsFallback
+              headings={PLAN_HEADINGS}
+              status={deferred.status}
+              onRetry={retryDeferred}
             />
-            <PlanPanel
-              camera={camera}
-              editor={editor}
-              drawing={snapshot.mode === "table"}
-              held={heldItem(snapshot)}
-              fillGridStuds={snapshot.fillGridStuds}
-              plans={plans}
-              sheets={sheets}
-              sheetSets={sheetSets}
-              ready={snapshot.status === "ready"}
-              readOnly={snapshot.readOnly}
-              armedType={snapshot.armedTable?.typeId ?? null}
-              drawingAisles={snapshot.drawingAisles}
-            />
-          </Suspense>
+          )}
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
           {snapshot.status === "ready" && (
@@ -569,9 +570,20 @@ export function EditorApp({
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>
-            <Suspense>
-              <EditorHud editor={editor} snapshot={snapshot} panels={panels} plans={plans} />
-            </Suspense>
+            {deferred.status === "loaded" ? (
+              <deferred.panels.EditorHud
+                editor={editor}
+                snapshot={snapshot}
+                panels={panels}
+                plans={plans}
+              />
+            ) : (
+              <DeferredPanelsFallback
+                headings={STATS_HEADINGS}
+                status={deferred.status}
+                onRetry={retryDeferred}
+              />
+            )}
           </ShellSection>
         )}
       </SidePanel>
