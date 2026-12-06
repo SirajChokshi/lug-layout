@@ -149,6 +149,7 @@ import {
   type CommandId,
 } from "../commands/editor-commands.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
@@ -551,6 +552,8 @@ class HeadlessBackend implements ISceneBackend {
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
   ghostMarks: ReadonlyArray<number> = [];
+  ghostStudMarks: ReadonlyArray<number> = [];
+  ghostStudColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
@@ -561,6 +564,10 @@ class HeadlessBackend implements ISceneBackend {
   ): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
+    this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
+    this.ghostStudColors = model
+      ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
+      : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -4300,7 +4307,7 @@ it("reopens a world with the tables drawn in it, its plans' limits, the active p
   expect(saved).toMatchObject({ active: "Show floor", inside: 2 });
   expect(saved.plans.map((plan) => [plan.name, plan.maxReachMm, plan.tables.length])).toEqual([
     ["Show floor", 900, 1],
-    ["Yard", 700, 0],
+    ["Yard", 750, 0],
   ]);
   expect({ opened, undo }).toEqual({ opened: saved, undo: null });
   expect(planWithoutIds(plans)).toEqual(saved.plans);
@@ -8677,6 +8684,7 @@ class FailingStudCheckImporter implements IModelImporter {
     onPlaced?.({
       ...shape,
       sections: report.sections,
+      fileInstanceCount: report.instanceCount,
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
@@ -9075,6 +9083,7 @@ function placementOf(result: ImportResult): PlacedImport {
   return {
     ...shape,
     sections: report.sections,
+    fileInstanceCount: report.instanceCount,
     refusedConnectorRecords: report.refusedConnectorRecords,
     bake: placement,
   };
@@ -9176,7 +9185,7 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   const letGo = editor.snapshot().frameRefusal;
 
   const warning = expect.stringMatching(
-    /^my-pin\.ldr can't seat where its connectors meet that partner: .*the import worker crashed/u,
+    /^2780 Technic Pin with Friction and Slots, Black can't seat where its connectors meet that partner: .*the import worker crashed/u,
   );
   expect({ letGoBeforeItFailed, overTheHole, offTheHole, backOverTheHole, letGo }).toEqual({
     letGoBeforeItFailed: null,
@@ -11556,7 +11565,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
 }, 120_000);
 
 function cornerAcrossTheSeam(moves: string): string {
-  return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves}`;
+  return `Track carried by my-mils-corner.ldr at stud 80, 16 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. ${moves} If these tables are one fixed top, mark them as one top under Tables.`;
 }
 
 it("snaps a held generated MILS partner, from 3 and from 4 studs along its pinned module's seam and from 1 and 2 studs pressed into the module at 3 along, to the nearest seam mate on the table, 1 stud along with 2 pins seated, never to the pose 3 plates up where 1 pin seats though it's nearer in space", async () => {
@@ -12699,11 +12708,11 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
       ],
       [
         "seam",
-        'brick-2x4 at stud 125, 50 stands across the seam between tables "A" and "B"; a seam must fall between placements.',
+        'brick-2x4 at stud 125, 50 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
       ],
       [
         "reach",
-        "brick-2x4 at stud 113, 125 is out of reach: part of it is more than 700 mm from every table edge you can stand at.",
+        "brick-2x4 at stud 113, 125 is out of reach: part of it is more than 750 mm from every table edge you can stand at.",
       ],
       [
         "unsupported",
@@ -12777,9 +12786,9 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
   const annexed = await venue();
 
   const outOfReach =
-    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every crew aisle.";
+    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 750 mm from every crew aisle.";
   const facingThePublic =
-    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 700 mm from every table edge you can stand at.";
+    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 750 mm from every table edge you can stand at.";
   expect({ beside, fromBack, fromBoth, undone, annexed }).toEqual({
     beside: { issues: [facingThePublic], planMm: [3200, 3200] },
     fromBack: { issues: [outOfReach], planMm: [3200, 3200] },
@@ -18298,6 +18307,48 @@ it("tells a track warning that still lays from a refusal: a straight held over a
   });
 }, 240_000);
 
+const MY_LONG_WALL = [
+  "1 4 -80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 15 -80 -24 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 15 80 -24 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 14 -80 -48 0 1 0 0 0 1 0 0 0 1 3007.dat",
+  "1 14 80 -48 0 1 0 0 0 1 0 0 0 1 3007.dat",
+];
+
+function marksByColor(colors: ReadonlyArray<number>, marks: ReadonlyArray<number>): string[] {
+  return [...new Set(colors.map((color, i) => `${color}: ${marks[i]}`))].toSorted();
+}
+
+it("gives every stud of a track drag's preview its own piece's mark, so the piece that stops short at a user's own wall is refused, studs and all, and the pieces that lay stay plain", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const wall = await importUserFile(
+    editor,
+    "my-long-wall.ldr",
+    userRoadFile("my-long-wall.ldr", MY_LONG_WALL),
+  );
+  await placer(editor, backend)(wall, 0, 0);
+  let preview = { partMarks: [0], parts: [""], studs: [""], studCount: 0 };
+  trackDrawer(editor, backend)([-640, 0], [640, 0], () => {
+    preview = {
+      partMarks: [...new Set(backend.ghostMarks)].toSorted(),
+      parts: marksByColor(backend.ghostColors, backend.ghostMarks),
+      studs: marksByColor(backend.ghostStudColors, backend.ghostStudMarks),
+      studCount: backend.ghostStudMarks.length,
+    };
+  });
+
+  expect({
+    partMarks: preview.partMarks,
+    studsShown: preview.studCount > 0,
+    studMarksByColor: preview.studs,
+  }).toEqual({
+    partMarks: [GHOST_PART_PLAIN, GHOST_PART_REFUSED],
+    studsShown: true,
+    studMarksByColor: preview.parts,
+  });
+}, 120_000);
+
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
@@ -21115,7 +21166,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
-  expect(catalogLabel(editor, pierRef)).toBe(`track-pier-2x4-${PIER_PLATES}-plates.ldr`);
+  expect(catalogLabel(editor, pierRef)).toBe(`Track pier 2 x 4, ${PIER_PLATES} plates`);
   expect(courses).toEqual(
     [1, 1, 3].map((plates) => ({
       studs: NINE_VOLT_BLOCK_STUDS,
@@ -21140,14 +21191,20 @@ it.each([
   { end: "on the ground, laid at once", plates: 0 },
   { end: "raised on piers, laid once its piers are built", plates: PIER_PLATES },
 ])(
-  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported after it takes the least recently used slot and the switch keeps its own",
+  "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported once every slot is taken takes the least recently used slot and the switch keeps its own",
   async ({ plates }) => {
     const { editor, backend, container } = await raisedEditor([]);
     const hotbar = container.get(HOTBAR);
     const slots = () => hotbar.snapshot().slots.map((slot) => slot.item);
     const rightSwitch = `${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`;
+    const otherPlates = editor
+      .snapshot()
+      .catalog.filter((item) => item.kind === "baseplate" && item.id !== BASEPLATE)
+      .slice(0, HOTBAR_SLOTS - 4)
+      .map((item) => item.id);
     editor.chooseItem(rightSwitch);
     editor.chooseItem(BASEPLATE);
+    for (const plate of otherPlates) editor.chooseItem(plate);
     editor.chooseItem(ROAD_STRAIGHT);
     editor.chooseItem(TRACK_ITEM_ID);
     editor.raiseTrack(plates);
@@ -21162,12 +21219,12 @@ it.each([
     const imported = await importUserFile(
       editor,
       "my-signal-box.ldr",
-      new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+      new TextEncoder().encode("0 My signal box\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
     );
 
-    expect(before).toEqual([BASEPLATE, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect(before).toEqual([BASEPLATE, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
     expect({ piering, laid, held }).toEqual({ piering: plates > 0, laid: 1, held: TRACK_ITEM_ID });
-    expect(slots()).toEqual([imported, rightSwitch, ROAD_STRAIGHT, TRACK_ITEM_ID]);
+    expect(slots()).toEqual([imported, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
   },
   180_000,
 );
@@ -21404,10 +21461,10 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
     [1, -1],
   ]);
   expect(piers.map((pier) => [pier.x, catalogLabel(editor, pier.ref)])).toEqual([
-    [-16 * STUD, "track-pier-2x4-4-plates.ldr"],
-    [0, "track-pier-2x4-3-plates.ldr"],
-    [16 * STUD, "track-pier-2x4-2-plates.ldr"],
-    [32 * STUD, "track-pier-2x4-1-plates.ldr"],
+    [-16 * STUD, "Track pier 2 x 4, 4 plates"],
+    [0, "Track pier 2 x 4, 3 plates"],
+    [16 * STUD, "Track pier 2 x 4, 2 plates"],
+    [32 * STUD, "Track pier 2 x 4, 1 plates"],
   ]);
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
     stack([1, 3]),
@@ -21435,7 +21492,7 @@ it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its
     [PIER_PLATES, 0],
   ]);
   expect(piers.map((pier) => catalogLabel(editor, pier.ref))).toEqual(
-    piers.map(() => `track-pier-1x2-${PIER_PLATES}-plates.ldr`),
+    piers.map(() => `Track pier 1 x 2, ${PIER_PLATES} plates`),
   );
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual(
     piers.map(() =>
@@ -21469,6 +21526,7 @@ class StudsLandLaterImporter implements IModelImporter {
     onPlaced?.({
       ...shape,
       sections: report.sections,
+      fileInstanceCount: report.instanceCount,
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
@@ -22866,10 +22924,7 @@ it("places a level crossing's suggested ramps as real ramp parts in one undoable
     before: { placements: 2, suggested: before.suggested, placed: 0, outlined: 4 * placed },
     placed: before.suggested,
     after: { placements: 2 + placed, suggested: 0, placed, outlined: 0 },
-    ramps: Array.from(
-      { length: placed },
-      () => "4515 Slope Brick 10 6 x 8 in Dark Bluish Grey.ldr",
-    ),
+    ramps: Array.from({ length: placed }, () => "4515 Slope Brick 10 6 x 8, Dark Bluish Grey"),
     undone: before,
   });
 }, 180_000);
