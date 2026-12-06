@@ -1352,7 +1352,6 @@ export class PlacementSearch implements IPlacementSearch {
       const placed = this.records[other];
       if (!placed) continue;
       if (strandedPlaced !== undefined && !this.strandsBefore(placed, strandedPlaced)) continue;
-      this.solver.evaluate(placed.model, placed.pose, this.report);
       if (restsOnTable(other)) continue;
       if (restsOnRemoved > 0 && this.restsLoose(other, placed)) continue;
       stranded = other;

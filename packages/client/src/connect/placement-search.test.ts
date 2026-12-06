@@ -2143,7 +2143,7 @@ describe("PlacementSearch stranding by removal", () => {
     ]);
   });
 
-  it("evaluates only the model a removed model holds, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
+  it("evaluates only the model a removed model holds, once, by a brick's studs or a block's side pin, however many models stand higher in its column or along the table out of its reach", () => {
     const f = fixture();
     const live = new LiveWorld(f.search);
     live.place(50, block(f, 2, 1, BRICK_LDU), ORIGIN);
@@ -2176,20 +2176,8 @@ describe("PlacementSearch stranding by removal", () => {
     };
 
     expect([removing(50), removing(70)]).toEqual([
-      {
-        answer: stranded(51),
-        evaluated: [
-          { z: seated.z, yPlates: seated.yPlates },
-          { z: seated.z, yPlates: seated.yPlates },
-        ],
-      },
-      {
-        answer: stranded(71),
-        evaluated: [
-          { z: pinnedAt.z, yPlates: pinnedAt.yPlates },
-          { z: pinnedAt.z, yPlates: pinnedAt.yPlates },
-        ],
-      },
+      { answer: stranded(51), evaluated: [{ z: seated.z, yPlates: seated.yPlates }] },
+      { answer: stranded(71), evaluated: [{ z: pinnedAt.z, yPlates: pinnedAt.yPlates }] },
     ]);
   });
 
