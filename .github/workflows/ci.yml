@@ -31,6 +31,13 @@ jobs:
       pull-requests: read
     outputs:
       key: ${{ steps.bundle.outputs.key }}
+      verify: ${{ steps.scope.outputs.verify }}
+      verify-code: ${{ steps.scope.outputs.verify-code }}
+      verify-rust: ${{ steps.scope.outputs.verify-rust }}
+      verify-pipeline: ${{ steps.scope.outputs.verify-pipeline }}
+      e2e: ${{ steps.scope.outputs.e2e }}
+      library-connectors: ${{ steps.scope.outputs.library-connectors }}
+      library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
     steps:
       - id: head
@@ -61,13 +68,18 @@ jobs:
           run_here "GitHub hadn't worked out whether #${number} can be merged after a minute, so this push run tests the head itself."
       - if: ${{ steps.head.outputs.run == 'true' }}
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - if: ${{ steps.head.outputs.run == 'true' }}
+        id: scope
+        uses: ./.github/actions/run-scope
+      - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
 
   verify:
     needs: bundle
-    if: ${{ needs.bundle.outputs.run == 'true' }}
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -91,30 +103,45 @@ jobs:
       - uses: ./.github/actions/ldraw-inputs
       - run: pnpm lint
       - run: pnpm lint:boundaries
-      - run: pnpm lint:rust
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm lint:rust
       - run: pnpm format:check
       - run: pnpm check:infra
-      - name: The compiler wire corpus is what the compiler says
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        name: The compiler wire corpus is what the compiler says
         run: pnpm wire-corpus:check
-      - run: pnpm check:rust
-      - run: pnpm test:wasm
-      - run: pnpm --filter @brr/asset-pipeline verify-ldraw
-      - run: pnpm --filter @brr/asset-pipeline facts --check
-      - run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
-      - run: pnpm --filter @brr/asset-pipeline inventory-errata --check
-      - run: pnpm --filter @brr/asset-pipeline shadow-library --check
-      - run: pnpm turbo run typecheck build
-      - run: pnpm --filter @brr/asset-pipeline connector-words-parity
-      - run: cargo build --release -p brick-compile-cli --bin library-connectors
-      - run: pnpm turbo run test --concurrency=1
-      - run: pnpm --filter @brr/import test:bundle-models
-      - run: pnpm --filter @brr/client bench:plan-sync probe
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm check:rust
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm test:wasm
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline verify-ldraw
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline facts --check
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline inventory-errata --check
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline shadow-library --check
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm turbo run typecheck build
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline connector-words-parity
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        run: cargo build --release -p brick-compile-cli --bin library-connectors
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm turbo run test --concurrency=1
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm --filter @brr/import test:bundle-models
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm --filter @brr/client bench:plan-sync probe
 
   e2e:
     needs: bundle
-    if: ${{ needs.bundle.outputs.run == 'true' }}
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.held-out && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -122,6 +149,7 @@ jobs:
         include:
           - shard: 2
             library-bake-e2e: true
+            held-out: true
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/pnpm-install
@@ -163,29 +191,8 @@ jobs:
             tools/e2e/playwright-report
             tools/e2e/test-results
           retention-days: 7
-
-  held-out:
-    needs: bundle
-    if: ${{ needs.bundle.outputs.run == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/pnpm-install
-      - uses: ./.github/actions/part-bundle
-        with:
-          key: ${{ needs.bundle.outputs.key }}
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.100.0
-          targets: wasm32-wasip1, wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ env.SAVE_CACHES == 'true' }}
-      - uses: ./.github/actions/ldraw-inputs
-      - uses: ./.github/actions/library-bake
-      - uses: ./.github/actions/library-connector-records
-      - id: held-out-cache
+      - if: ${{ !cancelled() && matrix.held-out && (steps.e2e.outcome == 'success' || steps.e2e.outcome == 'failure') }}
+        id: held-out-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -193,12 +200,16 @@ jobs:
             .cache/held-out/ldraw
           key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: held-out-inputs-
-      - run: pnpm --filter @brr/engine-wasm build
-      - run: pnpm --filter @brr/e2e held-out
+      - if: ${{ !cancelled() && steps.held-out-cache.outcome == 'success' }}
+        run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ !cancelled() && steps.held-out-cache.outcome == 'success' }}
+        id: held-out
+        name: Run the held-out models through the import worker path and place generated module pairs through the editor
+        run: pnpm --filter @brr/e2e held-out
         env:
           HELD_OUT_SEED: ${{ inputs.seed }}
           HELD_OUT_SWEEP: ${{ github.event_name == 'schedule' && 'full' || '' }}
-      - if: ${{ env.SAVE_CACHES == 'true' && steps.held-out-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && env.SAVE_CACHES == 'true' && steps.held-out.outcome == 'success' && steps.held-out-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -206,7 +217,7 @@ jobs:
             .cache/held-out/ldraw
           key: ${{ steps.held-out-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (steps.held-out.outcome == 'success' || steps.held-out.outcome == 'failure') }}
         with:
           name: held-out-report
           path: .cache/held-out/results/*.md
@@ -214,7 +225,7 @@ jobs:
 
   library-connectors:
     needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-connectors != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -223,6 +234,8 @@ jobs:
           fetch-depth: 2
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
+        with:
+          decided: ${{ needs.bundle.outputs.library-connectors }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -271,7 +284,7 @@ jobs:
 
   library-bake:
     needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' }}
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -280,6 +293,8 @@ jobs:
           fetch-depth: 2
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
+        with:
+          decided: ${{ needs.bundle.outputs.library-bake }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -341,7 +356,7 @@ jobs:
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
-    needs: [bundle, verify, e2e, held-out, library-connectors, library-bake]
+    needs: [bundle, verify, e2e, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -349,11 +364,10 @@ jobs:
           BUNDLE: ${{ needs.bundle.result }}
           VERIFY: ${{ needs.verify.result }}
           E2E: ${{ needs.e2e.result }}
-          HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $VERIFY $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, verify: $VERIFY, e2e and held-out: $E2E, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
+          case " $BUNDLE $VERIFY $E2E $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
