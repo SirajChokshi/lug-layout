@@ -1217,7 +1217,9 @@ export class SparseConnectorFinder implements PartNamingFinder {
   }
 
   private turn(model: ModelConnectors): TurnedModel {
-    return this.turned.model === model ? this.turned : this.switchTurned(model);
+    return this.turned.model === model && this.turned.classCount === this.classes.count
+      ? this.turned
+      : this.switchTurned(model);
   }
 
   private switchTurned(model: ModelConnectors): TurnedModel {
