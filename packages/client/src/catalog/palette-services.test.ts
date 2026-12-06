@@ -1227,6 +1227,84 @@ describe("palette thumbnails", () => {
       partColour: drawn?.thumbnail.scene.color[0],
     }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
   }, 120_000);
+
+  it("draws every track tool and blueprint the library lists from its own system's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const displayColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const systemParts = (system: string): ReadonlySet<string> =>
+      new Set(
+        manifest.trackCatalog.pieces
+          .filter((piece) => piece.system === system)
+          .map((piece) => piece.part),
+      );
+    const items = editor
+      .snapshot()
+      .catalog.filter((item) => item.kind === "track" && item.group !== TRACK_PIECE_GROUP)
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const item of items) thumbnails.request(item);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(items.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = items.map((item) => {
+      const url = thumbnails.snapshot().get(item) ?? "";
+      const thumbnail = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]?.thumbnail;
+      const instances = Array.from({ length: thumbnail?.scene.count ?? 0 }, (_, i) => ({
+        part: parts.find(
+          ({ mesh }) => mesh === thumbnail?.scene.meshes[thumbnail.scene.mesh[i] ?? 0],
+        )?.id,
+        color: thumbnail?.scene.color[i],
+      })).flatMap(({ part, color }) => (part === undefined ? [] : [{ part, color }]));
+      const pixels = thumbnail ? renderThumbnail(thumbnail.scene, thumbnail.colors) : null;
+      return {
+        item,
+        parts: new Set(instances.map(({ part }) => part)),
+        colors: new Set(instances.map(({ color }) => color)),
+        painted: pixels?.some((value, k) => k % RGBA === RGBA - 1 && value > 0) ?? false,
+      };
+    });
+
+    expect(items).toEqual(
+      expect.arrayContaining([
+        TRACK_ITEM_ID,
+        trackToolId("ldraw:74746@8"),
+        trackToolId("ldraw:53401"),
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:74746`,
+        `${TRACK_BLUEPRINT_PREFIX}passing-siding:ldraw:74746@8`,
+      ]),
+    );
+    expect(drawn).toEqual(
+      drawn.map(({ item, parts: drawnParts }) => {
+        const tool = item.replace(TRACK_BLUEPRINT_PREFIX, "").replace(/^[^:]+:/u, "");
+        const [system = "", variant] = tool.split("@");
+        const own = [...drawnParts].filter((part) => systemParts(system).has(part));
+        return {
+          item,
+          parts: new Set(own),
+          colors: new Set(
+            own.map((part) => (variant === undefined ? displayColor.get(part) : Number(variant))),
+          ),
+          painted: true,
+        };
+      }),
+    );
+    expect(drawn.every(({ parts: drawnParts }) => drawnParts.size >= 2)).toBe(true);
+  }, 120_000);
 });
 
 describe("palette item capabilities", () => {

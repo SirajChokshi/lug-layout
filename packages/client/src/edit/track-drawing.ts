@@ -83,6 +83,7 @@ import {
   type RouteEnds,
   CLOSURE_BUDGET,
   type PlacedPiece,
+  type ArrangedPiece,
   type ArrangementSpan,
   type TrackArrangement,
   type Turnout,
@@ -253,6 +254,10 @@ export interface TrackSystemView {
 }
 
 const BRUSH_COLOR_MARK = "@";
+
+type PieceFrame = Pick<PlacementPose, "x" | "z" | "rot" | "yPlates">;
+
+const ORIGIN_FRAME: PieceFrame = { x: 0, z: 0, rot: 0, yPlates: 0 };
 
 export function brushVariantKey(brush: string, color: number): string {
   return `${brush}${BRUSH_COLOR_MARK}${color}`;
@@ -1661,8 +1666,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   useTool(tool: string): boolean {
-    const brush = this.brushList.find((candidate) => toolKeyOf(candidate) === tool);
+    const brush = this.brushOfTool(tool);
     return brush ? this.useBrush(brush.key) : this.useSystem(tool);
+  }
+
+  private brushOfTool(tool: string): TrackBrushView | null {
+    return this.brushList.find((candidate) => toolKeyOf(candidate) === tool) ?? null;
   }
 
   useBrush(key: string): boolean {
@@ -1673,7 +1682,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private drawnColor(part: KitPart): number | null {
-    const brush = this.activeBrush;
+    return this.colorIn(this.activeBrush, part);
+  }
+
+  private colorIn(brush: TrackBrushView | null, part: KitPart): number | null {
     if (brush === null || brush.color === null || !brush.pieces.includes(part.catalogIndex)) {
       return null;
     }
@@ -3021,7 +3033,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return partBox({ part: this.pieceByIndex(catalogIndex), placement, yPlates, rise });
   }
 
-  piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PlacementPose): ChunkInstances {
+  toolPieces(tool: string): ReadonlyArray<ArrangedPiece> {
+    const kit = this.systemKits.get(systemOfTool(tool))?.kit;
+    if (!kit) return [];
+    return layMoves(POSE16_IDENTITY, [kit.straight, kit.left]).placed.map(
+      ({ piece, placement }) => ({
+        piece: this.placeablePiece(piece.id).catalogIndex,
+        placement,
+      }),
+    );
+  }
+
+  arrangedInstances(pieces: ReadonlyArray<ArrangedPiece>, tool: string | null): ChunkInstances {
+    const brush = tool === null ? null : this.brushOfTool(tool);
+    const lifted = pieces.map(({ piece, placement }) => ({
+      piece,
+      pose: placement,
+      yPlates: 0,
+      rise: 0,
+      color: this.colorIn(brush, this.pieceByIndex(piece)),
+    }));
+    return this.piecesGhost(lifted, ORIGIN_FRAME);
+  }
+
+  piecesGhost(pieces: ReadonlyArray<LiftedPiece>, frame: PieceFrame): ChunkInstances {
     const count = pieces.length;
     const partIndex = new Uint16Array(count);
     const colorIndex = new Uint16Array(count);
