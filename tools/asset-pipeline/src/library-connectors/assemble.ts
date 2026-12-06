@@ -13,11 +13,12 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
 import { byCodePoints } from "../code-point-order.ts";
 import { connectorPackageIssues } from "../connector-license.ts";
+import { publishDirectory } from "../install-directory.ts";
 import { contentAddressedName } from "../publish.ts";
 
 export const LIBRARY_CONNECTORS_PIN = "tools/asset-pipeline/library-connectors.json";
@@ -76,11 +77,16 @@ async function writeAddressed(out: string, file: string, value: unknown): Promis
   return name;
 }
 
-export async function assembleLibraryConnectors(
+export function assembleLibraryConnectors(
+  inputs: LibraryConnectorsInputs,
+): Promise<LibraryConnectorsPin> {
+  return publishDirectory(inputs.out, (out) => writeLibraryConnectors({ ...inputs, out }));
+}
+
+async function writeLibraryConnectors(
   inputs: LibraryConnectorsInputs,
 ): Promise<LibraryConnectorsPin> {
   const { build, out, ldraw, shadow, sectionVocabulary } = inputs;
-  await rm(out, { recursive: true, force: true });
   for (const pkg of PACKAGES) await mkdir(join(out, pkg), { recursive: true });
   const parts = await listings(build);
   const entries: Record<ConnectorPackage, Record<string, { file: string } | null>> = {

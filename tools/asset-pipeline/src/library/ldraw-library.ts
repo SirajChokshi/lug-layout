@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { decode, issueText } from "@brr/schema/decode";
 import {
@@ -10,6 +10,7 @@ import {
   type LdrawLibraryIndex as LibraryIndex,
 } from "@brr/schema/bundle";
 import { readTarGz } from "../catalog/tar.ts";
+import { publishDirectory } from "../install-directory.ts";
 import type { InputLock } from "../fetch-ldraw.ts";
 import { fetchWithRetry } from "../fetch-retry.ts";
 import { byCodePoints } from "../code-point-order.ts";
@@ -134,27 +135,28 @@ export async function extractLibrary(
       problems: [`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${archive.sha256}`],
     };
   }
-  await rm(directory, { recursive: true, force: true });
   const hashes = new Map<string, string>();
   const published: Record<string, string> = {};
   const problems: string[] = [];
   const { root } = archive.mirror;
-  await readTarGz(
-    archivePath,
-    (entryPath) => libraryPath(entryPath, root) !== undefined,
-    (entryPath, bytes) => {
-      const path = libraryPath(entryPath, root);
-      if (path === undefined) return;
-      const sha256 = sha256Hex(bytes);
-      hashes.set(path, sha256);
-      if (!isPublishedPath(path)) return;
-      const problem = unofficialProblem(path, bytes);
-      if (problem !== undefined) problems.push(problem);
-      published[path] = sha256;
-      const target = join(directory, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-    },
+  await publishDirectory(directory, (staging) =>
+    readTarGz(
+      archivePath,
+      (entryPath) => libraryPath(entryPath, root) !== undefined,
+      (entryPath, bytes) => {
+        const path = libraryPath(entryPath, root);
+        if (path === undefined) return;
+        const sha256 = sha256Hex(bytes);
+        hashes.set(path, sha256);
+        if (!isPublishedPath(path)) return;
+        const problem = unofficialProblem(path, bytes);
+        if (problem !== undefined) problems.push(problem);
+        published[path] = sha256;
+        const target = join(staging, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, bytes);
+      },
+    ),
   );
   for (const [path, expected] of pinnedFiles(lock)) {
     const found = hashes.get(path);

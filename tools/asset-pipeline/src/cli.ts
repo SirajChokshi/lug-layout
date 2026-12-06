@@ -21,7 +21,8 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
@@ -150,6 +151,7 @@ import {
   attachSectionVocabulary,
   MANIFEST_FILE,
   publishBundle,
+  type PublishedBundle,
 } from "./publish.ts";
 import { attachRecords } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
@@ -160,6 +162,8 @@ import {
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
 import { writeOrCheckPin } from "./pin-file.ts";
+import { publishDirectory } from "./install-directory.ts";
+import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -235,6 +239,7 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
 }
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
 const FIXTURE_LOD: BundleLod = "standard";
+const COVER_CACHE_PREFIX = "brr-cover-cache-";
 
 async function readLock(): Promise<InputLock> {
   return JSON.parse(await readFile(lockPath, "utf8")) as InputLock;
@@ -1126,11 +1131,19 @@ interface SharedBuild {
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
-async function compileLod(
+async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
+  const { bundleVersion, files } = await publishDirectory(build.out, (out) =>
+    buildLod({ ...build, out }, shared),
+  );
+  process.stdout.write(
+    `bundle ${build.lod} ${bundleVersion}: ${files} content-addressed files in ${build.out}\n`,
+  );
+}
+
+async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
-): Promise<void> {
-  await rm(out, { recursive: true, force: true });
+): Promise<PublishedBundle> {
   runCargo([
     "run",
     "--release",
@@ -1201,10 +1214,7 @@ async function compileLod(
   const started = performance.now();
   reportThumbnails(lod, await attachThumbnails(out, lod, () => performance.now()), started);
   const inputs = { ...shared.inputs, paletteSha256: await fileSha256(palette) };
-  const { bundleVersion, files } = await publishBundle(out, inputs);
-  process.stdout.write(
-    `bundle ${lod} ${bundleVersion}: ${files} content-addressed files in ${out}\n`,
-  );
+  return publishBundle(out, inputs);
 }
 
 const LIBRARY_PART_SOURCES: ReadonlyArray<CatalogSourceUse> = [
@@ -1233,9 +1243,10 @@ function reportLibraryParts({ report }: DerivedLibraryParts): void {
 
 async function writeFixturePalette(palette: Palette, path: string): Promise<void> {
   const fixtures = await readFixtureModels(fixtureModelsPath);
-  await rm(fixtureBundleRoot, { recursive: true, force: true });
-  await mkdir(fixtureBundleRoot, { recursive: true });
-  await writeFile(path, `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`);
+  await writeFileAtomically(
+    path,
+    `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`,
+  );
 }
 
 async function bundleCommand(): Promise<void> {
@@ -1291,8 +1302,7 @@ async function bundleCommand(): Promise<void> {
     "-p",
     "brick-compile-wasm",
   ]);
-  const coverCache = join(toolRoot, "dist", "cover-cache");
-  await rm(coverCache, { recursive: true, force: true });
+  const coverCache = await mkdtemp(join(tmpdir(), COVER_CACHE_PREFIX));
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1359,7 +1369,11 @@ async function bundleCommand(): Promise<void> {
     omrSets,
     outlines,
   };
-  for (const build of builds) await compileLod(build, shared);
+  try {
+    for (const build of builds) await compileLod(build, shared);
+  } finally {
+    await rm(coverCache, { recursive: true, force: true });
+  }
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
   }
