@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { replaceDirectory, withRunDirectory } from "./run-directory.ts";
 import { scratchOfChild, type ChildEnding } from "./scratch-owner.test-support.ts";
@@ -12,8 +12,20 @@ const ASSEMBLED_FILE = "index.json";
 const ASSEMBLED_TEXT = "{}";
 const RACERS = 4;
 const RACE_TIMEOUT_MS = 60_000;
-const FIRST_FILL = { "index.json": '{"parts":2}', "parts/a.json": "a", "parts/b.json": "b" };
-const SECOND_FILL = { ...FIRST_FILL, "parts/b.json": "b, rebuilt" };
+const FIRST_FILL: Readonly<Record<string, string>> = {
+  "index.json": '{"parts":2}',
+  "parts/a.json": "a",
+  "parts/b.json": "b",
+};
+const DIFFERENT_FILLS: ReadonlyArray<readonly [string, Readonly<Record<string, string>>]> = [
+  ["a file's size", { ...FIRST_FILL, "parts/b.json": "b, rebuilt" }],
+  ["a file's bytes at the same size", { ...FIRST_FILL, "parts/b.json": "c" }],
+  [
+    "a file the new tree drops",
+    Object.fromEntries(Object.entries(FIRST_FILL).filter(([path]) => path !== "parts/b.json")),
+  ],
+  ["a file only the new tree has", { ...FIRST_FILL, "parts/c.json": "c" }],
+];
 
 function signalRefused(pid: number): boolean {
   try {
@@ -132,36 +144,60 @@ function filling(files: Readonly<Record<string, string>>) {
   };
 }
 
+async function contents(directory: string): Promise<Record<string, string>> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile());
+  return Object.fromEntries(
+    await Promise.all(
+      files.map(async (entry) => {
+        const path = join(entry.parentPath, entry.name);
+        return [relative(directory, path), await readFile(path, "utf8")] as const;
+      }),
+    ),
+  );
+}
+
 async function namesThrough(reader: Awaited<ReturnType<typeof opendir>>): Promise<string[]> {
   const names: string[] = [];
   for await (const entry of reader) names.push(entry.name);
   return names.toSorted();
 }
 
-it("keeps the tree a reader holds when a second assembly fills it identically, and replaces a different one", async () => {
+async function assembledOutput() {
   const parent = await mkdtemp(join(tmpdir(), "run-directory-"));
   cleanups.push(() => rm(parent, { recursive: true, force: true }));
   const out = join(parent, "records");
   await replaceDirectory(out, filling(FIRST_FILL));
+  return { parent, out };
+}
+
+it("keeps the tree a reader holds when a second assembly fills it identically", async () => {
+  const { parent, out } = await assembledOutput();
   const first = await stat(out);
   const reader = await opendir(out);
 
   await replaceDirectory(out, filling(FIRST_FILL));
-  const sameInput = { kept: (await stat(out)).ino === first.ino, read: await namesThrough(reader) };
-  await replaceDirectory(out, filling(SECOND_FILL));
 
   expect({
-    sameInput,
-    replaced: (await stat(out)).ino !== first.ino,
-    rebuilt: await readFile(join(out, "parts", "b.json"), "utf8"),
+    kept: (await stat(out)).ino === first.ino,
+    read: await namesThrough(reader),
     parent: await readdir(parent),
-  }).toEqual({
-    sameInput: { kept: true, read: ["index.json", "parts"] },
-    replaced: true,
-    rebuilt: "b, rebuilt",
-    parent: ["records"],
-  });
+  }).toEqual({ kept: true, read: ["index.json", "parts"], parent: ["records"] });
 });
+
+it.each(DIFFERENT_FILLS)(
+  "replaces the occupant when the new tree differs from it by %s",
+  async (_, fill) => {
+    const { parent, out } = await assembledOutput();
+
+    await replaceDirectory(out, filling(fill));
+
+    expect({ tree: await contents(out), parent: await readdir(parent) }).toEqual({
+      tree: fill,
+      parent: ["records"],
+    });
+  },
+);
 
 it(
   "never shows a reader a missing or partial tree while processes released together rebuild a stale one",
