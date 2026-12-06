@@ -224,6 +224,17 @@ pub fn span(bearings: Vec<Bearing>) -> Option<ArcSpan> {
     Some((low, high))
 }
 
+fn half_turned_bearing(bearing: &Bearing) -> Bearing {
+    match bearing {
+        Bearing::Turn(turn) => Bearing::Turn((turn + TURNS / 2).rem_euclid(TURNS)),
+        Bearing::Raw(direction) => Bearing::Raw([direction[0].neg(), direction[1].neg()]),
+    }
+}
+
+pub(crate) fn half_turned(arc: &ArcSpan) -> ArcSpan {
+    (half_turned_bearing(&arc.0), half_turned_bearing(&arc.1))
+}
+
 pub(crate) fn wraps(arc: &ArcSpan) -> bool {
     bearing_order(&arc.1, &arc.0) == Ordering::Less
 }

@@ -10,7 +10,9 @@ import {
   NO_PARTNER,
   NO_PART_INSTANCE,
   NO_SHAPE,
+  NO_STUD_TOP,
   ProposalProgress,
+  StudTopLift,
   VolumeIndex,
   axisDimension,
   firstOverlapFrom,
@@ -185,8 +187,12 @@ export interface IPlacementSearch {
   connections(placement: number): number;
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
   overlapOf(placement: number): number;
-  standsOnTable(placement: number, tableYPlates: number): boolean;
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
 }
+
+export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
+
+export const BARE_TABLE: TableCellCovered = () => false;
 
 interface Placed extends PlacedParts {
   readonly item: string;
@@ -383,6 +389,7 @@ class RegionWindow implements SnapWindow {
 class Candidate {
   found = false;
   key = 0;
+  rise = 0;
   reach = 0;
   joints = 0;
   votes = 0;
@@ -391,24 +398,25 @@ class Candidate {
     this.found = false;
   }
 
-  consider(key: number, reach: number, joints: number, votes: number): void {
-    if (
-      this.found &&
-      (reach !== this.reach ||
-        joints < this.joints ||
-        (joints === this.joints && votes <= this.votes))
-    ) {
-      return;
-    }
+  consider(key: number, rise: number, reach: number, joints: number, votes: number): void {
+    if (this.found && !this.outrankedBy(rise, reach, joints, votes)) return;
     this.found = true;
     this.key = key;
+    this.rise = rise;
     this.reach = reach;
     this.joints = joints;
     this.votes = votes;
   }
+
+  private outrankedBy(rise: number, reach: number, joints: number, votes: number): boolean {
+    if (rise !== this.rise) return rise < this.rise;
+    if (reach !== this.reach) return reach < this.reach;
+    return joints > this.joints || (joints === this.joints && votes > this.votes);
+  }
 }
 
 class Flight implements PlacementWindow {
+  studTopYPlates = 0;
   x = 0;
   z = 0;
   yPlates = 0;
@@ -511,6 +519,7 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly verticalBox = new VerticalBox();
   private readonly grids = new TurnedGrids<FrozenVolumes>();
   private moving = NO_PLACEMENT;
+  private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
@@ -525,6 +534,8 @@ export class PlacementSearch implements IPlacementSearch {
 
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
 
+  private readonly studTops = new StudTopLift();
+  private readonly placedConnectors = (owner: number): Placed | undefined => this.placed.get(owner);
   private readonly exempt = (
     owner: number,
     cellX: number,
@@ -539,6 +550,7 @@ export class PlacementSearch implements IPlacementSearch {
   private leader: Placed | null = null;
   private readonly restingPlaced: Array<Placed | undefined> = [];
   private strandCandidates = new Int32Array(INITIAL_STRAND_CANDIDATES);
+  private readonly strandPartners = new Set<number>();
 
   private readonly ahead: OwnerOrder = (owner, than) => {
     const placed = this.placedAt(owner);
@@ -694,6 +706,17 @@ export class PlacementSearch implements IPlacementSearch {
     this.atCursor(model, volumes, boxes, technic, studs, window, tableYPlates, out);
     this.zones.clear();
     const matedAtCursor = out.accepted && out.votes > 0;
+    const studTopPlates =
+      this.cursorOverlaps && reachesBeyondCursor(window)
+        ? this.studTops.lowestPlates(
+            this.scratch.place(volumes, window),
+            this.volumes,
+            this.exempt,
+            this.placedConnectors,
+          )
+        : NO_STUD_TOP;
+    this.flight.studTopYPlates =
+      studTopPlates === NO_STUD_TOP ? window.yPlates : window.yPlates + studTopPlates;
     if (
       !reachesBeyondCursor(window) ||
       (matedAtCursor && this.support(model, this.pose, tableYPlates) !== HANGS)
@@ -767,9 +790,11 @@ export class PlacementSearch implements IPlacementSearch {
     this.chooseAt(out, pose, this.solver.votes(model, pose));
     out.walked++;
     out.accepted = false;
+    this.cursorOverlaps = false;
     if (pose.yPlates < tableYPlates) return;
     if (this.blocked(model, volumes, boxes, technic, studs, pose, out.votes > 0, false)) {
       copyHit(this.hit, out.overlap);
+      this.cursorOverlaps = true;
       return;
     }
     out.accepted = out.votes > 0 || pose.yPlates === tableYPlates;
@@ -899,7 +924,7 @@ export class PlacementSearch implements IPlacementSearch {
       first = false;
       const key = this.keys[flight.nextKey++] ?? 0;
       const reach = this.decode(flight, key, pose);
-      if (flight.resting.found && reach > flight.resting.reach) {
+      if (flight.resting.found && flight.resting.rise === 0 && reach > flight.resting.reach) {
         flight.nextKey = flight.keyCount;
         return true;
       }
@@ -917,7 +942,11 @@ export class PlacementSearch implements IPlacementSearch {
       if (votes === 0) continue;
       out.walked++;
       if (this.support(model, pose, flight.tableYPlates) !== RESTS) continue;
-      flight.resting.consider(key, reach, this.tieReport.jointCount, votes);
+      const rise = Math.min(
+        Math.abs(pose.yPlates - flight.yPlates),
+        Math.abs(pose.yPlates - flight.studTopYPlates),
+      );
+      flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
     }
     return true;
   }
@@ -1031,13 +1060,13 @@ export class PlacementSearch implements IPlacementSearch {
     const across = 2 * window.cells + 1;
     const levels = 2 * window.plates + 1;
     let rest = key;
-    const j = rest % across;
+    const j = (rest % across) | 0;
     rest = (rest - j) / across;
-    const i = rest % across;
+    const i = (rest % across) | 0;
     rest = (rest - i) / across;
-    const level = rest % levels;
+    const level = (rest % levels) | 0;
     rest = (rest - level) / levels;
-    const turnRank = rest % TURN_KEYS;
+    const turnRank = (rest % TURN_KEYS) | 0;
     out.x = window.x + (i - window.cells) * STUD_LDU;
     out.z = window.z + (j - window.cells) * STUD_LDU;
     out.yPlates = window.yPlates + level - window.plates;
@@ -1252,7 +1281,8 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private partnersOf(removed: ReadonlyArray<readonly [number, Placed]>): ReadonlySet<number> {
-    const partners = new Set<number>();
+    const partners = this.strandPartners;
+    partners.clear();
     for (const [, placed] of removed) {
       this.solver.partMates(placed.model, placed.pose, this.report);
       for (let k = 0; k < this.report.count; k++) {
@@ -1373,7 +1403,7 @@ export class PlacementSearch implements IPlacementSearch {
     }
   }
 
-  standsOnTable(placement: number, tableYPlates: number): boolean {
+  standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     const world = this.scratch.place(placed.volumes, placed.pose);
     const table = tableYPlates * PLATE_LDU;
@@ -1384,6 +1414,7 @@ export class PlacementSearch implements IPlacementSearch {
         if (bottom > table || (world.topLdu[c] ?? 0) <= bottom) continue;
         const x = world.cellX[c] ?? 0;
         const z = world.cellZ[c] ?? 0;
+        if (covered(x, z)) continue;
         const slab = this.slab.under(x, z, bottom);
         if (!this.volumes.firstOverlap(x, z, slab, 0, this.isStanding, this.hit)) return true;
       }

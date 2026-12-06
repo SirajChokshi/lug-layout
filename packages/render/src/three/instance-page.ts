@@ -1,4 +1,9 @@
-import { COLOR_CHANNELS, INSTANCE_MATRIX_FLOATS, type ChunkInstances } from "../scene-backend.ts";
+import {
+  COLOR_CHANNELS,
+  GHOST_PART_PLAIN,
+  INSTANCE_MATRIX_FLOATS,
+  type ChunkInstances,
+} from "../scene-backend.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
 
 export const MATRIX4_FLOATS = 16;
@@ -57,6 +62,11 @@ export interface InstancePage {
   readonly studMirrored: Uint8Array;
   readonly partRuns: InstanceRuns;
   readonly studRuns: InstanceRuns;
+}
+
+export interface InstanceMarks {
+  readonly parts: Uint8Array | null;
+  readonly studs: Uint8Array | null;
 }
 
 export const TRANSLATION_FLOATS = 3;
@@ -309,6 +319,8 @@ function copyParts(
   order: Uint32Array,
   linearColors: Float32Array,
   page: InstancePage,
+  partMarks: ArrayLike<number> | null,
+  marksOut: Uint8Array | null,
 ): void {
   for (let n = 0; n < order.length; n++) {
     const i = order[n] ?? 0;
@@ -323,10 +335,18 @@ function copyParts(
     page.colorIndex[n] = color;
     page.shape[n] = parts.shape[i] ?? 0;
     page.voxelized[n] = parts.voxelized[i] ?? 0;
+    if (marksOut) marksOut[n] = partMarks?.[i] ?? GHOST_PART_PLAIN;
   }
 }
 
-function copyStuds(studs: StudSource, order: Uint32Array, page: InstancePage): void {
+function copyStuds(
+  studs: StudSource,
+  order: Uint32Array,
+  page: InstancePage,
+  studMarks: ArrayLike<number> | null,
+  studMarksFrom: number,
+  marksOut: Uint8Array | null,
+): void {
   for (let n = 0; n < order.length; n++) {
     const i = order[n] ?? 0;
     for (let axis = 0; axis < TRANSLATION_FLOATS; axis++) {
@@ -336,6 +356,9 @@ function copyStuds(studs: StudSource, order: Uint32Array, page: InstancePage): v
     page.studBasisAndColorIndex[n] = studs.basisAndColorIndex[i] ?? 0;
     page.studMirrored[n] = studs.mirrored[i] ?? 0;
     page.shape[page.partCount + n] = studs.shape[i] ?? 0;
+    if (marksOut) {
+      marksOut[page.partCount + n] = studMarks?.[studMarksFrom + i] ?? GHOST_PART_PLAIN;
+    }
   }
 }
 
@@ -346,6 +369,10 @@ function build(
   studs: StudSource,
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
+  partMarks: ArrayLike<number> | null,
+  studMarks: ArrayLike<number> | null,
+  studMarksFrom: number,
+  marksOut: Uint8Array | null,
 ): InstancePage {
   const partSlots = partSlotsOf(parts, colorLookSlot);
   const partClasses = partClassesOf(parts);
@@ -369,8 +396,8 @@ function build(
     partRuns: runsOf(parts, partOrder, partSlots, partClasses, 0),
     studRuns: runsOf(studs, studOrder, studSlots, studClasses, parts.count),
   };
-  copyParts(parts, partOrder, linearColors, page);
-  copyStuds(studs, studOrder, page);
+  copyParts(parts, partOrder, linearColors, page, partMarks, marksOut);
+  copyStuds(studs, studOrder, page, studMarks, studMarksFrom, marksOut);
   return page;
 }
 
@@ -404,12 +431,22 @@ function studSourceOf(instances: ChunkInstances, studBases: StudBasisTable): Stu
   };
 }
 
+function checkedMarks(marks: Uint8Array | null, count: number, of: string): Uint8Array | null {
+  if (marks && marks.length < count) {
+    throw new Error(`${marks.length} marks can't cover ${count} ${of}`);
+  }
+  return marks;
+}
+
 export function pageOf(
   instances: ChunkInstances,
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
   studBases: StudBasisTable,
+  marks: InstanceMarks | null = null,
+  marksOut: Uint8Array | null = null,
 ): InstancePage {
+  const studCount = instances.studs.count;
   return build(
     instances.originX,
     instances.originZ,
@@ -423,6 +460,10 @@ export function pageOf(
     studSourceOf(instances, studBases),
     linearColors,
     colorLookSlot,
+    checkedMarks(marks?.parts ?? null, instances.count, "parts"),
+    checkedMarks(marks?.studs ?? null, studCount, "studs"),
+    0,
+    checkedMarks(marksOut, instances.count + studCount, "instances"),
   );
 }
 
@@ -472,6 +513,8 @@ export function regroupedPage(
   page: InstancePage,
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
+  marks: Uint8Array | null = null,
+  marksOut: Uint8Array | null = null,
 ): InstancePage {
   if (!preservesLookSlotSharing(page, colorLookSlot)) {
     throw new Error(
@@ -498,6 +541,10 @@ export function regroupedPage(
     },
     linearColors,
     colorLookSlot,
+    checkedMarks(marks, page.instanceCount, "instances"),
+    marks,
+    parts,
+    checkedMarks(marksOut, page.instanceCount, "instances"),
   );
 }
 

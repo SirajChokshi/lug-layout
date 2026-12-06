@@ -13,8 +13,8 @@ mod solid;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::flatten::Library;
-use crate::lattice::{non_finite, unplaceable, Malformation, MalformedGeometry};
+use crate::library::Library;
+use crate::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
 use crate::pieces::NO_PIECE;
 use crate::wire;
 use brick_math::affine::{Affine, Vec3};
@@ -26,14 +26,15 @@ pub use faces::{
     FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 pub use inferred::{
-    EntranceClosure, Inference, InferredFeatures, Openness, SectionVocabulary, Uninferred,
+    DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
+    SectionVocabulary, Uninferred,
 };
 pub use mating::{EngagedOffsets, Mate, ShapeError, SnapShape};
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
 pub use primitive::{PrimitiveConnectors, PrimitiveTable};
 pub use records::{
-    is_connectivity, lattice_receptors, published_faces, record_json, source_code, status_code,
-    PartRecords, PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
+    is_connectivity, published_faces, record_json, source_code, status_code, PartRecords,
+    PublishedFace, TierRecord, CONNECTIVITY_LICENSE,
 };
 pub use shadow::{patch_path, verified_patch_paths, IncludeRefusal, ShadowPatches, ShadowSnaps};
 
@@ -818,5 +819,28 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             _ => true,
         });
         extraction
+    }
+
+    pub fn missing_drawn_receptors(
+        &mut self,
+        path: &str,
+        extraction: &Extraction,
+    ) -> Vec<DrawnReceptor> {
+        let held: HashSet<Slot> = extraction
+            .connectors
+            .iter()
+            .filter_map(|c| mating_faces(c).ok())
+            .flatten()
+            .filter(|face| face.gender == Gender::Female)
+            .map(|face| face_slot(&face))
+            .collect();
+        self.inferred
+            .drawn_receptors(path)
+            .into_iter()
+            .filter(|drawn| {
+                mating_faces(&finished(&drawn.receptor, &mut Vec::new()))
+                    .is_ok_and(|faces| faces.iter().any(|face| !held.contains(&face_slot(face))))
+            })
+            .collect()
     }
 }
