@@ -38,6 +38,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_protocol: take("brr_layout_protocol"),
     brr_layout_words: take("brr_layout_words"),
     brr_layout_text: take("brr_layout_text"),
+    brr_layout_floats: take("brr_layout_floats"),
     brr_layout_detail: take("brr_layout_detail"),
     brr_layout_plugins: take("brr_layout_plugins"),
     brr_layout_plugin_id: take("brr_layout_plugin_id"),
@@ -62,6 +63,9 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_release: take("brr_layout_release"),
     brr_layout_snap: take("brr_layout_snap"),
     brr_layout_candidates: take("brr_layout_candidates"),
+    brr_layout_solids_reset: take("brr_layout_solids_reset"),
+    brr_layout_part_solid: take("brr_layout_part_solid"),
+    brr_layout_solids_cross: take("brr_layout_solids_cross"),
   };
   return exports;
 }
