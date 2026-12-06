@@ -52,6 +52,7 @@ export interface StoredSheetSets {
 export interface ISheetSets {
   showWorld(store: SheetSetStore | null): void;
   loading(): boolean;
+  storeAgain(): void;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
   update(planId: string, setId: string, patch: SheetSetPatch): void;
@@ -331,6 +332,10 @@ export class SheetSets implements ISheetSets {
 
   private refuseWhileLoading(): void {
     if (this.unread !== null) throw new Error("this world's sheet sets are still loading");
+  }
+
+  storeAgain(): void {
+    this.store?.save(this.record());
   }
 
   private storedPlans(record: unknown): Map<string, ReadonlyArray<SheetSet>> {

@@ -15,6 +15,9 @@ brick-math.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[build-dependencies]
+brick-tablegen.workspace = true
+
 [dev-dependencies]
 wasmparser.workspace = true
 

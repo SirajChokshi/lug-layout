@@ -1,6 +1,7 @@
 import { mmFromLdu, ZETA16_ORDER } from "@brr/math";
+import { comparePieceBoxes } from "@brr/schema/world";
 import type { TrackEndPoint } from "./marked-ends.ts";
-import { regionOriginX, regionOriginZ, type PlanRegion } from "./plan-region.ts";
+import { regionOriginX, regionOriginZ, type PieceBox, type PlanRegion } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
 
@@ -212,6 +213,30 @@ function planPosition(region: PlanRegion, rows: TrackIssueRows, issue: number): 
   return planPointText(region, rows.x[issue] ?? 0, rows.z[issue] ?? 0);
 }
 
+function ownerBox(rows: TrackIssueRows, owner: number): PieceBox {
+  const at = owner * BOX_STRIDE;
+  const box = rows.ownerBox;
+  return [
+    box[at] ?? Number.NaN,
+    box[at + 1] ?? Number.NaN,
+    box[at + 2] ?? Number.NaN,
+    box[at + 3] ?? Number.NaN,
+    box[at + 4] ?? Number.NaN,
+    box[at + 5] ?? Number.NaN,
+  ];
+}
+
+export function loopPieces(rows: TrackIssueRows, issue: number): ReadonlyArray<PieceBox> {
+  const pieces: PieceBox[] = [];
+  const last = rows.ownerStart[issue + 1] ?? 0;
+  for (let owner = rows.ownerStart[issue] ?? 0; owner < last; owner++) {
+    pieces.push(ownerBox(rows, owner));
+  }
+  return pieces
+    .toSorted(comparePieceBoxes)
+    .filter((box, i, sorted) => i === 0 || comparePieceBoxes(box, sorted[i - 1] ?? []) !== 0);
+}
+
 function endPoint(rows: TrackIssueRows, issue: number): TrackEndPoint {
   return { x: rows.x[issue] ?? Number.NaN, z: rows.z[issue] ?? Number.NaN };
 }
@@ -241,7 +266,12 @@ function unjoinedMessage(
   return `${ends} ends of ${listed(names)} meet at ${at}`;
 }
 
-export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: number): PlanIssue {
+export function trackIssue(
+  region: PlanRegion,
+  rows: TrackIssueRows,
+  issue: number,
+  isolated = false,
+): PlanIssue {
   const first = rows.ownerStart[issue] ?? 0;
   const last = rows.ownerStart[issue + 1] ?? 0;
   const placements: PlacementKey[] = [];
@@ -252,7 +282,13 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
   }
   const at = planPosition(region, rows, issue);
   const kind = rows.kind[issue];
-  const fit = { overhangMm: 0, nearestTableMm: 0, entirelyOffTables: false, offTableMm2: 0 };
+  const fit = {
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+  };
   switch (kind) {
     case TRACK_OPEN_END:
       return {
@@ -312,10 +348,11 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_REVERSING:
       return {
         rule: "trackReversing",
-        severity: "error",
+        severity: isolated ? "warning" : "error",
         placements,
         message: `Reversing loop through ${listed(names)}, ${at}`,
         ...fit,
+        loop: { pieces: loopPieces(rows, issue), isolated },
       };
     default:
       throw new Error(`track issue ${issue} has an unknown kind ${String(kind)}`);
