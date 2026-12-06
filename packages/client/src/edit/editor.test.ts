@@ -249,7 +249,7 @@ import type { ITrackBrushStore } from "./track-brush-store.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import { DEFAULT_TABLE_HEIGHT_MM, type IPlanService } from "../plan/plan-service.ts";
 import type { SheetDownload } from "../plan/plan-sheet-service.ts";
-import type { SheetFile } from "../sheets/sheet-document.ts";
+import type { SheetFile, SheetLayout } from "../sheets/sheet-document.ts";
 import {
   UNCHECKED_PLAN_RULES,
   blockingIssueCount,
@@ -27316,6 +27316,13 @@ const NOTES_ROW = "Zone, label or ruler";
 const LEFT_OFF_LINES =
   /Left off this sheet|· (?:Label|Zone name|Ruler length) "[^"]*", (?:too big to print at this sheet's scale|no clear spot (?:on its zone|where it's placed|by its ruler))/gu;
 const ZIP_MAGIC = [0x50, 0x4b];
+const TILED_AT_1_10: SheetLayout = {
+  kind: "tiled",
+  paper: "a4",
+  orientation: "portrait",
+  denominator: 10,
+  overlapMm: 10,
+};
 
 function leftOffAtFullScale(label: string) {
   return {
@@ -27326,7 +27333,13 @@ function leftOffAtFullScale(label: string) {
   };
 }
 
-async function setPages(container: Container, editor: IEditor, planId: string, setName: string) {
+async function setPages(
+  container: Container,
+  editor: IEditor,
+  planId: string,
+  setName: string,
+  requested: SheetLayout | null = null,
+) {
   const set = container
     .get(SHEET_SETS)
     .sets(planId)
@@ -27336,7 +27349,7 @@ async function setPages(container: Container, editor: IEditor, planId: string, s
   const file = written(
     await container
       .get(PLAN_SHEET_SERVICE)
-      .download(editor, planId, { selection, layout, format: "svg" }),
+      .download(editor, planId, { selection, layout: requested ?? layout, format: "svg" }),
   );
   const zipped = file.bytes[0] === ZIP_MAGIC[0] && file.bytes[1] === ZIP_MAGIC[1];
   const zip = zipped ? await readZip(file.bytes) : null;
@@ -27397,8 +27410,8 @@ async function twoTablesWithCottages() {
   await place(cottage, 0, 1920);
   editor.chooseItem(null);
   await supportChecked(editor);
-  const tableOne = async (notes: ReadonlyArray<string>) => {
-    const texts = (await setPages(container, editor, planId, "Table setup sheets"))
+  const tableOne = async (notes: ReadonlyArray<string>, layout: SheetLayout | null = null) => {
+    const texts = (await setPages(container, editor, planId, "Table setup sheets", layout))
       .filter((page) => page.table === "Table 1")
       .flatMap((page) => page.texts);
     const read = texts.join(" ").replaceAll(/\s+/gu, " ");
@@ -27792,6 +27805,82 @@ describe("notes on sheets", () => {
         notesRow: true,
         leftOff: ["Left off this sheet", '· Zone name "Crew only", no clear spot on its zone'],
       },
+    });
+  }, 240_000);
+
+  it("lists a user's label as left off where its only clear spot at 1:10 is away from where it's placed, rather than drawing it there, with a user's own cottage on each table", async () => {
+    const { annotations, tableOne } = await twoTablesWithCottages();
+    const shed = annotations.add({
+      kind: "text",
+      layer: NOTES_LAYER.id,
+      text: "ENGINE SHED",
+      x: -620,
+      z: -100,
+      rot: 0,
+      heightStuds: 15,
+      color: "#16222c",
+    });
+
+    expect({ added: shed.ok, tiled: await tableOne(["ENGINE SHED"], TILED_AT_1_10) }).toEqual({
+      added: true,
+      tiled: {
+        scale: "1:10",
+        printed: [],
+        notesRow: false,
+        leftOff: ["Left off this sheet", `· Label "ENGINE SHED", no clear spot where it's placed`],
+      },
+    });
+  }, 240_000);
+
+  it("lists a ruler's length as left off where its only clear spot at 1:10 is away from its ruler, rather than drawing it there, with a user's own cottage on each table", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) =>
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+    plans.drawTable({ minX: 640, minZ: -1920, maxX: 1920, maxZ: -640 });
+    await editor.importModelFile({
+      name: "my-cottage.ldr",
+      bytes: new TextEncoder().encode(MY_COTTAGE),
+    });
+    const cottage = editor.snapshot().modelImport?.item ?? "";
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 1280, -1280);
+    editor.chooseItem(null);
+    await supportChecked(editor);
+    const ruler = container.get(ANNOTATION_SERVICE).add({
+      kind: "ruler",
+      layer: NOTES_LAYER.id,
+      from: { on: "point", x: -640, z: -690 },
+      to: { on: "point", x: 640, z: -690 },
+      color: "#c62828",
+    });
+    const pages = await setPages(container, editor, planId, "Main plan", TILED_AT_1_10);
+    const read = pages
+      .flatMap((page) => page.texts)
+      .join(" ")
+      .replaceAll(/\s+/gu, " ");
+
+    expect({
+      added: ruler.ok,
+      lengthDrawn: pages.some((page) => page.svg.includes('class="note ruler-length"')),
+      rulerDrawn: pages.some((page) => page.svg.includes('class="note ruler"')),
+      leftOff: [...read.matchAll(LEFT_OFF_LINES)].map((match) => match[0]),
+    }).toEqual({
+      added: true,
+      lengthDrawn: false,
+      rulerDrawn: true,
+      leftOff: [
+        "Left off this sheet",
+        '· Ruler length "64 studs · 51.2 cm", no clear spot by its ruler',
+      ],
     });
   }, 240_000);
 
