@@ -864,10 +864,11 @@ export function onStudLattice(xLdu: number, zLdu: number): boolean {
   return Number.isInteger(xLdu / STUD_LDU) && Number.isInteger(zLdu / STUD_LDU);
 }
 
+export function latticeFrameHeading(rot: number): number {
+  return normalizeHeading16(ZETA16_ORDER - QUARTER_TURN_STEPS * rot);
+}
+
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
   if (!onStudLattice(xLdu, zLdu)) return null;
-  return pose16(
-    latticePoint(xLdu / STUD_LDU, zLdu / STUD_LDU),
-    normalizeHeading16(-QUARTER_TURN_STEPS * rot),
-  );
+  return pose16(latticePoint(xLdu / STUD_LDU, zLdu / STUD_LDU), latticeFrameHeading(rot));
 }
