@@ -186,7 +186,12 @@ export {
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
-export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
+export {
+  endYPlatesOf,
+  pieceEnds,
+  type PieceEnds,
+  type PiecePlacement,
+} from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
@@ -697,6 +702,7 @@ export {
   type VolumeHit,
 } from "./volume-index.ts";
 export {
+  PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,
