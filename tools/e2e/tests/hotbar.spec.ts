@@ -70,7 +70,7 @@ test("an imported model takes the next hotbar slot by its footprint, and digits 
   expect(await slotItems()).toEqual([GREEN_BASEPLATE, TRACK_ITEM, yard.item]);
 });
 
-test("a pinned slot stays through any number of parts tried after it, beside the last four used", async ({
+test("a pinned slot stays, and each part tried after it takes the next digit and keeps it", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -84,14 +84,9 @@ test("a pinned slot stays through any number of parts tried after it, beside the
   await greenSlot.locator(".hotbar-pin").click();
   await expect(greenSlot).toHaveAttribute("data-pinned", "true");
   for (const item of TRIED) await editor.choose(item);
+  await editor.choose(TAN_BASEPLATE);
 
-  expect(await slotItems()).toEqual([
-    GREEN_BASEPLATE,
-    RAISED_ROAD,
-    EIGHT_STUD_CROSSROADS,
-    ROAD_CROSSROADS,
-    ROAD_STRAIGHT,
-  ]);
+  expect(await slotItems()).toEqual([GREEN_BASEPLATE, TRACK_ITEM, ...TRIED]);
   await expect(page.locator('.hotbar li[data-pinned="true"]')).toHaveCount(1);
   await editor.press("1");
   await expect(page.locator('.hotbar .hotbar-slot[aria-pressed="true"]')).toHaveAttribute(

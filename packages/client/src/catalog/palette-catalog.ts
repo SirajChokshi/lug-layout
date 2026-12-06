@@ -2,11 +2,13 @@ import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
+import { listedInFind, listedOnItsOwn } from "./catalog-listing.ts";
 import { PaletteIndex, type PaletteTerms } from "./palette-index.ts";
 
 export interface PaletteCatalogSnapshot {
   readonly catalog: EditorSnapshot["catalog"];
   readonly index: PaletteIndex;
+  readonly findIndex: PaletteIndex;
   readonly skipped: EditorSnapshot["catalogSkipped"];
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
@@ -53,6 +55,16 @@ function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<Pa
   });
 }
 
+function listingIndexes(
+  { catalog }: EditorSnapshot,
+  extraTerms: ReadonlyArray<PaletteTerms>,
+): Pick<PaletteCatalogSnapshot, "index" | "findIndex"> {
+  return {
+    index: new PaletteIndex(catalog.filter(listedOnItsOwn), extraTerms),
+    findIndex: new PaletteIndex(catalog.filter(listedInFind), extraTerms),
+  };
+}
+
 function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null): IndexedCatalog {
   const {
     catalog,
@@ -91,13 +103,12 @@ function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null)
     allowThirdParty,
     thirdParty:
       previous && sameThirdParty ? previous.thirdParty : new PaletteIndex(thirdPartyCatalog),
-    index:
-      sameIndex && previous
-        ? previous.index
-        : new PaletteIndex(catalog, [
-            ...(tool === null ? [] : [{ entryKey: tool, terms }]),
-            ...brushTerms(snapshot),
-          ]),
+    ...(sameIndex && previous
+      ? { index: previous.index, findIndex: previous.findIndex }
+      : listingIndexes(snapshot, [
+          ...(tool === null ? [] : [{ entryKey: tool, terms }]),
+          ...brushTerms(snapshot),
+        ])),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped
