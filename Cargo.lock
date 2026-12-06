@@ -26,9 +26,9 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-extract",
- "brick-geom",
  "brick-ldraw",
  "brick-math",
+ "brick-solid",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -48,6 +48,7 @@ dependencies = [
  "brick-layout-wasm",
  "brick-ldraw",
  "brick-math",
+ "brick-solid",
  "lug-engine",
  "serde_json",
 ]
@@ -61,6 +62,7 @@ dependencies = [
  "brick-extract",
  "brick-ldraw",
  "brick-math",
+ "brick-solid",
  "brick-tablegen",
  "serde",
  "serde_json",
@@ -159,6 +161,20 @@ dependencies = [
 [[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-solid"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-extract",
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
+ "num-bigint",
+ "rustc-hash",
+ "serde_json",
+]
 
 [[package]]
 name = "brick-tablegen"

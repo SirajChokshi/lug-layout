@@ -869,7 +869,8 @@ mod tests {
     use super::*;
     use crate::mesh;
     use crate::stud_fit::StudShape;
-    use brick_ldraw::flatten::{Triangle, INHERIT_COLOR};
+    use brick_ldraw::flatten::{Flattener, Triangle, INHERIT_COLOR};
+    use brick_ldraw::library::Lod;
     use brick_math::affine::Affine;
     use std::collections::HashMap;
 
@@ -1572,16 +1573,49 @@ mod tests {
         PinnedLibrary(files)
     }
 
+    struct RealPart {
+        mesh: mesh::Mesh,
+        studs: Vec<Affine>,
+    }
+
+    fn y_up(point: Vec3) -> Vec3 {
+        Affine::LDRAW_TO_Y_UP.apply(point).map(|v| v + 0.0)
+    }
+
+    fn real_part(library: &PinnedLibrary, reference: &str) -> RealPart {
+        let stud_primitives = ["stud.dat".to_string(), "stud2.dat".to_string()];
+        let mut flattener =
+            Flattener::new(library, Lod::Standard, &stud_primitives).exact_geometry();
+        let path = flattener.resolve(reference).expect("part resolves");
+        let flattened = flattener.flatten(&path).expect("part flattens");
+        let triangles: Vec<Triangle> = flattened
+            .triangles
+            .iter()
+            .map(|triangle| Triangle {
+                points: triangle.points.map(y_up),
+                ..triangle.clone()
+            })
+            .collect();
+        let edges: Vec<[Vec3; 2]> = flattened
+            .hard_edges
+            .iter()
+            .map(|edge| edge.map(y_up))
+            .collect();
+        RealPart {
+            mesh: mesh::build(&triangles, &edges),
+            studs: flattened
+                .studs
+                .iter()
+                .map(|stud| Affine {
+                    m: stud.matrix.ldraw_to_y_up().m.map(|v| v + 0.0),
+                })
+                .collect(),
+        }
+    }
+
     #[test]
     fn a_custom_build_of_real_parts_hides_exactly_what_casting_every_ray_hides() {
         let library = pinned_library();
-        let options = crate::compile::CompileOptions {
-            lod: brick_ldraw::library::Lod::Standard,
-            stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
-            unofficial_allowlist: Vec::new(),
-            technic: brick_extract::technic::TechnicPrimitives::default(),
-            rolling_mode: crate::compile::RollingMode::Skip,
-        };
         let references = [
             "3958.dat",
             "3001.dat",
@@ -1593,20 +1627,15 @@ mod tests {
             "3039.dat",
             "3003.dat",
         ];
-        let compiled: Vec<_> = references
+        let compiled: Vec<RealPart> = references
             .iter()
-            .map(|reference| {
-                crate::compile::compile_part(&library, reference, &options).expect("part compiles")
-            })
+            .map(|reference| real_part(&library, reference))
             .collect();
         let solids: Vec<PartSolid> = compiled
             .iter()
             .map(|part| PartSolid::from_mesh(&part.mesh))
             .collect();
-        let studs: Vec<Vec<Affine>> = compiled
-            .iter()
-            .map(|part| part.studs.iter().map(|stud| stud.matrix).collect())
-            .collect();
+        let studs: Vec<Vec<Affine>> = compiled.iter().map(|part| part.studs.clone()).collect();
         let heights: Vec<f64> = compiled
             .iter()
             .map(|part| {
