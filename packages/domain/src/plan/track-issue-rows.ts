@@ -1,4 +1,5 @@
 import { mmFromLdu, ZETA16_ORDER } from "@brr/math";
+import type { TrackEndPoint } from "./marked-ends.ts";
 import { regionOriginX, regionOriginZ, type PlanRegion } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
@@ -201,10 +202,18 @@ function listed(names: ReadonlyArray<string>): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
+export function planPointText(region: PlanRegion, x: number, z: number): string {
+  const xMm = Math.round(mmFromLdu(x - regionOriginX(region)));
+  const zMm = Math.round(mmFromLdu(z - regionOriginZ(region)));
+  return `(${xMm} mm, ${zMm} mm)`;
+}
+
 function planPosition(region: PlanRegion, rows: TrackIssueRows, issue: number): string {
-  const x = Math.round(mmFromLdu((rows.x[issue] ?? 0) - regionOriginX(region)));
-  const z = Math.round(mmFromLdu((rows.z[issue] ?? 0) - regionOriginZ(region)));
-  return `(${x} mm, ${z} mm)`;
+  return planPointText(region, rows.x[issue] ?? 0, rows.z[issue] ?? 0);
+}
+
+function endPoint(rows: TrackIssueRows, issue: number): TrackEndPoint {
+  return { x: rows.x[issue] ?? Number.NaN, z: rows.z[issue] ?? Number.NaN };
 }
 
 function partNumber(part: string): string {
@@ -252,6 +261,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         placements,
         message: `Open end at ${at} on ${listed(names)}`,
         ...fit,
+        end: endPoint(rows, issue),
       };
     case TRACK_SIDING_END:
       return {
@@ -260,6 +270,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         placements,
         message: `Dead-end siding at ${at} on ${listed(names)}`,
         ...fit,
+        end: endPoint(rows, issue),
       };
     case TRACK_UNJOINED_ENDS:
       return {

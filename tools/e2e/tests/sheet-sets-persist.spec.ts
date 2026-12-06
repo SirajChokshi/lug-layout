@@ -64,7 +64,7 @@ test("a sheet set made for a plan with a user's own model on it is there after a
   const reopened = await yardSheet(reopenedPage);
 
   expect(made).toEqual({
-    sets: ["Main plan", "Table plan", YARD_SHEET],
+    sets: ["Main plan", "Table setup sheets", "Table plan", YARD_SHEET],
     paper: "a4",
     format: "png",
   });
@@ -92,7 +92,7 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   const readerSets = readerTab
     .getByRole("region", { name: "Print sheets" })
     .locator('select[name="sheet-set"] option');
-  await expect(readerSets).toHaveText(["Main plan", "Table plan"]);
+  await expect(readerSets).toHaveText(["Main plan", "Table setup sheets", "Table plan"]);
 
   const sheets = page.getByRole("region", { name: "Print sheets" });
   await sheets.locator('[data-action="add-sheet"]').click();
@@ -200,7 +200,12 @@ test("a sheet set added and named while the browser's storage is full says it wa
   await expect(world.locator("p.error")).toHaveCount(0);
   await editor.reload();
 
-  expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
+  expect((await yardSheet(page)).sets).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+    YARD_SHEET,
+  ]);
 });
 
 test("a sheet set renamed while the browser's storage is full keeps its newest name after a reload when Retry is pressed while the rename is still making room, so Retry doesn't store the refused add over it", async ({
@@ -221,5 +226,10 @@ test("a sheet set renamed while the browser's storage is full keeps its newest n
   await expect(world.locator("p.error")).toHaveCount(0);
   await editor.reload();
 
-  expect((await yardSheet(page)).sets).toEqual(["Main plan", "Table plan", YARD_SHEET]);
+  expect((await yardSheet(page)).sets).toEqual([
+    "Main plan",
+    "Table setup sheets",
+    "Table plan",
+    YARD_SHEET,
+  ]);
 });
