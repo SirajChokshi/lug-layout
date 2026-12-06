@@ -5,6 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
@@ -163,7 +164,7 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
-interface CameraView {
+export interface CameraView {
   readonly targetX: number;
   readonly targetY: number;
   readonly targetZ: number;
@@ -381,6 +382,21 @@ export class EditorPage {
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, query, api);
+    await startEmpty(page);
+    return editor;
+  }
+
+  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", "webgl2");
+    const welcome = page.locator(".welcome");
+    await welcome.locator(`[data-starter="${starter}"]`).click();
+    await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+    await editor.waitForFarTierAndMeshesSettled();
+    return editor;
+  }
+
+  private static async load(page: Page, query: string, api: GraphicsApi): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
@@ -393,7 +409,6 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
-    await startEmpty(page);
     return editor;
   }
 
@@ -840,6 +855,10 @@ export class EditorPage {
     return this.viewAtRest();
   }
 
+  async restingCameraView(): Promise<CameraView> {
+    return JSON.parse(await this.restingView());
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }
@@ -1025,12 +1044,12 @@ export class EditorPage {
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
-  async pickLibraryPart(part: string, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${part}@${color}"]`);
+  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
+    const swatch = this.page.locator(`.palette-library [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
+    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
     await swatch.click();
-    return this.importOutcome(`${part} ${partInColor}.ldr`);
+    return this.importOutcome(`${number} ${partInColor}.ldr`);
   }
 
   async searchSets(query: string): Promise<Locator> {
