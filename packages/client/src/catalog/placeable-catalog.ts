@@ -464,7 +464,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.colorTable = colors;
     const [studPrimitives, shapes] = await Promise.all([
       this.loader.loadStudPrimitives(index.lod),
-      Promise.all(index.catalogParts.map((part) => this.loader.loadPartShape(index.lod, part))),
+      this.loader.loadPartShapes(index.lod, index.catalogParts),
     ]);
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;

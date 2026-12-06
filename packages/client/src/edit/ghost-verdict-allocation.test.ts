@@ -51,6 +51,7 @@ const HEADLESS: BackendInfo = {
   adapter: "none",
   backgroundSrgb: 0,
   look: NO_LOOK,
+  shadows: false,
 };
 const REFUSED: GhostVerdict = { tone: "refused", hit: null, precise: true };
 const REFUSED_ON_THE_PLACED_WALL: GhostVerdict = {
