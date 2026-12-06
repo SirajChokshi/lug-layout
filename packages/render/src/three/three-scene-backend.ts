@@ -2537,8 +2537,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     outline.updateMatrix();
     if (outline.parent !== ghost) ghost.add(outline);
     const footprint = this.ghostFootprint;
-    footprint.scale.set(x1 - x0, 1, z1 - z0);
-    footprint.position.set((x0 + x1) / 2, y0 + GHOST_FOOTPRINT_LIFT_LDU, (z0 + z1) / 2);
+    footprint.scale.x = x1 - x0;
+    footprint.scale.z = z1 - z0;
+    footprint.position.x = (x0 + x1) / 2;
+    footprint.position.y = y0 + GHOST_FOOTPRINT_LIFT_LDU;
+    footprint.position.z = (z0 + z1) / 2;
     footprint.updateMatrix();
     if (footprint.parent !== ghost) ghost.add(footprint);
     this.showGhostFootprint();
