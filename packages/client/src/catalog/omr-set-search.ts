@@ -3,12 +3,12 @@ import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
-import { OMR_SETS_LOD, OmrSetIndex, type OmrSetView } from "./omr-set-index.ts";
+import { OMR_SETS_LOD, OmrSetIndex, type OmrSetHit } from "./omr-set-index.ts";
 
 export interface OmrSetSearchView {
   readonly query: string;
   readonly status: LibrarySearchStatus;
-  readonly hits: ReadonlyArray<OmrSetView>;
+  readonly hits: ReadonlyArray<OmrSetHit>;
   readonly total: number;
   readonly sets: number;
   readonly error: string | null;

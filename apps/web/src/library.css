@@ -136,6 +136,12 @@
   flex: 1 1 200px;
 }
 
+@media (orientation: landscape) {
+  .editor[data-layout="narrow"] .palette-search-field {
+    flex-basis: var(--layout-narrow-search-basis);
+  }
+}
+
 .palette-title-row {
   display: flex;
   align-items: center;
@@ -1018,6 +1024,18 @@
 .library-refused {
   margin: 0;
   color: var(--status-warn);
+}
+
+.palette-part-shelf > summary {
+  font-weight: var(--weight-medium);
+}
+
+.palette-more-parts {
+  width: 100%;
+  height: var(--control-height-sm);
+  margin-top: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
 }
 
 .palette-omr-unmodelled {
