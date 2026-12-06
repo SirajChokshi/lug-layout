@@ -143,7 +143,7 @@ export class WorkerModelImporter implements IModelImporter {
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
-      translucentColors: context.translucentCodes,
+      colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,

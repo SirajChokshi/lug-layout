@@ -1,12 +1,11 @@
-import { ALPHA_OPAQUE, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
+import { CompilerColors, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
-import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import {
   extractLibrary,
@@ -37,6 +36,7 @@ const binary = join(repoRoot, "target", "release", "library-bake");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
 const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const LDCONFIG = "LDConfig.ldr";
+const COLORS_FILE = "colors.json";
 
 interface PaletteOptions {
   readonly unofficialAllowlist: ReadonlyArray<string>;
@@ -72,20 +72,18 @@ async function restoreLibrary(lock: InputLock): Promise<string> {
   return archivePath;
 }
 
-async function translucentColors(archivePath: string, lock: InputLock): Promise<number[]> {
-  const ldconfig = await readLibraryFile(archivePath, lock, LDCONFIG);
-  return ldconfigColors(ldconfig.toString("utf8"))
-    .filter((color) => color.alpha < ALPHA_OPAQUE)
-    .map((color) => color.code)
-    .toSorted((a, b) => a - b);
+async function libraryLdconfig(archivePath: string, lock: InputLock): Promise<string> {
+  return (await readLibraryFile(archivePath, lock, LDCONFIG)).toString("utf8");
 }
 
 async function precompute(check: boolean): Promise<void> {
   const lock = await readLock();
-  const clear = await translucentColors(await restoreLibrary(lock), lock);
+  const ldconfig = await libraryLdconfig(await restoreLibrary(lock), lock);
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
   await rm(buildRoot, { recursive: true, force: true });
   await mkdir(buildRoot, { recursive: true });
+  const ldconfigPath = join(buildRoot, LDCONFIG);
+  await writeFile(ldconfigPath, ldconfig);
   const shards = availableParallelism();
   const started = performance.now();
   await Promise.all(
@@ -97,8 +95,8 @@ async function precompute(check: boolean): Promise<void> {
         palettePath,
         "--primitives",
         primitivesPath,
-        "--translucent-colors",
-        clear.join(","),
+        "--ldconfig",
+        ldconfigPath,
         "--out",
         buildRoot,
         "--shard",
@@ -108,6 +106,11 @@ async function precompute(check: boolean): Promise<void> {
   );
   const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
   const primitives = await readPrimitiveTable(primitivesPath);
+  const colorsPath = join(buildRoot, COLORS_FILE);
+  const colors = decodedOrThrow(
+    decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
+    colorsPath,
+  );
   const pin = await assembleLibraryBake({
     build: buildRoot,
     out: outRoot,
@@ -116,7 +119,7 @@ async function precompute(check: boolean): Promise<void> {
       studPrimitives: studPrimitives(primitives),
       unofficialAllowlist: palette.unofficialAllowlist,
       primitives,
-      translucentColors: clear,
+      colors,
     },
   });
   await rm(buildRoot, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Instant;
 
 use brick_compile::bake::ModelBaker;
-use brick_compile::colors::{parse_ldconfig, translucent_codes};
+use brick_compile::colors::{parse_ldconfig, ColourTable};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::model::{bake_model_with, BakeOptions, ModelInstance};
 use brick_compile_cli::{read_json, strings, DirectoryLibrary};
@@ -60,7 +60,7 @@ fn parse_args() -> Result<Args, String> {
 struct Inputs {
     stud_primitives: Vec<String>,
     unofficial_allowlist: Vec<String>,
-    translucent: HashSet<u32>,
+    colours: ColourTable,
     table_depth: f64,
 }
 
@@ -73,7 +73,7 @@ impl Inputs {
         Ok(Inputs {
             stud_primitives: stud_primitives_from_table(&read_json(&args.primitives)?)?,
             unofficial_allowlist: strings(&palette, "unofficialAllowlist")?,
-            translucent: translucent_codes(&parse_ldconfig(&ldconfig)),
+            colours: ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig)),
             table_depth: geometry["tablePlane"]["depthBelowTopLdu"]
                 .as_f64()
                 .ok_or("geometry.tablePlane.depthBelowTopLdu must be a number")?,
@@ -103,7 +103,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
         &library,
         inputs.stud_primitives.clone(),
         inputs.unofficial_allowlist.clone(),
-        inputs.translucent.clone(),
+        inputs.colours.clone(),
         inputs.table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -179,7 +179,11 @@ fn run(args: &Args) -> Result<usize, String> {
         "options": {
             "studPrimitives": inputs.stud_primitives,
             "unofficialAllowlist": inputs.unofficial_allowlist,
-            "translucentColors": inputs.translucent.iter().collect::<BTreeSet<_>>(),
+            "colors": inputs
+                .colours
+                .entries()
+                .map(|(code, value)| json!({ "code": code, "rgb": value.hex(), "alpha": value.alpha }))
+                .collect::<Vec<_>>(),
             "tableDepthLdu": inputs.table_depth,
         },
         "models": models.into_iter().map(|(_, entry)| entry).collect::<Vec<_>>(),

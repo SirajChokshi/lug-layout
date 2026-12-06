@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
+use brick_compile::colors::ColourTable;
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
     verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
@@ -144,7 +145,7 @@ impl Bench {
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile");

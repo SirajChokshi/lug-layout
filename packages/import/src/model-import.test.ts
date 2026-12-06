@@ -79,7 +79,6 @@ const EVERY_BUNDLE_MODEL_OPT_IN = "IMPORT_EVERY_BUNDLE_MODEL";
 function bySection(a: { readonly section: string }, b: { readonly section: string }): number {
   return a.section < b.section ? -1 : a.section > b.section ? 1 : 0;
 }
-const OPAQUE_ALPHA = 255;
 const paletteFile = new URL("../../../tools/asset-pipeline/palette.json", import.meta.url);
 const shadowLibraryDist = new URL(
   "../../../tools/asset-pipeline/dist/shadow-library/",
@@ -116,7 +115,11 @@ interface Manifest {
   readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
   readonly partTable: { readonly file: string };
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
-  readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
+  readonly colors: ReadonlyArray<{
+    readonly code: number;
+    readonly rgb: string;
+    readonly alpha: number;
+  }>;
   readonly compiler: {
     readonly file: string;
     readonly vehicles?: CompilerVehicles;
@@ -289,9 +292,7 @@ async function importWith(
     cavityProbe: manifest.compiler.cavityProbe,
     bundlePartIds: partTable.parts.map((part) => part.id),
     ldconfigCodes: manifest.colors.map((color) => color.code),
-    translucentColors: manifest.colors
-      .filter((color) => color.alpha < OPAQUE_ALPHA)
-      .map((color) => color.code),
+    colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
     tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
     vehicles: manifest.compiler.vehicles ?? null,
     track: track
@@ -470,9 +471,7 @@ async function importOutsideTheBundle(
       cavityProbe: manifest.compiler.cavityProbe,
       bundlePartIds: [],
       ldconfigCodes: manifest.colors.map((color) => color.code),
-      translucentColors: manifest.colors
-        .filter((color) => color.alpha < OPAQUE_ALPHA)
-        .map((color) => color.code),
+      colors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
       track: null,

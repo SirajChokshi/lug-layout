@@ -9,7 +9,6 @@ import {
   type ReadJson,
 } from "./connector-records.ts";
 import {
-  ALPHA_OPAQUE,
   BundleIndex,
   ConnectorPackage,
   ConnectorPackFile,
@@ -526,9 +525,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       cavityProbe: manifest.compiler.cavityProbe,
       partIds: manifest.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
-      translucentCodes: manifest.colors
-        .filter((color) => color.alpha < ALPHA_OPAQUE)
-        .map((color) => color.code),
+      compilerColors: manifest.colors.map(({ code, rgb, alpha }) => ({ code, rgb, alpha })),
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
       track: importTrackContext(manifest),

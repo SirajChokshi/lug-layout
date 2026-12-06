@@ -212,7 +212,7 @@ it(
       drawn: new Uint8Array([1, 1, 1]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
-      translucentColors: [],
+      colors: [],
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
     };
@@ -263,7 +263,7 @@ it(
       drawn: new Uint8Array([1, 1, 1]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
-      translucentColors: [],
+      colors: [],
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
     };
@@ -319,7 +319,7 @@ it(
       faces: bakeFaces(new Uint32Array(2), [null]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
-      translucentColors: [],
+      colors: [],
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
     };
@@ -347,7 +347,7 @@ function readGlyph(bytes: Uint8Array | null): PlanGlyph {
 it(
   "a compile and a bake asked for plan glyphs return glyphs the schema reads, and a bake from records draws the glyph a compile draws",
   async () => {
-    const compiled = await compileAll("standard", true, { translucentColors: [] });
+    const compiled = await compileAll("standard", true, { colors: [] });
     const outcomeOf = (
       part: string,
     ): { readonly glyph: Uint8Array | null; readonly record: Uint8Array } => {
@@ -376,7 +376,7 @@ it(
       faces: bakeFaces(new Uint32Array(3), [null]),
       studPrimitives: manifest.studPrimitives.map((primitive) => primitive.name),
       unofficialAllowlist: [],
-      translucentColors: [],
+      colors: [],
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: null,
       glyph: true,
@@ -393,9 +393,7 @@ it(
 it(
   "plan glyphs are refused at any LOD but the standard one",
   async () => {
-    await expect(compileAll("low", false, { translucentColors: [] })).rejects.toThrow(
-      "standard LOD",
-    );
+    await expect(compileAll("low", false, { colors: [] })).rejects.toThrow("standard LOD");
   },
   COMPILE_TIMEOUT_MS,
 );

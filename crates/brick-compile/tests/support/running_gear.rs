@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use brick_compile::bake::ModelBaker;
 use brick_compile::bake::VehiclesError;
+use brick_compile::colors::ColourTable;
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::connect::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
@@ -169,7 +170,7 @@ impl Pipeline {
             &self.library,
             self.stud_primitives(),
             Vec::new(),
-            HashSet::new(),
+            ColourTable::default(),
             self.table_depth,
         )
         .expect("the stud primitives compile")

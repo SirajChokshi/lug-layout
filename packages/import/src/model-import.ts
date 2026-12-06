@@ -42,6 +42,7 @@ import {
   CONNECTOR_SOURCE,
   CONNECTOR_STATUS,
   submodelTreeFits,
+  type CompilerColor,
   type CompilerVehicles,
   type InferredConnectorRecords,
   type LibraryBakePart,
@@ -83,7 +84,7 @@ export interface ImportJob {
   readonly cavityProbe: string;
   readonly bundlePartIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
-  readonly translucentColors: ReadonlyArray<number>;
+  readonly colors: ReadonlyArray<CompilerColor>;
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
@@ -1022,7 +1023,7 @@ export class ModelImportEngine {
       drawn: drawn.mask,
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
-      translucentColors: job.translucentColors,
+      colors: job.colors,
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
     };

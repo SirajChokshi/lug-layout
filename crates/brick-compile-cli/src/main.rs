@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, translucent_codes};
+use brick_compile::colors::{parse_ldconfig, ColourTable};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
@@ -674,7 +674,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         unofficial_allowlist,
-        translucent_codes(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;
@@ -1128,7 +1128,7 @@ fn run(args: &Args) -> Result<(), String> {
         &library,
         stud_primitives.clone(),
         third_party_options.unofficial_allowlist.clone(),
-        translucent_codes(&parse_ldconfig(ldconfig)),
+        ColourTable::from_ldconfig(&parse_ldconfig(ldconfig)),
         table_depth,
     )
     .map_err(|e| e.to_string())?;

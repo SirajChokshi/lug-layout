@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use brick_compile::colors::{parse_hex_rgb, ColourTable, ColourValue};
 use brick_compile::cover::CoverShard;
 use brick_compile::vehicle::RailHeadBand;
 use brick_compile::Lod;
@@ -89,7 +90,7 @@ pub enum Operation {
     Bake {
         stud_primitives: Vec<String>,
         unofficial_allowlist: Vec<String>,
-        translucent_colors: Vec<u32>,
+        colors: Vec<ColourInput>,
         table_depth_ldu: f64,
         vehicles: Option<VehicleInputs>,
         shard: Option<Shard>,
@@ -105,7 +106,40 @@ pub enum Operation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct GlyphInputs {
-    pub translucent_colors: Vec<u32>,
+    pub colors: Vec<ColourInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColourInput {
+    pub code: u32,
+    pub rgb: String,
+    pub alpha: u8,
+}
+
+pub fn colour_table(colours: &[ColourInput]) -> Result<ColourTable, String> {
+    let values = colours
+        .iter()
+        .map(|colour| {
+            parse_hex_rgb(&colour.rgb)
+                .map(|rgb| {
+                    (
+                        colour.code,
+                        ColourValue {
+                            rgb,
+                            alpha: colour.alpha,
+                        },
+                    )
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "colour {} has no #RRGGBB value: {}",
+                        colour.code, colour.rgb
+                    )
+                })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(ColourTable::new(values))
 }
 
 #[derive(Deserialize)]
