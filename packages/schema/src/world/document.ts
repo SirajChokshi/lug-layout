@@ -347,6 +347,44 @@ const MarkedEnd = v.strictObject(
   strictMessage,
 );
 export type MarkedEndV2 = v.InferOutput<typeof MarkedEnd>;
+
+const PIECE_BOX_HALF = 3;
+
+const PieceBox = v.config(
+  v.pipe(
+    v.strictTuple(
+      [EndLdu, EndLdu, EndLdu, EndLdu, EndLdu, EndLdu],
+      "must be a piece's box: min x, y, z then max x, y, z in LDU",
+    ),
+    v.check(
+      (box) =>
+        box.slice(0, PIECE_BOX_HALF).every((low, i) => low <= (box[i + PIECE_BOX_HALF] ?? low)),
+      "must have each minimum at or below its maximum",
+    ),
+  ),
+  { abortPipeEarly: true },
+);
+export type PieceBoxV2 = v.InferOutput<typeof PieceBox>;
+
+export function comparePieceBoxes(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
+  for (let i = 0; i < a.length; i++) {
+    const order = (a[i] ?? 0) - (b[i] ?? 0);
+    if (order !== 0) return order;
+  }
+  return a.length - b.length;
+}
+
+export function compareIsolatedLoops(
+  a: { readonly pieces: ReadonlyArray<ReadonlyArray<number>> },
+  b: { readonly pieces: ReadonlyArray<ReadonlyArray<number>> },
+): number {
+  const shared = Math.min(a.pieces.length, b.pieces.length);
+  for (let i = 0; i < shared; i++) {
+    const order = comparePieceBoxes(a.pieces[i] ?? [], b.pieces[i] ?? []);
+    if (order !== 0) return order;
+  }
+  return a.pieces.length - b.pieces.length;
+}
 type TrackEndPointV2 = Pick<MarkedEndV2, "x" | "z">;
 
 function comparePairs(a: TablePairV2, b: TablePairV2): number {
@@ -368,6 +406,21 @@ function strictlyAscending<T>(rows: ReadonlyArray<T>, compare: (a: T, b: T) => n
   return true;
 }
 
+const IsolatedLoop = v.strictObject(
+  {
+    pieces: v.pipe(
+      v.array(PieceBox),
+      v.minLength(1, "must name a piece"),
+      v.check(
+        (pieces) => strictlyAscending(pieces, comparePieceBoxes),
+        "must list each piece once, in ascending order",
+      ),
+    ),
+  },
+  strictMessage,
+);
+export type IsolatedLoopV2 = v.InferOutput<typeof IsolatedLoop>;
+
 const PlanMarkEntries = {
   joinedTables: v.exactOptional(
     v.pipe(
@@ -386,6 +439,16 @@ const PlanMarkEntries = {
       v.check(
         (ends) => strictlyAscending(ends, compareEndPoints),
         "must list each end once, in ascending order of x, then z",
+      ),
+    ),
+  ),
+  isolatedLoops: v.exactOptional(
+    v.pipe(
+      v.array(IsolatedLoop),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (loops) => strictlyAscending(loops, compareIsolatedLoops),
+        "must list each loop once, in ascending order",
       ),
     ),
   ),
