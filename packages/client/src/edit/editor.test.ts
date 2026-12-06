@@ -3,6 +3,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
   type BricklinkPartCandidates,
   type CatalogCrosswalk,
   type CompiledPartGlb,
@@ -78,7 +79,12 @@ import {
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
-import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
+import {
+  decodeCatalogPack,
+  encodeCatalogPack,
+  isCustomPartId,
+  LevelCrossingFacts,
+} from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
@@ -97,6 +103,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
@@ -267,6 +274,7 @@ const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
 const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
@@ -321,18 +329,30 @@ class CatalogWithoutColor extends BundleDirectoryFetcher {
     super();
   }
 
-  override async text(path: string): Promise<string> {
-    const text = await super.text(path);
-    if (!path.endsWith(`/${this.shapeFile}`)) return text;
-    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } =
-      JSON.parse(text);
-    return JSON.stringify({
-      ...shape,
-      producedColors: {
-        ...shape.producedColors,
-        colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
-      },
-    });
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    const bytes = await super.bytes(path);
+    if (!CATALOG_PACK.test(path)) return bytes;
+    const pack = decodedOrThrow(decodeCatalogPack(new Uint8Array(gunzipSync(bytes))), path);
+    const files = [...pack].map(
+      ([name, file]) => [name, name === this.shapeFile ? this.withoutColor(file) : file] as const,
+    );
+    const packed = gzipSync(encodeCatalogPack(files));
+    return packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength);
+  }
+
+  private withoutColor(file: Uint8Array): Uint8Array {
+    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } = JSON.parse(
+      Buffer.from(file).toString("utf8"),
+    );
+    return Buffer.from(
+      JSON.stringify({
+        ...shape,
+        producedColors: {
+          ...shape.producedColors,
+          colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
+        },
+      }),
+    );
   }
 }
 
@@ -414,8 +434,11 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.loader.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.loader.loadPartShapes(lod, parts);
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -776,7 +799,11 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) await layoutModuleSettled(editor);
+  if (
+    container.get(ENGINE_MODULE_SOURCES) === shippedEngine &&
+    editor.snapshot().status === "ready"
+  )
+    await layoutModuleSettled(editor);
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
@@ -834,7 +861,7 @@ async function partMeshes(paths: ReadonlyArray<string>, lod: BundleLod): Promise
   );
 }
 
-it("starts from the index and part shapes, fetching no model record and no part mesh, and at most 16 files at once", async () => {
+it("starts from the index and the catalog pack, fetching no part shape file, no model record and no part mesh, and at most 16 files at once", async () => {
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
   const { editor, manifest } = await startEditor(null, fetcher);
 
@@ -845,9 +872,10 @@ it("starts from the index and part shapes, fetching no model record and no part 
   expect(settled.farTierError).toBeNull();
   expect(await partMeshes(fetcher.paths, "standard")).toEqual([]);
   expect(await partMeshes(fetcher.paths, "far")).toEqual([]);
-  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toHaveLength(
-    manifest.catalogParts.length,
-  );
+  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toEqual([]);
+  expect(fetcher.paths.filter((path) => CATALOG_PACK.test(path))).toEqual([
+    `standard/${manifest.catalogPack?.file}`,
+  ]);
   const fetchedModels = manifest.models.filter((model) =>
     fetcher.paths.includes(`standard/${model.file}`),
   );
@@ -879,6 +907,83 @@ it("loads a set's record only once it is picked, places a click made while it lo
   expect(await partMeshes(fetcher.paths, "standard")).toHaveLength(
     editor.snapshot().meshes.detailedPartMeshes.wanted,
   );
+}, 120_000);
+
+class RendererStartingOnCue extends HeadlessBackend {
+  readonly cue = Promise.withResolvers<void>();
+
+  override async init(): Promise<BackendInfo> {
+    await this.cue.promise;
+    return super.init();
+  }
+}
+
+it("asks the part library for its index while the renderer is still starting", async () => {
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
+  const renderer = new RendererStartingOnCue();
+  const starting = startEditor([PLACEABLE_SET], fetcher, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(renderer),
+  );
+
+  await vi.waitFor(
+    () => expect(fetcher.paths).toContain(`standard/${DEFAULT_BUNDLE_MANIFEST_FILE}`),
+    { timeout: 30_000 },
+  );
+  renderer.cue.resolve();
+  const { editor } = await starting;
+  expect(editor.snapshot().status).toBe("ready");
+}, 120_000);
+
+class RendererThatCannotStart extends HeadlessBackend {
+  override async init(): Promise<BackendInfo> {
+    throw new Error("no GPU adapter");
+  }
+}
+
+it("says the editor couldn't start when the renderer fails, and keeps saying so once the part library answers", async () => {
+  const { editor, container } = await startEditor([PLACEABLE_SET], undefined, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart()),
+  );
+  await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const { title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+    status: "error",
+    title: "The editor couldn't start",
+    detail: "Error: no GPU adapter",
+  });
+}, 120_000);
+
+class UnreachableIndexLoader extends ModelSubsetLoader {
+  override loadIndex(): Promise<BundleIndex> {
+    return Promise.reject(new PartBundleUnreachable("The part bundle is unreachable"));
+  }
+}
+
+it("says the editor couldn't start when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
+  const unhandled: unknown[] = [];
+  const recordUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", recordUnhandled);
+  try {
+    const { editor } = await startEditor([PLACEABLE_SET], undefined, [], (bound) => {
+      const reachable = bound.get(PART_BUNDLE_LOADER);
+      bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart());
+      bound
+        .rebind(PART_BUNDLE_LOADER)
+        .toConstantValue(new UnreachableIndexLoader(reachable, [PLACEABLE_SET]));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect({ title: toolHints(editor.snapshot()).title, unhandled }).toEqual({
+      title: "The editor couldn't start",
+      unhandled: [],
+    });
+  } finally {
+    process.off("unhandledRejection", recordUnhandled);
+  }
 }, 120_000);
 
 it("starts without the far tier when its files cannot be fetched", async () => {
