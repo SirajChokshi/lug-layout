@@ -8913,11 +8913,21 @@ export class Editor implements IEditor, IEditedWorld {
     if (held.kind !== "move" || placement.refusal !== null) return NO_LEFT_JOINS;
     const known = this.shownLeftJoins;
     if (known !== null && known.placement === placement) return known.leaves;
+    this.countLeftJoints(held, placement.modelPoses);
+    const leaves = [...this.leftJoints].flatMap(([owner, joints]) => {
+      const placed = this.placedViewOf(owner);
+      return placed ? [{ placed, joints }] : [];
+    });
+    this.shownLeftJoins = { placement, leaves };
+    return leaves;
+  }
+
+  private countLeftJoints(held: HeldGroup, targets: ReadonlyArray<PlacementPose>): void {
     const left = this.leftJoints;
     left.clear();
     this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
       held.models.forEach((member, index) => {
-        const target = placement.modelPoses[index];
+        const target = targets[index];
         if (!member.model || !target || samePose(target, member.pose)) return;
         const { model } = this.connectedOf(member.placeable);
         this.search.evaluate(model, member.pose, this.memberMates);
@@ -8926,12 +8936,6 @@ export class Editor implements IEditor, IEditedWorld {
         addLeftJoints(before, this.jointsAfter.count(this.memberMates), left);
       });
     });
-    const leaves = [...left].flatMap(([owner, joints]) => {
-      const placed = this.placedViewOf(owner);
-      return placed ? [{ placed, joints }] : [];
-    });
-    this.shownLeftJoins = { placement, leaves };
-    return leaves;
   }
 
   private opensJoins(held: GroupEdit, placement: GroupPlacement): number {
