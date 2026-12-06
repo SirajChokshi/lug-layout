@@ -1696,6 +1696,7 @@ button.plan-issue:hover {
 
 .scene-labels,
 .switch-routes,
+.train-tags,
 .switch-levers {
   position: fixed;
   inset: 0;
@@ -2822,6 +2823,72 @@ footer a {
     opacity: 0;
     transform: scale(1.9);
   }
+}
+
+.train-tag {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.train-tag-hit {
+  fill: transparent;
+}
+
+.train-tag-text {
+  fill: var(--text-secondary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  paint-order: stroke;
+  stroke: var(--route-halo);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.train-tag[data-driven="true"] .train-tag-text {
+  fill: var(--accent);
+  font-size: var(--text-heading);
+  font-weight: var(--weight-strong);
+}
+
+.train-tag:hover .train-tag-text {
+  fill: var(--accent-ink);
+}
+
+.play-train-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.play-train-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.play-train-list button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: var(--weight-strong);
+}
+
+.play-train-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.play-train-state {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .switch-route-halo,
