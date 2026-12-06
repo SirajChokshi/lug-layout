@@ -102,6 +102,7 @@ import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
   CREDITS_FILE,
+  decodeWorldShard,
   importPath,
   noteShardEntry,
   noteShards,
@@ -4297,7 +4298,7 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     file: "brick-layout.ldr",
     status: "held",
     reason:
-      "Left out: tower.ldr (2) · lug-layout test: its height isn't a whole number of plates from brick-layout.ldr's.",
+      "Left out: tower.ldr (2) · lug-layout test: sits 44 LDU (5.5 plates) below brick-layout.ldr, between whole plates, at y = -4.",
   });
   expect(editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
   expect([...editor.dump().placements.yPlates].toSorted()).toEqual([0, 0, 6]);
@@ -4309,6 +4310,143 @@ it("imports an LDraw file's top-level submodels as separate placements held as l
     "0 0 -1 0 1 0 1 0 0 at 100 24 -20",
   ]);
 }, 240_000);
+
+const MY_SIGNAL_YARD = new URL("../../../import/test-data/my-signal-yard.mpd", import.meta.url);
+const SIGNAL_YARD_AS_AUTHORED = [
+  "1 0 0 0 1 0 0 0 1 at 0 0 0",
+  "1 0 0 0 1 0 0 0 1 at 10 24 -10",
+  "1 0 0 0 1 0 0 0 1 at 10 48 -10",
+  "1 0 0 0 1 0 0 0 1 at 130 24 95",
+  "1 0 0 0 1 0 0 0 1 at 150 0 95",
+  "1 0 0 0 1 0 0 0 1 at 190 24 55",
+  "1 0 0 0 1 0 0 0 1 at 320 0 125",
+  "1 0 0 0 1 0 0 0 1 at 320 24 105",
+  "1 0 0 0 1 0 0 0 1 at 320 24 145",
+  "1 0 0 0 1 0 0 0 1 at 320 32 125",
+];
+
+it("keeps a user's layout pieces off the stud grid exactly where the file puts them, names how far off each is, and saves and reopens them there", async () => {
+  const repository = new MemoryRepository();
+  const saving = await startImportingEditor(() => repository);
+
+  const held = await saving.editor.importLayoutFile({
+    name: "my-signal-yard.mpd",
+    bytes: await readFile(MY_SIGNAL_YARD),
+  });
+  const notice = saving.editor.snapshot().modelImport;
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(3), { timeout: 60_000 });
+  const [stored] = await repository.list();
+  const read = await repository.read(stored?.id ?? "");
+  const shards = read.ok ? read.value.shards : [];
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(held).toBe(true);
+  expect(notice).toMatchObject({
+    status: "held",
+    reason:
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 10 LDU in x and 5 LDU in z.",
+  });
+  expect(
+    shards.flatMap((shard, i) => {
+      const decoded = decodeWorldShard(shard, `shard ${i}`);
+      return decoded.ok ? [] : decoded.issues;
+    }),
+  ).toEqual([]);
+  expect(saving.editor.snapshot()).toMatchObject({ placements: 3, refusedClicks: 0 });
+  expect(saving.editor.snapshot().world?.save).toBe("saved");
+  expect(reopened.editor.snapshot().placements).toBe(3);
+  expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SIGNAL_YARD_AS_AUTHORED);
+  expect(posesOf(reopened.editor)).toEqual(posesOf(saving.editor));
+}, 240_000);
+
+it.each([
+  {
+    file: "my-mixed-yard.mpd",
+    reason:
+      "Kept as authored, off the stud grid: shed.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 10 LDU in x and 3 LDU in z. Left out: post.ldr: sits 0.5 LDU in x between whole LDU, at x = 100.5, z = -200.",
+  },
+  {
+    file: "my-turned-yard.mpd",
+    reason: "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°.",
+  },
+  {
+    file: "my-sunken-yard.mpd",
+    reason:
+      "Left out: hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+  },
+  {
+    file: "my-unbuilt-yard.mpd",
+    reason:
+      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+  },
+])(
+  "says why $file leaves out a piece its file puts between whole LDU or plates or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
+  async ({ file, reason }) => {
+    const { editor } = await startImportingEditor();
+
+    const held = await editor.importLayoutFile({
+      name: file,
+      bytes: await readFile(new URL(`../../../import/test-data/${file}`, import.meta.url)),
+    });
+
+    expect(held).toBe(true);
+    expect(editor.snapshot().modelImport).toMatchObject({ status: "held", reason });
+  },
+  240_000,
+);
+
+function shownNotice(editor: IEditor): string | null {
+  const notice = editor.snapshot().modelImport;
+  return notice && modelImportText(notice);
+}
+
+it("says which placements sit off the stud grid when a world opens from storage or a .brr.zip, and nothing for a world on the grid", async () => {
+  const repository = new MemoryRepository();
+  const stored = await startImportingEditor(() => repository);
+  await placer(stored.editor, stored.backend)(BASEPLATE, 0, 0);
+  stored.editor.chooseItem(null);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+  const onGrid = stored.editor.snapshot().world?.id ?? "";
+  const offGrid = await repository.copyWith(onGrid, "Off grid", ([baseplate]) =>
+    baseplate ? [{ ...baseplate, x: 650, z: 30 }] : [],
+  );
+  const fromFile = await startEditor();
+  await placer(fromFile.editor, fromFile.backend)(BASEPLATE, 0, 0);
+  fromFile.editor.chooseItem(null);
+  const archives = fromFile.container.get(WORLD_REPOSITORY);
+  const archive = await archives.readArchive((await fromFile.editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({ ...placement, x: 10, z: 30 })),
+  }));
+  await stored.editor.openWorld(offGrid);
+  const opened = { placed: posesOf(stored.editor), shown: shownNotice(stored.editor) };
+  await stored.editor.openWorld(onGrid);
+  const openedOnGrid = { placed: posesOf(stored.editor), shown: shownNotice(stored.editor) };
+  await fromFile.editor.importWorld(archives.packArchive({ ...archive.value, shards }));
+  const imported = { placed: posesOf(fromFile.editor), shown: shownNotice(fromFile.editor) };
+
+  expect({ opened, openedOnGrid, imported }).toEqual({
+    opened: {
+      placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 650,30 y0`],
+      shown:
+        '"Off grid" opened: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+    },
+    openedOnGrid: { placed: [`${BASEPLATE} 0,0 y0`], shown: null },
+    imported: {
+      placed: [`${BASEPLATE} 10,30 y0`],
+      shown:
+        '"World 1" opened: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+    },
+  });
+}, 120_000);
 
 function drawTable(
   editor: IEditor,
@@ -21421,10 +21559,12 @@ it("follows the saves of another tab that holds the world being opened from when
   const holding = await holder.editor.openWorld(yard.away);
   const holderReadOnly = holder.session.view().readOnly;
   let holderPlan = "";
+  let holderSaved = false;
   const read = yard.repository.read.bind(yard.repository);
   const whileLoading = vi.spyOn(yard.repository, "read").mockImplementation(async (id) => {
     const snapshot = await read(id);
-    if (id !== yard.away) return snapshot;
+    if (id !== yard.away || holderSaved) return snapshot;
+    holderSaved = true;
     const heard = new Promise<void>((resolve) => {
       const stop = yard.saves.listen(yard.away, () => {
         stop();
