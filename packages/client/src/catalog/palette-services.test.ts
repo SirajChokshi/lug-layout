@@ -36,6 +36,7 @@ import {
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
+import type { CatalogRow } from "./catalog-results.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
@@ -45,6 +46,7 @@ import {
   EDITOR,
   HOTBAR,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
@@ -83,6 +85,7 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const RAY_HEIGHT_LDU = 10_000;
+const PARTS_INDEX_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -336,6 +339,37 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .snapshot()
     .find(query, () => true)
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
+}
+
+function foundParts(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
+  return search
+    .snapshot()
+    .find(query, () => true)
+    .flatMap((result) => (result.kind === "part" ? [result.hit.part.id] : []));
+}
+
+function idleOnCue(): { readonly waiting: () => number; readonly give: () => void } {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => waiting.push(callback));
+  return {
+    waiting: () => waiting.length,
+    give: () => {
+      for (const callback of waiting.splice(0)) callback();
+    },
+  };
+}
+
+function titleOf(row: CatalogRow | undefined): string {
+  switch (row?.kind) {
+    case "part":
+      return row.hit.part.title;
+    case "item":
+      return row.row.entry.title;
+    case "set":
+      return row.set.name;
+    default:
+      return "";
+  }
 }
 
 function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
@@ -1296,6 +1330,122 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      search.setQuery(query);
+      await vi.waitFor(() => {
+        expect(search.snapshot().library?.status).toBe("ready");
+        expect(search.snapshot().omrSets?.status).toBe("ready");
+      });
+      const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      return {
+        first: ranked[0],
+        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        countsTheList:
+          counts.get("all") ===
+          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+      };
+    };
+    const results = [];
+    for (const query of ["tree", "trees", "minifig", "signal", "crossing"]) {
+      const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
+      results.push({
+        query,
+        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        namesIt: titleOf(first)
+          .toLowerCase()
+          .split(/[^a-z0-9]+/u)
+          .some((word) => word.replace(/s$/u, "") === query.replace(/s$/u, "")),
+        nearMissesLast: firstNearMiss < 0 || firstNearMiss > lastExact,
+        countsTheList,
+      });
+    }
+
+    expect(results).toEqual(
+      ["tree", "trees", "minifig", "signal", "crossing"].map((query) => ({
+        query,
+        placeableFirst: true,
+        namesIt: true,
+        nearMissesLast: true,
+        countsTheList: true,
+      })),
+    );
+  }, 120_000);
+
+  it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+
+    search.setTab("parts");
+    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    const browsed = search.snapshot();
+    const shelves = browsed.library?.shelves ?? [];
+    const names = shelves.map((shelf) => shelf.group ?? "");
+    const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const searched = search.snapshot();
+
+    expect({
+      inNameOrder: names.every(
+        (name, i) => i === 0 || (names[i - 1] ?? "").localeCompare(name, "en") <= 0,
+      ),
+      treeShelf: treeShelf?.group,
+      mostUsedFirst: treeShelf?.parts.every(
+        (part, i, parts) => i === 0 || (parts[i - 1]?.uses ?? 0) >= part.uses,
+      ),
+      browsedCount: browsed.counts.get("parts") === browsed.library?.parts,
+      paletteRows: searched.hits.length,
+      firstPart: searched.library?.hits[0]?.part.id,
+      searchedCount: searched.counts.get("parts") === searched.library?.total,
+    }).toEqual({
+      inNameOrder: true,
+      treeShelf: "Plants & Trees",
+      mostUsedFirst: true,
+      browsedCount: true,
+      paletteRows: 0,
+      firstPart: BRICK_2_X_4,
+      searchedCount: true,
+    });
+  }, 120_000);
+
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    while (index.built() === null) {
+      await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
+      idle.give();
+    }
+
+    library.setQuery("3470");
+    find.search("3470");
+
+    expect(libraryIds(library)).toContain("3470");
+    expect(foundParts(find, "3470")).toContain("3470");
+  }, 120_000);
+
+  it("gives a search that needs the parts index while it is still being built at idle the index without waiting for more idle time", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    expect(idle.waiting()).toBe(1);
+    idle.give();
+    await vi.waitUntil(() => idle.waiting() > 0, PARTS_INDEX_WAIT);
+    expect(index.built()).toBeNull();
+
+    library.setQuery("3470");
+    await index.index();
+
+    expect(libraryIds(library)).toContain("3470");
   }, 120_000);
 
   it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {

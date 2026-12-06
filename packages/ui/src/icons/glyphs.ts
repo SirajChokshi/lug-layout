@@ -253,6 +253,12 @@ export const ICON_GLYPHS = {
     rect(7, 7, 2, 3, "paper"),
     rect(7, 12, 2, 2, "paper"),
   ],
+  part: [
+    rect(4, 2, 3, 3, "ink"),
+    rect(9, 2, 3, 3, "ink"),
+    rect(2, 5, 12, 9, "ink", { radius: 1 }),
+    rect(3, 6, 10, 7, "accent"),
+  ],
   rotate: [
     arcBand([8, 8.5], 3.5, 5.5, 290, 560, "ink"),
     arrowHead([8, 8.5], 4.5, 200, 3.2, 3.6, "accent"),
