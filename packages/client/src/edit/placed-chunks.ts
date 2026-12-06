@@ -107,14 +107,12 @@ const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
 
 function slab(
-  ray: Float64Array,
-  axis: number,
+  origin: number,
+  direction: number,
   lo: number,
   hi: number,
   range: Float64Array,
 ): boolean {
-  const origin = ray[axis] ?? 0;
-  const direction = ray[axis + AXES] ?? 0;
   if (direction === 0) return origin >= lo && origin <= hi;
   const t1 = (lo - origin) / direction;
   const t2 = (hi - origin) / direction;
@@ -124,26 +122,40 @@ function slab(
 }
 
 const rayRange = new Float64Array(2);
-const rayDistance = new Float64Array(1);
-const aimedDistance = new Float64Array(1);
+const rayBounds = new Float64Array(BOX_FLOATS);
 
-export function rayBoxDistanceInto(
-  ray: Float64Array,
-  minX: number,
-  minY: number,
-  minZ: number,
-  maxX: number,
-  maxY: number,
-  maxZ: number,
-  out: Float64Array,
-): void {
-  rayRange[0] = 0;
-  rayRange[1] = Number.POSITIVE_INFINITY;
-  const hit =
-    slab(ray, 0, minX, maxX, rayRange) &&
-    slab(ray, 1, minY, maxY, rayRange) &&
-    slab(ray, 2, minZ, maxZ, rayRange);
-  out[0] = hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
+function rayEntersBounds(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
+  range[0] = 0;
+  range[1] = Number.POSITIVE_INFINITY;
+  for (let axis = 0; axis < AXES; axis++) {
+    const origin = ray[axis] ?? 0;
+    const direction = ray[axis + AXES] ?? 0;
+    const lo = bounds[axis] ?? 0;
+    const hi = bounds[axis + AXES] ?? 0;
+    if (direction === 0) {
+      if (!(origin >= lo && origin <= hi)) return false;
+      continue;
+    }
+    const t1 = (lo - origin) / direction;
+    const t2 = (hi - origin) / direction;
+    range[0] = Math.max(range[0] ?? 0, Math.min(t1, t2));
+    range[1] = Math.min(range[1] ?? 0, Math.max(t1, t2));
+    if (!((range[0] ?? 0) <= (range[1] ?? 0))) return false;
+  }
+  return true;
+}
+
+function rayEntersTopFace(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
+  const down = ray[4] ?? 0;
+  if (down >= 0) return false;
+  const t = ((bounds[4] ?? 0) - (ray[1] ?? 0)) / down;
+  if (t < 0) return false;
+  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
+  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
+  if (!(x >= (bounds[0] ?? 0) && x <= (bounds[3] ?? 0))) return false;
+  if (!(z >= (bounds[2] ?? 0) && z <= (bounds[5] ?? 0))) return false;
+  range[0] = t;
+  return true;
 }
 
 export function rayBoxDistance(
@@ -155,27 +167,13 @@ export function rayBoxDistance(
   maxY: number,
   maxZ: number,
 ): number {
-  rayBoxDistanceInto(ray, minX, minY, minZ, maxX, maxY, maxZ, rayDistance);
-  return rayDistance[0] ?? Number.POSITIVE_INFINITY;
-}
-
-function rayTopFaceDistanceInto(
-  ray: Float64Array,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-  top: number,
-  out: Float64Array,
-): void {
-  out[0] = Number.POSITIVE_INFINITY;
-  const down = ray[4] ?? 0;
-  if (down >= 0) return;
-  const t = (top - (ray[1] ?? 0)) / down;
-  if (t < 0) return;
-  const x = (ray[0] ?? 0) + (ray[3] ?? 0) * t;
-  const z = (ray[2] ?? 0) + (ray[5] ?? 0) * t;
-  if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) out[0] = t;
+  rayRange[0] = 0;
+  rayRange[1] = Number.POSITIVE_INFINITY;
+  const hit =
+    slab(ray[0] ?? 0, ray[3] ?? 0, minX, maxX, rayRange) &&
+    slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
+    slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
+  return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
 }
 
 const WHOLE_MODEL_CHUNKS = 3;
@@ -950,9 +948,14 @@ class PlacedEntry implements PlacedModel {
 
   aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean {
     const box = this.box;
-    const distance = aimedDistance;
-    rayBoxDistanceInto(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, distance);
-    if (distance[0] === Number.POSITIVE_INFINITY) return false;
+    const bounds = rayBounds;
+    bounds[0] = box.minX;
+    bounds[1] = box.minY;
+    bounds[2] = box.minZ;
+    bounds[3] = box.maxX;
+    bounds[4] = box.maxY;
+    bounds[5] = box.maxZ;
+    if (!rayEntersBounds(ray, bounds, rayRange)) return false;
     const groundX = ground[0] ?? 0;
     const groundZ = ground[1] ?? 0;
     const boxes = this.placeable.partBoxes;
@@ -973,22 +976,18 @@ class PlacedEntry implements PlacedModel {
       const maxZ = Math.max(az, bz);
       const top = this.yLdu + (boxes[b + 4] ?? 0);
       const overGround = groundX >= minX && groundX <= maxX && groundZ >= minZ && groundZ <= maxZ;
-      if (overGround) {
-        rayBoxDistanceInto(
-          ray,
-          minX,
-          this.yLdu + (boxes[b + 1] ?? 0),
-          minZ,
-          maxX,
-          top,
-          maxZ,
-          distance,
-        );
-      } else {
-        rayTopFaceDistanceInto(ray, minX, minZ, maxX, maxZ, top, distance);
-      }
-      const t = distance[0] ?? Number.POSITIVE_INFINITY;
-      if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) continue;
+      bounds[0] = minX;
+      bounds[1] = this.yLdu + (boxes[b + 1] ?? 0);
+      bounds[2] = minZ;
+      bounds[3] = maxX;
+      bounds[4] = top;
+      bounds[5] = maxZ;
+      const hits = overGround
+        ? rayEntersBounds(ray, bounds, rayRange)
+        : rayEntersTopFace(ray, bounds, rayRange);
+      if (!hits) continue;
+      const t = rayRange[0] ?? 0;
+      if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
       out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);

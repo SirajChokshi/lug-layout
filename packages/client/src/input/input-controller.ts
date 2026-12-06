@@ -9,6 +9,7 @@ import {
 import type { PlacementKey } from "@brr/domain";
 import {
   closesOverlay,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandSpec,
@@ -16,6 +17,7 @@ import {
   isShellCommand,
   isShowcaseCommand,
   pickPlacement,
+  reportBlockedCommand,
   runEditorAction,
   runPlayAction,
   type CommandId,
@@ -29,10 +31,11 @@ import type { KeyInput } from "../commands/key-chord.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
-import { EDITOR, EDITOR_CAMERA, HOTBAR, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
 import { controlOwnsKey, type KeyFocus } from "./key-focus.ts";
 
 export interface KeyPress extends KeyInput {
@@ -179,6 +182,7 @@ export class InputController implements IInputController {
     @inject(TRAIN_PLAY) private readonly play: ITrainPlay,
     @inject(HOTBAR) private readonly hotbar: IHotbar,
     @inject(SHOWCASE) private readonly showcase: IShowcase,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.camera.twoFingerMove(move),
@@ -281,7 +285,14 @@ export class InputController implements IInputController {
       if (closesOverlay(match.id)) this.shell?.closeOverlay();
       return "editor";
     }
-    if (!this.enabled(match.id)) {
+    const block = commandBlocker(
+      match.id,
+      this.editor.snapshot(),
+      this.play.snapshot(),
+      this.viewing(),
+    );
+    if (block !== null) {
+      if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
     this.runMatch(match, press.timeStampMs);
