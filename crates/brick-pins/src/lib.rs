@@ -6,7 +6,7 @@ mod shapes;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use brick_compile::connect::{axial_offset, EngagedOffsets, FacePose, Mate};
+use brick_connect::{axial_offset, EngagedOffsets, FacePose, Mate};
 use brick_layout::connector_words::{decode, CONNECTOR_WORDS_FORMAT};
 use brick_layout::{
     Axis, Bridge, Completion, ConnectorId, Gender, HeldView, LayoutPlugin, Orientation, PartKey,

@@ -1,4 +1,4 @@
-use brick_compile::connect::{FaceSection, ShapeError, SnapShape};
+use brick_connect::{FaceSection, ShapeError, SnapShape};
 use brick_layout::{Shape, ShapeId, ShapeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

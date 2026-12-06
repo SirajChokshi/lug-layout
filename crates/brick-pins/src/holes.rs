@@ -1,4 +1,4 @@
-use brick_compile::connect::{FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
+use brick_connect::{FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
 use brick_layout::Shape;
 
 const COUNTERBORE_SECTIONS: usize = 3;
