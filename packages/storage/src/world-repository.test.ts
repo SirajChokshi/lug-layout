@@ -724,3 +724,49 @@ it("leaves no database behind when the world is removed while a sheet-set write 
     }).toEqual({ database: false, listed: false }),
   );
 });
+
+const SAME_MILLISECOND = 1_765_000_000_000;
+const CLOCK_SET_BACK_MS = 60_000;
+
+type WorldId = `${string}-${string}-${string}-${string}-${string}`;
+
+function named(name: string): WorldHeader {
+  return { ...HEADER, name };
+}
+
+function idsInOrder(count: number): WorldId[] {
+  return Array.from(
+    { length: count },
+    (_, n): WorldId => `00000000-0000-4000-8000-${String(n + 1).padStart(12, "0")}`,
+  );
+}
+
+it("lists the world saved last first when saves share a millisecond, as New world saves the open world and then creates the new one and a second tab saves straight after, and when the clock is set back", async () => {
+  const factory = new IDBFactory();
+  const tab = repositoryOn(factory);
+  const otherTab = repositoryOn(factory);
+  const ids = idsInOrder(3);
+  vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
+    const next = ids.shift();
+    if (next === undefined) throw new Error("the test made more worlds than it named");
+    return next;
+  });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(SAME_MILLISECOND);
+
+  const open = await tab.create(named("World 1"), [], []);
+  await tab.save(open.id, { header: named("World 1"), put: [], drop: [], ...NO_NOTES });
+  const fresh = await tab.create(named("Fresh"), [], []);
+  const reopened = (await otherTab.list())[0]?.name;
+  await otherTab.create(named("Elsewhere"), [], []);
+  const afterTwoTabs = (await tab.list()).map((entry) => entry.name);
+  clock.mockReturnValue(SAME_MILLISECOND - CLOCK_SET_BACK_MS);
+  await tab.save(open.id, { header: named("World 1"), put: [], drop: [], ...NO_NOTES });
+  const afterClockSetBack = (await otherTab.list()).map((entry) => entry.name);
+
+  expect({ fresh: fresh.name, reopened, afterTwoTabs, afterClockSetBack }).toEqual({
+    fresh: "Fresh",
+    reopened: "Fresh",
+    afterTwoTabs: ["Elsewhere", "Fresh", "World 1"],
+    afterClockSetBack: ["World 1", "Elsewhere", "Fresh"],
+  });
+});
