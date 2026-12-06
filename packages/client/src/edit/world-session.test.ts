@@ -241,7 +241,7 @@ class BaseplateWorld implements IEditedWorld {
     return this.load(stored);
   }
 
-  async addImportedModel(): Promise<ModelFileOutcome> {
+  async addImportedModel(_file: LibraryImport): Promise<ModelFileOutcome> {
     return { kind: "refused", reason: "this test imports no models" };
   }
 
@@ -428,8 +428,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    return [...this.imports.values()].flatMap((file) => (file.name === name ? [file.number] : []));
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const files = [...this.imports.values()];
+    return new Map(
+      names.map((name) => [
+        name,
+        files.flatMap((file) => (file.name === name ? [file.number] : [])),
+      ]),
+    );
   }
 
   async shardFiles(): Promise<never[]> {
@@ -2763,6 +2771,7 @@ class CountingIndexedDb extends IDBFactory {
 
 class PlanOpeningWorld extends BaseplateWorld {
   importOpensWhenPlaced = Number.NaN;
+  readonly bufferBytesHanded = new Map<string, number>();
   private readonly importOpens: () => number;
 
   constructor(importOpens: () => number) {
@@ -2770,7 +2779,8 @@ class PlanOpeningWorld extends BaseplateWorld {
     this.importOpens = importOpens;
   }
 
-  override async addImportedModel(): Promise<ModelFileOutcome> {
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.bufferBytesHanded.set(file.sha256, file.bytes.buffer.byteLength);
     return { kind: "added", item: "imported" };
   }
 
@@ -2824,7 +2834,7 @@ function planCarrying(files: ReadonlyArray<ImportedFile>): PlanArchive {
 }
 
 describe("plan files", () => {
-  it("stores every model file an opened plan carries over one connection, each numbered and holding only its own bytes", async () => {
+  it("looks up the names of every model file an opened plan carries over one connection and stores them over another, each held and stored numbered as only its own bytes", async () => {
     const indexedDb = new CountingIndexedDb();
     const edited = new PlanOpeningWorld(() => indexedDb.opens(IMPORT_DATABASE));
     const { session, repository } = await sessionOnIndexedDb({ edited, origin: indexedDb });
@@ -2836,21 +2846,27 @@ describe("plan files", () => {
       customModel("my-yard.ldr", 15_000),
     ]);
 
+    const importOpensBefore = indexedDb.opens(IMPORT_DATABASE);
     const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const importOpensToLookUp = edited.importOpensWhenPlaced - importOpensBefore;
     const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
     const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
 
     expect({
       opened,
       fileError: session.view().fileError,
+      importOpensToLookUp,
       importOpensToStore,
+      heldBufferBytes: files.map((file) => edited.bufferBytesHanded.get(file.sha256)),
       numbered: stored.map((file) => `${file?.name} ${file?.number}`).toSorted(),
       storedAsCarried: stored.map((file) => file?.bytes),
       storedBufferBytes: stored.map((file) => file?.bytes.buffer.byteLength),
     }).toEqual({
       opened: true,
       fileError: null,
+      importOpensToLookUp: 1,
       importOpensToStore: 1,
+      heldBufferBytes: files.map((file) => file.bytes.byteLength),
       numbered: [
         "my-cottage.ldr 1",
         "my-module.ldr 1",
@@ -2861,6 +2877,51 @@ describe("plan files", () => {
       storedAsCarried: files.map((file) => file.bytes),
       storedBufferBytes: files.map((file) => file.bytes.byteLength),
     });
+  });
+});
+
+class StoredModelWorld extends BaseplateWorld {
+  readonly heldBufferBytes = new Map<string, number>();
+
+  override async addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.heldBufferBytes.set(file.sha256, file.bytes.buffer.byteLength);
+    return { kind: "added", item: "imported" };
+  }
+
+  override async load(): Promise<ReadonlyArray<Issue>> {
+    return [];
+  }
+}
+
+it("holds a model file an earlier version stored as a view into its whole archive as only its own bytes when a world placing it opens", async () => {
+  const factory = new IDBFactory();
+  const edited = new StoredModelWorld();
+  const { session, repository } = await sessionOnIndexedDb({ edited, origin: factory });
+  await vi.waitFor(() => expect(session.view().importCompaction.status).toBe("done"));
+  const shed = { ...(await customModel("my-shed.ldr", 40)), number: 1 };
+  await repository.putImportedFiles([shed]);
+  await storeTheOldWay(factory, shed);
+  const asStored = await repository.importedFile(shed.sha256);
+  const placing: PlacementRecordV2 = {
+    ref: importRef(shed.sha256),
+    color: 0,
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+  };
+  const world = await repository.create(SHOW, worldShards([placing], []), []);
+
+  const opened = await session.openWorld(world.id);
+
+  expect({
+    storedBufferBytes: asStored?.bytes.buffer.byteLength,
+    opened,
+    heldBufferBytes: edited.heldBufferBytes.get(shed.sha256),
+  }).toEqual({
+    storedBufferBytes: shed.bytes.byteLength + 200_000,
+    opened: true,
+    heldBufferBytes: shed.bytes.byteLength,
   });
 });
 
