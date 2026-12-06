@@ -1644,10 +1644,15 @@ export class WorldSession implements IWorldSession {
     try {
       await this.repository.remove(id);
     } catch (error) {
-      if (await this.ownCopyStored(id).catch(() => false)) {
+      if (
+        (await this.ownCopyStored(id).catch(() => false)) &&
+        (await this.repository.untombstone(id).then(
+          () => true,
+          () => false,
+        ))
+      ) {
         this.deletedWorlds.delete(id);
         this.deletedHere.delete(id);
-        await this.repository.untombstone(id).catch(() => undefined);
       }
       throw error;
     }
