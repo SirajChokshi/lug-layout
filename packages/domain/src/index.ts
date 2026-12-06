@@ -195,14 +195,18 @@ export {
 export { TrackPaths } from "./track/track-paths.ts";
 export {
   prepareInsertions,
+  straightThrough,
   trackInsertions,
   type InsertionEnds,
+  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
   arranged,
+  arrangementSpan,
   pieceArrangement,
   type ArrangedPiece,
+  type ArrangementSpan,
   type TrackArrangement,
 } from "./track/track-arrangement.ts";
 export {
@@ -687,6 +691,7 @@ export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./conn
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
+export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
   TECHNIC_BOX_FLOATS,
