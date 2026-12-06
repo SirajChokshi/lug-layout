@@ -10,6 +10,7 @@ const TEST_DATA_DIRECTORIES = [
   join("packages", "test-fixtures", "ldconfig"),
   join("packages", "test-fixtures", "mils"),
   PINNED_USER_FILES,
+  join("packages", "test-fixtures", "user-models"),
 ];
 
 export async function renderCommittedFixtureAttribution(
