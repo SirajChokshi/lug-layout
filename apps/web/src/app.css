@@ -2291,6 +2291,7 @@ footer a {
 .minimap-legend,
 .play-throttle,
 .play-follow,
+.play-option,
 .own-vs-buy label,
 .bom-region label {
   color: var(--text-secondary);
@@ -2864,6 +2865,19 @@ footer a {
   fill: var(--accent-ink);
 }
 
+.play-end-of-line {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+}
+
+.play-open-ends {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .play-train-list {
   display: flex;
   flex-direction: column;
@@ -2943,7 +2957,8 @@ footer a {
   stroke-linecap: round;
 }
 
-.play-follow {
+.play-follow,
+.play-option {
   display: flex;
   align-items: center;
   gap: var(--space-3);

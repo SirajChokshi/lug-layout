@@ -173,6 +173,7 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export {
   NO_ROW,
   freeTableName,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
@@ -187,6 +188,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type IsolatedLoopView,
   type MarkedEndView,
   type NewPlan,
   type PlanPatch,
@@ -309,6 +311,7 @@ export type {
   LduRect,
   MarkedEndCounts,
   MmRect,
+  PieceBox,
   PlacementKey,
   PlanCheck,
   PlanAisle,
@@ -525,7 +528,7 @@ export {
   type CanvasKeyEntry,
   type CanvasKeyGroup,
 } from "./commands/canvas-key.ts";
-export { trackBlockText } from "./edit/track-drag.ts";
+export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
