@@ -6144,6 +6144,61 @@ it("joins road plates to a user's street of a road plate, a grass baseplate and 
   });
 }, 120_000);
 
+it("reads a user's own street's road counts in precise mode, where no road snap is kept, and changes them when the held street moves from past the table's edge to beside its own placed copy", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await placer(editor, backend)(street, 320, 320);
+  editor.setPlacementMode("precise");
+  const readoutAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    const snap = editor.snapshot().snap;
+    return {
+      pose: pose ? [pose.x, pose.z] : null,
+      readout: snap && {
+        state: snap.state,
+        metCells: snap.metCells,
+        joinedCells: snap.joinedCells,
+        joinedRoadCells: snap.joinedRoadCells,
+        mismatchedCells: snap.mismatchedCells,
+        overlappingCells: snap.overlappingCells,
+      },
+    };
+  };
+  const away = await readoutAt(4160, 4160);
+  const beside = await readoutAt(320, 960);
+
+  expect({ away, beside }).toEqual({
+    away: {
+      pose: [4160, 4160],
+      readout: {
+        state: "free",
+        metCells: 0,
+        joinedCells: 0,
+        joinedRoadCells: 0,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+      },
+    },
+    beside: {
+      pose: [320, 960],
+      readout: {
+        state: "free",
+        metCells: 32,
+        joinedCells: 32,
+        joinedRoadCells: 20,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+      },
+    },
+  });
+}, 120_000);
+
 const USERS_SIDEWALK = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
