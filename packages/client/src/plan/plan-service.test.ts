@@ -8,7 +8,15 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
-import { emptyFacts, LABEL_AT, NO_MEETINGS, PlanDelta, TRACK_OPEN_END } from "@brr/domain";
+import {
+  emptyFacts,
+  LABEL_AT,
+  NO_MEETINGS,
+  PlanDelta,
+  TRACK_OPEN_END,
+  TRACK_REVERSING,
+  type PieceBox,
+} from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
@@ -135,25 +143,40 @@ it("commits an unchecked plan, tables kept, when a placement box cannot be read"
   expect(backend.issueBoxes).toEqual([]);
 });
 
-const MY_MODULE_END = { x: 1280, z: 960.2843137254902 } as const;
-const MY_MODULE_BOX = Float64Array.of(640, 0, 640, 1280, 56, 1280);
-const A_STUD = 20;
+const ONE_STUD = 20;
 
-function rebuiltWithOpenEnd(
-  models: ReadonlyArray<PlanModelSource>,
-  end: { readonly x: number; readonly z: number },
-): PlanDelta {
+interface TrackRow {
+  readonly kind: number;
+  readonly x: number;
+  readonly z: number;
+  readonly owner: string;
+  readonly box: ReadonlyArray<number>;
+  readonly stud: readonly [number, number];
+}
+
+function rebuiltWithTrackRow(models: ReadonlyArray<PlanModelSource>, row: TrackRow): PlanDelta {
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, null);
   const rows = delta.writeTrackIssues();
-  const open = rows.add(TRACK_OPEN_END, "", "");
-  rows.x[open] = end.x;
-  rows.z[open] = end.z;
-  const owner = rows.addOwner(open, LABEL_AT, "my-mils-straight.ldr", 0);
-  rows.setOwnerBox(owner, MY_MODULE_BOX, 0);
-  rows.ownerLabelA[owner] = 48;
-  rows.ownerLabelB[owner] = 48;
+  const issue = rows.add(row.kind, "", "");
+  rows.x[issue] = row.x;
+  rows.z[issue] = row.z;
+  const owner = rows.addOwner(issue, LABEL_AT, row.owner, 0);
+  rows.setOwnerBox(owner, Float64Array.from(row.box), 0);
+  [rows.ownerLabelA[owner], rows.ownerLabelB[owner]] = row.stud;
   return delta;
+}
+
+const MY_MODULE_END = { x: 1280, z: 960.2843137254902 } as const;
+
+function myModuleOpenEnd(end: { readonly x: number; readonly z: number }): TrackRow {
+  return {
+    kind: TRACK_OPEN_END,
+    ...end,
+    owner: "my-mils-straight.ldr",
+    box: [640, 0, 640, 1280, 56, 1280],
+    stud: [48, 48],
+  };
 }
 
 it("never calls my MILS module's end, marked as continuing, stale while the plan can't be checked, even with the end moved a stud away; keeps it once checked with the end there, and calls it stale once checked with the end moved", () => {
@@ -174,16 +197,78 @@ it("never calls my MILS module's end, marked as continuing, stale while the plan
     };
   };
   const mark = { ...MY_MODULE_END, kind: "continues" };
-  const moved = { ...MY_MODULE_END, x: MY_MODULE_END.x + A_STUD };
+  const there = myModuleOpenEnd(MY_MODULE_END);
+  const gone = myModuleOpenEnd({ ...MY_MODULE_END, x: MY_MODULE_END.x + ONE_STUD });
 
   expect({
-    uncheckedEndGone: stateAfter(rebuiltWithOpenEnd([baseplateWithBox(unreadableBox())], moved)),
-    checkedEndThere: stateAfter(rebuiltWithOpenEnd([], MY_MODULE_END)),
-    checkedEndGone: stateAfter(rebuiltWithOpenEnd([], moved)),
+    uncheckedEndGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedEndThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedEndGone: stateAfter(rebuiltWithTrackRow([], gone)),
   }).toEqual({
     uncheckedEndGone: { marks: [{ ...mark, stale: false }], rows: [["unchecked", "error"]] },
     checkedEndThere: { marks: [{ ...mark, stale: false }], rows: [] },
     checkedEndGone: { marks: [{ ...mark, stale: true }], rows: [["trackOpenEnd", "error"]] },
+  });
+});
+
+const MY_BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
+
+function myBalloonLoop(balloon: PieceBox): TrackRow {
+  return {
+    kind: TRACK_REVERSING,
+    x: -440,
+    z: 1040,
+    owner: "my-balloon.ldr",
+    box: balloon,
+    stud: [-62, 52],
+  };
+}
+
+it("never calls my balloon loop's isolated mark stale while the plan can't be checked, even with the loop moved a stud away; keeps it once checked with the loop there, and calls it stale once checked with the loop moved", () => {
+  const { plans } = planService();
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -4,
+    originChunkZ: 0,
+  });
+  plans.markLoopIsolated(planId, [MY_BALLOON], true);
+  const moved: PieceBox = [
+    MY_BALLOON[0] + ONE_STUD,
+    MY_BALLOON[1],
+    MY_BALLOON[2],
+    MY_BALLOON[3] + ONE_STUD,
+    MY_BALLOON[4],
+    MY_BALLOON[5],
+  ];
+  const stateAfter = (delta: PlanDelta) => {
+    plans.apply(delta);
+    return {
+      marks: plans.isolatedLoops(planId),
+      rows: plans.issues(planId).map((issue) => [issue.rule, issue.severity]),
+    };
+  };
+  const there = myBalloonLoop(MY_BALLOON);
+  const gone = myBalloonLoop(moved);
+
+  expect({
+    uncheckedLoopGone: stateAfter(rebuiltWithTrackRow([baseplateWithBox(unreadableBox())], gone)),
+    checkedLoopThere: stateAfter(rebuiltWithTrackRow([], there)),
+    checkedLoopGone: stateAfter(rebuiltWithTrackRow([], gone)),
+  }).toEqual({
+    uncheckedLoopGone: {
+      marks: [{ pieces: [MY_BALLOON], stale: false }],
+      rows: [["unchecked", "error"]],
+    },
+    checkedLoopThere: {
+      marks: [{ pieces: [MY_BALLOON], stale: false }],
+      rows: [["trackReversing", "warning"]],
+    },
+    checkedLoopGone: {
+      marks: [{ pieces: [MY_BALLOON], stale: true }],
+      rows: [["trackReversing", "error"]],
+    },
   });
 });
 

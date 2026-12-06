@@ -170,6 +170,7 @@ export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/
 export {
   NO_ROW,
   freeTableName,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
@@ -184,6 +185,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type IsolatedLoopView,
   type MarkedEndView,
   type NewPlan,
   type PlanPatch,
@@ -301,6 +303,7 @@ export type {
   LduRect,
   MarkedEndCounts,
   MmRect,
+  PieceBox,
   PlacementKey,
   PlanCheck,
   PlanAisle,
