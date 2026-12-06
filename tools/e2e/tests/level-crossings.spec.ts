@@ -189,7 +189,7 @@ test("a fill of a user's own my-crossing-run.ldr across a road plate lays the ti
   await editor.escape();
 
   await editor.choose(run);
-  await editor.dragFrom({ x: -500, z: -80 }, { x: 1600, z: -60 });
+  await editor.dragFrom({ x: 0, z: 0 }, { x: 1600, z: 20 });
   const filled = await editor.toolHint();
   await editor.escape();
   await editor.choose(TRACK_ITEM);
@@ -200,7 +200,7 @@ test("a fill of a user's own my-crossing-run.ldr across a road plate lays the ti
   await editor.dragTrack({ x: 0, z: 1200 }, { x: 0, z: 2400 });
   await editor.escape();
   await editor.choose(run);
-  await editor.dragFrom({ x: -1440, z: 1800 }, { x: 1440, z: 1820 });
+  await editor.dragFrom({ x: -960, z: 1800 }, { x: 1440, z: 1820 });
   expect(await editor.toolHint()).toMatch(
     /\d+ skipped: my-crossing-run\.ldr would cross the track laid there/u,
   );

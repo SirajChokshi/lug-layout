@@ -30,8 +30,8 @@ export {
 } from "../world/index.ts";
 
 export const PLAN_FORMAT = "brr.plan";
-export const PLAN_SCHEMA_VERSION = 2;
-const PLAN_SCHEMA_VERSIONS = [1, PLAN_SCHEMA_VERSION] as const;
+export const PLAN_SCHEMA_VERSION = 3;
+const PLAN_SCHEMA_VERSIONS = [1, 2, PLAN_SCHEMA_VERSION] as const;
 const OLDEST_PLAN_SCHEMA = PLAN_SCHEMA_VERSIONS[0];
 export const PLAN_SHEET_FILE = "plan.svg";
 export const PARTS_CSV_FILE = "parts.csv";
@@ -112,6 +112,11 @@ export const PlanManifestV2 = v.pipe(
   ),
 );
 export type PlanManifestV2 = v.InferOutput<typeof PlanManifestV2>;
+
+export function migratePlanManifest(manifest: PlanManifestV2): PlanManifestV2 {
+  if (manifest.schemaVersion === PLAN_SCHEMA_VERSION) return manifest;
+  return { ...manifest, schemaVersion: PLAN_SCHEMA_VERSION };
+}
 
 export interface PlanHeader {
   readonly bundleVersion: string;
@@ -200,5 +205,8 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
     ),
   );
   if (issues.length > 0 || credits === undefined || outputs === null) return { ok: false, issues };
-  return { ok: true, value: { manifest: manifest.value, shards: read.shards, credits, outputs } };
+  return {
+    ok: true,
+    value: { manifest: migratePlanManifest(manifest.value), shards: read.shards, credits, outputs },
+  };
 }

@@ -25,7 +25,7 @@ const ON_SURFACE = -1;
 const DEGENERATE = -2;
 const INITIAL_TRIANGLES = 256;
 const GROWTH = 2;
-const PROBE_RAYS = Float64Array.of(
+export const PROBE_RAYS = Float64Array.of(
   0.2838293811,
   0.9182612753,
   0.2763519473,

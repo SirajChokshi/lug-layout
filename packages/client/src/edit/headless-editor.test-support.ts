@@ -100,6 +100,8 @@ export class HeadlessBackend implements ISceneBackend {
   ghostSides: GhostSideMarks | null = null;
   ghostColors: ReadonlyArray<number> = [];
   ghostMarks: ReadonlyArray<number> = [];
+  ghostStudMarks: ReadonlyArray<number> = [];
+  ghostStudColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
   readonly ghostPose: number[] = [];
   setGhost(
@@ -110,6 +112,10 @@ export class HeadlessBackend implements ISceneBackend {
   ): void {
     this.ghostInstances = model?.count ?? 0;
     this.ghostMarks = glyphs?.parts ? Array.from(glyphs.parts) : [];
+    this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
+    this.ghostStudColors = model
+      ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
+      : [];
     this.ghostPlanSprite = planSprite ?? null;
     this.ghostSides = sides ?? null;
     this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
@@ -159,7 +165,10 @@ export class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
-  projectToNdc(): void {}
+  projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
+    out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
+    out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;
+  }
   private aimX = 0;
   private aimZ = 0;
   private aimSlope = 0;
