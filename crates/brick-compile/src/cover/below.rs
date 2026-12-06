@@ -1579,7 +1579,7 @@ mod tests {
             lod: brick_ldraw::library::Lod::Standard,
             stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
             unofficial_allowlist: Vec::new(),
-            technic: crate::technic::TechnicPrimitives::default(),
+            technic: brick_extract::technic::TechnicPrimitives::default(),
             rolling_mode: crate::compile::RollingMode::Skip,
         };
         let references = [
