@@ -143,7 +143,7 @@
         "path": "^packages/import/"
       },
       "to": {
-        "pathNot": "^packages/(math|schema|domain|catalog|compile-wasm|import)/"
+        "pathNot": "^packages/(math|schema|domain|catalog|import)/"
       }
     },
     {
@@ -181,6 +181,16 @@
       }
     },
     {
+      "name": "startup-shell-constants-take-only-schema",
+      "severity": "error",
+      "from": {
+        "path": "^packages/client/src/startup-shell\\.ts$"
+      },
+      "to": {
+        "pathNot": "^packages/schema/"
+      }
+    },
+    {
       "name": "track-world-never-imports-the-edit-tools",
       "severity": "error",
       "from": {
@@ -199,7 +209,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|compile-wasm|workers)/",
+          "^packages/(rpc|sim|import|render|math|schema|domain|catalog|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -212,7 +222,7 @@
       },
       "to": {
         "pathNot": [
-          "^packages/(rpc|import|math|schema|domain|catalog|compile-wasm|storage|workers)/",
+          "^packages/(rpc|import|math|schema|domain|catalog|storage|workers)/",
           "(^|/)node_modules/inversify/"
         ]
       }
@@ -242,7 +252,8 @@
       "name": "web-composes-ui-client-workers-and-schema-types",
       "severity": "error",
       "from": {
-        "path": "^apps/web/"
+        "path": "^apps/web/",
+        "pathNot": "^apps/web/vite\\.config\\.ts$"
       },
       "to": {
         "pathNot": [
@@ -250,6 +261,21 @@
           "^packages/(ui|client|workers|schema|engine-wasm)/",
           "(^|/)node_modules/(inversify|react|react-dom)/"
         ]
+      }
+    },
+    {
+      "name": "web-build-config-reaches-only-the-startup-shell-constants",
+      "severity": "error",
+      "from": {
+        "path": "^apps/web/vite\\.config\\.ts$"
+      },
+      "to": {
+        "pathNot": [
+          "^apps/web/",
+          "^packages/client/src/startup-shell\\.ts$",
+          "(^|/)node_modules/(vite|@vitejs/plugin-react)/"
+        ],
+        "dependencyTypesNot": ["core"]
       }
     },
     {
@@ -308,6 +334,17 @@
       }
     },
     {
+      "name": "rust-checks-use-only-node-built-ins",
+      "severity": "error",
+      "from": {
+        "path": "^tools/(rust-(?:comment|boundary)-check)/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": "^tools/$1/"
+      }
+    },
+    {
       "name": "catalog-api-imports-only-schema",
       "severity": "error",
       "from": {
@@ -355,7 +392,7 @@
       "path": "(^|/)node_modules/"
     },
     "exclude": {
-      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
+      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)bench/vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
     },
     "parser": "swc",
     "tsPreCompilationDeps": true,

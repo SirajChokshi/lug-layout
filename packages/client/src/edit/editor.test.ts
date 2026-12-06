@@ -4,6 +4,7 @@ import {
   DEFAULT_BUNDLE_MANIFEST_FILE,
   LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
+  PartBundleUnreachable,
   type BricklinkPartCandidates,
   type CatalogCrosswalk,
   type CompiledPartGlb,
@@ -80,7 +81,12 @@ import {
   type RampPart,
   type RoadPlacement,
 } from "@brr/domain";
-import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
+import {
+  decodeCatalogPack,
+  encodeCatalogPack,
+  isCustomPartId,
+  LevelCrossingFacts,
+} from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
 import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
@@ -99,6 +105,7 @@ import {
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
@@ -282,6 +289,7 @@ const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
+const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
 const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
@@ -336,18 +344,30 @@ class CatalogWithoutColor extends BundleDirectoryFetcher {
     super();
   }
 
-  override async text(path: string): Promise<string> {
-    const text = await super.text(path);
-    if (!path.endsWith(`/${this.shapeFile}`)) return text;
-    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } =
-      JSON.parse(text);
-    return JSON.stringify({
-      ...shape,
-      producedColors: {
-        ...shape.producedColors,
-        colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
-      },
-    });
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    const bytes = await super.bytes(path);
+    if (!CATALOG_PACK.test(path)) return bytes;
+    const pack = decodedOrThrow(decodeCatalogPack(new Uint8Array(gunzipSync(bytes))), path);
+    const files = [...pack].map(
+      ([name, file]) => [name, name === this.shapeFile ? this.withoutColor(file) : file] as const,
+    );
+    const packed = gzipSync(encodeCatalogPack(files));
+    return packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.byteLength);
+  }
+
+  private withoutColor(file: Uint8Array): Uint8Array {
+    const shape: { producedColors: { colors: ReadonlyArray<{ ldraw: number }> } } = JSON.parse(
+      Buffer.from(file).toString("utf8"),
+    );
+    return Buffer.from(
+      JSON.stringify({
+        ...shape,
+        producedColors: {
+          ...shape.producedColors,
+          colors: shape.producedColors.colors.filter((color) => color.ldraw !== this.ldraw),
+        },
+      }),
+    );
   }
 }
 
@@ -429,8 +449,11 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.loader.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.loader.loadPartShapes(lod, parts);
   }
 
   async loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -538,6 +561,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -628,6 +652,7 @@ class HeadlessBackend implements ISceneBackend {
     this.heldTrackEnds = markers;
     this.trackEnds = markers.map((marker) => ({ ...marker }));
   }
+  setShadows(): void {}
   ground: GroundSettings | null = null;
   setGround(ground: GroundSettings | null): void {
     this.ground = ground;
@@ -789,7 +814,10 @@ async function startEditor(
   } as unknown as HTMLCanvasElement;
 
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  if (container.get(ENGINE_MODULE_SOURCES) === shippedEngine) {
+  if (
+    container.get(ENGINE_MODULE_SOURCES) === shippedEngine &&
+    editor.snapshot().status === "ready"
+  ) {
     await layoutModuleSettled(editor);
     if (!(fetcher instanceof HeldText)) await container.get(HOLE_PINS).start();
   }
@@ -850,7 +878,7 @@ async function partMeshes(paths: ReadonlyArray<string>, lod: BundleLod): Promise
   );
 }
 
-it("starts from the index and part shapes, fetching no model record and no part mesh, and at most 16 files at once", async () => {
+it("starts from the index and the catalog pack, fetching no part shape file, no model record and no part mesh, and at most 16 files at once", async () => {
   const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
   const { editor, manifest } = await startEditor(null, fetcher);
 
@@ -861,9 +889,10 @@ it("starts from the index and part shapes, fetching no model record and no part 
   expect(settled.farTierError).toBeNull();
   expect(await partMeshes(fetcher.paths, "standard")).toEqual([]);
   expect(await partMeshes(fetcher.paths, "far")).toEqual([]);
-  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toHaveLength(
-    manifest.catalogParts.length,
-  );
+  expect(fetcher.paths.filter((path) => path.startsWith("standard/shape-"))).toEqual([]);
+  expect(fetcher.paths.filter((path) => CATALOG_PACK.test(path))).toEqual([
+    `standard/${manifest.catalogPack?.file}`,
+  ]);
   const fetchedModels = manifest.models.filter((model) =>
     fetcher.paths.includes(`standard/${model.file}`),
   );
@@ -895,6 +924,83 @@ it("loads a set's record only once it is picked, places a click made while it lo
   expect(await partMeshes(fetcher.paths, "standard")).toHaveLength(
     editor.snapshot().meshes.detailedPartMeshes.wanted,
   );
+}, 120_000);
+
+class RendererStartingOnCue extends HeadlessBackend {
+  readonly cue = Promise.withResolvers<void>();
+
+  override async init(): Promise<BackendInfo> {
+    await this.cue.promise;
+    return super.init();
+  }
+}
+
+it("asks the part library for its index while the renderer is still starting", async () => {
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher());
+  const renderer = new RendererStartingOnCue();
+  const starting = startEditor([PLACEABLE_SET], fetcher, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(renderer),
+  );
+
+  await vi.waitFor(
+    () => expect(fetcher.paths).toContain(`standard/${DEFAULT_BUNDLE_MANIFEST_FILE}`),
+    { timeout: 30_000 },
+  );
+  renderer.cue.resolve();
+  const { editor } = await starting;
+  expect(editor.snapshot().status).toBe("ready");
+}, 120_000);
+
+class RendererThatCannotStart extends HeadlessBackend {
+  override async init(): Promise<BackendInfo> {
+    throw new Error("no GPU adapter");
+  }
+}
+
+it("says the editor couldn't start when the renderer fails, and keeps saying so once the part library answers", async () => {
+  const { editor, container } = await startEditor([PLACEABLE_SET], undefined, [], (bound) =>
+    bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart()),
+  );
+  await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const { title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+    status: "error",
+    title: "The editor couldn't start",
+    detail: "Error: no GPU adapter",
+  });
+}, 120_000);
+
+class UnreachableIndexLoader extends ModelSubsetLoader {
+  override loadIndex(): Promise<BundleIndex> {
+    return Promise.reject(new PartBundleUnreachable("The part bundle is unreachable"));
+  }
+}
+
+it("says the editor couldn't start when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
+  const unhandled: unknown[] = [];
+  const recordUnhandled = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", recordUnhandled);
+  try {
+    const { editor } = await startEditor([PLACEABLE_SET], undefined, [], (bound) => {
+      const reachable = bound.get(PART_BUNDLE_LOADER);
+      bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart());
+      bound
+        .rebind(PART_BUNDLE_LOADER)
+        .toConstantValue(new UnreachableIndexLoader(reachable, [PLACEABLE_SET]));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect({ title: toolHints(editor.snapshot()).title, unhandled }).toEqual({
+      title: "The editor couldn't start",
+      unhandled: [],
+    });
+  } finally {
+    process.off("unhandledRejection", recordUnhandled);
+  }
 }, 120_000);
 
 it("starts without the far tier when its files cannot be fetched", async () => {
@@ -2089,6 +2195,48 @@ it("names the train that holds another at a switch: the held train's readout and
     notice: `${switches[0]?.label ?? ""} is locked by my-container-and-tank-wagons.ldr`,
   });
 }, 240_000);
+
+const TO_THE_END_TICKS = 60 * 30;
+
+it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const driven = () => {
+    play.chooseDriven(0);
+    const [train] = play.snapshot().trains;
+    return [train?.speedLduPerS, train?.endAhead, (train?.derailSpeedLduPerS ?? 0) > 0];
+  };
+
+  await play.start();
+  const atStart = driven();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const atTheEnd = driven();
+  play.setDerailAtOpenEnds(true);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_END_TICKS);
+  const runOff = driven();
+  play.stop();
+
+  expect({ atStart, atTheEnd, runOff }).toEqual({
+    atStart: [0, false, false],
+    atTheEnd: [0, true, false],
+    runOff: [0, false, true],
+  });
+}, 120_000);
 
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
@@ -7998,14 +8146,12 @@ it("tells Follow the user took the view for Frame selection, Go to and View plan
   });
 });
 
-it("leaves Play's snapshot alone when Follow is set to what it already is, so releasing it again on every minimap move doesn't re-render the editor", async () => {
+it("leaves Play's snapshot alone when the camera is set to the mode it already has, so a framing on every minimap move doesn't re-render the editor once the camera is Free", async () => {
   const { container } = await startEditor([]);
   const camera = container.get(EDITOR_CAMERA);
   const play = container.get(TRAIN_PLAY);
   let snapshots = 0;
   play.subscribe(() => snapshots++);
-  const follower = (x: number, z: number): void => camera.lookAt(x, z, false);
-  const another = (x: number, z: number): void => camera.lookAt(x, z, false);
   const newSnapshots = (step: () => void): { notified: number; replaced: boolean } => {
     const before = { count: snapshots, snapshot: play.snapshot() };
     step();
@@ -8015,21 +8161,23 @@ it("leaves Play's snapshot alone when Follow is set to what it already is, so re
   const changed = { notified: 1, replaced: true };
 
   expect({
-    releaseWhileReleased: newSnapshots(() => play.follow(null)),
-    follow: newSnapshots(() => play.follow(follower)),
-    followTheSameAgain: newSnapshots(() => play.follow(follower)),
-    followAnother: newSnapshots(() => play.follow(another)),
-    release: newSnapshots(() => play.follow(null)),
-    releaseAgain: newSnapshots(() => play.follow(null)),
+    followWhileFollowing: newSnapshots(() => play.setCamera("follow")),
+    free: newSnapshots(() => play.setCamera("free")),
+    freeAgain: newSnapshots(() => play.setCamera("free")),
+    framedWhileFree: newSnapshots(() => camera.goTo(400, 400, false)),
+    follow: newSnapshots(() => play.setCamera("follow")),
+    framedWhileFollowing: newSnapshots(() => camera.goTo(-400, -400, false)),
+    framedAgain: newSnapshots(() => camera.goTo(400, 400, false)),
   }).toEqual({
-    releaseWhileReleased: unchanged,
+    followWhileFollowing: unchanged,
+    free: changed,
+    freeAgain: unchanged,
+    framedWhileFree: unchanged,
     follow: changed,
-    followTheSameAgain: unchanged,
-    followAnother: unchanged,
-    release: changed,
-    releaseAgain: unchanged,
+    framedWhileFollowing: changed,
+    framedAgain: unchanged,
   });
-  expect(play.snapshot().following).toBe(false);
+  expect(play.snapshot().camera).toBe("free");
 });
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
@@ -16524,6 +16672,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -16617,6 +16766,7 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   setTrackEnds(...args: Parameters<ISceneBackend["setTrackEnds"]>): void {
     this.three.setTrackEnds(...args);
   }
+  setShadows(): void {}
   setGround(...args: Parameters<ISceneBackend["setGround"]>): void {
     this.three.setGround(...args);
   }

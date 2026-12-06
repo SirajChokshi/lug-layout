@@ -435,8 +435,8 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     async () => {
       const manifest = manifestOf(lod);
       const loaded = new Map<string, boolean | string>();
-      for (const part of manifest.catalogParts) {
-        loaded.set(part.id, decodedGlyph((await loader.loadPartShape(lod, part)).glyph));
+      for (const shape of await loader.loadPartShapes(lod, manifest.catalogParts)) {
+        loaded.set(shape.id, decodedGlyph(shape.glyph));
       }
       for (const entry of manifest.models) {
         loaded.set(
