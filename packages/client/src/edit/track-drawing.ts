@@ -1359,6 +1359,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
   private heldCarrier = new Int32Array(0);
+  private carrierSkips: Array<SmartSkip | undefined> = [];
   private combined: TrackLayout;
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
@@ -2160,6 +2161,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.held = held;
     this.carriers = carriers;
     this.heldCarrier = heldCarrier;
+    this.carrierSkips = [];
     this.heldStale = true;
     this.recomputeEnds();
   }
@@ -2322,8 +2324,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     canLift: (placement: number) => boolean,
   ): SmartSkip | null {
     const placement = field.placementOf(blocker);
-    if (this.smartOn || placement === null || placement >= this.layout.count) return null;
-    return canLift(placement) ? SMART_OFF : null;
+    if (placement === null) return null;
+    if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
+    return !this.smartOn && canLift(placement) ? SMART_OFF : null;
+  }
+
+  private carrierSkip(placement: number): SmartSkip | null {
+    const index = this.heldCarrier[placement - this.layout.count] ?? -1;
+    const carrier = this.carriers[index];
+    if (!carrier) return null;
+    let skip = this.carrierSkips[index];
+    if (!skip) {
+      skip = { kind: "model", label: carrier.model.placeable.label };
+      this.carrierSkips[index] = skip;
+    }
+    return skip;
   }
 
   private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {

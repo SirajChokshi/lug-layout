@@ -10,6 +10,8 @@ const LINES_APART = 32 * STUD;
 const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1"]);
 const SIX_WIDE_TRACK = "track:ldraw:53401";
 const PRESSED_DRAG_STEPS = 8;
+const MODEL_TRACK_NAMED =
+  "would cross the track laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
 const SMART_TRACK_DOES = "Lays a real crossing or switch where a drawn run meets laid track.";
 const SMART_TRACK_OFF = "Smart track off: a drawn run stops where it meets laid track";
 const USERS_YARD = new URL(
@@ -94,6 +96,47 @@ test('the Track height panel says whether Smart track is on and what it does, S 
   expect(across).toContain("would cross the track laid there; Smart track is off (S)");
   expect(pressedHint).toContain("would cross the track laid there; Smart track is off (S)");
   expect((await editor.trackCounts()).pieces).toBe(run.pieces);
+});
+
+test("with Smart track on, a stroke across or pressed on the track of a user's own .ldr placed as a model says the track is part of that file and Smart track won't cut it", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const file = test.info().outputPath("my-twin-line-yard.ldr");
+  await writeFile(file, await readFile(USERS_YARD));
+  await editor.serveLdrawLibrary();
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(300);
+  await editor.placeAt(imported.item, { x: 800, z: 0 });
+  await editor.escape();
+  const west = (await editor.trackEnds())
+    .filter((end: TrackEnd) => end.heading === HALF_TURN)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  await editor.choose(TRACK_ITEM);
+
+  await editor.dragTrack(
+    { x: west.xLdu + 40 * STUD, z: west.zLdu - 24 * STUD },
+    { x: west.xLdu + 40 * STUD, z: west.zLdu + 24 * STUD },
+  );
+  const across = await editor.toolHint();
+  await editor.undo();
+  const press = await editor.screenOf({ x: west.xLdu + 40 * STUD, z: west.zLdu });
+  const away = await editor.screenOf({ x: west.xLdu + 60 * STUD, z: west.zLdu - 20 * STUD });
+  await page.mouse.move(press.sx, press.sy);
+  await page.mouse.down();
+  for (let step = 1; step <= PRESSED_DRAG_STEPS; step++) {
+    const t = step / PRESSED_DRAG_STEPS;
+    await page.mouse.move(press.sx + (away.sx - press.sx) * t, press.sy + (away.sy - press.sy) * t);
+  }
+  const pressed = await editor.toolHint();
+  await page.mouse.up();
+
+  expect(across).toContain(MODEL_TRACK_NAMED);
+  expect(pressed).toContain(MODEL_TRACK_NAMED);
+  expect(await refs(editor)).not.toContain(CROSSING);
 });
 
 test("never cuts into the track of a user's own layout imported from their .ldr, and from its open end lays a crossing through laid track that joins the layout exactly", async ({

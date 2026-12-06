@@ -265,8 +265,10 @@ function smartSkipText(skip: SmartSkip): string {
   switch (skip.kind) {
     case "off":
       return `${SMART_TRACK} is off (${smartKeyText()})`;
+    case "model":
+      return `this track is part of ${skip.label}, so ${SMART_TRACK} won't cut it`;
     default: {
-      const unhandled: never = skip.kind;
+      const unhandled: never = skip;
       throw new Error(`unhandled smart skip ${String(unhandled)}`);
     }
   }
