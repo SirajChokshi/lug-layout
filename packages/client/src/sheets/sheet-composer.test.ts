@@ -28,7 +28,6 @@ import {
   type DrawItem,
   type Point,
   type Similarity,
-  type TextItem,
 } from "./draw-list.ts";
 import {
   IMAGE_PIXELS_PER_MM,
@@ -910,8 +909,6 @@ function bottomOf(boxes: ReadonlyArray<Box>): number {
   return Math.max(...boxes.map((box) => box.y + box.height));
 }
 
-const BOX_SLACK_MM = 1e-9;
-
 function noteLabel(
   text: string,
   x: number,
@@ -921,13 +918,9 @@ function noteLabel(
   return { kind: "text", text, color: "#16222c", x, z, rot: 0, heightLdu };
 }
 
-function boxWithin(box: Box, clip: Box): boolean {
-  return (
-    box.x >= clip.x - BOX_SLACK_MM &&
-    box.y >= clip.y - BOX_SLACK_MM &&
-    box.x + box.width <= clip.x + clip.width + BOX_SLACK_MM &&
-    box.y + box.height <= clip.y + clip.height + BOX_SLACK_MM
-  );
+function pageBoxOf(box: Box, transform: Similarity): Box {
+  const [x, y] = onPage([box.x, box.y], transform);
+  return { x, y, width: box.width * transform.scale, height: box.height * transform.scale };
 }
 
 describe("print notes on a table's own sheet", () => {
@@ -943,11 +936,6 @@ describe("print notes on a table's own sheet", () => {
     readonly clip: Box | null;
   }
 
-  function onPageBox(box: Box, transform: Similarity): Box {
-    const [x, y] = onPage([box.x, box.y], transform);
-    return { x, y, width: box.width * transform.scale, height: box.height * transform.scale };
-  }
-
   function printed(
     items: ReadonlyArray<DrawItem>,
     transform: Similarity = IDENTITY,
@@ -956,7 +944,7 @@ describe("print notes on a table's own sheet", () => {
     return items.flatMap((item): PrintedText[] => {
       if (item.kind === "group") {
         const inner = composed(transform, item.transform);
-        return printed(item.items, inner, item.clip === null ? clip : onPageBox(item.clip, inner));
+        return printed(item.items, inner, item.clip === null ? clip : pageBoxOf(item.clip, inner));
       }
       if (item.kind !== "text") return [];
       const box = bounds.boxOf(item, transform);
@@ -990,7 +978,7 @@ describe("print notes on a table's own sheet", () => {
 
     const texts = tableSheet([near]).filter((text) => text.text === "Power here");
 
-    expect(texts.map(({ box, clip }) => clip !== null && boxWithin(box, clip))).toEqual([true]);
+    expect(texts.map(({ box, clip }) => clip !== null && boxWithin(clip, box))).toEqual([true]);
   });
 
   it("moves the table's name label on its own sheet clear of a note's text lying where the label would go", () => {
