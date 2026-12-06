@@ -241,7 +241,9 @@ import {
   InThreadModelImporter,
   pinnedMirror,
   pinnedOmrModel,
+  declareOutsideParts,
   servedConnectors,
+  type OutsidePart,
   wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
@@ -1551,10 +1553,14 @@ it("on a bundle published before track brushes, offers no system picker and a tr
   });
 }, 120_000);
 
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const MY_WAGONS_ROOF = "ldraw:3048a";
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
+
+async function myWagons(): Promise<Uint8Array> {
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  return readFile(MY_WAGONS);
+}
 
 function isCurve(route: TrackRouteView): boolean {
   return (route.to.heading - route.from.heading + ZETA16_ORDER) % ZETA16_ORDER !== ZETA16_ORDER / 2;
@@ -1919,7 +1925,7 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
   const caboose = editor.snapshot().modelImport?.item ?? "";
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const labels = () => editor.snapshot().trains.map((train) => train.label);
@@ -2071,9 +2077,32 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 
 const HOPPER = "omr:10017-1";
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
-const FREIGHT_STATION_LIBRARY_FILES = ["parts/2435.dat", "p/t02i4000.dat"];
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
+const FREIGHT_STATION_COMPILED_OUTSIDE_PARTS = ["3828", "3829a"];
+const FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS = [
+  "2348b",
+  "2349a",
+  "2435",
+  "30007",
+  "30259",
+  "30260p01",
+  "3127a",
+  "3639",
+  "3640",
+  "3707",
+  "3738",
+  "4597",
+  "6016",
+  "6157",
+  "6538b",
+];
+const CREDITED_OUTSIDE_PARTS: ReadonlyArray<OutsidePart> = [
+  ...[...FREIGHT_STATION_COMPILED_OUTSIDE_PARTS, ...FREIGHT_STATION_UNPINNED_OUTSIDE_PARTS].map(
+    (part) => ({ file: "4557-1.mpd", part: `ldraw:${part}` }),
+  ),
+  { file: "my-odd-parts.ldr", part: "ldraw:79759" },
+];
 
 const CREDITS_HEADINGS = new Set([
   "LDraw Official Model Repository models",
@@ -2110,8 +2139,7 @@ it("credits every imported file a world archive or plan file carries, with the l
           importerWithArchivedFiles(
             bound.get(PART_BUNDLE_LOADER),
             servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-            FREIGHT_STATION_LIBRARY_FILES,
-          ),
+          ).declaringOutsideParts(CREDITED_OUTSIDE_PARTS),
         ),
   );
   const plans = container.get(PLAN_SERVICE);
@@ -2153,12 +2181,28 @@ it("credits every imported file a world archive or plan file carries, with the l
       "    Custom parts, compiled from this file and drawn only on the device that opens it:",
       "      4557 - ls60.dat: 4557 - LS60.dat, by Larry Pieniazek, Redistributable under CCAL version 2.0 : see CAreadme.txt",
       "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/2348b.dat: Glass for Hinge Car Roof 4 x 4 Sunroof with Ridges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/2349a.dat: Hinge Car Roof 4 x 4 Sunroof without Ledges, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/2435.dat: Plant Tree Pyramidal 3 x 3 x 4, by Ildefonso Zanette [izanette], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30007.dat: =Panel 1 x 4 x 3 with Hollow Studs, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/30259.dat: ~Roadsign Clip-on 2.2 x 2.667 Triangular (Obsolete), by John Van Zwieten [jvan], Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt",
+      "      parts/30260p01.dat: Roadsign Clip-on 2 x 2 Octagonal w/ Red Stop Sign Pattern, by Franklin W. Cain [fwcain], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3127a.dat: Plate 1 x 2 with Crane Hook Left, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3639.dat: Hinge Plate 2 x 4 with Articulated Joint - Male, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3640.dat: Hinge Plate 2 x 4 with Articulated Joint - Female, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3707.dat: Technic Axle 8, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/3738.dat: Technic Plate 2 x 8 with Holes, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3828.dat: ~Car Steering Wheel, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
       "      parts/3829a.dat: ~Car Steering Wheel Stand, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/4597.dat: Cockpit 6 x 6, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6016.dat: Bar 1 x 4 x 3 Window, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6157.dat: Plate 2 x 2 with 2 Wheel Pins Extended without Wishbones, by James Jessiman, Licensed under CC BY 4.0 : see CAreadme.txt",
+      "      parts/6538b.dat: Technic Axle Joiner Offset, by Steve Bliss [sbliss], Licensed under CC BY 4.0 : see CAreadme.txt",
       "  my-odd-parts.ldr (sha256 fb276ce1115c5511c309cb34368b280a759cdcef20402bdcba17a53f9c8e4fb8)",
       "    Authors: Siraj Chokshi's exports pass (lug-layout)",
       "    License: Licensed under CC BY 4.0 : see CAreadme.txt",
+      "    LDraw library parts compiled for this file, outside the bundle. Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up:",
+      "      parts/79759.dat: Baseplate 8 x 8 with Sharp Corners, by Magnus Forsberg [MagFors], Licensed under CC BY 4.0 : see CAreadme.txt",
     ],
   };
   expect(world.ok && credited(world.value.credits)).toEqual(expected);
@@ -2234,7 +2278,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -2354,7 +2398,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const custom = editor.snapshot().modelImport?.item ?? "";
   const importedWagons = await editor.importModelFile({
     name: "my-container-and-tank-wagons.ldr",
-    bytes: await readFile(MY_WAGONS),
+    bytes: await myWagons(),
   });
   const wagons = editor.snapshot().modelImport?.item ?? "";
   const place = placer(editor, backend);
@@ -2458,7 +2502,9 @@ function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Arr
 }
 
 async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
+  if (!(await editor.importModelFile({ name, bytes }))) {
+    throw new Error(`${name} wasn't imported: ${editor.snapshot().fileError}`);
+  }
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
@@ -3094,11 +3140,18 @@ function startImportingEditor(
     new MemoryRepository(archives),
   models: ReadonlyArray<string> = [],
   mirror?: FetchFunction,
+  outsideParts: ReadonlyArray<OutsidePart> = [],
 ) {
   return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          undefined,
+          mirror,
+        ).declaringOutsideParts(outsideParts),
+      );
     const archives = bound.get(WORLD_REPOSITORY);
     bound.rebind(WORLD_REPOSITORY).toConstantValue(repository(archives));
   });
@@ -6181,11 +6234,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
   const { editor, backend, catalog } = started;
   drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   return { ...started, wagons };
 }
 
@@ -6584,7 +6633,7 @@ it("asks BrickLink for one sticker sheet at its no-colour for a user's file of s
   );
   const stickers = await importUserFile(
     editor,
-    "my-tv-van-stickers.ldr",
+    declareOutsideParts("my-tv-van-stickers.ldr", ["ldraw:003672a"]),
     new TextEncoder().encode(MY_TV_VAN_STICKERS),
   );
   await placer(editor, backend)(stickers, 0, 0);
@@ -13330,6 +13379,7 @@ it.each([
   120_000,
 );
 
+const MILS_DECK_PLATE = "ldraw:91405";
 const MY_FIXED_TRACK_MODULE = "my-track-module-fixed.ldr";
 const MY_PLASTIC_RUN = "my-plastic-run.ldr";
 const MY_MILS_STRAIGHT = "my-mils-straight.ldr";
@@ -13339,18 +13389,30 @@ const GENERATED_PARTNER_FLUSH_Z = -640;
 const GENERATED_SEAM_MATE = { x: STUD_LDU, z: GENERATED_PARTNER_FLUSH_Z, yPlates: 0, rot: 0 };
 const GENERATED_SEAM_MATE_JOINTS = 2;
 const MY_MILS_CORNER = "my-mils-corner.ldr";
+const MILS_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  [MY_MILS_STRAIGHT]: [MILS_DECK_PLATE],
+  [MY_MILS_CORNER]: [MILS_DECK_PLATE],
+};
 const milsRoot = new URL("../../../test-fixtures/mils/", import.meta.url);
 
 async function milsModule(editor: IEditor, file: string): Promise<string> {
-  return importUserFile(editor, file, await readFile(new URL(file, milsRoot)));
+  return importUserFile(
+    editor,
+    declareOutsideParts(file, MILS_OUTSIDE_PARTS[file] ?? []),
+    await readFile(new URL(file, milsRoot)),
+  );
 }
 
-function startMilsEditor() {
+function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      .toConstantValue(
+        new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+          outsideParts,
+        ),
+      );
   });
 }
 const CHAIN_ROW_Z = 320;
@@ -13573,7 +13635,11 @@ async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
     .split("\n")
     .filter((line) => !TRACK_PIECE_LINE.test(line))
     .join("\n");
-  return importUserFile(editor, MY_MILS_PLAIN, new TextEncoder().encode(plain));
+  return importUserFile(
+    editor,
+    declareOutsideParts(MY_MILS_PLAIN, [MILS_DECK_PLATE]),
+    new TextEncoder().encode(plain),
+  );
 }
 
 it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
@@ -13682,7 +13748,9 @@ it("a 3857 16 x 32 baseplate held over a filled table's 3811, its underside cove
 }, 120_000);
 
 it("names a library part from outside the bundle by its own LDraw title: in the refusal of a baseplate held over my MILS straight module, and as a loose part in the parts list", async () => {
-  const { editor, backend, container, frame } = await startMilsEditor();
+  const { editor, backend, container, frame } = await startMilsEditor([
+    { file: "my-plate.ldr", part: MILS_DECK_PLATE },
+  ]);
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
   const plate = await importUserFile(
     editor,
@@ -14868,6 +14936,199 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
     ],
     plan: ["World-1.two-tables", 5, 5],
     world: [6, 6],
+  });
+}, 120_000);
+
+const SEAM_X = 2500;
+const ON_TABLE_A: readonly [number, number] = [1000, 1500];
+const ACROSS_THE_SEAM: readonly [number, number] = [SEAM_X, 1500];
+const OVER_THE_BACK_EDGE: readonly [number, number] = [1000, 0];
+const MOVED_ACROSS: readonly [number, number] = [SEAM_X, 600];
+
+it("says while a user's model is held, or moved in a selection, that it would overhang the tables or stand across a seam, exactly where the plan's rows then report it, and still places it", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "A",
+    rect: { x: 0, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  plans.addTable(planId, {
+    name: "B",
+    rect: { x: 1000, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  const shown = () => {
+    const snapshot = editor.snapshot();
+    const { tone, detail } = toolHints(snapshot);
+    const chip = (placementFeedback(snapshot)?.lines ?? [])
+      .filter(({ kind }) => kind === "plan")
+      .map(({ text }) => text);
+    return { tone, detail, chip };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return shown();
+  };
+  await chosen(editor, brick);
+  const onTable = await heldAt(ON_TABLE_A);
+  const acrossTheSeam = await heldAt(ACROSS_THE_SEAM);
+  const overTheEdge = await heldAt(OVER_THE_BACK_EDGE);
+  const place = placer(editor, backend);
+  const placed = [
+    await place(brick, ...ACROSS_THE_SEAM),
+    await place(brick, ...OVER_THE_BACK_EDGE),
+    await place(brick, ...ON_TABLE_A),
+  ].map((outcome) => outcome.reason);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const rows = plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "seam" || rule === "fit")
+    .map(({ rule, message }) => [rule, message.split(/ (?:stands|overhangs) /u)[0]])
+    .toSorted();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...MOVED_ACROSS);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moving = shown();
+  editor.cancelGesture();
+
+  expect({ onTable, acrossTheSeam, overTheEdge }).toEqual({
+    onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
+    acrossTheSeam: {
+      tone: "caution",
+      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      chip: ["would stand across a table seam"],
+    },
+    overTheEdge: {
+      tone: "caution",
+      detail: expect.stringMatching(
+        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
+      ),
+      chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
+    },
+  });
+  expect(placed).toEqual([null, null, null]);
+  expect(rows).toEqual([
+    ["fit", "brick-2x4 at stud 50, 0"],
+    ["seam", "brick-2x4 at stud 125, 75"],
+  ]);
+  expect(moving).toEqual({
+    tone: "caution",
+    detail: "by 75, -45 studs · would stand across a table seam",
+    chip: ["would stand across a table seam"],
+  });
+}, 120_000);
+
+const MY_SIGNAL_BOX = "my-signal-box.ldr";
+const OVERHANG_LINE = "would overhang the tables by 8 mm and cross the plan's edge";
+
+it("reads my own model held, moved or pasted over a table's back edge as a placement that lands with a warning, the same tone for the ghost, the chip and the hint, and the same model refused where a copy stands as refused", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const box = await importUserFile(
+    editor,
+    MY_SIGNAL_BOX,
+    usersBricks(MY_SIGNAL_BOX, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
+  }
+  const read = () => {
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    return {
+      placement: feedback?.tone ?? null,
+      ghost: backend.verdict?.tone ?? null,
+      hint: toolHints(snapshot).tone,
+      plan: (feedback?.lines ?? []).filter(({ kind }) => kind === "plan").map(lineText),
+    };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    await chosen(editor, box);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return read();
+  };
+
+  const held = await heldAt(OVER_THE_BACK_EDGE);
+  expect((await placer(editor, backend)(box, ...ON_TABLE_A)).reason).toBeNull();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moved = read();
+  editor.cancelGesture();
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  const pasted = read();
+  editor.cancelGesture();
+  expect((await placer(editor, backend)(box, ...OVER_THE_BACK_EDGE)).reason).toBeNull();
+  editor.setPlacementMode("precise");
+  const whereACopyStands = await heldAt(OVER_THE_BACK_EDGE);
+
+  const warns = { placement: "warns", ghost: "warns", hint: "caution", plan: [OVERHANG_LINE] };
+  expect({ held, moved, pasted, whereACopyStands }).toEqual({
+    held: warns,
+    moved: warns,
+    pasted: warns,
+    whereACopyStands: { placement: "refused", ghost: "refused", hint: "warn", plan: [] },
+  });
+}, 120_000);
+
+it("reads a road plate that dead-ends against a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -960, maxX: 0, maxZ: 960 });
+  await chosen(editor, GREY_ROAD);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ tone, detail }).toEqual({
+    tone: "caution",
+    detail:
+      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm and cross the plan's edge",
   });
 }, 120_000);
 
@@ -16491,6 +16752,7 @@ describe("selection groups", () => {
             magnetised: false,
           }),
           leaves: [],
+          plan: [],
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -17236,6 +17498,7 @@ describe("selection groups with laid track", () => {
           trackJoins: 1,
           placement: null,
           leaves: [],
+          plan: [],
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -19256,17 +19519,19 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
   });
 }, 120_000);
 
+const MY_9V_HALT: ReadonlyArray<string> = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+];
+
 it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-halt.ldr",
-    userRoadFile("my-9v-halt.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
-    ]),
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
   );
   await placer(editor, backend)(file, 0, 0);
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
@@ -19334,6 +19599,49 @@ it("snaps a held paste and a held move of a user's own track file onto laid trac
     poses: pasted.poses,
     openEnds: pasted.openEnds,
     joins: pasted.joins,
+  });
+}, 120_000);
+
+it("says in one line while a user's own track file is pasted onto laid track's open end near a table's edge that it joins the track and would overhang the tables, in that order", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  plans.drawTable({ minX: -640, minZ: -640, maxX: runEnd.xLdu + ONE_STRAIGHT_LDU, maxZ: 640 });
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.pointerMove(0, 0);
+  const snapshot = editor.snapshot();
+  const { gesture } = snapshot;
+  const { tone, detail } = toolHints(snapshot);
+
+  expect({
+    ghost: backend.ghost,
+    tone,
+    detail,
+    trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+    plan: gesture?.kind === "paste" ? gesture.plan : null,
+  }).toEqual({
+    ghost: { x: joinedAt, z: 0, rot: 0 },
+    tone: "caution",
+    detail: "Joins 1 track end · would overhang the tables by 16 mm and cross the plan's edge",
+    trackJoins: 1,
+    plan: [{ kind: "overhang", mm: 16 }, { kind: "planEdge" }],
   });
 }, 120_000);
 
@@ -22183,11 +22491,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
   );
   const repository = container.get(WORLD_REPOSITORY);
   trackDrawer(editor, backend)([-960, 0], [960, 0]);
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    await readFile(MY_WAGONS),
-  );
+  const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   await placer(editor, backend)(wagons, 0, 0);
   editor.chooseItem(null);
   const trains = trainsOf(editor);
@@ -27595,8 +27899,13 @@ function modelTrackState(editor: IEditor) {
   };
 }
 
-async function importedModelTrack(name: string, bytes: Uint8Array) {
-  const { editor, backend } = await startImportingEditor();
+async function importedModelTrack(name: string, bytes: Uint8Array, outsidePart?: string) {
+  const { editor, backend } = await startImportingEditor(
+    undefined,
+    [],
+    undefined,
+    outsidePart === undefined ? [] : [{ file: name, part: outsidePart }],
+  );
   const item = await importUserFile(editor, name, bytes);
   const report = editor.snapshot().modelImport?.report?.track ?? [];
   await placer(editor, backend)(item, ...MODEL_AT);
@@ -27711,6 +28020,7 @@ describe("track read from a part's own geometry at import", () => {
         LEAD_IN_STRAIGHT,
         "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74747c04.dat",
       ]),
+      "ldraw:74747c04",
     );
     const direct = await importedModelTrack(
       "my-four-curves.ldr",
@@ -27769,6 +28079,7 @@ describe("track read from a part's own geometry at import", () => {
         ],
         [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
       ),
+      "ldraw:2859c00",
     );
     const east = state.ends.filter((end) => end.heading === 0);
     for (const end of east) {
@@ -27793,6 +28104,7 @@ describe("track read from a part's own geometry at import", () => {
     const { report, state } = await importedModelTrack(
       "my-sleepers.ldr",
       userRoadFile("my-sleepers.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat"]),
+      "ldraw:2865a",
     );
 
     expect(report).toEqual([
@@ -27851,6 +28163,7 @@ describe("track read from a part's own geometry at import", () => {
     const imported = await importedModelTrack(
       "4555-1.mpd",
       new TextEncoder().encode(await pinnedOmrModel("4555-1.mpd")),
+      "ldraw:73435",
     );
 
     expect(palette).toMatchObject({ pieces: 2, derived: 0, offField: 0, openEnds: 2, joins: 1 });
