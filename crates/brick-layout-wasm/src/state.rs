@@ -49,6 +49,7 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) lattices: crate::lattice::Lattices,
+    pub(crate) sparse: crate::sparse::Sparse,
     pub(crate) tracks: Tracks,
     pub(crate) network: Network,
     detail: u32,
@@ -131,6 +132,7 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             lattices: crate::lattice::Lattices::default(),
+            sparse: crate::sparse::Sparse::default(),
             tracks: Tracks::default(),
             network: Network::default(),
             detail: 0,
@@ -1246,6 +1248,34 @@ mod tests {
             );
         }
         assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+    }
+
+    #[test]
+    fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |count, instances| crate::sparse::Load {
+            part: part_key(3, 0),
+            count,
+            instances,
+            transient: false,
+        };
+        for (count, instances) in [
+            (usize::MAX / 2 + 1, 0),
+            (0, usize::MAX),
+            (1, usize::MAX - 1),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.sparse_load(finder, load(count, instances)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{count} connectors, {instances} instances"
+            );
+        }
+        assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
     }
 
     #[test]

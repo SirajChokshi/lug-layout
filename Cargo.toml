@@ -13,6 +13,7 @@ members = [
   "crates/brick-math",
   "crates/brick-outcome",
   "crates/brick-plugin",
+  "crates/brick-solid",
   "crates/brick-tablegen",
   "crates/brick-track",
   "crates/lug-engine",
@@ -32,6 +33,7 @@ brick-geom = { path = "crates/brick-geom" }
 brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
+brick-solid = { path = "crates/brick-solid" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
 brick-track = { path = "crates/brick-track", default-features = false }
