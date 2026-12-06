@@ -6,10 +6,10 @@ use crate::glb;
 use crate::mesh::{self, Mesh};
 use crate::occlusion;
 use crate::rolling::{read_rolling, PartRolling, Roundness};
-use crate::technic::{self, TechnicPart, TechnicPrimitives};
 use crate::top_surface::{ExactCorners, TopSurface};
 use crate::voxel::VOXEL_NOTE;
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
 use brick_ldraw::flatten::{
     ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
 };

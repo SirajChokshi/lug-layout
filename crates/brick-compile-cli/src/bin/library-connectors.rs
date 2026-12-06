@@ -2,12 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::connect::{
+use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_extract::{
     is_connectivity, published_faces, record_json, source_code, ConnectorExtractor, Extraction,
     InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
     TierRecord, CONNECTIVITY_LICENSE,
 };
-use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_ldraw::ldraw::parse;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
