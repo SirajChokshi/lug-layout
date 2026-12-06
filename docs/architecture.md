@@ -1124,7 +1124,7 @@ L0  math
 - Only `client`, `workers/*`, `apps/web` and the L2 adapter packages `storage`, `render`, `catalog` and `rpc` import `inversify` (owner decision, 2026-11-16). Only `apps/web` and each worker entry **create containers**; they are the composition roots. `tools/e2e` is the one test-tooling composition root (owner ruling, 2026-11-19): it imports `inversify` and builds a container from `mainThreadModules`, rebinding only boundary tokens.
 - `ui` never imports `domain`, `render` or `storage` directly. It goes through `client`.
 - CI checks the boundaries with dependency-cruiser (§11 item 29, closed): one allow-list rule per package covering packages and third-party modules, global rules restricting `inversify` to the DI packages and `three` to `render`, and a rule failing any unresolvable import. `tsc --build` project references that mirror the table are still to come.
-- Turbo tasks: `build`, `typecheck`, `lint`, `test`, `bench`. `@brr/engine-wasm#build` compiles the Rust modules, cached on `crates/**`, the Cargo files and `rust-toolchain.toml`, and `apps/web#build` reaches it through `^build`.
+- Turbo tasks: `build`, `typecheck` and `test`, plus `e2e` and `e2e:library-bake` in `@brr/e2e`; `bench` comes later. `@brr/engine-wasm#build` compiles the Rust modules, cached on `crates/**`, the Cargo files and `rust-toolchain.toml`, and `apps/web#build` reaches it through `^build`.
 
 ### 14.3 Services and dependency injection
 - Application logic lives in **OOP service classes behind interfaces** (`ILayoutService`, `IPlanService`, `IBomService`, `ISimClient`, `IImportClient`, `ISceneBackend`, `IWorldRepository`, …). Pure engines from `domain` and `sim` are plain classes with constructor parameters, wrapped by services.
