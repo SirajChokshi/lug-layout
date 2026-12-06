@@ -82,7 +82,8 @@ footer {
   font-size: var(--text-small);
 }
 
-.editor {
+.editor,
+.startup-shell {
   --panel-gap: 8px;
   --left-column: 272px;
   --side-column: 320px;
@@ -504,6 +505,7 @@ footer {
 }
 
 .plan-glance,
+.deferred-glance,
 .road-joins-summary,
 .minimap-legend {
   min-width: 0;
@@ -652,6 +654,77 @@ footer {
 
 .layers-issue {
   color: var(--status-danger);
+}
+
+.builders-panel {
+  font-size: var(--text-small);
+}
+
+.builders-panel > summary {
+  cursor: pointer;
+}
+
+.builders-glance {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+
+.builders-note {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+}
+
+.builder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.builder-row,
+.builder-add,
+.owner-add {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.builder-row input[type="text"],
+.builder-add input,
+.owner-add input {
+  flex: 1;
+  min-width: 0;
+}
+
+.builder-row input[type="color"] {
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+}
+
+.builder-add {
+  margin-top: var(--space-4);
+}
+
+.selection-labels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.selection-labels input[type="text"],
+.owner-field select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.owner-add {
+  margin-top: var(--space-2);
 }
 
 .layers-note {
@@ -2359,6 +2432,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.world-discard {
+  margin-left: var(--space-3);
+}
+
 .minimap {
   flex-shrink: 0;
 }
@@ -2583,11 +2660,26 @@ footer a {
 }
 
 .play-panel,
+.deferred-play,
 .play-controls,
-.play-empty {
+.play-empty,
+.deferred-failure {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.deferred-glance {
+  color: var(--text-muted);
+}
+
+.deferred-failure {
+  align-items: flex-start;
+}
+
+.deferred-failure p {
+  margin: 0;
+  color: var(--status-danger);
 }
 
 .play-empty p {
@@ -2979,6 +3071,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.welcome-discard {
+  margin: 0 0 var(--space-6);
+}
+
 .print-sheets {
   margin-top: var(--space-4);
   padding-top: var(--space-4);
@@ -3028,6 +3124,15 @@ footer a {
   align-items: center;
   gap: var(--space-1);
   min-height: var(--target-min);
+}
+
+.selection-import {
+  margin: var(--space-2) 0;
+}
+
+.selection-import-file {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
 }
 
 @media (pointer: coarse) {

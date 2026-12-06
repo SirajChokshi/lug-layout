@@ -4,7 +4,7 @@ import { readTarGz } from "./catalog/tar.ts";
 const LISTED_DIRECTORIES = ["parts/", "p/"] as const;
 const LISTED_EXTENSION = ".dat";
 
-function libraryPathIn(entryPath: string, root: string): string | undefined {
+export function libraryPathIn(entryPath: string, root: string): string | undefined {
   const inRepository = entryPath.slice(entryPath.indexOf("/") + 1);
   if (root === "") return inRepository;
   const prefix = `${root}/`;
