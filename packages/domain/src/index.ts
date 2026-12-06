@@ -678,9 +678,10 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder } from "./connect/mate-finder.ts";
+export type { MateFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
+export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export {
   CANDIDATE_GAP,
   CANDIDATE_HEADING,
@@ -717,6 +718,7 @@ export {
   type KernelProposals,
   type KernelRegion,
   type LayoutPluginInfo,
+  type MateClassTables,
   type PartLoad,
   type Placing,
   type PluginLoad,
