@@ -2029,6 +2029,10 @@ footer a {
   text-align: center;
 }
 
+.track-smart p {
+  font-size: var(--text-small);
+}
+
 .track-brushes {
   display: grid;
   gap: var(--space-2);

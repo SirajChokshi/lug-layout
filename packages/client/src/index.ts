@@ -516,6 +516,7 @@ export {
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export { SMART_TRACK_DOES } from "./edit/smart-track-text.ts";
 export {
   hotbarView,
   itemCaption,

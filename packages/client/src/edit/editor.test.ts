@@ -8152,6 +8152,92 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
+const SMART_OFF_REFUSAL = /(^|: )would cross the track laid there; Smart track is off \(S\)$/u;
+
+function strokeHints(
+  editor: IEditor,
+  backend: AimedBackend,
+  from: readonly [number, number],
+  to: readonly [number, number],
+) {
+  backend.aim(...from);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(...to);
+  editor.dragMove(0, 0);
+  const during = toolHints(editor.snapshot()).detail;
+  editor.dragEnd(0, 0, 0);
+  return { during, released: toolHints(editor.snapshot()).detail };
+}
+
+it('says what Smart track does as S turns it off and on, says "Smart track is off (S)" when that is what stops a stroke across or pressed on a laid 6 Studs Wide run, and names Smart track when it finds no part that fits', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  const notices = container.get(NOTICES);
+  const said = () => notices.notices().map((notice) => notice.text);
+  const apart = CROSSOVER_LINES_APART + 8 * STUD;
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [0, apart], [128 * STUD, apart]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const lineToLine = strokeHints(editor, backend, [20 * STUD, 8], [100 * STUD, apart - 8]);
+  editor.undo(0);
+  const quiet = said();
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOff = said();
+  const across = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  editor.undo(0);
+  const pressed = strokeHints(editor, backend, [100 * STUD, 8], [120 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = said();
+
+  expect(lineToLine.released).toMatch(/(^|; )Smart track: [a-z][^;]*$/u);
+  expect(quiet).toEqual([]);
+  expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
+  expect(across).toEqual({
+    during: expect.stringMatching(SMART_OFF_REFUSAL),
+    released: "would cross the track laid there; Smart track is off (S)",
+  });
+  expect(pressed.during).toMatch(SMART_OFF_REFUSAL);
+  expect(turnedOn).toEqual([
+    "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
+  ]);
+}, 120_000);
+
+it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(false));
+    },
+  );
+  const camera = container.get(EDITOR_CAMERA);
+  editor.chooseItem(PLASTIC_TRACK);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const stopped = strokeHints(editor, backend, [72 * STUD, -40 * STUD], [72 * STUD, 20 * STUD]);
+  runEditorAction(editor, camera, "toggle-smart-track", 0);
+  const turnedOn = toolHints(editor.snapshot());
+  const smartHints = turnedOn.hints.filter(
+    (hint) => hint.kind === "key" && hint.command === "toggle-smart-track",
+  );
+
+  expect(stopped.released).toMatch(SMART_OFF_REFUSAL);
+  expect(`${turnedOn.title} ${turnedOn.detail ?? ""}`).not.toMatch(/Smart track is off/u);
+  expect(smartHints).toEqual([
+    { kind: "key", command: "toggle-smart-track", text: "Smart track: on" },
+  ]);
+}, 120_000);
+
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
   for (const ref of refs) counts.set(ref, (counts.get(ref) ?? 0) + 1);
@@ -8250,7 +8336,8 @@ it("with Smart track on, while a stroke is held over a user's 6 Studs Wide run i
 }, 240_000);
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
-const RIGHT_SWITCH_IN_THE_WAY = "a right switch toward the stroke would cross the track laid there";
+const RIGHT_SWITCH_IN_THE_WAY =
+  "Smart track: a right switch toward the stroke would cross the track laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -19489,7 +19576,10 @@ it("warns while track is drawn on from a user's own track file, extended or held
   editor.click(0, 0, 0);
   const listedBeforeStop = overhanging(planId).length;
   editor.setSmartTrack(false);
-  trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0]);
+  let stopping = shown();
+  trackDrawer(editor, backend)([heldEnd, 0], [SHALLOW_TABLE.maxX, 0], () => {
+    stopping = shown();
+  });
   const { title: stopTitle, detail: stopDetail } = shown();
   const listedByStop = overhanging(planId).length - listedBeforeStop;
 
@@ -19525,9 +19615,20 @@ it("warns while track is drawn on from a user's own track file, extended or held
   expect(extended).toBe(laid + 1);
   expect(laidAfterHeld).toBe(laid + 2);
   expect(listedAfterHeld).toHaveLength(marked + 2);
-  expect({ stopTitle, stopDetail, listedByStop }).toEqual({
+  expect({
+    stopping: { title: stopping.title, detail: stopping.detail },
+    stopTitle,
+    stopDetail,
+    listedByStop,
+  }).toEqual({
+    stopping: {
+      title: "Laying 1 piece",
+      detail:
+        "stops short: would cross the track laid there; Smart track is off (S); 1 piece would overhang the tables",
+    },
     stopTitle: "Stopped short",
-    stopDetail: "would cross the track laid there; 1 piece overhangs the tables",
+    stopDetail:
+      "would cross the track laid there; Smart track is off (S); 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
