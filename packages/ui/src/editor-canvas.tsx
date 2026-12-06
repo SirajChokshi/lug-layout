@@ -149,10 +149,19 @@ export function EditorCanvas({
         event.clientY,
       );
       drag = null;
-      canvas.dataset["drag"] = "pinch";
+      canvas.dataset["drag"] = "two-fingers";
       return true;
     };
+    const showTwoFingerGesture = (): void => {
+      const gesture = twoFingers.gesture;
+      if (gesture !== null) canvas.dataset["drag"] = gesture;
+    };
+    const decideTwoFingers = (): void => {
+      twoFingers.decide(camera.snapshot().mode === "plan");
+      showTwoFingerGesture();
+    };
     const liftTwoFingers = (event: PointerEvent): void => {
+      decideTwoFingers();
       ignoredTouches.add(twoFingers.otherFinger(event.pointerId));
       twoFingers.end();
       delete canvas.dataset["drag"];
@@ -212,7 +221,9 @@ export function EditorCanvas({
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (twoFingers.holds(event.pointerId)) {
-        twoFingers.move(event);
+        const undecided = twoFingers.gesture === null;
+        if (twoFingers.move(event)) requestAnimationFrame(decideTwoFingers);
+        else if (undecided) showTwoFingerGesture();
         return;
       }
       if (ignoredTouches.has(event.pointerId)) return;

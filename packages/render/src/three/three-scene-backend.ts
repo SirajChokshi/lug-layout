@@ -39,7 +39,7 @@ import {
   type TextureNode,
 } from "three/webgpu";
 import type { Matrix4Tuple } from "three";
-import { mix, texture, vec3 } from "three/tsl";
+import { mix, texture, uniform, vec3 } from "three/tsl";
 import { CSMShadowNode } from "three/addons/csm/CSMShadowNode.js";
 import {
   CAMERA_FOV_DEGREES,
@@ -112,6 +112,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
+import { grownCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
@@ -131,6 +132,7 @@ import {
   TRANSLATION_FLOATS,
   usesAnyShape,
   writeMatrix4,
+  type InstanceMarks,
   type InstancePage,
 } from "./instance-page.ts";
 import { LookPipeline } from "./look-pipeline.ts";
@@ -151,7 +153,6 @@ import { EdgeMarkers } from "./edge-markers.ts";
 import { BoxStrokes, type StrokeStyle } from "./box-strokes.ts";
 import { CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
 import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./edge-ids.ts";
-import { grownCapacity } from "./grown-capacity.ts";
 import { fitInstancedSphere } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
@@ -176,11 +177,17 @@ import {
   OPAQUE_PLASTIC,
   PlasticMaterials,
   materialLookOf,
+  pieceStageAmber,
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
   type StudLookups,
 } from "./plastic-materials.ts";
+import {
+  STAGE_AMBER_HIDDEN,
+  STAGE_AMBER_SHOWN,
+  writePieceStageAmber,
+} from "./piece-stage-amber.ts";
 import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
@@ -503,6 +510,7 @@ class GhostPartRow {
     readonly matrices: InstancedBufferAttribute,
     readonly colors: InstancedBufferAttribute | undefined,
     readonly colorIndices: InstancedBufferAttribute,
+    readonly amber: InstancedBufferAttribute,
     readonly capacity: number,
   ) {}
 
@@ -531,6 +539,7 @@ class GhostStudRow {
     readonly translations: InstancedBufferAttribute,
     readonly basisAndColorIndex: InstancedBufferAttribute,
     readonly source: BufferGeometry,
+    readonly amber: InstancedBufferAttribute,
     readonly capacity: number,
   ) {}
 
@@ -974,11 +983,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private uploadedStudBases = 0;
   private materials = new PlasticMaterials(false, 1, this.studLookups);
   private shellMaterials = new PlasticMaterials(false, 1, this.studLookups);
+  private readonly ghostStageAmber = uniform(STAGE_AMBER_SHOWN);
   private readonly ghostEmissive = (own: Node<"vec3">): Node<"vec3"> =>
     mix(
       own,
       vec3(PAST_STAGE_EMISSIVE.r, PAST_STAGE_EMISSIVE.g, PAST_STAGE_EMISSIVE.b),
-      this.ground.beyondStage(),
+      this.ground.beyondStage().mul(this.ghostStageAmber).mul(pieceStageAmber()),
     );
   private ghostMaterials = new PlasticMaterials(
     false,
@@ -986,6 +996,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.studLookups,
     this.ghostEmissive,
   );
+  private ghostMarks = new Uint8Array(0);
+  private spareGhostMarks = new Uint8Array(0);
   private look: LookSettings = {
     plastic: false,
     gtao: false,
@@ -1368,6 +1380,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.rebuildPages(
       () => true,
       (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
+      (page) => this.regroupedGhostPage(page),
     );
   }
 
@@ -1380,6 +1393,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private rebuildPages(
     affected: (page: InstancePage) => boolean,
     rebuild: (page: InstancePage) => InstancePage = (page) => page,
+    rebuildGhostPage: (page: InstancePage) => InstancePage = rebuild,
   ): void {
     for (const [key, record] of Array.from(this.chunks)) {
       if (affected(record.page)) this.placeChunk(key, rebuild(record.page));
@@ -1388,7 +1402,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (affected(record.body.page)) this.rebuildVehicle(vehicle, rebuild(record.body.page));
     }
     const ghost = this.ghostPage;
-    if (ghost && affected(ghost)) this.rebuildGhost(rebuild(ghost));
+    if (ghost && affected(ghost)) this.rebuildGhost(rebuildGhostPage(ghost));
+  }
+
+  private regroupedGhostPage(page: InstancePage): InstancePage {
+    const into =
+      this.spareGhostMarks.length >= page.instanceCount
+        ? this.spareGhostMarks
+        : new Uint8Array(grownCapacity(this.spareGhostMarks.length, page.instanceCount));
+    const regrouped = regroupedPage(
+      page,
+      this.linearColors,
+      this.colorLookSlot,
+      this.ghostMarks,
+      into,
+    );
+    this.spareGhostMarks = this.ghostMarks;
+    this.ghostMarks = into;
+    return regrouped;
   }
 
   addParts(parts: ReadonlyArray<PartAsset>): void {
@@ -1481,12 +1512,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return page;
   }
 
-  private ghostPageOf(model: ChunkInstances): InstancePage {
+  private ghostPageOf(
+    model: ChunkInstances,
+    marks: InstanceMarks | null,
+    marksOut: Uint8Array,
+  ): InstancePage {
     const page = this.ghostPages.write(
       model,
       this.linearColors,
       this.colorLookSlot,
       this.studBases,
+      marks,
+      marksOut,
     );
     this.uploadStudBases();
     return page;
@@ -1688,7 +1725,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
     else if (model) this.plan.hold(planSprite ?? null, sides ?? null);
     else this.plan.hold(null);
-    this.showGhost(model ? this.ghostPageOf(model) : null);
+    this.showGhost(
+      model ? this.ghostPageOf(model, glyphs ?? null, this.ghostMarksFor(model)) : null,
+    );
+  }
+
+  private ghostMarksFor(model: ChunkInstances): Uint8Array {
+    const needed = model.count + model.studs.count;
+    if (this.ghostMarks.length < needed) {
+      this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
+    }
+    return this.ghostMarks;
   }
 
   private showGhost(page: InstancePage | null): void {
@@ -1784,10 +1831,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const row of this.ghostPartRows) {
       holder.remove(row.mesh);
       row.mesh.dispose();
+      row.amber.dispose();
     }
     for (const row of this.ghostStudRows) {
       holder.remove(row.mesh);
       row.mesh.dispose();
+      row.amber.dispose();
     }
     this.ghostPartRows.length = 0;
     this.ghostStudRows.length = 0;
@@ -1825,6 +1874,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       copyRange(page.linearColors, start * COLOR_CHANNELS, count * COLOR_CHANNELS, found.colors);
     }
     copyRange(page.colorIndex, start, count, found.colorIndices);
+    writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
     mesh.count = count;
     fitInstancedSphere(mesh);
     mesh.visible = true;
@@ -1912,11 +1962,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       matrices,
       colors,
       colorIndices,
+      new InstancedBufferAttribute(new Float32Array(capacity), 1),
       capacity,
     );
     if (old) {
       holder.remove(old.mesh);
       old.mesh.dispose();
+      old.amber.dispose();
       pool[outgrown] = made;
     } else {
       pool.push(made);
@@ -1958,6 +2010,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       found.translations,
     );
     copyRange(page.studBasisAndColorIndex, studStart, count, found.basisAndColorIndex);
+    writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
     mesh.geometry.instanceCount = count;
     mesh.computeBoundingSphere();
     mesh.visible = true;
@@ -2006,11 +2059,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       translations,
       basisAndColorIndex,
       source,
+      new InstancedBufferAttribute(new Float32Array(capacity), 1),
       capacity,
     );
     if (old) {
       holder.remove(old.mesh);
       old.mesh.dispose();
+      old.amber.dispose();
       pool[outgrown] = made;
     } else {
       pool.push(made);
@@ -2061,6 +2116,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     const tint = verdict?.tone ? GHOST_TINTS[verdict.tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
+    const stageAmber = verdict?.tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
+    if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
     this.plan.setHeldTone(verdict?.tone ?? null);
     this.ghostPrecise = verdict?.precise ?? false;
     this.ghostOutline.visible = this.ghostPrecise;
