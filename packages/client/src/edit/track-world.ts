@@ -59,7 +59,13 @@ import {
   RAIL_YARD,
   TRACK_NETWORK,
 } from "../tokens.ts";
-import { NO_SKIP, PartClash, PosedPlaceable, clashOut } from "../trains/part-clash.ts";
+import {
+  NO_SKIP,
+  PartClash,
+  PosedPlaceable,
+  clashOut,
+  type SolidKernel,
+} from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
 import { CrossingRamps, type RampPartFacts, type SuggestedCrossing } from "./crossing-ramps.ts";
@@ -90,6 +96,8 @@ import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
+
+const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
@@ -932,7 +940,7 @@ export class TrackWorld implements ITrackWorld {
     piece.bounds.set(piece.boxes);
     const { x, z, yPlates: plates, rot } = model.handle;
     this.posedModel.place(model.placeable, x, z, plates * PLATE_LDU, rot, solids);
-    this.clash ??= new PartClash(solids);
+    this.clash ??= new PartClash(solids, this.layoutKernel ?? WITHOUT_LAYOUT_MODULE);
     this.clash.first(
       piece,
       NO_SKIP,

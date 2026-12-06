@@ -1,13 +1,17 @@
 use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
+use brick_layout::solid_contact::{
+    Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
+};
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HeldPart, HoldError, LatticeId, LatticePose, Layout,
-    LayoutPlugins, PartKey, PlaceError, PlacementId, PluginLoadError, Pose, Probes, Proposals,
-    QuarterTurn, Region, SnapQuery, World, WorldError, CANDIDATES,
+    LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
+    Proposals, QuarterTurn, Region, SnapQuery, SolidTable, StudSolid, World, WorldError,
+    CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 9;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -28,6 +32,9 @@ pub const UNKNOWN_PART: i32 = -16;
 pub const PLACED_TWICE: i32 = -17;
 pub const NO_ANCHOR: i32 = -18;
 pub const NO_TARGET: i32 = -19;
+pub const NOT_LOADED: i32 = -48;
+pub const CLEAR: i32 = 0;
+pub const CROSSES: i32 = 1;
 pub const CONNECTOR_WORDS: usize = 4 + COEFFICIENTS;
 pub const CANDIDATE_WORDS: usize = 7 + COEFFICIENTS;
 const PROPOSAL_HEADER_WORDS: usize = 2;
@@ -51,6 +58,27 @@ pub struct State {
     counts: Vec<u32>,
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
+    solids: Option<SolidTable>,
+}
+
+fn bounds_at(floats: &[f64]) -> Option<Bounds> {
+    floats.get(..BOX_FLOATS)?.try_into().ok()
+}
+
+fn triangles_of(floats: &[f64]) -> Vec<Triangle> {
+    floats.as_chunks::<TRIANGLE_FLOATS>().0.to_vec()
+}
+
+fn stud_solid(floats: &[f64], triangles: usize) -> Option<(StudSolid, usize)> {
+    let length = triangles
+        .checked_mul(TRIANGLE_FLOATS)?
+        .checked_add(BOX_FLOATS)?;
+    let staged = floats.get(..length)?;
+    let solid = StudSolid {
+        bounds: bounds_at(staged)?,
+        triangles: triangles_of(&staged[BOX_FLOATS..]),
+    };
+    Some((solid, length))
 }
 
 pub fn part_key(low: u32, high: u32) -> PartKey {
@@ -111,11 +139,106 @@ impl State {
             counts: Vec::new(),
             connectors: Vec::new(),
             candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
+            solids: None,
         }
     }
 
     pub fn from_plugins(plugins: Option<LayoutPlugins>) -> Self {
         Self::new(plugins.and_then(|plugins| Layout::new(plugins).ok()))
+    }
+
+    pub fn solids_reset(&mut self, primitives: usize) -> i32 {
+        let (Some(counts), Some(rays)) = (
+            self.words.get(..primitives),
+            self.floats.get(..PROBE_RAY_FLOATS),
+        ) else {
+            return BAD_ID;
+        };
+        let Ok(rays) = <[f64; PROBE_RAY_FLOATS]>::try_from(rays) else {
+            return BAD_ID;
+        };
+        let mut at = PROBE_RAY_FLOATS;
+        let mut solids = Vec::with_capacity(primitives);
+        for &triangles in counts {
+            let Some((solid, length)) = self
+                .floats
+                .get(at..)
+                .and_then(|staged| stud_solid(staged, triangles as usize))
+            else {
+                return BAD_ID;
+            };
+            solids.push(solid);
+            at += length;
+        }
+        self.solids = Some(SolidTable::new(rays, solids));
+        LOADED
+    }
+
+    pub fn part_solid(
+        &mut self,
+        part: u32,
+        triangles: usize,
+        body_triangles: usize,
+        studs: usize,
+    ) -> i32 {
+        let Some(table) = &mut self.solids else {
+            return NOT_LOADED;
+        };
+        let triangle_floats = triangles.checked_mul(TRIANGLE_FLOATS);
+        let frame_floats = studs.checked_mul(MATRIX_FLOATS);
+        let length = triangle_floats
+            .zip(frame_floats)
+            .and_then(|(body, frames)| body.checked_add(frames))
+            .and_then(|staged| staged.checked_add(BOX_FLOATS));
+        let (Some(triangle_floats), Some(length)) = (triangle_floats, length) else {
+            return BAD_ID;
+        };
+        let (Some(staged), Some(primitives)) = (self.floats.get(..length), self.words.get(..studs))
+        else {
+            return BAD_ID;
+        };
+        let Some(bounds) = bounds_at(staged) else {
+            return BAD_ID;
+        };
+        if body_triangles > triangles {
+            return BAD_ID;
+        }
+        let (triangle_part, frame_part) = staged[BOX_FLOATS..].split_at(triangle_floats);
+        table.load(
+            part as usize,
+            PartSolid {
+                bounds,
+                triangles: triangles_of(triangle_part),
+                body_triangles,
+                stud_frames: frame_part.as_chunks::<MATRIX_FLOATS>().0.to_vec(),
+                stud_primitive: primitives.to_vec(),
+            },
+        );
+        LOADED
+    }
+
+    pub fn solids_cross(&mut self, a: u32, b: u32) -> i32 {
+        let Some(table) = &mut self.solids else {
+            return NOT_LOADED;
+        };
+        let Some((ma, mb)) = self
+            .floats
+            .get(..2 * MATRIX_FLOATS)
+            .map(|staged| staged.split_at(MATRIX_FLOATS))
+        else {
+            return BAD_ID;
+        };
+        let (Ok(ma), Ok(mb)) = (<&Matrix>::try_from(ma), <&Matrix>::try_from(mb)) else {
+            return BAD_ID;
+        };
+        match table.cross(a as usize, ma, b as usize, mb) {
+            Some(true) => CROSSES,
+            Some(false) => CLEAR,
+            None => {
+                self.detail = if table.holds(a as usize) { b } else { a };
+                NOT_LOADED
+            }
+        }
     }
 
     pub fn out(&mut self) -> usize {
@@ -1000,6 +1123,69 @@ mod tests {
         assert_eq!(state.unplace_part(1), UNKNOWN_PLACEMENT);
         assert_eq!(state.part_unload(4, 0), LOADED);
         assert_eq!(state.part_unload(4, 0), UNKNOWN_PART);
+    }
+
+    fn stage_floats(state: &mut State, floats: &[f64]) {
+        state.floats(floats.len());
+        state.floats[..floats.len()].copy_from_slice(floats);
+    }
+
+    fn cube_floats(half: f64) -> Vec<f64> {
+        let corner = |index: usize| -> [f64; 3] {
+            [0, 1, 2].map(|axis| if index >> axis & 1 == 1 { half } else { -half })
+        };
+        let mut floats = vec![-half, -half, -half, half, half, half];
+        for corners in [
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [3, 7, 5],
+        ] {
+            for index in corners {
+                floats.extend(corner(index));
+            }
+        }
+        floats
+    }
+
+    fn pair(x: f64) -> Vec<f64> {
+        let mut floats = vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        floats.extend([1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        floats
+    }
+
+    #[test]
+    fn loads_staged_part_solids_and_answers_whether_a_staged_pair_of_poses_crosses() {
+        let mut state = State::new(None);
+        stage_floats(&mut state, &pair(0.0));
+        assert_eq!(state.solids_cross(0, 1), NOT_LOADED);
+        stage(&mut state, "", &[]);
+        stage_floats(&mut state, &[0.3, 0.9, 0.3, -0.4, 0.8, 0.4, 0.4, 0.7, -0.6]);
+        assert_eq!(state.solids_reset(0), LOADED);
+        stage_floats(&mut state, &cube_floats(10.0));
+        assert_eq!(state.part_solid(4, 12, 12, 0), LOADED);
+        stage_floats(&mut state, &pair(15.0));
+        assert_eq!(state.solids_cross(4, 7), NOT_LOADED);
+        assert_eq!(state.detail(), 7);
+        stage_floats(&mut state, &cube_floats(10.0));
+        assert_eq!(state.part_solid(7, 12, 12, 0), LOADED);
+        stage_floats(&mut state, &pair(15.0));
+        assert_eq!(state.solids_cross(4, 7), CROSSES);
+        stage_floats(&mut state, &pair(25.0));
+        assert_eq!(state.solids_cross(7, 4), CLEAR);
+        assert_eq!(state.part_solid(5, 12, 13, 0), BAD_ID);
+        assert_eq!(state.part_solid(5, 400, 12, 0), BAD_ID);
+        assert_eq!(state.part_solid(5, usize::MAX, 12, 0), BAD_ID);
+        stage(&mut state, "", &[]);
+        assert_eq!(state.solids_reset(1), BAD_ID);
     }
 
     #[test]
