@@ -14265,6 +14265,199 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   });
 }, 120_000);
 
+const SEAM_X = 2500;
+const ON_TABLE_A: readonly [number, number] = [1000, 1500];
+const ACROSS_THE_SEAM: readonly [number, number] = [SEAM_X, 1500];
+const OVER_THE_BACK_EDGE: readonly [number, number] = [1000, 0];
+const MOVED_ACROSS: readonly [number, number] = [SEAM_X, 600];
+
+it("says while a user's model is held, or moved in a selection, that it would overhang the tables or stand across a seam, exactly where the plan's rows then report it, and still places it", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "A",
+    rect: { x: 0, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  plans.addTable(planId, {
+    name: "B",
+    rect: { x: 1000, z: 0, width: 1000, depth: 2000 },
+    heightMm: 750,
+  });
+  const shown = () => {
+    const snapshot = editor.snapshot();
+    const { tone, detail } = toolHints(snapshot);
+    const chip = (placementFeedback(snapshot)?.lines ?? [])
+      .filter(({ kind }) => kind === "plan")
+      .map(({ text }) => text);
+    return { tone, detail, chip };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return shown();
+  };
+  await chosen(editor, brick);
+  const onTable = await heldAt(ON_TABLE_A);
+  const acrossTheSeam = await heldAt(ACROSS_THE_SEAM);
+  const overTheEdge = await heldAt(OVER_THE_BACK_EDGE);
+  const place = placer(editor, backend);
+  const placed = [
+    await place(brick, ...ACROSS_THE_SEAM),
+    await place(brick, ...OVER_THE_BACK_EDGE),
+    await place(brick, ...ON_TABLE_A),
+  ].map((outcome) => outcome.reason);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const rows = plans
+    .issues(planId)
+    .filter(({ rule }) => rule === "seam" || rule === "fit")
+    .map(({ rule, message }) => [rule, message.split(/ (?:stands|overhangs) /u)[0]])
+    .toSorted();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...MOVED_ACROSS);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moving = shown();
+  editor.cancelGesture();
+
+  expect({ onTable, acrossTheSeam, overTheEdge }).toEqual({
+    onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
+    acrossTheSeam: {
+      tone: "caution",
+      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      chip: ["would stand across a table seam"],
+    },
+    overTheEdge: {
+      tone: "caution",
+      detail: expect.stringMatching(
+        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
+      ),
+      chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
+    },
+  });
+  expect(placed).toEqual([null, null, null]);
+  expect(rows).toEqual([
+    ["fit", "brick-2x4 at stud 50, 0"],
+    ["seam", "brick-2x4 at stud 125, 75"],
+  ]);
+  expect(moving).toEqual({
+    tone: "caution",
+    detail: "by 75, -45 studs · would stand across a table seam",
+    chip: ["would stand across a table seam"],
+  });
+}, 120_000);
+
+const MY_SIGNAL_BOX = "my-signal-box.ldr";
+const OVERHANG_LINE = "would overhang the tables by 8 mm and cross the plan's edge";
+
+it("reads my own model held, moved or pasted over a table's back edge as a placement that lands with a warning, the same tone for the ghost, the chip and the hint, and the same model refused where a copy stands as refused", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const box = await importUserFile(
+    editor,
+    MY_SIGNAL_BOX,
+    usersBricks(MY_SIGNAL_BOX, [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 3000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [name, x] of [
+    ["A", 0],
+    ["B", 1000],
+  ] as const) {
+    plans.addTable(planId, { name, rect: { x, z: 0, width: 1000, depth: 2000 }, heightMm: 750 });
+  }
+  const read = () => {
+    const snapshot = editor.snapshot();
+    const feedback = placementFeedback(snapshot);
+    return {
+      placement: feedback?.tone ?? null,
+      ghost: backend.verdict?.tone ?? null,
+      hint: toolHints(snapshot).tone,
+      plan: (feedback?.lines ?? []).filter(({ kind }) => kind === "plan").map(lineText),
+    };
+  };
+  const heldAt = async ([x, z]: readonly [number, number]) => {
+    await chosen(editor, box);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return read();
+  };
+
+  const held = await heldAt(OVER_THE_BACK_EDGE);
+  expect((await placer(editor, backend)(box, ...ON_TABLE_A)).reason).toBeNull();
+  editor.chooseItem(null);
+  selectAt(editor, backend, ...ON_TABLE_A);
+  backend.aim(...ON_TABLE_A);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  const moved = read();
+  editor.cancelGesture();
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(...OVER_THE_BACK_EDGE);
+  editor.pointerMove(0, 0);
+  const pasted = read();
+  editor.cancelGesture();
+  expect((await placer(editor, backend)(box, ...OVER_THE_BACK_EDGE)).reason).toBeNull();
+  editor.setPlacementMode("precise");
+  const whereACopyStands = await heldAt(OVER_THE_BACK_EDGE);
+
+  const warns = { placement: "warns", ghost: "warns", hint: "caution", plan: [OVERHANG_LINE] };
+  expect({ held, moved, pasted, whereACopyStands }).toEqual({
+    held: warns,
+    moved: warns,
+    pasted: warns,
+    whereACopyStands: { placement: "refused", ghost: "refused", hint: "warn", plan: [] },
+  });
+}, 120_000);
+
+it("reads a road plate that dead-ends against a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
+  const { editor, backend, container, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
+  container.get(PLAN_SERVICE).drawTable({ minX: -960, minZ: -960, maxX: 0, maxZ: 960 });
+  await chosen(editor, GREY_ROAD);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const { tone, detail } = toolHints(editor.snapshot());
+
+  expect({ tone, detail }).toEqual({
+    tone: "caution",
+    detail:
+      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm and cross the plan's edge",
+  });
+}, 120_000);
+
 it("measures a user's model's reach from the plan's crew aisles once it has one, and not from a table edge facing a public aisle before, each aisle edit one undo step, and grows the plan around a room past it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
@@ -15883,6 +16076,7 @@ describe("selection groups", () => {
             magnetised: false,
           }),
           leaves: [],
+          plan: [],
         },
         ghost: { x: 640, z: 0, rot: 0 },
       },
@@ -16628,6 +16822,7 @@ describe("selection groups with laid track", () => {
           trackJoins: 1,
           placement: null,
           leaves: [],
+          plan: [],
         },
         ghost: { x: -16 * STUD, z: 0, rot: 0 },
       },
@@ -18639,17 +18834,19 @@ it("snaps a held model's own track onto the open end of laid track, shows that e
   });
 }, 120_000);
 
+const MY_9V_HALT: ReadonlyArray<string> = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+];
+
 it("snaps a held paste and a held move of a user's own track file onto laid track's open end, shows that end as the target, counts the join and joins it exactly when dropped, and offers no join once the paste is turned", async () => {
   const { editor, backend } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-halt.ldr",
-    userRoadFile("my-9v-halt.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
-    ]),
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
   );
   await placer(editor, backend)(file, 0, 0);
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
@@ -18717,6 +18914,49 @@ it("snaps a held paste and a held move of a user's own track file onto laid trac
     poses: pasted.poses,
     openEnds: pasted.openEnds,
     joins: pasted.joins,
+  });
+}, 120_000);
+
+it("says in one line while a user's own track file is pasted onto laid track's open end near a table's edge that it joins the track and would overhang the tables, in that order", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", MY_9V_HALT),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const runEnd = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const haltEnd = editor.dump().trackEnds.find((end) => end.heading === WEST_HEADING);
+  if (!runEnd || !haltEnd) throw new Error("the halt and its run have no two open ends");
+  const joinedAt = runEnd.xLdu - haltEnd.xLdu;
+  plans.drawTable({ minX: -640, minZ: -640, maxX: runEnd.xLdu + ONE_STRAIGHT_LDU, maxZ: 640 });
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  const pivot = editor.snapshot().selection?.pivotStuds;
+  if (!pivot) throw new Error("the selection has no pivot");
+
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(pivot.x * STUD + joinedAt + 2 * STUD, pivot.z * STUD + STUD);
+  editor.pointerMove(0, 0);
+  const snapshot = editor.snapshot();
+  const { gesture } = snapshot;
+  const { tone, detail } = toolHints(snapshot);
+
+  expect({
+    ghost: backend.ghost,
+    tone,
+    detail,
+    trackJoins: gesture?.kind === "paste" ? gesture.trackJoins : null,
+    plan: gesture?.kind === "paste" ? gesture.plan : null,
+  }).toEqual({
+    ghost: { x: joinedAt, z: 0, rot: 0 },
+    tone: "caution",
+    detail: "Joins 1 track end · would overhang the tables by 16 mm and cross the plan's edge",
+    trackJoins: 1,
+    plan: [{ kind: "overhang", mm: 16 }, { kind: "planEdge" }],
   });
 }, 120_000);
 
