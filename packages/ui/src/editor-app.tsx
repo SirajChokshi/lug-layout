@@ -69,12 +69,7 @@ import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrainTags } from "./train-tags.tsx";
-import {
-  TrackBrushPanel,
-  TrackExtendPanel,
-  TrackHeightPanel,
-  TrackLoopsPanel,
-} from "./track-panel.tsx";
+import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
@@ -482,10 +477,7 @@ export function EditorApp({
             revealed={layersRevealed}
           />
           <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
-          <TrackBrushPanel editor={editor} snapshot={snapshot} />
-          <TrackHeightPanel editor={editor} snapshot={snapshot} />
-          <TrackExtendPanel editor={editor} snapshot={snapshot} />
-          <TrackLoopsPanel editor={editor} snapshot={snapshot} />
+          <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}

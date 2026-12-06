@@ -33,7 +33,7 @@ test("the track tool draws with the system picked on it, a run of either system 
   await editor.escape();
 
   await page.locator('[data-action="draw-track"]').click();
-  const panel = page.locator("section.track-brush-panel");
+  const panel = page.locator(".track-brush-panel");
   await expect(panel).toHaveAttribute("data-track-brush", NINE_VOLT);
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await expect(panel).toHaveAttribute("data-track-brush", PLASTIC);
@@ -56,10 +56,20 @@ test("the track tool draws with the system picked on it, a run of either system 
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await editor.reload();
   await page.locator('[data-action="draw-track"]').click();
-  await expect(page.locator("section.track-brush-panel")).toHaveAttribute(
-    "data-track-brush",
-    PLASTIC,
-  );
+  await expect(page.locator(".track-brush-panel")).toHaveAttribute("data-track-brush", PLASTIC);
+});
+
+test("the systems the track tool can't draw with are named in visible text under its system choice, and that text is the choice's description", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  await page.locator('[data-action="draw-track"]').click();
+  const choice = page.getByRole("radiogroup", { name: "Draw with" });
+  const note = page.locator(".track-brush-panel .property-note");
+
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText(/^Not drawable: .+\(.+\)$/u);
+  await expect(choice).toHaveAccessibleDescription((await note.textContent()) ?? "");
 });
 
 test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, picking a result of another system leaves the picked system listed, and third-party pieces a search matches are counted while they're off", async ({
