@@ -1,10 +1,13 @@
 import { STUD_LDU } from "@brr/math";
-import { MAX_FILL_TILES, type FillView } from "../edit/fill-tool.ts";
+import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
+  BoxRule,
   CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
+  SelectKinds,
+  SelectionFilter,
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
@@ -100,6 +103,7 @@ function holdAlt(text: string, held: boolean): ToolHint {
 }
 
 const MODE_NAMES = { assist: "Magnetic", precise: "Precise" } as const;
+const TRACK_SNAPPING_OFF = "Track snapping is off: the layout engine didn't load";
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -132,8 +136,35 @@ function tableStopText(table: number | null): string | null {
   return table === null ? null : `stops at table ${table}`;
 }
 
+function opensNote(joins: number): string | null {
+  return joins > 0 ? `opens ${counted(joins, "join", "joins")}` : null;
+}
+
 function opensText(joins: number): string {
-  return joins > 0 ? ` · opens ${counted(joins, "join", "joins")}` : "";
+  const note = opensNote(joins);
+  return note === null ? "" : ` · ${note}`;
+}
+
+const BOX_RULE_TEXT: Readonly<Record<BoxRule, string>> = {
+  inside: "fully inside",
+  touching: "touching the box",
+  side: "past the line",
+};
+
+const PICK_TEXT: Readonly<Record<SelectKinds, string>> = {
+  everything: "",
+  track: "Picking only track",
+  models: "Picking only models",
+};
+
+export function selectionFilterText(filter: SelectionFilter): string | null {
+  const parts = [
+    PICK_TEXT[filter.kinds],
+    filter.shape === "side" ? "drag from a line toward the side to take" : "",
+  ].filter((part) => part !== "");
+  if (parts.length === 0) return null;
+  const text = parts.join(" · ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
 function trackEnds(joins: number): string {
@@ -154,8 +185,8 @@ function gestureView(drag: GestureView): HintView {
     case "box":
       return {
         tone: "select",
-        title: "Box select",
-        detail: `${tallyText(drag)} inside`,
+        title: drag.rule === "side" ? "Select one side" : "Box select",
+        detail: `${tallyText(drag)} ${BOX_RULE_TEXT[drag.rule]}`,
         hints: [gesture("Release", "select them"), key("cancel", "cancel")],
       };
     case "move":
@@ -481,7 +512,11 @@ function outOfStepText(offJointStuds: number): string {
   return `the other track is ${studs} ${studs === "1" ? "stud" : "studs"} out of step, so it can't join both`;
 }
 
-function heldPieceView(track: TrackView): HintView | null {
+function snappingOff(snapshot: EditorSnapshot): boolean {
+  return snapshot.engine.layout.state === "failed";
+}
+
+function heldPieceView(track: TrackView, unsnapped: boolean): HintView | null {
   const held = track.held;
   if (!held) return null;
   const { blocked } = held;
@@ -493,10 +528,12 @@ function heldPieceView(track: TrackView): HintView | null {
         ? "attaches exactly"
         : null;
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
+  const notes = [unsnapped ? TRACK_SNAPPING_OFF : null, fit, outOfStep, held.otherBrush].filter(
+    (note) => note !== null,
+  );
   const shown = withTableFit(
     {
-      tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
+      tone: blocked ? "warn" : outOfStep !== null || unsnapped ? "caution" : "place",
       title: `Holding ${held.label}`,
       detail: notes.length > 0 ? notes.join("; ") : null,
     },
@@ -717,12 +754,21 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
   const kept = MODE_NAMES[snapshot.placementMode].toLowerCase();
   if (snapshot.placementModeOverride) return [click, holdAlt(`${kept} again`, true)];
   const turning = feedback?.lines.some((placementLine) => !unturned(placementLine)) ?? false;
+  const rotate = key("rotate", turning ? "turn to snap" : "rotate");
+  if (snapshot.keyboardCursor !== null) {
+    return [
+      key("cursor-commit", feedback?.tone === "refused" ? "refused here" : "place here"),
+      key("cursor-forward", "move"),
+      rotate,
+      key("cancel", "hide the cursor"),
+    ];
+  }
   const other = MODE_NAMES[otherPlacementMode(snapshot.placementMode)].toLowerCase();
   return [
     click,
     gesture("Drag", "fill an area"),
-    key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
-    key("rotate", turning ? "turn to snap" : "rotate"),
+    key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
+    rotate,
     key("toggle-placement-mode", other),
     holdAlt(`${other} while held`, false),
     key("open-palette", "another part"),
@@ -732,6 +778,25 @@ function placeHints(snapshot: EditorSnapshot, feedback: PlacementFeedback | null
 
 function filledSpeech(filled: Omit<HintView, "hints">): ToolSpeech {
   return { verdict: [filled.title, filled.detail].filter(Boolean).join(". "), turn: null };
+}
+
+function cursorText(snapshot: EditorSnapshot): string | null {
+  const cell = snapshot.keyboardCursor;
+  if (cell === null) return null;
+  return `cursor at ${cell.x / STUD_LDU + 0}, ${cell.z / STUD_LDU + 0} studs`;
+}
+
+function selectDetail(snapshot: EditorSnapshot): string | null {
+  const parts = [selectionFilterText(snapshot.selectionFilter), cursorText(snapshot)].filter(
+    (part) => part !== null,
+  );
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
+function withCursor(snapshot: EditorSnapshot, verdict: string | null): string | null {
+  const cursor = cursorText(snapshot);
+  if (verdict === null || cursor === null) return verdict;
+  return `${cursor.charAt(0).toUpperCase()}${cursor.slice(1)}. ${verdict}`;
 }
 
 function placeView(snapshot: EditorSnapshot, name: string): HintView {
@@ -746,24 +811,35 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const mode =
     feedback?.mode ??
     effectivePlacementMode(snapshot.placementMode, snapshot.placementModeOverride);
-  const degrees = `${snapshot.ghostRot * DEGREES_PER_QUARTER_TURN}°`;
+  const shownRot = snapshot.hover?.placement?.pose.rot ?? snapshot.ghostRot;
+  const degrees = `${shownRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
   const said = lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
+  const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
   const tone =
-    feedback?.tone === "refused" ? "warn" : feedback?.tone === "warns" ? "caution" : "place";
+    feedback?.tone === "refused"
+      ? "warn"
+      : feedback?.tone === "warns" || unsnapped
+        ? "caution"
+        : "place";
   return {
     tone,
     title,
-    detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
+    detail: [MODE_NAMES[mode], degrees, ...(unsnapped ? [TRACK_SNAPPING_OFF] : []), ...said].join(
+      " · ",
+    ),
     hints,
     busy: pending,
     waiting: lines.find(showsLate)?.text ?? null,
     speech: {
-      verdict: feedback
-        ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
-        : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      verdict: withCursor(
+        snapshot,
+        feedback
+          ? verdictSpeech(feedback, `${MODE_NAMES[mode]}, ${degrees}`)
+          : unhoveredSpeech(snapshot, title, `${MODE_NAMES[mode]}, ${degrees}`),
+      ),
       turn: turn ? lineText(turn) : null,
     },
   };
@@ -798,7 +874,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           ...fillingView(snapshot.fillDraft, name),
           hints: [
-            key("cycle-fill-grid", `${snapshot.fillGridStuds}-stud grid`),
+            key("cycle-fill-grid", fillGridText(snapshot.fillGridStuds)),
             key("rotate", "rotate"),
             key("cancel", "cancel"),
           ],
@@ -826,7 +902,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       if (drag && track) {
         return { ...dragView(drag, track), hints: [key("select-tool", "stop drawing")] };
       }
-      const holding = track ? heldPieceView(track) : null;
+      const holding = track ? heldPieceView(track, snappingOff(snapshot)) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track);
@@ -924,7 +1000,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: `${tallyText(selection.tally)} selected`,
-          detail: snapshot.selectionRefusal ?? snapshot.selectionNote,
+          detail:
+            snapshot.selectionRefusal ??
+            snapshot.selectionNote ??
+            opensNote(snapshot.selectionOpensJoins),
           hints: [
             gesture("Drag one", "move them all"),
             gesture("Shift-click", "add or take out"),
@@ -945,9 +1024,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            (primary.kind === "track"
-              ? "laid track"
-              : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`),
+            `${primary.kind === "track" ? "laid track" : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`}${opensText(snapshot.selectionOpensJoins)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),
@@ -965,15 +1042,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       return {
         tone: snapshot.selectionRefusal === null ? "idle" : "warn",
         title: "Select",
-        detail: snapshot.selectionRefusal,
-        hints: [
-          gesture("Click", "select"),
-          gesture("Drag", "box-select"),
-          key("paste", "paste"),
-          key("open-palette", "find a part"),
-          key("draw-track", "draw track"),
-          key("show-shortcuts", "all shortcuts"),
-        ],
+        detail: snapshot.selectionRefusal ?? selectDetail(snapshot),
+        hints:
+          snapshot.keyboardCursor === null
+            ? [
+                gesture("Click", "select"),
+                gesture("Drag", "box-select"),
+                key("paste", "paste"),
+                key("open-palette", "find a part"),
+                key("draw-track", "draw track"),
+                key("show-shortcuts", "all shortcuts"),
+              ]
+            : [
+                key("cursor-commit", "select here"),
+                key("cursor-forward", "move the cursor"),
+                key("select-next", "next"),
+                key("cancel", "hide the cursor"),
+              ],
       };
     }
     default: {

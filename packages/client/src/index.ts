@@ -102,6 +102,13 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./edit/selection-filter.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
@@ -124,7 +131,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
-export type { FillView } from "./edit/fill-tool.ts";
+export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
@@ -166,6 +173,7 @@ export {
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -176,6 +184,7 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -252,6 +261,7 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
   type ISheetSets,
@@ -286,8 +296,10 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
   PlacementKey,
   PlanCheck,
@@ -300,8 +312,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,
@@ -327,6 +341,7 @@ export {
   SIM_CLIENT,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
@@ -334,12 +349,18 @@ export {
   LAYOUT_SIZE,
   LAYER_SERVICE,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   SCALE_BAR,
   SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export type {
+  ISwitchRoutes,
+  SwitchRouteLegView,
+  SwitchRoutesView,
+} from "./trains/switch-routes.ts";
 export type {
   IShowcase,
   PictureScale,
@@ -356,6 +377,7 @@ export type {
   PlaySwitchView,
   PlayTrainView,
 } from "./play/train-play.ts";
+export { followTrain, followUntilFramed } from "./play/follow-camera.ts";
 export type {
   IStarterWorlds,
   StarterShelfStatus,
@@ -454,6 +476,25 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasDrag,
+  type DragKind,
+  type IInputController,
+  type InputMode,
+  type InputShell,
+  type InputSnapshot,
+  type KeyPress,
+  type KeyRoute,
+  type Marquee,
+  type PointerInput,
+  type RunnableCommandId,
+} from "./input/input-controller.ts";
+export {
+  LAYOUT_FOCUS,
+  type ControlRole,
+  type FocusOrigin,
+  type KeyFocus,
+} from "./input/key-focus.ts";
+export {
   modelImportText,
   modelImportWarns,
   replaceOfferText,
@@ -481,6 +522,7 @@ export {
   TOO_STEEP,
   libraryPieceEndText,
   lowClearanceText,
+  selectionFilterText,
   tallyText,
   toolHints,
   unjoinedText,
@@ -525,7 +567,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";
@@ -573,6 +615,8 @@ export type {
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
+  PaletteTrackCategories,
+  HiddenThirdPartyMatches,
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -616,6 +660,9 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogListing } from "./catalog/catalog-listing.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
 export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,

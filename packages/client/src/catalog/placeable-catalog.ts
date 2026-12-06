@@ -36,7 +36,7 @@ import {
   type BundleModelEntry,
   type NotDrawnSection,
 } from "@brr/schema/bundle";
-import { importRef, type ImportedFile } from "@brr/schema/world";
+import { IMPORT_REF_PREFIX, importRef, type ImportedFile } from "@brr/schema/world";
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { FrameSource } from "../edit/frame-variant.ts";
@@ -64,11 +64,13 @@ import { studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
 import { withStuds } from "../scene/stud-stream.ts";
 import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
+import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
 import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
+import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
 import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
@@ -103,6 +105,8 @@ export interface CatalogItemView {
   readonly unverified?: true;
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
+  readonly trackBrush?: string;
+  readonly listing?: CatalogListing;
 }
 
 export interface SkippedCatalogModel {
@@ -203,6 +207,15 @@ interface ImportNaming {
   readonly officialSet: boolean;
 }
 
+interface ResolvedListing {
+  readonly label: string;
+  readonly shortLabel: string | null;
+  readonly color: CatalogColorView | null;
+  readonly numbered: NumberedName | null;
+  readonly officialSet: boolean;
+  readonly listing?: CatalogListing;
+}
+
 interface SkippedModel extends SkippedCatalogModel {
   readonly credit: ModelCredit;
 }
@@ -228,6 +241,10 @@ interface AddedPlaceable {
   readonly credit: ModelCredit;
   readonly slot: CatalogSlot;
 }
+
+type ImportedParts = Pick<ImportResult, "partIds" | "compiled"> & {
+  readonly fileInstanceCount: number;
+};
 
 type PlacedSource = Pick<
   PlacedImport,
@@ -372,6 +389,22 @@ function lazySlot(
   };
 }
 
+type ItemPart = NonNullable<ReturnType<typeof partOfItem>>;
+
+function trackPieceParts({
+  catalogParts,
+  trackCatalog,
+}: Pick<BundleIndex, "catalogParts" | "trackCatalog">): ReadonlyMap<string, ItemPart> {
+  const laidColor = new Map(catalogParts.map((part) => [part.id, part.displayColor?.ldraw]));
+  return new Map(
+    trackCatalog.pieces.flatMap((piece) => {
+      const ldrawColor = laidColor.get(piece.part);
+      if (ldrawColor === undefined) return [];
+      return [[`${TRACK_PIECE_PREFIX}${piece.id}`, { partId: piece.part, ldrawColor }]];
+    }),
+  );
+}
+
 @injectable()
 export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly listeners = new Set<() => void>();
@@ -390,6 +423,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   };
   private slots: CatalogSlot[] = [];
   private movedRefs: ReadonlyMap<string, string> = new Map();
+  private trackPieceParts: ReadonlyMap<string, ItemPart> = new Map();
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private studMeshes: ReadonlyArray<PartMesh> = [];
   private trainRefIds: ReadonlyArray<number> = [];
@@ -434,6 +468,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     ]);
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
+    this.trackPieceParts = trackPieceParts(index);
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
     this.studMeshes = studPrimitiveMeshes(studPrimitives);
     this.meshes = new PartMeshStream(this.loader, this.backend, palette, index.lod, (progress) => {
@@ -667,7 +702,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
-    const item = partOfItem(itemId);
+    const item = partOfItem(itemId) ?? this.trackPieceParts.get(itemId) ?? null;
     const palette = this.requirePalette();
     const partIndex = item ? palette.indexOf(item.partId) : -1;
     const part = palette.parts[partIndex];
@@ -865,7 +900,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const added = await this.addPlaceable(file, model, result, naming);
+    const parts = { ...result, fileInstanceCount: result.report.instanceCount };
+    const added = await this.addPlaceable(file, model, parts, naming);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
@@ -875,7 +911,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private addPlaceable(
     file: LibraryImport,
     model: PlacementModel,
-    parts: Pick<ImportResult, "partIds" | "compiled">,
+    parts: ImportedParts,
     naming: ImportNaming,
   ): Promise<AddedPlaceable> {
     return this.requests.adopt(
@@ -887,7 +923,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private adoptPlaceable(
     file: LibraryImport,
     model: PlacementModel,
-    parts: Pick<ImportResult, "partIds" | "compiled">,
+    parts: ImportedParts,
     set: PartBundle,
     { label, officialSet }: ImportNaming,
   ): AddedPlaceable {
@@ -901,12 +937,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       sections: model.sections,
     };
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
-    const author = model.sections[0]?.author.trim() ?? "";
-    const numbered =
-      file.number === PLAIN_NUMBER
-        ? null
-        : { name: label, number: file.number, ...(author === "" ? {} : { author }) };
-    const listed = numbered === null ? label : numberedText(numbered);
+    const listing = this.listingOf(file, model, parts, set, { label, officialSet });
+    const { numbered } = listing;
+    const listed = numbered === null ? listing.label : numberedText(numbered);
     const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
@@ -923,13 +956,86 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
-      shelf: YOUR_MODELS,
+      shelf: listing.listing === undefined ? YOUR_MODELS : null,
+      ...(listing.shortLabel === null ? {} : { shortLabel: listing.shortLabel }),
+      ...(listing.color === null ? {} : { color: listing.color }),
+      ...(listing.listing === undefined ? {} : { listing: listing.listing }),
       ...(numbered === null ? {} : { numbered }),
-      ...(officialSet ? { officialSet } : {}),
+      ...(listing.officialSet ? { officialSet: true } : {}),
     };
     const slot = { ...plain, view };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot };
+  }
+
+  private listingOf(
+    file: LibraryImport,
+    model: PlacementModel,
+    parts: ImportedParts,
+    set: PartBundle,
+    naming: ImportNaming,
+  ): ResolvedListing {
+    const titles = new Map(set.parts.map((part) => [part.id, part.title]));
+    const facts = importListing({
+      text: STUDIO_FILE.test(file.name) ? null : new TextDecoder().decode(file.bytes),
+      partIds: parts.partIds,
+      instanceCount: parts.fileInstanceCount,
+      ldrawColor: model.ldrawColor,
+      titleOf: (partId) => titles.get(partId),
+      colorOf: (code) => this.bundleColors.find((color) => color.code === code),
+    });
+    const author = model.sections[0]?.author.trim() ?? "";
+    const asFile = (label: string): ResolvedListing => ({
+      label,
+      shortLabel: null,
+      color: null,
+      numbered:
+        file.number === PLAIN_NUMBER
+          ? null
+          : { name: label, number: file.number, ...(author === "" ? {} : { author }) },
+      officialSet: naming.officialSet,
+    });
+    switch (facts.kind) {
+      case "file":
+        return asFile(naming.label);
+      case "part":
+        if (this.slots.some((slot) => slot.id === facts.item)) return asFile(naming.label);
+        return {
+          label: facts.label,
+          shortLabel: facts.shortLabel,
+          color: facts.color,
+          numbered: null,
+          officialSet: false,
+          listing: { kind: "part", item: facts.item },
+        };
+      case "generated":
+        return {
+          label: facts.label,
+          shortLabel: facts.label,
+          color: null,
+          numbered: null,
+          officialSet: false,
+          listing: { kind: "generated" },
+        };
+      case "variant": {
+        const source = this.slots.find((slot) =>
+          slot.id.startsWith(`${IMPORT_REF_PREFIX}${facts.sourceTag}`),
+        )?.view;
+        if (source === undefined) return asFile(facts.sourceName);
+        return {
+          label: source.label,
+          shortLabel: source.shortLabel,
+          color: source.color,
+          numbered: source.numbered ?? null,
+          officialSet: source.officialSet === true,
+          listing: { kind: "variant", item: catalogItemOf(source) },
+        };
+      }
+      default: {
+        const unhandled: never = facts;
+        throw new Error(`unhandled import listing ${String(unhandled)}`);
+      }
+    }
   }
 
   private importedPlaceable(

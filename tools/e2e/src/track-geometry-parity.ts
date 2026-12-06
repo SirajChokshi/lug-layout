@@ -338,7 +338,7 @@ async function main(): Promise<void> {
     options: {
       wasm: {
         type: "string",
-        default: "../../target/wasm32-wasip1/release/brick_compile_wasm.wasm",
+        default: "../../packages/engine-wasm/dist/brick-compile.wasm",
       },
       native: { type: "string", default: "../../target/release/track-geometry" },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },

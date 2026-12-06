@@ -26,6 +26,11 @@ export interface LatticePoint {
   readonly z: number;
 }
 
+function asSmallInteger(value: number): number {
+  const whole = value | 0;
+  return whole === value ? whole : value;
+}
+
 function quarterTurn(turns: number): Rot90 {
   const turn = quarterTurned(0, turns);
   if (!isRot90(turn)) throw new Error(`${turns} quarter turns is not a quarter turn 0-3`);
@@ -113,10 +118,10 @@ export function relativePose<P extends PlacementPose>(pose: P, frame: PlacementP
   const dz = pose.z - frame.z;
   return {
     ...pose,
-    x: cos * dx + sin * dz + 0,
-    z: -sin * dx + cos * dz + 0,
-    yPlates: pose.yPlates - frame.yPlates,
-    rot: quarterTurned(pose.rot, -frame.rot),
+    x: asSmallInteger(cos * dx + sin * dz),
+    z: asSmallInteger(-sin * dx + cos * dz),
+    yPlates: asSmallInteger(pose.yPlates - frame.yPlates),
+    rot: asSmallInteger(quarterTurned(pose.rot, -frame.rot)),
   };
 }
 
@@ -140,7 +145,7 @@ function insideQuad(quad: Float64Array, x: number, z: number): boolean {
   return !(positive && negative);
 }
 
-function quadArea(quad: Float64Array): number {
+function signedTwiceArea(quad: Float64Array): number {
   let twiceArea = 0;
   for (let corner = 0; corner < QUAD_CORNERS; corner++) {
     const next = (corner + 1) % QUAD_CORNERS;
@@ -148,7 +153,42 @@ function quadArea(quad: Float64Array): number {
       (quad[corner * 2] ?? 0) * (quad[next * 2 + 1] ?? 0) -
       (quad[next * 2] ?? 0) * (quad[corner * 2 + 1] ?? 0);
   }
-  return Math.abs(twiceArea) / 2;
+  return twiceArea;
+}
+
+function quadArea(quad: Float64Array): number {
+  return Math.abs(signedTwiceArea(quad)) / 2;
+}
+
+function boxOutsideEdge(quad: Float64Array, corner: number, winding: number, box: WorldBox) {
+  return (
+    sideOf(quad, corner, box.minX, box.minZ) * winding < 0 &&
+    sideOf(quad, corner, box.maxX, box.minZ) * winding < 0 &&
+    sideOf(quad, corner, box.maxX, box.maxZ) * winding < 0 &&
+    sideOf(quad, corner, box.minX, box.maxZ) * winding < 0
+  );
+}
+
+export function footprintTouches(quad: Float64Array, box: WorldBox): boolean {
+  const winding = Math.sign(signedTwiceArea(quad));
+  if (winding === 0) return false;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < QUAD_CORNERS; corner++) {
+    const x = quad[corner * 2] ?? 0;
+    const z = quad[corner * 2 + 1] ?? 0;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  if (maxX < box.minX || minX > box.maxX || maxZ < box.minZ || minZ > box.maxZ) return false;
+  for (let corner = 0; corner < QUAD_CORNERS; corner++) {
+    if (boxOutsideEdge(quad, corner, winding, box)) return false;
+  }
+  return true;
 }
 
 export function footprintInside(quad: Float64Array, box: WorldBox): boolean {
