@@ -1,5 +1,11 @@
 import { CHUNK_LDU, MM_PER_STUD, STUD_LDU, lduFromMm, mmFromLdu } from "@brr/math";
-import type { AisleSide, ObstacleKind, TableTypeRecordV2 } from "@brr/schema/world";
+import type {
+  AisleSide,
+  EndMark,
+  MarkedEndV2,
+  ObstacleKind,
+  TableTypeRecordV2,
+} from "@brr/schema/world";
 
 export interface MmRect {
   readonly x: number;
@@ -43,10 +49,18 @@ export type VenueList = keyof VenueItems;
 
 export type PlanVenue = { readonly [L in VenueList]: ReadonlyArray<VenueItems[L]> };
 
+export type TablePair = readonly [number, number];
+
+export type MarkedEnd = Readonly<MarkedEndV2>;
+
+export type { EndMark };
+
 export interface PlanFootprint extends PlanVenue {
   readonly roomWidthMm: number;
   readonly roomDepthMm: number;
   readonly tables: ReadonlyArray<PlanTable>;
+  readonly joinedTables?: ReadonlyArray<TablePair>;
+  readonly markedEnds?: ReadonlyArray<MarkedEnd>;
 }
 
 export interface PlanRegion {
@@ -191,6 +205,7 @@ export function regionAround(region: PlanRegion, rect: LduRect): PlanRegion {
   return {
     ...shifted,
     footprint: {
+      ...footprint,
       roomWidthMm: Math.max(
         footprint.roomWidthMm + shiftMmX,
         mmFromLdu(rect.maxX - regionOriginX(shifted)),
