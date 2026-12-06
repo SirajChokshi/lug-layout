@@ -1,7 +1,6 @@
 import { AssetStalledError } from "../asset-stalled-error.ts";
 import type { ILinkProgress } from "./link-progress.ts";
-
-export const LINK_SILENCE_LIMIT_MS = 55_000;
+import { LINK_SILENCE_LIMIT_MS } from "./silence-limit.ts";
 
 interface MarkedBody {
   readonly chunks: Uint8Array[];

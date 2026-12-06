@@ -82,7 +82,8 @@ footer {
   font-size: var(--text-small);
 }
 
-.editor {
+.editor,
+.startup-shell {
   --panel-gap: 8px;
   --left-column: 272px;
   --side-column: 320px;
@@ -506,6 +507,7 @@ footer {
 }
 
 .plan-glance,
+.deferred-glance,
 .road-joins-summary,
 .minimap-legend {
   min-width: 0;
@@ -2362,6 +2364,10 @@ footer a {
   color: var(--status-danger);
 }
 
+.world-discard {
+  margin-left: var(--space-3);
+}
+
 .minimap {
   flex-shrink: 0;
 }
@@ -2586,11 +2592,26 @@ footer a {
 }
 
 .play-panel,
+.deferred-play,
 .play-controls,
-.play-empty {
+.play-empty,
+.deferred-failure {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.deferred-glance {
+  color: var(--text-muted);
+}
+
+.deferred-failure {
+  align-items: flex-start;
+}
+
+.deferred-failure p {
+  margin: 0;
+  color: var(--status-danger);
 }
 
 .play-empty p {
@@ -2980,6 +3001,10 @@ footer a {
 .welcome .error {
   margin: 0 0 var(--space-6);
   color: var(--status-danger);
+}
+
+.welcome-discard {
+  margin: 0 0 var(--space-6);
 }
 
 .print-sheets {
