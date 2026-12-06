@@ -114,6 +114,24 @@
             "side": "crew"
           }
         ],
+        "joinedTables": [
+          [
+            2,
+            3
+          ]
+        ],
+        "markedEnds": [
+          {
+            "kind": "continues",
+            "x": -1280,
+            "z": 1920.2843137254902
+          },
+          {
+            "kind": "dead-end",
+            "x": -1253.4314575050762,
+            "z": 600
+          }
+        ],
         "obstacles": [
           {
             "name": "Pillar",
