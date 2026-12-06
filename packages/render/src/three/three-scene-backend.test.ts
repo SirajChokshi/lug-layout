@@ -5,22 +5,26 @@ import {
   type PartMesh,
   type StudPrimitiveAsset,
 } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
 import {
   Box3,
   Color,
   DirectionalLight,
+  InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBufferAttribute,
   Line2NodeMaterial,
   Matrix3,
+  MathNode,
   Matrix4,
   Mesh,
+  MeshStandardNodeMaterial,
   Object3D,
   OrthographicCamera,
   SRGBColorSpace,
+  UniformNode,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
@@ -28,7 +32,6 @@ import {
   type PerspectiveCamera,
   type Camera,
   type LineSegments,
-  type MeshStandardNodeMaterial,
   type Node,
   type WebGPURenderer,
 } from "three/webgpu";
@@ -45,6 +48,7 @@ import type {
   NeededMeshListener,
   PartPalette,
   PlanOverlay,
+  TrackEndKind,
   TrackEndMarker,
   WorldBox,
 } from "../scene-backend.ts";
@@ -60,13 +64,20 @@ import {
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
 import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
-import { finishIndexOf } from "../scene-backend.ts";
+import {
+  GHOST_PART_PLAIN,
+  GHOST_PART_REFUSED,
+  GHOST_PART_WARNED,
+  finishIndexOf,
+} from "../scene-backend.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
-import { studBasisIndexOf } from "./instance-page.ts";
+import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
+import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { StudMesh } from "./stud-mesh.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
+import { CAMERA_FOV_DEGREES } from "../scene-backend.ts";
 
 const LOOKED = new Float64Array(VIEW_FLOATS);
 
@@ -329,7 +340,7 @@ function frameDrawn(backend: ThreeSceneBackend): void {
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
-  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open" };
+  return { xLdu, yLdu: 0, zLdu, headingRadians: 0, kind: "open", widthLdu: null };
 }
 
 const VIEW_WIDTH_PX = 640;
@@ -419,6 +430,90 @@ it("draws a track end's arrow at its own size up close, and no shorter than 16 p
 
   expect({ tablePlan, closePlan }).toEqual({ tablePlan: 16, closePlan: 30 });
   expect(far3d).toBeGreaterThanOrEqual(16);
+});
+
+const LARGE_LAYOUT_LDU = 100 * CHUNK_LDU;
+const TRACK_WIDTH_LDU = 8 * STUD_LDU;
+const TRACK_END_KINDS: ReadonlyArray<TrackEndKind> = ["open", "target", "joinable", "gap"];
+
+function slotWorldAt(geometry: InstancedBufferGeometry, slot: number): Matrix4 {
+  return new Matrix4().fromArray(
+    [0, 1, 2, 3].flatMap((column) => {
+      const attribute = geometry.getAttribute(`slotWorld${column}`);
+      return [
+        attribute.getX(slot),
+        attribute.getY(slot),
+        attribute.getZ(slot),
+        attribute.getW(slot),
+      ];
+    }),
+  );
+}
+
+function drawnArrowBox(geometry: InstancedBufferGeometry): Box3 {
+  const slotPart = geometry.getAttribute("slotPart");
+  const positions = geometry.getAttribute("position");
+  const rims = geometry.getAttribute("vertexRim");
+  const vertexParts = geometry.getAttribute("vertexPart");
+  const box = new Box3();
+  for (let slot = 0; slot < geometry.instanceCount; slot++) {
+    const world = slotWorldAt(geometry, slot);
+    for (let vertex = 0; vertex < positions.count; vertex++) {
+      if (vertexParts.getX(vertex) !== slotPart.getX(slot)) continue;
+      const surface = new Vector3().fromBufferAttribute(positions, vertex);
+      const rim = new Vector3().fromBufferAttribute(rims, vertex).add(surface);
+      box.expandByPoint(surface.applyMatrix4(world)).expandByPoint(rim.applyMatrix4(world));
+    }
+  }
+  if (box.isEmpty()) throw new Error("no track end arrow is shown");
+  return box;
+}
+
+function screenLengthPx(camera: Camera, from: Vector3, to: Vector3): number {
+  const a = from.clone().project(camera);
+  const b = to.clone().project(camera);
+  return Math.hypot(((b.x - a.x) * VIEW_WIDTH_PX) / 2, ((b.y - a.y) * VIEW_HEIGHT_PX) / 2);
+}
+
+it("keeps a track end's marker, in every state's shape with its outline, no larger on screen than the track end it marks when a large layout is fitted in 3D or in the 2D plan, and at its own size up close", () => {
+  const backend = new ThreeSceneBackend();
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  const fittedEyeHeightLdu = LARGE_LAYOUT_LDU / 2 / Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
+  const onScreen = (look: () => void) => {
+    look();
+    const camera = backend["camera"];
+    const box = drawnArrowBox(drawnArrows(backend, camera));
+    const size = box.getSize(new Vector3());
+    const at = new Vector3(box.min.x, box.min.y, (box.min.z + box.max.z) / 2);
+    const arrowPx = Math.max(
+      screenLengthPx(camera, at, at.clone().setX(at.x + size.x)),
+      screenLengthPx(camera, at, at.clone().setZ(at.z + size.z)),
+    );
+    const endPx = screenLengthPx(camera, at, at.clone().setZ(at.z + TRACK_WIDTH_LDU));
+    return { arrowPx: Math.round(arrowPx), endPx: Math.round(endPx) };
+  };
+
+  const fitted = TRACK_END_KINDS.flatMap((kind) => {
+    backend.setTrackEnds([{ ...trackEnd(0), kind, widthLdu: TRACK_WIDTH_LDU }]);
+    return [
+      { kind, view: "3D", ...onScreen(() => showView(backend, 0, fittedEyeHeightLdu, 0, 0, 0, 1)) },
+      {
+        kind,
+        view: "plan",
+        ...onScreen(() =>
+          showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, LARGE_LAYOUT_LDU / 2),
+        ),
+      },
+    ];
+  });
+  backend.setTrackEnds([{ ...trackEnd(0), widthLdu: TRACK_WIDTH_LDU }]);
+  showView(backend, 0, VIEW_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const closeUp = trackEndArrowPx(backend);
+  backend.setTrackEnds([trackEnd(0)]);
+  const closeUpWithoutWidth = trackEndArrowPx(backend);
+
+  expect(fitted.filter(({ arrowPx, endPx }) => arrowPx === 0 || arrowPx > endPx)).toEqual([]);
+  expect(closeUp).toBe(closeUpWithoutWidth);
 });
 
 function edgeMarker(minX: number, minZ = 0): EdgeMarker {
@@ -1128,6 +1223,161 @@ it("keeps a held glow-in-the-dark part's glow in the ghost's emissive term and m
     "glows, amber past the stage",
     "no glow, amber past the stage",
   ]);
+});
+
+function stageAmberFactors(emissive: Node | null, stageShown: Node): Node[] {
+  const found: Node[] = [];
+  emissive?.traverse((node) => {
+    if (!(node instanceof MathNode) || node.method !== "mix" || !node.cNode) return;
+    const factors: Node[] = [];
+    node.cNode.traverse((factor) => factors.push(factor));
+    if (factors.includes(stageShown)) found.push(...factors);
+  });
+  return found;
+}
+
+interface InstanceAmber {
+  readonly color: number;
+  readonly kind: "part" | "stud";
+  readonly amber: boolean;
+}
+
+function ghostInstanceAmber(backend: ThreeSceneBackend): InstanceAmber[] {
+  const ghost: Object3D | undefined = backend["ghost"];
+  const stageShown = backend["ground"]["tableShown"];
+  const reads: InstanceAmber[] = [];
+  ghost?.traverse((object) => {
+    const onStud = object instanceof StudMesh;
+    if (!onStud && !(object instanceof ColorIndexedMesh)) return;
+    const factors = [object.material]
+      .flat()
+      .flatMap((material) =>
+        material instanceof MeshStandardNodeMaterial
+          ? stageAmberFactors(material.emissiveNode, stageShown)
+          : [],
+      );
+    let shared = factors.length > 0 ? 1 : 0;
+    for (const factor of factors) {
+      if (factor instanceof UniformNode && typeof factor.value === "number") shared *= factor.value;
+    }
+    const perPiece = factors.some(
+      (factor) => "property" in factor && factor.property === "userData.pieceStageAmber",
+    );
+    const pieceAmber: unknown = object.userData["pieceStageAmber"];
+    const pieceValues = pieceAmber instanceof InstancedBufferAttribute ? pieceAmber.array : null;
+    const colors = onStud
+      ? Array.from(
+          object.studBasisAndColorIndex.array,
+          (packed) => packed >>> STUD_COLOR_INDEX_SHIFT,
+        )
+      : Array.from(object.instanceColorIndex.array);
+    colors.forEach((color, i) => {
+      const piece = perPiece ? (pieceValues?.[i] ?? 0) : 1;
+      reads.push({ color, kind: onStud ? "stud" : "part", amber: shared * piece > 0 });
+    });
+  });
+  return reads;
+}
+
+function ghostStageAmber(backend: ThreeSceneBackend): string[] {
+  const reads = ghostInstanceAmber(backend).map(({ amber }) =>
+    amber ? "amber past the stage" : "no amber",
+  );
+  return [...new Set(reads)].toSorted();
+}
+
+it("never mixes the past-the-stage amber into a refused ghost, on any of its parts, while a fitting or warned ghost past the stage still takes it", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
+  backend.placeGhost(160, 0, 0, 0);
+  const amberWhen = (tone: "fits" | "warns" | "refused") => {
+    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    return ghostStageAmber(backend);
+  };
+
+  expect({
+    fits: amberWhen("fits"),
+    warns: amberWhen("warns"),
+    refused: amberWhen("refused"),
+    fitsAgain: amberWhen("fits"),
+  }).toEqual({
+    fits: ["amber past the stage"],
+    warns: ["amber past the stage"],
+    refused: ["no amber"],
+    fitsAgain: ["amber past the stage"],
+  });
+});
+
+const COLOR_NAMES = new Map([
+  [PLASTIC_RED, "red"],
+  [CHROME_SILVER, "chrome"],
+  [GLOW, "glow"],
+]);
+
+function dragPreview(colorIndex: Uint16Array): ChunkInstances {
+  return {
+    ...coloured(colorIndex),
+    studs: {
+      count: colorIndex.length,
+      primitiveIndex: new Uint8Array(colorIndex.length),
+      colorIndex,
+      matrices: Float32Array.from(Array.from(colorIndex, () => IDENTITY).flat()),
+    },
+  };
+}
+
+it("leaves the past-the-stage amber off each refused piece of a track drag, its studs too, and keeps it on the pieces that lay and the ones that warn, whatever their colours, while the drag sends no verdict", () => {
+  const backend = finishedPaletteBackend();
+  backend.setGround({
+    topYLdu: 0,
+    floorYLdu: -800,
+    grid: true,
+    table: { minX: -100, minZ: -100, maxX: 100, maxZ: 100 },
+  });
+  const marks = Uint8Array.of(GHOST_PART_REFUSED, GHOST_PART_PLAIN, GHOST_PART_WARNED);
+  const dragged = (refused: number, lays: number, warns: number) => {
+    backend.setGhost(dragPreview(Uint16Array.of(refused, lays, warns)), null, {
+      sprites: [],
+      parts: marks,
+      studs: marks,
+    });
+    backend.placeGhost(160, 0, 0, 0);
+    backend.setGhostVerdict(null);
+    return ghostInstanceAmber(backend)
+      .map(
+        ({ color, kind, amber }) =>
+          `${COLOR_NAMES.get(color)} ${kind}: ${amber ? "amber" : "no amber"}`,
+      )
+      .toSorted();
+  };
+
+  expect({
+    redRefused: dragged(PLASTIC_RED, GLOW, CHROME_SILVER),
+    chromeRefused: dragged(CHROME_SILVER, PLASTIC_RED, GLOW),
+  }).toEqual({
+    redRefused: [
+      "chrome part: amber",
+      "chrome stud: amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: no amber",
+      "red stud: no amber",
+    ],
+    chromeRefused: [
+      "chrome part: no amber",
+      "chrome stud: no amber",
+      "glow part: amber",
+      "glow stud: amber",
+      "red part: amber",
+      "red stud: amber",
+    ],
+  });
 });
 
 it("keeps chunk groups in chunk-key order whatever order they were built and rebuilt in", () => {

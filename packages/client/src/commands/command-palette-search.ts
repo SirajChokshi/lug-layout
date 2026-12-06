@@ -60,7 +60,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   private searched(): CommandPaletteSnapshot {
-    const { catalog, index } = this.catalog.snapshot();
+    const { catalog, findIndex: index } = this.catalog.snapshot();
     const recent = this.memory.snapshot().recents;
     const remote = this.catalogSearch.view();
     const placed = (items: ReadonlySet<string>) => this.editor.placedCopies(items);
