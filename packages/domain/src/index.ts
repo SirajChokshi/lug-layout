@@ -186,9 +186,15 @@ export {
   type TrackGraphIssue,
 } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
-export { pieceEnds, type PieceEnds, type PiecePlacement } from "./track/piece-ends.ts";
+export {
+  endYPlatesOf,
+  pieceEnds,
+  type PieceEnds,
+  type PiecePlacement,
+} from "./track/piece-ends.ts";
 export { TrackPaths } from "./track/track-paths.ts";
 export {
+  prepareInsertions,
   trackInsertions,
   type InsertionEnds,
   type TrackInsertion,
@@ -393,7 +399,12 @@ export {
   type TrackMove,
   type TrackPieceDef,
 } from "./track/track-pose.ts";
-export { runMoves, type TrackRun, type TrackSegment } from "./track/track-solver.ts";
+export {
+  prepareTurnSequences,
+  runMoves,
+  type TrackRun,
+  type TrackSegment,
+} from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
   solveClosure,
@@ -614,14 +625,43 @@ export type { MateFinder } from "./connect/mate-finder.ts";
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export {
+  CANDIDATE_GAP,
+  CANDIDATE_HEADING,
+  CANDIDATE_HEIGHT,
+  CANDIDATE_HELD,
+  CANDIDATE_JOINS,
+  CANDIDATE_PLACEMENT,
+  CANDIDATE_POSITION,
+  CANDIDATE_TARGET,
+  CANDIDATE_WORDS,
+  CONNECTOR_GROUP,
+  CONNECTOR_HEADING,
+  CONNECTOR_HEIGHT,
+  CONNECTOR_KIND,
+  CONNECTOR_POSITION,
+  CONNECTOR_WORDS,
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  MAX_CANDIDATES,
+  NO_ANCHOR,
+  NO_TARGET,
   type LayoutExportName,
   type LayoutExports,
+  type KernelCompletion,
+  type KernelJoin,
+  type KernelPose,
+  type KernelHeld,
+  type KernelHeldPart,
+  type KernelProposals,
+  type KernelRegion,
   type LayoutPluginInfo,
+  type PartLoad,
+  type Placing,
   type PluginLoad,
+  type SnapAim,
 } from "./layout-kernel.ts";
+export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
@@ -640,6 +680,7 @@ export {
   type TechnicColumns,
   type TechnicSet,
 } from "./technic-fit.ts";
+export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   VolumeIndex,
   FootprintGrid,
@@ -657,6 +698,7 @@ export {
   type VolumeHit,
 } from "./volume-index.ts";
 export {
+  PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,
