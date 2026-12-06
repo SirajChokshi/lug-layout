@@ -13462,6 +13462,61 @@ async function settledPins(editor: IEditor, frame: () => Promise<void>) {
   );
 }
 
+it("places my own module with empty Technic holes at once while the layout module is still loading, and once the module arrives re-hovers the copy held beside it with the pins that fit both holes, which its click adds", async () => {
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+    },
+  );
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await chosen(editor, module);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const whileLoading = {
+    queued: editor.snapshot().queuedPlacement !== null,
+    placed: groupedPoses(editor),
+  };
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const heldWhileLoading = toolHints(editor.snapshot()).detail;
+  arrival.resolve(await new TestLayoutKernelLoader().load());
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, module, pose);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const placed = groupedPoses(editor);
+
+  const pin = placed.find((line) => !line.startsWith(module))?.split(" ")[0] ?? "";
+  expect({ whileLoading, heldWhileLoading, hint, pose, placed }).toEqual({
+    whileLoading: { queued: false, placed: [`${module} 0,0 in none`] },
+    heldWhileLoading: "Magnetic · 0°",
+    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE}`,
+    pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
+    placed: [
+      `${module} 0,0 in none`,
+      `${module} 640,0 in 0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
+    ].toSorted(),
+  });
+});
+
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const plans = container.get(PLAN_SERVICE);
