@@ -150,7 +150,7 @@ async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: numb
   }));
 }
 
-test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back", async ({
+test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back without the refusals made in the showcase", async ({
   page,
 }) => {
   const built = await EditorPage.open(page);
@@ -187,13 +187,15 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await expect(editor).toHaveAttribute("data-showcase", "off");
   for (const panel of PANELS) await expect(page.locator(panel)).toBeVisible();
   await expect(page.locator(".showcase-bar")).toBeHidden();
+  const lineAfterLeaving = await page.locator(".tool-outcome").textContent();
 
   expect(editingLook.selectionPixels).toBeGreaterThan(0);
-  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels }).toEqual({
+  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels, lineAfterLeaving }).toEqual({
     camera: view,
     placements,
     mode: "select",
     selectionPixels: 0,
+    lineAfterLeaving: "",
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
 

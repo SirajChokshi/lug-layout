@@ -49,11 +49,12 @@ it(
       backend.rayThrough(0, 0, ray);
       return ray;
     });
+    const grounds = AIMS.map(([x, z]) => Float64Array.of(x, z));
     const aimedAt = (aim: number): number => {
       const ray = rays[aim];
-      const [x, z] = AIMS[aim] ?? [0, 0];
-      if (!ray) throw new Error(`no ray for aim ${aim}`);
-      return editor["aimedYPlates"](ray, x, z);
+      const ground = grounds[aim];
+      if (!ray || !ground) throw new Error(`no ray for aim ${aim}`);
+      return editor["aimedYPlates"](ray, ground);
     };
     await vi.waitFor(() => expect(AIMS.map((_, aim) => aimedAt(aim))).toEqual(LEVELS), {
       timeout: EXACT_AIM_ALLOCATION_TIMEOUT_MS,
