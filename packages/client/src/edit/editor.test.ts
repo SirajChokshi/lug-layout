@@ -6687,8 +6687,16 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return this.imports.get(sha256);
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    return [...this.imports.values()].flatMap((file) => (file.name === name ? [file.number] : []));
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const files = [...this.imports.values()];
+    return new Map(
+      names.map((name) => [
+        name,
+        files.flatMap((file) => (file.name === name ? [file.number] : [])),
+      ]),
+    );
   }
 }
 
@@ -10043,7 +10051,9 @@ it("keeps the number each file was listed with when it joined the library, after
   await placer(saving.editor, saving.backend)(second, 0, 0);
   await vi.waitFor(async () => {
     expect(repository.storedPlacements()).toBe(1);
-    expect(await repository.importNumbers(MY_TRACK_MODULE)).toHaveLength(2);
+    expect((await repository.importNumbers([MY_TRACK_MODULE])).get(MY_TRACK_MODULE)).toHaveLength(
+      2,
+    );
   });
   const imported = [listedLabel(saving.editor, first), listedLabel(saving.editor, second)];
 
