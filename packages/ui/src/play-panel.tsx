@@ -311,6 +311,20 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
           </label>
         </div>
       )}
+      {running && openEndsText(snapshot) !== null && (
+        <div className="play-open-ends">
+          <p data-open-ends={snapshot.openEnds}>{openEndsText(snapshot)}</p>
+          <label className="play-option">
+            <input
+              type="checkbox"
+              data-action="derail-at-open-ends"
+              checked={snapshot.derailAtOpenEnds}
+              onChange={(event) => play.setDerailAtOpenEnds(event.target.checked)}
+            />
+            Run off open ends
+          </label>
+        </div>
+      )}
       {running && snapshot.notice && <p className="play-error">{snapshot.notice}</p>}
       <TrainLists editor={editor} running={running} />
       {running && <RunningGearPanel gear={runningGear} />}
