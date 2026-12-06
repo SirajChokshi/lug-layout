@@ -37,6 +37,7 @@ function catalogItem(
 
 const PLATE = catalogItem("plate", "Baseplate 32 x 32, Green", 32, 32, GREEN);
 const IMPORTED = catalogItem("import:custom", "Custom_yard", 16, 8, null);
+const LARGE_YARD = catalogItem("import:large", "Large_yard", 120, 88, null);
 const EDITED: CatalogItemView = {
   ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
   numbered: { name: "Custom_yard", number: 2 },
@@ -152,14 +153,21 @@ describe("hotbar view", () => {
     ]);
   });
 
-  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it", () => {
+  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 model of the same size, which draws its shape, shrinks it to 32/120", () => {
     const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
     const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
+    const withLargeYard = hotbarWith(plateOnly, { item: LARGE_YARD.id, pick: LARGE_YARD.id });
     const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
       views.find(({ item }) => item === PLATE.id)?.footprint;
 
     expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
       plateShape(hotbarView(plateOnly, [PLATE])),
     );
+    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual({
+      studsWide: 32,
+      studsDeep: 32,
+      wideShare: 32 / 120,
+      deepShare: 32 / 120,
+    });
   });
 });
