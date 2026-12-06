@@ -2098,7 +2098,7 @@ function credited(credits: string) {
   };
 }
 
-it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt, and says the plan file leaves the train out", async () => {
+it("credits every imported file a world archive or plan file carries, with the library parts compiled for it, and the models of every train, in the exported CREDITS.txt, and says the plan file leaves the train out, though not the event it now holds", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4), HOPPER.slice(4)],
     new BundleDirectoryFetcher(),
@@ -2136,6 +2136,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   editor.chooseItem(null);
   await supportChecked(editor);
   await vi.waitFor(() => expect(plans.unmeasuredCount(show)).toBe(0), { timeout: 60_000 });
+  container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
   const repository = container.get(WORLD_REPOSITORY);
   const world = await repository.readArchive((await editor.exportWorld()).bytes);
   const plan = await editor.exportPlan(show);
@@ -2168,7 +2169,7 @@ it("credits every imported file a world archive or plan file carries, with the l
     status: "partly-applied",
     headline: `Saved plan "Show" to ${plan?.fileName ?? ""}, skipped 1 train`,
     detail:
-      "a plan file holds the plan's models and track only, so it leaves out 1 train; export the world (.brr.zip) to keep everything",
+      "a plan file holds the plan's models, track, print sheets and event, so it leaves out 1 train; export the world (.brr.zip) to keep everything",
   });
 }, 480_000);
 

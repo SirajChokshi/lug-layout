@@ -2292,10 +2292,8 @@ export class WorldSession implements IWorldSession {
     const plan = this.plans.regions.find((region) => region.id === planId);
     const trains = this.editedWorld().planTrainCount(planId);
     const tableTypes = this.plans.tableTypes.length;
-    const event = this.events.event() !== null;
     const leftOut = [
       ...(trains > 0 ? [`${trains} ${trains === 1 ? "train" : "trains"}`] : []),
-      ...(event ? ["the event details"] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
     ];
     const skipped: Change[] = [
