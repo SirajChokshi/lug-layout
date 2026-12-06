@@ -80,6 +80,7 @@ import {
 import { isCustomPartId, LevelCrossingFacts } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import crossingJson from "../../../../docs/verified-facts/level-crossing.json" with { type: "json" };
+import geometryFacts from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
 import {
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
@@ -18326,7 +18327,7 @@ it("gives every stud of a track drag's preview its own piece's mark, so the piec
 const AWAY_FROM_THE_ENDS: PlanPoint = [200, 400];
 const BRICK_AHEAD_LDU = 720;
 
-it("marks every open end, a user's own track file's among them, while a straight is held, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
+it("marks every open end, a user's own track file's among them, while a straight is held, each across the width of its own track, and highlights the nearest end it attaches to exactly, the next nearest when something blocks that one", async () => {
   const { editor, backend } = await startImportingEditor();
   const run = await importUserFile(
     editor,
@@ -18353,6 +18354,7 @@ it("marks every open end, a user's own track file's among them, while a straight
       joinable: backend.trackEnds
         .filter(({ kind }) => kind === "joinable")
         .map(({ xLdu, zLdu }) => [xLdu, zLdu]),
+      widths: [...new Set(backend.trackEnds.map(({ widthLdu }) => widthLdu))],
     };
   };
 
@@ -18366,11 +18368,38 @@ it("marks every open end, a user's own track file's among them, while a straight
   editor.chooseItem(straight);
   const blocked = shown();
 
+  const [width] = onTheFile.widths;
+  expect(width).toBeGreaterThan(0);
   expect({ onTheFile, afterLaying, blocked }).toEqual({
-    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]] },
-    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]] },
-    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]] },
+    onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]], widths: [width] },
+    afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
+    blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
   });
+}, 120_000);
+
+const NINE_VOLT_CROSSING_PART = "32087";
+
+it("gives every open end of a user's own 9V crossing, a track system with no straight, the width its track measures", async () => {
+  const measuredWidth = Number(
+    geometryFacts.rails.find(({ part }) => part === NINE_VOLT_CROSSING_PART)?.trackWidthLdu,
+  );
+  const { editor, backend } = await startImportingEditor();
+  const crossing = await importUserFile(
+    editor,
+    "my-crossing.ldr",
+    userRoadFile("my-crossing.ldr", [
+      `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${NINE_VOLT_CROSSING_PART}.dat`,
+    ]),
+  );
+  await placer(editor, backend)(crossing, 0, 0);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(...AWAY_FROM_THE_ENDS);
+  editor.pointerMove(0, 0);
+  const open = editor.dump().trackEnds;
+
+  expect(measuredWidth).toBeGreaterThan(0);
+  expect(open.length).toBeGreaterThan(0);
+  expect(backend.trackEnds.map(({ widthLdu }) => widthLdu)).toEqual(open.map(() => measuredWidth));
 }, 120_000);
 
 const TABLE_BASEPLATES_ACROSS = 9;
