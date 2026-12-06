@@ -1,5 +1,5 @@
 import type { Box, DrawItem, Paint, Point } from "./draw-list.ts";
-import type { SheetLayerId } from "./plan-drawing.ts";
+import { NOTE_PAINT, type SheetLayerId } from "./plan-drawing.ts";
 import type { LegendEntry } from "./sheet-blocks.ts";
 import { isMarker } from "@brr/domain";
 import { lduFromMm } from "@brr/math";
@@ -116,6 +116,7 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
   models: { label: "Model footprint", swatch: swatchRect(PAINTS.model) },
   track: { label: "Track piece outline", swatch: swatchRect(PAINTS.track) },
   ramps: { label: "Suggested ramp, not counted", swatch: swatchRect(PAINTS.ramp) },
+  notes: { label: "Zone, label or ruler", swatch: swatchRect(NOTE_PAINT) },
   dimensions: {
     label: "Dimension in studs and cm",
     swatch: (box) => [

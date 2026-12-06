@@ -21,7 +21,7 @@ const USERS_YARD = new URL(
 
 async function smartSwitch(editor: EditorPage): Promise<string | null> {
   return editor.page
-    .locator('section.track-height-panel [data-action="toggle-smart-track"]')
+    .locator('.track-tool-section [data-action="toggle-smart-track"]')
     .getAttribute("aria-pressed");
 }
 
@@ -59,19 +59,19 @@ test("with Smart track on, a stroke across laid track lays the 9V crossing in pl
   expect(await editor.toolHint()).toContain("would cross the track laid there");
 });
 
-test('the Track height panel says whether Smart track is on and what it does, S says so as it turns it off, and with it off a stroke across or pressed on a laid 6 Studs Wide run says "Smart track is off (S)"', async ({
+test('the Draw track section says whether Smart track is on and what it does, S says so as it turns it off, and with it off a stroke across or pressed on a laid 6 Studs Wide run says "Smart track is off (S)"', async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
   await editor.zoom(500);
   await editor.choose(SIX_WIDE_TRACK);
   const run = await editor.dragTrack({ x: -640, z: 0 }, { x: 640, z: 0 });
-  const panel = page.locator("section.track-height-panel");
+  const panel = page.locator(".track-tool-section");
   const toggle = panel.locator('[data-action="toggle-smart-track"]');
-  await expect(toggle).toHaveText("Smart track: on");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(panel).toContainText(SMART_TRACK_DOES);
   await editor.press("s");
-  await expect(toggle).toHaveText("Smart track: off");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator(".toast p")).toHaveText(SMART_TRACK_OFF);
   await editor.chooseTrackSystem(NINE_VOLT_TRACK);
   await expect(page.locator(`.palette [data-item="${TRACK_ITEM}"]`)).toHaveAttribute(
