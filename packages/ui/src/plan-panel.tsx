@@ -1,4 +1,5 @@
 import {
+  fillGridText,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -13,6 +14,7 @@ import {
   lduFromMm,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   studsText,
   type HeldItemView,
@@ -21,8 +23,10 @@ import {
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
+  type EndMark,
   type IssueSeverity,
   type IssueTally,
+  type MarkedEndView,
   type MmRect,
   type PlanIssue,
   type PlanRegion,
@@ -341,6 +345,12 @@ function RectFields({
   );
 }
 
+function reachFrom(plan: PlanRegion): string {
+  return plan.footprint.aisles.some((aisle) => aisle.side === "crew")
+    ? "a crew aisle"
+    : "a table edge you can stand at";
+}
+
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -430,7 +440,7 @@ const HOLD_TO_FILL = "Hold a baseplate";
 function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
   if (held === null) return "Fill tables";
   if (held.tables === "loading") return "Loading…";
-  return `Fill tables (${fillGridStuds}-stud grid)`;
+  return `Fill tables (${fillGridText(fillGridStuds)})`;
 }
 
 function FillTablesButton({
@@ -577,7 +587,42 @@ function TablesEditor({
       <p className="plan-meta" data-add-table-hint aria-live="polite" data-refused={refused}>
         {refused ? ADD_TABLE_FLOOR_FULL : ADD_TABLE_HINT}
       </p>
+      <TableJoints plan={plan} plans={plans} />
     </section>
+  );
+}
+
+function jointText(low: number, high: number, butted: boolean): string {
+  const tables = `Tables ${low} and ${high} are one top`;
+  return butted ? tables : `${tables}, though they don't touch now`;
+}
+
+function TableJoints({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+  const joints = plans.tableJoints(plan.id);
+  if (joints.length === 0) return null;
+  return (
+    <div className="plan-joints" aria-label="Table joints">
+      <h4>Joints between tables</h4>
+      <p className="plan-meta">
+        Butted tables are a seam unless they're one fixed top, like a shelf round a room&apos;s
+        corner. Tick the joints that are one top.
+      </p>
+      <ul className="plan-joint-list">
+        {joints.map(({ low, high, butted, oneTop }) => (
+          <li key={`${low}-${high}`} data-joint={`${low}-${high}`} data-one-top={oneTop}>
+            <label>
+              <input
+                type="checkbox"
+                name={`joint-${low}-${high}`}
+                checked={oneTop}
+                onChange={(event) => plans.joinTables(plan.id, low, high, event.target.checked)}
+              />{" "}
+              {jointText(low, high, butted)}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -982,11 +1027,28 @@ const PLAN_CHECKS = {
   trackSeam: { passing: "Track clear of seams", failing: "Track across seams" },
 } satisfies Record<CheckedRule, CheckWords>;
 
+const FOLDED_INTO: Partial<Record<CheckedRule, CheckedRule>> = { trackSeam: "seam" };
+
 function isCheckedRule(rule: string): rule is CheckedRule {
   return rule in PLAN_CHECKS;
 }
 
-const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS).filter(isCheckedRule);
+const CHECKED_RULES: ReadonlyArray<CheckedRule> = Object.keys(PLAN_CHECKS)
+  .filter(isCheckedRule)
+  .filter((rule) => FOLDED_INTO[rule] === undefined);
+
+function rulesOfCheck(check: CheckedRule): ReadonlyArray<CheckedRule> {
+  return [
+    check,
+    ...Object.keys(FOLDED_INTO)
+      .filter(isCheckedRule)
+      .filter((rule) => FOLDED_INTO[rule] === check),
+  ];
+}
+
+function checkIssues(byRule: IssuesByRule, check: CheckedRule): ReadonlyArray<PlanIssue> {
+  return rulesOfCheck(check).flatMap((rule) => byRule.get(rule) ?? NO_ISSUES);
+}
 
 const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
@@ -1015,7 +1077,7 @@ function failingRank({ tally }: CheckRow): number {
 }
 
 function checkRows(byRule: IssuesByRule): ReadonlyArray<CheckRow> {
-  return CHECKED_RULES.map((rule) => checkRow(rule, byRule.get(rule) ?? NO_ISSUES)).toSorted(
+  return CHECKED_RULES.map((rule) => checkRow(rule, checkIssues(byRule, rule))).toSorted(
     (a, b) => failingRank(a) - failingRank(b),
   );
 }
@@ -1025,6 +1087,17 @@ function verdictText(plans: IPlanService, planId: string, tally: IssueTally): st
   if (tally.errors + tally.warnings === 0) return "No errors yet";
   return issueTallyText(tally);
 }
+
+const END_MARK_ACTIONS: ReadonlyArray<readonly [EndMark, string]> = [
+  ["continues", "Continues to the next module"],
+  ["dead-end", "Dead end by design"],
+];
+
+function endMarkAction(kind: EndMark): string {
+  return END_MARK_ACTIONS.find(([mark]) => mark === kind)?.[1] ?? kind;
+}
+
+type MarkEnd = (issue: PlanIssue, kind: EndMark) => void;
 
 type PlanItem = NonNullable<PlanIssue["item"]>;
 
@@ -1126,11 +1199,13 @@ function IssueRow({
   selected,
   currentRow,
   onShow,
+  onMarkEnd,
 }: {
   readonly issue: PlanIssue;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onMarkEnd?: MarkEnd | undefined;
 }) {
   const { item } = issue;
   const current = coversExactly(selected, issue.placements);
@@ -1162,6 +1237,20 @@ function IssueRow({
         >
           {text}
         </button>
+      )}
+      {issue.end && onMarkEnd && (
+        <span className="plan-end-actions">
+          {END_MARK_ACTIONS.map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              data-action={`mark-end-${kind}`}
+              onClick={() => onMarkEnd(issue, kind)}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
       )}
     </li>
   );
@@ -1238,11 +1327,13 @@ function IssueRows({
   selected,
   currentRow,
   onShow,
+  onMarkEnd,
 }: {
   readonly issues: ReadonlyArray<PlanIssue>;
   readonly selected: ReadonlySet<string>;
   readonly currentRow: RefObject<HTMLButtonElement | null>;
   readonly onShow: ShowPlacements;
+  readonly onMarkEnd?: MarkEnd;
 }) {
   if (issues.length === 0) return null;
   return (
@@ -1255,6 +1346,7 @@ function IssueRows({
             selected={selected}
             currentRow={currentRow}
             onShow={onShow}
+            onMarkEnd={onMarkEnd}
           />
         ) : (
           <IssueGroupRow
@@ -1268,6 +1360,73 @@ function IssueRows({
         ),
       )}
     </ul>
+  );
+}
+
+function MarkedEnds({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+  const marks = plans.markedEnds(plan.id);
+  if (marks.length === 0) return null;
+  const { continues, deadEnds } = plans.markedEndCounts(plan.id);
+  return (
+    <div className="plan-marked-ends">
+      <p className="plan-note" data-ends-continue={continues} data-dead-ends={deadEnds}>
+        {counted(continues, "end continues", "ends continue")} to the next module ·{" "}
+        {counted(deadEnds, "dead end", "dead ends")} by design
+      </p>
+      <ul className="plan-marked-list">
+        {marks.map((mark) => (
+          <MarkedEndRow key={`${mark.x}:${mark.z}`} plan={plan} plans={plans} mark={mark} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function MarkedEndRow({
+  plan,
+  plans,
+  mark,
+}: {
+  readonly plan: PlanRegion;
+  readonly plans: IPlanService;
+  readonly mark: MarkedEndView;
+}) {
+  const other: EndMark = mark.kind === "continues" ? "dead-end" : "continues";
+  const what = mark.kind === "continues" ? "Continues to the next module" : "Dead end by design";
+  return (
+    <li data-marked-end={mark.kind} data-stale={mark.stale}>
+      <span>
+        {what} at {planPointText(plan, mark.x, mark.z)}
+        {mark.stale ? ": no track end is there now, so the end is reported again" : ""}
+      </span>
+      <span className="plan-end-actions">
+        <button
+          type="button"
+          data-action={`mark-end-${other}`}
+          onClick={() => plans.markEnd(plan.id, mark, other)}
+        >
+          {endMarkAction(other)}
+        </button>
+        <button
+          type="button"
+          data-action="unmark-end"
+          onClick={() => plans.markEnd(plan.id, mark, null)}
+        >
+          Unmark
+        </button>
+      </span>
+    </li>
+  );
+}
+
+function OneTopNote({ plan, plans }: { readonly plan: PlanRegion; readonly plans: IPlanService }) {
+  const oneTop = plans.tableJoints(plan.id).filter((joint) => joint.butted && joint.oneTop).length;
+  if (oneTop === 0) return null;
+  return (
+    <p className="plan-note" data-one-top-joints={oneTop}>
+      {oneTop === 1 ? "1 joint between tables is" : `${oneTop} joints between tables are`} one top,
+      so not a seam
+    </p>
   );
 }
 
@@ -1323,13 +1482,14 @@ function PlanChecks({
   camera,
   editor,
   plans,
-  planId,
+  plan,
 }: {
   readonly camera: IEditorCamera;
   readonly editor: IEditor;
   readonly plans: IPlanService;
-  readonly planId: string;
+  readonly plan: PlanRegion;
 }) {
+  const planId = plan.id;
   const issues = plans.issues(planId);
   const tally = issueTally(issues);
   const unmeasured = plans.unmeasuredCount(planId);
@@ -1346,6 +1506,9 @@ function PlanChecks({
     editor.selectPlacements(placements);
     const selection = editor.snapshot().selection;
     if (selection) camera.focus(boxInContext(selection.box));
+  };
+  const markEnd: MarkEnd = (issue, kind) => {
+    if (issue.end) plans.markEnd(planId, issue.end, kind);
   };
   return (
     <section className="plan-section" aria-label="Plan issues" ref={section}>
@@ -1378,11 +1541,14 @@ function PlanChecks({
           >
             <span className={tallyClass(counts)}>{issueTallyText(counts)}</span> {words}
             {rule === "seam" && <SeamsMet tally={plans.seamTally(planId)} />}
+            {rule === "seam" && <OneTopNote plan={plan} plans={plans} />}
+            {rule === "trackOpenEnd" && <MarkedEnds plan={plan} plans={plans} />}
             <IssueRows
               issues={ruleIssues}
               selected={selected}
               currentRow={currentRow}
               onShow={show}
+              {...(rule === "trackOpenEnd" ? { onMarkEnd: markEnd } : {})}
             />
           </li>
         ))}
@@ -1483,6 +1649,16 @@ function ActivePlan({
           />
         </div>
       </PlanEdits>
+      <label className="plan-reach-toggle">
+        <input
+          type="checkbox"
+          name="show-reach"
+          checked={plans.reachShown()}
+          onChange={(event) => plans.showReach(event.target.checked)}
+        />{" "}
+        Shade the reach band on the 2D plan: blue within {plan.maxReachMm} mm of {reachFrom(plan)}.
+        What&apos;s beyond it is always shaded orange.
+      </label>
       <p className="plan-meta">
         {counted(plans.insideCount(plan.id), "placement", "placements")} in this plan ·{" "}
         {plans.sandboxCount()} in the sandbox
@@ -1501,7 +1677,7 @@ function ActivePlan({
           Delete plan
         </button>
       </div>
-      <PlanChecks camera={camera} editor={editor} plans={plans} planId={plan.id} />
+      <PlanChecks camera={camera} editor={editor} plans={plans} plan={plan} />
       <PlanEdits readOnly={readOnly}>
         <TableLibrary editor={editor} plans={plans} planId={plan.id} armedType={armedType} />
         <TablesEditor

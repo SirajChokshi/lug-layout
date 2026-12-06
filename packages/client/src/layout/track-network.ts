@@ -26,6 +26,7 @@ export interface ITrackNetwork extends TrackNetworkIndex {
 const JOURNAL_INSERT = 0;
 const JOURNAL_REMOVE = 1;
 const JOURNAL_REMOVE_OWNER = 2;
+const JOURNAL_WITHDRAW_OWNER = 3;
 const JOURNAL_WORDS = 3;
 
 interface Journal {
@@ -70,6 +71,7 @@ export class TrackNetworkService implements ITrackNetwork {
       if (kind === JOURNAL_INSERT && member) next.insert(member);
       else if (kind === JOURNAL_REMOVE) next.remove(owner, journal.words[at + 2] ?? 0);
       else if (kind === JOURNAL_REMOVE_OWNER) next.removeOwner(owner);
+      else if (kind === JOURNAL_WITHDRAW_OWNER) next.withdrawOwner(owner);
     }
     this.index = next;
     this.journal = null;
@@ -97,7 +99,7 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   syncLaid(members: ReadonlyArray<NetworkMember>): void {
-    this.removeOwner(LAID_TRACK_OWNER);
+    this.withdrawOwner(LAID_TRACK_OWNER);
     for (const member of members) {
       if (member.owner !== LAID_TRACK_OWNER) {
         throw new RangeError(`laid track member ${member.owner}:${member.piece} isn't laid`);
@@ -141,6 +143,12 @@ export class TrackNetworkService implements ITrackNetwork {
     const removed = this.index.removeOwner(owner);
     if (this.journal) this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
     return removed;
+  }
+
+  withdrawOwner(owner: number): number {
+    const withdrawn = this.index.withdrawOwner(owner);
+    if (this.journal) this.journaled(JOURNAL_WITHDRAW_OWNER, null, owner, 0);
+    return withdrawn;
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
