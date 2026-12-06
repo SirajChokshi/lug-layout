@@ -450,6 +450,7 @@ export function EditorApp({
             onShellCommand={runShellCommand}
           />
           <ViewControls
+            editor={editor}
             camera={camera}
             snapshot={snapshot}
             compact={layout !== "wide"}
