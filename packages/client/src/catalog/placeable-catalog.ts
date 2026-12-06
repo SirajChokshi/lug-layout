@@ -108,6 +108,7 @@ export interface CatalogItemView {
   readonly trackBrushes?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
+  readonly planSketch?: string;
 }
 
 export interface SkippedCatalogModel {
