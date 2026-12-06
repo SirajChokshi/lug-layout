@@ -102,6 +102,13 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./edit/selection-filter.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
@@ -342,6 +349,7 @@ export {
   LAYOUT_SIZE,
   LAYER_SERVICE,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   SCALE_BAR,
   SHOWCASE,
@@ -468,6 +476,25 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasDrag,
+  type DragKind,
+  type IInputController,
+  type InputMode,
+  type InputShell,
+  type InputSnapshot,
+  type KeyPress,
+  type KeyRoute,
+  type Marquee,
+  type PointerInput,
+  type RunnableCommandId,
+} from "./input/input-controller.ts";
+export {
+  LAYOUT_FOCUS,
+  type ControlRole,
+  type FocusOrigin,
+  type KeyFocus,
+} from "./input/key-focus.ts";
+export {
   modelImportText,
   modelImportWarns,
   replaceOfferText,
@@ -495,6 +522,7 @@ export {
   TOO_STEEP,
   libraryPieceEndText,
   lowClearanceText,
+  selectionFilterText,
   tallyText,
   toolHints,
   unjoinedText,
@@ -587,6 +615,8 @@ export type {
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
+  PaletteTrackCategories,
+  HiddenThirdPartyMatches,
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
