@@ -17,6 +17,7 @@ import {
   posedBox,
   writePosedBox,
   type CarriedTrackSource,
+  type PlanPose,
 } from "./placed-chunks.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
 import { PlanShapes } from "./plan-shapes.ts";
@@ -188,7 +189,38 @@ export class HeldPlanCheck {
     pose.z = z;
     pose.yPlates = yPlates;
     pose.rot = rot;
-    this.evaluate(placeable, regions);
+    this.issues.length = 0;
+    this.tally.clear();
+    this.collect(placeable, regions);
+    this.tallyIssues();
+    return this.recall();
+  }
+
+  hintsForGroup(
+    models: ReadonlyArray<{ readonly placeable: Placeable }>,
+    poses: ReadonlyArray<PlanPose | undefined>,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): ReadonlyArray<HeldPlanHint> {
+    const { pose } = this;
+    this.placeable = null;
+    this.regions = null;
+    this.issues.length = 0;
+    this.tally.clear();
+    for (let member = 0; member < models.length; member++) {
+      const model = models[member];
+      const at = poses[member];
+      if (model === undefined || at === undefined) continue;
+      pose.x = at.x;
+      pose.z = at.z;
+      pose.yPlates = at.yPlates;
+      pose.rot = at.rot;
+      this.collect(model.placeable, regions);
+    }
+    this.tallyIssues();
+    return this.recall();
+  }
+
+  private recall(): ReadonlyArray<HeldPlanHint> {
     const { tally, shownMm } = this;
     if (tally.matches(this.hints, shownMm, SHOWN_NOW)) return this.hints;
     const fromBefore = tally.matches(this.before, shownMm, SHOWN_BEFORE);
@@ -201,10 +233,16 @@ export class HeldPlanCheck {
     return recalled;
   }
 
-  private evaluate(placeable: Placeable, regions: ReadonlyArray<PlanRegionContext>): void {
-    const { issues, tally, facts, pose } = this;
-    issues.length = 0;
-    tally.clear();
+  private tallyIssues(): void {
+    const { issues, tally } = this;
+    for (let i = 0; i < issues.length; i++) {
+      const issue = issues[i];
+      if (issue !== undefined) tally.add(issue);
+    }
+  }
+
+  private collect(placeable: Placeable, regions: ReadonlyArray<PlanRegionContext>): void {
+    const { facts, pose } = this;
     clearFacts(facts);
     if (regions.length === 0) return;
     const carried = this.carriedParts(placeable);
@@ -234,11 +272,7 @@ export class HeldPlanCheck {
       );
       if (!decided) this.measureExactly(placeable, region);
     }
-    tally.addFacts(facts);
-    for (let i = 0; i < issues.length; i++) {
-      const issue = issues[i];
-      if (issue !== undefined) tally.add(issue);
-    }
+    this.tally.addFacts(facts);
   }
 
   private takeBody(placeable: Placeable, parts: ReadonlySet<number> | null): void {
