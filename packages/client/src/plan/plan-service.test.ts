@@ -100,7 +100,7 @@ function baseplateWithBox(box: WorldBox): PlanModelSource {
   return {
     id: 1,
     order: 1,
-    handle: { chunkKey: 5, slot: 2, x: 0, z: 0 },
+    handle: { chunkKey: 5, slot: 2, x: 0, z: 0, name: null },
     placeable: { id: "ldraw:3811", label: "3811" },
     box,
     shape: null,

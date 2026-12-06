@@ -199,6 +199,7 @@ function userModel(
       slot: 0,
       x: MODEL_AT.x,
       z: MODEL_AT.z,
+      name: null,
     },
     placeable: { id: `user:${label}`, label },
     box: boundsOf(instances),

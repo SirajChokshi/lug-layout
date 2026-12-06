@@ -17,6 +17,7 @@ import {
   type IEditorCamera,
   type IEventDetails,
   type IHotbar,
+  type IContributorRoster,
   type IInputController,
   type ILayerService,
   type InputShell,
@@ -51,6 +52,7 @@ import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.
 import { KitLibrary } from "./kit-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
+import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { Minimap } from "./minimap.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
@@ -113,6 +115,7 @@ interface EditorAppProps {
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
   readonly layers: ILayerService;
+  readonly roster: IContributorRoster;
   readonly sheets: IPlanSheetService;
   readonly sheetSets: ISheetSets;
   readonly events: IEventDetails;
@@ -253,6 +256,7 @@ export function EditorApp({
   annotations,
   notes,
   layers,
+  roster,
   sheets,
   sheetSets,
   events,
@@ -486,7 +490,8 @@ export function EditorApp({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <NotePanel editor={editor} notes={notes} snapshot={snapshot} />
+          <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
+          <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackBrushPanel editor={editor} snapshot={snapshot} />
           <TrackHeightPanel editor={editor} snapshot={snapshot} />
           <TrackExtendPanel editor={editor} snapshot={snapshot} />
@@ -498,6 +503,7 @@ export function EditorApp({
             editor={editor}
             snapshot={snapshot}
             play={playSnapshot}
+            roster={roster}
             onEditorAction={runAction}
           />
           <RoadsPanel editor={editor} camera={camera} snapshot={snapshot} />

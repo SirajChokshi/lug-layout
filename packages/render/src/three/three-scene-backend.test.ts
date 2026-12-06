@@ -81,6 +81,7 @@ import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
+import type { PlanSelection } from "./plan-selection.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const LOOKED = new Float64Array(VIEW_FLOATS);
@@ -1538,6 +1539,44 @@ it("outlines every selected box with a wide white halo under a narrower selectio
     [halo, core],
   ]);
   expect(strokes.flat().some(({ srgb }) => srgb === CUE_OPEN_SRGB.toString(16))).toBe(false);
+});
+
+function instancesOf(mesh: Mesh): number {
+  return mesh.geometry instanceof InstancedBufferGeometry ? mesh.geometry.instanceCount : 0;
+}
+
+it("in the 2D plan, fills and outlines every selected box's own footprint rather than one box around them all", () => {
+  const backend = edgeBackend();
+  const boxes = [worldBox(0, 0, 20), worldBox(100, 0, 20), worldBox(700, 40, 60)];
+  const selection: PlanSelection = backend["planSelection"];
+  selection.show(true);
+  backend.setSelectionBoxes(boxes);
+  const overlay: Object3D = selection.group;
+  const [fill, halo, core] = overlay.children;
+  if (!(fill instanceof Mesh) || !(halo instanceof Mesh) || !(core instanceof Mesh)) {
+    throw new Error("no plan selection meshes");
+  }
+  const rects = fill.geometry.getAttribute("selectionBox");
+  const footprints = boxes.map((_, i) => [
+    rects.getX(i) + overlay.position.x,
+    rects.getY(i) + overlay.position.z,
+    rects.getZ(i) + overlay.position.x,
+    rects.getW(i) + overlay.position.z,
+  ]);
+
+  expect({
+    footprints,
+    haloEdges: instancesOf(halo),
+    coreEdges: instancesOf(core),
+    coreOverHalo: core.renderOrder > halo.renderOrder && halo.renderOrder > fill.renderOrder,
+  }).toEqual({
+    footprints: boxes.map((box) => [box.minX, box.minZ, box.maxX, box.maxZ]),
+    haloEdges: 12,
+    coreEdges: 12,
+    coreOverHalo: true,
+  });
+  backend.setSelectionBoxes([]);
+  expect([fill.visible, halo.visible, core.visible]).toEqual([false, false, false]);
 });
 
 it("keeps every holder under its own container, and the scene's direct children unchanged, through repeated updates", () => {
