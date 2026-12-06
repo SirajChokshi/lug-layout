@@ -16,7 +16,6 @@ import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
 import {
   ConnectionSolver,
-  LatticeStudFinder,
   SnapMating,
   SnapShapes,
   SparseConnectorFinder,
@@ -52,6 +51,7 @@ import { HotbarService } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
@@ -284,7 +284,7 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new LatticeStudFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
