@@ -4,21 +4,21 @@ use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
-    verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures, PrimitiveConnectors,
-    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape, CAP_FAR, ROUND,
+use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+use brick_extract::{
+    verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::cover::CoverShard;
-use brick_compile::flatten::Flattener;
-use brick_compile::lattice::{lattice_receptors, LatticeError, LatticeReceptor, ModelLattice};
-use brick_compile::model::{bake_model, bake_model_with, BakeOptions};
-use brick_compile::seat::Seating;
-use brick_compile::table::{table_footing, TableFooting};
-use brick_compile::{Library, Lod};
+use brick_ldraw::flatten::Flattener;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions};
+use brick_ldraw::{Library, Lod};
 use brick_math::exact::Exact;
 use brick_math::units;
-
-const STUD_LDU: f64 = units::STUD_LDU as f64;
+use brick_solid::cover::CoverShard;
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::lattice::{LatticeError, LatticeReceptor, ModelLattice};
+use brick_solid::seat::Seating;
+use brick_solid::table::{table_footing, TableFooting};
 
 struct Pinned(HashMap<String, String>);
 
@@ -243,8 +243,9 @@ struct SeatedSummary {
 }
 
 fn on_phase(value: f64, phase: u32) -> bool {
-    let gap = (value - f64::from(phase)).rem_euclid(STUD_LDU);
-    gap.min(STUD_LDU - gap) <= 0.0005
+    let stud = f64::from(units::STUD_LDU);
+    let gap = (value - f64::from(phase)).rem_euclid(stud);
+    gap.min(stud - gap) <= 0.0005
 }
 
 fn section(file: &str, name: &str) -> String {

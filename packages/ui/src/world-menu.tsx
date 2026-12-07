@@ -2,7 +2,6 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
@@ -16,8 +15,7 @@ import {
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
@@ -206,29 +204,7 @@ function ModelImportStatus({
         </button>
       )}
       {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails
-            report={view.report}
-            studio={view.studio}
-            offLattice={view.offLattice}
-            restTie={view.restTie}
-            refused={view.status === "refused"}
-          >
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      <ModelImportReport view={view} />
     </section>
   );
 }
@@ -242,6 +218,20 @@ function useUnloadGuard(unsavedEdits: boolean): void {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [unsavedEdits]);
+}
+
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
 }
 
 export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
@@ -259,6 +249,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const modelImport = snapshot.modelImport;
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -275,11 +266,13 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   };
 
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
+    void editor.exportWorld().then((exported) => {
+      downloadBlob(
+        exported.fileName,
+        new Blob([exported.bytes.slice()], { type: "application/zip" }),
       );
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -323,7 +316,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
@@ -491,6 +488,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       )}
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {snapshot.fileNote !== null && <p className="world-note">{snapshot.fileNote}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );

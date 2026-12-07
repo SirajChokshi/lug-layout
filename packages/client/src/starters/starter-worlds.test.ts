@@ -23,7 +23,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
-  WorldShardV2,
+  WorldShardV3,
   canonicalJson,
   readWorldFiles,
   noteShardEntry,
@@ -35,30 +35,49 @@ import {
   type WorldArchive,
   type WorldFiles,
   type WorldManifestV2,
+  type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
   type WorldIndexEntry,
+  importedSha256,
+  parseImportPath,
 } from "@brr/schema/world";
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import { EDITOR, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import {
+  declareOutsideParts,
+  starterImporter,
+  type OutsidePartFailure,
+} from "../import/in-thread-importer.test-support.ts";
+import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
-import { sourceInstances, type SourceInstance } from "./source-orientation.test-support.ts";
+import {
+  declareStarterImports,
+  declareStarterOutsideParts,
+  recordedOutsideParts,
+  STARTER_OUTSIDE_PARTS,
+} from "./starter-outside-parts.test-support.ts";
+import {
+  importedInstances,
+  sourceInstances,
+  type SourceInstance,
+} from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
@@ -119,6 +138,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -143,8 +163,10 @@ class HeadlessBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -203,9 +225,12 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryRepository extends MemoryKits implements IWorldRepository {
   failSaves = false;
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository) {
@@ -228,6 +253,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, _imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return { listed: stored, manifest: stored, missingImports: [] };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -245,6 +279,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -277,6 +312,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     this.worlds.delete(id);
   }
 
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
+  }
+
   async shardFiles(): Promise<never[]> {
     return [];
   }
@@ -307,8 +354,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return undefined;
   }
 
-  async importNumbers(): Promise<ReadonlyArray<number>> {
-    return [];
+  async importNumbers(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    return new Map();
   }
 }
 
@@ -333,6 +380,7 @@ class MemoryStarterFiles implements IStarterFiles {
 async function startEditor(
   starterFiles: ReadonlyMap<string, Uint8Array>,
   undownloadable: ReadonlySet<string> = new Set(),
+  recordFailure: OutsidePartFailure | null = null,
 ) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
@@ -340,9 +388,14 @@ async function startEditor(
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const shipped = container.get(PART_BUNDLE_LOADER);
+  const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
+  container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+  const importer = starterImporter(loader, {
+    read: (partId) => loader.readPartConnectors(STANDARD, partId),
+  });
   container
-    .rebind(PART_BUNDLE_LOADER)
-    .toConstantValue(new WithFixtureModels(shipped, [SYNTHETIC_BRICK]));
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(recordFailure === null ? importer : importer.recordingFailures(recordFailure));
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
@@ -425,7 +478,7 @@ function withMissingPart(files: ReadonlyMap<string, Uint8Array>): ReadonlyMap<st
     [...files].map(([name, bytes]) => {
       if (!name.startsWith("shards/")) return [name, bytes];
       const shard = decodedOrThrow(
-        decode(WorldShardV2, JSON.parse(decoder.decode(bytes)), name),
+        decode(WorldShardV3, JSON.parse(decoder.decode(bytes)), name),
         "the exported shard is invalid",
       );
       const placements = shard.placements.map((p) =>
@@ -476,7 +529,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers the shelf's starters on a fresh profile and opens one as a new world holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
+it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const offered = starters.view();
@@ -521,7 +574,7 @@ it("offers the shelf's starters on a fresh profile and opens one as a new world 
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed,
     trackPieces: authored.trackPieces,
     openEnds: authored.openEnds,
@@ -546,11 +599,70 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     opened: true,
     welcome: false,
     world: "Loop and brick",
-    stored: ["Loop and brick", "World 1"],
+    stored: ["Loop and brick"],
     placed: authored.placed.filter((placement) => !placement.startsWith(`${GREEN_BASEPLATE} `)),
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
 }, 120_000);
+
+type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
+
+it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
+  [
+    "a baseplate placed on it",
+    async (editor, backend) => {
+      await chosen(editor, GREEN_BASEPLATE);
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+      await chosen(editor, null);
+    },
+    ({ manifest }) => manifest.placements,
+    1,
+  ],
+  [
+    "only third-party track turned on",
+    async (editor) => editor.setAllowThirdParty(true),
+    ({ manifest }) => manifest.allowThirdParty,
+    true,
+  ],
+])(
+  "keeps a fresh profile's World 1 with %s, stored as it was, when a starter opens from the shelf, and opens the starter as a world of its own",
+  async (_edit, edit, editOf, edited) => {
+    const { editor, backend, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const first = editor.snapshot().world?.id ?? "";
+    await edit(editor, backend);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+    const before = await repository.read(first);
+    if (!before.ok) throw new Error("the edited World 1 isn't stored");
+
+    starters.show();
+    const opened = await starters.open(LOOP);
+    const after = await repository.read(first);
+
+    expect({
+      opened,
+      welcome: starters.view().open,
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+      stored: (await repository.list()).map((entry) => entry.name).toSorted(),
+      worldOne: after.ok ? after.value : after.issues,
+      edit: after.ok ? editOf(after.value) : null,
+    }).toEqual({
+      opened: true,
+      welcome: false,
+      world: "Loop and brick",
+      placed: authored.placed,
+      stored: ["Loop and brick", "World 1"],
+      worldOne: before.value,
+      edit: edited,
+    });
+  },
+  120_000,
+);
 
 it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);
@@ -660,6 +772,11 @@ interface RigidBodySource {
   readonly orientations: ReadonlyArray<Orientation>;
 }
 
+function recorded<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`${STARTER_OUTSIDE_PARTS} records no ${what}`);
+  return value;
+}
+
 async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   const root = fileURLToPath(shippedStartersRoot);
   const files = new Map<string, Uint8Array>();
@@ -671,18 +788,20 @@ async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   return files;
 }
 
-function starterContents(
-  files: ReadonlyMap<string, Uint8Array>,
-  world: string,
-): Omit<WorldFiles, "imports"> {
+function starterContents(files: ReadonlyMap<string, Uint8Array>, world: string): WorldFiles {
   const prefix = starterFilePath(world, "");
   const decoder = new TextDecoder();
-  const texts = new Map(
-    [...files]
-      .filter(([path]) => path.startsWith(prefix))
-      .map(([path, bytes]) => [path.slice(prefix.length), decoder.decode(bytes)]),
-  );
-  return decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  const texts = new Map<string, string>();
+  const imports: ImportedFile[] = [];
+  for (const [path, bytes] of files) {
+    if (!path.startsWith(prefix)) continue;
+    const name = path.slice(prefix.length);
+    const carried = parseImportPath(name);
+    if (carried) imports.push({ ...carried, bytes });
+    else texts.set(name, decoder.decode(bytes));
+  }
+  const read = decodedOrThrow(readWorldFiles(texts), `${world} is not a readable world`);
+  return { ...read, imports };
 }
 
 function jsonFile(files: ReadonlyMap<string, Uint8Array>, path: string): unknown {
@@ -813,11 +932,20 @@ function omrModelName(ref: string): string | null {
 async function sourcePlacedParts(
   container: Container,
   shards: ReadonlyArray<WorldShardV2>,
+  imports: ReadonlyArray<ImportedFile>,
 ): Promise<ReadonlyArray<string>> {
   const keys: string[] = [];
+  const decoder = new TextDecoder();
   for (const placement of shards.flatMap((shard) => shard.placements)) {
     const name = omrModelName(placement.ref);
-    if (name !== null) {
+    const sha256 = importedSha256(placement.ref);
+    const imported = imports.find((file) => file.sha256 === sha256);
+    if (imported) {
+      for (const instance of importedInstances(decoder.decode(imported.bytes))) {
+        const stored = instance.orientation.map((value) => Math.fround(value));
+        keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
+      }
+    } else if (name !== null) {
       const { source } = await modelSource(container, name);
       for (const instance of source) {
         const stored = instance.orientation.map((value) => Math.fround(value));
@@ -826,7 +954,9 @@ async function sourcePlacedParts(
     } else if (PART_REF.test(placement.ref)) {
       keys.push(orientationKey(placement.ref, quarterTurned(IDENTITY_ORIENTATION, placement.rot)));
     } else {
-      throw new Error(`starter placement ${placement.ref} is neither an OMR model nor a part`);
+      throw new Error(
+        `starter placement ${placement.ref} is neither an OMR model, a part nor a file the starter carries`,
+      );
     }
   }
   return keys;
@@ -863,9 +993,13 @@ async function consistSources(
   manifest: WorldManifestV2,
 ): Promise<ReadonlyArray<RigidBodySource>> {
   const bodies: RigidBodySource[] = [];
-  for (const consist of manifest.consists ?? []) {
-    const name = omrModelName(consist.ref);
-    if (name === null) throw new Error(`consist ${consist.ref} is not an OMR model`);
+  const vehicleRefs = (manifest.consists ?? []).flatMap((consist) => [
+    consist.ref,
+    ...(consist.coupled ?? []).map((vehicle) => vehicle.ref),
+  ]);
+  for (const ref of vehicleRefs) {
+    const name = omrModelName(ref);
+    if (name === null) throw new Error(`consist vehicle ${ref} is not an OMR model`);
     const walked = await modelSource(container, name);
     const riding = new Set<number>();
     for (const vehicle of walked.model.vehicles) {
@@ -906,6 +1040,7 @@ function unmatchedVehicles(
 it("opens the shipped Train loop with straights a Passing siding drops into as held, replacing straights and leaving every end joined", async () => {
   const { editor, backend, starters } = await startEditor(await shippedStarterFiles());
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  await declareStarterOutsideParts(TRAIN_LOOP);
   expect(await starters.open(TRAIN_LOOP)).toBe(true);
   const before = editor.snapshot().track;
   await chosen(editor, blueprintId("passing-siding", TRACK_SYSTEM));
@@ -928,7 +1063,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
   });
 }, 120_000);
 
-it("draws every shipped starter's parts in the orientations their pinned LDraw sources give them, mirrored parts, standing trains and the figures beside them included", async () => {
+it("draws every shipped starter's parts in the orientations their sources give them: pinned OMR sets, the files the starter carries compiled offline from pinned LDraw files, coupled cars, mirrored parts and the figures beside trains included, and no suggested crossing ramp as a part", async () => {
   const files = await shippedStarterFiles();
   const shelf = decodedOrThrow(
     decode(StarterShelfV1, jsonFile(files, STARTER_SHELF_FILE), STARTER_SHELF_FILE),
@@ -936,11 +1071,12 @@ it("draws every shipped starter's parts in the orientations their pinned LDraw s
   );
   const results: StarterOrientations[] = [];
   for (const { world } of shelf.starters) {
-    const { manifest, shards } = starterContents(files, world);
+    const { manifest, shards, imports } = starterContents(files, world);
     const { container, backend, starters } = await startEditor(files);
     await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    await declareStarterOutsideParts(world);
     expect(await starters.open(world)).toBe(true);
-    const expected = tally(await sourcePlacedParts(container, shards));
+    const expected = tally(await sourcePlacedParts(container, shards, imports));
     const drawn = tally(drawnPlacedParts(backend, shards));
     const vehicles = unmatchedVehicles(backend, await consistSources(container, manifest));
     results.push({
@@ -962,3 +1098,44 @@ it("draws every shipped starter's parts in the orientations their pinned LDraw s
     })),
   );
 }, 600_000);
+
+it("refuses to open a shipped starter when one of its imports leaves an outside part undeclared, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
+    failures.push(...issues),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const [first, ...declared] = await recordedOutsideParts(TRAIN_LOOP);
+  const undeclared = recorded(first, `outside parts for ${TRAIN_LOOP}`);
+  declareStarterImports(declared);
+
+  expect(await starters.open(TRAIN_LOOP)).toBe(false);
+  expect(failures).toEqual(
+    undeclared.parts.map(
+      (part) => `${undeclared.file} uses ${part}, which the part bundle doesn't list`,
+    ),
+  );
+}, 120_000);
+
+it("fails a shipped starter's test when it declares an outside part one of the starter's imports doesn't use, naming the file and the part", async () => {
+  const failures: string[] = [];
+  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
+    failures.push(...issues),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const imports = await recordedOutsideParts(TRAIN_LOOP);
+  const { file, parts } = recorded(imports[0], `outside parts for ${TRAIN_LOOP}`);
+  const unused = recorded(
+    imports.flatMap((entry) => entry.parts).find((part) => !parts.includes(part)),
+    `outside part for ${TRAIN_LOOP} that ${file} leaves out`,
+  );
+  declareStarterImports(imports);
+  declareOutsideParts(file, [unused]);
+  onTestFinished(() => {
+    expect(failures).toEqual([
+      `${file} declares ${unused}, but no import of ${file} in this test uses it`,
+    ]);
+  });
+
+  expect(await starters.open(TRAIN_LOOP)).toBe(true);
+}, 120_000);

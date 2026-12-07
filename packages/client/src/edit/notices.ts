@@ -10,6 +10,7 @@ import type {
   ReplaceOfferView,
 } from "./editor.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { smartTrackTurnedText } from "./smart-track-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -19,7 +20,15 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource = "model-import" | "catalog" | "file" | "frame" | "load" | "unloaded";
+type NoticeSource =
+  | "model-import"
+  | "catalog"
+  | "file"
+  | "file-note"
+  | "frame"
+  | "load"
+  | "unloaded"
+  | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -122,9 +131,11 @@ export class NoticeService implements INotices {
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
   private fileError: string | null = null;
+  private fileNote: string | null = null;
   private frameRefusal: string | null = null;
   private loadNote: string | null = null;
   private unloadedNote: string | null = null;
+  private smartTrack: boolean | null = null;
 
   constructor(@inject(EDITOR) editor: IEditor) {
     editor.subscribe(() => this.notice(editor.snapshot()));
@@ -149,11 +160,18 @@ export class NoticeService implements INotices {
     modelImport,
     catalogError,
     fileError,
+    fileNote,
     frameRefusal,
     loadNote,
     unloadedNote,
+    track,
   }: EditorSnapshot): void {
     const before = this.shown;
+    const smartTrack = track?.smart ?? this.smartTrack;
+    if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
+      this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
+    }
+    this.smartTrack = smartTrack;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
       this.show(
@@ -168,6 +186,10 @@ export class NoticeService implements INotices {
     if (fileError !== this.fileError) {
       this.fileError = fileError;
       this.show("file", fileError === null ? null : { tone: "error", text: fileError });
+    }
+    if (fileNote !== this.fileNote) {
+      this.fileNote = fileNote;
+      this.show("file-note", fileNote === null ? null : { tone: "note", text: fileNote });
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;

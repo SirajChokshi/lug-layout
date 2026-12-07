@@ -54,9 +54,11 @@ class RecordingBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -251,7 +253,7 @@ describe("editor frame loop", () => {
     expect(published.map((view) => view.coldStartMs)).toEqual([startMs + RENDER_MS + 3]);
   });
 
-  it("publishes FPS and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
+  it("publishes FPS, timed between frame starts, and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
     const { backend, published, publishedStats, start, settledFrame } = preparedLoop();
     backend.needed = true;
     start();
@@ -269,7 +271,7 @@ describe("editor frame loop", () => {
 
     const stats = publishedStats.at(-1);
     const frames = framesAfterFirst + 2;
-    const elapsedMs = (framesAfterFirst + 2) * RENDER_MS + (framesAfterFirst + 1) * 100;
+    const elapsedMs = (framesAfterFirst + 1) * (100 + RENDER_MS);
     expect({
       beforeInterval,
       fps: stats?.fps,

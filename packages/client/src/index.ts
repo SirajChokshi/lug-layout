@@ -100,12 +100,22 @@ export type {
   PlaceableCoverView,
   QueuedPlacement,
   SelectDragKind,
+  LabelTarget,
   SelectionItemView,
+  SelectionLabelPatch,
+  SelectionLabels,
   SelectionTally,
   SelectionView,
   TrackSelectionView,
   TrainSelectionView,
 } from "./edit/editor.ts";
+export {
+  ANY_SELECTION,
+  type BoxRule,
+  type SelectKinds,
+  type SelectShape,
+  type SelectionFilter,
+} from "./edit/selection-filter.ts";
 export type { FileCoordinates, OffLatticePart } from "./edit/off-lattice-parts.ts";
 export type { RestTie } from "./edit/placeable.ts";
 export type { RealElementsView } from "./edit/real-elements-check.ts";
@@ -128,12 +138,13 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
-export type { FillView } from "./edit/fill-tool.ts";
+export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
+  type WorldExport,
   type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
@@ -164,12 +175,15 @@ export { exactLduText } from "./running-gear/running-gear-editor.ts";
 export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
+export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
   freeTableName,
+  loopKey,
   lowestFreeTableNumber,
   placedTableCounts,
   placementKeyText,
+  planPointText,
   roomOriginCentredOn,
   tableName,
 } from "@brr/domain";
@@ -180,6 +194,8 @@ export {
   DEFAULT_TABLE_HEIGHT_MM,
   followedPlanId,
   type IPlanService,
+  type IsolatedLoopView,
+  type MarkedEndView,
   type NewPlan,
   type PlanPatch,
   type PlanPlacementsView,
@@ -213,6 +229,11 @@ export { TEXT_LINE_HEIGHT_EM } from "./notes/text-frame.ts";
 export type { NoteBody, NoteEntry, NoteSpan, NoteState } from "@brr/domain";
 export { AISLE_SIDES, OBSTACLE_KINDS, UNSTATED_OBSTACLE_KIND } from "@brr/schema/world";
 export type { ILayerService } from "./layers/layer-service.ts";
+export {
+  CONTRIBUTOR_COLORS,
+  type ContributorPatch,
+  type IContributorRoster,
+} from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,
   LAYER_NAME_MAX_LENGTH,
@@ -256,6 +277,7 @@ export {
   type SheetSelection,
 } from "./sheets/sheet-document.ts";
 export { SHEET_LAYER_IDS, type SheetLayerId } from "./sheets/plan-drawing.ts";
+export { EACH_TABLE_AREA, ROOM_AREA, TABLES_AREA, type SheetArea } from "./sheets/sheet-areas.ts";
 export {
   layoutIn,
   type ISheetSets,
@@ -290,9 +312,12 @@ export {
   type SizeUnit,
 } from "./event/layout-size.ts";
 export type {
+  EndMark,
   IssueSeverity,
   LduRect,
+  MarkedEndCounts,
   MmRect,
+  PieceBox,
   PlacementKey,
   PlanCheck,
   PlanAisle,
@@ -304,8 +329,10 @@ export type {
   PlanRuleId,
   PlanTable,
   SeamTally,
+  TableJoint,
   TableTop,
   TableTurn,
+  TrackEndPoint,
   TableType,
   VenueItems,
   VenueList,
@@ -331,19 +358,29 @@ export {
   SIM_CLIENT,
   TRACK_SCENE,
   TRAIN_PLAY,
+  SWITCH_ROUTES,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
   LAYER_SERVICE,
+  CONTRIBUTOR_ROSTER,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
+  OUTCOMES,
   SCALE_BAR,
   SHOWCASE,
   STARTER_WORLDS,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
+export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
+export type {
+  ISwitchRoutes,
+  SwitchRouteLegView,
+  SwitchRoutesView,
+} from "./trains/switch-routes.ts";
 export type {
   IShowcase,
   PictureScale,
@@ -403,6 +440,7 @@ export { tableCursor, type TableCursor, type TablePress } from "./edit/table-too
 export {
   badgeText,
   placementFeedback,
+  placementVerdict,
   showsLate,
   type BadgeCount,
   type ConnectorBadge,
@@ -410,6 +448,7 @@ export {
   type PlacementLine,
   type PlacementLineKind,
   type PlacementTone,
+  type PlacementVerdict,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,
@@ -422,6 +461,7 @@ export {
   COMMANDS,
   POINTER_GESTURES,
   commandActive,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandSpec,
@@ -430,6 +470,7 @@ export {
   isShellCommand,
   isShowcaseCommand,
   playCommandEnabled,
+  reportBlockedCommand,
   runsDuringPlay,
   runsDuringShowcase,
   closesOverlay,
@@ -438,7 +479,9 @@ export {
   runEditorAction,
   runPlayAction,
   shellModeCommand,
+  type CommandBlock,
   type CommandGroup,
+  type CommandMatch,
   type CommandId,
   type CommandSpec,
   type EditorActionId,
@@ -458,6 +501,26 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasCursor,
+  type CanvasDrag,
+  type DragKind,
+  type IInputController,
+  type InputMode,
+  type InputShell,
+  type InputSnapshot,
+  type KeyPress,
+  type KeyRoute,
+  type Marquee,
+  type PointerInput,
+  type RunnableCommandId,
+} from "./input/input-controller.ts";
+export {
+  LAYOUT_FOCUS,
+  type ControlRole,
+  type FocusOrigin,
+  type KeyFocus,
+} from "./input/key-focus.ts";
+export {
   modelImportText,
   modelImportWarns,
   replaceOfferText,
@@ -466,6 +529,26 @@ export {
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
+export { SMART_TRACK_DOES } from "./edit/smart-track-text.ts";
+export {
+  RECENT_OUTCOMES,
+  reportRefused,
+  reportUnchanged,
+  type IOutcomes,
+  type OutcomeSurface,
+  type ReportedOutcome,
+} from "./outcomes/outcome-channel.ts";
+export {
+  actionLabel,
+  outcomeText,
+  spokenText,
+  subjectsText,
+  type OutcomeAction,
+  type OutcomeText,
+  type OutcomeTone,
+} from "./outcomes/outcome-text.ts";
+export { reasonText } from "./outcomes/reason-text.ts";
+export { REDO, RUN_PLAY, UNDO } from "./outcomes/actions.ts";
 export {
   hotbarView,
   itemCaption,
@@ -479,12 +562,13 @@ export {
   type CanvasKeyEntry,
   type CanvasKeyGroup,
 } from "./commands/canvas-key.ts";
-export { trackBlockText } from "./edit/track-drag.ts";
+export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
   libraryPieceEndText,
   lowClearanceText,
+  selectionFilterText,
   tallyText,
   toolHints,
   unjoinedText,
@@ -529,7 +613,7 @@ export {
 export type {
   CameraSnapshot,
   IEditorCamera,
-  ScrollGesture,
+  ScrollChoice,
   ViewMode,
   WheelInput,
 } from "./camera/editor-camera.ts";
@@ -577,6 +661,8 @@ export type {
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
+  PaletteTrackCategories,
+  HiddenThirdPartyMatches,
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
@@ -621,7 +707,15 @@ export type {
   UnmappedLine,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
-export type { LibraryPartHit, LibraryPartView } from "./catalog/library-part-index.ts";
+export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
+export type { CatalogKind, CatalogListing } from "./catalog/catalog-listing.ts";
+export type { CatalogRow } from "./catalog/catalog-results.ts";
+export { libraryPartItem } from "./catalog/library-part-placer.ts";
+export type {
+  LibraryPartHit,
+  LibraryPartShelf,
+  LibraryPartView,
+} from "./catalog/library-part-index.ts";
 export type {
   ILibraryPartSearch,
   LibrarySearchStatus,
@@ -635,6 +729,7 @@ export type {
 } from "./catalog/library-part-placer.ts";
 export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
+export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
