@@ -206,7 +206,13 @@ function NoteState({ annotations }: { readonly annotations: IAnnotationService }
   );
 }
 
-function CameraState({ camera }: { readonly camera: IEditorCamera }) {
+function CameraState({
+  camera,
+  editor,
+}: {
+  readonly camera: IEditorCamera;
+  readonly editor: IEditor;
+}) {
   const dump = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const element = dump.current;
@@ -215,6 +221,10 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     element.textContent = JSON.stringify(view);
     let glideSettled = camera.glideSettled();
     element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    let renderedFrames = editor.renderedFrames();
+    element.dataset["renderedFrames"] = String(renderedFrames);
+    let frameOwed = editor.frameOwed();
+    element.dataset["frameOwed"] = frameOwed ? "true" : "false";
     camera.onGlideStart(() => {
       if (!glideSettled) return;
       glideSettled = false;
@@ -230,6 +240,14 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
         glideSettled = !glideSettled;
         element.dataset["glideSettled"] = glideSettled ? "true" : "false";
       }
+      if (editor.renderedFrames() !== renderedFrames) {
+        renderedFrames = editor.renderedFrames();
+        element.dataset["renderedFrames"] = String(renderedFrames);
+      }
+      if (editor.frameOwed() !== frameOwed) {
+        frameOwed = !frameOwed;
+        element.dataset["frameOwed"] = frameOwed ? "true" : "false";
+      }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
@@ -237,7 +255,7 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
       cancelAnimationFrame(frame);
       camera.onGlideStart(null);
     };
-  }, [camera]);
+  }, [camera, editor]);
   return <pre id="camera-state" ref={dump} />;
 }
 
@@ -621,7 +639,7 @@ export function EditorApp({
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
-      {showState && <CameraState camera={camera} />}
+      {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
         <ToolStatus
