@@ -251,11 +251,18 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
   };
 
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
-      );
+    void editor.exportWorld().then((exported) => {
+      try {
+        downloadBlob(
+          exported.fileName,
+          new Blob([exported.bytes.slice()], { type: "application/zip" }),
+        );
+      } catch (error) {
+        exported.undelivered(error);
+        return;
+      }
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
