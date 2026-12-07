@@ -17,6 +17,7 @@ use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::rolling::RollingSurface;
+use crate::stud_surface::stud_surface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
 use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
@@ -417,6 +418,23 @@ pub fn track_geometry<L: Library, V: Library>(
         trees: TreeLibrary::new(library),
     };
     match op {
+        "stud-surfaces" => {
+            let studs = strings(request, "studPrimitives");
+            let rows: Vec<Value> = strings(request, "files")
+                .iter()
+                .map(|file| match stud_surface(library, file, &studs) {
+                    Ok(surface) => json!({
+                        "file": file,
+                        "surface": surface.map(|found| json!({
+                            "yLdu": found.y_ldu,
+                            "polygons": found.polygons,
+                        })),
+                    }),
+                    Err(error) => json!({ "file": file, "error": error }),
+                })
+                .collect();
+            Ok(json!(rows))
+        }
         "ends" => {
             let rows: Vec<Value> = strings(request, "parts")
                 .iter()

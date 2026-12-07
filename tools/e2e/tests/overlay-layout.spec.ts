@@ -45,6 +45,9 @@ const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
 const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
+const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
+const WHEEL_PX = 120;
+const SCROLL_REST_FRAMES = 10;
 
 interface Viewport {
   readonly width: number;
@@ -283,6 +286,38 @@ async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<str
   return clipped;
 }
 
+function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[] {
+  return selectors.flatMap((selector) => {
+    const bar = document.querySelector(selector);
+    if (!bar) return [`${selector} is not mounted`];
+    const hiddenPx = bar.scrollHeight - bar.clientHeight;
+    return hiddenPx > 0 ? [`${selector} holds ${hiddenPx}px more than it shows`] : [];
+  });
+}
+
+function scrollTopAtRest({
+  selector,
+  restFrames,
+}: {
+  selector: string;
+  restFrames: number;
+}): Promise<number> {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`${selector} is not mounted`);
+  return new Promise((resolve) => {
+    let last = element.scrollTop;
+    let still = 0;
+    const tick = (): void => {
+      const now = element.scrollTop;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still >= restFrames) resolve(now);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -313,6 +348,7 @@ async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void
   expect(
     boxes.filter((box) => box.spillPx > 0).map((box) => `${box.name} spills out of its box`),
   ).toEqual([]);
+  expect(await page.evaluate(barsHoldingMoreThanTheyShow, SINGLE_ROW_BARS)).toEqual([]);
   expect(
     boxes.flatMap((box) =>
       box.clicksCaughtBy.map((other) => `${other} catches clicks aimed at ${box.name}`),
@@ -334,7 +370,7 @@ function centreSpills(): string[] {
   const [hud, status, hotbar, key] = [
     ".tool-hud",
     ".tool-hud .tool-status",
-    ".tool-hud .hotbar",
+    ".hotbar-dock .hotbar",
     ".canvas-key",
   ].map((selector) => {
     const element = editor.querySelector<HTMLElement>(selector);
@@ -454,7 +490,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     }) => {
       await openEditor(page, "station-street");
       await enterMode(page, "place");
-      await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
+      await expect(page.locator(".hotbar-dock .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
       const spills: Record<string, ReadonlyArray<string>> = {};
       for (const { name, open } of COLUMN_STATES) {
@@ -534,6 +570,21 @@ for (const pointer of POINTERS) {
         });
       }
 
+      test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
+        page,
+      }) => {
+        await openEditor(page);
+        const bar = page.locator(".editor-footer");
+        await bar.getByRole("link", { name: "Credits" }).hover();
+        await page.mouse.wheel(0, WHEEL_PX);
+        const scrolledPx = await page.evaluate(scrollTopAtRest, {
+          selector: ".editor-footer",
+          restFrames: SCROLL_REST_FRAMES,
+        });
+        const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
+        expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
+      });
+
       test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({
         page,
       }) => {
@@ -590,42 +641,56 @@ for (const pointer of POINTERS) {
         await expect(cab).toHaveAttribute("data-play-status", "running");
       });
 
-      test("the tool HUD docks flush above the status bar at one height whether selecting, holding a part or laying track, from the library's edge to the right column's, so Fit all's room for it holds", async ({
+      test("the tool's status sits in the status bar, which keeps one height, and the hotbar floats a panel gap above it, centred between the columns, whether selecting, holding a part or laying track", async ({
         page,
       }) => {
         await openEditor(page);
-        const docked = (): Promise<{ readonly box: string; readonly spansColumn: boolean }> =>
+        const placed = (): Promise<{
+          readonly footer: string;
+          readonly statusInFooter: boolean;
+          readonly dock: string;
+        }> =>
           page.evaluate(() => {
             const editor = document.querySelector(".editor");
-            const hud = document.querySelector(".tool-hud")?.getBoundingClientRect();
-            const footer = document.querySelector(".editor-footer")?.getBoundingClientRect();
-            if (!editor || !hud || !footer) return { box: "missing", spansColumn: false };
+            const footer = document.querySelector(".editor-footer");
+            const status = document.querySelector(".tool-hud");
+            const dock = document.querySelector(".hotbar-dock")?.getBoundingClientRect();
+            if (!editor || !footer || !status || !dock) {
+              return { footer: "missing", statusInFooter: false, dock: "missing" };
+            }
+            const bar = footer.getBoundingClientRect();
+            const reach = (token: string): number =>
+              Number.parseFloat(getComputedStyle(editor).getPropertyValue(token));
             const library = document.querySelector(".library")?.getBoundingClientRect();
-            const libraryDown = library !== undefined && library.bottom >= footer.top - 1;
-            const left = libraryDown ? library.right : 0;
-            const sideColumn = Number.parseFloat(
-              getComputedStyle(editor).getPropertyValue("--side-column"),
-            );
+            const libraryDown = library !== undefined && library.bottom >= bar.top - 1;
+            const left = (libraryDown ? library.right : 0) + reach("--panel-gap");
+            const right = innerWidth - reach("--side-column") - reach("--panel-gap");
+            const floats =
+              dock.height === 0 ||
+              (Math.abs(bar.top - dock.bottom - reach("--panel-gap")) < 1 &&
+                Math.abs(dock.left - left - (right - dock.right)) < 1);
             return {
-              box: [hud.top, hud.height, footer.top - hud.bottom].map(Math.round).join(" "),
-              spansColumn:
-                Math.abs(hud.left - left) < 1 &&
-                Math.abs(hud.right - (innerWidth - sideColumn)) < 1,
+              footer: [bar.top, bar.height].map(Math.round).join(" "),
+              statusInFooter: footer.contains(status),
+              dock: floats
+                ? "floats"
+                : `at ${[dock.left, dock.top, dock.right, dock.bottom].map(Math.round).join(" ")}`,
             };
           });
-        const seen: Array<{ readonly box: string; readonly spansColumn: boolean }> = [];
+        const seen: Array<Awaited<ReturnType<typeof placed>>> = [];
         for (const mode of ["select", "place", "track"] as const) {
           await enterMode(page, mode);
           await settle(page);
-          seen.push(await docked());
+          seen.push(await placed());
           await page.keyboard.press("Escape");
           await page.keyboard.press("Escape");
         }
         const [selecting] = seen;
 
-        expect(seen.map(({ box }) => box)).toEqual(seen.map(() => selecting?.box));
-        expect(selecting?.box.endsWith(" 0")).toBe(true);
-        expect(seen.map(({ spansColumn }) => spansColumn)).toEqual([true, true, true]);
+        expect(seen.map(({ footer }) => footer)).toEqual(seen.map(() => selecting?.footer));
+        expect(seen.map(({ statusInFooter, dock }) => ({ statusInFooter, dock }))).toEqual(
+          seen.map(() => ({ statusInFooter: true, dock: "floats" })),
+        );
       });
 
       test("a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen", async ({
