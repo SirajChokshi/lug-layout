@@ -116,7 +116,7 @@ import {
   GROUND_HALF_WIDTH,
 } from "./display-ground.ts";
 import { GuideLines } from "./guide-lines.ts";
-import { grownCapacity } from "./grown-capacity.ts";
+import { grownCapacity, slimCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
@@ -124,6 +124,7 @@ import {
   groupRunEnd,
   isNotUpright,
   isVoxelized,
+  CHUNK_STORAGE,
   pageOf,
   PageWriteScratch,
   PooledInstancePage,
@@ -2077,7 +2078,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private addChunkRecord(key: number, chunk: ChunkInstances): ChunkRecord {
     const record =
       this.spareRecords.pop() ??
-      new ChunkRecord(new PooledInstancePage(this.pageScratch), EMPTY_PAGE, NO_NEEDS);
+      new ChunkRecord(
+        new PooledInstancePage(this.pageScratch, CHUNK_STORAGE),
+        EMPTY_PAGE,
+        NO_NEEDS,
+      );
     record.key = key;
     record.edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
     record.tier = TIER_UNSET;
@@ -3341,7 +3346,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       return taken;
     }
     taken?.dispose();
-    const capacity = grownCapacity(taken ? rowCapacity(taken) : 0, count);
+    const capacity = slimCapacity(taken ? rowCapacity(taken) : 0, count);
     const mesh = blends
       ? orderedPartMesh(geometry, material, capacity, colored)
       : new ColorIndexedMesh(
@@ -3420,7 +3425,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   ): StudMesh {
     if (taken && taken.capacity >= count) return taken;
     taken?.dispose();
-    const capacity = grownCapacity(taken ? taken.capacity : 0, count);
+    const capacity = slimCapacity(taken ? taken.capacity : 0, count);
     const translations = new InstancedBufferAttribute(
       new Float32Array(capacity * TRANSLATION_FLOATS),
       TRANSLATION_FLOATS,

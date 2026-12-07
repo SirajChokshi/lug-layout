@@ -4,7 +4,7 @@ import {
   INSTANCE_MATRIX_FLOATS,
   type ChunkInstances,
 } from "../scene-backend.ts";
-import { grownCapacity } from "./grown-capacity.ts";
+import { grownCapacity, slimCapacity } from "./grown-capacity.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
 
 export const MATRIX4_FLOATS = 16;
@@ -631,7 +631,13 @@ export function pageOf(
 
 type PooledArray = Uint8Array | Uint16Array | Uint32Array | Float32Array | Float64Array;
 
-const VIEW_CACHE_LIMIT = 64;
+export interface StorageKeep {
+  readonly views: number;
+  readonly grown: (capacity: number, needed: number) => number;
+}
+
+export const HELD_STORAGE: StorageKeep = { views: 64, grown: grownCapacity };
+export const CHUNK_STORAGE: StorageKeep = { views: 2, grown: slimCapacity };
 
 class GrownArray<T extends PooledArray> {
   private array: T;
@@ -640,6 +646,7 @@ class GrownArray<T extends PooledArray> {
   constructor(
     private readonly make: (length: number) => T,
     private readonly view: (array: T, length: number) => T,
+    private readonly keep: StorageKeep,
   ) {
     this.array = make(0);
   }
@@ -653,7 +660,7 @@ class GrownArray<T extends PooledArray> {
     if (length > this.array.length) this.grow(length);
     let view = this.views.get(length);
     if (view === undefined) {
-      if (this.views.size >= VIEW_CACHE_LIMIT) this.views.clear();
+      if (this.views.size >= this.keep.views) this.views.clear();
       view = this.view(this.array, length);
       this.views.set(length, view);
     }
@@ -661,40 +668,46 @@ class GrownArray<T extends PooledArray> {
   }
 
   private grow(length: number): void {
-    this.array = this.make(grownCapacity(this.array.length, length));
+    this.array = this.make(this.keep.grown(this.array.length, length));
     this.views.clear();
   }
 }
 
-function grownUint8(): GrownArray<Uint8Array<ArrayBuffer>> {
+function grownUint8(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint8Array<ArrayBuffer>> {
   return new GrownArray(
     (length) => new Uint8Array(length),
     (array, length) => array.subarray(0, length),
+    keep,
   );
 }
 
-function grownUint16(): GrownArray<Uint16Array<ArrayBuffer>> {
+function grownUint16(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint16Array<ArrayBuffer>> {
   return new GrownArray(
     (length) => new Uint16Array(length),
     (array, length) => array.subarray(0, length),
+    keep,
   );
 }
 
-function grownUint32(): GrownArray<Uint32Array<ArrayBuffer>> {
+function grownUint32(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint32Array<ArrayBuffer>> {
   return new GrownArray(
     (length) => new Uint32Array(length),
     (array, length) => array.subarray(0, length),
+    keep,
   );
 }
 
-function grownFloat32(): GrownArray<Float32Array<ArrayBuffer>> {
+function grownFloat32(keep: StorageKeep = HELD_STORAGE): GrownArray<Float32Array<ArrayBuffer>> {
   return new GrownArray(
     (length) => new Float32Array(length),
     (array, length) => array.subarray(0, length),
+    keep,
   );
 }
 
 class GrownRuns {
+  constructor(private readonly keep: StorageKeep) {}
+
   private capacity = 0;
   private shape = new Uint16Array(0);
   private lookSlot = new Uint8Array(0);
@@ -707,7 +720,7 @@ class GrownRuns {
     if (count > this.capacity) this.grow(count);
     let runs = this.views.get(count);
     if (runs === undefined) {
-      if (this.views.size >= VIEW_CACHE_LIMIT) this.views.clear();
+      if (this.views.size >= this.keep.views) this.views.clear();
       runs = {
         shape: this.shape.subarray(0, count),
         lookSlot: this.lookSlot.subarray(0, count),
@@ -721,7 +734,7 @@ class GrownRuns {
   }
 
   private grow(count: number): void {
-    this.capacity = grownCapacity(this.capacity, count);
+    this.capacity = this.keep.grown(this.capacity, count);
     this.shape = new Uint16Array(this.capacity);
     this.lookSlot = new Uint8Array(this.capacity);
     this.instanceClass = new Uint8Array(this.capacity);
@@ -794,18 +807,32 @@ export class PageWriteScratch {
 
 export class PooledInstancePage {
   private readonly page = new PooledPage();
-  private readonly matrices = grownFloat32();
-  private readonly linearColors = grownFloat32();
-  private readonly colorIndex = grownUint32();
-  private readonly voxelized = grownUint8();
-  private readonly shape = grownUint16();
-  private readonly studTranslations = grownFloat32();
-  private readonly studBasisAndColorIndex = grownUint32();
-  private readonly studMirrored = grownUint8();
-  private readonly partRuns = new GrownRuns();
-  private readonly studRuns = new GrownRuns();
+  private readonly matrices: GrownArray<Float32Array<ArrayBuffer>>;
+  private readonly linearColors: GrownArray<Float32Array<ArrayBuffer>>;
+  private readonly colorIndex: GrownArray<Uint32Array<ArrayBuffer>>;
+  private readonly voxelized: GrownArray<Uint8Array<ArrayBuffer>>;
+  private readonly shape: GrownArray<Uint16Array<ArrayBuffer>>;
+  private readonly studTranslations: GrownArray<Float32Array<ArrayBuffer>>;
+  private readonly studBasisAndColorIndex: GrownArray<Uint32Array<ArrayBuffer>>;
+  private readonly studMirrored: GrownArray<Uint8Array<ArrayBuffer>>;
+  private readonly partRuns: GrownRuns;
+  private readonly studRuns: GrownRuns;
 
-  constructor(private readonly scratch: PageWriteScratch = new PageWriteScratch()) {}
+  constructor(
+    private readonly scratch: PageWriteScratch = new PageWriteScratch(),
+    keep: StorageKeep = HELD_STORAGE,
+  ) {
+    this.matrices = grownFloat32(keep);
+    this.linearColors = grownFloat32(keep);
+    this.colorIndex = grownUint32(keep);
+    this.voxelized = grownUint8(keep);
+    this.shape = grownUint16(keep);
+    this.studTranslations = grownFloat32(keep);
+    this.studBasisAndColorIndex = grownUint32(keep);
+    this.studMirrored = grownUint8(keep);
+    this.partRuns = new GrownRuns(keep);
+    this.studRuns = new GrownRuns(keep);
+  }
 
   write(
     instances: ChunkInstances,
