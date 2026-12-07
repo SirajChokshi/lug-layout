@@ -492,6 +492,7 @@ export {
 export {
   NO_OBSTACLE,
   OUTLINE_BOX_FLOATS,
+  ObstacleSkips,
   RUN_CROSSING,
   TrackClearance,
   footprintOutline,
@@ -729,6 +730,7 @@ export {
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
+export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
   LAID_TRACK_OWNER,
   NO_EXCEPT,
