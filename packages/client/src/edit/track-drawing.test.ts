@@ -2843,6 +2843,9 @@ function solidBox(
   });
 }
 
+const CROSSES_THE_STRAIGHT = { code: TRACK_REASON.crossesPiece, on: ["Train Track 9V Straight"] };
+const CROSSES_UNTAKEN_STUDS = { code: TRACK_REASON.crossesPiece, on: [] };
+
 it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
   const layout = await bareDrawing();
   layout.setSupport(await kitSupport(layout));
@@ -2851,7 +2854,7 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   const [underside, railTop] = layout.verticalRange();
   const onStuds = underside + PLATE_LDU;
   const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
-    layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
+    blockSeen(layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes));
   const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
   const atStudHeight = (minX: number, minZ: number) =>
     solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
@@ -2867,11 +2870,11 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   }).toEqual({
     seated: null,
     clearAbove: null,
-    inSleepers: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-    onStudsNotTaken: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-    acrossRail: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    inSleepers: CROSSES_THE_STRAIGHT,
+    onStudsNotTaken: CROSSES_UNTAKEN_STUDS,
+    acrossRail: CROSSES_THE_STRAIGHT,
     inAStudsCornerGap: null,
-    inAStudsRoundSection: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    inAStudsRoundSection: CROSSES_UNTAKEN_STUDS,
   });
 });
 
@@ -2893,13 +2896,15 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
   );
 
   expect({
-    blocked: layout.modelBlocker(
-      onStudsOutsideTheRails,
-      NO_HELD_TRACK,
-      new Set(),
-      new Set(),
-      null,
-      STUD_NOT_TAKEN,
+    blocked: blockSeen(
+      layout.modelBlocker(
+        onStudsOutsideTheRails,
+        NO_HELD_TRACK,
+        new Set(),
+        new Set(),
+        null,
+        STUD_NOT_TAKEN,
+      ),
     ),
     placement: layout.modelTrackPlacement(
       onStudsOutsideTheRails,
@@ -2916,7 +2921,7 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
       STUD_TAKEN,
     ),
   }).toEqual({
-    blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    blocked: CROSSES_UNTAKEN_STUDS,
     placement: NO_OBSTACLE,
     seatedBlock: null,
   });
@@ -2930,13 +2935,15 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
   layAt(layout, studPose(0, 0, 0), 0);
   const [underside] = layout.verticalRange();
   const inTheSleepers = (minX: number, minZ: number) =>
-    layout.modelBlocker(
-      solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
-      NO_HELD_TRACK,
-      new Set(),
-      new Set(),
-      null,
-      STUD_NOT_TAKEN,
+    blockSeen(
+      layout.modelBlocker(
+        solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
+        NO_HELD_TRACK,
+        new Set(),
+        new Set(),
+        null,
+        STUD_NOT_TAKEN,
+      ),
     );
 
   expect({
@@ -2944,9 +2951,9 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
     pastTheJoint: inTheSleepers(4, 0),
     besideTheJoint: inTheSleepers(-2, -20),
   }).toEqual({
-    atTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-    pastTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
-    besideTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    atTheJoint: CROSSES_THE_STRAIGHT,
+    pastTheJoint: CROSSES_THE_STRAIGHT,
+    besideTheJoint: CROSSES_THE_STRAIGHT,
   });
 });
 
