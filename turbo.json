@@ -71,7 +71,20 @@
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
-      "outputs": ["dist/bundle/**", "dist/cover-cache/**", "fixture-bundle/**"],
+      "outputs": [
+        "dist/bundle/**",
+        "!dist/bundle/*.assembling-*",
+        "!dist/bundle/*.assembling-*/**",
+        "!dist/bundle/*.replaced",
+        "!dist/bundle/*.replaced/**",
+        "!dist/bundle/*.writing-*",
+        "fixture-bundle/**",
+        "!fixture-bundle/*.assembling-*",
+        "!fixture-bundle/*.assembling-*/**",
+        "!fixture-bundle/*.replaced",
+        "!fixture-bundle/*.replaced/**",
+        "!fixture-bundle/*.writing-*"
+      ],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
     "@brr/asset-pipeline#library-connectors:records": {
