@@ -1,6 +1,7 @@
 import {
   EDITOR,
   mainThreadModules,
+  PLAN_SERVICE,
   SHEET_SETS,
   type IPlanSheetService,
   type PlanRegion,
@@ -8,7 +9,7 @@ import {
   type SheetFormat,
   type SheetRequest,
 } from "@brr/client";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -93,7 +94,7 @@ function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = 
   });
   const sheetSets = container.get(SHEET_SETS);
   render(createElement(PrintSheets, { editor: container.get(EDITOR), sheets, sheetSets, plan }));
-  return { single, all, downloads, sheetSets };
+  return { single, all, downloads, sheetSets, plans: container.get(PLAN_SERVICE) };
 }
 
 it("downloads the sheet chosen with its saved layers, layout and format, remembers edits to it, and downloads every sheet in one file", async () => {
@@ -217,6 +218,75 @@ it("adds and deletes sheets, and refuses to download a tiling whose overlap the 
     "Table plan",
   ]);
   expect(field("sheet-name").value).toBe("Main plan");
+});
+
+const SHEET_EDIT_FIELDS = [
+  "sheet-name",
+  "sheet-content",
+  "sheet-area",
+  "sheet-layout",
+  "sheet-paper",
+  "sheet-orientation",
+  "sheet-scale",
+  "sheet-overlap",
+  "sheet-pixels-per-stud",
+  "sheet-format",
+];
+
+function enabledEditControls(): ReadonlyArray<string> {
+  const fields = SHEET_EDIT_FIELDS.filter((name) => !field(name).matches(":disabled"));
+  const layers = [...document.querySelectorAll<HTMLInputElement>('input[name^="sheet-layer-"]')]
+    .filter((box) => !box.matches(":disabled"))
+    .map((box) => box.name);
+  const buttons = ["Add sheet", "Delete sheet"].filter(
+    (name) => !screen.getByRole("button", { name }).matches(":disabled"),
+  );
+  return [...fields, ...layers, ...buttons];
+}
+
+it("shows a plan's sheets read-only while another tab's save reloads the world, with every edit control disabled and no edit reaching the sheets or throwing, and gives the controls back once the reloaded sheets land", async () => {
+  const { sheetSets, plans } = setUp();
+  const names = () => sheetSets.sets(PLAN.id).map((set) => set.name);
+  const shownNames = () => [...field("sheet-set").querySelectorAll("option")].map((o) => o.text);
+  const before = names();
+  const thrown: string[] = [];
+  const caught = (event: ErrorEvent): void => {
+    thrown.push(event.message);
+  };
+  window.addEventListener("error", caught);
+  const reloaded = Promise.withResolvers<null>();
+
+  act(() => {
+    plans.reload({ regions: [], activePlanId: null, tableTypes: [] });
+    sheetSets.showWorld({
+      load: () => reloaded.promise,
+      save: () => undefined,
+      refused: () => undefined,
+    });
+  });
+  const whileReloading = {
+    enabled: enabledEditControls(),
+    chooserEnabled: !field("sheet-set").disabled,
+    loadingLine: screen.queryByText(/Loading this world's sheets/u) !== null,
+    shown: shownNames(),
+  };
+  fireEvent.change(field("sheet-name"), { target: { value: "Mine" } });
+  fireEvent.change(field("sheet-format"), { target: { value: "svg" } });
+  fireEvent.click(field("sheet-layer-obstacles"));
+  fireEvent.click(screen.getByRole("button", { name: "Add sheet" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete sheet" }));
+  const afterEdits = { thrown: [...thrown], names: names() };
+  await act(async () => {
+    reloaded.resolve(null);
+    await reloaded.promise;
+  });
+  window.removeEventListener("error", caught);
+
+  expect({ whileReloading, afterEdits, landed: enabledEditControls() }).toEqual({
+    whileReloading: { enabled: [], chooserEnabled: true, loadingLine: false, shown: before },
+    afterEdits: { thrown: [], names: before },
+    landed: expect.arrayContaining(["sheet-name", "sheet-format", "Add sheet", "Delete sheet"]),
+  });
 });
 
 function savedLine(): string | null {

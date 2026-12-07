@@ -1071,9 +1071,12 @@ fn run(args: &Args) -> Result<(), String> {
             .filter(|instance| is_drawn(instance))
             .cloned()
             .collect();
-        let seated = baker
-            .seated(&drawn, &drawn_shapes)
-            .map_err(|e| format!("{file}: {e}"))?;
+        let seated = if baked.framed_by_origin {
+            baker.framed_by_origin(&drawn, &drawn_shapes)
+        } else {
+            baker.seated(&drawn, &drawn_shapes)
+        }
+        .map_err(|e| format!("{file}: {e}"))?;
         let lattice = match seated.seating.lattice {
             Ok(lattice) => Some(lattice),
             Err(LatticeError::NoIntegerPhase) => None,
