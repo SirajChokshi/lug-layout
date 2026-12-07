@@ -559,6 +559,92 @@ fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_bet
 }
 
 #[test]
+fn a_shared_turntable_joins_the_bodies_it_sits_between_for_every_miss_up_to_the_dust_bound_and_none_beyond_whatever_its_print(
+) {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    let misses = [
+        "0.05", "0.0625", "0.1", "0.125", "0.2", "0.25", "0.27", "0.2999", "0.3", "0.3001", "0.31",
+        "0.3125", "0.35", "0.4", "0.5", "1", "4",
+    ];
+    let beyond_the_dust_bound = misses
+        .iter()
+        .position(|&miss| miss == "0.3001")
+        .expect("listed");
+    let expected: Vec<bool> = (0..misses.len())
+        .map(|at| at < beyond_the_dust_bound)
+        .collect();
+    let pipeline = Pipeline::new();
+    let joins = |x: &str, z: &str| {
+        let line = format!("1 7 {x} -71 {z} 1 0 0 0 1 0 0 0 1 3680c01.dat");
+        pipeline
+            .identified_vehicles(&MY_ARTICULATED_TRAIN.replace(seated, &line))
+            .is_ok_and(|vehicles| vehicles.len() == 3)
+    };
+    for direction in [1, -1] {
+        let across: Vec<bool> = misses
+            .iter()
+            .map(|miss| joins("-260", &moved(0, direction, miss)))
+            .collect();
+        let along: Vec<bool> = misses
+            .iter()
+            .map(|miss| joins(&moved(-260, direction, miss), "0"))
+            .collect();
+        assert_eq!(
+            across, expected,
+            "across, direction {direction}, {misses:?}"
+        );
+        assert_eq!(along, expected, "along, direction {direction}, {misses:?}");
+    }
+}
+
+fn moved(whole: i64, direction: i64, miss: &str) -> String {
+    let (units, fraction) = miss.split_once('.').unwrap_or((miss, ""));
+    let scale = 10i64.pow(fraction.len() as u32);
+    let digits: i64 = format!("{units}{fraction}")
+        .parse()
+        .expect("a decimal miss");
+    let at = whole * scale + direction * digits;
+    let sign = if at < 0 { "-" } else { "" };
+    let (whole_part, fraction_part) = (at.abs() / scale, at.abs() % scale);
+    if fraction.is_empty() {
+        format!("{sign}{whole_part}")
+    } else {
+        format!(
+            "{sign}{whole_part}.{fraction_part:0width$}",
+            width = fraction.len()
+        )
+    }
+}
+
+#[test]
+fn a_refusal_names_the_running_gear_miss_that_blocks_it_not_a_smaller_miss_in_a_load() {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    let a_plate_low = "1 7 -260 -70 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    let loaded = format!(
+        "0 FILE my-loaded-articulated-train.mpd\n{}1 4 0.416 0 0 1 0 0 0 1 0 0 0 1 my-turntable-load.ldr\n0 FILE my-turntable-load.ldr\n0 My turntable load\n1 4 -0.406 -87 0 1 0 0 0 1 0 0 0 1 3680c01.dat\n",
+        MY_ARTICULATED_TRAIN.replace(seated, a_plate_low)
+    );
+    match Pipeline::new().identified_vehicles(&loaded) {
+        Err(VehiclesError::Detection(VehicleError::Misjoined { miss, .. })) => {
+            assert_eq!(
+                (
+                    miss.part.as_str(),
+                    miss.other.as_str(),
+                    miss.across,
+                    miss.along.abs()
+                ),
+                ("3680c01.dat", "4093b.dat", 0.0, 1.0)
+            );
+        }
+        other => {
+            panic!("the lowered truck should be refused, naming its miss, but reads as {other:?}")
+        }
+    }
+}
+
+#[test]
 fn trucks_that_turn_on_turntables_are_bogies() {
     let vehicles = Pipeline::new()
         .identified_vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))

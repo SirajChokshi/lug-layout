@@ -1193,6 +1193,36 @@ fn rests_on(part: &Bounds, under: &Bounds) -> bool {
             .all(|&axis| overlap_along(part, under, axis) > CONTACT_OVERLAP_LDU)
 }
 
+#[derive(Clone, Copy)]
+enum MissRank {
+    TruckJoint { partner_plan_area: f64 },
+    Other { pivot: bool },
+}
+
+impl MissRank {
+    fn before(self, other: &MissRank, distance: f64, other_distance: f64) -> bool {
+        match (self, *other) {
+            (MissRank::TruckJoint { .. }, MissRank::Other { .. }) => true,
+            (MissRank::Other { .. }, MissRank::TruckJoint { .. }) => false,
+            (
+                MissRank::TruckJoint {
+                    partner_plan_area: area,
+                },
+                MissRank::TruckJoint {
+                    partner_plan_area: other_area,
+                },
+            ) => (-area, distance) < (-other_area, other_distance),
+            (MissRank::Other { pivot }, MissRank::Other { pivot: other_pivot }) => {
+                (!pivot, distance) < (!other_pivot, other_distance)
+            }
+        }
+    }
+}
+
+fn stands_over(upper: &Bounds, lower: &Bounds) -> bool {
+    plan_overlap_area(upper, lower) > 0.0 && lower[0][UP] < upper[0][UP]
+}
+
 fn lies_within(inner: &Bounds, outer: &Bounds) -> bool {
     (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
 }
@@ -2486,7 +2516,18 @@ fn near_miss(
             || joins.turning.contains_key(&i)
             || pivot_of(&instances[i], &placed[&i]).is_some()
     };
-    let mut best: Option<(bool, f64, NearMiss)> = None;
+    let holders: Vec<usize> = members
+        .iter()
+        .copied()
+        .filter(|&i| !running.lines[i].is_empty())
+        .collect();
+    let truck_joint = |i: usize| {
+        turns_or_rolls(i)
+            && holders
+                .iter()
+                .any(|&w| w == i || stands_over(&running.bounds[i], &running.bounds[w]))
+    };
+    let mut best: Option<(MissRank, f64, NearMiss)> = None;
     for (k, &a) in members.iter().enumerate() {
         for &b in &members[k + 1..] {
             if !in_contact(&running.bounds[a], &running.bounds[b]) {
@@ -2507,7 +2548,18 @@ fn near_miss(
             } else {
                 (a, b)
             };
-            let outranked = !turns_or_rolls(named);
+            let outranked = if truck_joint(named) {
+                MissRank::TruckJoint {
+                    partner_plan_area: plan_overlap_area(
+                        &running.bounds[partner],
+                        &running.bounds[partner],
+                    ),
+                }
+            } else {
+                MissRank::Other {
+                    pivot: turns_or_rolls(named),
+                }
+            };
             for x in own {
                 for y in other {
                     let Some((across, along)) = missed(&pose, x, y) else {
@@ -2516,7 +2568,7 @@ fn near_miss(
                     let distance = planar_length(across, along);
                     let better = best
                         .as_ref()
-                        .is_none_or(|(worse, least, _)| (outranked, distance) < (*worse, *least));
+                        .is_none_or(|(worse, least, _)| outranked.before(worse, distance, *least));
                     if better {
                         best = Some((
                             outranked,
