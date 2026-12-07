@@ -191,6 +191,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import {
   ANNOTATION_SERVICE,
+  BODY_INDEX,
   BOM_SERVICE,
   EVENT_DETAILS,
   CONNECTION_SOLVER,
@@ -207,6 +208,7 @@ import {
   OUTCOMES,
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
+  TRACK_PIERS,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
@@ -5323,6 +5325,336 @@ describe("kits", () => {
       clicked: groupedSelection(reopened.editor).groups,
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
   }, 240_000);
+});
+
+const BASEPLATE_INTO_BASEPLATE =
+  "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green";
+const MEMBER_RUN_HALF_LDU = 2400;
+const AWAY_FROM_THE_SHOW: readonly [number, number] = [0, 6400];
+const WEST = ZETA16_ORDER / 2;
+
+function turnedPoses(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map(
+      (ref, i) =>
+        `${refs[ref]} ${placements.x[i]},${placements.z[i]} y${placements.yPlates[i]} r${placements.rot[i]}`,
+    )
+    .toSorted();
+}
+
+function trackEndsOf(editor: IEditor) {
+  return editor
+    .dump()
+    .trackEnds.map(({ xLdu, zLdu, heading }) => ({ x: xLdu, z: zLdu, heading }))
+    .toSorted((a, b) => a.x - b.x || a.z - b.z);
+}
+
+async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+            outsideParts,
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  await loadCatalogItem(started.catalog, LOCOMOTIVE);
+  return started;
+}
+
+describe("adding a member's file to this world", () => {
+  it("holds a member's world under the cursor like a kit, turns it with R, places its parts and track at their relative poses as one new group in one undo step with its run joining the show's end to end, names the train, room and table it leaves behind, and holds the member's plan file the same way", async () => {
+    const member = await startTrainImportingEditor([
+      { part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE },
+    ]);
+    const wagons = await importUserFile(member.editor, MY_WAGONS_FILE, await readFile(MY_WAGONS));
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(member.editor, member.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
+    const memberPlace = placer(member.editor, member.backend);
+    await memberPlace(LOCOMOTIVE, 0, 0);
+    await memberPlace(wagons, -500, 0);
+    await memberPlace(cottage, 0, 640);
+    member.editor.chooseItem(null);
+    const memberPlans = member.container.get(PLAN_SERVICE);
+    const { planId } = memberPlans.drawTable({ minX: -2560, minZ: -640, maxX: 2560, maxZ: 1280 });
+    await vi.waitFor(() => expect(memberPlans.unmeasuredCount(planId)).toBe(0), {
+      timeout: 60_000,
+    });
+    const planFile = await member.editor.exportPlan(planId);
+    if (!planFile) throw new Error(`the plan wasn't saved: ${member.editor.snapshot().fileError}`);
+    const worldFile = await member.editor.exportWorld();
+    const memberEast = trackEndsOf(member.editor).find((end) => end.heading === 0);
+    const memberTrack = member.editor.dump().laidTrack.length;
+    if (!memberEast) throw new Error("the member's run has no east end");
+
+    const show = await startTrainImportingEditor();
+    show.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(show.editor, show.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
+    show.editor.chooseItem(null);
+    const showEnds = trackEndsOf(show.editor);
+    const showEast = showEnds.find((end) => end.heading === 0);
+    if (!showEast) throw new Error("the show's run has no east end");
+    const start = {
+      poses: turnedPoses(show.editor),
+      track: show.editor.dump().laidTrack,
+      depth: show.editor.snapshot().history.undoDepth,
+    };
+    const holdTurned = async (at: readonly [number, number]) => {
+      const added = await show.editor.addToWorld({
+        name: worldFile.fileName,
+        bytes: worldFile.bytes,
+      });
+      expect({ added, fileError: show.editor.snapshot().fileError }).toEqual({
+        added: true,
+        fileError: null,
+      });
+      show.editor.rotate(0);
+      show.editor.rotate(0);
+      clickGround(show.editor, show.backend, ...at);
+    };
+    await holdTurned(AWAY_FROM_THE_SHOW);
+    const probe = trackEndsOf(show.editor).find(
+      (end) => end.heading === WEST && !showEnds.some((own) => own.x === end.x && own.z === end.z),
+    );
+    if (!probe) throw new Error("the member's turned run has no west-facing end");
+    show.editor.undo(0);
+    await holdTurned([
+      AWAY_FROM_THE_SHOW[0] + showEast.x - probe.x,
+      AWAY_FROM_THE_SHOW[1] + showEast.z - probe.z,
+    ]);
+    const placed = {
+      label: show.editor.snapshot().history.undoLabel,
+      depth: show.editor.snapshot().history.undoDepth,
+      added: turnedPoses(show.editor).filter((pose) => !start.poses.includes(pose)),
+      track: show.editor.dump().laidTrack.length,
+      ends: trackEndsOf(show.editor).length,
+      groups: show.editor.dump().groups,
+      trains: show.editor.snapshot().trains.length,
+      note: show.editor.snapshot().fileNote,
+      fileError: show.editor.snapshot().fileError,
+    };
+    show.editor.undo(0);
+    const undone = { poses: turnedPoses(show.editor), track: show.editor.dump().laidTrack };
+    show.editor.redo(0);
+    const redone = turnedPoses(show.editor).filter((pose) => !start.poses.includes(pose));
+
+    expect(await show.editor.addToWorld({ name: planFile.fileName, bytes: planFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const plan = {
+      added: turnedPoses(show.editor).length - start.poses.length - placed.added.length,
+      track: show.editor.dump().laidTrack.length - placed.track,
+      groups: show.editor.dump().groups.map((group) => group.name),
+      note: show.editor.snapshot().fileNote,
+    };
+
+    expect(placed).toEqual({
+      label: "place",
+      depth: start.depth + 1,
+      added: [`${cottage} ${showEast.x + memberEast.x},-640 y0 r2`],
+      track: start.track.length + memberTrack,
+      ends: 2,
+      groups: [{ id: 0, name: "World 1" }],
+      trains: 0,
+      note: `World 1 is held without its train ${LOCOMOTIVE_NAME} + 1 and the room and 1 table of Plan 1. Set the train on the rails again once it's placed.`,
+      fileError: null,
+    });
+    expect(undone).toEqual({ poses: start.poses, track: start.track });
+    expect(redone).toEqual(placed.added);
+    expect(plan).toEqual({
+      added: 1,
+      track: memberTrack,
+      groups: ["World 1", "World-1.plan-1"],
+      note: "World-1.plan-1 is held without the room and 1 table of Plan 1.",
+    });
+  }, 240_000);
+
+  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind, as opening the world does", async () => {
+    const { editor, backend, container } = await startTrainImportingEditor();
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(BASEPLATE, 640, 0);
+    await place(cottage, 1280, 0);
+    const exported = await editor.exportWorld();
+    const archive = await repository.readArchive(exported.bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) =>
+        placement.x === 640 ? { ...placement, ref: "ldraw:3811m" } : placement,
+      ),
+    }));
+    const start = posesOf(editor);
+
+    const added = await editor.addToWorld({
+      name: exported.fileName,
+      bytes: repository.packArchive({ ...archive.value, shards }),
+    });
+    const held = editor.snapshot().gesture?.kind;
+    clickGround(editor, backend, 640, 6400);
+
+    expect({
+      added,
+      held,
+      fileError: editor.snapshot().fileError,
+      note: editor.snapshot().fileNote,
+      placed: posesOf(editor).filter((pose) => !start.includes(pose)),
+    }).toEqual({
+      added: true,
+      held: "paste",
+      fileError: null,
+      note: `${archive.value.manifest.name} is held without 1 placement this app can't load (3811m in Green).`,
+      placed: [`${cottage} 1420,6400 y0`, `${BASEPLATE} 140,6400 y0`],
+    });
+  }, 120_000);
+
+  it("holds the rest of a member's world with a track piece this app can't lay, lays its other 31 pieces at the cursor, and names the piece it left behind, as opening the world does", async () => {
+    const { editor, backend } = await trainLoopEditor(new IDBFactory());
+    const added = await editor.addToWorld({
+      name: "club-unknown-track.brr.zip",
+      bytes: await handEditedWorld("club-unknown-track.brr.zip"),
+    });
+    const held = editor.snapshot().gesture?.kind;
+    clickGround(editor, backend, 0, 0);
+
+    expect({
+      added,
+      held,
+      fileError: editor.snapshot().fileError,
+      note: editor.snapshot().fileNote,
+      laid: editor.dump().laidTrack.length,
+      trains: editor.snapshot().trains.length,
+    }).toEqual({
+      added: true,
+      held: "paste",
+      fileError: null,
+      note: `Club loop (one unknown track) is held without 1 track piece this app can't load (2859c01x) and its train ${LOCOMOTIVE_NAME}. Set the train on the rails again once it's placed.`,
+      laid: 31,
+      trains: 0,
+    });
+  }, 240_000);
+
+  it("snaps a member's file whose own cottage overhangs its baseplate onto a placed 3811 only by mating the cottage: one to three studs in, magnetic placement lands it flush with the cottage on the placed baseplate's studs and precise placement refuses it, and each stud is looked at afresh, so a stud where nothing mates stays refused before and after one that snaps", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const placeMember = placer(member.editor, member.backend);
+    await placeMember(BASEPLATE, 0, 0);
+    await placeMember(cottage, -320, 0);
+    const exported = await member.editor.exportWorld();
+    const show = await startTrainImportingEditor();
+    await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
+    const start = posesOf(show.editor);
+    const added = await show.editor.addToWorld({ name: exported.fileName, bytes: exported.bytes });
+    const heldAt = (x: number) => {
+      show.backend.aim(x, 0);
+      show.editor.pointerMove(0, 0);
+      const gesture = show.editor.snapshot().gesture;
+      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
+    };
+    show.editor.setPlacementMode("precise");
+    const precise = heldAt(600);
+    show.editor.setPlacementMode("assist");
+    const nothingToMate = heldAt(460);
+    const snapped = heldAt(600);
+    const farAway = heldAt(-600);
+    const snappedAgain = heldAt(600);
+    show.editor.click(0, 0, 0);
+
+    expect({
+      added,
+      precise,
+      nothingToMate,
+      snapped,
+      farAway,
+      snappedAgain,
+      placed: posesOf(show.editor).filter((pose) => !start.includes(pose)),
+    }).toEqual({
+      added: true,
+      precise: BASEPLATE_INTO_BASEPLATE,
+      nothingToMate: BASEPLATE_INTO_BASEPLATE,
+      snapped: null,
+      farAway: BASEPLATE_INTO_BASEPLATE,
+      snappedAgain: null,
+      placed: [`${cottage} 320,0 y0`, `${BASEPLATE} 640,0 y0`],
+    });
+  }, 240_000);
+
+  it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
+    const { editor, backend } = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    await place(BASEPLATE, 1280, 1280);
+    await place(BASEPLATE, 0, 1280);
+    const heldAt = (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
+    };
+    const poses = () => groupedPoses(editor);
+    const start = poses();
+
+    selectAt(editor, backend, 0, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const cottageInto = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("precise");
+    const cottagePrecise = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("assist");
+    heldAt(3 * STUD, 0);
+    editor.click(0, 0, 0);
+    const cottageLanded = poses().filter((pose) => !start.includes(pose));
+    editor.cancelGesture();
+
+    selectAt(editor, backend, 1280 - 240, 1280 - 240);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const baseplateInto = heldAt(640 - STUD, 1280);
+    editor.click(0, 0, 0);
+    const afterBaseplateClick = poses().filter((pose) => !start.includes(pose));
+
+    expect({ cottageInto, cottagePrecise, cottageLanded }).toEqual({
+      cottageInto: null,
+      cottagePrecise: expect.stringContaining(`overlaps`),
+      cottageLanded: [`${cottage} ${4 * STUD},0 in none`],
+    });
+    expect({ baseplateInto, afterBaseplateClick }).toEqual({
+      baseplateInto:
+        "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green at stud 0, 64",
+      afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
+    });
+  }, 120_000);
 });
 
 const MODULE_FILE = "my-module.ldr";
@@ -26101,7 +26433,7 @@ function selectFromSide(editor: IEditor, backend: AimedBackend, x: number, z: nu
 }
 
 it("lays raised runs on generated brick piers of real parts without announcing them as a model import, each piece held only by its anti-studs on a pier's studs: joined, reported unsupported once its pier is removed, and undone and redone with its piers as one edit", async () => {
-  const { editor, backend, catalog } = await raisedEditor([]);
+  const { editor, backend, catalog, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-32 * STUD, 0], [0, 0]);
@@ -26125,6 +26457,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   editor.undo(0);
   const undone = { laid: editor.dump().laidTrack.length, piers: placedImports(editor).length };
   editor.redo(0);
+  await preparedFlatPier(container, PIER_PLATES, trackColor(catalog) ?? null);
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
@@ -26151,7 +26484,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
 
 it.each([
   { end: "on the ground, laid at once", plates: 0 },
-  { end: "raised on piers, laid once its piers are built", plates: PIER_PLATES },
+  { end: "raised on piers prepared ahead, laid at once with its pier", plates: PIER_PLATES },
 ])(
   "counts laying a switch from its hotbar slot onto an open end $end as using it, so a model imported once every slot is taken takes the least recently used slot and the switch keeps its own",
   async ({ plates }) => {
@@ -26185,7 +26518,7 @@ it.each([
     );
 
     expect(before).toEqual([BASEPLATE, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
-    expect({ piering, laid, held }).toEqual({ piering: plates > 0, laid: 1, held: TRACK_ITEM_ID });
+    expect({ piering, laid, held }).toEqual({ piering: false, laid: 1, held: TRACK_ITEM_ID });
     expect(slots()).toEqual([imported, rightSwitch, ...otherPlates, ROAD_STRAIGHT, TRACK_ITEM_ID]);
   },
   180_000,
@@ -26240,6 +26573,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const overTrain = clearanceOutcome(editor, ground);
   const tooLow = `too low: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, has ${BRIDGE_PLATES - 1}`;
+  await preparedFlatPier(container, BRIDGE_PLATES, trackColor(catalog) ?? null);
 
   expect(tallest?.model).toBe(TALLEST_TRAIN);
   expect(tallest?.heightLdu).toBeCloseTo(282.92, 2);
@@ -26281,8 +26615,92 @@ const MY_PIER = `0 My viaduct pier
 1 15 0 -16 0 1 0 0 0 1 0 0 0 1 3022.dat
 `;
 
-it("holds raised track on a user's own pier of official parts exactly like a generated one, and builds piers only where nothing holds a piece already", async () => {
-  const { editor, backend } = await raisedEditor([]);
+function studPier(plates: number): string {
+  return `track-pier-2x4-${plates}-plates.ldr`;
+}
+
+function flatPier(plates: number): string {
+  return `track-pier-2x2-${plates}-plates-flat.ldr`;
+}
+
+async function preparedFlatPier(container: Container, plates: number, color: number | null) {
+  return container.get(TRACK_PIERS).piersFor({
+    pieces: [
+      {
+        indices: [],
+        bottomLdu: plates * PLATE_LDU,
+        antiStuds: new Int32Array(0),
+        heldAntiStuds: new Int32Array(0),
+        restPoints: new Float64Array(2),
+        trackColor: color,
+        centreX: 0,
+        centreZ: 0,
+      },
+    ],
+    fits: () => true,
+  });
+}
+
+async function storedPierNumbers(
+  repository: MemoryRepository,
+  name: string,
+): Promise<ReadonlyArray<number> | undefined> {
+  return (await repository.importNumbers([name])).get(name);
+}
+
+function studPierTitle(plates: number): string {
+  return `Track pier 2 x 4, ${plates} plates`;
+}
+
+function flatPierTitle(plates: number): string {
+  return `Track pier 2 x 2, ${plates} plates, flat top`;
+}
+
+function preparedPiers(catalog: IPlaceableCatalog): ReadonlyArray<string> {
+  return catalog
+    .placeables()
+    .flatMap((placeable) => (placeable?.label.startsWith("Track pier ") ? [placeable.label] : []))
+    .toSorted();
+}
+
+async function piersReady(
+  editor: IEditor,
+  catalog: IPlaceableCatalog,
+  labels: ReadonlyArray<string>,
+): Promise<void> {
+  await vi.waitFor(
+    () =>
+      expect({ prepared: preparedPiers(catalog), checking: editor.snapshot().studChecks }).toEqual({
+        prepared: labels.toSorted(),
+        checking: 0,
+      }),
+    { timeout: 60_000 },
+  );
+}
+
+function pierLabels(editor: IEditor): ReadonlyArray<string> {
+  return editor
+    .snapshot()
+    .catalog.map((item) => item.label)
+    .filter((label) => label.startsWith("Track pier "));
+}
+
+function layAtOnce(
+  editor: IEditor,
+  backend: AimedBackend,
+  from: readonly [number, number],
+  to: readonly [number, number],
+) {
+  dragTrack(editor, backend, from, to);
+  return {
+    placing: editor.snapshot().track?.placingPiers,
+    heights: laidHeights(editor),
+    piers: placedImports(editor).length,
+  };
+}
+
+it("holds raised track on a user's own pier of official parts exactly like a generated one, builds piers only where nothing holds a piece already, and lays that run at once on the pier prepared when the track was raised", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
   const imported = await editor.importModelFile({
     name: "my-viaduct-pier.ldr",
     bytes: new TextEncoder().encode(MY_PIER),
@@ -26291,18 +26709,97 @@ it("holds raised track on a user's own pier of official parts exactly like a gen
   const placed = placerNow(editor, backend)(mine, -8 * STUD, 0);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
-  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
+  const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   const imports = placedImports(editor);
 
   expect(imported).toBe(true);
   expect(placed).toMatchObject({ refusedClicks: 0 });
+  expect(laid).toEqual({
+    placing: false,
+    heights: [
+      [PIER_PLATES, 0],
+      [PIER_PLATES, 0],
+    ],
+    piers: 2,
+  });
   expect(imports.filter((pier) => pier.ref === mine)).toHaveLength(1);
   expect(imports.filter((pier) => pier.ref !== mine)).toHaveLength(1);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("prepares the stud pier a raised straight and the flat-topped pier a raised curve need at each drawing height as soon as the track is raised, without listing or storing them, lays the first raised run and the curve after it at once on them, and then lists, stores and keeps with the world only the piers those runs placed", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog } = await raisedEditor([], repository);
+  const higher = PIER_PLATES + 1;
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
+  editor.raiseTrack(1);
+  const everyHeight = [PIER_PLATES, higher].flatMap((plates) => [
+    studPierTitle(plates),
+    flatPierTitle(plates),
+  ]);
+  await piersReady(editor, catalog, everyHeight);
+  const listedBefore = pierLabels(editor);
+  const laid = layAtOnce(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.extendTrack("left", 0);
+  const curved = {
+    placing: editor.snapshot().track?.placingPiers,
+    pieces: laidHeights(editor).length,
+    piers: placedImports(editor).length,
+  };
+  await vi.waitFor(async () =>
+    expect(await storedPierNumbers(repository, flatPier(higher))).toHaveLength(1),
+  );
+  const placedPiers = [
+    ...new Set(placedImports(editor).map((pier) => importedSha256(pier.ref))),
+  ].toSorted();
+  const kept = async () => {
+    const [entry] = await repository.list();
+    const read = entry ? await repository.read(entry.id) : null;
+    return read?.ok ? (read.value.manifest.models ?? []) : [];
+  };
+  await vi.waitFor(async () => expect(await kept()).toEqual(placedPiers));
+
+  expect(listedBefore).toEqual([]);
+  expect(laid).toEqual({
+    placing: false,
+    heights: [
+      [higher, 0],
+      [higher, 0],
+    ],
+    piers: 2,
+  });
+  expect(curved).toEqual({ placing: false, pieces: 3, piers: 3 });
+  expect(editor.snapshot().modelImport).toBeNull();
+  expect(pierLabels(editor).toSorted()).toEqual(
+    [flatPierTitle(higher), studPierTitle(higher)].toSorted(),
+  );
+  expect(preparedPiers(catalog)).toEqual(everyHeight.toSorted());
+  expect(await storedPierNumbers(repository, studPier(higher))).toHaveLength(1);
+  expect(await storedPierNumbers(repository, studPier(PIER_PLATES))).toEqual([]);
+  expect(await storedPierNumbers(repository, flatPier(PIER_PLATES))).toEqual([]);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("prepares no pier in the background while the builder has turned Build piers off, whether the track is raised or a raised run is drawn, and prepares the drawing height's piers once it's turned back on", async () => {
+  const { editor, backend, catalog } = await raisedEditor([]);
+  const higher = PIER_PLATES + 1;
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(PIER_PLATES);
+  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.raiseTrack(1);
+  editor.setTrackBuildPiers(true);
+  await piersReady(editor, catalog, [studPierTitle(higher), flatPierTitle(higher)]);
+
   expect(laidHeights(editor)).toEqual([
     [PIER_PLATES, 0],
     [PIER_PLATES, 0],
   ]);
-  expect(editor.snapshot().track?.unsupported).toBe(0);
+  expect(placedImports(editor)).toEqual([]);
+  expect(preparedPiers(catalog)).toEqual([flatPierTitle(higher), studPierTitle(higher)].toSorted());
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
@@ -26510,7 +27007,7 @@ const MY_ROAD_AND_GRASS = `0 My road and grass
 const MY_ROAD_AND_GRASS_CENTRE_STUDS = 80;
 
 async function rampDownOntoMyRoadAndGrass(lowEndStuds: number) {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, catalog, container } = await raisedEditor([]);
   await editor.importModelFile({
     name: "my-road-and-grass.ldr",
     bytes: new TextEncoder().encode(MY_ROAD_AND_GRASS),
@@ -26529,6 +27026,7 @@ async function rampDownOntoMyRoadAndGrass(lowEndStuds: number) {
   const before = toolHints(editor.snapshot()).detail ?? "";
   editor.extendTrack("straight", 0);
   await piersPlaced(editor);
+  await preparedFlatPier(container, STEEP_RAMP_PLATES, trackColor(catalog) ?? null);
   return {
     placed: placed.refusedClicks,
     warned: before.match(/would lay (\d+) pieces? unsupported/u)?.[1] ?? null,
@@ -26556,7 +27054,7 @@ it("warns before the click that a ramp whose low end lands on the roadway of a u
 }, 300_000);
 
 it("says before the click how many raised pieces it will build piers under, says how many it built, and builds none when the builder turns piers off", async () => {
-  const { editor, backend } = await raisedEditor([]);
+  const { editor, backend, catalog, container } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(CURVE_PLATES);
   backend.aim(-48 * STUD, 0);
@@ -26573,6 +27071,7 @@ it("says before the click how many raised pieces it will build piers under, says
   const offPreview = toolHints(editor.snapshot());
   editor.extendTrack("straight", 0);
   await piersPlaced(editor);
+  await preparedFlatPier(container, CURVE_PLATES, trackColor(catalog) ?? null);
 
   expect(previewed).toContain("builds piers under 2 pieces");
   expect(built).toEqual({ said: 2, placed: 2 });
@@ -26658,7 +27157,7 @@ function pierCells(catalog: IPlaceableCatalog, pier: ReturnType<typeof placedImp
 }
 
 it("stands a raised run's generated piers on the studs beside a road's roadway, not on the roadway, wherever another of a piece's anti-stud blocks reaches studs", async () => {
-  const { editor, backend, catalog } = await startEditor(
+  const { editor, backend, catalog, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
     [],
@@ -26676,6 +27175,7 @@ it("stands a raised run's generated piers on the studs beside a road's roadway, 
   await layRaised(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
   const roadway = roadwayCellsOf(catalog, editor);
   const piers = placedImports(editor);
+  await preparedFlatPier(container, CURVE_PLATES, trackColor(catalog) ?? null);
 
   expect(roadway.size).toBeGreaterThan(0);
   expect(piers).toHaveLength(editor.dump().laidTrack.length);
@@ -26743,13 +27243,14 @@ function pierImportLabels(editor: IEditor): ReadonlyArray<string> {
     .map((item) => item.label);
 }
 
-it("builds and imports no flat-topped pier under a raised straight whose stud-pier sites all clutch it but have no room inside a user's own plate ring, though a flat-topped pier would fit the ring's hole: the piece stays unsupported", async () => {
+it("builds, lists and stores no flat-topped pier under a raised straight whose stud-pier sites all clutch it but have no room inside a user's own plate ring, though a flat-topped pier would fit the ring's hole and one is prepared for curves at that height: the piece stays unsupported", async () => {
   const bare = await raisedEditor([]);
   bare.editor.chooseItem(TRACK_ITEM_ID);
   bare.editor.raiseTrack(PIER_PLATES);
   await layRaised(bare.editor, bare.backend, [-16 * STUD, 0], [0, 0]);
-  const [studPier] = placedImports(bare.editor);
-  const { editor, backend } = await raisedEditor([]);
+  const [barePier] = placedImports(bare.editor);
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog } = await raisedEditor([], repository);
   await editor.importModelFile({
     name: "my-platform-ring.ldr",
     bytes: new TextEncoder().encode(MY_PLATFORM_RING),
@@ -26757,21 +27258,23 @@ it("builds and imports no flat-topped pier under a raised straight whose stud-pi
   const ring = editor.snapshot().modelImport?.item ?? "";
   editor.setPlacementMode("precise");
   await chosen(editor, ring);
-  const placed = placerNow(editor, backend)(ring, studPier?.x ?? 0, studPier?.z ?? 0);
+  const placed = placerNow(editor, backend)(ring, barePier?.x ?? 0, barePier?.z ?? 0);
   const ringPlaced = placedImports(editor);
   editor.chooseItem(TRACK_ITEM_ID);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-16 * STUD, 0], [0, 0]);
   const studPierLabel = `Track pier 2 x 4, ${PIER_PLATES} plates`;
+  await piersReady(editor, catalog, [studPierTitle(PIER_PLATES), flatPierTitle(PIER_PLATES)]);
 
-  expect(catalogLabel(bare.editor, studPier?.ref ?? "")).toBe(studPierLabel);
+  expect(catalogLabel(bare.editor, barePier?.ref ?? "")).toBe(studPierLabel);
   expect(bare.editor.snapshot().track?.unsupported).toBe(0);
   expect(placed).toMatchObject({ refusedClicks: 0 });
   expect(ringPlaced).toEqual([
-    { ref: ring, x: studPier?.x, z: studPier?.z, yPlates: 0, rot: expect.any(Number) },
+    { ref: ring, x: barePier?.x, z: barePier?.z, yPlates: 0, rot: expect.any(Number) },
   ]);
   expect(laidHeights(editor)).toEqual([[PIER_PLATES, 0]]);
-  expect(pierImportLabels(editor)).toEqual([studPierLabel]);
+  expect(pierImportLabels(editor)).toEqual([]);
+  expect(await storedPierNumbers(repository, flatPier(PIER_PLATES))).toEqual([]);
   expect(flatPiers(editor)).toEqual([]);
   expect(placedImports(editor).map((model) => model.ref)).toEqual([ring]);
   expect(editor.snapshot().track?.unsupported).toBe(1);
@@ -26869,12 +27372,13 @@ const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_SLEEPER_PAIR_STUDS = [1, 2];
 
 it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its sleeper-end anti-studs give, stacked from the fewest courses in the track's colour", async () => {
-  const { editor, backend, catalog } = await raisedEditor([]);
+  const { editor, backend, catalog, container } = await raisedEditor([]);
   editor.chooseItem(PLASTIC_TRACK);
   editor.raiseTrack(PIER_PLATES);
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const piers = placedImports(editor);
   const color = trackColor(catalog, PLASTIC_STRAIGHT);
+  await preparedFlatPier(container, PIER_PLATES, color ?? null);
 
   expect(laidHeights(editor)).toEqual([
     [PIER_PLATES, 0],
@@ -30328,9 +30832,11 @@ async function latticeSession(
     );
     const studs = container.get(LATTICE_STUD_FINDER);
     const sparse = container.get(SPARSE_CONNECTOR_FINDER);
+    const bodies = container.get(BODY_INDEX);
     if (finders === "typescript") {
       studs.withoutKernel();
       sparse.withoutKernel();
+      bodies.withoutKernel();
     }
     if (!arrivesAfterBaseplates) {
       arrival.resolve(kernel);
@@ -30354,7 +30860,7 @@ async function latticeSession(
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
     const installer = container.get(LAYOUT_KERNEL_INSTALLER);
-    const engineAtBaseplates = [installer.lattice, installer.sparse];
+    const engineAtBaseplates = [installer.lattice, installer.sparse, installer.volumes];
     arrival.resolve(kernel);
     await layoutSettled(editor);
     const hovers = [];
@@ -30379,6 +30885,7 @@ async function latticeSession(
       engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
       sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
+      volumes: container.get(LAYOUT_KERNEL_INSTALLER).volumes,
       placed,
       hovers,
       placements: editor.dump().placements,
@@ -30397,6 +30904,7 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     const kernel = await latticeSession(await shippedLayoutKernel(), "rust");
     expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
     expect([oracle.sparse, kernel.sparse]).toEqual(["typescript", "rust"]);
+    expect([oracle.volumes, kernel.volumes]).toEqual(["typescript", "rust"]);
     expect(kernel.placed).toEqual(oracle.placed);
     expect(kernel.hovers).toEqual(oracle.hovers);
     expect(kernel.placements).toEqual(oracle.placements);
@@ -30412,10 +30920,20 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     expect([
       oracle.lattice,
       oracle.sparse,
+      oracle.volumes,
       late.engineAtBaseplates,
       late.lattice,
       late.sparse,
-    ]).toEqual(["typescript", "typescript", ["typescript", "typescript"], "rust", "rust"]);
+      late.volumes,
+    ]).toEqual([
+      "typescript",
+      "typescript",
+      "typescript",
+      ["typescript", "typescript", "typescript"],
+      "rust",
+      "rust",
+      "rust",
+    ]);
     expect(late.placed).toEqual(oracle.placed);
     expect(late.hovers).toEqual(oracle.hovers);
     expect(late.placements).toEqual(oracle.placements);
@@ -30689,6 +31207,62 @@ it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip p
       "1 round socket takes 1 round peg from my-minifig-legs.ldr · held by 1 of 2 round pegs",
       `Lands ${HIPS_TOP_PLATES} plates up on my-minifig-legs.ldr`,
     ],
+  });
+}, 180_000);
+
+const BELOW_THE_BASEPLATE_TOP = -1;
+const BASEPLATE_STUDS_IN_THE_HIP_SOCKETS = 2;
+const BASEPLATE_HALF_WIDTH = 16 * STUD;
+
+async function torsoOnBaseplateStuds(baseplateX: number, baseplateZ: number) {
+  const { editor, backend, frame } = await userModelEditor();
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect(
+    (await settledPlacer(editor, backend)(BASEPLATE, baseplateX, baseplateZ)).reason,
+  ).toBeNull();
+  await chosen(editor, torso);
+  backend.aim(LEGS_X, LEGS_Z);
+  const onTheStuds = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if ((hover?.placement?.joints ?? 0) === 0) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  return {
+    refusal: onTheStuds?.refusal ?? null,
+    accepted: onTheStuds?.placement?.accepted,
+    yPlates: onTheStuds?.placement?.pose.yPlates,
+    joints: onTheStuds?.placement?.joints,
+    overlapped: onTheStuds?.placement?.hit?.placed.item ?? null,
+  };
+}
+
+it("refuses a user's own torso with arms, seated by its hip sockets on studs at a bare 3811's corner with its hands hanging past the edge below the 3811's top, as going below the table, not as having nothing to rest on", async () => {
+  expect(
+    await torsoOnBaseplateStuds(LEGS_X - BASEPLATE_HALF_WIDTH, LEGS_Z - BASEPLATE_HALF_WIDTH),
+  ).toEqual({
+    refusal: "my-minifig-torso.ldr would go below the table",
+    accepted: false,
+    yPlates: BELOW_THE_BASEPLATE_TOP,
+    joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
+    overlapped: null,
+  });
+}, 180_000);
+
+it("refuses a user's own torso with arms, seated by its hip sockets on studs in the middle of a bare 3811 with its hands down in the 3811, as overlapping the 3811, by name", async () => {
+  expect(await torsoOnBaseplateStuds(LEGS_X, LEGS_Z)).toEqual({
+    refusal: "my-minifig-torso.ldr overlaps 3811 Baseplate 32 x 32, Green",
+    accepted: false,
+    yPlates: BELOW_THE_BASEPLATE_TOP,
+    joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
+    overlapped: BASEPLATE,
   });
 }, 180_000);
 
