@@ -3,15 +3,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::connect::{
+use brick_compile_cli::connector_words::tier_words;
+use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_extract::{
     record_json, ConnectorExtractor, InferredFeatures, PartRecords, PrimitiveConnectors,
     PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
-use brick_compile::ldraw::parse;
-use brick_compile::model::bake_model;
-use brick_compile::Library;
-use brick_compile_cli::connector_words::tier_words;
-use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_ldraw::ldraw::parse;
+use brick_ldraw::model::bake_model;
+use brick_ldraw::Library;
 use serde_json::{json, Value};
 
 const PATCH_MANIFEST: &str = "manifest.json";

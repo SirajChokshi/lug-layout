@@ -45,6 +45,9 @@ const ACTION_TIMEOUT_MS = 30_000;
 const CLICK_SAMPLE_STEP_PX = 8;
 const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
+const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
+const WHEEL_PX = 120;
+const SCROLL_REST_FRAMES = 10;
 
 interface Viewport {
   readonly width: number;
@@ -283,6 +286,38 @@ async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<str
   return clipped;
 }
 
+function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[] {
+  return selectors.flatMap((selector) => {
+    const bar = document.querySelector(selector);
+    if (!bar) return [`${selector} is not mounted`];
+    const hiddenPx = bar.scrollHeight - bar.clientHeight;
+    return hiddenPx > 0 ? [`${selector} holds ${hiddenPx}px more than it shows`] : [];
+  });
+}
+
+function scrollTopAtRest({
+  selector,
+  restFrames,
+}: {
+  selector: string;
+  restFrames: number;
+}): Promise<number> {
+  const element = document.querySelector(selector);
+  if (!element) throw new Error(`${selector} is not mounted`);
+  return new Promise((resolve) => {
+    let last = element.scrollTop;
+    let still = 0;
+    const tick = (): void => {
+      const now = element.scrollTop;
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still >= restFrames) resolve(now);
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 async function expectLibraryHeadClickable(page: Page): Promise<void> {
   await settle(page);
   expect(await page.evaluate(coveredLibraryControls, CONTROL_SAMPLE_STEP_PX)).toEqual([]);
@@ -313,6 +348,7 @@ async function expectOverlaysApart(page: Page, viewport: Viewport): Promise<void
   expect(
     boxes.filter((box) => box.spillPx > 0).map((box) => `${box.name} spills out of its box`),
   ).toEqual([]);
+  expect(await page.evaluate(barsHoldingMoreThanTheyShow, SINGLE_ROW_BARS)).toEqual([]);
   expect(
     boxes.flatMap((box) =>
       box.clicksCaughtBy.map((other) => `${other} catches clicks aimed at ${box.name}`),
@@ -403,7 +439,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("every toolstrip control scrolls into reach, so a tap at its centre lands on it, and comes fully into view when Tab reaches it, in Build, Plan and Play", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       const unreachable: Record<string, ReadonlyArray<string>> = {};
       for (const mode of SHELL_MODES) {
         await chooseShellMode(page, mode);
@@ -440,7 +476,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await expect(page.locator(".canvas-key")).toBeVisible();
       for (const toggle of ["toggle-library", "toggle-side-drawer"] as const) {
         await showDrawer(page, toggle);
@@ -452,7 +488,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("with a part held, the centre keeps a positive width, the tool HUD isn't squeezed, the hotbar hides no slot and the canvas key doesn't overflow, with the library and the side panel each open and closed", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       await enterMode(page, "place");
       await expect(page.locator(".tool-hud .hotbar")).toBeVisible();
       await expect(page.locator(".canvas-key")).toBeVisible();
@@ -534,10 +570,25 @@ for (const pointer of POINTERS) {
         });
       }
 
-      test("overlays never overlap or catch each other's clicks in Play, with the Station stop train standing and while the cab drives it, with the library folded away", async ({
+      test("the status bar fits its 24 px Credits and About links, so a wheel over them leaves it unscrolled", async ({
         page,
       }) => {
-        await openEditor(page, "station-stop");
+        await openEditor(page);
+        const bar = page.locator(".editor-footer");
+        await bar.getByRole("link", { name: "Credits" }).hover();
+        await page.mouse.wheel(0, WHEEL_PX);
+        const scrolledPx = await page.evaluate(scrollTopAtRest, {
+          selector: ".editor-footer",
+          restFrames: SCROLL_REST_FRAMES,
+        });
+        const hiddenPx = await bar.evaluate((footer) => footer.scrollHeight - footer.clientHeight);
+        expect({ hiddenPx, scrolledPx }).toEqual({ hiddenPx: 0, scrolledPx: 0 });
+      });
+
+      test("overlays never overlap or catch each other's clicks in Play, with the Station Street trains standing and while the cab drives one, with the library folded away", async ({
+        page,
+      }) => {
+        await openEditor(page, "station-street");
         await chooseShellMode(page, "play");
         await showDrawer(page, "toggle-side-drawer");
         const cab = page.locator("section.play-panel");
@@ -552,10 +603,10 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
-      test("the canvas key that names Main street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
+      test("the canvas key that names Station Street's edge marks keeps clear of every overlay in 3D, and of the scale bar in the 2D plan", async ({
         page,
       }) => {
-        await openEditor(page, "main-street");
+        await openEditor(page, "station-street");
         const key = page.locator(".canvas-key");
         await expect(key).toBeVisible();
         await expect(key.locator("[data-cue]")).not.toHaveCount(0);

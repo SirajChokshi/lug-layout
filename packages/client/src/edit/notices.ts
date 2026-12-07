@@ -10,6 +10,7 @@ import type {
   ReplaceOfferView,
 } from "./editor.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { smartTrackTurnedText } from "./smart-track-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -26,7 +27,8 @@ type NoticeSource =
   | "file-note"
   | "frame"
   | "load"
-  | "unloaded";
+  | "unloaded"
+  | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -74,6 +76,8 @@ function importStatusText(view: ModelImportView): string {
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
+    case "opened":
+      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -110,7 +114,7 @@ export function modelImportWarns(view: ModelImportView): boolean {
     (view.replaced?.kept.length ?? 0) > 0 ||
     view.status === "refused" ||
     view.status === "check-failed" ||
-    (view.status === "held" && view.reason !== null)
+    ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 
@@ -131,6 +135,7 @@ export class NoticeService implements INotices {
   private frameRefusal: string | null = null;
   private loadNote: string | null = null;
   private unloadedNote: string | null = null;
+  private smartTrack: boolean | null = null;
 
   constructor(@inject(EDITOR) editor: IEditor) {
     editor.subscribe(() => this.notice(editor.snapshot()));
@@ -159,8 +164,14 @@ export class NoticeService implements INotices {
     frameRefusal,
     loadNote,
     unloadedNote,
+    track,
   }: EditorSnapshot): void {
     const before = this.shown;
+    const smartTrack = track?.smart ?? this.smartTrack;
+    if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
+      this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
+    }
+    this.smartTrack = smartTrack;
     if (modelImport !== this.modelImport) {
       this.modelImport = modelImport;
       this.show(
