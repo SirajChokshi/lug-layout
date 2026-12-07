@@ -15,14 +15,14 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: tools/asset-pipeline/dist/library-connectors
-        key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+        key: library-connector-records-forced-miss-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
         lookup-only: true
     - id: bake
       if: ${{ inputs.bake == 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: .cache/library-bake
-        key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
+        key: library-bake-pinned-forced-miss-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
         lookup-only: true
     - if: ${{ (inputs.records == 'true' && steps.records.outputs.cache-hit != 'true') || (inputs.bake == 'true' && steps.bake.outputs.cache-hit != 'true') }}
       uses: ./.github/actions/asset-pipeline-tools
