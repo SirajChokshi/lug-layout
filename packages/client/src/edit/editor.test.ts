@@ -6059,6 +6059,138 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
   });
 }, 480_000);
 
+const MY_PIN_KIT_FILE = "my-pin-kit.mpd";
+const MY_PIN_KIT = [
+  "0 FILE my-pin-kit.mpd",
+  "0 A builder's kit: a 1 x 1 brick, and the same Technic pin beside it",
+  "0 Name: my-pin-kit.mpd",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 brick.ldr",
+  "1 16 60 -12 20 1 0 0 0 1 0 0 0 1 pin.ldr",
+  "0 FILE brick.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "0 FILE pin.ldr",
+  "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat",
+  "",
+].join("\n");
+const OUT_OF_THE_HOLE_LDU = 10;
+
+it("seats a pin picked on its own seat from a user's kit in a builder's own Technic post through a seating copy, exactly where the same pin imported as a file of its own seats", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  const kit = await importUserFile(editor, MY_PIN_KIT_FILE, encoder.encode(MY_PIN_KIT));
+  const kitPin = await pieceItem(catalog, kit, "Pin", "own");
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+  const holeZ = (hole.minZ + hole.maxZ) / 2;
+  const seated = async (item: string) => {
+    await chosen(editor, item);
+    for (
+      let press = 0;
+      press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
+      press++
+    ) {
+      editor.rotate(0, 1);
+    }
+    backend.aim(hole.maxX, holeZ);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(
+      () =>
+        expect(
+          editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null,
+        ).toBe(true),
+      { timeout: 60_000 },
+    );
+    const refusal = editor.snapshot().frameRefusal;
+    if (refusal !== null) {
+      editor.chooseItem(null);
+      return { copy: null, refusal, box: null };
+    }
+    await settledChoice(editor);
+    const copy = editor.snapshot().activeItem;
+    const before = editor.dump().placements.refId.length;
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before + 1));
+    selectAt(editor, backend, hole.maxX + OUT_OF_THE_HOLE_LDU, holeZ);
+    const box = selectedBox(editor);
+    editor.undo(0);
+    await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before));
+    return { copy, refusal, box };
+  };
+
+  const ownFile = await seated(pin);
+  const ownSeatPiece = await seated(kitPin);
+
+  expect(ownFile).toEqual({
+    copy: expect.stringMatching(/^import:/u),
+    refusal: null,
+    box: expect.any(Object),
+  });
+  expect(ownSeatPiece).toEqual({
+    copy: expect.stringMatching(/^piece:[a-z0-9-]+\.own\./u),
+    refusal: null,
+    box: ownFile.box,
+  });
+}, 240_000);
+
+it("names a piece picked on its own seat from a user's kit by its label, never its ref, when its seating copy over a builder's own Technic post can't be made", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new CrashingImporter(new InThreadModelImporter(loader, servedConnectors(loader))),
+        );
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof CrashingImporter)) throw new Error("the crashing importer isn't bound");
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const kit = await importUserFile(editor, MY_PIN_KIT_FILE, encoder.encode(MY_PIN_KIT));
+  const kitPin = await pieceItem(catalog, kit, "Pin", "own");
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+  const overTheHole = () => {
+    backend.aim(hole.maxX, (hole.minZ + hole.maxZ) / 2);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().frameRefusal;
+  };
+  importer.hang();
+  await chosen(editor, kitPin);
+  overTheHole();
+  importer.crash();
+  let refusal: string | null = null;
+  await vi.waitFor(() => {
+    refusal = overTheHole();
+    expect(refusal).not.toBeNull();
+  });
+  editor.chooseItem(null);
+
+  expect(refusal).toMatch(
+    /^Pin \(.+\) can't seat where its connectors meet that partner: .*the import worker crashed/u,
+  );
+  expect(refusal).not.toContain("piece:");
+}, 180_000);
+
 describe("a user's own import of a palette set's pinned file", () => {
   it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
     const { own, differences } = await ownImportOfPinnedSet("2150-1");

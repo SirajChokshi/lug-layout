@@ -281,6 +281,7 @@ import { partBoxes } from "../connect/part-boxes.ts";
 import { FRAME_OFFSET_INTS, FrameSnap } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -3165,7 +3166,7 @@ export class Editor implements IEditor, IEditedWorld {
   private carriedJoin: LatticePose | null = null;
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
-    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
       if (this.active?.id === held && this.hovering) this.holdFrameVariant(variant);
     },
@@ -7594,7 +7595,51 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private labelOf(id: string): string {
-    return this.catalogItems.find((item) => item.id === id)?.label ?? id;
+    const listed = this.catalogItems.find((item) => item.id === id)?.label;
+    if (listed !== undefined) return listed;
+    const refId = this.catalog.itemRefId(id);
+    return (refId === null ? undefined : this.catalog.placeables()[refId]?.label) ?? id;
+  }
+
+  private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
+    const piece = pieceOfRef(source);
+    if (piece === null) return this.session.addFrameVariant(source, offset);
+    const label = this.labelOf(source);
+    if (piece.seat !== "own") {
+      return { kind: "refused", reason: `${label} sits in its set's frame` };
+    }
+    if (piece.copyOf !== null) {
+      return {
+        kind: "refused",
+        reason: `${label} keeps ${piece.copyOf}'s recorded corrections, which a copy of its file wouldn't`,
+      };
+    }
+    const file = importRef(piece.sha256);
+    const variant = await this.session.addFrameVariant(file, offset);
+    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    const [whole, shifted] = await Promise.all(
+      [file, variant.item].map((item) => this.catalog.load(this.catalog.itemRefId(item) ?? -1)),
+    );
+    if (!whole || !shifted) return { kind: "refused", reason: `${label}'s file isn't open` };
+    const spec = pieceInVariant(
+      this.catalog.assembly(whole),
+      this.catalog.assembly(shifted),
+      piece,
+    );
+    if (spec === null) return { kind: "refused", reason: `${label} isn't in its file's copy` };
+    const cut = await this.catalog.piece(shifted, spec);
+    switch (cut.kind) {
+      case "piece":
+        return { kind: "added", item: cut.placeable.id };
+      case "refused":
+        return { kind: "refused", reason: cut.reason };
+      case "empty":
+        return { kind: "refused", reason: `${label}'s copy draws nothing` };
+      default: {
+        const unhandled: never = cut;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
   }
 
   private liftedFor(
