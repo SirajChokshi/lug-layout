@@ -1,16 +1,12 @@
 {
   "starters": [
     {
+      "world": "station-street",
+      "summary": "A railway town: station with a passing siding, a modular street and two level crossings"
+    },
+    {
       "world": "train-loop",
-      "summary": "9V oval with a locomotive"
-    },
-    {
-      "world": "main-street",
-      "summary": "Three modulars on a road"
-    },
-    {
-      "world": "station-stop",
-      "summary": "Station loop with a steam locomotive"
+      "summary": "A 9V oval with a freight train, trees and an ice cream cart"
     }
   ]
 }

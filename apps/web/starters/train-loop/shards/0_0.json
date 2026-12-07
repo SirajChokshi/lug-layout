@@ -1,6 +1,94 @@
 {
   "format": "brr.shard",
   "placements": [
+    {
+      "color": 0,
+      "ref": "import:08b93fb662dd8197e0565744ff42b7091e5da8cf15ef8c98c7bc6e6e3798adc7",
+      "rot": 0,
+      "x": 860,
+      "yPlates": 0,
+      "z": 420
+    },
+    {
+      "color": 0,
+      "ref": "import:8f0721b51d7ed888b9c9a4a02d5a6420cca1d94fa0a487956be10cd40d96f178",
+      "rot": 0,
+      "x": 1160,
+      "yPlates": 0,
+      "z": 520
+    },
+    {
+      "color": 0,
+      "ref": "import:943f8cb4e6e96a86e12253ddd9161df44657c1d9ba01a5f698dcafcd70dd1c11",
+      "rot": 0,
+      "x": 560,
+      "yPlates": 0,
+      "z": 480
+    },
+    {
+      "color": 0,
+      "ref": "import:9e4f0ea28c854b23264f9c7853019056098900f6a8614ff476273867d4335e4b",
+      "rot": 0,
+      "x": 0,
+      "yPlates": 0,
+      "z": 560
+    },
+    {
+      "color": 0,
+      "ref": "import:9e4f0ea28c854b23264f9c7853019056098900f6a8614ff476273867d4335e4b",
+      "rot": 0,
+      "x": 300,
+      "yPlates": 0,
+      "z": 640
+    },
+    {
+      "color": 0,
+      "ref": "import:b7d5647ec23d60867f57ed036a95f26968d4cbae11fe9edfc1b3c99af616c28b",
+      "rot": 0,
+      "x": 260,
+      "yPlates": 0,
+      "z": 60
+    },
+    {
+      "color": 0,
+      "ref": "import:b7d5647ec23d60867f57ed036a95f26968d4cbae11fe9edfc1b3c99af616c28b",
+      "rot": 0,
+      "x": 2100,
+      "yPlates": 0,
+      "z": 840
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": 700,
+      "yPlates": 0,
+      "z": 120
+    },
+    {
+      "color": 0,
+      "ref": "import:b9b13f44e079218b75ab3458376d26cc9117c2051e11e9d27aa617de9397a7ed",
+      "rot": 0,
+      "x": 220,
+      "yPlates": 0,
+      "z": 520
+    },
+    {
+      "color": 0,
+      "ref": "import:c0ff36eff4827c6e9ad4645e33aff44dc2bcd97f8d183af41aec7029a8c5a4d9",
+      "rot": 0,
+      "x": 460,
+      "yPlates": 0,
+      "z": 240
+    },
+    {
+      "color": 0,
+      "ref": "import:c0ff36eff4827c6e9ad4645e33aff44dc2bcd97f8d183af41aec7029a8c5a4d9",
+      "rot": 0,
+      "x": 1000,
+      "yPlates": 0,
+      "z": 260
+    },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 0, "yPlates": 0, "z": 0 },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 0, "yPlates": 0, "z": 640 },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 640, "yPlates": 0, "z": 0 },

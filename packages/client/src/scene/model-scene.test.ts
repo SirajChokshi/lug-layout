@@ -49,6 +49,7 @@ class RecordingBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -94,6 +95,7 @@ class RecordingBackend implements ISceneBackend {
     return { vertexIndexBytes: 0, otherBytes: 0 };
   }
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   forceTier(): void {}
   setFarModel(_id: number, placement: FarModelPlacement | null): void {

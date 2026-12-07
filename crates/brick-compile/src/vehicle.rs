@@ -7,21 +7,22 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
-use crate::connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
-};
-use crate::cover::PartSolid;
-use crate::flatten::{FlattenError, Flattened, Flattener, Triangle};
-use crate::library::{Library, Lod};
-use crate::malformed::{describe_malformed, MalformedGeometry};
-use crate::model::ModelInstance;
-use crate::pieces::PieceNumbering;
+
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_connect::{
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+};
+use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
+use brick_ldraw::model::ModelInstance;
+use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_solid::cover::PartSolid;
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -1885,7 +1886,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::malformed::Malformation;
+    use brick_ldraw::malformed::Malformation;
     use brick_math::trig::{cos, sin};
 
     struct Files(HashMap<String, String>);

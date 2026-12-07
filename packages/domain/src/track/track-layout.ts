@@ -34,6 +34,8 @@ export const INT8_MIN = -(2 ** 7);
 export const INT8_MAX = 2 ** 7 - 1;
 const RAMP_CONNECTORS = 2;
 const GROUPED = 1;
+const OWN_COLOR = -1;
+const INT32_MAX = 2 ** 31 - 1;
 
 function isIntegerIn(value: number, min: number, max: number): boolean {
   return Number.isInteger(value) && value >= min && value <= max;
@@ -72,6 +74,7 @@ export class TrackLayout {
   private layerOf = new Uint16Array(INITIAL_CAPACITY);
   private groupedOf = new Uint8Array(INITIAL_CAPACITY);
   private groupOf = new Uint32Array(INITIAL_CAPACITY);
+  private colorOf = new Int32Array(INITIAL_CAPACITY);
   private readonly frames = new Map<number, TrackFrame>([
     [WORLD_TRACK_FRAME.id, WORLD_TRACK_FRAME],
   ]);
@@ -103,6 +106,7 @@ export class TrackLayout {
     frame: TrackFrame = WORLD_TRACK_FRAME,
     layer = BASE_LAYER_ID,
     group: number | null = null,
+    color: number | null = null,
   ): number {
     if (!isIntegerIn(at, 0, this.size)) {
       throw new RangeError(`track placement ${at} is outside 0-${this.size}`);
@@ -128,6 +132,9 @@ export class TrackLayout {
       throw new RangeError(`track layer ${layer} is not a layer id`);
     }
     checkGroupTag(group);
+    if (color !== null && !isIntegerIn(color, 0, INT32_MAX)) {
+      throw new RangeError(`track colour ${color} is not an LDraw colour code`);
+    }
     for (const coefficient of placement.position) {
       if (BigInt.asIntN(INT64_BITS, coefficient) !== coefficient) {
         throw new RangeError(`track position coefficient ${coefficient} does not fit int64 studs`);
@@ -151,6 +158,7 @@ export class TrackLayout {
     this.riseOf[at] = risePlates;
     this.layerOf[at] = layer;
     this.writeGroup(at, group);
+    this.colorOf[at] = color ?? OWN_COLOR;
     this.positionOf.set(placement.position, at * ZETA16_COEFFICIENT_COUNT);
     return at;
   }
@@ -174,6 +182,7 @@ export class TrackLayout {
     this.layerOf.copyWithin(to, from, this.size);
     this.groupedOf.copyWithin(to, from, this.size);
     this.groupOf.copyWithin(to, from, this.size);
+    this.colorOf.copyWithin(to, from, this.size);
     this.positionOf.copyWithin(
       to * ZETA16_COEFFICIENT_COUNT,
       from * ZETA16_COEFFICIENT_COUNT,
@@ -222,6 +231,12 @@ export class TrackLayout {
   group(placement: number): number | null {
     this.checkPlacement(placement);
     return this.groupedOf[placement] === GROUPED ? (this.groupOf[placement] ?? 0) : null;
+  }
+
+  color(placement: number): number | null {
+    this.checkPlacement(placement);
+    const color = this.colorOf[placement] ?? OWN_COLOR;
+    return color === OWN_COLOR ? null : color;
   }
 
   regroup(placement: number, group: number | null): void {
@@ -319,5 +334,8 @@ export class TrackLayout {
     const groupOf = new Uint32Array(this.capacity);
     groupOf.set(this.groupOf);
     this.groupOf = groupOf;
+    const colorOf = new Int32Array(this.capacity);
+    colorOf.set(this.colorOf);
+    this.colorOf = colorOf;
   }
 }
