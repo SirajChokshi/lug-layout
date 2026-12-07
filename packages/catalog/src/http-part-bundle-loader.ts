@@ -40,6 +40,7 @@ import { inject, injectable } from "inversify";
 import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
+import { NO_SEAT_OFFSET } from "./part-bundle.ts";
 import { modelPartCells } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
@@ -115,6 +116,7 @@ function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
     aabbMin: lattice.aabb.min,
     aabbMax: lattice.aabb.max,
     framed: lattice.framed === true,
+    seatOffset: lattice.seatOffset ?? NO_SEAT_OFFSET,
   };
 }
 

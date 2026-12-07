@@ -88,6 +88,8 @@ export {
   LayerId,
   LayerRecordV2,
   LayerTableV2,
+  LeftOutListV2,
+  LeftOutPieceV2,
   LongText,
   OBSTACLE_KINDS,
   OPACITY_PERCENT_MAX,
