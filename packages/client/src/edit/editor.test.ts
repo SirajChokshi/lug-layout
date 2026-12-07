@@ -2,6 +2,7 @@ import {
   ASSET_FETCHER,
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
+  FETCH_POOL_POLICY,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -20936,6 +20937,55 @@ class PathGate implements IAssetFetcher {
     return this.files.text(path);
   }
 }
+
+const ONE_MESH_FETCH_AT_A_TIME = { slots: 2, reservedStructuralSlots: 1 };
+
+it("fetches the meshes Play needs ahead of meshes the view queued before it, so entering Play while a world's meshes still stream doesn't wait behind them", async () => {
+  const detailedPaths = await partMeshPaths("standard");
+  const gate = new PathGate(new BundleDirectoryFetcher(), new Set(detailedPaths.values()));
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    gate,
+    [],
+    (bound) => {
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      bound.rebind(FETCH_POOL_POLICY).toConstantValue(ONE_MESH_FETCH_AT_A_TIME);
+    },
+  );
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const locomotive = catalog.placeables()[catalog.itemRefId(LOCOMOTIVE) ?? -1];
+  if (!locomotive) throw new Error("the locomotive didn't load");
+  const trainParts = new Set(locomotive.parts.partIndex);
+  const pathsOf = (index: number): ReadonlyArray<string> => {
+    const path = detailedPaths.get(catalog.parts()[index]?.id ?? "");
+    return path === undefined ? [] : [path];
+  };
+  const queued = catalog
+    .parts()
+    .flatMap((_, index) => pathsOf(index).map((path) => ({ index, path })))
+    .filter(({ index, path }) => !trainParts.has(index) && !gate.started.includes(path));
+  const queuedPaths = new Set(queued.map(({ path }) => path));
+  gate.close((path) => queuedPaths.has(path));
+  catalog.requestMeshes(queued.map(({ index }) => index));
+  drawOval(editor, backend);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const entered = play.start();
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("loading"));
+  gate.releaseOldest();
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("running"), STREAM_WAIT);
+  const loadedFirst = queued.filter(({ path }) => gate.started.includes(path)).length;
+  gate.open();
+  await entered;
+
+  expect({
+    trains: editor.snapshot().trains.length,
+    queuedBeforePlay: queued.length > 2,
+    queuedStillWaitingWhenPlayRan: loadedFirst < queued.length,
+  }).toEqual({ trains: 1, queuedBeforePlay: true, queuedStillWaitingWhenPlayRan: true });
+}, 120_000);
 
 class StreamingBackend implements ISceneBackend, AimedBackend {
   private readonly partIds: string[] = [];
