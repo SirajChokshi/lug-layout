@@ -2007,10 +2007,6 @@ function instancedDescendants(backend: ThreeSceneBackend): ReadonlyArray<Instanc
   return found;
 }
 
-function castShadows(backend: ThreeSceneBackend, shadows: boolean): void {
-  backend["look"] = { ...backend["look"], shadows };
-}
-
 function sphereBits(mesh: InstancedMesh | StudMesh): ReadonlyArray<number> {
   const sphere = mesh.boundingSphere;
   if (!sphere) throw new Error("the mesh has no bounding sphere");
@@ -2031,61 +2027,52 @@ function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
 }
 
 describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) => {
-  it.each([false, true])(
-    "creates every object of the rebuilt chunk during the rebuild, its meshes in creation order, with shadows %s",
-    (shadows) => {
-      const backend = edgeBackend();
-      castShadows(backend, shadows);
-      backend.forceTier("mid");
-      backend.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(backend);
-      const sentinel = new Object3D();
+  it("creates every object of the rebuilt chunk during the rebuild, its meshes in creation order", () => {
+    const backend = edgeBackend();
+    backend.forceTier("mid");
+    backend.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(backend);
+    const sentinel = new Object3D();
 
-      rebuild(backend);
+    rebuild(backend);
 
-      const record = placedRecord(backend);
-      const created: number[] = [];
-      record.group.traverse((object) => created.push(object.id));
-      const meshIds = record.group.children.slice(0, record.meshCount).map((mesh) => mesh.id);
-      expect({
-        allNewer: created.every((id) => id > sentinel.id),
-        meshesInCreationOrder: meshIds.every((id, i) => i === 0 || id > (meshIds[i - 1] ?? 0)),
-      }).toEqual({ allNewer: true, meshesInCreationOrder: true });
-    },
-  );
+    const record = placedRecord(backend);
+    const created: number[] = [];
+    record.group.traverse((object) => created.push(object.id));
+    const meshIds = record.group.children.slice(0, record.meshCount).map((mesh) => mesh.id);
+    expect({
+      allNewer: created.every((id) => id > sentinel.id),
+      meshesInCreationOrder: meshIds.every((id, i) => i === 0 || id > (meshIds[i - 1] ?? 0)),
+    }).toEqual({ allNewer: true, meshesInCreationOrder: true });
+  });
 
-  it.each([false, true])(
-    "gives every instanced mesh and drawn state of the rebuilt chunk the bounding sphere a fresh computation gives, bit for bit, tiered or not, with shadows %s",
-    (shadows) => {
-      const tiered = edgeBackend();
-      castShadows(tiered, shadows);
-      tiered.forceTier("mid");
-      tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(tiered);
-      rebuild(tiered);
-      const untiered = untieredBackend();
-      castShadows(untiered, shadows);
-      untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(untiered);
-      rebuild(untiered);
+  it("gives every instanced mesh and drawn state of the rebuilt chunk the bounding sphere a fresh computation gives, bit for bit, tiered or not", () => {
+    const tiered = edgeBackend();
+    tiered.forceTier("mid");
+    tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(tiered);
+    rebuild(tiered);
+    const untiered = untieredBackend();
+    untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(untiered);
+    rebuild(untiered);
 
-      const asRebuilt = spheresMatchRecomputation(tiered);
-      const matches = (["near", "mid", "far"] as const).map((tier) => {
-        tiered.forceTier(tier);
-        return spheresMatchRecomputation(tiered);
-      });
+    const asRebuilt = spheresMatchRecomputation(tiered);
+    const matches = (["near", "mid", "far"] as const).map((tier) => {
+      tiered.forceTier(tier);
+      return spheresMatchRecomputation(tiered);
+    });
 
-      expect({
-        asRebuilt,
-        tiered: matches,
-        untiered: spheresMatchRecomputation(untiered),
-      }).toEqual({
-        asRebuilt: true,
-        tiered: [true, true, true],
-        untiered: true,
-      });
-    },
-  );
+    expect({
+      asRebuilt,
+      tiered: matches,
+      untiered: spheresMatchRecomputation(untiered),
+    }).toEqual({
+      asRebuilt: true,
+      tiered: [true, true, true],
+      untiered: true,
+    });
+  });
 });
 
 function centred(id: string): PartAsset {

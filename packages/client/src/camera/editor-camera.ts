@@ -169,7 +169,6 @@ export class EditorCamera implements IEditorCamera {
   private readonly framingListeners = new Set<() => void>();
   private readonly view = new ViewCamera(CAMERA_FOV_DEGREES);
   private readonly zoomRequest = new Float64Array(ZOOM_REQUEST_FLOATS);
-  private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
   private fitsPlan = false;
   private wheelGesture: ScrollGesture = "pan";

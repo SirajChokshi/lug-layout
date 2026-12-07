@@ -304,12 +304,6 @@ export class PlanFacts {
     return out.length;
   }
 
-  private dirtyAround(model: PlacedModel): void {
-    this.dirty.add(model);
-    this.placed.touching(model.box, this.near);
-    for (const other of this.near) this.dirty.add(other);
-  }
-
   private nearbyOf(model: PlacedModel): void {
     this.placed.touching(model.box, this.near);
     for (const other of this.near) {

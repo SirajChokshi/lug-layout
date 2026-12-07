@@ -1214,14 +1214,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostTone: GhostTone | null = null;
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
-  private look: LookSettings = {
-    plastic: false,
-    gtao: false,
-    outlines: false,
-    bevel: false,
-    shadows: false,
-    oit: false,
-  };
   private pipeline: LookPipeline | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
@@ -1314,7 +1306,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private tiered = false;
   private partBounds = new Float32Array(0);
   private ghostPartSeen = new Uint8Array(0);
-  private readonly unitBox = new BoxGeometry(1, 1, 1);
   private readonly bufferTally = new GpuBufferTally();
   private focalLengthPx = 1;
   private renderOriginX = 0;
@@ -1365,7 +1356,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.renderer = renderer;
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
-    this.look = config.look;
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     this.shellMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
     this.vehicleMaterials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
@@ -3498,30 +3488,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       return false;
     }
     return performance.now() - (this.view[VIEW_EYE_MOVED_AT] ?? 0) >= SETTLED_EYE_MS;
-  }
-
-  private get eyeX(): number {
-    return this.view[VIEW_EYE_X] ?? 0;
-  }
-
-  private get eyeY(): number {
-    return this.view[VIEW_EYE_Y] ?? 0;
-  }
-
-  private get eyeZ(): number {
-    return this.view[VIEW_EYE_Z] ?? 0;
-  }
-
-  private get atX(): number {
-    return this.view[VIEW_AT_X] ?? 0;
-  }
-
-  private get atY(): number {
-    return this.view[VIEW_AT_Y] ?? 0;
-  }
-
-  private get atZ(): number {
-    return this.view[VIEW_AT_Z] ?? 0;
   }
 
   private settleIfDue(): void {

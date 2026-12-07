@@ -307,7 +307,6 @@ import {
   BARE_TABLE,
   placementChoice,
   type IPlacementSearch,
-  type PlacementChoice,
   type PlacementWindow,
   type TableCellCovered,
 } from "../connect/placement-search.ts";
@@ -5383,20 +5382,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.topFaceShift[1] = onTopFace ? (ray[2] ?? 0) + (ray[5] ?? 0) * nearest - groundZ : 0;
     if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
     return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
-  }
-
-  private searchPick(connected: Connected, moving: number | null, out: PlacementChoice): void {
-    this.search.search(
-      connected.model,
-      connected.volumes,
-      connected.boxes,
-      connected.technic,
-      connected.studs,
-      this.pick,
-      RESTS_ON_TABLE_Y_PLATES,
-      moving,
-      out,
-    );
   }
 
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
