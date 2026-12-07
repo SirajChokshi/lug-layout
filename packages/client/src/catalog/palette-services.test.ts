@@ -72,7 +72,10 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  declareOutsideParts,
+  InThreadModelImporter,
+} from "../import/in-thread-importer.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -111,10 +114,14 @@ const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
 const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const MY_WAGONS_ROOF = "ldraw:3048a";
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
+
+async function myWagons(): Promise<Uint8Array> {
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  return readFile(MY_WAGONS);
+}
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   readonly paths: string[] = [];
@@ -851,7 +858,7 @@ describe("palette search over the editor's catalog", () => {
     expect(
       await editor.importModelFile({
         name: "my-container-and-tank-wagons.ldr",
-        bytes: await readFile(MY_WAGONS),
+        bytes: await myWagons(),
       }),
     ).toBe(true);
     const wagons = editor.snapshot().modelImport?.item;
@@ -1793,7 +1800,7 @@ describe("on-demand sets", () => {
   }, 120_000);
 
   it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
-    const bytes = await readFile(MY_WAGONS);
+    const bytes = await myWagons();
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const manifest = decodedOrThrow(
       decode(
