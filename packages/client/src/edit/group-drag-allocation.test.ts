@@ -36,10 +36,10 @@ const STUD_STEPS: ReadonlyArray<readonly [number, number]> = [
 ];
 const AIM_NDC_X = 0.000_3;
 const AIM_NDC_Y = -0.000_7;
-const DRAG_WINDOWS = { windowCalls: 50, warmWindows: 80, windows: 7, confirmCalls: 4000 };
+const DRAG_WINDOWS = { windowCalls: 50, warmWindows: 80, windows: 7, confirmCalls: 8000 };
 const AIM_WINDOWS = { windowCalls: 1000, warmWindows: 20, windows: 7 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
-const COUNT_AND_WITHDRAW_TIMEOUT_MS = 150_000;
+const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
 
 function displayBase(k: number): ReadonlyArray<string> {
@@ -119,7 +119,7 @@ function targetsOf<P extends PlacementPose>(held: {
 }
 
 it(
-  "counts the joins a held group of a user's nine display bases would leave stud after stud and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm",
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm",
   async () => {
     const { editor, held, frameModel } = await holdingMyNineBases();
     const search = editor["search"];
@@ -131,6 +131,7 @@ it(
     const frameMates = new MateReport();
     let step = 0;
     let mated = 0;
+    let refused = 0;
     const evaluateFrame = (): void => {
       const target = targets[step]?.modelPoses[frameModel];
       if (target) search.evaluate(frameConnectors, target, frameMates);
@@ -138,6 +139,7 @@ it(
     const move = (): void => {
       const target = targets[step];
       if (!target) return;
+      if (editor["groupRefusal"](held, target) !== null) refused++;
       editor["countLeftJoints"](held, target.modelPoses);
       search.withdrawn(withheld, evaluateFrame);
       mated += frameMates.count;
@@ -146,13 +148,14 @@ it(
 
     const windows = allocationWindows(move, DRAG_WINDOWS);
 
-    expect({ heldModels: held.models.length, framesMated: mated > 0, windows }).toEqual({
+    expect({ heldModels: held.models.length, framesMated: mated > 0, refused, windows }).toEqual({
       heldModels: BASES,
       framesMated: true,
+      refused: 0,
       windows: Array.from({ length: DRAG_WINDOWS.windows }, () => QUIET_WINDOW),
     });
   },
-  COUNT_AND_WITHDRAW_TIMEOUT_MS,
+  CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS,
 );
 
 it(
