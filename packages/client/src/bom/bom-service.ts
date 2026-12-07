@@ -30,23 +30,6 @@ export type BomScope =
   | { readonly kind: "selection" }
   | { readonly kind: "plan"; readonly planId: string };
 
-export function sceneRegion(scope: BomScope): PlacementRegion | null {
-  switch (scope.kind) {
-    case "world":
-      return null;
-    case "region":
-      return scope.region;
-    case "selection":
-      throw new Error("this scene has no selection; choose World or Region");
-    case "plan":
-      throw new Error("this scene has no plans; choose World or Region");
-    default: {
-      const unhandled: never = scope;
-      throw new Error(`unhandled scope ${String(unhandled)}`);
-    }
-  }
-}
-
 export interface UnloadedLine {
   readonly ref: string;
   readonly ldrawColor: number;
@@ -106,8 +89,6 @@ export interface PartNames {
   part(partId: string): string | null;
   color(ldrawColor: number): string | null;
 }
-
-export const NO_PART_NAMES: PartNames = { part: () => null, color: () => null };
 
 export function notDrawnItems(
   source: string,

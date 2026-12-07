@@ -23,7 +23,7 @@ export type Subject = v.InferOutput<typeof Subject>;
 const Sixteenths = v.pipe(v.number(), v.safeInteger());
 
 const Place = v.strictObject({ x: Sixteenths, y: Sixteenths, z: Sixteenths });
-export type Place = v.InferOutput<typeof Place>;
+type Place = v.InferOutput<typeof Place>;
 
 export const Reason = v.strictObject({
   code: Code,

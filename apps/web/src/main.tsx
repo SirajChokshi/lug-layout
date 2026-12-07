@@ -11,11 +11,9 @@ import {
   LAYER_SERVICE,
   NOTICES,
   OUTCOMES,
-  IMPORT_SCENE,
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
-  MODEL_SCENE,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
@@ -23,25 +21,20 @@ import {
   SCALE_BAR,
   SHOWCASE,
   STARTER_WORLDS,
-  TRACK_SCENE,
   TRAIN_PLAY,
   SWITCH_ROUTES,
-  type IBomSource,
-  type IImportScene,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
-  type IViewerScene,
 } from "@brr/client";
 import { AboutPage, CreditsPage, EditorApp, IconSheetPage } from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./app.tsx";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
 import { readSitePage } from "./site-page.ts";
-import { readViewerParams, type ViewerParams } from "./viewer/viewer-params.ts";
+import { readEditorParams } from "./editor-params.ts";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Missing #root element");
@@ -106,39 +99,7 @@ container.load(
     disclaimer: TRADEMARK_DISCLAIMER,
   }),
 );
-const params = readViewerParams(location.search);
-
-interface ViewerChoice {
-  readonly scene: IViewerScene;
-  readonly importScene?: IImportScene;
-  readonly bomSource?: IBomSource;
-}
-
-function viewerScene(viewer: ViewerParams): ViewerChoice {
-  switch (viewer.mode) {
-    case "model": {
-      const modelScene = container.get(MODEL_SCENE);
-      modelScene.selectModel(viewer.model ?? "", viewer.modelView);
-      modelScene.configureCamera({ distanceLdu: viewer.distanceLdu, zoom: viewer.zoom });
-      return { scene: modelScene, bomSource: modelScene };
-    }
-    case "track": {
-      const trackScene = container.get(TRACK_SCENE);
-      trackScene.selectPlan(viewer.track ?? "");
-      return { scene: trackScene };
-    }
-    case "import": {
-      const importScene = container.get(IMPORT_SCENE);
-      return { scene: importScene, importScene, bomSource: importScene };
-    }
-    case "edit":
-      throw new Error("the editor is not a viewer scene");
-    default: {
-      const unhandled: never = viewer.mode;
-      throw new Error(`unhandled ${String(unhandled)}`);
-    }
-  }
-}
+const params = readEditorParams(location.search);
 
 function root(): ReactNode {
   const page = readSitePage(location.search);
@@ -156,55 +117,44 @@ function root(): ReactNode {
       throw new Error(`unhandled page ${String(unhandled)}`);
     }
   }
-  if (params.mode === "edit") {
-    return (
-      <EditorApp
-        editor={container.get(EDITOR)}
-        camera={container.get(EDITOR_CAMERA)}
-        scaleBar={container.get(SCALE_BAR)}
-        plans={container.get(PLAN_SERVICE)}
-        annotations={container.get(ANNOTATION_SERVICE)}
-        notes={container.get(NOTE_EDIT_SESSION)}
-        layers={container.get(LAYER_SERVICE)}
-        roster={container.get(CONTRIBUTOR_ROSTER)}
-        sheets={container.get(PLAN_SHEET_SERVICE)}
-        sheetSets={container.get(SHEET_SETS)}
-        events={container.get(EVENT_DETAILS)}
-        layoutSize={container.get(LAYOUT_SIZE)}
-        bomService={container.get(BOM_SERVICE)}
-        ownedParts={container.get(OWNED_PARTS)}
-        play={container.get(TRAIN_PLAY)}
-        switchRoutes={container.get(SWITCH_ROUTES)}
-        palette={container.get(PALETTE)}
-        panels={container.get(PANEL_LAYOUT)}
-        hotbar={container.get(HOTBAR)}
-        input={container.get(INPUT_CONTROLLER)}
-        notices={container.get(NOTICES)}
-        outcomes={container.get(OUTCOMES)}
-        runningGear={container.get(RUNNING_GEAR)}
-        starters={container.get(STARTER_WORLDS)}
-        showcase={container.get(SHOWCASE)}
-        options={{
-          api: params.api,
-          pixelRatio: scenePixelRatio(),
-          look: params.look,
-          tier: params.tier,
-        }}
-        disclaimer={TRADEMARK_DISCLAIMER}
-        showState={params.showEditState}
-        devReadouts={params.devReadouts}
-      />
-    );
-  }
-  const { scene, importScene, bomSource } = viewerScene(params);
-  const bom = bomSource
-    ? {
-        service: container.get(BOM_SERVICE),
-        ownedParts: container.get(OWNED_PARTS),
-        source: bomSource,
-      }
-    : null;
-  return <App scene={scene} params={params} importScene={importScene ?? null} bom={bom} />;
+  return (
+    <EditorApp
+      editor={container.get(EDITOR)}
+      camera={container.get(EDITOR_CAMERA)}
+      scaleBar={container.get(SCALE_BAR)}
+      plans={container.get(PLAN_SERVICE)}
+      annotations={container.get(ANNOTATION_SERVICE)}
+      notes={container.get(NOTE_EDIT_SESSION)}
+      layers={container.get(LAYER_SERVICE)}
+      roster={container.get(CONTRIBUTOR_ROSTER)}
+      sheets={container.get(PLAN_SHEET_SERVICE)}
+      sheetSets={container.get(SHEET_SETS)}
+      events={container.get(EVENT_DETAILS)}
+      layoutSize={container.get(LAYOUT_SIZE)}
+      bomService={container.get(BOM_SERVICE)}
+      ownedParts={container.get(OWNED_PARTS)}
+      play={container.get(TRAIN_PLAY)}
+      switchRoutes={container.get(SWITCH_ROUTES)}
+      palette={container.get(PALETTE)}
+      panels={container.get(PANEL_LAYOUT)}
+      hotbar={container.get(HOTBAR)}
+      input={container.get(INPUT_CONTROLLER)}
+      notices={container.get(NOTICES)}
+      outcomes={container.get(OUTCOMES)}
+      runningGear={container.get(RUNNING_GEAR)}
+      starters={container.get(STARTER_WORLDS)}
+      showcase={container.get(SHOWCASE)}
+      options={{
+        api: params.api,
+        pixelRatio: scenePixelRatio(),
+        look: params.look,
+        tier: params.tier,
+      }}
+      disclaimer={TRADEMARK_DISCLAIMER}
+      showState={params.showEditState}
+      devReadouts={params.devReadouts}
+    />
+  );
 }
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);

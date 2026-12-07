@@ -1057,20 +1057,10 @@
   color: var(--text-muted);
 }
 
-.palette-library,
-.palette-more-sets {
+.palette-library {
   margin: var(--space-5) 0 0;
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-subtle);
-}
-
-.palette-library-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-body);
-  font-weight: var(--weight-strong);
 }
 
 .palette .library-part {

@@ -40,7 +40,6 @@ export type {
   InstanceFooting,
   ModelPartCells,
   ModelStudCover,
-  ModelFarMesh,
   PartModelLattice,
   PartAsset,
   PartShapeAsset,

@@ -86,11 +86,8 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
-import { ImportScene } from "./scene/import-scene.ts";
-import { ModelScene } from "./scene/model-scene.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { TrackScene } from "./scene/track-scene.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
 import { SwitchRoutes } from "./trains/switch-routes.ts";
@@ -122,7 +119,6 @@ import {
   EDITOR_CAMERA,
   SCALE_BAR,
   TABLE_GROUND,
-  IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
   ENGINE_MODULE_FETCH,
@@ -142,7 +138,6 @@ import {
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
-  MODEL_SCENE,
   PALETTE,
   PALETTE_CATALOG,
   PALETTE_DRAG,
@@ -166,7 +161,6 @@ import {
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
   SIM_WORKER_PORT,
-  TRACK_SCENE,
   TRAIN_PLAY,
   RAIL_YARD,
   SWITCH_ROUTES,
@@ -204,7 +198,6 @@ import {
 const clientModule = new ContainerModule(({ bind }) => {
   bind(RETRIED_ASSET_FETCHER).to(CachingAssetFetcher).inSingletonScope();
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
-  bind(MODEL_SCENE).to(ModelScene).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
@@ -217,9 +210,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
-  bind(IMPORT_SCENE).to(ImportScene).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
-  bind(TRACK_SCENE).to(TrackScene).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
   bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
