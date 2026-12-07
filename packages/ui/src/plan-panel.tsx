@@ -1016,6 +1016,7 @@ const PLAN_CHECKS = {
   roadJoin: { passing: "Roads join", failing: "Roads that don't join" },
   bomMapping: { passing: "Parts have catalog ids", failing: "Parts without catalog ids" },
   unloaded: { passing: "Every placement loaded", failing: "Placements that couldn't be loaded" },
+  leftOut: { passing: "Every layout piece placed", failing: "Layout pieces left out" },
   trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
   trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
   trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
@@ -1729,6 +1730,12 @@ function ActivePlan({
           <span className="plan-errors" data-unloaded={plans.unloadedCount(plan.id)}>
             {" "}
             · {plans.unloadedCount(plan.id)} not loaded
+          </span>
+        )}
+        {plans.leftOutCount(plan.id) > 0 && (
+          <span className="plan-errors" data-left-out={plans.leftOutCount(plan.id)}>
+            {" "}
+            · {plans.leftOutCount(plan.id)} left out
           </span>
         )}
       </p>

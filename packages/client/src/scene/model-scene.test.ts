@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -14,7 +14,6 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import { MODEL_SCENE } from "../tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -116,10 +115,8 @@ function instanceCount(chunks: ReadonlyArray<ChunkInstances>): number {
   return chunks.reduce((sum, chunk) => sum + chunk.count, 0);
 }
 
-const OFF_GRID_MODEL = "my-plate-half-an-ldu-off-the-grid";
-
 it.each([
-  { model: OFF_GRID_MODEL, hasFarMesh: false },
+  { model: "10020-1", hasFarMesh: false },
   { model: "7936-1", hasFarMesh: true },
 ])(
   "loads $model in the model viewer, with a voxel far tier only when the bake made one",
@@ -127,10 +124,6 @@ it.each([
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-    const shipped = container.get(PART_BUNDLE_LOADER);
-    container
-      .rebind(PART_BUNDLE_LOADER)
-      .toConstantValue(new WithFixtureModels(shipped, [OFF_GRID_MODEL]));
     const backend = new RecordingBackend();
     container.rebind(SCENE_BACKEND).toConstantValue(backend);
     const scene = container.get(MODEL_SCENE);

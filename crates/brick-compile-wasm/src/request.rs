@@ -103,6 +103,8 @@ pub enum Operation {
         authored_pose_parts: Vec<String>,
         #[serde(default)]
         glyph: bool,
+        #[serde(default)]
+        seat_offset: Option<[f64; 2]>,
     },
 }
 

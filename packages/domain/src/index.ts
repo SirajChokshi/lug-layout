@@ -49,6 +49,7 @@ export {
   type EditKind,
   type EditSummary,
   type EventChange,
+  type LeftOutChange,
   type HistoryStep,
   type LayerLocks,
   type PlanChange,
@@ -177,7 +178,6 @@ export {
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
 export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
-export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export {
   INT8_MAX,
@@ -700,6 +700,10 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  VOLUME_CELL_WORDS,
+  VOLUME_HIT_WORDS,
+  VOLUME_PAIR_WORDS,
+  type KernelVolumesShape,
   MAX_CANDIDATES,
   NO_ANCHOR,
   NO_TARGET,
@@ -761,6 +765,9 @@ export {
   type OwnerFilter,
   type OwnerSkip,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartIndex,
+  type PlacedPartVisitor,
   type VolumeHit,
 } from "./volume-index.ts";
 export {
