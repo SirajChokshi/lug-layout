@@ -116,12 +116,18 @@ export {
 export {
   ConsistHandle,
   ConsistLayout,
+  consistMembers,
+  consistOf,
   consistPoseProblem,
+  memberTurned,
+  membersSwapped,
   sameCarrier,
+  turnedRound,
   type CarriedPieceRef,
   type CarrierPose,
   type ConsistAnchor,
   type ConsistPose,
+  type CoupledVehicle,
   type LaidPieceRef,
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
