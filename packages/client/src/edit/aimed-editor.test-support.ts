@@ -7,15 +7,18 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import type { BodyIndex } from "../connect/body-index.ts";
+import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { BODY_INDEX, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -120,11 +123,26 @@ export class AimedBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-export async function startAimedEditor(): Promise<{ editor: IEditor; backend: AimedBackend }> {
+export type AimedEngine = "TypeScript volumes" | "layout module";
+
+async function engineModules(engine: AimedEngine): Promise<EngineModuleSources> {
+  if (engine === "TypeScript volumes") return NO_ENGINE_MODULES;
+  return { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
+}
+
+export async function startAimedEditor(
+  engine: AimedEngine = "TypeScript volumes",
+): Promise<{ editor: IEditor; backend: AimedBackend; bodies: BodyIndex }> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await engineModules(engine),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -138,7 +156,12 @@ export async function startAimedEditor(): Promise<{ editor: IEditor; backend: Ai
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
+  if (engine === "layout module") {
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
+      timeout: IMPORT_TIMEOUT_MS,
+    });
+  }
+  return { editor, backend, bodies: container.get(BODY_INDEX) };
 }
 
 export async function importUsersBricks(
