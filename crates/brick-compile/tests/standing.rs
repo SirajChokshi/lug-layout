@@ -584,13 +584,7 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
     for set in ["10013-1", "10016-1"] {
         let text = fs::read_to_string(repo(&format!(".cache/omr/{set}.mpd")))
             .expect("the pinned OMR files are restored");
-        let summary = bench.seated(
-            &text,
-            BakeOptions {
-                omr_authoring_identification: true,
-                ..BakeOptions::default()
-            },
-        );
+        let summary = bench.seated(&text, BakeOptions::default());
         assert!(
             summary.exact.is_err(),
             "{set} was refused by its file's origin"

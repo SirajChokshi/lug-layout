@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 7 },
+  "protocol": { "version": 9 },
   "frame": { "headerLengthBytes": 4 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
   "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
