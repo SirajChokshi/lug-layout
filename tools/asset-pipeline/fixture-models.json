@@ -70,7 +70,7 @@
       "file": "10170-1.mpd",
       "sha256": "7a6cebbae04e8d36798c71401e0239e732243420930626eb110ff17c054bf929",
       "source": "https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/10170-1.mpd",
-      "retrieved": "2026-12-07T02:00:00Z"
+      "retrieved": "2026-12-07"
     },
     {
       "name": "10183-1_Diesel-electric-American-locomotive",
@@ -78,7 +78,7 @@
       "file": "10183-1_Diesel-electric-American-locomotive.mpd",
       "sha256": "3764a08c6d2412308b57b34fd328d10b2a8fb47a39da0a3505248826dc1998b6",
       "source": "https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/10183-1_Diesel-electric-American-locomotive.mpd",
-      "retrieved": "2026-12-07T02:00:00Z"
+      "retrieved": "2026-12-07"
     },
     {
       "name": "4533-1",
@@ -86,7 +86,7 @@
       "file": "4533-1.mpd",
       "sha256": "203982466582be02bfa38ba4122f02a9a6518723587074297fe660eca7df0fa9",
       "source": "https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/4533-1.mpd",
-      "retrieved": "2026-12-07T02:00:00Z"
+      "retrieved": "2026-12-07"
     },
     {
       "name": "7819-1",
@@ -94,7 +94,7 @@
       "file": "7819-1.mpd",
       "sha256": "b923e4859240afd656b5279dd7a8768d932d4d91223df9702a28c1e14c8d7e5c",
       "source": "https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/7819-1.mpd",
-      "retrieved": "2026-12-07T02:00:00Z"
+      "retrieved": "2026-12-07"
     },
     {
       "name": "my-flatbed-wagon",
@@ -103,6 +103,14 @@
       "sha256": "8feecbb0e9369c2df181ee8ad353b3b94549f0888ea7acff90c6e88653fa38e0",
       "source": "a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand",
       "retrieved": "2026-12-03"
+    },
+    {
+      "name": "my-articulated-turntable-train",
+      "origin": "generated",
+      "file": "../import/test-data/my-articulated-turntable-train.ldr",
+      "sha256": "7ff04bfd6a33130b0d60e11f38de66b35e7ca42ff982fd695e8d4b9ac5381319",
+      "source": "a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand",
+      "retrieved": "2026-12-07"
     }
   ]
 }

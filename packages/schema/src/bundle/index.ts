@@ -2340,6 +2340,7 @@ export const ModelFile = v.pipe(
     shapes: v.array(PartShape),
     lattice: v.nullable(ModelLattice),
     vehicles: v.array(ModelVehicle),
+    vehicleIssue: v.optional(v.string()),
     cover: ModelFileCover,
     notDrawn: v.optional(v.array(NotDrawnSection)),
     instances: v.object({

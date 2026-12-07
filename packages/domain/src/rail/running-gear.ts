@@ -25,6 +25,8 @@ export interface VehicleGeometry {
 export const VEHICLE_LIFT_START = 9;
 export const VEHICLE_POSE_FLOATS = 15;
 const RIGID_POSE_FLOATS = 3;
+export const VEHICLE_POSE_FRONT_BOGIE = RIGID_POSE_FLOATS;
+export const VEHICLE_POSE_REAR_BOGIE = 2 * RIGID_POSE_FLOATS;
 const RIGID_LIFT_FLOATS = 2;
 
 const G_PIVOT_X = 0;
@@ -255,12 +257,14 @@ export class RunningGearPoser {
     poses[o] = s[P_BODY] ?? 0;
     poses[o + 1] = s[P_BODY + 1] ?? 0;
     poses[o + 2] = (s[P_BODY_YAW] ?? 0) + turn;
-    poses[o + 3] = s[ownFront] ?? 0;
-    poses[o + 4] = s[ownFront + 1] ?? 0;
-    poses[o + 5] = (s[ownFrontYaw] ?? 0) + turn;
-    poses[o + 6] = s[ownRear] ?? 0;
-    poses[o + 7] = s[ownRear + 1] ?? 0;
-    poses[o + 8] = (s[ownRearYaw] ?? 0) + turn;
+    const front = o + VEHICLE_POSE_FRONT_BOGIE;
+    const rear = o + VEHICLE_POSE_REAR_BOGIE;
+    poses[front] = s[ownFront] ?? 0;
+    poses[front + 1] = s[ownFront + 1] ?? 0;
+    poses[front + 2] = (s[ownFrontYaw] ?? 0) + turn;
+    poses[rear] = s[ownRear] ?? 0;
+    poses[rear + 1] = s[ownRear + 1] ?? 0;
+    poses[rear + 2] = (s[ownRearYaw] ?? 0) + turn;
     const pitchSign = mirrored ? -1 : 1;
     const ownFrontLift = P_GUIDE_LIFTS + (mirrored ? REAR_SIDE : FRONT_SIDE) * RIGID_LIFT_FLOATS;
     const ownRearLift = P_GUIDE_LIFTS + (mirrored ? FRONT_SIDE : REAR_SIDE) * RIGID_LIFT_FLOATS;

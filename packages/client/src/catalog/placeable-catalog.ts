@@ -673,6 +673,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       colors,
       null,
     );
+    if (model.vehicleIssue !== undefined) this.vehicleIssues.set(placeable.id, model.vehicleIssue);
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
       this.playModels.set(
@@ -748,12 +749,18 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
+  private async importedResult(
+    file: ImportedFile,
+    onPlaced: PlacementListener,
+  ): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
     }
     const text = new TextDecoder().decode(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced);
+    const { officialSet } = await this.importNaming(file);
+    return this.importer.importText(file.name, text, this.lod, onPlaced, {
+      omrAuthoringIdentification: officialSet,
+    });
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {

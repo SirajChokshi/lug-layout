@@ -10,7 +10,7 @@ use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_ldraw::model::{bake_model, ModelInstance};
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, ModelInstance};
 use brick_ldraw::Library;
 use serde_json::Value;
 
@@ -177,10 +177,24 @@ impl Pipeline {
     }
 
     pub fn vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
-        let instances = bake_model(text).expect("the model reads").instances;
-        let faces = self.faces(&instances);
+        self.vehicles_of(&bake_model(text).expect("the model reads").instances)
+    }
+
+    pub fn official_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
+        let official = BakeOptions {
+            omr_authoring_identification: true,
+        };
+        self.vehicles_of(
+            &bake_model_with(text, official)
+                .expect("the model reads")
+                .instances,
+        )
+    }
+
+    fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {
+        let faces = self.faces(instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
-        self.baker().vehicles(&instances, &drawn, &self.rails)
+        self.baker().vehicles(instances, &drawn, &self.rails)
     }
 
     pub fn part_bounds(&self, part: &str) -> [[f64; 3]; 2] {

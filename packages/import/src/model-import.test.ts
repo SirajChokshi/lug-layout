@@ -244,6 +244,7 @@ interface ImportOptions {
   readonly withoutPrimitiveTable?: boolean;
   readonly glyphs?: PlanGlyphCache;
   readonly track?: boolean;
+  readonly officialSet?: boolean;
 }
 
 async function importWith(
@@ -260,6 +261,7 @@ async function importWith(
     withoutPrimitiveTable = false,
     glyphs,
     track = false,
+    officialSet = false,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -297,6 +299,7 @@ async function importWith(
     track: track
       ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
       : null,
+    omrAuthoringIdentification: officialSet,
   };
   return engine.importText(job, undefined, customFiles);
 }
@@ -446,6 +449,7 @@ async function importOutsideTheBundle(
   text: string,
   records: IPartRecords | null,
   onPlaced?: PlacementListener,
+  officialSet = false,
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
   const engine = new ModelImportEngine(
@@ -476,6 +480,7 @@ async function importOutsideTheBundle(
       tableDepthLdu: manifest.tablePlane.depthBelowTopLdu,
       vehicles: manifest.compiler.vehicles ?? null,
       track: null,
+      omrAuthoringIdentification: officialSet,
     },
     onPlaced,
   );
@@ -527,15 +532,15 @@ it(
 );
 
 it.each([
-  ["10013-1.mpd", new URL("10013-1.mpd", omrRoot)],
-  ["my-wagon-in-a-crane-yard.ldr", myWagonInACraneYardFile],
+  ["10013-1.mpd", new URL("10013-1.mpd", omrRoot), true],
+  ["my-wagon-in-a-crane-yard.ldr", myWagonInACraneYardFile, false],
 ])(
   "a train whose pinned parts bake and draw from records imports exactly as when they compile: %s",
-  async (file, url) => {
+  async (file, url, officialSet) => {
     const text = await readFile(url, "utf8");
 
     const manifest = await bundleManifest();
-    const compiled = await importOutsideTheBundle(file, text, null);
+    const compiled = await importOutsideTheBundle(file, text, null, undefined, officialSet);
     const recorded = await importOutsideTheBundle(
       file,
       text,
@@ -544,6 +549,8 @@ it.each([
         await bundleVocabulary(manifest),
         manifest.compiler.cavityProbe,
       ),
+      undefined,
+      officialSet,
     );
 
     expect(compiled.compiled.length).toBeGreaterThan(0);
@@ -780,24 +787,45 @@ it("gives each placement of a sub-file its own sub-model instance and each drawn
   expect(translation(partTransforms, 2)).toEqual([-100, 24, 20]);
 });
 
-it("keeps a user model's authored positions, because the import never applies the OMR authoring identification", async () => {
-  const text = [
-    "0 FILE dusty.ldr",
-    "0 !LDRAW_ORG Model",
-    "1 16 40.02 0 0 1 0 0 0 1 0 0 0 1 cab.ldr",
-    "1 4 10.02 0 3.13 1 0 0 0 1 0 0 0 1 3001.dat",
-    "0 FILE cab.ldr",
-    "1 4 0 -24 0.01 1 0 0 0 1 0 0 0 1 3003.dat",
-  ].join("\n");
+it.each([
+  {
+    file: "a user's own model",
+    officialSet: false,
+    cab: [40.02, 0, 0],
+    parts: [
+      [40.02, 24, -0.01],
+      [10.02, 0, -3.13],
+    ],
+  },
+  {
+    file: "a pinned official OMR file",
+    officialSet: true,
+    cab: [40, 0, 0],
+    parts: [
+      [40, 24, 0],
+      [10, 0, -3],
+    ],
+  },
+])(
+  "keeps the authored positions of $file only where the OMR authoring identification leaves them",
+  async ({ officialSet, cab, parts }) => {
+    const text = [
+      "0 FILE dusty.ldr",
+      "0 !LDRAW_ORG Model",
+      "1 16 40.02 0 0 1 0 0 0 1 0 0 0 1 cab.ldr",
+      "1 4 10.02 0 3.13 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE cab.ldr",
+      "1 4 0 -24 0.01 1 0 0 0 1 0 0 0 1 3003.dat",
+    ].join("\n");
 
-  const { submodels, partTransforms } = await importWith(nothingFound, "dusty.mpd", text);
+    const { submodels, partTransforms } = await importWith(nothingFound, "dusty.mpd", text, {
+      officialSet,
+    });
 
-  expect(translation(submodels.matrices, 0)).toEqual([40.02, 0, 0]);
-  expect([0, 1].map((i) => translation(partTransforms, i))).toEqual([
-    [40.02, 24, -0.01],
-    [10.02, 0, -3.13],
-  ]);
-});
+    expect(translation(submodels.matrices, 0)).toEqual(cab);
+    expect([0, 1].map((i) => translation(partTransforms, i))).toEqual(parts);
+  },
+);
 
 it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin from partTransforms, which single-precision render matrices lose", async () => {
   const text = [

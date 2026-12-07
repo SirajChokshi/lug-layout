@@ -5,6 +5,8 @@ import {
   RailRun,
   RunningGearPoser,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   backwardEdge,
   buildSimTrack,
   forwardEdge,
@@ -16,18 +18,17 @@ import {
   type SimPathSegment,
   type SimRoute,
 } from "@brr/domain";
+import { ZETA16_STEP_RADIANS } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { fixtureBundleLoader } from "../edit/fixture-model.test-support.ts";
 import { consistVehicles } from "./consist.ts";
 
 const ARTICULATED_WELL_CAR = "10170-1";
+const MY_ARTICULATED_TRAIN = "my-articulated-turntable-train";
 const RAIL = "ldraw:74746";
-const CURVE: SimPathSegment = { kind: "arc", radiusLdu: 800, sweepRadians: Math.PI / 8 };
 const CURVE_PIECES = 12;
 const STANDS_AT_LDU = 300;
 const POSE_LDU = 1e-6;
-const FRONT_BOGIE = 3;
-const REAR_BOGIE = 6;
 
 interface TruckPose {
   readonly x: number;
@@ -35,12 +36,23 @@ interface TruckPose {
   readonly yaw: number;
 }
 
-function curvedRun(): RailRun {
+async function tightestCurve(): Promise<SimPathSegment> {
+  const context = await fixtureBundleLoader().importContext("standard");
+  const radiusLdu = context.vehicles?.railHeads.find(
+    (head) => head.railPart === RAIL,
+  )?.tightestCurveLdu;
+  if (radiusLdu === undefined || radiusLdu === null) {
+    throw new Error(`the fixture bundle names no tightest curve for ${RAIL}`);
+  }
+  return { kind: "arc", radiusLdu, sweepRadians: ZETA16_STEP_RADIANS };
+}
+
+function curvedRun(curve: SimPathSegment): RailRun {
   const routes: SimRoute[] = [];
   let at: PlanPose = { x: 0, z: 0, heading: 0 };
   for (let piece = 0; piece < CURVE_PIECES; piece++) {
-    const to = segmentsEnd(at, placeSegments(at, [CURVE]));
-    routes.push({ from: at, to, segments: [CURVE] });
+    const to = segmentsEnd(at, placeSegments(at, [curve]));
+    routes.push({ from: at, to, segments: [curve] });
     at = to;
   }
   const successors = routes.flatMap((_, r) => [
@@ -73,28 +85,34 @@ function truckCentre(
   };
 }
 
-describe("an articulated car on a curve", () => {
-  it.each([false, true])(
-    "poses the truck its two halves share at one place from either half, facing either way (reversed %s)",
-    async (reversed) => {
-      const { model } = await fixtureBundleLoader().loadModel("standard", ARTICULATED_WELL_CAR);
-      const halves = consistVehicles(model, ARTICULATED_WELL_CAR, reversed, RAIL);
-      const geometry = new Float64Array(halves.length * GEOMETRY_FIELDS);
-      halves.forEach((half, v) => {
-        const shape = half.spec.geometry;
-        if (!shape) throw new Error(`half ${v} has no running gear geometry`);
+describe("articulated stock on its rail's tightest curve", () => {
+  it.each([
+    { model: ARTICULATED_WELL_CAR, vehicles: 2, reversed: false },
+    { model: ARTICULATED_WELL_CAR, vehicles: 2, reversed: true },
+    { model: MY_ARTICULATED_TRAIN, vehicles: 3, reversed: false },
+    { model: MY_ARTICULATED_TRAIN, vehicles: 3, reversed: true },
+  ])(
+    "poses each truck two of $model's bodies share at one place from either body (reversed $reversed)",
+    async ({ model: name, vehicles, reversed }) => {
+      const { model } = await fixtureBundleLoader().loadModel("standard", name);
+      const bodies = consistVehicles(model, name, reversed, RAIL);
+      const geometry = new Float64Array(bodies.length * GEOMETRY_FIELDS);
+      const shapes = bodies.map((body, v) => {
+        const shape = body.spec.geometry;
+        if (!shape) throw new Error(`body ${v} of ${name} has no running gear geometry`);
         packGeometry(shape, geometry, v * GEOMETRY_FIELDS);
+        return shape;
       });
-      const length = halves.reduce((sum, half) => sum + half.spec.lengthLdu, 0);
-      const run = curvedRun();
+      const length = bodies.reduce((sum, body) => sum + body.spec.lengthLdu, 0);
+      const run = curvedRun(await tightestCurve());
       expect(run.standAt(forwardEdge(CURVE_PIECES - 1), STANDS_AT_LDU, length)).toBe(true);
-      const poses = new Float64Array(halves.length * VEHICLE_POSE_FLOATS);
+      const poses = new Float64Array(bodies.length * VEHICLE_POSE_FLOATS);
       new RunningGearPoser().writeTrain(
         run,
         geometry,
-        Int32Array.from(halves, (_, v) => v * GEOMETRY_FIELDS),
+        Int32Array.from(bodies, (_, v) => v * GEOMETRY_FIELDS),
         0,
-        halves.length,
+        bodies.length,
         false,
         null,
         0,
@@ -104,14 +122,17 @@ describe("an articulated car on a curve", () => {
         0,
       );
 
-      const [leading, trailing] = halves.map((half) => half.spec.geometry);
-      if (!leading || !trailing) throw new Error("the car runs as two halves");
-      const ahead = truckCentre(poses, 0, REAR_BOGIE, leading.rear);
-      const behind = truckCentre(poses, 1, FRONT_BOGIE, trailing.front);
-      expect(halves.length).toBe(2);
-      expect(
-        [ahead.x - behind.x, ahead.z - behind.z, ahead.yaw - behind.yaw].map(Math.abs),
-      ).toEqual([0, 0, 0].map(() => expect.closeTo(0, -Math.log10(POSE_LDU))));
+      expect(bodies.length).toBe(vehicles);
+      for (let v = 0; v + 1 < shapes.length; v++) {
+        const leading = shapes[v];
+        const trailing = shapes[v + 1];
+        if (!leading || !trailing) throw new Error(`${name} has no body ${v + 1}`);
+        const ahead = truckCentre(poses, v, VEHICLE_POSE_REAR_BOGIE, leading.rear);
+        const behind = truckCentre(poses, v + 1, VEHICLE_POSE_FRONT_BOGIE, trailing.front);
+        expect(
+          [ahead.x - behind.x, ahead.z - behind.z, ahead.yaw - behind.yaw].map(Math.abs),
+        ).toEqual([0, 0, 0].map(() => expect.closeTo(0, -Math.log10(POSE_LDU))));
+      }
     },
     60_000,
   );

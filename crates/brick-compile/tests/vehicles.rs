@@ -468,7 +468,7 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
 #[test]
 fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() {
     let vehicles = Pipeline::new()
-        .vehicles(&omr("10170-1.mpd"))
+        .official_vehicles(&omr("10170-1.mpd"))
         .expect("10170-1 is read");
 
     let shape: Vec<_> = vehicles
@@ -526,9 +526,42 @@ fn bodies_articulated_on_turntable_trucks_run_as_a_chain_joined_where_they_share
 }
 
 #[test]
+fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_between() {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
+    for shifted in [
+        "1 7 -260 -71 4 1 0 0 0 1 0 0 0 1 3680c01.dat",
+        "1 7 -256 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat",
+    ] {
+        match refusal(&MY_ARTICULATED_TRAIN.replace(seated, shifted)) {
+            VehicleError::Misjoined { reason, miss } => {
+                assert_eq!(
+                    *reason,
+                    VehicleError::TooFewGuides { guides: 1 },
+                    "{shifted}"
+                );
+                assert_eq!(
+                    (
+                        miss.part.as_str(),
+                        miss.other.as_str(),
+                        miss.across,
+                        miss.along
+                    ),
+                    ("3680c01.dat", "4093b.dat", 4.0, 0.0),
+                    "{shifted}"
+                );
+            }
+            other => {
+                panic!("{shifted} should be refused naming its offset, but reads as {other:?}")
+            }
+        }
+    }
+}
+
+#[test]
 fn trucks_that_turn_on_turntables_are_bogies() {
     let vehicles = Pipeline::new()
-        .vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
+        .official_vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
         .expect("the Hobby Train diesel is read");
 
     assert_eq!(
@@ -547,10 +580,10 @@ fn trucks_that_turn_on_turntables_are_bogies() {
 #[test]
 fn a_part_with_a_single_stud_up_is_no_pivot_where_its_group_is_clutched_to_the_body() {
     let snow_remover = Pipeline::new()
-        .vehicles(&omr("4533-1.mpd"))
+        .official_vehicles(&omr("4533-1.mpd"))
         .expect("4533-1 is read");
     let wagon = Pipeline::new()
-        .vehicles(&omr("7819-1.mpd"))
+        .official_vehicles(&omr("7819-1.mpd"))
         .expect("7819-1 is read");
 
     assert_eq!(

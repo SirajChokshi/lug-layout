@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
+use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
@@ -958,12 +958,15 @@ fn run(args: &Args) -> Result<(), String> {
             .iter()
             .map(|index| faces_of_part[index].as_slice())
             .collect();
-        let vehicles: Vec<Value> = baker
-            .vehicles(&drawn, &drawn_faces, &rails)
-            .map_err(|e| format!("{file}: {e}"))?
-            .iter()
-            .map(vehicle_json)
-            .collect();
+        let (vehicles, vehicle_issue): (Vec<Value>, Option<String>) =
+            match baker.vehicles(&drawn, &drawn_faces, &rails) {
+                Ok(detected) => (detected.iter().map(vehicle_json).collect(), None),
+                Err(VehiclesError::Detection(refusal)) => {
+                    eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
+                    (Vec::new(), Some(refusal.to_string()))
+                }
+                Err(error) => Err(format!("{file}: {error}"))?,
+            };
         let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
             .iter()
             .map(|&index| &shapes[index])
@@ -1059,6 +1062,9 @@ fn run(args: &Args) -> Result<(), String> {
         });
         if !not_drawn.is_empty() {
             model["notDrawn"] = json!(not_drawn);
+        }
+        if let Some(issue) = vehicle_issue {
+            model["vehicleIssue"] = json!(issue);
         }
         if let Some(authored) = &baked.authored_identification {
             model["authoredIdentification"] =

@@ -25,12 +25,17 @@ import {
 } from "../tokens.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
 
+export interface TextImportOptions {
+  readonly omrAuthoringIdentification?: boolean;
+}
+
 export interface IModelImporter {
   importText(
     fileName: string,
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    options?: TextImportOptions,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -64,8 +69,9 @@ export class WorkerModelImporter implements IModelImporter {
     text: string,
     lod: BundleLod = "standard",
     onPlaced?: PlacementListener,
+    options: TextImportOptions = {},
   ): Promise<ImportResult> {
-    const job = { ...(await this.job(fileName, lod)), text };
+    const job = { ...(await this.job(fileName, lod)), text, ...options };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
   }
 

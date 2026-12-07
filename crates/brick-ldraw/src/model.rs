@@ -842,9 +842,10 @@ mod tests {
     type Provenance = Option<(&'static str, Option<RationalText>, Option<RationalText>)>;
 
     #[test]
-    fn omr_identification_takes_whole_ldu_within_r1_and_finer_grids_only_within_the_print_bound() {
+    fn omr_identification_takes_whole_ldu_within_r1_then_dust_and_finer_grids_only_within_the_print_bound(
+    ) {
         let identity = "1 0 0 0 1 0 0 0 1";
-        let cases: [(&str, f64, Provenance); 12] = [
+        let cases: [(&str, f64, Provenance); 13] = [
             (
                 "10.02",
                 10.0,
@@ -857,15 +858,24 @@ mod tests {
             ),
             (
                 "10.06",
-                10.0625,
-                Some(("sixteenth", rational(161, 16), rational(1, 400))),
+                10.0,
+                Some(("whole", rational(10, 1), rational(-3, 50))),
             ),
             (
                 "3.13",
-                3.125,
-                Some(("eighth", rational(25, 8), rational(-1, 200))),
+                3.0,
+                Some(("whole", rational(3, 1), rational(-13, 100))),
             ),
-            ("0.185", 0.185, Some(("unidentified", None, None))),
+            (
+                "0.185",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-37, 200))),
+            ),
+            (
+                "7.31",
+                7.3125,
+                Some(("sixteenth", rational(117, 16), rational(1, 400))),
+            ),
             ("4.1", 4.1, Some(("unidentified", None, None))),
             ("20.063", 20.0625, None),
             ("5.5", 5.5, None),

@@ -2,6 +2,8 @@ import type { PartAsset } from "@brr/catalog";
 import {
   SOLID_MATRIX_FLOATS,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   composeAffine,
   rigidLift,
   rigidPitch,
@@ -20,8 +22,6 @@ const BODY = 0;
 const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 const POSE_BODY = 0;
-const POSE_FRONT_BOGIE = 3;
-const POSE_REAR_BOGIE = 6;
 const RIGID_POSE_FLOATS = 3;
 
 export interface StandingConsist {
@@ -63,8 +63,8 @@ function rigidChunk(
 
 export function bodyPoseAt(v: number, body: number): number {
   const o = v * VEHICLE_POSE_FLOATS;
-  if (body === FRONT_BOGIE) return o + POSE_FRONT_BOGIE;
-  if (body === REAR_BOGIE) return o + POSE_REAR_BOGIE;
+  if (body === FRONT_BOGIE) return o + VEHICLE_POSE_FRONT_BOGIE;
+  if (body === REAR_BOGIE) return o + VEHICLE_POSE_REAR_BOGIE;
   return o + POSE_BODY;
 }
 
@@ -234,8 +234,9 @@ export class ConsistBodies {
   ): void {
     const base = v * BODIES_PER_VEHICLE;
     const spacing = Math.hypot(
-      (data[at + POSE_FRONT_BOGIE] ?? 0) - (data[at + POSE_REAR_BOGIE] ?? 0),
-      (data[at + POSE_FRONT_BOGIE + 1] ?? 0) - (data[at + POSE_REAR_BOGIE + 1] ?? 0),
+      (data[at + VEHICLE_POSE_FRONT_BOGIE] ?? 0) - (data[at + VEHICLE_POSE_REAR_BOGIE] ?? 0),
+      (data[at + VEHICLE_POSE_FRONT_BOGIE + 1] ?? 0) -
+        (data[at + VEHICLE_POSE_REAR_BOGIE + 1] ?? 0),
     );
     this.place(
       this.ids[base + BODY] ?? NO_BODY,
@@ -249,7 +250,7 @@ export class ConsistBodies {
     this.place(
       this.ids[base + FRONT_BOGIE] ?? NO_BODY,
       data,
-      at + POSE_FRONT_BOGIE,
+      at + VEHICLE_POSE_FRONT_BOGIE,
       frontY,
       kink,
       0,
@@ -258,7 +259,7 @@ export class ConsistBodies {
     this.place(
       this.ids[base + REAR_BOGIE] ?? NO_BODY,
       data,
-      at + POSE_REAR_BOGIE,
+      at + VEHICLE_POSE_REAR_BOGIE,
       rearY,
       kink,
       0,

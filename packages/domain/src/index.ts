@@ -163,6 +163,8 @@ export {
   RunningGearPoser,
   VEHICLE_LIFT_START,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
   rigidLift,

@@ -87,6 +87,7 @@ export interface ImportJob {
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
+  readonly omrAuthoringIdentification?: boolean;
 }
 
 interface Counted {
@@ -587,7 +588,9 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const read = this.compiler.readModel(job.text);
+    const read = this.compiler.readModel(job.text, {
+      omrAuthoringIdentification: job.omrAuthoringIdentification ?? false,
+    });
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -1025,6 +1028,7 @@ export class ModelImportEngine {
       translucentColors: job.translucentColors,
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
+      omrAuthoringIdentification: job.omrAuthoringIdentification ?? false,
     };
     const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;

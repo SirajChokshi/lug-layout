@@ -168,6 +168,7 @@ export interface PartModel {
   readonly partTransforms: Float64Array;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
+  readonly vehicleIssue?: string;
   readonly glyph?: Uint8Array;
 }
 

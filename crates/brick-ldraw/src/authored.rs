@@ -2,9 +2,11 @@ use crate::ldraw::PrintedDecimal;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-pub const AUTHORED_RULE_VERSION: u32 = 1;
+pub const AUTHORED_RULE_VERSION: u32 = 2;
 
 const WHOLE_RESIDUAL_PER_LDU: i128 = 20;
+const DUST_RESIDUAL_TENTHS: i128 = 3;
+const TENTHS_PER_LDU: i128 = 10;
 const FINE_GRID_MIN_PRINTED_DECIMALS: u32 = 2;
 const PRINT_BOUND_HALF_DIGIT: i128 = 5;
 const PRINT_BOUND_FLOOR_SCALE: u32 = 4;
@@ -124,6 +126,9 @@ fn authored_decimal(decimal: PrintedDecimal) -> Option<Authored> {
     if decimal.scale < FINE_GRID_MIN_PRINTED_DECIMALS {
         return Some(Authored::Unidentified);
     }
+    if let Some(whole) = within_dust(printed)? {
+        return Some(whole);
+    }
     let bound = print_bound(decimal.scale)?;
     for grid in FINE_GRIDS {
         let below_half_spacing = 2i128
@@ -159,6 +164,17 @@ fn authored_float(value: f64) -> Option<Authored> {
 fn within_whole(printed: Rational) -> Option<Option<Authored>> {
     let (steps, offset) = nearest(printed, AuthoredGrid::Whole)?;
     if offset.checked_mul(WHOLE_RESIDUAL_PER_LDU)? <= printed.denominator {
+        Some(Some(identified(printed, AuthoredGrid::Whole, steps)?))
+    } else {
+        Some(None)
+    }
+}
+
+fn within_dust(printed: Rational) -> Option<Option<Authored>> {
+    let (steps, offset) = nearest(printed, AuthoredGrid::Whole)?;
+    if offset.checked_mul(TENTHS_PER_LDU)?
+        <= printed.denominator.checked_mul(DUST_RESIDUAL_TENTHS)?
+    {
         Some(Some(identified(printed, AuthoredGrid::Whole, steps)?))
     } else {
         Some(None)
