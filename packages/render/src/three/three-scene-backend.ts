@@ -373,6 +373,29 @@ const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
 const BLOCKER_COLOR = 0xe0202a;
+const NO_BLOCKER_BOXES: ReadonlyArray<WorldBox> = [];
+
+function sameWorldBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      !x ||
+      !y ||
+      x.minX !== y.minX ||
+      x.minY !== y.minY ||
+      x.minZ !== y.minZ ||
+      x.maxX !== y.maxX ||
+      x.maxY !== y.maxY ||
+      x.maxZ !== y.maxZ
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 const WITHIN_REACH_COLOR = 0x56b4e9;
 const WITHIN_REACH_OPACITY = 0.2;
 const BEYOND_REACH_COLOR = 0xff5a00;
@@ -1451,6 +1474,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
   private blockerObjects: Anchored[] = [];
+  private shownBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
   private readonly blockerEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly blockerMaterial = new LineBasicNodeMaterial({
     color: BLOCKER_COLOR,
@@ -2805,10 +2829,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
+    const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
+    if (sameWorldBoxes(blockers, this.shownBlockers)) return;
+    this.shownBlockers = blockers;
     this.blockerObjects = this.outlineBoxes(
       this.blockerGroup,
       this.blockerObjects,
-      verdict?.blockers ?? [],
+      blockers,
       this.blockerEdges,
       this.blockerMaterial,
       ISSUE_RENDER_ORDER,

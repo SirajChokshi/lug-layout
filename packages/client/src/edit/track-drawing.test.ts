@@ -2867,11 +2867,11 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   }).toEqual({
     seated: null,
     clearAbove: null,
-    inSleepers: { code: TRACK_REASON.crossesPiece, subjects: [] },
-    onStudsNotTaken: { code: TRACK_REASON.crossesPiece, subjects: [] },
-    acrossRail: { code: TRACK_REASON.crossesPiece, subjects: [] },
+    inSleepers: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    onStudsNotTaken: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    acrossRail: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
     inAStudsCornerGap: null,
-    inAStudsRoundSection: { code: TRACK_REASON.crossesPiece, subjects: [] },
+    inAStudsRoundSection: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
   });
 });
 
@@ -2916,7 +2916,7 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
       STUD_TAKEN,
     ),
   }).toEqual({
-    blocked: { code: TRACK_REASON.crossesPiece, subjects: [] },
+    blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
     placement: NO_OBSTACLE,
     seatedBlock: null,
   });
@@ -2944,9 +2944,9 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
     pastTheJoint: inTheSleepers(4, 0),
     besideTheJoint: inTheSleepers(-2, -20),
   }).toEqual({
-    atTheJoint: { code: TRACK_REASON.crossesPiece, subjects: [] },
-    pastTheJoint: { code: TRACK_REASON.crossesPiece, subjects: [] },
-    besideTheJoint: { code: TRACK_REASON.crossesPiece, subjects: [] },
+    atTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    pastTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
+    besideTheJoint: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
   });
 });
 

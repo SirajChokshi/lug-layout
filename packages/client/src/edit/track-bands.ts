@@ -284,7 +284,7 @@ export class TrackBands {
     }
     const layers = [...groups.values()].map(
       ({ bottomLdu, topLdu, exact, outlines }): SolidLayer => ({
-        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED),
+        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
         bottomLdu,
         topLdu,
         exact,
