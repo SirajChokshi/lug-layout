@@ -24,7 +24,7 @@ export interface TrackEnd {
   readonly frame: TrackFrame;
 }
 
-function trackEndsJoin(a: TrackEnd, b: TrackEnd): boolean {
+export function trackEndsJoin(a: TrackEnd, b: TrackEnd): boolean {
   return a.frame.id === b.frame.id && a.yPlates === b.yPlates && posesJoin16(a.pose, b.pose);
 }
 

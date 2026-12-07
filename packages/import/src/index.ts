@@ -50,7 +50,7 @@ export {
 } from "./model-import.ts";
 export { LibraryBakeStore, type IPartRecords } from "./library-bake-store.ts";
 export { BundleThenLibraryConnectors, LibraryConnectorStore } from "./library-connector-store.ts";
-export { NO_BYTE_CACHE } from "./verified-files.ts";
+export { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 export { type ImportedTrack } from "./import-track.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
@@ -70,3 +70,5 @@ export {
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
 } from "./worker-protocol.ts";
+export { type BlueBrickIdMapping, type BlueBrickOutcome } from "./bluebrick-mapping.ts";
+export { type BlueBrickNoteIssue, type BlueBrickNotes } from "./bluebrick-notes.ts";

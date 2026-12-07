@@ -17,7 +17,7 @@ export interface PartCrosswalkEntry {
   readonly notSoldAlone?: boolean;
 }
 
-const INHERITED_COLOR = 16;
+export const INHERITED_COLOR = 16;
 export const ONE_SHEET = 1;
 const MAX_COMPONENT_DEPTH = 8;
 

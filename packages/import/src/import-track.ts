@@ -43,6 +43,10 @@ const LDRAW_NAMESPACE = "ldraw:";
 const PART_EXTENSION = ".dat";
 const JOIN_CLASS = "lego-train";
 
+export function libraryReference(partId: string): string {
+  return partId.startsWith(LDRAW_NAMESPACE) ? partId.slice(LDRAW_NAMESPACE.length) : partId;
+}
+
 export function withoutExtension(reference: string): string {
   return reference.toLowerCase().endsWith(PART_EXTENSION)
     ? reference.slice(0, -PART_EXTENSION.length)

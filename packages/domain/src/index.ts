@@ -189,6 +189,7 @@ export {
   type EndGap,
   type TrackEnd,
   type TrackFrame,
+  trackEndsJoin,
 } from "./track/end-gaps.ts";
 export {
   floorRects,
@@ -240,6 +241,7 @@ export {
   type TableNeeds,
   type TableTurn,
   type UntypedTableNeed,
+  type TableTypeNeed,
 } from "./plan/table-library.ts";
 export {
   BOX_MAX_X,
@@ -344,6 +346,7 @@ export {
   type PlacedPiece,
   type TrackMove,
   type TrackPieceDef,
+  connectorPose,
 } from "./track/track-pose.ts";
 export {
   prepareTurnSequences,
@@ -436,8 +439,15 @@ export {
   type Crosswalk,
   type ResolvedLine,
   type UnmappedLine,
+  INHERITED_COLOR,
 } from "./bom/catalog-ids.ts";
-export { realElementsOf, type RealElements } from "./bom/real-elements.ts";
+export {
+  realElementsOf,
+  type RealElements,
+  type MappedElement,
+  type UnverifiableElement,
+  type UnverifiableReason,
+} from "./bom/real-elements.ts";
 export {
   brickLinkWantedListXml,
   plainBomCsv,
@@ -451,6 +461,7 @@ export {
   type OwnBuyLine,
   type OwnedParts,
   type UnknownOwnedPart,
+  type OwnedPartsRead,
 } from "./bom/owned-parts.ts";
 export {
   AXIS_FREE,
@@ -556,6 +567,10 @@ export {
   type KernelHeld,
   type LayoutPluginInfo,
   type SnapAim,
+  type KernelCompletion,
+  type KernelJoin,
+  type KernelProposals,
+  type KernelRegion,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";

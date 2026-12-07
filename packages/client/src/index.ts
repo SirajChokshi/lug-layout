@@ -113,6 +113,7 @@ export {
   issueTally,
   issueTallyText,
   type IssueTally,
+  UNCHECKED_PLAN_RULES,
 } from "./plan/plan-verdict.ts";
 export type { IPlanSheetService, SheetDownload } from "./plan/plan-sheet-service.ts";
 export {
@@ -262,6 +263,10 @@ export {
   type EditorActionId,
   type ShellCommandId,
   type ShowcaseCommandId,
+  commandBlocker,
+  isPlayCommand,
+  reportBlockedCommand,
+  runPlayAction,
 } from "./commands/editor-commands.ts";
 export {
   SHELL_MODES,
@@ -289,7 +294,11 @@ export {
 } from "./edit/notices.ts";
 export { numberedText } from "./edit/numbered-name.ts";
 export { SMART_TRACK_DOES } from "./edit/smart-track-text.ts";
-export { type IOutcomes, type ReportedOutcome } from "./outcomes/outcome-channel.ts";
+export {
+  type IOutcomes,
+  type ReportedOutcome,
+  type OutcomeSurface,
+} from "./outcomes/outcome-channel.ts";
 export {
   hotbarView,
   itemCaption,
@@ -381,6 +390,7 @@ export type {
   PlacementRegion,
   UnknownOwnedPart,
   UnmappedLine,
+  LayerTable,
 } from "@brr/domain";
 export type { IPaletteMemory } from "./catalog/palette-memory.ts";
 export { catalogItemOf, catalogView } from "./catalog/catalog-listing.ts";
@@ -397,3 +407,4 @@ export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.t
 export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout } from "./panels/panel-layout.ts";
+export { reasonText } from "./outcomes/reason-text.ts";

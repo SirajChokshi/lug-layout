@@ -19,7 +19,7 @@ export interface PlacementLabels {
 
 const NO_LABELS: PlacementLabels = {};
 
-function isOwnerId(owner: number): boolean {
+export function isOwnerId(owner: number): boolean {
   return Number.isInteger(owner) && owner >= 0 && owner <= CONTRIBUTOR_ID_MAX;
 }
 

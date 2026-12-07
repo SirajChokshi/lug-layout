@@ -152,7 +152,7 @@ export type ShardDecoder<Shard> = (value: unknown, path: string) => Decoded<Shar
 export const decodeShardV1: ShardDecoder<WorldShardV1> = (value, path) =>
   decode(WorldShardV1, value, path);
 
-const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
+export const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
   decode(WorldShardV2, value, path);
 
 const decodeShardV3: ShardDecoder<WorldShardV2> = decodeWorldShardV3;

@@ -1,11 +1,14 @@
 import * as v from "valibot";
 
 const CORE_NAMESPACE = "core";
-const MAX_SUBJECT_ID_LENGTH = 256;
+export const MAX_SUBJECT_ID_LENGTH = 256;
 
 const CODE_PATTERN = /^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,63}$/u;
 
 export type CodeText = `${string}:${string}`;
+
+export const PLACEMENT_SUBJECT = "core:placement";
+export const PART_SUBJECT = "core:part";
 
 const Code = v.pipe(
   v.string(),
@@ -22,8 +25,8 @@ export type Subject = v.InferOutput<typeof Subject>;
 
 const Sixteenths = v.pipe(v.number(), v.safeInteger());
 
-const Place = v.strictObject({ x: Sixteenths, y: Sixteenths, z: Sixteenths });
-type Place = v.InferOutput<typeof Place>;
+export const Place = v.strictObject({ x: Sixteenths, y: Sixteenths, z: Sixteenths });
+export type Place = v.InferOutput<typeof Place>;
 
 export const Reason = v.strictObject({
   code: Code,

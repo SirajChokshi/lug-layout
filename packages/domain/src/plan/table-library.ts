@@ -105,7 +105,7 @@ export function placedTableCounts(region: PlanRegion): ReadonlyMap<number, numbe
   return counts;
 }
 
-interface TableTypeNeed {
+export interface TableTypeNeed {
   readonly typeId: number;
   readonly name: string;
   readonly placed: number;

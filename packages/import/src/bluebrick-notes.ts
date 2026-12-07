@@ -38,7 +38,7 @@ import webColors from "./dotnet-web-colors.json" with { type: "json" };
 
 type BlueBrickNoteAnchor = "center" | "from" | "to";
 
-type BlueBrickNoteIssue =
+export type BlueBrickNoteIssue =
   | { readonly kind: "gridLayer"; readonly layer: number }
   | { readonly kind: "renamedLayer"; readonly layer: number; readonly name: string }
   | { readonly kind: "ungrouped"; readonly layer: number; readonly groups: number }

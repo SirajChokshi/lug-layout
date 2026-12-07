@@ -21,7 +21,7 @@ export interface IOutcomes {
   subscribe(listener: () => void): () => void;
 }
 
-const RECENT_OUTCOMES = 32;
+export const RECENT_OUTCOMES = 32;
 
 @injectable()
 export class OutcomeChannel implements IOutcomes {

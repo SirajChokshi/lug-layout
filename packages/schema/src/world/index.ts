@@ -21,6 +21,10 @@ export {
   superChunkOfTrack,
   unexpectedFiles,
   type ArchiveText,
+  CatalogRef,
+  NOTE_SHARD_FORMAT,
+  SafeInteger,
+  noteShardPath,
 } from "./fields.ts";
 export {
   ConsistPieceV1,
@@ -137,6 +141,8 @@ export {
   type PlacedRefs,
   type WorldArchive,
   type WorldFiles,
+  type ShardDecoder,
+  decodeShardV2,
 } from "./archive.ts";
 export { KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
 export {

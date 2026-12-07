@@ -2,7 +2,7 @@ import { isCustomPartId, type ElementExistence } from "@brr/schema/bundle";
 import type { BomLine } from "./bom-counter.ts";
 import { resolveLines, type Crosswalk, type ResolvedLine } from "./catalog-ids.ts";
 
-type UnverifiableReason =
+export type UnverifiableReason =
   | "custom"
   | "third-party"
   | "part"
@@ -17,12 +17,12 @@ interface CheckedElement {
   readonly expandedFrom: string | null;
 }
 
-interface MappedElement extends CheckedElement {
+export interface MappedElement extends CheckedElement {
   readonly rebrickablePart: string;
   readonly rebrickableColor: number;
 }
 
-interface UnverifiableElement extends CheckedElement {
+export interface UnverifiableElement extends CheckedElement {
   readonly reason: UnverifiableReason;
 }
 

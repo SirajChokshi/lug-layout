@@ -31,7 +31,7 @@ export interface ConsistAnchor {
   readonly offsetLdu: number;
 }
 
-interface CoupledVehicle {
+export interface CoupledVehicle {
   readonly refId: number;
   readonly colorId: number;
   readonly reversed: boolean;
