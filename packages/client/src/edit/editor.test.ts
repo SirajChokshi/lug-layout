@@ -191,6 +191,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import {
   ANNOTATION_SERVICE,
+  BODY_INDEX,
   BOM_SERVICE,
   EVENT_DETAILS,
   CONNECTION_SOLVER,
@@ -30720,9 +30721,11 @@ async function latticeSession(
     );
     const studs = container.get(LATTICE_STUD_FINDER);
     const sparse = container.get(SPARSE_CONNECTOR_FINDER);
+    const bodies = container.get(BODY_INDEX);
     if (finders === "typescript") {
       studs.withoutKernel();
       sparse.withoutKernel();
+      bodies.withoutKernel();
     }
     if (!arrivesAfterBaseplates) {
       arrival.resolve(kernel);
@@ -30746,7 +30749,7 @@ async function latticeSession(
     const placed = [];
     for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
     const installer = container.get(LAYOUT_KERNEL_INSTALLER);
-    const engineAtBaseplates = [installer.lattice, installer.sparse];
+    const engineAtBaseplates = [installer.lattice, installer.sparse, installer.volumes];
     arrival.resolve(kernel);
     await layoutSettled(editor);
     const hovers = [];
@@ -30771,6 +30774,7 @@ async function latticeSession(
       engineAtBaseplates,
       lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
       sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
+      volumes: container.get(LAYOUT_KERNEL_INSTALLER).volumes,
       placed,
       hovers,
       placements: editor.dump().placements,
@@ -30789,6 +30793,7 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     const kernel = await latticeSession(await shippedLayoutKernel(), "rust");
     expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
     expect([oracle.sparse, kernel.sparse]).toEqual(["typescript", "rust"]);
+    expect([oracle.volumes, kernel.volumes]).toEqual(["typescript", "rust"]);
     expect(kernel.placed).toEqual(oracle.placed);
     expect(kernel.hovers).toEqual(oracle.hovers);
     expect(kernel.placements).toEqual(oracle.placements);
@@ -30804,10 +30809,20 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     expect([
       oracle.lattice,
       oracle.sparse,
+      oracle.volumes,
       late.engineAtBaseplates,
       late.lattice,
       late.sparse,
-    ]).toEqual(["typescript", "typescript", ["typescript", "typescript"], "rust", "rust"]);
+      late.volumes,
+    ]).toEqual([
+      "typescript",
+      "typescript",
+      "typescript",
+      ["typescript", "typescript", "typescript"],
+      "rust",
+      "rust",
+      "rust",
+    ]);
     expect(late.placed).toEqual(oracle.placed);
     expect(late.hovers).toEqual(oracle.hovers);
     expect(late.placements).toEqual(oracle.placements);

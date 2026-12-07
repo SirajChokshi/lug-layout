@@ -8,6 +8,7 @@ import {
   oppositeAxis,
   rotatedAxis,
   type CellVolumes,
+  type OwnerFilter,
   type FootprintGrid,
   type LatticePose,
   type ModelConnectors,
@@ -21,6 +22,7 @@ import { SNAP_MATING } from "../tokens.ts";
 import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
+import type { HeldCells, IBodyIndex } from "./body-index.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
 import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
 
@@ -39,7 +41,7 @@ export interface IStudClearance {
     studs: StudSolids,
     volumes: CellVolumes,
     pose: LatticePose,
-    bodies: VolumeIndex,
+    bodies: IBodyIndex,
     placed: ReadonlyMap<number, PlacedStuds>,
     bystander: Bystander,
     ahead: OwnerOrder,
@@ -174,7 +176,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
     studs: StudSolids,
     volumes: CellVolumes,
     pose: LatticePose,
-    bodies: VolumeIndex,
+    bodies: IBodyIndex,
     placed: ReadonlyMap<number, PlacedStuds>,
     bystander: Bystander,
     ahead: OwnerOrder,
@@ -219,20 +221,25 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private heldStudsPushIn(
     studs: StudSolids,
     pose: LatticePose,
-    bodies: VolumeIndex,
+    bodies: IBodyIndex,
     bystander: Bystander,
     out: OverlapHit,
   ): boolean {
     if (studs.cells.count === 0) return false;
     this.pushing = HELD_STUDS;
     const world = this.cells.place(studs.cells, pose);
+    const held: HeldCells = { local: studs.cells, pose, posed: world };
     for (let e = 0; e < world.count; e++) {
       const cellX = world.cellX[e] ?? 0;
       const cellZ = world.cellZ[e] ?? 0;
-      if (!bodies.firstUnexcusedOverlapExcept(cellX, cellZ, world, e, bystander, this, out)) {
+      if (!bodies.firstUnexcusedOverlapExcept(held, cellX, cellZ, e, bystander, this, out)) {
         continue;
       }
-      this.leastAt(bodies, cellX, cellZ, world, e, out);
+      this.leastAt(
+        (ignore, rival) =>
+          bodies.firstUnexcusedOverlapExcept(held, cellX, cellZ, e, ignore, this, rival),
+        out,
+      );
       out.cellX = cellX;
       out.cellZ = cellZ;
       out.candidateInstance = studs.instance[out.candidateInstance] ?? NO_PART_INSTANCE;
@@ -257,7 +264,11 @@ export class StudClearance implements IStudClearance, PairExcuse {
       if (!this.reach.firstUnexcusedOverlapExcept(cellX, cellZ, world, c, bystander, this, out)) {
         continue;
       }
-      this.leastAt(this.reach, cellX, cellZ, world, c, out);
+      this.leastAt(
+        (ignore, rival) =>
+          this.reach.firstUnexcusedOverlapExcept(cellX, cellZ, world, c, ignore, this, rival),
+        out,
+      );
       out.cellX = cellX;
       out.cellZ = cellZ;
       const studs = this.placed?.get(out.owner)?.studs;
@@ -268,26 +279,12 @@ export class StudClearance implements IStudClearance, PairExcuse {
   }
 
   private leastAt(
-    index: VolumeIndex,
-    cellX: number,
-    cellZ: number,
-    world: CellVolumes,
-    cell: number,
+    next: (ignore: OwnerFilter, rival: OverlapHit) => boolean,
     out: OverlapHit,
   ): void {
     const rival = this.rival;
     this.leader = out.owner;
-    while (
-      index.firstUnexcusedOverlapExcept(
-        cellX,
-        cellZ,
-        world,
-        cell,
-        this.notAheadOfLeader,
-        this,
-        rival,
-      )
-    ) {
+    while (next(this.notAheadOfLeader, rival)) {
       copyBlocker(rival.owner, rival, out);
       this.leader = rival.owner;
     }
