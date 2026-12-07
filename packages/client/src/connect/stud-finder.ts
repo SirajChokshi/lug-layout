@@ -51,6 +51,11 @@ export class StudFinder implements PlacementNamingFinder {
     this.finder.remove(model, pose, owner);
   }
 
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.placed?.remove(model, pose, owner);
+    this.finder.withdraw(model, pose, owner);
+  }
+
   clear(): void {
     this.placed?.clear();
     this.finder.clear();

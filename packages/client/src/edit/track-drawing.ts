@@ -133,6 +133,9 @@ import {
   type RunHeights,
   SYNCHRONOUS_CLEAR_CLOSURE,
   type ResumableClearClosure,
+  LAID_TRACK_OWNER,
+  NO_TRACK_INSTANCE,
+  type NetworkMember,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -296,7 +299,7 @@ type PieceFrame = Pick<PlacementPose, "x" | "z" | "rot" | "yPlates">;
 
 const ORIGIN_FRAME: PieceFrame = { x: 0, z: 0, rot: 0, yPlates: 0 };
 
-function brushVariantKey(brush: string, color: number): string {
+export function brushVariantKey(brush: string, color: number): string {
   return `${brush}${BRUSH_COLOR_MARK}${color}`;
 }
 
@@ -601,14 +604,6 @@ export interface LatticeStudSet {
   readonly table: ConnectorTable;
   readonly box: WorldBox;
 }
-
-interface LaidEndSet {
-  readonly kind: "ends";
-  readonly key: string;
-  readonly ends: ReadonlyArray<TrackEnd>;
-}
-
-export type LaidConnectorSet = LatticeStudSet | LaidEndSet;
 
 function laidPieceKey(entry: TrackPlacement): string {
   return `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`;
@@ -1206,7 +1201,7 @@ function latticePose(latticeX: number, latticeZ: number, heading: number): Pose1
   );
 }
 
-const TRACK_BLUEPRINTS = [
+export const TRACK_BLUEPRINTS = [
   "oval",
   "double-oval",
   "passing-siding",
@@ -1419,7 +1414,7 @@ function framedOutlineInto(
   return placed;
 }
 
-function trackChunkKey(chunkX: number, chunkZ: number): number {
+export function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
 
@@ -1614,8 +1609,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
-  private laidSetList: ReadonlyArray<LaidConnectorSet> | null = null;
-  private laidSetsMoving: ReadonlySet<number> = NO_PLACEMENTS;
+  private laidSetList: ReadonlyArray<LatticeStudSet> | null = null;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -2105,6 +2099,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.layout.count;
   }
 
+  laidMembers(): ReadonlyArray<NetworkMember> {
+    const layout = this.layout;
+    const members: NetworkMember[] = [];
+    for (let p = 0; p < layout.count; p++) {
+      const yPlates = layout.yPlates(p);
+      const connectors = layout.pieces[layout.piece(p)]?.connectors ?? [];
+      members.push({
+        owner: LAID_TRACK_OWNER,
+        piece: p,
+        instance: NO_TRACK_INSTANCE,
+        frame: layout.frame(p).id,
+        yPlates,
+        ownerFrame: POSE16_IDENTITY,
+        placement: layout.pose(p),
+        ends: connectors.map((pose, c) => ({
+          pose,
+          risePlates: layout.endYPlates(p, c) - yPlates,
+        })),
+      });
+    }
+    return members;
+  }
+
   hasStudSurface(catalogIndex: number): boolean {
     return this.surfaces.has(catalogIndex);
   }
@@ -2272,45 +2289,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.latticeStudTable(placement, entry, pose, support);
   }
 
-  laidConnectorSets(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<LaidConnectorSet> {
-    if (this.laidSetList && this.laidSetsMoving === moving) return this.laidSetList;
-    const sets: LaidConnectorSet[] = [];
+  laidConnectorSets(): ReadonlyArray<LatticeStudSet> {
+    if (this.laidSetList) return this.laidSetList;
+    const sets: LatticeStudSet[] = [];
     this.latticeStudSets(sets);
-    this.laidEndSets(sets, moving);
     this.laidSetList = sets;
-    this.laidSetsMoving = moving;
     return sets;
-  }
-
-  private laidEndSets(sets: LaidConnectorSet[], moving: ReadonlySet<number>): void {
-    const graph = this.graph;
-    const laid = this.layout.count;
-    for (let p = 0; p < laid; p++) {
-      if (moving.has(p)) continue;
-      let ends: TrackEnd[] | null = null;
-      let connectors = "";
-      const last = graph.endStart[p + 1] ?? 0;
-      for (let end = graph.endStart[p] ?? 0; end < last; end++) {
-        const partner = graph.endPartner[end] ?? NO_END;
-        const partnerAt = partner === NO_END ? laid : (graph.endPlacement[partner] ?? laid);
-        if (partnerAt < laid && !moving.has(partnerAt)) continue;
-        const connector = graph.endConnector[end] ?? 0;
-        ends ??= [];
-        ends.push({
-          pose: this.combined.connectorPose(p, connector),
-          yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
-          frame: WORLD_TRACK_FRAME,
-        });
-        connectors += `>${connector}`;
-      }
-      if (ends) {
-        sets.push({
-          kind: "ends",
-          key: `${laidPieceKey(this.placements.at(p))}${connectors}`,
-          ends,
-        });
-      }
-    }
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -3629,7 +3613,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
-  private latticeStudSets(sets: LaidConnectorSet[]): void {
+  private latticeStudSets(sets: LatticeStudSet[]): void {
     const support = this.support;
     if (!support) return;
     for (let p = 0; p < this.pieceCount; p++) {
