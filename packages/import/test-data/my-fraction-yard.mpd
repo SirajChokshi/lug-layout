@@ -1,0 +1,60 @@
+0 FILE my-fraction-yard.mpd
+0 My fraction yard: a base on whole LDU, a shed half an LDU off, a sign a sixteenth off, a crate 0.0004 LDU off and a bench 10 LDU off the stud grid
+0 Name: my-fraction-yard.mpd
+0 Author: screening worker 4
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr
+1 16 140.5 0 0 1 0 0 0 1 0 0 0 1 shed.ldr
+1 16 -140 0 100.0625 1 0 0 0 1 0 0 0 1 sign.ldr
+1 16 0.0004 0 -140 1 0 0 0 1 0 0 0 1 crate.ldr
+1 16 130 0 -130 1 0 0 0 1 0 0 0 1 bench.ldr
+0
+
+0 FILE base.ldr
+0 Base
+0 Name: base.ldr
+0 Author: screening worker 4
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 14 40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 14 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+0
+
+0 FILE shed.ldr
+0 Shed
+0 Name: shed.ldr
+0 Author: screening worker 4
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat
+1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+0
+
+0 FILE sign.ldr
+0 Sign
+0 Name: sign.ldr
+0 Author: screening worker 4
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 14 10 -24 10 1 0 0 0 1 0 0 0 1 3005.dat
+0
+
+0 FILE crate.ldr
+0 Crate
+0 Name: crate.ldr
+0 Author: screening worker 4
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 6 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 6 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat
+0
+
+0 FILE bench.ldr
+0 Bench
+0 Name: bench.ldr
+0 Author: screening worker 4
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 72 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 72 10 -24 10 1 0 0 0 1 0 0 0 1 3005.dat
+0

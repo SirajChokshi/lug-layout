@@ -132,6 +132,10 @@ impl SnapShape {
         SnapShape::new(face.caps, face.slide, face.group.as_deref(), &face.sections)
     }
 
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
     fn capped(&self, cap: u8) -> bool {
         self.caps & cap != 0
     }
