@@ -570,15 +570,15 @@ const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
       ["9V", 72],
       ["9V", 8],
       ["RC / Powered Up", 72],
-      ["12V", null],
-      ["4.5V", null],
+      ["12V", 7],
+      ["4.5V", 7],
       ["Fx Bricks", 72],
     ],
     after: [
       ["9V", 72],
       ["9V", 8],
-      ["12V", null],
-      ["4.5V", null],
+      ["12V", 7],
+      ["4.5V", 7],
       ["Fx Bricks", 72],
     ],
   },
@@ -639,8 +639,8 @@ describe("palette search over the editor's catalog", () => {
     const unpicked = sectionOf(search, "track");
     editor.chooseTrackBrush("rebrickable-theme:66");
     const plastic = sectionOf(search, "track");
-    editor.chooseTrackBrush("rebrickable-theme:234");
-    const twelveVolt = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:235");
+    const fourAndAHalfVolt = sectionOf(search, "track");
     search.setQuery("powered up");
     const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
     const foundByBrushName = foundItems(container.get(COMMAND_PALETTE_SEARCH), "powered up");
@@ -669,9 +669,12 @@ describe("palette search over the editor's catalog", () => {
       `${TRACK_PIECE_PREFIX}ldraw:53400`,
       `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
     ]);
-    expect({ rows: twelveVolt.rows, chosen: twelveVolt.track?.chosen?.name }).toEqual({
-      rows: [],
-      chosen: "12V",
+    expect({
+      rows: rowKeys(fourAndAHalfVolt.rows),
+      chosen: fourAndAHalfVolt.track?.chosen?.name,
+    }).toEqual({
+      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      chosen: "4.5V",
     });
     expect(byBrushName).toEqual(
       expect.arrayContaining([
@@ -693,9 +696,9 @@ describe("palette search over the editor's catalog", () => {
       ]),
     );
     expect(held).toBe("ldraw:74747");
-    expect({ chosen: afterPick.track?.chosen?.name, rows: afterPick.rows }).toEqual({
-      chosen: "12V",
-      rows: [],
+    expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
+      chosen: "4.5V",
+      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
     });
   }, 120_000);
 
@@ -1235,7 +1238,7 @@ describe("palette thumbnails", () => {
     }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
   }, 120_000);
 
-  it("draws every track tool and blueprint the library lists from its own system's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey", async () => {
+  it("draws every track tool and blueprint the library lists from its own brush's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey and 12V's oval has its curves", async () => {
     const { container, editor } = await startEditor();
     const renderer = new RecordingThumbnailRenderer(editor);
     container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
@@ -1252,10 +1255,13 @@ describe("palette thumbnails", () => {
     const displayColor = new Map(
       manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
     );
-    const systemParts = (system: string): ReadonlySet<string> =>
+    const brushSystems = (system: string): ReadonlyArray<string> =>
+      manifest.trackBrushes?.find((brush) => brush.systems.some((entry) => entry === system))
+        ?.systems ?? [system];
+    const brushParts = (system: string): ReadonlySet<string> =>
       new Set(
         manifest.trackCatalog.pieces
-          .filter((piece) => piece.system === system)
+          .filter((piece) => brushSystems(system).includes(piece.system))
           .map((piece) => piece.part),
       );
     const items = editor
@@ -1299,7 +1305,7 @@ describe("palette thumbnails", () => {
       drawn.map(({ item, parts: drawnParts }) => {
         const tool = item.replace(TRACK_BLUEPRINT_PREFIX, "").replace(/^[^:]+:/u, "");
         const [system = "", variant] = tool.split("@");
-        const own = [...drawnParts].filter((part) => systemParts(system).has(part));
+        const own = [...drawnParts].filter((part) => brushParts(system).has(part));
         return {
           item,
           parts: new Set(own),
@@ -1315,7 +1321,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight, whose brush has no curve to draw with, under no tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -1347,7 +1353,14 @@ describe("palette item capabilities", () => {
       toggleable: true,
       listedUnder: TRACK_ITEM_ID,
     });
-    const listed = [...pieces, ...blueprints];
+    const toolless = pieces.filter((candidate) => candidate.listedUnder === null);
+    expect(toolless.map(capabilities)).toEqual([
+      { draggable: false, toggleable: true, listedUnder: null },
+    ]);
+    expect(toolless.map((candidate) => candidate.id)).toEqual([
+      `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+    ]);
+    const listed = [...pieces.filter((candidate) => candidate.listedUnder !== null), ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(

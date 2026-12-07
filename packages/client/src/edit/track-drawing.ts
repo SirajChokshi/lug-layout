@@ -320,6 +320,7 @@ export interface TrackBrushView {
 }
 
 interface SystemKit extends TrackSystemView {
+  readonly members: ReadonlySet<string>;
   readonly kit: DrawingKit;
   readonly outlines: KitOutlines;
   readonly router: StrokeRouter;
@@ -1718,9 +1719,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         .map((part) => part.piece.system),
     );
     for (const system of systems) {
-      const built = this.systemKit(system);
+      const built = this.systemKit(new Set([system]));
       if (built) this.systemKits.set(system, built);
     }
+    for (const brush of trackBrushes) this.joinBrushSystems(brush.systems);
     this.brushList = trackBrushes.flatMap((brush) => this.brushViews(brush, catalog.pieces));
     const drawable = this.brushList.find((brush) => brush.system !== null) ?? null;
     const active =
@@ -1754,15 +1756,30 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.closer.endsChanged();
   }
 
-  private systemKit(system: string): SystemKit | null {
-    const parts = [...this.byDef.values()].filter((part) => part.piece.system === system);
+  private joinBrushSystems(systems: ReadonlyArray<string>): void {
+    const drawsAlone = systems.some((system) => this.systemKits.get(system)?.curve);
+    if (drawsAlone || systems.length < 2) return;
+    const joined = this.systemKit(new Set(systems));
+    if (joined?.curve) this.systemKits.set(joined.system, joined);
+  }
+
+  private kitOfSystem(system: string): SystemKit | undefined {
+    return (
+      this.systemKits.get(system) ??
+      [...this.systemKits.values()].find((kit) => kit.members.has(system))
+    );
+  }
+
+  private systemKit(members: ReadonlySet<string>): SystemKit | null {
+    const parts = [...this.byDef.values()].filter((part) => members.has(part.piece.system));
     const straight = parts.find((part) => part.piece.kind === "straight");
     const straightPart = straight ? this.parts[straight.partIndex] : undefined;
     const result = drawingKit(parts.map((part) => part.def));
     if (!straight || !straightPart || result.kind !== "kit") return null;
     const outlines = new KitOutlines(result.kit, (piece) => this.placeablePiece(piece.id).outline);
     return {
-      system,
+      system: straight.piece.system,
+      members,
       status: parts.every((part) => part.piece.status === "certified") ? "certified" : "unverified",
       straight,
       curve: parts.find((part) => part.piece.kind === "curve") ?? null,
@@ -1881,7 +1898,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private railTopOf(catalogIndex: number): number {
     const system = this.pieces[catalogIndex]?.system;
     return (
-      (system === undefined ? undefined : this.systemKits.get(system))?.railTopLdu ??
+      (system === undefined ? undefined : this.kitOfSystem(system))?.railTopLdu ??
       this.active.railTopLdu
     );
   }
@@ -1950,14 +1967,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   kitParts(): ReadonlyArray<KitPart> {
-    return [...this.byDef.values()].filter((part) => part.piece.system === this.active.system);
+    return [...this.byDef.values()].filter((part) => this.active.members.has(part.piece.system));
   }
 
   private mostLaidSystem(): SystemKit {
     const counts = new Map<SystemKit, number>();
     for (let p = 0; p < this.combined.count; p++) {
       const system = this.pieces[this.combined.piece(p)]?.system;
-      const kit = system === undefined ? undefined : this.systemKits.get(system);
+      const kit = system === undefined ? undefined : this.kitOfSystem(system);
       if (kit) counts.set(kit, (counts.get(kit) ?? 0) + 1);
     }
     let most = this.active;
@@ -4901,10 +4918,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private turnouts(system: string, hand: number): readonly [Turnout, Turnout] | null {
+    const members = this.systemKits.get(system)?.members ?? new Set([system]);
     for (const index of this.pieceSet.palette()) {
       const own = this.pieceByIndex(index);
       const mirror = this.pieceSet.mirrored(index);
-      if (own.piece.system !== system || mirror === null) continue;
+      if (!members.has(own.piece.system) || mirror === null) continue;
       const other = this.pieceByIndex(mirror);
       const turnout = turnoutOf(own.def, own.piece.routes);
       const mirrored = turnoutOf(other.def, other.piece.routes);
