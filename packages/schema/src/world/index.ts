@@ -53,6 +53,7 @@ export {
   Label,
   LayerRecordV2,
   LayerTableV2,
+  LeftOutPieceV2,
   OBSTACLE_KINDS,
   OPACITY_PERCENT_MAX,
   PlanRecordV2,

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { Count, SafeInteger, nonBlankText, strictMessage } from "./fields.ts";
+import { Count, FiniteNumber, SafeInteger, nonBlankText, strictMessage } from "./fields.ts";
 import {
   PlanFootprintV1,
   PlanObstacleV1,
@@ -523,6 +523,17 @@ const PlanListV2 = v.pipe(
   v.minLength(1, "is empty: leave it out instead"),
 );
 
+export const LeftOutPieceV2 = v.strictObject(
+  { layout: Label, name: Label, reason: LongText, x: FiniteNumber, z: FiniteNumber },
+  strictMessage,
+);
+export type LeftOutPieceV2 = v.InferOutput<typeof LeftOutPieceV2>;
+
+const LeftOutListV2 = v.pipe(
+  v.array(LeftOutPieceV2),
+  v.minLength(1, "is empty: leave it out instead"),
+);
+
 export const WorldDocumentEntries = {
   layers: LayerTableV2,
   groups: v.exactOptional(GroupTableV2),
@@ -532,6 +543,7 @@ export const WorldDocumentEntries = {
   tableTypes: v.exactOptional(TableTypeTableV2),
   event: v.exactOptional(EventRecordV2),
   allowThirdParty: v.exactOptional(v.boolean()),
+  leftOut: v.exactOptional(LeftOutListV2),
 };
 
 export const WorldDocument = v.strictObject(WorldDocumentEntries, strictMessage);
@@ -549,6 +561,7 @@ export function worldDocument(source: WorldDocument): WorldDocument {
     ...(source.tableTypes ? { tableTypes: source.tableTypes } : {}),
     ...(source.event ? { event: source.event } : {}),
     ...(source.allowThirdParty ? { allowThirdParty: true } : {}),
+    ...(source.leftOut ? { leftOut: source.leftOut } : {}),
   };
 }
 

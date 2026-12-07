@@ -76,6 +76,7 @@ export type PlanRuleId =
   | "roadJoin"
   | "bomMapping"
   | "unloaded"
+  | "leftOut"
   | "unchecked"
   | "trackOpenEnd"
   | "trackJoin"

@@ -70,6 +70,7 @@ export function brickLinkWantedListXml(
 
 export type UncountedWhy =
   | "drawnInFile"
+  | "leftOut"
   | "looseGeometry"
   | "notLoaded"
   | "partNotFound"
