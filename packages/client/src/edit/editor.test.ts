@@ -287,7 +287,7 @@ import {
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
-import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
+import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
@@ -11646,6 +11646,84 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
+
+const MY_PINNED_MODULE_AT = 320;
+const MY_MODULES_JOINED_AT = MY_PINNED_MODULE_AT + 32 * STUD;
+
+function connectorKind({ gender, sections }: ConnectorKindView): string {
+  return `${gender} ${sections.map(({ profile }) => profile).join("-")}`;
+}
+
+function heldMates(placement: PlacementHover | null | undefined) {
+  return {
+    joints: placement?.joints ?? 0,
+    mates: (placement?.mates ?? []).map((mate) => ({
+      held: connectorKind(mate.kind),
+      partners: mate.partnerKinds.map(connectorKind),
+      connectors: mate.connectors,
+      joints: mate.joints,
+      placed: mate.partners.map(({ label, pose }) => `${label} at ${pose.x},${pose.z}`),
+    })),
+  };
+}
+
+it("joins a user's pinless module onto the pins of a user's pinned module that an opened world brought in while the pinless one was already held, at the pose it takes when the world was opened first", async () => {
+  const authoring = await startConnectingEditor();
+  const pinned = await importUserFile(authoring.editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(authoring.editor, authoring.backend)(
+    pinned,
+    MY_PINNED_MODULE_AT,
+    MY_PINNED_MODULE_AT,
+  );
+  const { bytes } = await authoring.editor.exportWorld();
+  const joinedAfter = async (
+    beforeOpening: (editor: IEditor, backend: AimedBackend, pinless: string) => Promise<void>,
+  ) => {
+    const { editor, backend, frame } = await startConnectingEditor();
+    const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+    await beforeOpening(editor, backend, pinless);
+    expect(await editor.importWorld(bytes)).toBe(true);
+    await chosen(editor, pinless);
+    backend.aim(MY_MODULES_JOINED_AT + STUD, MY_PINNED_MODULE_AT);
+    editor.pointerMove(0, 0);
+    const atClick = heldMates((await settledHover(editor, frame))?.placement);
+    editor.click(0, 0, 0);
+    return { pinless, atClick, poses: posesOf(editor) };
+  };
+
+  const openedFirst = await joinedAfter(async () => {});
+  const heldFirst = await joinedAfter(async (editor, backend, pinless) => {
+    await chosen(editor, pinless);
+    backend.aim(-MY_MODULES_JOINED_AT, -MY_MODULES_JOINED_AT);
+    editor.pointerMove(0, 0);
+  });
+
+  const joined = {
+    atClick: {
+      joints: 2,
+      mates: [
+        {
+          held: "female round-round-round",
+          partners: ["male round-round-flare"],
+          connectors: 2,
+          joints: 2,
+          placed: [`my-pinned-module.ldr at ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT}`],
+        },
+      ],
+    },
+    poses: [
+      `${pinned} ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT} y0`,
+      `${heldFirst.pinless} ${MY_MODULES_JOINED_AT},${MY_PINNED_MODULE_AT} y0`,
+    ].toSorted(),
+  };
+  expect({
+    openedFirst: { atClick: openedFirst.atClick, poses: openedFirst.poses },
+    heldFirst: { atClick: heldFirst.atClick, poses: heldFirst.poses },
+  }).toEqual({
+    openedFirst: joined,
+    heldFirst: joined,
+  });
+}, 120_000);
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
