@@ -1302,6 +1302,45 @@ describe("palette thumbnails", () => {
     );
   }, 120_000);
 
+  it("marks a track tool's preview not drawn when a part mesh of one of its pieces can't be fetched, and fetches that mesh again on its one retry, drawing it once it's served", async () => {
+    let refusing = true;
+    let fetches = 0;
+    const { container, editor } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!isSetPartMesh(path)) return false;
+          fetches++;
+          return refusing;
+        }),
+      );
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    const tool = trackToolId("ldraw:53401");
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    const preview = () => {
+      const { urls, failed } = thumbnails.snapshot();
+      return { fetches, drawn: urls.has(tool), failed: failed.has(tool) };
+    };
+    const settled = () => {
+      const { drawn, failed } = preview();
+      return drawn || failed;
+    };
+    thumbnails.request(tool);
+    await vi.waitFor(() => expect(settled()).toBe(true), { timeout: 30_000 });
+    const whileRefused = preview();
+    refusing = false;
+    thumbnails.request(tool);
+    await vi.waitFor(() => expect(preview().drawn).toBe(true), { timeout: 30_000 });
+    expect({ whileRefused, onceServed: preview() }).toEqual({
+      whileRefused: { fetches: 1, drawn: false, failed: true },
+      onceServed: { fetches: 2, drawn: true, failed: false },
+    });
+  }, 120_000);
+
   it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
     const { container, editor } = await startEditor();
     const renderer = new RecordingThumbnailRenderer(editor);
