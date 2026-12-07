@@ -212,7 +212,9 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
-  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
+  const opening = snapshot.opening;
+  const heldByAnotherTab = readOnly && opening === null;
+  const needsAttention = storageError !== null || heldByAnotherTab || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
 
@@ -292,9 +294,15 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
         {world && (
           <span className="world-glance">
             <strong>{world.name}</strong>
-            <span className="world-status" data-save={world.save}>
-              {saveGlance(world.save)}
-            </span>
+            {opening === null ? (
+              <span className="world-status" data-save={world.save}>
+                {saveGlance(world.save)}
+              </span>
+            ) : (
+              <span className="world-status" data-opening="1">
+                {`Opening, ${opening.imported} of ${opening.models} models`}
+              </span>
+            )}
           </span>
         )}
       </summary>
@@ -335,7 +343,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           </button>
         </p>
       )}
-      {readOnly && (
+      {heldByAnotherTab && (
         <p className="world-warning" data-read-only="1">
           Read-only: open in another tab
         </p>

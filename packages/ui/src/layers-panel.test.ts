@@ -58,6 +58,7 @@ it("lists layers top first, and adds, hides, locks, renames, reorders and picks 
     createElement(LayersPanel, {
       layers,
       readOnly: false,
+      opening: false,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,
@@ -113,6 +114,7 @@ it("shows every layer control disabled, and says why, in a tab that holds the wo
     createElement(LayersPanel, {
       layers,
       readOnly: true,
+      opening: false,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,
@@ -140,6 +142,7 @@ it("keeps a layer's name when Escape cancels a rename and leaves the field, and 
     createElement(LayersPanel, {
       layers,
       readOnly: false,
+      opening: false,
       open: true,
       onOpenChange: () => undefined,
       revealed: 0,

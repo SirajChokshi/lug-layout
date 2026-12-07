@@ -427,6 +427,9 @@ export function EditorApp({
       data-road-mismatch={snapshot.roads.mismatchedCells}
       data-world={snapshot.world?.id ?? ""}
       data-save={snapshot.world?.save ?? ""}
+      data-opening={
+        snapshot.opening === null ? "" : `${snapshot.opening.imported}/${snapshot.opening.models}`
+      }
       data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
       data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
@@ -506,6 +509,7 @@ export function EditorApp({
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
+            opening={snapshot.opening !== null}
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}

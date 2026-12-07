@@ -2592,6 +2592,7 @@ export class Editor implements IEditor, IEditedWorld {
     fileNote: null,
     storageError: null,
     readOnly: false,
+    opening: null,
     unsavedEdits: false,
     storageKept: "unknown",
     importCompaction: { status: "waiting" },
@@ -3103,7 +3104,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private sessionChanged(): void {
-    this.update(this.session.view());
+    const view = this.session.view();
+    this.update({ ...view, readOnly: view.readOnly || view.opening !== null });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItem(null);

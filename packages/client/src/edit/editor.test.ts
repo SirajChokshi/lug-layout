@@ -4613,6 +4613,50 @@ function storingEditor(factory: IDBFactory) {
   });
 }
 
+class HeldImporter implements IModelImporter {
+  constructor(
+    private readonly inner: IModelImporter,
+    private readonly held: Promise<void>,
+  ) {}
+
+  async warmCompiler(): Promise<void> {}
+
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    await this.held;
+    return this.inner.importText(fileName, text, lod, onPlaced);
+  }
+
+  async importStudio(
+    fileName: string,
+    bytes: Uint8Array,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    await this.held;
+    return this.inner.importStudio(fileName, bytes, lod, onPlaced);
+  }
+
+  studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
+    return this.inner.studioSource(fileName, bytes, lod);
+  }
+
+  rollingDiagnostics(
+    partIds: ReadonlyArray<string>,
+    lod?: BundleLod,
+  ): Promise<RollingDiagnosticsRows> {
+    return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text);
+  }
+}
+
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = factory.deleteDatabase(name);
@@ -4620,6 +4664,64 @@ function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
     request.addEventListener("error", () => reject(request.error));
   });
 }
+
+it("is ready while a reopened world's own models are still importing, showing everything else it places and refusing edits, then shows the whole world once they're in, without having saved it in part", async () => {
+  const factory = new IDBFactory();
+  const authoring = await storingEditor(factory);
+  const cottage = await importUserFile(
+    authoring.editor,
+    "my-cottage.mpd",
+    userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+  );
+  const place = placer(authoring.editor, authoring.backend);
+  await place(BASEPLATE, 0, 1280);
+  await place(cottage, -200, 1280);
+  await vi.waitFor(() =>
+    expect(authoring.editor.snapshot().world).toMatchObject({ save: "saved", placements: 2 }),
+  );
+  const authored = layeredPoses(authoring.editor);
+  const imports = Promise.withResolvers<void>();
+
+  const { editor } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      const inThread = new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER));
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new HeldImporter(inThread, imports.promise));
+      bound.rebind(INDEXED_DB).toConstantValue(factory);
+    },
+  );
+  const whileImporting = editor.snapshot();
+  const shownWhileImporting = layeredPoses(editor);
+  imports.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull(), { timeout: 60_000 });
+  const opened = editor.snapshot();
+  const reopened = await storingEditor(factory);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().opening).toBeNull(), {
+    timeout: 60_000,
+  });
+
+  expect(authored.map((pose) => pose.split(" ")[0])).toEqual([cottage, BASEPLATE].toSorted());
+  expect({
+    status: whileImporting.status,
+    opening: whileImporting.opening,
+    readOnly: whileImporting.readOnly,
+    shown: shownWhileImporting,
+    listed: whileImporting.world?.placements,
+  }).toEqual({
+    status: "ready",
+    opening: { models: 1, imported: 0 },
+    readOnly: true,
+    shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
+    listed: 2,
+  });
+  expect({ readOnly: opened.readOnly, shown: layeredPoses(editor) }).toEqual({
+    readOnly: false,
+    shown: authored,
+  });
+  expect(layeredPoses(reopened.editor)).toEqual(authored);
+}, 240_000);
 
 it("stores the whole world again from the open tab, with the user's own model it places, when the browser has cleared the stored copy, instead of saving only the changed shard, and says so", async () => {
   const factory = new IDBFactory();
