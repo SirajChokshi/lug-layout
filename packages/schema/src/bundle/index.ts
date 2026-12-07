@@ -600,6 +600,12 @@ export const ErratumEvidence = v.variant("kind", [
     summary: v.string(),
   }),
   v.strictObject({
+    kind: v.literal("connector-seat"),
+    misses: OmrLine,
+    seat: OmrLine,
+    summary: v.string(),
+  }),
+  v.strictObject({
     kind: v.literal("inventory-colour"),
     set: v.string(),
     inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),

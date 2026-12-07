@@ -438,6 +438,8 @@ function evidenceLines(erratum: OmrErratum): ReadonlyArray<{ line: number; text:
       return [erratum.evidence.twin];
     case "wall-course":
       return erratum.evidence.course;
+    case "connector-seat":
+      return [erratum.evidence.misses, erratum.evidence.seat];
     case "inventory-colour":
     case "inventory-part":
       return [];
