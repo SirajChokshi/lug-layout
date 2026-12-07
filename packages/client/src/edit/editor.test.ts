@@ -6781,7 +6781,7 @@ it.each([
   240_000,
 );
 
-it("keeps an opened plan open when its carried model files can't be stored afterwards, keeps saying so through later results, refuses to leave it until an export hands the files off, and stops saying so once another world opens", async () => {
+it("keeps an opened plan open when its carried model files can't be stored afterwards, keeps saying so through later results, refuses to leave it until an export hands the files off, says when the hand-off fails, and stops saying so once another world opens", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -6807,6 +6807,12 @@ it("keeps an opened plan open when its carried model files can't be stored after
     said: saidLast(outcomes),
     warnings: opening.editor.snapshot().storageWarnings,
   };
+  const undelivered = await opening.editor.exportWorld();
+  undelivered.undelivered(new RangeError("Array buffer allocation failed"));
+  const failedHandOff = {
+    said: saidLast(outcomes),
+    left: await opening.editor.newWorld("Elsewhere"),
+  };
   const exported = await opening.editor.exportWorld();
   exported.delivered();
   const afterExport = {
@@ -6829,6 +6835,14 @@ it("keeps an opened plan open when its carried model files can't be stored after
       detail: `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
     },
     warnings: [told],
+  });
+  expect(failedHandOff).toEqual({
+    said: {
+      status: "refused",
+      headline: "Export the world",
+      detail: `the download of ${undelivered.fileName} failed: Array buffer allocation failed`,
+    },
+    left: false,
   });
   expect(afterExport).toEqual({
     said: `Exported "World 1" to ${exported.fileName}`,

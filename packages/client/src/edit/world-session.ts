@@ -255,6 +255,10 @@ export interface WorldExport extends ExportedWorld {
   delivered(): void;
 }
 
+export interface ReportedWorldExport extends WorldExport {
+  undelivered(error: unknown): void;
+}
+
 export type StorageKept = "persisted" | "best-effort" | "unknown";
 export type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
@@ -384,7 +388,7 @@ export interface IWorldFiles {
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
-  exportWorld(): Promise<WorldExport>;
+  exportWorld(): Promise<ReportedWorldExport>;
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
   openPlan(file: ModelFileInput): Promise<boolean>;
@@ -2262,7 +2266,7 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  async exportWorld(): Promise<WorldExport> {
+  async exportWorld(): Promise<ReportedWorldExport> {
     try {
       const packed = await this.packWorld();
       const name = this.current?.name ?? "";
@@ -2273,6 +2277,14 @@ export class WorldSession implements IWorldSession {
           this.reportDone(EXPORT, `${quotedName(name)} to ${packed.fileName}`, [
             { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
           ]);
+        },
+        undelivered: (error) => {
+          reportRefused(
+            this.outcomes,
+            EXPORT,
+            failedBecause(`the download of ${packed.fileName} failed: ${errorText(error)}`),
+            "document",
+          );
         },
       };
     } catch (error) {

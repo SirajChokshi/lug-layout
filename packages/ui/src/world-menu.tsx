@@ -252,10 +252,15 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
 
   const onExport = (): void => {
     void editor.exportWorld().then((exported) => {
-      downloadBlob(
-        exported.fileName,
-        new Blob([exported.bytes.slice()], { type: "application/zip" }),
-      );
+      try {
+        downloadBlob(
+          exported.fileName,
+          new Blob([exported.bytes.slice()], { type: "application/zip" }),
+        );
+      } catch (error) {
+        exported.undelivered(error);
+        return;
+      }
       exported.delivered();
     });
   };
