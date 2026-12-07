@@ -73,6 +73,14 @@ const PLATE_SOCKET: ConnectorKindView = {
   sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 4 }],
 };
 
+const HIP_SOCKET: ConnectorKindView = {
+  gender: "female",
+  slides: false,
+  stud: false,
+  sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 11 }],
+};
+const HIP_PEG: ConnectorKindView = { ...HIP_SOCKET, gender: "male" };
+
 function model(label: string, x: number): PlacedModelView {
   return { item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
 }
@@ -96,12 +104,16 @@ function mate(
   status: {
     readonly inferred?: number;
     readonly jointIds?: ReadonlyArray<number>;
+    readonly connectors?: number;
+    readonly seatable?: number;
   } = {},
 ): HoverMateCount {
+  const connectors = status.connectors ?? joints * 2;
   return {
     kind,
     partnerKinds,
-    connectors: joints * 2,
+    connectors,
+    seatable: status.seatable ?? connectors,
     joints,
     jointIds: new Set(status.jointIds ?? Array.from({ length: joints }, (_, joint) => joint)),
     partners,
@@ -289,6 +301,35 @@ it.each([
     lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
   },
   {
+    name: "a seat engaging fewer of a joint's pegs than the two parts could engage says how many hold it",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 1, [PINNED], { connectors: 1, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: [
+      "1 round socket takes 1 round peg from custom-modular-pinned · held by 1 of 2 round pegs",
+    ],
+  },
+  {
+    name: "a seat engaging every peg the two parts could engage says nothing more",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 2, [PINNED], { connectors: 2, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: ["2 round sockets take 2 round pegs from custom-modular-pinned"],
+  },
+  {
+    name: "studs held by fewer than the two parts could engage, as in a running bond, say nothing more",
+    placement: {
+      pose: { x: 0, z: 0, yPlates: 3, rot: 0 },
+      lifted: true,
+      restsOn: [PINNED],
+      mates: [mate(BRICK_SOCKET, [STUD], 4, [], { connectors: 4, seatable: 8 })],
+    },
+    tone: "mates",
+    lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
+  },
+  {
     name: "kinds that read alike but name different partners as their own lines under the lead line",
     placement: {
       mates: [
@@ -470,7 +511,7 @@ function holdingGroup(refusal: string | null): PlacementView {
   return {
     ...hover({ magnetised: true, mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
     mode: "select",
-    gesture: { kind: "move", refusal },
+    gesture: { kind: "move", refusal, placement: null, leaves: [] },
   };
 }
 

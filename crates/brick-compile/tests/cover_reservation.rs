@@ -5,14 +5,15 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, PartSpan};
-use brick_compile::cover::{CellsCause, CellsTooLarge, CoverShard};
-use brick_compile::model::ModelInstance;
 use brick_compile::{compile_part, CompileError, CompileOptions};
+use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
+use brick_math::units;
+use brick_solid::cover::{CellsCause, CellsTooLarge, CoverShard};
 use common::{fixture_library, MemoryLibrary};
 
 const CA: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
-const STUD_LDU: f64 = 20.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const SIDE_JUST_BEYOND_WASM32_LDU: f64 = 231_700.0;
 
 fn square(side: f64) -> MemoryLibrary {

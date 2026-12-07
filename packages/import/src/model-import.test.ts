@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
 import { importTrackContext } from "@brr/catalog/import-track-context";
@@ -207,8 +208,7 @@ function bundleConnectors(manifest: Manifest): ConnectorRecords {
 }
 
 async function compilerModule(): Promise<WebAssembly.Module> {
-  const manifest = await bundleManifest();
-  return new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot)));
+  return new WebAssembly.Module(await engineModuleBytes("compiler"));
 }
 
 async function bundleCompiler(): Promise<BrickCompiler> {
@@ -520,6 +520,7 @@ it(
         placed: {
           ...shape,
           sections: report.sections,
+          fileInstanceCount: report.instanceCount,
           refusedConnectorRecords: report.refusedConnectorRecords,
           bake: placement,
         },
