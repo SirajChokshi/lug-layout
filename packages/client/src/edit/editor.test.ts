@@ -21558,6 +21558,78 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
 }, 120_000);
 
+const HALF_AN_LDU = 0.5;
+
+it("turns a user's own caboose round where its tail stands at the very end of a third-party wide curve, and finds no rails behind it past that end", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [ONE_STRAIGHT_LDU, 0]);
+  const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > ONE_STRAIGHT_LDU);
+  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, caboose);
+  editor.rotate(0, 1);
+  placerNow(editor, backend)(caboose, curveEnd?.xLdu ?? 0, curveEnd?.zLdu ?? 0);
+  const yard = container.get(RAIL_YARD);
+  const standing = yard.trains()[0];
+  const seat = standing ? yard.seatOf(standing.handle) : null;
+  if (!standing || !seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
+  const behind = {
+    toItsTail: yard.anchorBehind(standing.handle, seat.lengthLdu, true) !== null,
+    pastTheEnd: yard.anchorBehind(standing.handle, seat.lengthLdu + HALF_AN_LDU, true),
+  };
+  const selectCaboose = () => {
+    const poses = standingPoses(backend);
+    const centre = (axis: number) =>
+      poses.reduce((sum, pose) => sum + (pose[axis] ?? 0), 0) / poses.length;
+    selectAt(editor, backend, centre(0), centre(2));
+  };
+  const facesBackward = () => {
+    selectCaboose();
+    editor.click(0, 0, 0);
+    const primary = editor.snapshot().selection?.primary;
+    const reversed = primary?.kind === "vehicle" ? primary.reversed : null;
+    selectAt(editor, backend, 0, LONG_STRAIGHT_HALF_LDU);
+    return reversed;
+  };
+  const before = facesBackward();
+  selectCaboose();
+  editor.rotate(0);
+  const turned = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    onRails: trainsOf(editor),
+  };
+  const after = facesBackward();
+
+  expect(behind).toEqual({ toItsTail: true, pastTheEnd: null });
+  expect(turned).toEqual({ refusal: null, undo: "rotate", onRails: [[caboose, true]] });
+  expect({ before, after }).toEqual({ before: false, after: true });
+}, 120_000);
+
 const NINE_VOLT_STRAIGHT_PART = "74746";
 
 function measuredFaceWidths(piece: string): ReadonlyArray<number | null> {

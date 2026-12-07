@@ -432,6 +432,7 @@ export class RailYard implements IRailYard {
   private readonly movedBounds = new Float64Array(SOLID_BOX_FLOATS);
   private movedSolids: Writable<PosedParts> | null = null;
   private movedSeatOut: Writable<RailSeat> | null = null;
+  private movedSeatOf: RailSeat | null = null;
   private readonly lengths = new Float64Array(1);
   private readonly vehicleFrame = new Float64Array(SOLID_MATRIX_FLOATS);
   private readonly partRay = new Float64Array(RAY_FLOATS);
@@ -792,21 +793,17 @@ export class RailYard implements IRailYard {
     if (!rails || !seat) return null;
     const { network } = rails;
     const { edge, offsetLdu } = seat.head;
+    if (network.reachBehind(edge, offsetLdu, distanceLdu) < distanceLdu) return null;
     const back = edge ^ 1;
-    const reach = network.advance(
-      back,
-      network.edgeLength(edge) - offsetLdu,
-      distanceLdu,
-      this.spot,
-    );
-    if (reach < distanceLdu - 1) return null;
+    network.advance(back, network.edgeLength(edge) - offsetLdu, distanceLdu, this.spot);
     const reached = this.spot[SPOT_EDGE] ?? back;
     const length = network.edgeLength(reached);
     const at = Math.min(length, Math.max(0, this.spot[SPOT_OFFSET] ?? 0));
-    const head = turned
-      ? { edge: reached, offsetLdu: Math.round(at) }
-      : { edge: reached ^ 1, offsetLdu: Math.floor(length - at + UNROUNDED_TOLERANCE_LDU) };
-    return rails.anchorOf({ edge: head.edge, offsetLdu: Math.min(head.offsetLdu, length) });
+    return rails.anchorOf(
+      turned
+        ? { edge: reached, offsetLdu: Math.floor(at) }
+        : { edge: reached ^ 1, offsetLdu: Math.floor(length - at + UNROUNDED_TOLERANCE_LDU) },
+    );
   }
 
   trial(
@@ -1012,7 +1009,10 @@ export class RailYard implements IRailYard {
     moved.matrices = matrices;
     moved.boxes = boxes;
     const out = (this.movedSeatOut ??= { ...seat });
-    Object.assign(out, seat);
+    if (this.movedSeatOf !== seat) {
+      Object.assign(out, seat);
+      this.movedSeatOf = seat;
+    }
     out.poses = poses;
     out.solids = moved;
     return out;
