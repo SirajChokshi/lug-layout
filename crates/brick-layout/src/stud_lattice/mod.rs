@@ -508,6 +508,7 @@ impl StudLatticeFinder {
                 provenance,
             });
         }
+        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
         let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied
@@ -744,6 +745,54 @@ mod tests {
         }
         let held = (0..12).map(|_| map(random_pose(&mut random))).collect();
         (finder, held)
+    }
+
+    #[test]
+    fn a_stamp_refused_partway_leaves_none_of_its_part_behind() {
+        let mut finder = StudLatticeFinder::new(1);
+        finder.set_classes(classes());
+        let half = STUD_SIXTEENTHS / 2;
+        let load = |finder: &mut StudLatticeFinder, part, connectors: &StudConnectors, classes| {
+            finder
+                .load(
+                    part,
+                    &StudFacts {
+                        connectors,
+                        classes,
+                        transient: false,
+                    },
+                )
+                .unwrap();
+        };
+        let mut filler = StudConnectors::with_capacity(1);
+        filler.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut refused = StudConnectors::with_capacity(2);
+        refused.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
+        refused.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut held = StudConnectors::with_capacity(1);
+        held.push(
+            [half + STUD_SIXTEENTHS, PLATE_SIXTEENTHS, half],
+            Some(Axis::PosY),
+            0,
+        );
+        load(&mut finder, PLATE_PART, &filler, &[STUD]);
+        load(&mut finder, PartKey(3), &refused, &[SOCKET, STUD]);
+        load(&mut finder, HELD, &held, &[STUD]);
+        let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        for owner in 0..255 {
+            finder.insert(PlacementId(owner), PLATE_PART, at).unwrap();
+        }
+        assert!(finder.insert(PlacementId(999), PartKey(3), at).is_err());
+        let mut mates = Vec::new();
+        finder
+            .mates(
+                HELD,
+                LatticePose::new(0, 0, -1, QuarterTurn::R0),
+                &mut mates,
+                &mut Probes::default(),
+            )
+            .unwrap();
+        assert!(mates.is_empty());
     }
 
     #[test]

@@ -929,6 +929,7 @@ impl SparseFinder {
     ) -> Result<(), SparseError> {
         for PlacedConnector { index, at, .. } in self.placed(part, pose)? {
             let Some(slot) = self.unlink_cell(at, owner, index) else {
+                self.gathered_revision = [None; QUARTER_TURNS];
                 return Err(SparseError::NothingToRemove(at));
             };
             self.unlink_region(slot);
@@ -1964,6 +1965,25 @@ mod tests {
         assert!(before_the_hole_class.is_empty());
         assert!(!expected.is_empty());
         assert_eq!(proposed, expected);
+    }
+
+    #[test]
+    fn a_remove_refused_partway_leaves_no_mate_on_the_connectors_it_took_out() {
+        let mut finder = finder();
+        let longer = PartKey(3);
+        let mut connectors = finder.parts[&HOLES].connectors.clone();
+        connectors.push(SparseConnector {
+            origin: [0, 64, 960],
+            ..connectors[0]
+        });
+        finder.load(longer, connectors, vec![0, 3], false).unwrap();
+        finder.insert(HOLES, pose(10, 0), 7).unwrap();
+        assert_eq!(finder.count(PINS, pose(5, 0)), Ok(2));
+        assert!(matches!(
+            finder.remove(longer, pose(10, 0), 7),
+            Err(SparseError::NothingToRemove(_))
+        ));
+        assert_eq!(finder.count(PINS, pose(5, 0)), Ok(0));
     }
 
     #[test]
