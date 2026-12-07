@@ -10109,6 +10109,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (placement.refusal === null || held.kind !== "paste" || this.placementMode() !== "assist") {
       return placement;
     }
+    if (this.query.searching && placement === this.query.group) return placement;
     return this.nearestMatedGroup(held, cursor.dx, cursor.dz) ?? placement;
   }
 
