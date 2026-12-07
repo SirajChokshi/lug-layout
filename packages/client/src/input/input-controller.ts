@@ -74,9 +74,12 @@ export interface Marquee {
   readonly height: number;
 }
 
+export type CanvasCursor = "pick" | "aim" | null;
+
 export type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
 
 export interface InputSnapshot {
+  readonly cursor: CanvasCursor;
   readonly drag: CanvasDrag | null;
   readonly spaceHeld: boolean;
   readonly marquee: Marquee | null;
@@ -158,6 +161,7 @@ function leavesField(focus: KeyFocus, key: string): boolean {
 export class InputController implements IInputController {
   private readonly listeners = new Set<() => void>();
   private state: InputSnapshot = {
+    cursor: null,
     drag: null,
     spaceHeld: false,
     marquee: null,
@@ -168,6 +172,7 @@ export class InputController implements IInputController {
   private altDown = false;
   private lastNdcX = 0;
   private lastNdcY = 0;
+  private readonly surface = new Float64Array(3);
   private readonly ignoredTouches = new Set<number>();
   private readonly twoFingers: TwoFingerTouch;
 
@@ -185,13 +190,23 @@ export class InputController implements IInputController {
       snapshot: () => this.camera.snapshot(),
     };
     this.twoFingers = new TwoFingerTouch(view);
-    editor.subscribe(() => this.showTableCursor());
-    showcase.subscribe(() => this.showTableCursor());
+    editor.subscribe(() => this.showCursors());
+    showcase.subscribe(() => this.showCursors());
   }
 
-  private showTableCursor(): void {
-    const cursor = this.tableCursorFor();
-    if (cursor !== this.state.tableCursor) this.publish({ tableCursor: cursor });
+  private showCursors(): void {
+    const cursor = this.cursorFor();
+    const table = this.tableCursorFor();
+    if (cursor === this.state.cursor && table === this.state.tableCursor) return;
+    this.publish({ cursor, tableCursor: table });
+  }
+
+  private cursorFor(): CanvasCursor {
+    if (this.viewing()) return null;
+    const { mode, hoverPick } = this.editor.snapshot();
+    if (mode === "select") return hoverPick === null ? null : "pick";
+    if (mode === "table") return null;
+    return "aim";
   }
 
   private tableCursorFor(): TableCursor | null {
@@ -217,6 +232,7 @@ export class InputController implements IInputController {
     const next = { ...this.state, ...patch };
     const { state } = this;
     if (
+      next.cursor === state.cursor &&
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
       next.marquee === state.marquee &&
@@ -601,7 +617,8 @@ export class InputController implements IInputController {
   }
 
   wheel(input: WheelInput): void {
-    this.camera.wheel(input);
+    const anchored = this.editor.surfaceAt(input.ndcX, input.ndcY, this.surface);
+    this.camera.wheel(input, anchored ? this.surface : null);
     this.hover(input.ndcX, input.ndcY);
   }
 
