@@ -64,6 +64,7 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
+  BAKE_CACHE,
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
@@ -661,6 +662,7 @@ export class WorldSession implements IWorldSession {
     @inject(PERSISTENCE_REQUESTS)
     private readonly persistence: Pick<IPersistenceRequests, "onSettled">,
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
+    @inject(BAKE_CACHE) private readonly bakes: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
     @inject(CONTRIBUTOR_ROSTER)
@@ -914,7 +916,9 @@ export class WorldSession implements IWorldSession {
       return await store();
     } catch (error) {
       if (!storageIsFull(error)) throw error;
-      await this.assets.clear().catch(() => undefined);
+      await Promise.all(
+        [this.assets, this.bakes].map((cache) => cache.clear().catch(() => undefined)),
+      );
       return store();
     }
   }

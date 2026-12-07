@@ -62,12 +62,11 @@ export function serveBakes(
         new BakeCache(key, cache).bake(compiler, request.request, held, shelved),
       )
       .then(
-        ({ outcome, cached }) =>
-          endpoint.reply(
-            id,
-            { kind: "settled", outcome, cached },
-            outcome.status === "baked" ? bakeTransferables(outcome) : [],
-          ),
+        ({ outcome, cached, fresh }) =>
+          endpoint.reply(id, { kind: "settled", outcome, cached, fresh }, [
+            ...(outcome.status === "baked" ? bakeTransferables(outcome) : []),
+            ...(fresh === null ? [] : [fresh.reply.buffer]),
+          ]),
         (error: unknown) => endpoint.reply(id, { kind: "threw", message: messageOf(error) }),
       );
   });

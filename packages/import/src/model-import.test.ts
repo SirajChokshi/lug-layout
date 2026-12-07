@@ -221,6 +221,7 @@ async function reactorHelpers(count: number): Promise<ReadonlyArray<IBakeHelper>
       bake: async (request, library, records) => ({
         outcome: reactor.bake(request, library, records),
         cached: false,
+        fresh: null,
       }),
     };
   });
@@ -238,6 +239,7 @@ const outOfSyncHelper: IBakeHelper = {
   bake: async (_, library) => ({
     outcome: { status: "need", paths: [...library.files.keys()].slice(0, 1) },
     cached: false,
+    fresh: null,
   }),
 };
 

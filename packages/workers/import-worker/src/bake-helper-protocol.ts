@@ -1,4 +1,4 @@
-import type { BakeOutcome, BakeRequest } from "@brr/import";
+import type { BakeOutcome, BakeRequest, FreshBake } from "@brr/import";
 
 export interface LibraryDelta {
   readonly key: string;
@@ -19,5 +19,10 @@ export interface BakeHelperRequest {
 }
 
 export type BakeHelperReply =
-  | { readonly kind: "settled"; readonly outcome: BakeOutcome; readonly cached: boolean }
+  | {
+      readonly kind: "settled";
+      readonly outcome: BakeOutcome;
+      readonly cached: boolean;
+      readonly fresh: FreshBake | null;
+    }
   | { readonly kind: "threw"; readonly message: string };

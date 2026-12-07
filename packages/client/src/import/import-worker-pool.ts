@@ -19,17 +19,8 @@ import type {
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
-import type {
-  EngineModuleSource,
-  EngineModuleSources,
-  IEngineModules,
-} from "../engine/engine-modules.ts";
-import {
-  ENGINE_MODULE_SOURCES,
-  ENGINE_MODULES,
-  IMPORT_BAKE_HELPERS,
-  IMPORT_WORKER_FACTORY,
-} from "../tokens.ts";
+import type { IEngineModules } from "../engine/engine-modules.ts";
+import { ENGINE_MODULES, IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -84,11 +75,6 @@ interface Primary {
   compilerKey: string | null;
 }
 
-interface Helper {
-  readonly worker: Worker;
-  readonly endpoint: RpcEndpoint<UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff, never>;
-}
-
 interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
@@ -97,17 +83,10 @@ interface Listening {
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
 const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
 
-async function compilerKey(source: EngineModuleSource): Promise<string | null> {
-  if (source === null) return null;
-  if ("url" in source) return source.url;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", source.bytes));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 @injectable()
 export class ImportWorkerPool implements IImportWorkerPool {
   private primary: Primary | null = null;
-  private helpers: ReadonlyArray<Helper> = [];
+  private helpers: ReadonlyArray<Worker> = [];
   private helperFailed = false;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
@@ -120,7 +99,6 @@ export class ImportWorkerPool implements IImportWorkerPool {
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
     @inject(IMPORT_BAKE_HELPERS) private readonly helperCount: number,
     @inject(ENGINE_MODULES) private readonly engineModules: IEngineModules,
-    @inject(ENGINE_MODULE_SOURCES) private readonly engineSources: EngineModuleSources,
   ) {}
 
   run(
@@ -139,7 +117,6 @@ export class ImportWorkerPool implements IImportWorkerPool {
     this.waiting--;
     if (this.waiting > 0) return;
     this.primary?.endpoint.post({ kind: "flushBakes" }, []);
-    for (const helper of this.helpers) helper.endpoint.post({ kind: "flushBakes" }, []);
   }
 
   private async runAlone(
@@ -314,7 +291,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private async loadCompiler(): Promise<PostedCompiler> {
     const [module, key] = await Promise.all([
       this.engineModules.module("compiler"),
-      compilerKey(this.engineSources.compiler),
+      this.engineModules.digest("compiler"),
     ]);
     if (module === null || key === null) throw new Error(NO_COMPILER);
     return { module, key };
@@ -351,15 +328,16 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   private startHelpers(primary: Primary, compiler: PostedCompiler): void {
     this.releaseHelpers();
-    const helpers = Array.from({ length: this.helperCount }, (): Helper => {
-      const worker = this.createWorker();
-      return { worker, endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL) };
-    });
-    const ports = helpers.map(({ worker, endpoint }) => {
+    const helpers = Array.from({ length: this.helperCount }, () => this.createWorker());
+    const ports = helpers.map((helper) => {
       const channel = new MessageChannel();
-      endpoint.post({ kind: "useCompiler", ...compiler }, []);
-      endpoint.post({ kind: "serveBakes", port: channel.port2 }, [channel.port2]);
-      worker.addEventListener("error", () => {
+      const handoff = new RpcEndpoint<UseCompilerRequest | BakeHelperHandoff, never>(
+        helper,
+        IMPORT_PROTOCOL,
+      );
+      handoff.post({ kind: "useCompiler", ...compiler }, []);
+      handoff.post({ kind: "serveBakes", port: channel.port2 }, [channel.port2]);
+      helper.addEventListener("error", () => {
         if (this.helpers === helpers) this.helperFailed = true;
       });
       return channel.port1;
@@ -369,7 +347,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private releaseHelpers(): void {
-    for (const helper of this.helpers) helper.worker.terminate();
+    for (const helper of this.helpers) helper.terminate();
     this.helpers = [];
     this.helperFailed = false;
   }

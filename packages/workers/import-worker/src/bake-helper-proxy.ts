@@ -47,7 +47,7 @@ export class BakeHelperProxy {
     ]);
     switch (reply.kind) {
       case "settled":
-        return { outcome: reply.outcome, cached: reply.cached };
+        return { outcome: reply.outcome, cached: reply.cached, fresh: reply.fresh };
       case "threw":
         throw new Error(reply.message);
       default: {

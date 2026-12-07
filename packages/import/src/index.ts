@@ -1,4 +1,4 @@
-export { BakeCache, type CachedBake } from "./bake-cache.ts";
+export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,

@@ -247,7 +247,7 @@ it("hands each import only the placement its own worker request announced, befor
   ]);
 });
 
-it("tells the primary and every bake helper to write the bakes they hold once no import is waiting, and not between imports queued behind each other", async () => {
+it("tells the primary to write the bakes it holds once no import is waiting, and not between imports queued behind each other", async () => {
   const { pool, started, primary } = poolOfFakes();
   const flushes = (): ReadonlyArray<number> =>
     started.map(
@@ -266,7 +266,9 @@ it("tells the primary and every bake helper to write the bakes they hold once no
 
   expect(started).toHaveLength(1 + HELPERS);
   expect(betweenImports).toEqual(started.map(() => 0));
-  await vi.waitFor(() => expect(flushes()).toEqual(started.map(() => 1)));
+  await vi.waitFor(() =>
+    expect(flushes()).toEqual(started.map((worker) => (worker === primary() ? 1 : 0))),
+  );
 });
 
 function compilerBeforeWork(worker: FakeWorker, compiler: WebAssembly.Module): boolean {

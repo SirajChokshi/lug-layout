@@ -12,9 +12,15 @@ import { sha256Hex, type IByteCache } from "./verified-files.ts";
 const KEY_PREFIX = "bake/";
 const utf8 = new TextEncoder();
 
+export interface FreshBake {
+  readonly key: string;
+  readonly reply: Uint8Array;
+}
+
 export interface CachedBake {
   readonly outcome: BakeOutcome;
   readonly cached: boolean;
+  readonly fresh: FreshBake | null;
 }
 
 export class BakeCache {
@@ -32,10 +38,13 @@ export class BakeCache {
     const key = await this.keyOf(request, library, records);
     const stored = await this.cache.get(key);
     const kept = stored === undefined ? null : storedBake(stored);
-    if (kept !== null) return { outcome: kept, cached: true };
+    if (kept !== null) return { outcome: kept, cached: true, fresh: null };
     const { outcome, reply } = compiler.bakeWithReply(request, library, records);
-    if (outcome.status === "baked") await this.cache.put(key, reply);
-    return { outcome, cached: false };
+    return { outcome, cached: false, fresh: outcome.status === "baked" ? { key, reply } : null };
+  }
+
+  keep({ key, reply }: FreshBake): Promise<void> {
+    return this.cache.put(key, reply);
   }
 
   private keyOf(

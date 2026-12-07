@@ -326,6 +326,12 @@ function settledWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   });
 }
 
+function recordedMs(shard: CachedBake | null): number {
+  if (shard === null || !shard.cached || shard.outcome.status !== "baked") return 0;
+  const { decodeMs, compileMs, latticeMs, coverMs, vehiclesMs } = shard.outcome.phases;
+  return decodeMs + compileMs + latticeMs + coverMs + vehiclesMs;
+}
+
 function asksForHeldFiles(outcome: BakeOutcome, library: ImportLibrary): boolean {
   return (
     outcome.status === "need" &&
@@ -1078,8 +1084,9 @@ export class ModelImportEngine {
         placement.outcome.status === "baked"
           ? await this.bake(primaryCoverRequest, library, records)
           : null;
-      const deadlineMs =
-        HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
+      const primaryMs =
+        this.now() - primaryStarted + recordedMs(placement) + recordedMs(primaryCover);
+      const deadlineMs = HELPER_DEADLINE_PER_PRIMARY_MS * primaryMs + HELPER_DEADLINE_SLACK_MS;
       const answered = await Promise.all(
         assisted.map(async ({ request, outcome }) => ({
           request,
@@ -1095,6 +1102,7 @@ export class ModelImportEngine {
         helpersFailed++;
         shards.push(await this.bake(request, library, records));
       }
+      for (const { fresh } of shards) if (fresh !== null) await this.bakes?.keep(fresh);
       const outcomes = shards.map((shard) => shard.outcome);
       const needed = new Set(
         outcomes.flatMap((outcome) => (outcome.status === "need" ? outcome.paths : [])),
@@ -1162,7 +1170,7 @@ export class ModelImportEngine {
     records: RecordFiles | null,
   ): Promise<CachedBake> {
     if (this.bakes === null) {
-      return { outcome: this.compiler.bake(request, library, records), cached: false };
+      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
     }
     return this.bakes.bake(this.compiler, request, library, records);
   }

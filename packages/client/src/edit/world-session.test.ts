@@ -45,6 +45,7 @@ import {
 } from "@brr/schema/world";
 import {
   ASSET_CACHE,
+  BAKE_CACHE,
   IMPORT_DATABASE,
   INDEXED_DB,
   PERSISTENT_STORAGE,
@@ -562,6 +563,7 @@ class UnclearableAssetCache extends CountingAssetCache {
 async function sessionWithFullStorage(
   refusals: number,
   assets: CountingAssetCache = new CountingAssetCache(),
+  bakes: CountingAssetCache = new CountingAssetCache(),
 ) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
@@ -570,6 +572,7 @@ async function sessionWithFullStorage(
   const repository = new FailingSaveRepository();
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
   container.rebind(ASSET_CACHE).toConstantValue(assets);
+  container.rebind(BAKE_CACHE).toConstantValue(bakes);
   const session = container.get(WORLD_SESSION);
   const edited = new BaseplateWorld();
   await session.start(edited, "test");
@@ -577,19 +580,19 @@ async function sessionWithFullStorage(
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
-  return { session, repository, assets };
+  return { session, repository, assets, bakes };
 }
 
 describe("a save the browser refuses because the site's storage is full", () => {
-  it("frees the cached part files, which download again, and saves the world on a second try", async () => {
-    const { session, repository, assets } = await sessionWithFullStorage(1);
+  it("frees the cached part files and model bakes, which download or bake again, and saves the world on a second try", async () => {
+    const { session, repository, assets, bakes } = await sessionWithFullStorage(1);
 
     expect({
       save: session.view().world?.save,
       stored: repository.storedPlacements(),
-      cleared: assets.cleared,
+      cleared: [assets.cleared, bakes.cleared],
       fileError: session.view().fileError,
-    }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
+    }).toEqual({ save: "saved", stored: 1, cleared: [1, 1], fileError: null });
   });
 
   it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
