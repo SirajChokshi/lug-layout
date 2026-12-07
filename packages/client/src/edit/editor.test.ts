@@ -72,9 +72,14 @@ import {
   modelEnd,
   ProposalProgress,
   NOTHING_BESIDE,
+  NO_EDGE,
+  RAIL_SPOT_FLOATS,
   RoadNetwork,
+  SPOT_EDGE,
+  SPOT_OFFSET,
   levelCrossings,
   type CrossingTrack,
+  type RailNetwork,
   type RoadSurroundings,
   type LduRect,
   type RampPart,
@@ -21971,6 +21976,198 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
     wagonBodies: true,
     movedForward: true,
   });
+}, 120_000);
+
+const MY_FLATBED_FILE = "my-flatbed-wagon.ldr";
+const MY_FLATBED = new URL(`../../../import/test-data/${MY_FLATBED_FILE}`, import.meta.url);
+const NINE_VOLT_CURVES_PAST_THE_WIDE_CURVE = 4;
+const MY_WAGONS_ON_THE_RUN_X = -300;
+const HALF_THE_TRAIN = 0.5;
+const SEAT_RETRIES = 4;
+
+interface RailWalker {
+  readonly network: RailNetwork;
+  readonly spot: Float64Array;
+  readonly io: Float64Array;
+}
+
+function railWalker(container: Container): RailWalker {
+  const rails = container.get(RAIL_YARD).rails();
+  if (!rails) throw new Error("no rails are laid");
+  return {
+    network: rails.network,
+    spot: new Float64Array(RAIL_SPOT_FLOATS),
+    io: new Float64Array(2),
+  };
+}
+
+function walkBehind(walker: RailWalker, edge: number, offsetLdu: number, distanceLdu: number) {
+  const { network, spot } = walker;
+  if (network.reachBehind(edge, offsetLdu, distanceLdu) < distanceLdu) return null;
+  network.advance(edge ^ 1, network.edgeLength(edge) - offsetLdu, distanceLdu, spot);
+  const reached = spot[SPOT_EDGE] ?? NO_EDGE;
+  const length = network.edgeLength(reached);
+  const at = Math.min(length, Math.max(0, spot[SPOT_OFFSET] ?? 0));
+  return { edge: reached ^ 1, length, at };
+}
+
+function groundPoint(walker: RailWalker, edge: number, along: number): GroundSpot {
+  walker.io[0] = along;
+  walker.network.point(edge, walker.io, 0);
+  return { xLdu: walker.io[0] ?? 0, zLdu: walker.io[1] ?? 0 };
+}
+
+function pointBehind(walker: RailWalker, edge: number, offsetLdu: number, distanceLdu: number) {
+  const behind = walkBehind(walker, edge, offsetLdu, distanceLdu);
+  if (!behind) return null;
+  return groundPoint(walker, behind.edge ^ 1, behind.at);
+}
+
+function lineThrough(network: RailNetwork, edge: number): ReadonlyArray<number> {
+  const behind: number[] = [];
+  for (let at = network.predecessor(edge); at !== NO_EDGE && !behind.includes(at);) {
+    behind.push(at);
+    at = network.predecessor(at);
+  }
+  const ahead: number[] = [];
+  for (let at = network.successor(edge); at !== NO_EDGE && !ahead.includes(at);) {
+    ahead.push(at);
+    at = network.successor(at);
+  }
+  return [...behind.toReversed(), edge, ...ahead];
+}
+
+interface RailHeadAt {
+  readonly edge: number;
+  readonly offsetLdu: number;
+}
+
+function forwardTo(network: RailNetwork, from: RailHeadAt, to: RailHeadAt): number | null {
+  if (from.edge === to.edge && to.offsetLdu >= from.offsetLdu) return to.offsetLdu - from.offsetLdu;
+  let covered = network.edgeLength(from.edge) - from.offsetLdu;
+  for (let edge = network.successor(from.edge); edge !== NO_EDGE; edge = network.successor(edge)) {
+    if (edge === to.edge) return covered + to.offsetLdu;
+    if (edge === from.edge) return null;
+    covered += network.edgeLength(edge);
+  }
+  return null;
+}
+
+function routeAhead(network: RailNetwork, from: RailHeadAt, to: RailHeadAt): number {
+  const ahead = forwardTo(network, from, to);
+  if (ahead !== null) return ahead;
+  const behind = forwardTo(network, to, from);
+  if (behind === null) throw new Error("the two heads aren't on one line of track");
+  return -behind;
+}
+
+function headMoved(walker: RailWalker, head: RailHeadAt, distanceLdu: number): RailHeadAt {
+  if (distanceLdu >= 0) {
+    walker.network.advance(head.edge, head.offsetLdu, distanceLdu, walker.spot);
+    return {
+      edge: walker.spot[SPOT_EDGE] ?? head.edge,
+      offsetLdu: walker.spot[SPOT_OFFSET] ?? head.offsetLdu,
+    };
+  }
+  const behind = walkBehind(walker, head.edge, head.offsetLdu, -distanceLdu);
+  return behind ? { edge: behind.edge, offsetLdu: behind.length - behind.at } : head;
+}
+
+function laidLineEnd(editor: IEditor): GroundSpot {
+  const end = editor.dump().trackEnds.find(({ xLdu }) => xLdu > -MY_LONG_RUN_EAST_END_X);
+  if (!end) throw new Error("the laid track has no open end past the run's west end");
+  return end;
+}
+
+it("takes a user's flatbed out from the front of the user's wagons where its joint lies in the last fraction of a third-party wide curve, on a user's 9V file with 9V curves past it, standing the wagons' head at the start of the next piece instead of refusing", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const run = await importUserFile(
+    editor,
+    "my-long-9v-run.ldr",
+    userRoadFile(
+      "my-long-9v-run.ldr",
+      [-800, -480, -160, 160, 480, 800].map((x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [MY_LONG_RUN_EAST_END_X, 0]);
+  for (let laid = 0; laid < NINE_VOLT_CURVES_PAST_THE_WIDE_CURVE; laid++) {
+    const end = laidLineEnd(editor);
+    holdAndClick(editor, backend, NINE_VOLT_CURVE, [end.xLdu, end.zLdu]);
+  }
+  const flatbed = await importUserFile(editor, MY_FLATBED_FILE, await readFile(MY_FLATBED));
+  for (const [item, x] of [
+    [wagons, MY_WAGONS_ON_THE_RUN_X],
+    [flatbed, MY_WAGONS_ON_THE_RUN_X + MY_WAGONS_HALF_LDU],
+  ] as const) {
+    await chosen(editor, item);
+    editor.rotate(0, 1);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(item, x, 0);
+  }
+  const coupled = trainLabels(editor);
+  const yard = container.get(RAIL_YARD);
+  const walker = railWalker(container);
+  const { network } = walker;
+  const standing = () => {
+    const [train] = yard.trains();
+    const seat = train ? yard.seatOf(train.handle) : null;
+    const offsets = train ? yard.memberOffsets(train.handle) : null;
+    if (!train || !seat || !offsets) throw new Error("the user's train isn't standing");
+    return { train, seat, takeOutWalk: offsets[1] ?? 0 };
+  };
+  const { seat, takeOutWalk } = standing();
+  let found: { head: RailHeadAt; joint: NonNullable<ReturnType<typeof walkBehind>> } | null = null;
+  for (const edge of lineThrough(network, seat.head.edge)) {
+    for (let offsetLdu = 0; offsetLdu <= network.edgeLength(edge) && !found; offsetLdu++) {
+      if (network.reachBehind(edge, offsetLdu, seat.lengthLdu) < seat.lengthLdu) continue;
+      const joint = walkBehind(walker, edge, offsetLdu, takeOutWalk);
+      if (joint && Math.ceil(joint.length - joint.at) > joint.length) {
+        found = { head: { edge, offsetLdu }, joint };
+      }
+    }
+    if (found) break;
+  }
+  if (!found)
+    throw new Error("no whole-LDU head puts the take-out's joint in a curve's last fraction");
+  const { head: target, joint } = found;
+  let aim: RailHeadAt = { edge: target.edge, offsetLdu: target.offsetLdu + HALF_THE_TRAIN };
+  for (let tries = 0; tries < SEAT_RETRIES; tries++) {
+    const stood = standing().seat;
+    if (stood.head.edge === target.edge && stood.head.offsetLdu === target.offsetLdu) break;
+    const from = pointBehind(walker, stood.head.edge, stood.head.offsetLdu, stood.lengthLdu / 2);
+    const to = pointBehind(walker, aim.edge, aim.offsetLdu, stood.lengthLdu / 2);
+    if (!from || !to) throw new Error("the user's train has no rails under its middle");
+    dragTrain(editor, backend, { x: from.xLdu, z: from.zLdu }, { x: to.xLdu, z: to.zLdu }, "drop");
+    const landed = standing().seat.head;
+    aim = headMoved(walker, aim, routeAhead(network, landed, target));
+  }
+  const stoodAt = standing().seat.head;
+  const front = pointBehind(walker, stoodAt.edge, stoodAt.offsetLdu, takeOutWalk / 2);
+  if (!front) throw new Error("the user's flatbed has no rails under it");
+  selectAt(editor, backend, front.xLdu, front.zLdu);
+  editor.click(0, 0, 0);
+  const picked = editor.snapshot().selection?.primary;
+  editor.deleteSelection(0);
+  const takenOut = {
+    labels: trainLabels(editor),
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+  };
+  const rails = yard.rails();
+  const [rest] = yard.trains();
+
+  expect(coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+  expect({ stoodAt, inLastFraction: joint.at < joint.length - Math.floor(joint.length) }).toEqual({
+    stoodAt: target,
+    inLastFraction: true,
+  });
+  expect(picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
+  expect(takenOut).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+  expect(rest?.handle.pose.anchor).toEqual(
+    rails?.anchorOf({ edge: network.successor(joint.edge), offsetLdu: 0 }),
+  );
 }, 120_000);
 
 const NINE_VOLT_STRAIGHT_PART = "74746";
