@@ -144,6 +144,7 @@ export {
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
+  type WorldExport,
   type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
