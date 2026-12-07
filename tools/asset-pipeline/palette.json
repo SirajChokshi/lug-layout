@@ -852,6 +852,27 @@
       }
     },
     {
+      "id": "3228bc01",
+      "displayColor": {
+        "ldraw": 7,
+        "source": "3228bc01: its main-colour parts 3228b are held in Light Grey in the inventories of the 4 sets that hold a whole copy of it; Rebrickable database export (inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25); an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in"
+      }
+    },
+    {
+      "id": "3240bc01",
+      "displayColor": {
+        "ldraw": 7,
+        "source": "3240bc01: its main-colour parts 3228b, 3242 are held in Light Grey in the inventories of the 3 sets that hold a whole copy of it; Rebrickable database export (inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25); an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in"
+      }
+    },
+    {
+      "id": "3241ac01",
+      "displayColor": {
+        "ldraw": 7,
+        "source": "3241ac01: its main-colour parts 3230b, 3229b, 3241 are held in Light Grey in the inventories of the 3 sets that hold a whole copy of it; Rebrickable database export (inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25); an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in"
+      }
+    },
+    {
       "id": "4515",
       "displayColor": {
         "ldraw": 72,
@@ -1270,7 +1291,7 @@
     {
       "name": "rebrickable-inventories",
       "use": "inventory-check",
-      "describes": "Rebrickable database export of 2026-07-13 (cdn.rebrickable.com/media/downloads), mirrored unmodified: set inventories for checking exported parts lists, and every produced element for the element-existence table",
+      "describes": "Rebrickable database export of 2026-07-13 (cdn.rebrickable.com/media/downloads), mirrored unmodified: set inventories (with the sets inside sets) for checking exported parts lists and badge L2, and every produced element for the element-existence table",
       "source": {
         "kind": "github-mirror",
         "repo": "domdfcoding/rebrickable-db",
@@ -1284,7 +1305,8 @@
         "inventory_minifigs.csv.gz",
         "part_relationships.csv.gz",
         "part_categories.csv.gz",
-        "elements.csv.gz"
+        "elements.csv.gz",
+        "inventory_sets.csv.gz"
       ]
     },
     {
@@ -1324,6 +1346,7 @@
       "files": ["ldcad-shadow-library.tar.gz"]
     }
   ],
+  "trackBrushSource": "Rebrickable database export (themes.csv.gz sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c, sets.csv.gz sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25, elements.csv.gz sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, colors.csv.gz sha256 3eb7dbb76409f8234d321cfc767ffa31fd54f1b01c6ad4f199e5baf4bdf66095), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, a system the sets of more than one brush hold goes to the brush with the most sets holding it, and a tie for the most stops the derivation, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name; an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in",
   "trackBrushes": [
     {
       "name": "9V",
@@ -1486,17 +1509,72 @@
       "theme": 234,
       "themePath": ["Train", "12V"],
       "sets": 53,
-      "systems": [],
-      "colors": []
+      "systems": [
+        {
+          "system": "ldraw:3240bc01",
+          "evidence": [
+            {
+              "piece": "ldraw:3240bc01",
+              "rebrickable": "3228b + 767 + 3242",
+              "sets": 3
+            }
+          ]
+        },
+        {
+          "system": "ldraw:3241ac01",
+          "evidence": [
+            {
+              "piece": "ldraw:3241ac01",
+              "rebrickable": "3230b + 3229b + 767 + 3241",
+              "sets": 3
+            }
+          ]
+        }
+      ],
+      "colors": [
+        {
+          "ldraw": 7,
+          "pieces": [
+            {
+              "piece": "ldraw:3240bc01",
+              "elements": ["322802"]
+            },
+            {
+              "piece": "ldraw:3241ac01",
+              "elements": []
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "4.5V",
       "theme": 235,
       "themePath": ["Train", "4.5V"],
       "sets": 88,
-      "systems": [],
-      "colors": []
+      "systems": [
+        {
+          "system": "ldraw:3228bc01",
+          "evidence": [
+            {
+              "piece": "ldraw:3228bc01",
+              "rebrickable": "3228b + 767",
+              "sets": 3
+            }
+          ]
+        }
+      ],
+      "colors": [
+        {
+          "ldraw": 7,
+          "pieces": [
+            {
+              "piece": "ldraw:3228bc01",
+              "elements": ["322802"]
+            }
+          ]
+        }
+      ]
     }
-  ],
-  "trackBrushSource": "Rebrickable database export (themes.csv.gz sha256 c8fa2edf3f2b884f6500d1d6d96a5ca6a314fb446ff7793847d34a0f25800c7c, sets.csv.gz sha256 2c7415bb349066fe34f78c84cff3f24f113c18723f02f1da9ca22d622b9e2739, inventories.csv.gz sha256 7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1, inventory_parts.csv.gz sha256 0a3a96a017d0202027a0750baeb401e49b0c3ae20cb18c1137945aaf36fddb25, elements.csv.gz sha256 ce7d365f3a8359753ca61edb9fb3dd32597669f26e2312247fc2d965ac5ae88e, colors.csv.gz sha256 3eb7dbb76409f8234d321cfc767ffa31fd54f1b01c6ad4f199e5baf4bdf66095), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name"
+  ]
 }

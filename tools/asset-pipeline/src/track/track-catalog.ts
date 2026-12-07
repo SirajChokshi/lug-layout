@@ -13,6 +13,7 @@ import {
   exactRationalToFloat64,
   formatExactRational,
   parseExactRational,
+  STUD_LDU,
   ZETA16_ORDER,
   type ExactRationalText,
 } from "@brr/math";
@@ -65,9 +66,16 @@ export interface MeasuredCurveReport {
   readonly radiusStuds: number | null;
   readonly turnDegrees: number | null;
   readonly endFaceOffsetsLdu: readonly [number, number] | null;
+  readonly endFaces: ReadonlyArray<MeasuredEndFaceReport>;
   readonly offered: boolean;
   readonly reason: string;
   readonly system: string;
+}
+
+export interface MeasuredEndFaceReport {
+  readonly spanLdu: readonly [number, number];
+  readonly across: readonly [ExactRationalText, ExactRationalText] | null;
+  readonly reason: string;
 }
 
 export interface ThirdPartyTrackReport {
@@ -149,6 +157,7 @@ interface NativeDerivation {
   readonly turn?: number;
   readonly line?: number;
   readonly text?: string;
+  readonly statedIn?: string;
 }
 
 interface NativePartFrame {
@@ -200,6 +209,8 @@ interface NativeMeasuredEnd {
   readonly residualLdu: number;
   readonly rail: NativeRail;
   readonly section: NativeSection | null;
+  readonly faceSpanLdu: readonly [number, number];
+  readonly faceAcross: readonly [unknown, unknown] | null;
 }
 
 interface NativeOutcome {
@@ -413,7 +424,7 @@ function helpPose(
   part: string,
   derivation: NativeDerivation,
 ): LdrawHelpPose {
-  const reference = `${part}${PART_FILE_EXTENSION}`;
+  const reference = derivation.statedIn ?? `${part}${PART_FILE_EXTENSION}`;
   const file = library.resolve(reference);
   const sha256 = library.sha256(reference);
   const { line, text } = derivation;
@@ -430,6 +441,9 @@ function derivationText(library: LdrawLibrary, part: string, derivation: NativeD
       return REFERENCE_END;
     case "arc-from-help": {
       const { file, line, text, sha256 } = helpPose(library, part, derivation);
+      if (derivation.statedIn !== undefined) {
+        return `arc of radius ${derivation.radiusStuds} studs about the rotation centre that ${file} line ${line} states in its own frame ("${text}", sha256 ${sha256}), carried into the part's frame by its placement to (${derivation.pivotX}/${derivation.pivotZ}), turn ${derivation.turn} step from the end faces; not certified: the centre is stated in a sub-file, not by the part file's own !HELP line`;
+      }
       return `LDraw's own value: arc of radius ${derivation.radiusStuds} studs about the rotation point (${derivation.pivotX}/${derivation.pivotZ}) that ${file} line ${line} gives ("${text}", sha256 ${sha256}), turn ${derivation.turn} step from the end faces; certified from that line of the part file, not by the field test`;
     }
     default: {
@@ -470,7 +484,9 @@ function officialPiece(
   readonly checks: PieceChecks;
 } {
   const id = bundlePartId(native.part);
-  const fromHelp = native.checks.find((check) => check.derivation.kind === "arc-from-help");
+  const fromHelp = native.checks.find(
+    (check) => check.derivation.kind === "arc-from-help" && check.derivation.statedIn === undefined,
+  );
   const piece: v.InferInput<typeof TrackPiece> = {
     id,
     part: id,
@@ -540,6 +556,29 @@ function measuredDerivation(curve: NativeCurve | null, outcome: NativeOutcome): 
   return `arc: radius ${outcome.radiusStuds} studs (centreline ${curve.centrelineRadiusLdu} LDU, the radius ${curve.mirroredRingPairs} pairs of its ${curve.rings} clean vertex rings mirror about), turn ${piece.exitTurn} step from the end faces' directions; not certified: its end faces lie ${entryOffset.toFixed(4)} and ${exitOffset.toFixed(4)} LDU inside the radial joint planes`;
 }
 
+function faceAcrossText(
+  across: readonly [unknown, unknown] | null,
+): readonly [ExactRationalText, ExactRationalText] | null {
+  return across === null ? null : [rationalText(across[0]), rationalText(across[1])];
+}
+
+function endFaceReports(outcome: NativeOutcome): ReadonlyArray<MeasuredEndFaceReport> {
+  const centrelineLdu = (outcome.radiusStuds ?? 0) * STUD_LDU;
+  return (outcome.piece?.ends ?? []).map((end) => {
+    const [inner, outer] = end.faceSpanLdu;
+    const across = faceAcrossText(end.faceAcross);
+    const span = `its end-face polygons reach ${inner} to ${outer} LDU from the centre along the face`;
+    return {
+      spanLdu: [inner, outer],
+      across,
+      reason:
+        across === null
+          ? `${span}, which don't identify to sixteenths within 0.0005 LDU of the ${centrelineLdu} LDU centreline`
+          : `${span}: ${(inner - centrelineLdu).toFixed(6)} and ${(outer - centrelineLdu).toFixed(6)} LDU from the ${centrelineLdu} LDU centreline, identified to sixteenths within 0.0005 LDU`,
+    };
+  });
+}
+
 function measuredReport(
   source: MeasuredCurveSource,
   part: string,
@@ -556,6 +595,7 @@ function measuredReport(
     turnDegrees: outcome.turn === null ? null : outcome.turn * DEGREES_PER_RADIAN,
     endFaceOffsetsLdu:
       curve === null ? null : [curve.endFaceOffsetsLdu[0], curve.endFaceOffsetsLdu[1]],
+    endFaces: endFaceReports(outcome),
     offered: outcome.piece !== null,
     reason: measuredReason(curve, outcome),
     system: vendorSystem(source, interlock),
@@ -581,13 +621,19 @@ function measuredPiece(
     joinClass: "lego-train",
     status: "unverified",
     thirdParty: { source: source.id, vendor: source.vendor },
-    connectors: native.ends.map((end) => ({
-      coefficients: [...end.coefficients],
-      heading: end.heading,
-      status: "unverified" as const,
-      residualLdu: end.residualLdu,
-      railPart: railPartId(end.rail),
-    })),
+    connectors: native.ends.map((end) => {
+      const across = faceAcrossText(end.faceAcross);
+      return {
+        coefficients: [...end.coefficients],
+        heading: end.heading,
+        status: "unverified" as const,
+        residualLdu: end.residualLdu,
+        railPart: railPartId(end.rail),
+        ...(across === null
+          ? {}
+          : { endFace: { from: across[0], to: across[1], status: "unverified" as const } }),
+      };
+    }),
     routes: [
       {
         from: 0,

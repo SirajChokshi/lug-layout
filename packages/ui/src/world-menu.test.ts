@@ -65,7 +65,10 @@ it("keeps a world's standing storage warning on the World card beside a newer re
 it("opens the World card while a world opens and closes it again once the open is done, and keeps it open through a later open when the builder opened it", () => {
   const services = worldMenuServices();
   const ready: EditorSnapshot = { ...services.editor.snapshot(), status: "ready" };
-  const opening: EditorSnapshot = { ...ready, opening: { file: "club-loop.brr.zip", model: null } };
+  const opening: EditorSnapshot = {
+    ...ready,
+    openingFile: { file: "club-loop.brr.zip", model: null },
+  };
   const menu = (snapshot: EditorSnapshot) =>
     createElement(WorldMenu, { ...services, picker: NO_PICKER, snapshot });
 

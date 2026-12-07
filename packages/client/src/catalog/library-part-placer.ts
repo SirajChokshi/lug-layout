@@ -1,5 +1,6 @@
 import { inject, injectable } from "inversify";
 import type { IEditor } from "../edit/editor.ts";
+import { partItemId } from "../edit/placeable.ts";
 import type { ModelFileInput } from "../edit/world-session.ts";
 import { EDITOR } from "../tokens.ts";
 import type { LibraryPartView } from "./library-part-index.ts";
@@ -30,6 +31,7 @@ export interface ILibraryPartPlacer {
 }
 
 const IDENTITY_AT_ORIGIN = "0 0 0 1 0 0 0 1 0 0 0 1";
+const LDRAW_NAMESPACE = "ldraw:";
 const UNREADABLE_REFUSAL = "it could not be imported";
 
 export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: string): string {
@@ -44,6 +46,10 @@ export function importRefusal(editor: Pick<IEditor, "snapshot">, fileName: strin
 
 export function importTransient(editor: Pick<IEditor, "snapshot">, fileName: string): boolean {
   return editor.snapshot().importRetry?.includes(fileName) ?? false;
+}
+
+export function libraryPartItem(partId: string, color: number): string {
+  return partItemId(`${LDRAW_NAMESPACE}${partId}`, color);
 }
 
 export function libraryPartFile(
@@ -66,7 +72,7 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "prepareModelFile" | "warmModelImports" | "snapshot"
+      "pickLibraryModel" | "prepareModelFile" | "warmModelImports"
     >,
   ) {}
 
@@ -92,11 +98,15 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
     const target = { part: part.id, color: color.code };
     const file = libraryPartFile(part, color);
     this.set({ pending: target, refused: null });
-    const placed = await this.editor.importModelFile(file);
-    const reason = importRefusal(this.editor, file.name);
-    const transient = importTransient(this.editor, file.name);
-    this.set({ pending: null, refused: placed ? null : { ...target, reason, transient } });
-    return placed;
+    const outcome = await this.editor.pickLibraryModel(file);
+    this.set({
+      pending: null,
+      refused:
+        outcome.kind === "refused"
+          ? { ...target, reason: outcome.reason, transient: outcome.retry !== undefined }
+          : null,
+    });
+    return outcome.kind === "added";
   }
 
   private set(next: LibraryPlacementView): void {
