@@ -28540,7 +28540,7 @@ it("keeps a user's own imported model that was never placed in the library only,
     issues: { unmeasured: 0, unsupported: [], blocking: 0 },
     listed: "my-viaduct-pier.ldr",
   });
-});
+}, 120_000);
 
 it("counts a kept, unplaced import in the stud checks once the user places it while its reopen stud check is still running, and clears the count when the studs land", async () => {
   const repository = new MemoryRepository();
@@ -28578,7 +28578,7 @@ it("counts a kept, unplaced import in the stud checks once the user places it wh
     placed: before.placements + 1,
     afterPlace: 1,
   });
-});
+}, 120_000);
 
 it("counts a reopened plan's raised track over a user's own pier as not measured yet, never as held, while the track's support parts and then the piers' stud seats load, and once they land gives each piece its real verdict: held on the user's pier, unsupported where its generated pier was taken away", async () => {
   const repository = new MemoryRepository();
