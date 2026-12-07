@@ -19,6 +19,7 @@ import {
   writeRigidFrame,
   type ConsistAnchor,
   type ConsistHandle,
+  type RailNetwork,
 } from "@brr/domain";
 import type { PartVehicle } from "@brr/catalog";
 import { PLATE_LDU, STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
@@ -36,6 +37,7 @@ import {
   standingRemainder,
   type ConsistVehicle,
   type StandingRemainder,
+  type VehicleCouplers,
 } from "../sim/consist.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import { PLACEABLE_CATALOG, RUNNING_GEAR, VEHICLE_IDS } from "../tokens.ts";
@@ -71,7 +73,10 @@ export interface RailSeat {
   readonly anchor: ConsistAnchor;
   readonly head: RailHead;
   readonly consist: StandingConsist;
+  readonly vehicleMembers: Int32Array;
+  readonly solidVehicles: Int32Array;
   readonly poses: Float64Array;
+  readonly leadArcs: Float64Array;
   readonly pieces: ReadonlySet<number>;
   readonly lengthLdu: number;
   readonly remainders: ReadonlyArray<StandingRemainder>;
@@ -97,6 +102,7 @@ export type RailAim =
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
 const OFF_THE_RAILS = { kind: "off" } as const;
+const COUPLED_HEAD_TRIES = 4;
 const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const RIGID_BODIES = 3;
 const RIGID_POSE_FLOATS = 3;
@@ -134,8 +140,11 @@ const BODY = 0;
 const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
+export type BehindHead = "turned" | "vacated";
+
 export interface RailPick {
   handle: ConsistHandle | null;
+  member: number;
   t: number;
 }
 
@@ -184,6 +193,15 @@ export interface IRailYard {
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
   movedSeat(seat: RailSeat, move: PlanarMove): RailSeat;
+  memberBox(handle: ConsistHandle, member: number): WorldBox | null;
+  memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
+  memberOffsets(handle: ConsistHandle): Float64Array | null;
+  anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null;
+  trial(
+    members: ReadonlyArray<TrainMember>,
+    anchor: ConsistAnchor,
+    except: ReadonlySet<ConsistHandle>,
+  ): RailSeat | string;
   standingOn(placement: number): ConsistHandle | null;
   trains(): ReadonlyArray<RailTrain>;
   park(hidden: boolean): void;
@@ -192,6 +210,7 @@ export interface IRailYard {
 interface Prepared {
   readonly vehicles: ReadonlyArray<ConsistVehicle>;
   readonly vehicleModels: ReadonlyArray<PlayModel>;
+  readonly vehicleMembers: Int32Array;
   readonly geometry: Float64Array;
   readonly geometryAt: Int32Array;
   readonly straightLdu: number;
@@ -370,6 +389,7 @@ export class RailYard implements IRailYard {
   private readonly lengths = new Float64Array(1);
   private readonly vehicleFrame = new Float64Array(SOLID_MATRIX_FLOATS);
   private readonly partRay = new Float64Array(RAY_FLOATS);
+  private hitPart = 0;
   private readonly trainClash = clashOut();
   private readonly endPoints = new Float64Array(6);
   private readonly prepared = new Map<string, Prepared | string>();
@@ -510,23 +530,21 @@ export class RailYard implements IRailYard {
     if (sameWay === null) return { kind: "refused", reason: blocked, seat: stood };
     const end = this.nearerEnd(stood, standing);
     const reversed = !sameWay;
-    if (end === "front" && reversed) {
-      const reason = `${model.label} faces the other way: turn it round (R) to couple it to the front of ${label}.`;
-      return { kind: "refused", reason, seat: stood };
-    }
     const held = { model, reversed };
     const uncoupled = this.uncoupledJoint(held, holder, end, rails);
     if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
     const members = end === "rear" ? [...holder.members, held] : [held, ...holder.members];
-    const head = end === "rear" ? standing.head : this.headAhead(standing.head, stood.lengthLdu);
     const coupledLabel = trainLabel(members);
-    if (head === null) {
+    const prepared = this.prepare(members, rails);
+    if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: stood };
+    const coupled =
+      end === "rear"
+        ? this.stand(coupledLabel, prepared, rails, standing.head)
+        : this.standAhead(coupledLabel, prepared, rails, standing, stood.lengthLdu);
+    if (coupled === null) {
       const reason = `${model.label} doesn't fit in front of ${label}: the track ends there.`;
       return { kind: "refused", reason, seat: stood };
     }
-    const prepared = this.prepare(members, rails);
-    if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: stood };
-    const coupled = this.stand(coupledLabel, prepared, rails, head);
     if (typeof coupled === "string") return { kind: "refused", reason: coupled, seat: stood };
     const other = this.holderOf(coupled.pieces, holder);
     if (other) {
@@ -596,18 +614,34 @@ export class RailYard implements IRailYard {
     return toFront < toRear ? "front" : "rear";
   }
 
+  private standAhead(
+    label: string,
+    prepared: Prepared,
+    rails: RailTrack,
+    standing: RailSeat,
+    heldLdu: number,
+  ): RailSeat | string | null {
+    const standingFirst = prepared.vehicles.length - standing.consist.vehicles.length;
+    let head = this.headAhead(standing.head, heldLdu);
+    for (let tries = 0; head && tries < COUPLED_HEAD_TRIES; tries++) {
+      const coupled = this.stand(label, prepared, rails, head);
+      if (typeof coupled === "string") return coupled;
+      const settled = this.headAhead(standing.head, coupled.leadArcs[standingFirst] ?? heldLdu);
+      if (settled && settled.edge === head.edge && settled.offsetLdu === head.offsetLdu) {
+        return coupled;
+      }
+      head = settled;
+    }
+    return head && this.stand(label, prepared, rails, head);
+  }
+
   private headAhead(head: RailHead, distanceLdu: number): RailHead | null {
     const network = this.track?.network;
     if (!network) return null;
     if (network.advance(head.edge, head.offsetLdu, distanceLdu, this.spot) < distanceLdu) {
       return null;
     }
-    const edge = this.spot[SPOT_EDGE] ?? head.edge;
-    const at = this.spot[SPOT_OFFSET] ?? 0;
-    const ahead = Math.ceil(at - UNROUNDED_TOLERANCE_LDU);
-    if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
-    const next = network.successor(edge);
-    return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
+    return this.wholeAhead(network, this.spot[SPOT_EDGE] ?? head.edge, this.spot[SPOT_OFFSET] ?? 0);
   }
 
   ghost(seat: RailSeat): RailGhost {
@@ -649,6 +683,7 @@ export class RailYard implements IRailYard {
   pick(ray: Float64Array, out: RailPick): boolean {
     let best: ConsistHandle | null = null;
     let bestT = Number.POSITIVE_INFINITY;
+    let bestMember = 0;
     for (let i = 0; i < this.parked.length; i++) {
       const parked = this.parked[i];
       const seat = parked?.seat;
@@ -657,12 +692,127 @@ export class RailYard implements IRailYard {
       if (t < bestT) {
         best = parked.handle;
         bestT = t;
+        bestMember = seat.vehicleMembers[seat.solidVehicles[this.hitPart] ?? 0] ?? 0;
       }
     }
     if (best === null) return false;
     out.handle = best;
+    out.member = bestMember;
     out.t = bestT;
     return true;
+  }
+
+  memberBox(handle: ConsistHandle, member: number): WorldBox | null {
+    const seat = this.seatOf(handle);
+    if (!seat) return null;
+    const { boxes, count } = seat.solids;
+    const bounds = new Float64Array(SOLID_BOX_FLOATS);
+    emptyBounds(bounds);
+    for (let e = 0; e < count; e++) {
+      const vehicle = seat.solidVehicles[e] ?? -1;
+      if (seat.vehicleMembers[vehicle] === member) growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
+    }
+    if (!((bounds[0] ?? 0) <= (bounds[3] ?? -1))) return null;
+    return {
+      minX: bounds[0] ?? 0,
+      minY: bounds[1] ?? 0,
+      minZ: bounds[2] ?? 0,
+      maxX: bounds[3] ?? 0,
+      maxY: bounds[4] ?? 0,
+      maxZ: bounds[5] ?? 0,
+    };
+  }
+
+  memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null {
+    const seat = this.seatOf(handle);
+    if (!seat) return null;
+    const ends: { front: boolean; rear: boolean }[] = [];
+    seat.consist.vehicles.forEach((vehicle, v) => {
+      const member = seat.vehicleMembers[v] ?? 0;
+      const own = (ends[member] ??= { front: vehicle.couplers.front, rear: vehicle.couplers.rear });
+      own.rear = vehicle.couplers.rear;
+    });
+    return ends;
+  }
+
+  memberOffsets(handle: ConsistHandle): Float64Array | null {
+    const seat = this.seatOf(handle);
+    if (!seat) return null;
+    const count = (seat.vehicleMembers.at(-1) ?? -1) + 1;
+    const offsets = new Float64Array(count + 1);
+    offsets.fill(Number.NaN);
+    for (let v = 0; v < seat.vehicleMembers.length; v++) {
+      const member = seat.vehicleMembers[v] ?? 0;
+      if (Number.isNaN(offsets[member] ?? Number.NaN)) offsets[member] = seat.leadArcs[v] ?? 0;
+    }
+    offsets[count] = seat.lengthLdu;
+    return offsets;
+  }
+
+  anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null {
+    const rails = this.track;
+    const seat = this.seatOf(handle);
+    if (!rails || !seat) return null;
+    const { network } = rails;
+    const { edge, offsetLdu } = seat.head;
+    if (network.reachBehind(edge, offsetLdu, distanceLdu) < distanceLdu) return null;
+    const back = edge ^ 1;
+    network.advance(back, network.edgeLength(edge) - offsetLdu, distanceLdu, this.spot);
+    const reached = this.spot[SPOT_EDGE] ?? back;
+    const length = network.edgeLength(reached);
+    const at = Math.min(length, Math.max(0, this.spot[SPOT_OFFSET] ?? 0));
+    return rails.anchorOf(this.headBehind(network, reached, length, at, head));
+  }
+
+  private headBehind(
+    network: RailNetwork,
+    reached: number,
+    length: number,
+    at: number,
+    head: BehindHead,
+  ): RailHead {
+    switch (head) {
+      case "turned":
+        return { edge: reached, offsetLdu: Math.floor(at) };
+      case "vacated":
+        return this.wholeAhead(network, reached ^ 1, length - at);
+      default: {
+        const unhandled: never = head;
+        throw new Error(`unhandled head behind a train ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private wholeAhead(network: RailNetwork, edge: number, at: number): RailHead {
+    const ahead = Math.ceil(at - UNROUNDED_TOLERANCE_LDU);
+    if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
+    const next = network.successor(edge);
+    return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
+  }
+
+  trial(
+    members: ReadonlyArray<TrainMember>,
+    anchor: ConsistAnchor,
+    except: ReadonlySet<ConsistHandle>,
+  ): RailSeat | string {
+    const rails = this.track;
+    const label = trainLabel(members);
+    if (!rails) return `${label} has no track to stand on.`;
+    const head = rails.headOf(anchor);
+    if (!head) return `${label} can't stand there: the track it would stand on isn't laid.`;
+    const prepared = this.prepare(members, rails);
+    if (typeof prepared === "string") return prepared;
+    const stood = this.stand(label, prepared, rails, head);
+    if (typeof stood === "string") return stood;
+    for (const parked of this.parked) {
+      if (!parked.seat || except.has(parked.handle)) continue;
+      for (const piece of stood.pieces) {
+        if (parked.seat.pieces.has(piece)) {
+          return `${label} would stand on track that ${trainLabel(parked.members)} already stands on.`;
+        }
+      }
+    }
+    return stood;
   }
 
   private partsHit(parts: PosedParts, ray: Float64Array): number {
@@ -679,6 +829,7 @@ export class RailYard implements IRailYard {
     if (reach === Number.POSITIVE_INFINITY) return reach;
     const solids = this.catalog.partSolids();
     let nearest = Number.POSITIVE_INFINITY;
+    this.hitPart = 0;
     for (let e = 0; e < parts.count; e++) {
       const at = e * SOLID_MATRIX_FLOATS;
       if (!rayInPartFrame(parts.matrices, at, ray, this.partRay)) continue;
@@ -692,7 +843,10 @@ export class RailYard implements IRailYard {
         box[4] ?? 0,
         box[5] ?? 0,
       );
-      nearest = Math.min(nearest, t);
+      if (t < nearest) {
+        nearest = t;
+        this.hitPart = e;
+      }
     }
     return nearest;
   }
@@ -927,16 +1081,18 @@ export class RailYard implements IRailYard {
     try {
       const vehicles: ConsistVehicle[] = [];
       const vehicleModels: PlayModel[] = [];
+      const vehicleMembers: number[] = [];
       const boxes: Float64Array[] = [];
       const tops: number[] = [];
       const remainders: StandingRemainder[] = [];
-      for (const { model, reversed } of members) {
+      for (const [member, { model, reversed }] of members.entries()) {
         const gear = this.gearOf(model);
         const own = consistVehicles(model.model, model.name, reversed, rails.railPart, gear);
         const first = vehicles.length;
         for (const vehicle of own) {
           vehicles.push(vehicle);
           vehicleModels.push(model);
+          vehicleMembers.push(member);
           tops.push(model.vehicleTops[vehicle.vehicle] ?? Number.NEGATIVE_INFINITY);
         }
         boxes.push(vehicleBoxes(model, own));
@@ -962,6 +1118,7 @@ export class RailYard implements IRailYard {
           : {
               vehicles,
               vehicleModels,
+              vehicleMembers: Int32Array.from(vehicleMembers),
               geometry,
               geometryAt,
               straightLdu,
@@ -986,11 +1143,14 @@ export class RailYard implements IRailYard {
     const run = this.run;
     if (!run) return `${label} has no track to stand on.`;
     const network = rails.network;
-    if (!run.standAt(head.edge, head.offsetLdu, prepared.straightLdu)) {
-      return `${label} is longer than this loop of track.`;
+    const reach = network.reachBehind(head.edge, head.offsetLdu, prepared.straightLdu);
+    const shortOfItsLength = reach < prepared.straightLdu;
+    if (!run.standAt(head.edge, head.offsetLdu, Math.min(reach, prepared.straightLdu))) {
+      return this.longerThanTheLoop(label);
     }
     const count = prepared.vehicles.length;
     const poses = new Float64Array(count * VEHICLE_POSE_FLOATS);
+    const leadArcs = new Float64Array(count);
     this.poser.writeTrain(
       run,
       prepared.geometry,
@@ -1004,14 +1164,17 @@ export class RailYard implements IRailYard {
       0,
       this.lengths,
       0,
+      leadArcs,
+      0,
     );
     const lengthLdu = this.lengths[0] ?? prepared.straightLdu;
+    if (shortOfItsLength && (run.sampledLdu > reach || !(lengthLdu <= reach))) {
+      return this.longerThanTheLoop(label);
+    }
     if (network.reachBehind(head.edge, head.offsetLdu, lengthLdu) < lengthLdu) {
       return this.tooLong(label, lengthLdu);
     }
-    if (!run.standAt(head.edge, head.offsetLdu, lengthLdu)) {
-      return `${label} is longer than this loop of track.`;
-    }
+    if (!run.standAt(head.edge, head.offsetLdu, lengthLdu)) return this.longerThanTheLoop(label);
     const pieces = new Set<number>();
     for (let i = 0; i < run.edgeCount; i++) {
       const edge = run.edge(i);
@@ -1032,7 +1195,10 @@ export class RailYard implements IRailYard {
       anchor,
       head,
       consist,
+      vehicleMembers: prepared.vehicleMembers,
+      solidVehicles: Int32Array.from(prepared.solids.vehicleAt, (at) => at / VEHICLE_POSE_FLOATS),
       poses,
+      leadArcs,
       pieces,
       lengthLdu,
       remainders,
@@ -1075,6 +1241,10 @@ export class RailYard implements IRailYard {
     for (const piece of pieces) plates = Math.min(plates, rails.play.layout.yPlates(piece));
     if (plates === Number.POSITIVE_INFINITY) throw new Error("a standing train covers no track");
     return plates * PLATE_LDU;
+  }
+
+  private longerThanTheLoop(label: string): string {
+    return `${label} is longer than this loop of track.`;
   }
 
   private tooLong(label: string, lengthLdu: number): string {

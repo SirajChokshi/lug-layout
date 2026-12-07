@@ -14,6 +14,10 @@ export function trainKey(record: ConsistRecordV1): string {
   return `train ${JSON.stringify(record)}`;
 }
 
+export function vehicleKey(record: ConsistRecordV1, member: number): string {
+  return `vehicle ${member} ${JSON.stringify(record)}`;
+}
+
 export function withActivePlan(plans: PlanState, activePlanId: string | null): PlanState {
   if (activePlanId === null || activePlanId === plans.activePlanId) return plans;
   return plans.regions.some((region) => region.id === activePlanId)
