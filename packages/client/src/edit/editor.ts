@@ -1147,8 +1147,10 @@ function rayNearBox(ray: Float64Array, box: WorldBox, reachLdu: number): boolean
   return near <= far && far >= 0;
 }
 const ORIGIN_INTS = 3;
+const OFFSET_INTS = 2;
+const NO_OFFSETS = new Int32Array(0);
 
-function latticeOffsetsWithin(reachLdu: number): ReadonlyArray<readonly [number, number]> {
+function latticeOffsetsWithin(reachLdu: number): Int32Array {
   const studs = Math.floor(reachLdu / STUD_LDU);
   const offsets: Array<readonly [number, number]> = [];
   for (let across = -studs; across <= studs; across++) {
@@ -1159,18 +1161,11 @@ function latticeOffsetsWithin(reachLdu: number): ReadonlyArray<readonly [number,
         offsets.push([ox, oz]);
     }
   }
-  return offsets.toSorted(([ax, az], [bx, bz]) => ax * ax + az * az - (bx * bx + bz * bz));
-}
-
-function grownBox(box: WorldBox, by: number): WorldBox {
-  return {
-    minX: box.minX - by,
-    minY: box.minY - by,
-    minZ: box.minZ - by,
-    maxX: box.maxX + by,
-    maxY: box.maxY + by,
-    maxZ: box.maxZ + by,
-  };
+  return Int32Array.from(
+    offsets
+      .toSorted(([ax, az], [bx, bz]) => ax * ax + az * az - (bx * bx + bz * bz))
+      .flatMap(([ox, oz]) => [ox, oz]),
+  );
 }
 
 function farthestLatticeReachInto(
@@ -1467,6 +1462,13 @@ interface PieceMember {
 interface GroupTargets {
   readonly modelPoses: ReadonlyArray<TaggedPose>;
   readonly piecePoses: ReadonlyArray<Pose16>;
+}
+
+type ShiftedPose = { -readonly [Key in keyof TaggedPose]: TaggedPose[Key] };
+
+interface MatedTargets extends GroupTargets {
+  readonly modelPoses: ShiftedPose[];
+  readonly piecePoses: Pose16[];
 }
 
 interface GroupPlacement extends GroupTargets {
@@ -2728,6 +2730,21 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private matedFor: ReadonlyArray<ModelMember> | null = null;
+  private matedGroup: GroupPlacement | null = null;
+  private matedOffsets: Int32Array = NO_OFFSETS;
+  private matedOffsetsReach = Number.NaN;
+  private matedPosesOf: ReadonlyArray<ModelMember> | null = null;
+  private readonly matedPoses: ShiftedPose[] = [];
+  private readonly matedPiecePoses: Pose16[] = [];
+  private readonly matedScratch: MatedTargets = {
+    modelPoses: this.matedPoses,
+    piecePoses: this.matedPiecePoses,
+  };
+  private readonly matedJoiners: number[] = [];
+  private readonly matedNear: PlacedModel[] = [];
+  private readonly matedBox = new Float64Array(BOX_FLOATS);
+  private readonly matedReachBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly snapQuery = new RoadSnapQuery();
   private readonly groupHeight = new FixedHeight();
   private readonly restingHeights: RestingHeights = {
@@ -2936,6 +2953,7 @@ export class Editor implements IEditor, IEditedWorld {
     events.onEdit((change) => this.eventEdited(change));
     layers.onEdit((change) => this.layerEdited(change));
     layers.subscribe(() => this.layerTableChanged());
+    layers.subscribe(() => this.forgetMatedGroup());
     notes.subscribe(() => this.noteToolChanged());
   }
 
@@ -9105,6 +9123,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private proposeHeld(held: HeldGroup): GroupPlacement {
+    this.forgetMatedGroup();
     const cursor = { dx: this.keptHeldAt[KEPT_DX] ?? 0, dz: this.keptHeldAt[KEPT_DZ] ?? 0 };
     const track = this.heldGroupTrack(held);
     const joined =
@@ -9166,63 +9185,150 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private nearestMatedGroup(held: HeldGroup, dx: number, dz: number): GroupPlacement | null {
-    const reach = this.replayReachLdu ?? this.assistReachLdu();
-    const joiners = this.joiningMembers(held, shiftedTargets(held, dx, dz), reach);
+    if (this.matedFor !== held.models) {
+      const reach = this.replayReachLdu ?? this.assistReachLdu();
+      this.matedGroup = this.searchMatedGroup(held, dx, dz, reach);
+      this.matedFor = held.models;
+    }
+    return this.matedGroup;
+  }
+
+  private forgetMatedGroup(): void {
+    this.matedFor = null;
+    this.matedGroup = null;
+  }
+
+  private searchMatedGroup(
+    held: HeldGroup,
+    dx: number,
+    dz: number,
+    reach: number,
+  ): GroupPlacement | null {
+    const joiners = this.joiningMembers(held, dx, dz, reach);
     if (joiners.length === 0) return null;
-    let best: GroupTargets | null = null;
+    const offsets = this.offsetsWithin(reach);
+    const targets = this.matedTargets(held);
+    let bestOx = 0;
+    let bestOz = 0;
     let bestJoints = -1;
     let ringSquared = Number.POSITIVE_INFINITY;
-    for (const [ox, oz] of latticeOffsetsWithin(reach)) {
+    for (let i = 0; i < offsets.length; i += OFFSET_INTS) {
+      const ox = offsets[i] ?? 0;
+      const oz = offsets[i + 1] ?? 0;
       const squared = ox * ox + oz * oz;
       if (squared > ringSquared) break;
-      const targets = shiftedTargets(held, dx + ox, dz + oz);
+      this.shiftModelsInto(held, targets, dx + ox, dz + oz);
+      const joints = this.matedJoints(held, joiners, targets.modelPoses);
+      if (joints < 0) continue;
+      this.shiftPiecesInto(held, targets, dx + ox, dz + oz);
       if (this.groupRefusal(held, targets) !== null) continue;
-      const { mates, joints } = this.groupMates(held, joiners, targets);
-      if (mates === 0) continue;
       ringSquared = squared;
       if (joints > bestJoints) {
-        best = targets;
+        bestOx = ox;
+        bestOz = oz;
         bestJoints = joints;
       }
     }
-    return best ? { ...best, refusal: null } : null;
+    return bestJoints < 0
+      ? null
+      : { ...shiftedTargets(held, dx + bestOx, dz + bestOz), refusal: null };
+  }
+
+  private offsetsWithin(reach: number): Int32Array {
+    if (this.matedOffsetsReach !== reach) {
+      this.matedOffsets = latticeOffsetsWithin(reach);
+      this.matedOffsetsReach = reach;
+    }
+    return this.matedOffsets;
+  }
+
+  private matedTargets(held: HeldGroup): MatedTargets {
+    if (this.matedPosesOf !== held.models) {
+      const poses = this.matedPoses;
+      poses.length = 0;
+      for (const { pose } of held.models) poses.push({ ...pose });
+      this.matedPosesOf = held.models;
+    }
+    this.matedPiecePoses.length = held.pieces.length;
+    return this.matedScratch;
+  }
+
+  private shiftModelsInto(held: HeldGroup, targets: MatedTargets, dx: number, dz: number): void {
+    for (let index = 0; index < held.models.length; index++) {
+      const from = held.models[index]?.pose;
+      const to = targets.modelPoses[index];
+      if (!from || !to) continue;
+      to.x = from.x + dx + 0;
+      to.z = from.z + dz + 0;
+    }
+  }
+
+  private shiftPiecesInto(held: HeldGroup, targets: MatedTargets, dx: number, dz: number): void {
+    for (let index = 0; index < held.pieces.length; index++) {
+      const from = held.pieces[index]?.pose;
+      if (from) targets.piecePoses[index] = pieceTranslated(from, dx, dz);
+    }
   }
 
   private joiningMembers(
     held: HeldGroup,
-    targets: GroupTargets,
+    dx: number,
+    dz: number,
     reach: number,
   ): ReadonlyArray<number> {
-    const others = this.placed.models().filter((model) => !held.exempt.has(model));
-    return held.models.flatMap(({ placeable }, index) => {
-      const pose = targets.modelPoses[index];
-      if (!pose) return [];
-      const box = grownBox(
-        posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
-        reach,
+    const joiners = this.matedJoiners;
+    joiners.length = 0;
+    const posed = this.matedBox;
+    const near = this.matedNear;
+    const grown = this.matedReachBox;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      if (!member) continue;
+      const { placeable, pose } = member;
+      posedBoxInto(
+        placeable.box,
+        pose.x + dx,
+        pose.z + dz,
+        pose.yPlates * PLATE_LDU,
+        pose.rot,
+        posed,
       );
-      return others.some((model) => boxesTouch(box, model.box)) ? [index] : [];
-    });
+      grown.minX = (posed[0] ?? 0) - reach;
+      grown.minY = (posed[1] ?? 0) - reach;
+      grown.minZ = (posed[2] ?? 0) - reach;
+      grown.maxX = (posed[3] ?? 0) + reach;
+      grown.maxY = (posed[4] ?? 0) + reach;
+      grown.maxZ = (posed[5] ?? 0) + reach;
+      this.placed.touching(grown, near);
+      for (const model of near) {
+        if (held.exempt.has(model) || !boxesTouch(grown, model.box)) continue;
+        joiners.push(index);
+        break;
+      }
+    }
+    near.length = 0;
+    return joiners;
   }
 
-  private groupMates(
+  private matedJoints(
     edit: GroupEdit,
     members: ReadonlyArray<number>,
-    targets: GroupTargets,
-  ): { readonly mates: number; readonly joints: number } {
-    return this.search.withdrawn(this.heldSearchIds(edit.exempt), () => {
-      let mates = 0;
-      let joints = 0;
+    poses: ReadonlyArray<TaggedPose>,
+  ): number {
+    let mates = 0;
+    let joints = 0;
+    const withheld = this.heldSearchIds(edit.exempt);
+    this.search.withdrawn(withheld, () => {
       for (const index of members) {
         const member = edit.models[index];
-        const pose = targets.modelPoses[index];
+        const pose = poses[index];
         if (!member || !pose) continue;
         this.search.evaluate(this.connectedOf(member.placeable).model, pose, this.snapMates);
         mates += this.snapMates.count;
         joints += this.snapMates.jointCount;
       }
-      return { mates, joints };
     });
+    return mates === 0 ? -1 : joints;
   }
 
   private snapsGroupToRoads(): boolean {
