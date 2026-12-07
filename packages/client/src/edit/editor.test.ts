@@ -298,6 +298,7 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
   const view = toolHints(snapshot);
@@ -618,7 +619,7 @@ class HeadlessBackend implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
     this.chunksSet.push(key);
   }
   deleteChunk(key: number): void {
