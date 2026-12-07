@@ -22,6 +22,14 @@ interface Report {
 const SPEC_SECONDS_FILE = new URL("../spec-seconds.json", import.meta.url);
 const MILLISECONDS_PER_SECOND = 1000;
 
+function median(values: ReadonlyArray<number>): number {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? 0)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
 function suiteMilliseconds(suite: ReportSuite): number {
   const own = (suite.specs ?? []).flatMap(({ tests }) =>
     tests.flatMap(({ results }) => results.map(({ duration }) => duration)),
@@ -35,24 +43,28 @@ function suiteMilliseconds(suite: ReportSuite): number {
 const reports = process.argv.slice(2);
 if (reports.length === 0) {
   process.stderr.write(
-    "usage: spec-seconds <report.json>... (each e2e shard's Playwright JSON report from one run)\n",
+    "usage: spec-seconds <report.json>... (every e2e shard's Playwright JSON report from one run or more; a spec takes the median over the runs)\n",
   );
   process.exit(1);
 }
-const milliseconds = new Map<string, number>();
+const runsOfSpec = new Map<string, number[]>();
 for (const path of reports) {
   const report: Report = JSON.parse(readFileSync(path, "utf8"));
+  const inThisReport = new Map<string, number>();
   for (const suite of report.suites) {
     const spec = basename(suite.file);
-    milliseconds.set(spec, (milliseconds.get(spec) ?? 0) + suiteMilliseconds(suite));
+    inThisReport.set(spec, (inThisReport.get(spec) ?? 0) + suiteMilliseconds(suite));
+  }
+  for (const [spec, spent] of inThisReport) {
+    runsOfSpec.set(spec, [...(runsOfSpec.get(spec) ?? []), spent]);
   }
 }
 const seconds = Object.fromEntries(
-  [...milliseconds]
+  [...runsOfSpec]
     .toSorted(([a], [b]) => a.localeCompare(b))
-    .map(([spec, spent]) => [spec, Math.round(spent / MILLISECONDS_PER_SECOND)]),
+    .map(([spec, runs]) => [spec, Math.round(median(runs) / MILLISECONDS_PER_SECOND)]),
 );
 writeFileSync(SPEC_SECONDS_FILE, `${JSON.stringify(seconds, null, 2)}\n`);
 process.stdout.write(
-  `spec-seconds.json: ${milliseconds.size} spec files from ${reports.length} reports\n`,
+  `spec-seconds.json: ${runsOfSpec.size} spec files from ${reports.length} reports\n`,
 );
