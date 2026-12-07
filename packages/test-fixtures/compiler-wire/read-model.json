@@ -12,7 +12,7 @@
         "printed": ["-20.25"],
         "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 3
+      "ruleVersion": 4
     },
     "blobs": {
       "instanceColor": [16,16],
