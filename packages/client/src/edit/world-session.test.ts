@@ -279,7 +279,7 @@ class BaseplateWorld implements IEditedWorld {
   }
 
   async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
-    return { issues: await this.holdKit(name, shards), unloaded: null };
+    return { issues: await this.holdKit(name, shards), unloaded: null, unloadedTrack: null };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {

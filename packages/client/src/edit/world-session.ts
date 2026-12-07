@@ -318,15 +318,20 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
-export interface UnloadedPlacements {
+export interface UnloadedItems {
   readonly count: number;
   readonly parts: string;
 }
 
 export interface HeldMemberFile {
   readonly issues: ReadonlyArray<Issue>;
-  readonly unloaded: UnloadedPlacements | null;
+  readonly unloaded: UnloadedItems | null;
+  readonly unloadedTrack: UnloadedItems | null;
 }
+
+type LeftUnloaded = Omit<HeldMemberFile, "issues">;
+
+const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
@@ -578,17 +583,20 @@ function planLeftBehind({ name, tables }: CarriedPlan): string {
     : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
 }
 
+function cantLoad(items: UnloadedItems | null, one: string, many: string): ReadonlyArray<string> {
+  return items === null
+    ? []
+    : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
+}
+
 function leftBehindText(
   member: MemberFile,
   trains: ReadonlyArray<string>,
-  unloaded: UnloadedPlacements | null,
+  { unloaded, unloadedTrack }: LeftUnloaded,
 ): string | null {
   const left = [
-    ...(unloaded === null
-      ? []
-      : [
-          `${countedText(unloaded.count, "placement", "placements")} this app can't load (${unloaded.parts})`,
-        ]),
+    ...cantLoad(unloaded, "placement", "placements"),
+    ...cantLoad(unloadedTrack, "track piece", "track pieces"),
     ...(trains.length === 0
       ? []
       : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
@@ -2255,16 +2263,19 @@ export class WorldSession implements IWorldSession {
       "adding to this world",
       async () => {
         const member = await this.memberFile(name, bytes);
-        let unloaded: UnloadedPlacements | null = null;
+        let unloaded = NOTHING_UNLOADED;
         await this.placeCarried(
           member.bundleVersion,
           member.shards,
           member.imports,
           `${member.name} is held`,
           async () => {
-            const held = await this.editedWorld().holdMemberFile(member.name, member.shards);
-            unloaded = held.unloaded;
-            return held.issues;
+            const { issues, ...left } = await this.editedWorld().holdMemberFile(
+              member.name,
+              member.shards,
+            );
+            unloaded = left;
+            return issues;
           },
         );
         const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);

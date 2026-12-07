@@ -516,6 +516,7 @@ import {
 import type {
   ExportedWorld,
   HeldMemberFile,
+  UnloadedItems,
   IEditedWorld,
   IWorldFiles,
   IWorldSession,
@@ -2463,6 +2464,10 @@ interface RestoredWorld {
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
   readonly unresolvedTrack: ReadonlyArray<TrackRecordV2>;
   readonly unresolvedConsists: ReadonlyArray<ConsistRecordV1>;
+}
+
+function unloadedItems(items: ReadonlyArray<string>): UnloadedItems | null {
+  return items.length === 0 ? null : { count: items.length, parts: countedList(items) };
 }
 
 function countedList(items: ReadonlyArray<string>): string {
@@ -8997,16 +9002,33 @@ export class Editor implements IEditor, IEditedWorld {
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
       this.catalog.resolveRef(ref, color),
     );
-    const stored = await this.storedMembers(resolvable);
+    const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
+    const stored = await this.storedMembers(laid);
     return {
       issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
-      unloaded:
-        unresolved.length === 0
-          ? null
-          : {
-              count: unresolved.length,
-              parts: countedList(unresolved.map((record) => this.unloadedWhat(record))),
-            },
+      unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
+      unloadedTrack: unloadedItems(unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref)))),
+    };
+  }
+
+  private withoutUnlaidTrack(shards: ReadonlyArray<WorldShardV2>): {
+    readonly shards: ReadonlyArray<WorldShardV2>;
+    readonly unlaid: ReadonlyArray<TrackRecordV2>;
+  } {
+    const drawing = this.trackWorld.drawing();
+    const lays = (record: TrackRecordV2): boolean => drawing?.laysPiece(record.ref) ?? false;
+    const records = worldTrack(shards);
+    const unlaid = records.filter((record) => !lays(record));
+    if (unlaid.length === 0) return { shards, unlaid };
+    const laid = records.filter(lays);
+    const ordered = laidOrder(laid);
+    const renumbered = new Map(laid.map((record, position) => [record, ordered[position]]));
+    return {
+      shards: shards.map((shard) => ({
+        ...shard,
+        track: shard.track.flatMap((record) => renumbered.get(record) ?? []),
+      })),
+      unlaid,
     };
   }
 
