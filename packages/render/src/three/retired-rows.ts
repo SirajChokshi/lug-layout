@@ -6,6 +6,7 @@ const MESH_KIND_VALUES = 4;
 const MIRRORED_VALUES = 2;
 const LOOK_SLOT_VALUES = 256;
 const RETIRED_IN = "retiredIn";
+const KEPT_GENERATIONS = 2;
 
 type RowMesh = ColorIndexedMesh | StudMesh;
 
@@ -130,7 +131,7 @@ export class RetiredRows {
 
   settle(): void {
     if (!this.retiredThisGeneration) return;
-    this.disposeRetiredBefore(this.generation);
+    this.disposeRetiredBefore(this.generation - KEPT_GENERATIONS);
     this.generation++;
     this.retiredThisGeneration = false;
   }

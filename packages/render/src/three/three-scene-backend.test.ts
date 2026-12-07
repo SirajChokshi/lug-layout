@@ -2175,7 +2175,7 @@ it.each([
   { drawing: true, settles: "after the frame that draws each rebuild" },
   { drawing: false, settles: "after each rebuild when nothing draws" },
 ])(
-  "keeps the meshes a chunk rebuild drops through the next rebuild, so a rebuild that wants them back draws them again, and disposes them once a later rebuild settles without them, settling $settles",
+  "keeps the meshes a chunk rebuild drops while the next two rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when a third settles without them, settling $settles",
   ({ drawing }) => {
     const backend = new ThreeSceneBackend();
     backend.setPalette(palette([part("a", 20), part("b", 20)]));
@@ -2188,20 +2188,27 @@ it.each([
     const watch = new DisposeWatch();
     watch.watch(first);
     rebuild(chunkOf(1));
-    const disposedAfterOneRebuild = watch.disposedAmong(first);
+    rebuild(chunkOf(1));
+    rebuild(chunkOf(1));
+    const disposedAfterTwoMore = watch.disposedAmong(first);
     rebuild(chunkOf(0));
     const drawnAgain = renderablesUnder(placedRecord(backend).group);
     rebuild(chunkOf(1));
     rebuild(chunkOf(1));
+    rebuild(chunkOf(1));
+    const disposedAfterTwoMoreAgain = watch.disposedAmong(first);
+    rebuild(chunkOf(1));
 
     expect({
-      disposedAfterOneRebuild,
+      disposedAfterTwoMore,
       drawsTheKeptMeshesAgain: drawnAgain.length > 0 && drawnAgain.every((r) => first.includes(r)),
-      disposedOnceUnused: watch.disposedAmong(first),
+      disposedAfterTwoMoreAgain,
+      disposedAfterAThird: watch.disposedAmong(first),
     }).toEqual({
-      disposedAfterOneRebuild: [],
+      disposedAfterTwoMore: [],
       drawsTheKeptMeshesAgain: true,
-      disposedOnceUnused: ["Mesh object"],
+      disposedAfterTwoMoreAgain: [],
+      disposedAfterAThird: ["Mesh object"],
     });
   },
 );
