@@ -98,6 +98,7 @@ test("a plan with two tables and a user's own model on them keeps its plan and t
   await editor.placeAt(model.item, { x: 0, z: 0 });
   await editor.escape();
   await editor.chooseMode("plan");
+  await editor.zoom(200);
   await editor.drawTable({ x: -640, z: -640 }, { x: 0, z: 640 });
   await editor.drawTable({ x: 640, z: 640 }, { x: 0, z: -640 });
   await editor.saved();

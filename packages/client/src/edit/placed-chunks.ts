@@ -76,7 +76,12 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
-  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean;
+  aimedTop(
+    ray: Float64Array,
+    ground: Float64Array,
+    out: Float64Array,
+    without?: ReadonlySet<number>,
+  ): boolean;
   worldPartBoxes(): Float64Array;
   raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
@@ -174,6 +179,94 @@ export function rayBoxDistance(
     slab(ray[1] ?? 0, ray[4] ?? 0, minY, maxY, rayRange) &&
     slab(ray[2] ?? 0, ray[5] ?? 0, minZ, maxZ, rayRange);
   return hit ? (rayRange[0] ?? 0) : Number.POSITIVE_INFINITY;
+}
+
+function insideRingsAt(rings: ReadonlyArray<Float64Array>, x: number, z: number): boolean {
+  let inside = false;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
+    const points = ring.length / 2;
+    for (let i = 0, j = points - 1; i < points; j = i++) {
+      const xi = ring[2 * i] ?? 0;
+      const zi = ring[2 * i + 1] ?? 0;
+      const xj = ring[2 * j] ?? 0;
+      const zj = ring[2 * j + 1] ?? 0;
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function rayPlaneDistance(ray: Float64Array, y: number): number {
+  const down = ray[4] ?? 0;
+  if (down >= 0) return Number.POSITIVE_INFINITY;
+  const t = (y - (ray[1] ?? 0)) / down;
+  return t < 0 ? Number.POSITIVE_INFINITY : t;
+}
+
+function raySideDistance(
+  ray: Float64Array,
+  rings: ReadonlyArray<Float64Array>,
+  bottomLdu: number,
+  topLdu: number,
+): number {
+  const ox = ray[0] ?? 0;
+  const oy = ray[1] ?? 0;
+  const oz = ray[2] ?? 0;
+  const dx = ray[3] ?? 0;
+  const dy = ray[4] ?? 0;
+  const dz = ray[5] ?? 0;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r];
+    if (!ring) continue;
+    const points = ring.length / 2;
+    for (let i = 0, j = points - 1; i < points; j = i++) {
+      const xj = ring[2 * j] ?? 0;
+      const zj = ring[2 * j + 1] ?? 0;
+      const ex = (ring[2 * i] ?? 0) - xj;
+      const ez = (ring[2 * i + 1] ?? 0) - zj;
+      const denominator = dx * ez - dz * ex;
+      if (denominator === 0) continue;
+      const t = ((xj - ox) * ez - (zj - oz) * ex) / denominator;
+      const along = ((xj - ox) * dz - (zj - oz) * dx) / denominator;
+      if (t < 0 || t >= nearest || along < 0 || along > 1) continue;
+      const y = oy + dy * t;
+      if (y >= bottomLdu && y <= topLdu) nearest = t;
+    }
+  }
+  return nearest;
+}
+
+export function rayRingLayerHit(
+  ray: Float64Array,
+  groundX: number,
+  groundZ: number,
+  rings: ReadonlyArray<Float64Array>,
+  bottomLdu: number,
+  topLdu: number,
+  out: Float64Array,
+  found: boolean,
+): boolean {
+  if (rings.length === 0 || !(topLdu > bottomLdu)) return false;
+  const topT = rayPlaneDistance(ray, topLdu);
+  const throughTop =
+    topT !== Number.POSITIVE_INFINITY &&
+    insideRingsAt(
+      rings,
+      (ray[0] ?? 0) + (ray[3] ?? 0) * topT,
+      (ray[2] ?? 0) + (ray[5] ?? 0) * topT,
+    );
+  const sideT = insideRingsAt(rings, groundX, groundZ)
+    ? raySideDistance(ray, rings, bottomLdu, topLdu)
+    : Number.POSITIVE_INFINITY;
+  const t = Math.min(throughTop ? topT : Number.POSITIVE_INFINITY, sideT);
+  if (t === Number.POSITIVE_INFINITY || (found && t >= (out[0] ?? 0))) return false;
+  out[0] = t;
+  out[1] = topLdu;
+  out[2] = throughTop && t === topT ? ON_TOP_FACE : THROUGH_SIDE;
+  return true;
 }
 
 const WHOLE_MODEL_CHUNKS = 3;
@@ -946,7 +1039,12 @@ class PlacedEntry implements PlacedModel {
     return restPlaneLdu(this.placeable.restDipLdu, ldu);
   }
 
-  aimedTop(ray: Float64Array, ground: Float64Array, out: Float64Array): boolean {
+  aimedTop(
+    ray: Float64Array,
+    ground: Float64Array,
+    out: Float64Array,
+    without: ReadonlySet<number> = NO_INSTANCES,
+  ): boolean {
     const box = this.box;
     const bounds = rayBounds;
     bounds[0] = box.minX;
@@ -961,7 +1059,8 @@ class PlacedEntry implements PlacedModel {
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
     let found = false;
-    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+    for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
+      if (without.has(instance)) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;

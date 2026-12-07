@@ -15,6 +15,7 @@ import {
   type PlacedOutline,
   type ResumableClearClosure,
   type RoadPlacement,
+  type SnapShapes,
   type TrackChange,
   posedBoxBounds,
 } from "@brr/domain";
@@ -53,6 +54,7 @@ import {
   LAYOUT_KERNEL_INSTALLER,
   PLACEABLE_CATALOG,
   RAIL_YARD,
+  SNAP_SHAPES,
   TRACK_NETWORK,
 } from "../tokens.ts";
 import {
@@ -92,7 +94,13 @@ import { ModelBands } from "./model-bands.ts";
 import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
-import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
+import {
+  TrackSupport,
+  surfaceStudsOf,
+  undersideOf,
+  type TrackStuds,
+  type TrackUnderside,
+} from "./track-support.ts";
 
 const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
@@ -179,6 +187,14 @@ export interface ITrackWorld extends PlanTrackSource {
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
+  exactLayerParts(model: PlacedModel): ReadonlySet<number>;
+  aimedLayerTop(
+    model: PlacedModel,
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+  ): boolean;
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
   playRails(): PlayRails;
@@ -255,6 +271,7 @@ export class TrackWorld implements ITrackWorld {
   private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
   private heldTrackModels: ReadonlyArray<PlacedModel> = [];
   private readonly heldRanges = new Map<PlacedModel, readonly [number, number]>();
+  private readonly exactLayers = new Map<PlacedModel, ReadonlySet<number>>();
   private layoutVersion = 0;
   private obstaclesVersion = -1;
   private trackSupport: TrackSupport | null = null;
@@ -299,6 +316,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
     private readonly network: Pick<ITrackNetwork, "syncLaid" | "insert" | "remove">,
     @inject(LAYOUT_KERNEL_INSTALLER)
@@ -358,13 +376,19 @@ export class TrackWorld implements ITrackWorld {
       (loaded) => {
         const parts = this.catalog.parts();
         const undersides = new Map<number, TrackUnderside>();
+        const studs = new Map<number, TrackStuds>();
         for (const { catalogIndex, partIndex } of kit) {
           const table = loaded.tables[partIndex];
           const part = parts[partIndex];
-          if (table && part) undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
+          if (!table || !part) continue;
+          undersides.set(catalogIndex, undersideOf(table, part.boundsMin[1]));
+          const surface = this.studSurfaceY(catalogIndex);
+          if (surface !== null) {
+            studs.set(catalogIndex, surfaceStudsOf(table, surface, this.shapes));
+          }
         }
         this.supportLoading = false;
-        this.trackSupport = new TrackSupport(undersides);
+        this.trackSupport = new TrackSupport(undersides, studs);
         this.track?.setSupport(this.trackSupport);
       },
       (error: unknown) => {
@@ -372,6 +396,12 @@ export class TrackWorld implements ITrackWorld {
         throw error;
       },
     );
+  }
+
+  private studSurfaceY(catalogIndex: number): number | null {
+    const piece = this.bundle?.trackCatalog.pieces[catalogIndex];
+    const shape = this.bundle?.trackShapes.find((candidate) => candidate.piece === piece?.id);
+    return shape?.studSurface?.y ?? null;
   }
 
   support(): TrackSupport | null {
@@ -464,6 +494,7 @@ export class TrackWorld implements ITrackWorld {
     if (unchanged) return false;
     this.heldTrackModels = carrying;
     this.heldRanges.clear();
+    this.exactLayers.clear();
     const held: FramedTrackPiece[] = [];
     const carriers: TrackCarrier[] = [];
     let nextRunFrame = WORLD_TRACK_FRAME.id + 1;
@@ -480,7 +511,15 @@ export class TrackWorld implements ITrackWorld {
         );
         nextRunFrame += track.runs.length;
       }
-      if (held.length > first) this.heldRanges.set(model, [first, held.length]);
+      if (held.length > first) {
+        this.heldRanges.set(model, [first, held.length]);
+        const exact = new Set<number>();
+        for (let k = first; k < held.length; k++) {
+          const piece = held[k];
+          if (piece && drawing.hasStudSurface(piece.catalogIndex)) exact.add(piece.instance);
+        }
+        if (exact.size > 0) this.exactLayers.set(model, exact);
+      }
       carriers.push({
         model,
         held: held.length - first,
@@ -609,6 +648,28 @@ export class TrackWorld implements ITrackWorld {
 
   carriedRange(model: PlacedModel): readonly [number, number] | null {
     return this.heldRanges.get(model) ?? null;
+  }
+
+  exactLayerParts(model: PlacedModel): ReadonlySet<number> {
+    return this.exactLayers.get(model) ?? NO_TRACK_PARTS;
+  }
+
+  aimedLayerTop(
+    model: PlacedModel,
+    ray: Float64Array,
+    groundX: number,
+    groundZ: number,
+    out: Float64Array,
+  ): boolean {
+    const drawing = this.track;
+    const range = this.heldRanges.get(model);
+    if (!drawing || !range) return false;
+    const laid = drawing.pieceCount;
+    let found = false;
+    for (let k = range[0]; k < range[1]; k++) {
+      if (drawing.aimedSurfaceHit(laid + k, ray, groundX, groundZ, out, found)) found = true;
+    }
+    return found;
   }
 
   carrierOf(placement: number): PlacedModel | null {
@@ -853,6 +914,7 @@ export class TrackWorld implements ITrackWorld {
       if (chunk) this.backend.setChunk(key, chunk);
     }
     this.heldTrackModels = [];
+    this.exactLayers.clear();
     this.unsupportedTrack = null;
     this.supportVerdicts = ALL_HELD_TRACK;
     this.lowTrack = null;
