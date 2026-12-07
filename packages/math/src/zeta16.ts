@@ -147,6 +147,10 @@ function shiftedWithinBound(coefficients: Float64Array, shift: ArrayLike<number>
   return true;
 }
 
+function shiftedZeta16(value: Zeta16, shift: ArrayLike<number>): Zeta16 {
+  return fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+}
+
 export function zeta16StudsInto(
   value: Zeta16,
   shift: ArrayLike<number> | null,
@@ -157,10 +161,7 @@ export function zeta16StudsInto(
     coefficientStudsInto(scratch, 0, out, 0);
     return;
   }
-  const exact =
-    shift === null
-      ? value
-      : fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+  const exact = shift === null ? value : shiftedZeta16(value, shift);
   const studs = zeta16ToStuds(exact);
   out[0] = studs.x;
   out[1] = studs.z;
