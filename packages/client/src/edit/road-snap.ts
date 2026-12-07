@@ -5,8 +5,10 @@ import {
   RoadNetwork,
   closesRoadEdge,
   type RoadFitSource,
+  type RoadMeeting,
   type RoadPlacement,
   type RoadSurface,
+  type RoadSurroundings,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, planeHypot, rot90Cos, rot90Sin } from "@brr/math";
 import { quarterTurned, type TurnDirection } from "./turn.ts";
@@ -145,8 +147,8 @@ function within(extent: CellExtent, ghost: CellExtent, x: number, z: number): bo
 const BUCKET_LDU = 32 * STUD_LDU;
 const BUCKET_SPAN = 2 ** 21;
 
-function bucketKey(bucketX: number, bucketZ: number): number {
-  return (bucketX + BUCKET_SPAN / 2) * BUCKET_SPAN + (bucketZ + BUCKET_SPAN / 2);
+function writeBucketKey(bucketX: number, bucketZ: number, out: Float64Array, at: number): void {
+  out[at] = (bucketX + BUCKET_SPAN / 2) * BUCKET_SPAN + (bucketZ + BUCKET_SPAN / 2);
 }
 
 function bucketOf(ldu: number): number {
@@ -154,6 +156,8 @@ function bucketOf(ldu: number): number {
 }
 
 export class RoadIndex {
+  private readonly probe = new Float64Array(1);
+
   private constructor(
     private readonly keys: Float64Array,
     private readonly starts: Int32Array,
@@ -171,7 +175,7 @@ export class RoadIndex {
       if (!extent) continue;
       for (let bx = bucketOf(extent.minX); bx <= bucketOf(extent.maxX); bx++) {
         for (let bz = bucketOf(extent.minZ); bz <= bucketOf(extent.maxZ); bz++) {
-          entryKey[at] = bucketKey(bx, bz);
+          writeBucketKey(bx, bz, entryKey, at);
           entryPlacement[at++] = placement;
         }
       }
@@ -205,7 +209,8 @@ export class RoadIndex {
   }
 
   private find(bucketX: number, bucketZ: number): number {
-    const key = bucketKey(bucketX, bucketZ);
+    writeBucketKey(bucketX, bucketZ, this.probe, 0);
+    const key = this.probe[0] ?? 0;
     let low = 0;
     let high = this.keys.length - 1;
     while (low <= high) {
@@ -287,6 +292,14 @@ export class NearbyRoadNetwork implements RoadFitSource {
 
   cleanContact(candidate: RoadPlacement, into: RoadFit): RoadFit | null {
     return this.serving(candidate).cleanContact(candidate, into);
+  }
+
+  describe(
+    candidate: RoadPlacement,
+    surroundings: RoadSurroundings | null,
+    into: RoadMeeting,
+  ): RoadMeeting {
+    return this.serving(candidate).describe(candidate, surroundings, into);
   }
 
   private serving(candidate: RoadPlacement): RoadNetwork {

@@ -22,7 +22,11 @@ const TABLE: readonly [LatticePoint, LatticePoint] = [
 const BOOTH_ON_THE_FRONT_EDGE: LatticePoint = { x: 6560, z: 5440 };
 const ROOM_FROM_THE_TABLES_BACK = { depth: 2232, z: 768 };
 const PILLAR_AT_THE_LEFT_END = { z: 768, depth: 768, x: 240 };
-const AISLE_ALONG_THE_FRONT = { x: 640, z: 1536, width: 1920, depth: 900 };
+const AISLE_ALONG_THE_FRONT: readonly [LatticePoint, LatticePoint] = [
+  { x: 4160, z: 5760 },
+  { x: 8960, z: 8000 },
+];
+const AISLE_DEPTH = { depth: 900 };
 
 async function rowsOf(editor: EditorPage) {
   return (await editor.planRows()).map(({ rule, message }) => ({ rule, message }));
@@ -50,7 +54,8 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
 
   await editor.addVenueItem("rooms", ROOM_FROM_THE_TABLES_BACK);
   await editor.addVenueItem("obstacles", PILLAR_AT_THE_LEFT_END);
-  await editor.addVenueItem("aisles", AISLE_ALONG_THE_FRONT, "public");
+  await editor.drawAisles([AISLE_ALONG_THE_FRONT]);
+  await editor.editVenueItem("aisles", 0, AISLE_DEPTH, "public");
   await editor.saved();
   const walledIn = await rowsOf(editor);
   const [pose] = await editor.poses();
@@ -67,7 +72,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
     walledIn: [
       {
         rule: "reach",
-        message: `${BOOTH_FILE} at stud ${pose.x / 20}, ${pose.z / 20} is out of reach: part of it is more than 700 mm from every table edge you can stand at.`,
+        message: `${BOOTH_FILE} at stud ${pose.x / 20}, ${pose.z / 20} is out of reach: part of it is more than 750 mm from every table edge you can stand at.`,
       },
     ],
     fromTheCrewAisle: [],

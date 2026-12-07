@@ -1,6 +1,7 @@
 import type { PartModel, PartShapeAsset, PartVehicle, StudPrimitiveAsset } from "@brr/catalog";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import { BOX_FLOATS } from "../edit/local-box.ts";
+import { BOX_FLOATS, type LocalBox } from "../edit/local-box.ts";
+import type { ChunkPartInstances } from "../scene/placements.ts";
 
 const POSITION_FLOATS = 3;
 const MATRIX_ROW_FLOATS = 4;
@@ -72,6 +73,21 @@ export function studPrimitiveBoxes(
   });
 }
 
+export function boxOfInstances(
+  { count, partIndex, matrices }: Pick<ChunkPartInstances, "count" | "partIndex" | "matrices">,
+  parts: ReadonlyArray<PartShapeAsset>,
+): LocalBox {
+  const box = new Float64Array(BOX_FLOATS);
+  emptyBox(box, 0);
+  for (let i = 0; i < count; i++) {
+    const part = parts[partIndex[i] ?? 0];
+    if (part)
+      growByCorners(box, 0, partBox(part, NO_STUD_BOXES), matrices, i * INSTANCE_MATRIX_FLOATS);
+  }
+  const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = box;
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+}
+
 export function instanceBoxes(
   model: Omit<PartModel, "studCover">,
   bundle: { readonly parts: ReadonlyArray<PartShapeAsset> },
@@ -91,6 +107,40 @@ export function instanceBoxes(
       local.set(partIndex, box);
     }
     growByCorners(out, b, box, model.matrices, i * INSTANCE_MATRIX_FLOATS);
+  }
+  return out;
+}
+
+export const CORNER_FLOATS = BOX_CORNERS * POSITION_FLOATS;
+
+export function instanceCorners(
+  model: Omit<PartModel, "studCover">,
+  bundle: { readonly parts: ReadonlyArray<PartShapeAsset> },
+  studBoxes: ReadonlyArray<Float64Array> = NO_STUD_BOXES,
+): Float64Array {
+  const out = new Float64Array(model.instanceCount * CORNER_FLOATS).fill(Number.NaN);
+  const local = new Map<number, Float64Array>();
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partIndex = model.partIndex[i] ?? 0;
+    const part = bundle.parts[partIndex];
+    if (!part) continue;
+    let box = local.get(partIndex);
+    if (!box) {
+      box = partBox(part, studBoxes);
+      local.set(partIndex, box);
+    }
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    for (let corner = 0; corner < BOX_CORNERS; corner++) {
+      const x = corner & 1 ? (box[3] ?? 0) : (box[0] ?? 0);
+      const y = corner & 2 ? (box[4] ?? 0) : (box[1] ?? 0);
+      const z = corner & 4 ? (box[5] ?? 0) : (box[2] ?? 0);
+      for (let axis = 0; axis < POSITION_FLOATS; axis++) {
+        const r = o + axis * MATRIX_ROW_FLOATS;
+        const m = model.matrices;
+        out[i * CORNER_FLOATS + corner * POSITION_FLOATS + axis] =
+          (m[r] ?? 0) * x + (m[r + 1] ?? 0) * y + (m[r + 2] ?? 0) * z + (m[r + 3] ?? 0);
+      }
+    }
   }
   return out;
 }
