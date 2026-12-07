@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import type { ConnectionSolver } from "@brr/domain";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -18,7 +19,7 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { BODY_INDEX, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { BODY_INDEX, CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -130,9 +131,12 @@ async function engineModules(engine: AimedEngine): Promise<EngineModuleSources> 
   return { layout: { bytes: await engineModuleBytes("layout") }, compiler: null };
 }
 
-export async function startAimedEditor(
-  engine: AimedEngine = "TypeScript volumes",
-): Promise<{ editor: IEditor; backend: AimedBackend; bodies: BodyIndex }> {
+export async function startAimedEditor(engine: AimedEngine = "TypeScript volumes"): Promise<{
+  editor: IEditor;
+  backend: AimedBackend;
+  bodies: BodyIndex;
+  solver: ConnectionSolver;
+}> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
@@ -161,7 +165,12 @@ export async function startAimedEditor(
       timeout: IMPORT_TIMEOUT_MS,
     });
   }
-  return { editor, backend, bodies: container.get(BODY_INDEX) };
+  return {
+    editor,
+    backend,
+    bodies: container.get(BODY_INDEX),
+    solver: container.get(CONNECTION_SOLVER),
+  };
 }
 
 export async function importUsersBricks(

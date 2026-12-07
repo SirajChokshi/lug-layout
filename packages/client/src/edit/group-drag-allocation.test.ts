@@ -1,5 +1,10 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { MateReport, type PlacementPose } from "@brr/domain";
+import {
+  MateReport,
+  type ConnectionSolver,
+  type ModelConnectors,
+  type PlacementPose,
+} from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import { Session } from "node:inspector/promises";
 import { expect, it } from "vitest";
@@ -49,6 +54,8 @@ const ALLOCATION_SAMPLING_BYTES = 256;
 const ALLOCATING_STACKS = 8;
 const FRAMES_PER_STACK = 5;
 const NO_FRAMES: ReadonlyArray<string> = [];
+const POSE_SHAPE_TAGS = ["first", "second", "third", "fourth", "fifth"];
+const HALF_LDU = 0.5;
 
 function displayBase(k: number): ReadonlyArray<string> {
   const lines: string[] = [];
@@ -82,7 +89,7 @@ async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: n
 }
 
 async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
-  const { editor, backend, bodies } = await startAimedEditor(engine);
+  const { editor, backend, bodies, solver } = await startAimedEditor(engine);
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const holeWorldStarted = await editor["holePins"].start();
   for (let k = 0; k < BASES; k++) {
@@ -115,7 +122,16 @@ async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
   if (held?.kind !== "move" || held.frameModel === null) {
     throw new Error("my nine display bases aren't held");
   }
-  return { editor, backend, bodies, held, frameModel: held.frameModel, grab, holeWorldStarted };
+  return {
+    editor,
+    backend,
+    bodies,
+    solver,
+    held,
+    frameModel: held.frameModel,
+    grab,
+    holeWorldStarted,
+  };
 }
 
 interface AllocationNode {
@@ -176,6 +192,27 @@ async function topAllocatingFrames(
     .map(([stack, bytes]) => `${(bytes / moves).toFixed(1)} B a move: ${stack}`);
 }
 
+function poseOfAnotherShape<P extends PlacementPose>(pose: P, tag: string): P {
+  const shaped = { ...pose, [tag]: 0, x: pose.x + HALF_LDU, z: pose.z + HALF_LDU };
+  shaped.x = pose.x;
+  shaped.z = pose.z;
+  return shaped;
+}
+
+function meetMorePoseShapesThanV8KeepsPolymorphic(
+  solver: ConnectionSolver,
+  connectors: ModelConnectors,
+  pose: PlacementPose,
+): number {
+  const report = new MateReport();
+  let mates = 0;
+  for (const tag of POSE_SHAPE_TAGS) {
+    solver.evaluate(connectors, poseOfAnotherShape(pose, tag), report);
+    mates += report.count;
+  }
+  return mates;
+}
+
 function targetsOf<P extends PlacementPose>(held: {
   readonly models: ReadonlyArray<{ readonly pose: P }>;
 }) {
@@ -186,9 +223,10 @@ function targetsOf<P extends PlacementPose>(held: {
 }
 
 it.each(ENGINES)(
-  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, with its bodies in the %s and the hole world started wherever the layout module brings its pins plugin",
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with its bodies in the %s and the hole world started wherever the layout module brings its pins plugin",
   async (engine) => {
-    const { editor, bodies, held, frameModel, holeWorldStarted } = await holdingMyNineBases(engine);
+    const { editor, bodies, solver, held, frameModel, holeWorldStarted } =
+      await holdingMyNineBases(engine);
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -196,6 +234,11 @@ it.each(ENGINES)(
     const frameConnectors = editor["connectedOf"](frame.placeable).model;
     const targets = targetsOf(held);
     const frameMates = new MateReport();
+    const shapedMates = meetMorePoseShapesThanV8KeepsPolymorphic(
+      solver,
+      frameConnectors,
+      frame.pose,
+    );
     let step = 0;
     let mated = 0;
     let refused = 0;
@@ -219,6 +262,7 @@ it.each(ENGINES)(
       holeWorldStarted,
       heldModels: held.models.length,
       framesMated: mated > 0,
+      shapedMated: shapedMates > 0,
       refused,
       windows,
     };
@@ -231,6 +275,7 @@ it.each(ENGINES)(
       holeWorldStarted: engine === "layout module",
       heldModels: BASES,
       framesMated: true,
+      shapedMated: true,
       refused: 0,
       windows: Array.from({ length: DRAG_WINDOWS.windows }, () => QUIET_WINDOW),
       allocatingFrames: NO_FRAMES,

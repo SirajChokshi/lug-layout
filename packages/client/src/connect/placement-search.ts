@@ -259,11 +259,24 @@ function copyHit(from: OverlapHit, to: OverlapHit): void {
   to.candidateTopLdu = from.candidateTopLdu;
 }
 
+function asWhole(value: number): number {
+  if (!Number.isInteger(value)) throw new RangeError(`${value} is not a whole number`);
+  return value === 0 ? 0 : Math.trunc(value);
+}
+
 class Pose implements LatticePose {
   x = 0;
   z = 0;
   yPlates = 0;
   rot = 0;
+
+  wholeFrom(from: LatticePose): this {
+    this.x = asWhole(from.x);
+    this.z = asWhole(from.z);
+    this.yPlates = asWhole(from.yPlates);
+    this.rot = asWhole(from.rot);
+    return this;
+  }
 }
 
 class RegionWindow implements SnapWindow {
@@ -407,6 +420,7 @@ export class PlacementSearch implements IPlacementSearch {
   private nextHint = 0;
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
+  private readonly passedPose = new Pose();
   private readonly hit = placementChoice().overlap;
   private readonly zones = new MateZones();
   private readonly nearFootprints = new NearFootprints();
@@ -723,11 +737,7 @@ export class PlacementSearch implements IPlacementSearch {
     tableYPlates: number,
     out: PlacementChoice,
   ): void {
-    const pose = this.pose;
-    pose.x = window.x;
-    pose.z = window.z;
-    pose.yPlates = window.yPlates;
-    pose.rot = window.rot;
+    const pose = this.pose.wholeFrom(window);
     this.chooseAt(out, pose, this.solver.votes(model, pose) + this.bridged(model, pose));
     out.walked++;
     out.accepted = false;
@@ -920,8 +930,8 @@ export class PlacementSearch implements IPlacementSearch {
     const memo = this.memo;
     const radiusSquared = window.radiusLdu * window.radiusLdu;
     const counted = this.countPose;
-    counted.rot = rot;
-    counted.yPlates = yPlates;
+    counted.rot = asWhole(rot);
+    counted.yPlates = asWhole(yPlates);
     const dyLdu = (yPlates - window.yPlates) * PLATE_LDU;
     const across = 2 * window.cells + 1;
     if (this.levelSlots.length < across * across) {
@@ -934,8 +944,8 @@ export class PlacementSearch implements IPlacementSearch {
       for (let j = -window.cells; j <= window.cells; j++) {
         const dz = j * STUD_LDU;
         if (dx * dx + dz * dz + dyLdu * dyLdu > radiusSquared) continue;
-        counted.x = window.x + dx;
-        counted.z = window.z + dz;
+        counted.x = asWhole(window.x + dx);
+        counted.z = asWhole(window.z + dz);
         const slot = memo.slot(counted.x, counted.z, yPlates, rot);
         if (memo.dense[slot] !== UNKNOWN) continue;
         memo.dense[slot] = this.solver.denseVotes(model, counted);
@@ -994,7 +1004,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   private support(model: ModelConnectors, pose: LatticePose, tableYPlates: number): number {
     const report = this.tieReport;
-    this.solver.evaluate(model, pose, report);
+    this.solver.evaluate(model, this.whole(pose), report);
     const lowest = this.lowestFacingDown(model);
     let carried = pose.yPlates === tableYPlates;
     let pressesUp = false;
@@ -1035,10 +1045,10 @@ export class PlacementSearch implements IPlacementSearch {
     const level = (rest % levels) | 0;
     rest = (rest - level) / levels;
     const turnRank = (rest % TURN_KEYS) | 0;
-    out.x = window.x + (i - window.cells) * STUD_LDU;
-    out.z = window.z + (j - window.cells) * STUD_LDU;
-    out.yPlates = window.yPlates + level - window.plates;
-    out.rot = (window.rot + (turnRank % TURNS)) % TURNS;
+    out.x = asWhole(window.x + (i - window.cells) * STUD_LDU);
+    out.z = asWhole(window.z + (j - window.cells) * STUD_LDU);
+    out.yPlates = asWhole(window.yPlates + level - window.plates);
+    out.rot = asWhole((window.rot + (turnRank % TURNS)) % TURNS);
     return (rest - turnRank) / TURN_KEYS;
   }
 
@@ -1224,7 +1234,13 @@ export class PlacementSearch implements IPlacementSearch {
 
   private hitPairJoins(model: ModelConnectors, pose: LatticePose): boolean {
     const hit = this.hit;
-    return this.solver.joinsPart(model, pose, hit.candidateInstance, hit.owner, hit.instance);
+    return this.solver.joinsPart(
+      model,
+      this.whole(pose),
+      hit.candidateInstance,
+      hit.owner,
+      hit.instance,
+    );
   }
 
   private remember(cell: number): void {
@@ -1234,7 +1250,11 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
-    this.solver.evaluate(model, pose, out);
+    this.solver.evaluate(model, this.whole(pose), out);
+  }
+
+  private whole(pose: LatticePose): LatticePose {
+    return pose instanceof Pose ? pose : this.passedPose.wholeFrom(pose);
   }
 
   bridgesChanged(): void {
@@ -1367,7 +1387,7 @@ export class PlacementSearch implements IPlacementSearch {
   holdingMates(placement: number): number {
     const { model, pose } = this.placedAt(placement);
     const report = this.report;
-    this.solver.evaluate(model, pose, report);
+    this.solver.evaluate(model, this.whole(pose), report);
     let holding = 0;
     for (let k = 0; k < report.count; k++) {
       if (report.family[k] === TRACK_FAMILY) continue;
@@ -1378,7 +1398,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   matedPartners(placement: number, out: Set<number>): void {
     const { model, pose } = this.placedAt(placement);
-    this.solver.evaluate(model, pose, this.report);
+    this.solver.evaluate(model, this.whole(pose), this.report);
     for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
   }
 
@@ -1388,7 +1408,7 @@ export class PlacementSearch implements IPlacementSearch {
     out.clear();
     if (reaching.count + reaching.trackEndCount === 0) return;
     const report = this.report;
-    this.solver.evaluate(reaching, pose, report);
+    this.solver.evaluate(reaching, this.whole(pose), report);
     for (let k = 0; k < report.count; k++) {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER && partner !== placement) out.add(partner);
@@ -1398,7 +1418,7 @@ export class PlacementSearch implements IPlacementSearch {
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void {
     out.clear();
     const report = this.report;
-    this.solver.evaluate(model, pose, report);
+    this.solver.evaluate(model, this.whole(pose), report);
     for (let k = 0; k < report.count; k++) {
       const partner = report.partner[k] ?? NO_PARTNER;
       if (partner !== NO_PARTNER) out.add(partner);
@@ -1427,7 +1447,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   private connectionsAt(model: ModelConnectors, pose: LatticePose): number {
     const report = this.report;
-    this.solver.evaluate(model, pose, report);
+    this.solver.evaluate(model, this.whole(pose), report);
     let connections = 0;
     for (let k = 0; k < report.count; k++) {
       if (report.family[k] !== TRACK_FAMILY) connections++;
@@ -1444,7 +1464,7 @@ export class PlacementSearch implements IPlacementSearch {
       this.zones.clear();
       const overlapping = this.firstOverlappingCell(volumes, pose);
       if (overlapping !== NO_OVERLAP) {
-        const mated = this.solver.votes(model, pose) > 0;
+        const mated = this.solver.votes(model, this.whole(pose)) > 0;
         const blocking = this.blockingCell(model, boxes, technic, pose, overlapping, mated);
         if (blocking !== NO_OVERLAP) {
           this.nameBlocker(blocking);
@@ -1504,7 +1524,7 @@ export class PlacementSearch implements IPlacementSearch {
     technic: TechnicSet,
     pose: LatticePose,
   ): number {
-    this.solver.partMates(model, pose, this.report);
+    this.solver.partMates(model, this.whole(pose), this.report);
     return this.zones.collect(this.report, boxes, technic, pose, this.placed);
   }
 }
