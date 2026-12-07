@@ -19,6 +19,7 @@ import {
   writeRigidFrame,
   type ConsistAnchor,
   type ConsistHandle,
+  type RailNetwork,
 } from "@brr/domain";
 import type { PartVehicle } from "@brr/catalog";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
@@ -137,6 +138,8 @@ const BODY = 0;
 const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
+export type BehindHead = "turned" | "vacated";
+
 export interface RailPick {
   handle: ConsistHandle | null;
   member: number;
@@ -191,7 +194,7 @@ export interface IRailYard {
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
-  anchorBehind(handle: ConsistHandle, distanceLdu: number, turned: boolean): ConsistAnchor | null;
+  anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null;
   trial(
     members: ReadonlyArray<TrainMember>,
     anchor: ConsistAnchor,
@@ -726,7 +729,7 @@ export class RailYard implements IRailYard {
     return offsets;
   }
 
-  anchorBehind(handle: ConsistHandle, distanceLdu: number, turned: boolean): ConsistAnchor | null {
+  anchorBehind(handle: ConsistHandle, distanceLdu: number, head: BehindHead): ConsistAnchor | null {
     const rails = this.track;
     const seat = this.seatOf(handle);
     if (!rails || !seat) return null;
@@ -738,11 +741,33 @@ export class RailYard implements IRailYard {
     const reached = this.spot[SPOT_EDGE] ?? back;
     const length = network.edgeLength(reached);
     const at = Math.min(length, Math.max(0, this.spot[SPOT_OFFSET] ?? 0));
-    return rails.anchorOf(
-      turned
-        ? { edge: reached, offsetLdu: Math.floor(at) }
-        : { edge: reached ^ 1, offsetLdu: Math.floor(length - at) },
-    );
+    return rails.anchorOf(this.headBehind(network, reached, length, at, head));
+  }
+
+  private headBehind(
+    network: RailNetwork,
+    reached: number,
+    length: number,
+    at: number,
+    head: BehindHead,
+  ): RailHead {
+    switch (head) {
+      case "turned":
+        return { edge: reached, offsetLdu: Math.floor(at) };
+      case "vacated": {
+        const edge = reached ^ 1;
+        const ahead = Math.ceil(length - at);
+        if (ahead <= length) return { edge, offsetLdu: ahead };
+        const next = network.successor(edge);
+        return next === NO_EDGE
+          ? { edge, offsetLdu: Math.floor(length) }
+          : { edge: next, offsetLdu: 0 };
+      }
+      default: {
+        const unhandled: never = head;
+        throw new Error(`unhandled head behind a train ${String(unhandled)}`);
+      }
+    }
   }
 
   trial(

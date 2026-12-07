@@ -21875,8 +21875,8 @@ it("turns a user's own caboose round where its tail stands at the very end of a 
   const seat = standing ? yard.seatOf(standing.handle) : null;
   if (!standing || !seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
   const behind = {
-    toItsTail: yard.anchorBehind(standing.handle, seat.lengthLdu, true) !== null,
-    pastTheEnd: yard.anchorBehind(standing.handle, seat.lengthLdu + HALF_AN_LDU, true),
+    toItsTail: yard.anchorBehind(standing.handle, seat.lengthLdu, "turned") !== null,
+    pastTheEnd: yard.anchorBehind(standing.handle, seat.lengthLdu + HALF_AN_LDU, "turned"),
   };
   const selectCaboose = () => {
     const poses = standingPoses(backend);
@@ -21905,6 +21905,72 @@ it("turns a user's own caboose round where its tail stands at the very end of a 
   expect(behind).toEqual({ toItsTail: true, pastTheEnd: null });
   expect(turned).toEqual({ refusal: null, undo: "rotate", onRails: [[caboose, true]] });
   expect({ before, after }).toEqual({ before: false, after: true });
+}, 120_000);
+
+const MY_LONG_RUN_EAST_END_X = 960;
+const MY_WAGONS_HALF_LDU = 630;
+const LOCOMOTIVE_HALF_LDU = 353;
+const MY_WAGONS_START_X = 600;
+const PICK_INSET_LDU = 30;
+
+it("takes a set's locomotive out from the front of a user's wagons standing on a third-party wide curve against its end, moving the wagons forward into the space it left instead of refusing", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([LOCOMOTIVE], null);
+  const run = await importUserFile(
+    editor,
+    "my-long-9v-run.ldr",
+    userRoadFile(
+      "my-long-9v-run.ldr",
+      [-800, -480, -160, 160, 480, 800].map((x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [MY_LONG_RUN_EAST_END_X, 0]);
+  const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  const locomotiveX = MY_WAGONS_START_X - MY_WAGONS_HALF_LDU - LOCOMOTIVE_HALF_LDU + 1;
+  for (const [item, x] of [
+    [wagons, MY_WAGONS_START_X],
+    [LOCOMOTIVE, locomotiveX],
+  ] as const) {
+    await chosen(editor, item);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(item, x, 0);
+  }
+  const coupled = trainLabels(editor);
+  dragTrain(
+    editor,
+    backend,
+    { x: MY_WAGONS_START_X, z: 0 },
+    { x: curveEnd?.xLdu ?? 0, z: curveEnd?.zLdu ?? 0 },
+    "drop",
+  );
+  const before = standingPoses(backend);
+  const [westmost] = before.toSorted(([a = 0], [b = 0]) => a - b);
+  selectAt(editor, backend, (westmost?.[0] ?? 0) + PICK_INSET_LDU, westmost?.[2] ?? 0);
+  editor.click(0, 0, 0);
+  const picked = editor.snapshot().selection?.primary;
+  editor.deleteSelection(0);
+  const takenOut = {
+    labels: trainLabels(editor),
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+  };
+  const after = standingPoses(backend);
+  const wagonsBefore = before.toSorted(([a = 0], [b = 0]) => a - b).slice(-after.length);
+  const movedForward = after
+    .toSorted(([a = 0], [b = 0]) => a - b)
+    .every((pose, i) => {
+      const stood = (wagonsBefore[i]?.[0] ?? 0) - (pose[0] ?? 0);
+      return stood >= 0 && stood < 1;
+    });
+
+  expect(coupled).toEqual([`${LOCOMOTIVE_NAME} + 1`]);
+  expect(picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
+  expect(takenOut).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+  expect({ wagonBodies: after.length > 0, movedForward }).toEqual({
+    wagonBodies: true,
+    movedForward: true,
+  });
 }, 120_000);
 
 const NINE_VOLT_STRAIGHT_PART = "74746";

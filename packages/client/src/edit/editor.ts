@@ -9180,7 +9180,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.seatOf(handle);
     if (!ref || !seat) return;
     const label = this.trainLabelOf(handle.pose);
-    const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, true);
+    const anchor = this.railYard.anchorBehind(handle, seat.lengthLdu, "turned");
     if (!anchor) {
       this.update({ selectionRefusal: `Can't turn ${label} round: its rear end isn't on track.` });
       return;
@@ -9258,7 +9258,7 @@ export class Editor implements IEditor, IEditedWorld {
     const kept = members.filter((_, at) => at !== member);
     const anchor =
       member === 0
-        ? this.railYard.anchorBehind(handle, offsets[1] ?? 0, false)
+        ? this.railYard.anchorBehind(handle, offsets[1] ?? 0, "vacated")
         : handle.pose.anchor;
     if (!anchor) return;
     const edit = this.rearrange(
