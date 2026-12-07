@@ -260,10 +260,12 @@ describe("run scope", () => {
       libraryBake: scopeOf([WORKFLOW_FILE], withJobEdited("library-bake")),
       e2e: scopeOf([WORKFLOW_FILE], withJobEdited("e2e")),
       heldOut: scopeOf([WORKFLOW_FILE], withJobEdited("held-out")),
+      clientTests: scopeOf([WORKFLOW_FILE], withJobEdited("client-tests")),
     }).toEqual({
       libraryBake: { ...CODE_ONLY, libraryBake: true },
       e2e: { ...CODE_ONLY, e2e: true },
       heldOut: { ...CODE_ONLY, e2e: true },
+      clientTests: CODE_ONLY,
     });
   });
 
