@@ -9,6 +9,7 @@ import {
 } from "@brr/domain";
 import { expect, it } from "vitest";
 import { solverFinders } from "../connect/finders.ts";
+import { TsBodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -174,6 +175,7 @@ function freshSearchOf(editor: Editor): PlacementSearch {
     mating,
     new StudClearance(mating),
     unstartedHolesOf(editor),
+    new TsBodyIndex(),
   );
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);

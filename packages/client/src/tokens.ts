@@ -28,6 +28,7 @@ import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { BodyIndex } from "./connect/body-index.ts";
 import type { SparseFinder } from "./connect/sparse-finder.ts";
 import type { StudFinder } from "./connect/stud-finder.ts";
 import type { ICredits } from "./credits/credits-service.ts";
@@ -281,6 +282,7 @@ export const SNAP_MATING: ServiceIdentifier<SnapMating> = Symbol.for("brr.client
 export const LATTICE_STUD_FINDER: ServiceIdentifier<StudFinder> = Symbol.for(
   "brr.client.LatticeStudFinder",
 );
+export const BODY_INDEX: ServiceIdentifier<BodyIndex> = Symbol.for("brr.client.BodyIndex");
 export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
   "brr.client.SparseConnectorFinder",
 );

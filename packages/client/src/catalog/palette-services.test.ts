@@ -95,7 +95,8 @@ const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
-const UNPLACEABLE_SET = "omr:10016-1";
+const UNSEATED_SET_NAME = "10016-1";
+const UNPLACEABLE_SET = `omr:${UNSEATED_SET_NAME}`;
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -148,6 +149,22 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
 
   override async text(path: string): Promise<string> {
     return path === this.indexPath ? JSON.stringify(this.index) : super.text(path);
+  }
+}
+
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
   }
 }
 
@@ -818,7 +835,9 @@ describe("palette search over the editor's catalog", () => {
   }, 120_000);
 
   it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
-    const { container } = await startEditor();
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new UnseatedSetFetcher(UNSEATED_SET_NAME));
+    });
     const search = container.get(PALETTE_SEARCH);
     const unplaceable = (): ReadonlyArray<string> =>
       search.snapshot().unplaceable.map(({ item }) => item.id);
@@ -890,9 +909,9 @@ describe("palette search over the editor's catalog", () => {
           "omr:10022-1_Dining-Car",
           "omr:10025-1_Baggage-Car",
           "omr:10205-1",
+          "omr:10013-1",
+          "omr:10016-1",
           "omr:10017-1",
-          "omr:10013-1 (not placeable)",
-          "omr:10016-1 (not placeable)",
         ],
       ],
     ]);
