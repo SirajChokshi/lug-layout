@@ -14338,13 +14338,6 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
-const MY_TURNED_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
-  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
-  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
-  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
-]);
 const MY_LOOSE_TECHNIC_BRICK = moduleFile("my-loose-technic-brick.ldr", [
   "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
@@ -14359,7 +14352,7 @@ function againstPinlessEdge(x: number): LatticePose {
 it("offers no pin for a hole a neighbour's pin already fills from the other end of its bore, and still offers one for the same hole left empty: a user's loose Technic brick held against each edge brick of a user's pinless module sitting on a user's pinned module's pins", async () => {
   const { editor, backend, frame } = await startPinEditor();
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_TURNED_PINLESS_MODULE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
   const brick = await importUserFile(editor, "my-loose-technic-brick.ldr", MY_LOOSE_TECHNIC_BRICK);
   const place = placer(editor, backend);
   await place(pinned, MY_PINNED_MODULE_AT, MY_PINNED_MODULE_AT);
