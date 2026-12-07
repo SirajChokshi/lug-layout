@@ -707,6 +707,10 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  VOLUME_CELL_WORDS,
+  VOLUME_HIT_WORDS,
+  VOLUME_PAIR_WORDS,
+  type KernelVolumesShape,
   MAX_CANDIDATES,
   NO_ANCHOR,
   NO_TARGET,
@@ -768,6 +772,9 @@ export {
   type OwnerFilter,
   type OwnerSkip,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartIndex,
+  type PlacedPartVisitor,
   type VolumeHit,
 } from "./volume-index.ts";
 export {
