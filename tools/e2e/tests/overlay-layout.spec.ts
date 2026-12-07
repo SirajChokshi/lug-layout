@@ -50,6 +50,11 @@ const WHEEL_PX = 120;
 const SCROLL_REST_FRAMES = 10;
 
 const OPENED_NOTICE = 'Imported world "Station Street"';
+const UNDRAWN_FILE = {
+  name: "nothing-drawn.ldr",
+  mimeType: "text/plain",
+  buffer: Buffer.from("0 Nothing drawn\n"),
+};
 
 interface NoticeOverDrawer {
   readonly painted: boolean;
@@ -510,15 +515,19 @@ for (const viewport of PHONE_VIEWPORTS) {
       page,
     }) => {
       await openEditor(page, "station-street");
-      const notice = page.getByRole("region", { name: "Notices" }).getByRole("status");
-      await expect(notice).toContainText(OPENED_NOTICE);
+      const notices = page.getByRole("region", { name: "Notices" });
+      await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
+      await expect(notices).toHaveCount(0);
+      const notice = notices.getByRole("alert");
       for (const [toggle, drawer] of [
         ["toggle-library", ".library"],
         ["toggle-side-drawer", ".side-panel"],
       ] as const) {
         await showDrawer(page, toggle);
         await settle(page);
-        await expect(notice).toContainText(OPENED_NOTICE);
+        await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
+        await expect(notice).toContainText(UNDRAWN_FILE.name);
+        await settle(page);
         const placed = await page.evaluate(noticeOverDrawer, drawer);
         expect({
           painted: placed.painted,
@@ -528,6 +537,8 @@ for (const viewport of PHONE_VIEWPORTS) {
           aboveDrawer: true,
         });
         await expectOverlaysApart(page, viewport);
+        await notice.getByRole("button", { name: "Dismiss" }).click();
+        await expect(notices).toHaveCount(0);
         await closeDrawers(page);
       }
     });
