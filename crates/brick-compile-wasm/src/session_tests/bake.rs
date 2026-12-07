@@ -214,7 +214,7 @@ fn connector_face_segments_are_all_or_nothing_and_each_malformed_column_is_refus
         (
             "one segment left out",
             without(&faces, "faceCaps"),
-            "got 11 of the 12 connector face segments",
+            "got 12 of the 13 connector face segments",
         ),
         (
             "a gender that is neither male nor female",
@@ -240,6 +240,16 @@ fn connector_face_segments_are_all_or_nothing_and_each_malformed_column_is_refus
             "coordinates that are not whole words",
             replaced(&faces, "faceSixteenths", vec![0; 5]),
             "the faceSixteenths segment is not whole 4-byte values",
+        ),
+        (
+            "pieces that are not whole half-words",
+            replaced(&faces, "facePieces", vec![0; 3]),
+            "the facePieces segment is not whole 2-byte values",
+        ),
+        (
+            "a piece for each of two faces when there is one",
+            replaced(&faces, "facePieces", vec![0; 4]),
+            "the facePieces segment has 2 values for 1 faces",
         ),
         (
             "groups that are not a list of strings",

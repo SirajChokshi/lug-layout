@@ -1,4 +1,4 @@
-import { BundleIndex, FixtureModels } from "@brr/schema/bundle";
+import { BundleIndex, FixtureModels, type PaletteModel } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
@@ -10,8 +10,37 @@ const shippedManifest = new URL(
   "tools/asset-pipeline/dist/bundle/standard/manifest.json",
   repoRoot,
 );
-const generatedModelRoot = new URL("packages/test-fixtures/", repoRoot);
+const modelRoots: Readonly<Record<PaletteModel["origin"], URL>> = {
+  generated: new URL("packages/test-fixtures/", repoRoot),
+  omr: new URL(".cache/omr/", repoRoot),
+};
 const PART_LINE = /^1\s/u;
+const SUBFILE = /^0\s+FILE\s+(.+?)\s*$/u;
+const NO_FILE = /^0\s+NOFILE/u;
+const REFERENCE_FIELD = 14;
+
+function placedParts(text: string): number {
+  const files = new Map<string, string[]>();
+  let open: string[] | null = null;
+  for (const line of text.split("\n")) {
+    const name = SUBFILE.exec(line)?.[1]?.toLowerCase();
+    if (name !== undefined) {
+      open = [];
+      files.set(name, open);
+    } else if (NO_FILE.test(line)) open = null;
+    else open?.push(line);
+  }
+  const count = (lines: ReadonlyArray<string>): number =>
+    lines
+      .filter((line) => PART_LINE.test(line))
+      .reduce((sum, line) => {
+        const reference = line.trim().split(/\s+/u).slice(REFERENCE_FIELD).join(" ").toLowerCase();
+        const sub = files.get(reference);
+        return sum + (sub === undefined ? 1 : count(sub));
+      }, 0);
+  const [main] = files.values();
+  return count(main ?? text.split("\n"));
+}
 
 async function json(url: URL): Promise<unknown> {
   return JSON.parse(await readFile(url, "utf8"));
@@ -24,7 +53,7 @@ it("loads every test fixture model fully baked from its own bundle, and the ship
   expect(models.map((model) => model.name)).toContain("road-baseplates");
 
   for (const model of models) {
-    const source = await readFile(new URL(model.file, generatedModelRoot), "utf8");
+    const source = await readFile(new URL(model.file, modelRoots[model.origin]), "utf8");
     const placeable = await fixtureModel(model.name);
     expect({
       shipped: shipped.has(model.name),
@@ -33,7 +62,7 @@ it("loads every test fixture model fully baked from its own bundle, and the ship
     }).toEqual({
       shipped: false,
       id: `${model.origin}:${model.name}`,
-      instances: source.split("\n").filter((line) => PART_LINE.test(line)).length,
+      instances: placedParts(source),
     });
   }
 }, 120_000);

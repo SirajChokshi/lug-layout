@@ -98,34 +98,8 @@ const FIXED_AXLES_UNDER_BOTH_ENDS: &str = "1 0 -220 -71 0 0 0 1 0 1 0 -1 0 0 302
 1 0 220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
-const THREE_BODIES_ON_TURNTABLE_TRUCKS: &str =
-    "0 Three bodies articulated on turntable trucks they share
-1 0 -600 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 600 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 -840 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
-1 0 -880 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -800 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 7 -840 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 0 -300 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
-1 0 -340 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -260 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 7 -340 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 0 300 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
-1 0 260 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 340 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 7 260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 7 340 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 0 840 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
-1 0 800 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 880 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 7 840 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 0 870 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
-1 0 907 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
-1 0 -870 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
-1 0 -907 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
-";
+const MY_ARTICULATED_TRAIN: &str =
+    include_str!("../../../packages/import/test-data/my-articulated-turntable-train.ldr");
 
 #[derive(Debug, PartialEq)]
 enum End {
@@ -379,7 +353,7 @@ fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() 
 #[test]
 fn bodies_articulated_on_turntable_trucks_run_as_a_chain_joined_where_they_share_a_truck() {
     let vehicles = Pipeline::new()
-        .vehicles(THREE_BODIES_ON_TURNTABLE_TRUCKS)
+        .vehicles(MY_ARTICULATED_TRAIN)
         .expect("the articulated train is read");
 
     assert_eq!(
