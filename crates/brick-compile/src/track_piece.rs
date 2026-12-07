@@ -14,7 +14,6 @@ use crate::track_ends::{
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
-use brick_math::exact::ExactRational;
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
     conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
@@ -540,11 +539,4 @@ pub fn build_track_piece(
         rail_top_y: heads.top_y.canonical(),
         checks,
     })
-}
-
-pub fn exact_rational_text(value: &ExactRational) -> (String, String) {
-    (
-        value.numerator().to_string(),
-        value.denominator().to_string(),
-    )
 }

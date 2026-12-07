@@ -44,13 +44,6 @@ impl Reason {
         }
     }
 
-    pub fn explained(self, detail: impl Into<String>) -> Reason {
-        Reason {
-            detail: Some(detail.into()),
-            ..self
-        }
-    }
-
     pub fn code(&self) -> &Code {
         &self.code
     }
