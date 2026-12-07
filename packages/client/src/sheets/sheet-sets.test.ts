@@ -199,28 +199,31 @@ it("keeps a world's sheets in view, each with its own id, while another tab's sa
   const reloaded = Promise.withResolvers<StoredSheetSets>();
 
   plans.reload({ regions: plans.plans(), activePlanId: planId, tableTypes: [] });
-  const reopened = { loading: sets.loading(), shown: shown() };
+  const reopened = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
   sets.showWorld({ load: () => reloaded.promise, save: () => undefined, refused: () => undefined });
-  const loadingSaved = { loading: sets.loading(), shown: shown() };
+  const loadingSaved = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
   reloaded.resolve({
     ...stored,
     plans: { [planId]: [...(stored.plans[planId] ?? []), { ...yard, name: "Crew sheet" }] },
   });
   await vi.waitFor(() => expect(sets.sets(planId)).toHaveLength(before.length + 1));
 
-  const landed = shown();
+  const landed = { reloading: sets.reloading(), shown: shown() };
 
   expect({ reopened, loadingSaved, landed }).toEqual({
-    reopened: { loading: false, shown: before },
-    loadingSaved: { loading: false, shown: before },
-    landed: [...before, { id: expect.any(String), name: "Crew sheet" }],
+    reopened: { loading: false, reloading: true, shown: before },
+    loadingSaved: { loading: false, reloading: true, shown: before },
+    landed: {
+      reloading: false,
+      shown: [...before, { id: expect.any(String), name: "Crew sheet" }],
+    },
   });
   expect({
     names: before.map(({ name }) => name),
-    distinctIds: new Set(landed.map(({ id }) => id)).size,
+    distinctIds: new Set(landed.shown.map(({ id }) => id)).size,
   }).toEqual({
     names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
-    distinctIds: landed.length,
+    distinctIds: landed.shown.length,
   });
 });
 

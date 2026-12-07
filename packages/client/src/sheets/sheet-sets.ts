@@ -59,6 +59,7 @@ export interface StoredSheetSets {
 export interface ISheetSets {
   showWorld(store: SheetSetStore | null): void;
   loading(): boolean;
+  reloading(): boolean;
   storeAgain(): void;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
@@ -440,6 +441,10 @@ export class SheetSets implements ISheetSets {
 
   loading(): boolean {
     return this.unread !== null && !this.shownThroughReload;
+  }
+
+  reloading(): boolean {
+    return this.shownThroughReload;
   }
 
   private landed(store: SheetSetStore, record: unknown): void {
