@@ -86,7 +86,7 @@ export const EDGE_OUTPUT = "edge";
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
 export class ColorIndexedMesh extends InstancedMesh {
-  readonly [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
+  [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
 
   constructor(
     geometry: BufferGeometry,
@@ -96,6 +96,11 @@ export class ColorIndexedMesh extends InstancedMesh {
   ) {
     super(geometry, material, count);
     this[INSTANCE_COLOR_INDEX] = colorIndices;
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this[INSTANCE_COLOR_INDEX].dispose();
   }
 }
 

@@ -15,6 +15,7 @@
   --ref-gray-900: #1e1e1e;
   --ref-blue-50: #eaf1fc;
   --ref-blue-100: #d3e2f8;
+  --ref-blue-300: #7aa8ea;
   --ref-blue-500: #2a72dc;
   --ref-blue-600: #1d63c9;
   --ref-blue-800: #154a96;
@@ -63,6 +64,7 @@
   --accent-soft: var(--ref-blue-50);
   --accent-soft-strong: var(--ref-blue-100);
   --accent-ink: var(--ref-blue-800);
+  --cue-hover: var(--ref-blue-300);
   --focus-ring: 0 0 0 1px var(--accent);
   --focus-visible: var(--ref-gray-900);
   --focus-visible-outline: 2px solid var(--focus-visible);
