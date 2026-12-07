@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { Count, SafeInteger, nonBlankText, strictMessage } from "./fields.ts";
+import { Count, FiniteNumber, SafeInteger, nonBlankText, strictMessage } from "./fields.ts";
 import {
   PlanFootprintV1,
   PlanObstacleV1,
@@ -150,7 +150,12 @@ export const LayerTableV2 = v.pipe(
 );
 
 export const GroupRecordV2 = v.strictObject(
-  { id: GroupId, name: Label, parent: v.exactOptional(GroupId) },
+  {
+    id: GroupId,
+    name: Label,
+    parent: v.exactOptional(GroupId),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 export type GroupRecordV2 = v.InferOutput<typeof GroupRecordV2>;
@@ -254,7 +259,12 @@ export const TableTypeTableV2 = v.pipe(
 );
 
 export const PlanTableV2 = v.strictObject(
-  { ...PlanTableV1.entries, number: TableNumber, type: v.exactOptional(TableTypeId) },
+  {
+    ...PlanTableV1.entries,
+    number: TableNumber,
+    type: v.exactOptional(TableTypeId),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 export type PlanTableV2 = v.InferOutput<typeof PlanTableV2>;
@@ -296,7 +306,11 @@ export const PlanObstacleV2 = v.strictObject(
 export const PlanRoomV2 = v.strictObject({ name: v.string(), rect: PlanRectV1 }, strictMessage);
 
 export const PlanAisleV2 = v.strictObject(
-  { ...PlanRoomV2.entries, side: v.picklist(AISLE_SIDES, `must be ${quoted(AISLE_SIDES)}`) },
+  {
+    ...PlanRoomV2.entries,
+    side: v.picklist(AISLE_SIDES, `must be ${quoted(AISLE_SIDES)}`),
+    owner: v.exactOptional(ContributorId),
+  },
   strictMessage,
 );
 
@@ -310,22 +324,191 @@ const PlanVenueEntries = {
   aisles: listedOrLeftOut(PlanAisleV2),
 };
 
-export const PlanFootprintV2 = v.strictObject(
+const TablePair = v.config(
+  v.pipe(
+    v.strictTuple([TableNumber, TableNumber], "must be a pair of table numbers"),
+    v.check(([low, high]) => low < high, "must name two different tables, the lower number first"),
+  ),
+  { abortPipeEarly: true },
+);
+export type TablePairV2 = v.InferOutput<typeof TablePair>;
+
+const EndLdu = v.pipe(v.number(), v.finite("must be a finite number of LDU"));
+
+export const END_MARKS = ["continues", "dead-end"] as const;
+export type EndMark = (typeof END_MARKS)[number];
+
+const MarkedEnd = v.strictObject(
   {
-    ...PlanFootprintV1.entries,
-    tables: v.pipe(
-      v.array(PlanTableV2),
-      v.check((tables) => uniqueNumbers(tables), "must not repeat a table number"),
-    ),
-    ...PlanVenueEntries,
+    x: EndLdu,
+    z: EndLdu,
+    kind: v.picklist(END_MARKS, `must be ${END_MARKS.map((mark) => `"${mark}"`).join(" or ")}`),
   },
   strictMessage,
+);
+export type MarkedEndV2 = v.InferOutput<typeof MarkedEnd>;
+
+const PIECE_BOX_HALF = 3;
+
+const PieceBox = v.config(
+  v.pipe(
+    v.strictTuple(
+      [EndLdu, EndLdu, EndLdu, EndLdu, EndLdu, EndLdu],
+      "must be a piece's box: min x, y, z then max x, y, z in LDU",
+    ),
+    v.check(
+      (box) =>
+        box.slice(0, PIECE_BOX_HALF).every((low, i) => low <= (box[i + PIECE_BOX_HALF] ?? low)),
+      "must have each minimum at or below its maximum",
+    ),
+  ),
+  { abortPipeEarly: true },
+);
+export type PieceBoxV2 = v.InferOutput<typeof PieceBox>;
+
+export function comparePieceBoxes(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number {
+  for (let i = 0; i < a.length; i++) {
+    const order = (a[i] ?? 0) - (b[i] ?? 0);
+    if (order !== 0) return order;
+  }
+  return a.length - b.length;
+}
+
+export function compareIsolatedLoops(
+  a: { readonly pieces: ReadonlyArray<ReadonlyArray<number>> },
+  b: { readonly pieces: ReadonlyArray<ReadonlyArray<number>> },
+): number {
+  const shared = Math.min(a.pieces.length, b.pieces.length);
+  for (let i = 0; i < shared; i++) {
+    const order = comparePieceBoxes(a.pieces[i] ?? [], b.pieces[i] ?? []);
+    if (order !== 0) return order;
+  }
+  return a.pieces.length - b.pieces.length;
+}
+type TrackEndPointV2 = Pick<MarkedEndV2, "x" | "z">;
+
+function comparePairs(a: TablePairV2, b: TablePairV2): number {
+  return a[0] - b[0] || a[1] - b[1];
+}
+
+export function compareEndPoints(a: TrackEndPointV2, b: TrackEndPointV2): number {
+  return a.x - b.x || a.z - b.z;
+}
+
+function strictlyAscending<T>(rows: ReadonlyArray<T>, compare: (a: T, b: T) => number): boolean {
+  for (let i = 1; i < rows.length; i++) {
+    const previous = rows[i - 1];
+    const current = rows[i];
+    if (previous !== undefined && current !== undefined && compare(previous, current) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const IsolatedLoop = v.strictObject(
+  {
+    pieces: v.pipe(
+      v.array(PieceBox),
+      v.minLength(1, "must name a piece"),
+      v.check(
+        (pieces) => strictlyAscending(pieces, comparePieceBoxes),
+        "must list each piece once, in ascending order",
+      ),
+    ),
+  },
+  strictMessage,
+);
+export type IsolatedLoopV2 = v.InferOutput<typeof IsolatedLoop>;
+
+const PlanMarkEntries = {
+  joinedTables: v.exactOptional(
+    v.pipe(
+      v.array(TablePair),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (pairs) => strictlyAscending(pairs, comparePairs),
+        "must list each pair once, in ascending order",
+      ),
+    ),
+  ),
+  markedEnds: v.exactOptional(
+    v.pipe(
+      v.array(MarkedEnd),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (ends) => strictlyAscending(ends, compareEndPoints),
+        "must list each end once, in ascending order of x, then z",
+      ),
+    ),
+  ),
+  isolatedLoops: v.exactOptional(
+    v.pipe(
+      v.array(IsolatedLoop),
+      v.minLength(1, "is empty: leave it out instead"),
+      v.check(
+        (loops) => strictlyAscending(loops, compareIsolatedLoops),
+        "must list each loop once, in ascending order",
+      ),
+    ),
+  ),
+};
+
+const UNLISTED_JOINED_TABLE = "must join only tables the plan lists";
+
+function pairsAmong(
+  pairs: ReadonlyArray<TablePairV2> | undefined,
+  listed: ReadonlySet<number>,
+): boolean {
+  return (pairs ?? []).every(([low, high]) => listed.has(low) && listed.has(high));
+}
+
+function tablePositions(count: number): ReadonlySet<number> {
+  return new Set(Array.from({ length: count }, (_, i) => i + 1));
+}
+
+export const PlanFootprintV2 = v.pipe(
+  v.strictObject(
+    {
+      ...PlanFootprintV1.entries,
+      tables: v.pipe(
+        v.array(PlanTableV2),
+        v.check((tables) => uniqueNumbers(tables), "must not repeat a table number"),
+      ),
+      ...PlanVenueEntries,
+      ...PlanMarkEntries,
+    },
+    strictMessage,
+  ),
+  v.forward(
+    v.partialCheck(
+      [["tables"], ["joinedTables"]],
+      (footprint) =>
+        pairsAmong(footprint.joinedTables, new Set(footprint.tables.map((t) => t.number))),
+      UNLISTED_JOINED_TABLE,
+    ),
+    ["joinedTables"],
+  ),
 );
 
 export const PlanRecordV2 = v.strictObject(
   {
     ...PlanRecordV1.entries,
-    footprint: v.strictObject({ ...PlanFootprintV1.entries, ...PlanVenueEntries }, strictMessage),
+    footprint: v.pipe(
+      v.strictObject(
+        { ...PlanFootprintV1.entries, ...PlanVenueEntries, ...PlanMarkEntries },
+        strictMessage,
+      ),
+      v.forward(
+        v.partialCheck(
+          [["tables"], ["joinedTables"]],
+          (footprint) =>
+            pairsAmong(footprint.joinedTables, tablePositions(footprint.tables.length)),
+          UNLISTED_JOINED_TABLE,
+        ),
+        ["joinedTables"],
+      ),
+    ),
   },
   strictMessage,
 );
@@ -342,6 +525,17 @@ export const PlanListV2 = v.pipe(
   v.minLength(1, "is empty: leave it out instead"),
 );
 
+export const LeftOutPieceV2 = v.strictObject(
+  { layout: Label, name: Label, reason: LongText, x: FiniteNumber, z: FiniteNumber },
+  strictMessage,
+);
+export type LeftOutPieceV2 = v.InferOutput<typeof LeftOutPieceV2>;
+
+export const LeftOutListV2 = v.pipe(
+  v.array(LeftOutPieceV2),
+  v.minLength(1, "is empty: leave it out instead"),
+);
+
 export const WorldDocumentEntries = {
   layers: LayerTableV2,
   groups: v.exactOptional(GroupTableV2),
@@ -351,6 +545,7 @@ export const WorldDocumentEntries = {
   tableTypes: v.exactOptional(TableTypeTableV2),
   event: v.exactOptional(EventRecordV2),
   allowThirdParty: v.exactOptional(v.boolean()),
+  leftOut: v.exactOptional(LeftOutListV2),
 };
 
 export const WorldDocument = v.strictObject(WorldDocumentEntries, strictMessage);
@@ -368,6 +563,7 @@ export function worldDocument(source: WorldDocument): WorldDocument {
     ...(source.tableTypes ? { tableTypes: source.tableTypes } : {}),
     ...(source.event ? { event: source.event } : {}),
     ...(source.allowThirdParty ? { allowThirdParty: true } : {}),
+    ...(source.leftOut ? { leftOut: source.leftOut } : {}),
   };
 }
 
@@ -404,6 +600,30 @@ export class WorldDocumentIndex {
 export function plansOnPlanLayers(document: Pick<WorldDocument, "layers" | "plans">): boolean {
   const index = new WorldDocumentIndex({ layers: document.layers });
   return (document.plans ?? []).every((plan) => index.layerIssue(plan.layer, "plan") === null);
+}
+
+export function documentOwners(
+  document: Pick<WorldDocument, "groups" | "plans">,
+): ReadonlyArray<number> {
+  const owners: number[] = [];
+  for (const group of document.groups ?? [])
+    if (group.owner !== undefined) owners.push(group.owner);
+  for (const plan of document.plans ?? []) {
+    for (const table of plan.footprint.tables)
+      if (table.owner !== undefined) owners.push(table.owner);
+    for (const aisle of plan.footprint.aisles ?? []) {
+      if (aisle.owner !== undefined) owners.push(aisle.owner);
+    }
+  }
+  return owners;
+}
+
+export function ownersListed(
+  document: Pick<WorldDocument, "contributors">,
+  owners: ReadonlyArray<number>,
+): boolean {
+  const listed = new Set((document.contributors ?? []).map((contributor) => contributor.id));
+  return owners.every((owner) => listed.has(owner));
 }
 
 export function activePlanListed(document: Pick<WorldDocument, "plans" | "activePlan">): boolean {

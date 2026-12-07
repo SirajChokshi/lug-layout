@@ -62,6 +62,12 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   ),
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
+  [REASON.leftOffTables]: ({ subjects }) =>
+    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+  [REASON.dragToLay]:
+    "drag across the table to lay track, or click an open end's arrow to extend it",
+  [REASON.alreadyThereMove]: "the selection is already there",
+  [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: (reason) =>
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
   [REASON.historyPerWorld]:
@@ -69,12 +75,15 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.historyAfterLoad]:
     "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
-    `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+    `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.kitLeavesOut]: ({ detail }) =>
+    `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
+  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
@@ -136,6 +145,8 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
   },
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.copyCleared]: ({ detail }) =>
+    detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ detail }) =>
     detail ?? "some of its parts have moved in the LDraw library",
   [REASON.partsUnloaded]: ({ detail }) =>

@@ -253,6 +253,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
   const { overview, placed, routes } = usePlanMap(editor, plans);
+  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
 
   const catalog = useMemo(
     () => new Map(snapshot.catalog.map((item) => [item.id, item])),
@@ -330,7 +331,8 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      camera.lookAt(target[0], target[1], true);
+      camera.setHeld(true);
+      camera.goTo(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
@@ -342,6 +344,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (dragging !== event.pointerId) return;
       dragging = null;
       canvas.releasePointerCapture(event.pointerId);
+      camera.setHeld(false);
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -369,6 +372,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     return () => {
       cancelAnimationFrame(frame);
       resizes.disconnect();
+      if (dragging !== null) camera.setHeld(false);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
@@ -388,7 +392,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     >
       <summary>
         <h2>Minimap</h2>
-        <span className="minimap-legend">{placed} placed</span>
+        <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
       <canvas ref={canvasRef} title="Click or drag to move the view" />
     </details>

@@ -14,6 +14,7 @@ import type {
   ReplaceOfferView,
 } from "./editor.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { smartTrackTurnedText } from "./smart-track-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
@@ -29,7 +30,7 @@ export interface Notice {
   readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "outcome" | "catalog" | "frame";
+type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -63,6 +64,8 @@ function statusText(view: ModelImportView): string {
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
+    case "opened":
+      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -126,7 +129,7 @@ export function modelImportWarns(view: ModelImportView): boolean {
   return (
     view.status === "refused" ||
     view.status === "check-failed" ||
-    (view.status === "held" && view.reason !== null)
+    ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 
@@ -149,6 +152,7 @@ function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
   switch (text.tone) {
     case "done":
+      return outcome.reasons.some((reason) => reason.code === REASON.copyCleared) ? "warn" : "note";
     case "unchanged":
       return "note";
     case "partial":
@@ -172,6 +176,7 @@ export class NoticeService implements INotices {
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
   private errorBeforeImport = false;
+  private smartTrack: boolean | null = null;
 
   private readonly cancelImport: NoticeAction;
 
@@ -225,8 +230,13 @@ export class NoticeService implements INotices {
     return this.modelImport !== null && reportsImport(outcome, this.modelImport);
   }
 
-  private notice({ modelImport, catalogError, frameRefusal }: EditorSnapshot): void {
+  private notice({ modelImport, catalogError, frameRefusal, track }: EditorSnapshot): void {
     const before = this.shown;
+    const smartTrack = track?.smart ?? this.smartTrack;
+    if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
+      this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
+    }
+    this.smartTrack = smartTrack;
     if (modelImport !== this.modelImport) {
       const started =
         modelImport?.status === "importing" &&

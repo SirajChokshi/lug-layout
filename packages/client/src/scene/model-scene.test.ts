@@ -49,6 +49,7 @@ class RecordingBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -69,6 +70,7 @@ class RecordingBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setVehicle(): void {}
@@ -94,6 +96,7 @@ class RecordingBackend implements ISceneBackend {
     return { vertexIndexBytes: 0, otherBytes: 0 };
   }
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   forceTier(): void {}
   setFarModel(_id: number, placement: FarModelPlacement | null): void {
@@ -113,7 +116,7 @@ function instanceCount(chunks: ReadonlyArray<ChunkInstances>): number {
 }
 
 it.each([
-  { model: "10016-1", hasFarMesh: false },
+  { model: "10020-1", hasFarMesh: false },
   { model: "7936-1", hasFarMesh: true },
 ])(
   "loads $model in the model viewer, with a voxel far tier only when the bake made one",

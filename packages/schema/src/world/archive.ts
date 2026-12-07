@@ -17,6 +17,7 @@ import {
 } from "./fields.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
+import { decodeWorldManifestV3, decodeWorldShardV3, manifestToV3, shardToV3 } from "./v3.ts";
 import {
   WorldManifestV2,
   WorldShardV2,
@@ -75,8 +76,9 @@ export interface PlacedRefs {
 export function referencedImports(
   shards: ReadonlyArray<PlacedRefs>,
   consists: ReadonlyArray<ConsistRecordV1>,
+  kept: ReadonlyArray<string> = [],
 ): ReadonlySet<string> {
-  const referenced = new Set<string>();
+  const referenced = new Set<string>(kept);
   const refs = [
     ...shards.flatMap((shard) => shard.placements.map((placement) => placement.ref)),
     ...consists.flatMap((consist) => [
@@ -101,10 +103,10 @@ function bySuperChunk<T extends { readonly superChunk: SuperChunk }>(
 
 export function worldArchiveFiles(archive: Omit<WorldArchive, "imports">): ArchiveText[] {
   return [
-    { name: MANIFEST_FILE, text: canonicalJson(archive.manifest) },
+    { name: MANIFEST_FILE, text: canonicalJson(manifestToV3(archive.manifest)) },
     ...bySuperChunk(archive.shards).map((shard) => ({
       name: shardPath(shard.superChunk),
-      text: canonicalJson(shard),
+      text: canonicalJson(shardToV3(shard)),
     })),
     ...bySuperChunk(archive.notes).map((shard) => ({
       name: noteShardPath(shard.superChunk),
@@ -152,6 +154,8 @@ export const decodeShardV1: ShardDecoder<WorldShardV1> = (value, path) =>
 
 export const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
   decode(WorldShardV2, value, path);
+
+export const decodeShardV3: ShardDecoder<WorldShardV2> = decodeWorldShardV3;
 
 function readJsonFile<Shard>(
   files: ReadonlyMap<string, string>,
@@ -268,10 +272,13 @@ function readWorldFilesV1(
 function readWorldFilesV2(
   files: ReadonlyMap<string, string>,
   value: unknown,
+  decodeManifest: ShardDecoder<WorldManifestV2> = (json, path) =>
+    decode(WorldManifestV2, json, path),
+  decodeShard: ShardDecoder<WorldShardV2> = decodeShardV2,
 ): Decoded<WorldContentsV2> {
-  const manifest = decode(WorldManifestV2, value, MANIFEST_FILE);
+  const manifest = decodeManifest(value, MANIFEST_FILE);
   if (!manifest.ok) return manifest;
-  const read = readShardFiles(files, manifest.value.shards, decodeShardV2);
+  const read = readShardFiles(files, manifest.value.shards, decodeShard);
   const notes = readNoteShardFiles(files, manifest.value.noteShards);
   const index = new WorldDocumentIndex(manifest.value);
   const issues = [
@@ -308,6 +315,8 @@ export function readWorldFiles(
       return readWorldFilesV1(files, json.value);
     case 2:
       return readWorldFilesV2(files, json.value);
+    case 3:
+      return readWorldFilesV2(files, json.value, decodeWorldManifestV3, decodeShardV3);
     default: {
       const unhandled: never = version.value;
       throw new Error(`unhandled world schema version ${String(unhandled)}`);

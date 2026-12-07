@@ -33,7 +33,7 @@ export class GuideLines {
   constructor() {
     this.lines = new LineSegments(
       new BufferGeometry(),
-      new LineBasicNodeMaterial({ vertexColors: true, depthTest: false }),
+      new LineBasicNodeMaterial({ vertexColors: true, depthTest: false, transparent: true }),
     );
     this.lines.matrixAutoUpdate = false;
     this.lines.frustumCulled = false;
