@@ -62,6 +62,12 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   ),
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
+  [REASON.leftOffTables]: ({ subjects }) =>
+    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+  [REASON.dragToLay]:
+    "drag across the table to lay track, or click an open end's arrow to extend it",
+  [REASON.alreadyThereMove]: "the selection is already there",
+  [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: (reason) =>
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
   [REASON.historyPerWorld]:
@@ -77,6 +83,7 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
+  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",

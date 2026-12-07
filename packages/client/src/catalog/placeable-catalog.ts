@@ -35,17 +35,19 @@ import {
   type BundleLod,
   type BundleModelEntry,
   type NotDrawnSection,
+  type Vec3,
 } from "@brr/schema/bundle";
 import { IMPORT_REF_PREFIX, importRef, type ImportedFile } from "@brr/schema/world";
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
-import type { FrameSource } from "../edit/frame-variant.ts";
+import { originFramedOffsetLdu, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
 import {
   IDENTITY_MATRIX,
+  NO_VARIANT_OFFSET,
   modelPlaceable,
   partOfItem,
   partPlaceable,
@@ -442,6 +444,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
+  private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -672,6 +675,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       palette.parts,
       colors,
       null,
+      NO_VARIANT_OFFSET,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
@@ -965,7 +969,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const listing = this.listingOf(file, model, parts, set, { label, officialSet });
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
-    const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
+    const id = importRef(file.sha256);
+    const variantOffset = STUDIO_FILE.test(file.name)
+      ? null
+      : originFramedOffsetLdu(new TextDecoder().decode(file.bytes));
+    if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
+    const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
       this.playModels.set(
@@ -1072,7 +1081,17 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     credit: ModelCredit,
   ): Placeable {
     const palette = this.requirePalette();
-    return modelPlaceable(id, name, name, model, credit, palette.parts, this.colors(), null);
+    return modelPlaceable(
+      id,
+      name,
+      name,
+      model,
+      credit,
+      palette.parts,
+      this.colors(),
+      null,
+      this.variantOffsets.get(id) ?? NO_VARIANT_OFFSET,
+    );
   }
 
   private checkStuds(
