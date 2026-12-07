@@ -610,6 +610,10 @@
   margin: 0;
 }
 
+.placement-chip-cue {
+  align-items: center;
+}
+
 .placement-chip-line[data-line="refusal"] {
   color: var(--status-danger);
   font-weight: var(--weight-strong);

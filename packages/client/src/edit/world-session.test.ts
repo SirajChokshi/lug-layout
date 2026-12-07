@@ -84,6 +84,7 @@ import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type {
+  HeldMemberFile,
   IEditedWorld,
   IWorldSession,
   KitContents,
@@ -210,6 +211,7 @@ class BaseplateWorld implements IEditedWorld {
       notes: [],
       groups: this.groups,
       unresolved: [],
+      leftOut: [],
     };
   }
 
@@ -279,6 +281,10 @@ class BaseplateWorld implements IEditedWorld {
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+    return { issues: await this.holdKit(name, shards), unloaded: null, unloadedTrack: null };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {
@@ -2545,6 +2551,31 @@ describe("the watch on the open world's stored copy", () => {
       thirdOpened: true,
       thirdWorld: true,
       thirdReadOnly: false,
+    });
+  });
+
+  it("stores no prepared offer and tells the builder nothing when it checks the stored copy of a world whose offers no lay has placed", async () => {
+    const tab = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const pier = await customModel("track-pier-2x4-1-plates.ldr", 2);
+    const offered = await tab.session.addModelFile({ name: pier.name, bytes: pier.bytes }, "offer");
+    const storedWhenOffered = (await tab.repository.importedFile(pier.sha256)) !== undefined;
+
+    await tab.session.keepStoredWorld();
+
+    expect({
+      offered: offered.kind,
+      storedWhenOffered,
+      storedAfterCheck: (await tab.repository.importedFile(pier.sha256)) !== undefined,
+      told: tab.session.view().fileError,
+      unsaved: tab.session.view().unsavedEdits,
+    }).toEqual({
+      offered: "added",
+      storedWhenOffered: false,
+      storedAfterCheck: false,
+      told: null,
+      unsaved: false,
     });
   });
 });
