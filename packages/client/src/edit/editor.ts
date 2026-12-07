@@ -6662,6 +6662,10 @@ export class Editor implements IEditor, IEditedWorld {
   private startPins(): void {
     if (this.pinsStarted) return;
     this.pinsStarted = true;
+    this.watchPinsStart();
+  }
+
+  private watchPinsStart(): void {
     this.holePins.start().then(
       (ready) => {
         if (ready) this.search.bridgesChanged();
