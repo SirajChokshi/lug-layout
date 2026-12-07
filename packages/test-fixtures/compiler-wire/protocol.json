@@ -20,8 +20,6 @@
     "bake baked reply.blobs.partCell[]: number",
     "bake baked reply.blobs.partInstance: array",
     "bake baked reply.blobs.partInstance[]: number",
-    "bake baked reply.blobs.unenclosed: array",
-    "bake baked reply.blobs.unenclosed[]: number",
     "bake baked reply.blobs.vehicleBody: array",
     "bake baked reply.blobs.vehicleBody[]: number",
     "bake baked reply.blobs.visibleBits: array",
@@ -89,6 +87,8 @@
     "bake baked reply.vehicles[].bogies[].pivot: array",
     "bake baked reply.vehicles[].bogies[].pivot[]: number",
     "bake baked reply.vehicles[].bogies[]: object",
+    "bake baked reply.vehicles[].ends: array",
+    "bake baked reply.vehicles[].ends[]: number",
     "bake baked reply.vehicles[].fixedAxles: array",
     "bake baked reply.vehicles[].frontCoupler.bogie: null",
     "bake baked reply.vehicles[].frontCoupler.face: array",
@@ -947,5 +947,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 11
+  "protocol": 5
 }
