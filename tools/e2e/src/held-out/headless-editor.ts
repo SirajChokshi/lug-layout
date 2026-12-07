@@ -27,6 +27,8 @@ import {
   type StudioSourceRequest,
 } from "@brr/import";
 import {
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -57,6 +59,7 @@ import {
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -100,6 +103,7 @@ export class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -120,6 +124,8 @@ export class AimedBackend implements ISceneBackend {
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -141,6 +147,10 @@ export class AimedBackend implements ISceneBackend {
       -1,
       0,
     ]);
+  }
+
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
 
   setView(): void {}
@@ -184,8 +194,11 @@ type WorldArchives = Pick<
   "packArchive" | "readArchive" | "readWorldFiles" | "packPlanArchive" | "readPlanArchive"
 >;
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly files = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -207,6 +220,19 @@ class MemoryWorldRepository implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.files.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -224,6 +250,7 @@ class MemoryWorldRepository implements IWorldRepository {
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -255,6 +282,18 @@ class MemoryWorldRepository implements IWorldRepository {
     this.worlds.delete(id);
   }
 
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
+  }
+
   async shardFiles(): Promise<never[]> {
     return [];
   }
@@ -279,16 +318,24 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.files.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.files.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
     return this.files.get(sha256);
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    return [...this.files.values()].flatMap((file) => (file.name === name ? [file.number] : []));
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const files = [...this.files.values()];
+    return new Map(
+      names.map((name) => [
+        name,
+        files.flatMap((file) => (file.name === name ? [file.number] : [])),
+      ]),
+    );
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
@@ -304,6 +351,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async removeKit(): Promise<void> {}
+
+  async sheetSets(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putSheetSets(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
@@ -354,6 +407,10 @@ class InProcessImportPool implements IImportWorkerPool {
       new LdrawMirror(this.bundle.source, this.fetchUrl),
       input,
     );
+  }
+
+  async thumbnail(): Promise<string> {
+    throw new Error("the held-out harness draws no thumbnails");
   }
 
   warmCompiler(): void {}

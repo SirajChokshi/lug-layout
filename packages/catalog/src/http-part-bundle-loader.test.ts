@@ -4,7 +4,7 @@ import { AssetResponseError } from "./asset-response-error.ts";
 import { AssetStalledError } from "./asset-stalled-error.ts";
 import { catalogModule } from "./catalog.module.ts";
 import { Peers } from "./link-progress/link-progress.test-support.ts";
-import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-watch.ts";
+import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-limit.ts";
 import type { IAssetFetcher } from "./part-bundle.ts";
 import {
   ASSET_FETCHER,

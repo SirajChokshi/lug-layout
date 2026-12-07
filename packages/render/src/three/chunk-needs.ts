@@ -3,7 +3,14 @@ import type { PaletteLevel } from "../scene-backend.ts";
 const NO_INDICES = new Uint32Array(0);
 
 function indices(list: ReadonlyArray<number>): Uint32Array {
-  return list.length === 0 ? NO_INDICES : Uint32Array.from(list);
+  if (list.length === 0) return NO_INDICES;
+  const sorted = Uint32Array.from(list.toSorted((a, b) => a - b));
+  let kept = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    const value = sorted[i] ?? 0;
+    if (value !== sorted[kept - 1]) sorted[kept++] = value;
+  }
+  return sorted.subarray(0, kept);
 }
 
 function sortedIncludes(list: Uint32Array, value: number): boolean {

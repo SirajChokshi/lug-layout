@@ -1,4 +1,4 @@
-use crate::ldraw::{self, ExactNumbers, Line};
+use brick_ldraw::ldraw::{self, ExactNumbers, Line};
 
 const PART_SUFFIX: &str = ".dat";
 const DIRECTORY_SEPARATOR: char = '/';

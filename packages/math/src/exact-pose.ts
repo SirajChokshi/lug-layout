@@ -1,4 +1,4 @@
-import { isLatticePose } from "./lattice.ts";
+import { isLatticePose, isPlacementPose } from "./lattice.ts";
 import { QUARTER_TURN_16, pose16, type Pose16 } from "./pose16.ts";
 import { isRot90, type Rot90 } from "./rot90.ts";
 import { PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS } from "./units.ts";
@@ -88,6 +88,11 @@ export function exactPoseLattice(pose: ExactPose): LatticePlacementPose | null {
   const x = Number(real / LDU_SCALE);
   const z = Number(imaginary / LDU_SCALE);
   return isLatticePose(x, z, yPlates) ? { x, z, yPlates, rot } : null;
+}
+
+export function admitsPlacementPose(pose: ExactPose): boolean {
+  const lattice = exactPoseLattice(pose);
+  return lattice !== null && isPlacementPose(lattice.x, lattice.z, lattice.yPlates, lattice.rot);
 }
 
 export function laidExactPose(laid: LaidPose): ExactPose {

@@ -1,0 +1,73 @@
+{
+  "modules": {
+    "wasm32-unknown-unknown": {
+      "exports": [
+        {"kind":"func","name":"brr_call","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_length","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_message","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_protocol","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_request","params":["i32"],"results":["i32"]},
+        {"kind":"func","name":"brr_response","params":[],"results":["i32"]},
+        {"kind":"memory","name":"memory"}
+      ],
+      "imports": [{"kind":"func","module":"brr","name":"now","params":[],"results":["f64"]}]
+    },
+    "wasm32-wasip1": {
+      "exports": [
+        {"kind":"func","name":"_initialize","params":[],"results":[]},
+        {"kind":"func","name":"brr_call","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_length","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_panic_message","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_protocol","params":[],"results":["i32"]},
+        {"kind":"func","name":"brr_request","params":["i32"],"results":["i32"]},
+        {"kind":"func","name":"brr_response","params":[],"results":["i32"]},
+        {"kind":"memory","name":"memory"}
+      ],
+      "imports": [
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "clock_time_get",
+          "params": ["i32","i64","i32"],
+          "results": ["i32"]
+        },
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "environ_get",
+          "params": ["i32","i32"],
+          "results": ["i32"]
+        },
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "environ_sizes_get",
+          "params": ["i32","i32"],
+          "results": ["i32"]
+        },
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "fd_write",
+          "params": ["i32","i32","i32","i32"],
+          "results": ["i32"]
+        },
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "proc_exit",
+          "params": ["i32"],
+          "results": []
+        },
+        {
+          "kind": "func",
+          "module": "wasi_snapshot_preview1",
+          "name": "random_get",
+          "params": ["i32","i32"],
+          "results": ["i32"]
+        }
+      ]
+    }
+  },
+  "protocol": 5
+}

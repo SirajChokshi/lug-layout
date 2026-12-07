@@ -8,6 +8,8 @@ const ROW = 0;
 const NEXT = 1;
 const NONE = -1;
 const GROWTH = 1.25;
+const NEAR_FOOTPRINTS = 8;
+const LAST_STAMP = 0x7fffffff;
 const MIN_GROWTH = 16;
 export const CELL_BOX_INTS = 4;
 export const HEIGHT_BOX_INTS = 2;
@@ -149,6 +151,53 @@ export type OwnerFilter = (
   heldCell: number,
 ) => boolean;
 
+export type OwnerSkip = (owner: number) => boolean;
+
+const SKIPS_NO_OWNER: OwnerSkip = () => false;
+
+export interface PartOverlaps {
+  add(owner: number, heldInstance: number, placedInstance: number): void;
+}
+
+export interface PlacedPartVisitor {
+  part(owner: number, placedInstance: number): void;
+}
+
+export class NearFootprints {
+  count = 0;
+  cellX0 = new Int32Array(NEAR_FOOTPRINTS);
+  cellZ0 = new Int32Array(NEAR_FOOTPRINTS);
+  cellX1 = new Int32Array(NEAR_FOOTPRINTS);
+  cellZ1 = new Int32Array(NEAR_FOOTPRINTS);
+
+  clear(): void {
+    this.count = 0;
+  }
+
+  add(cellX0: number, cellZ0: number, cellX1: number, cellZ1: number): void {
+    if (this.count === this.cellX0.length) {
+      this.cellX0 = grown(this.cellX0, this.count * 2);
+      this.cellZ0 = grown(this.cellZ0, this.count * 2);
+      this.cellX1 = grown(this.cellX1, this.count * 2);
+      this.cellZ1 = grown(this.cellZ1, this.count * 2);
+    }
+    this.cellX0[this.count] = cellX0;
+    this.cellZ0[this.count] = cellZ0;
+    this.cellX1[this.count] = cellX1;
+    this.cellZ1[this.count] = cellZ1;
+    this.count++;
+  }
+
+  contains(cellX: number, cellZ: number): boolean {
+    for (let k = 0; k < this.count; k++) {
+      if (cellX < (this.cellX0[k] ?? 0) || cellX > (this.cellX1[k] ?? 0)) continue;
+      if (cellZ < (this.cellZ0[k] ?? 0) || cellZ > (this.cellZ1[k] ?? 0)) continue;
+      return true;
+    }
+    return false;
+  }
+}
+
 export interface PairExcuse {
   excuses(
     owner: number,
@@ -168,6 +217,8 @@ export class VolumeIndex {
   private freeRows = new Int32Array(0);
   private freeCount = 0;
   private rows = 0;
+  private nearStamps = new Int32Array(0);
+  private nearStamp = 0;
 
   add(owner: number, grid: FootprintGrid, cellX0: number, cellZ0: number, yLdu: number): number {
     let row: number;
@@ -214,9 +265,49 @@ export class VolumeIndex {
     heldCell: number,
     ignore: OwnerFilter,
     out: OverlapHit,
+    skip: OwnerSkip = SKIPS_NO_OWNER,
   ): boolean {
     const chunk = this.chunkAt(cellX, cellZ);
     if (!chunk) return false;
+    const bottomLdu = held.bottomLdu[heldCell] ?? 0;
+    const topLdu = held.topLdu[heldCell] ?? 0;
+    const nodes = chunk.nodes;
+    for (
+      let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
+      n !== NONE;
+      n = nodes[n + NEXT] ?? NONE
+    ) {
+      const row = nodes[n + ROW] ?? 0;
+      if (skip(this.owners[row] ?? 0)) continue;
+      const k = this.cellOf(row, cellX, cellZ);
+      if (k === NONE) continue;
+      const grid = this.grids[row];
+      if (!grid) continue;
+      const gridBottom = grid.bottomLdu[k] ?? 0;
+      const gridTop = grid.topLdu[k] ?? 0;
+      if (gridTop <= gridBottom) continue;
+      const y = this.yLdu[row] ?? 0;
+      if (Math.max(gridBottom + y, bottomLdu) >= Math.min(gridTop + y, topLdu)) continue;
+      const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
+      if (!firstPartOverlap(held, heldCell, grid, k, placedUp, out, null)) continue;
+      const owner = this.owners[row] ?? 0;
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      out.owner = owner;
+      return true;
+    }
+    return false;
+  }
+
+  overlappingParts(
+    cellX: number,
+    cellZ: number,
+    held: CellVolumes,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void {
+    const chunk = this.chunkAt(cellX, cellZ);
+    if (!chunk) return;
     const bottomLdu = held.bottomLdu[heldCell] ?? 0;
     const topLdu = held.topLdu[heldCell] ?? 0;
     const nodes = chunk.nodes;
@@ -235,14 +326,41 @@ export class VolumeIndex {
       if (gridTop <= gridBottom) continue;
       const y = this.yLdu[row] ?? 0;
       if (Math.max(gridBottom + y, bottomLdu) >= Math.min(gridTop + y, topLdu)) continue;
-      const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
-      if (!firstPartOverlap(held, heldCell, grid, k, placedUp, out, null)) continue;
       const owner = this.owners[row] ?? 0;
       if (ignore(owner, cellX, cellZ, heldCell)) continue;
-      out.owner = owner;
-      return true;
+      const placedUp = grid.sixteenthsUp + y * SIXTEENTHS_PER_LDU;
+      addPartOverlaps(held, heldCell, grid, k, placedUp, owner, out);
     }
-    return false;
+  }
+
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void {
+    const chunk = this.chunkAt(cellX, cellZ);
+    if (!chunk) return;
+    const nodes = chunk.nodes;
+    for (
+      let n = chunk.heads[bucketOf(cellX, cellZ)] ?? NONE;
+      n !== NONE;
+      n = nodes[n + NEXT] ?? NONE
+    ) {
+      const row = nodes[n + ROW] ?? 0;
+      const k = this.cellOf(row, cellX, cellZ);
+      if (k === NONE) continue;
+      const grid = this.grids[row];
+      if (!grid || (grid.topLdu[k] ?? 0) <= (grid.bottomLdu[k] ?? 0)) continue;
+      const owner = this.owners[row] ?? 0;
+      if (ignore(owner, cellX, cellZ, heldCell)) continue;
+      const parts = grid.parts;
+      const at = grid.partsAt[k] ?? NO_PARTS;
+      for (let p = partRange(parts, at); p < partEnd(parts, at); p++) {
+        out.part(owner, parts.instance[p] ?? NO_PART_INSTANCE);
+      }
+    }
   }
 
   firstUnexcusedOverlap(
@@ -355,6 +473,82 @@ export class VolumeIndex {
       return true;
     }
     return false;
+  }
+
+  footprintsMeeting(
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void {
+    out.clear();
+    if (cellX1 < cellX0 || cellZ1 < cellZ0) return;
+    if (this.nearStamps.length < this.rows) {
+      this.nearStamps = new Int32Array(Math.max(this.rows, this.nearStamps.length * 2));
+      this.nearStamp = 0;
+    } else if (this.nearStamp === LAST_STAMP) {
+      this.nearStamps.fill(0);
+      this.nearStamp = 0;
+    }
+    const stamp = ++this.nearStamp;
+    for (let chunkX = chunkOfCell(cellX0); chunkX <= chunkOfCell(cellX1); chunkX++) {
+      const column = this.byChunkX.get(chunkX);
+      if (!column) continue;
+      const left = chunkX * CHUNK_STUDS;
+      const bx0 = Math.floor((Math.max(cellX0, left) - left) / BUCKET_CELLS);
+      const bx1 = Math.floor((Math.min(cellX1, left + CHUNK_STUDS - 1) - left) / BUCKET_CELLS);
+      for (let chunkZ = chunkOfCell(cellZ0); chunkZ <= chunkOfCell(cellZ1); chunkZ++) {
+        const chunk = column.get(chunkZ);
+        if (!chunk) continue;
+        const top = chunkZ * CHUNK_STUDS;
+        const bz0 = Math.floor((Math.max(cellZ0, top) - top) / BUCKET_CELLS);
+        const bz1 = Math.floor((Math.min(cellZ1, top + CHUNK_STUDS - 1) - top) / BUCKET_CELLS);
+        for (let bz = bz0; bz <= bz1; bz++) {
+          for (let bx = bx0; bx <= bx1; bx++) {
+            this.collectNear(
+              chunk,
+              bz * BUCKETS_PER_SIDE + bx,
+              stamp,
+              cellX0,
+              cellZ0,
+              cellX1,
+              cellZ1,
+              skip,
+              out,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  private collectNear(
+    chunk: FootprintChunk,
+    bucket: number,
+    stamp: number,
+    cellX0: number,
+    cellZ0: number,
+    cellX1: number,
+    cellZ1: number,
+    skip: OwnerSkip,
+    out: NearFootprints,
+  ): void {
+    const nodes = chunk.nodes;
+    for (let n = chunk.heads[bucket] ?? NONE; n !== NONE; n = nodes[n + NEXT] ?? NONE) {
+      const row = nodes[n + ROW] ?? 0;
+      if (this.nearStamps[row] === stamp) continue;
+      this.nearStamps[row] = stamp;
+      const grid = this.grids[row];
+      if (!grid || skip(this.owners[row] ?? 0)) continue;
+      const x0 = this.cellX0[row] ?? 0;
+      const z0 = this.cellZ0[row] ?? 0;
+      const x1 = x0 + grid.width - 1;
+      const z1 = z0 + grid.depth - 1;
+      if (x1 < cellX0 || x0 > cellX1 || z1 < cellZ0 || z0 > cellZ1) continue;
+      out.add(x0, z0, x1, z1);
+    }
   }
 
   private cellOf(row: number, cellX: number, cellZ: number): number {
@@ -565,6 +759,38 @@ function firstPartOverlap(
   return false;
 }
 
+function addPartOverlaps(
+  held: CellVolumes,
+  heldCell: number,
+  grid: FootprintGrid,
+  k: number,
+  placedUp: number,
+  owner: number,
+  out: PartOverlaps,
+): void {
+  const heldAt = held.partsAt[heldCell] ?? NO_PARTS;
+  const placedAt = grid.partsAt[k] ?? NO_PARTS;
+  const heldParts = held.parts;
+  const placedParts = grid.parts;
+  for (let h = partRange(heldParts, heldAt); h < partEnd(heldParts, heldAt); h++) {
+    const heldBottom = (heldParts.heightBox[h * HEIGHT_BOX_INTS + BOTTOM] ?? 0) + held.sixteenthsUp;
+    const heldTop = (heldParts.heightBox[h * HEIGHT_BOX_INTS + TOP] ?? 0) + held.sixteenthsUp;
+    turnedCellBox(heldParts.cellBox, h, held.turn, heldBox);
+    for (let p = partRange(placedParts, placedAt); p < partEnd(placedParts, placedAt); p++) {
+      const placedBottom = (placedParts.heightBox[p * HEIGHT_BOX_INTS + BOTTOM] ?? 0) + placedUp;
+      const placedTop = (placedParts.heightBox[p * HEIGHT_BOX_INTS + TOP] ?? 0) + placedUp;
+      if (Math.max(heldBottom, placedBottom) >= Math.min(heldTop, placedTop)) continue;
+      turnedCellBox(placedParts.cellBox, p, grid.turn, placedBox);
+      if (!acrossOverlap(heldBox, placedBox)) continue;
+      out.add(
+        owner,
+        heldParts.instance[h] ?? NO_PART_INSTANCE,
+        placedParts.instance[p] ?? NO_PART_INSTANCE,
+      );
+    }
+  }
+}
+
 function firstPartContact(
   held: CellVolumes,
   heldCell: number,
@@ -598,17 +824,18 @@ function firstPartContact(
 
 export const NO_OVERLAP = -1;
 
-function overlapsAt(
+export function overlapsAt(
   volumes: CellVolumes,
   index: VolumeIndex,
   ignore: OwnerFilter,
   out: OverlapHit,
   c: number,
+  skip: OwnerSkip,
 ): boolean {
   const x = volumes.cellX[c] ?? 0;
   const z = volumes.cellZ[c] ?? 0;
   if ((volumes.topLdu[c] ?? 0) <= (volumes.bottomLdu[c] ?? 0)) return false;
-  if (!index.firstOverlap(x, z, volumes, c, ignore, out)) return false;
+  if (!index.firstOverlap(x, z, volumes, c, ignore, out, skip)) return false;
   out.cellX = x;
   out.cellZ = z;
   return true;
@@ -620,12 +847,13 @@ export function firstOverlapFrom(
   ignore: OwnerFilter,
   out: OverlapHit,
   hint: number,
+  skip: OwnerSkip = SKIPS_NO_OWNER,
 ): number {
-  if (hint >= 0 && hint < volumes.count && overlapsAt(volumes, index, ignore, out, hint)) {
+  if (hint >= 0 && hint < volumes.count && overlapsAt(volumes, index, ignore, out, hint, skip)) {
     return hint;
   }
   for (let c = 0; c < volumes.count; c++) {
-    if (c !== hint && overlapsAt(volumes, index, ignore, out, c)) return c;
+    if (c !== hint && overlapsAt(volumes, index, ignore, out, c, skip)) return c;
   }
   return NO_OVERLAP;
 }

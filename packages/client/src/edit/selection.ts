@@ -61,7 +61,23 @@ export interface SelectionTally {
 
 export interface SelectionGrouping {
   readonly groups: ReadonlyArray<string>;
+  readonly groupIds: ReadonlyArray<number>;
   readonly loose: number;
+}
+
+export type LabelTarget = "model" | "models" | "group";
+
+export interface SelectionLabels {
+  readonly target: LabelTarget;
+  readonly name: string | null;
+  readonly unnamed: string;
+  readonly owner: number | null;
+  readonly mixedOwners: boolean;
+}
+
+export interface SelectionLabelPatch {
+  readonly name?: string;
+  readonly owner?: number | null;
 }
 
 export interface SelectionView extends SelectionGrouping {
@@ -71,6 +87,7 @@ export interface SelectionView extends SelectionGrouping {
   readonly tally: SelectionTally;
   readonly movable: boolean;
   readonly pivotStuds: { readonly x: number; readonly z: number } | null;
+  readonly labels: SelectionLabels | null;
 }
 
 export type SelectionMember =
@@ -84,6 +101,10 @@ export interface SelectionViews {
   train(train: ConsistHandle): TrainSelectionView | null;
   vehicle(train: ConsistHandle, member: number): VehicleSelectionView | null;
   grouping(members: ReadonlyArray<SelectionMember>): SelectionGrouping;
+  labels(
+    members: ReadonlyArray<SelectionMember>,
+    grouping: SelectionGrouping,
+  ): SelectionLabels | null;
 }
 
 function modelView(model: PlacedModel): ModelSelectionView {
@@ -91,7 +112,7 @@ function modelView(model: PlacedModel): ModelSelectionView {
   return {
     kind: "model",
     item: model.placeable.id,
-    label: model.placeable.label,
+    label: handle.name ?? model.placeable.label,
     yPlates: handle.yPlates,
     rot: handle.rot,
     box: model.box,
@@ -312,14 +333,16 @@ export class Selection {
     if (!primary) return null;
     const box = unionBox(members.map((member) => member.box));
     const pivot = this.pivotWithin(() => box);
+    const grouping = views.grouping(this.picked);
     return {
       primary,
       members,
       box,
       tally: tallyOf(this.picked),
-      ...views.grouping(this.picked),
+      ...grouping,
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
+      labels: views.labels(this.picked, grouping),
     };
   }
 

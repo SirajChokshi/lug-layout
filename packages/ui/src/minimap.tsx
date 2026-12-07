@@ -331,7 +331,8 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      camera.lookAt(target[0], target[1], true);
+      camera.setHeld(true);
+      camera.goTo(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
@@ -343,6 +344,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       if (dragging !== event.pointerId) return;
       dragging = null;
       canvas.releasePointerCapture(event.pointerId);
+      camera.setHeld(false);
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -370,6 +372,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     return () => {
       cancelAnimationFrame(frame);
       resizes.disconnect();
+      if (dragging !== null) camera.setHeld(false);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);

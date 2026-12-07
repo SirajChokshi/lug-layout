@@ -1,0 +1,40 @@
+{
+  "format": "brr.shard",
+  "placements": [
+    {
+      "color": 0,
+      "ref": "import:b7d5647ec23d60867f57ed036a95f26968d4cbae11fe9edfc1b3c99af616c28b",
+      "rot": 0,
+      "x": -200,
+      "yPlates": 0,
+      "z": 400
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": -200,
+      "yPlates": 0,
+      "z": 2300
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": -200,
+      "yPlates": 0,
+      "z": 2700
+    },
+    {
+      "color": 0,
+      "ref": "import:c0ff36eff4827c6e9ad4645e33aff44dc2bcd97f8d183af41aec7029a8c5a4d9",
+      "rot": 0,
+      "x": -220,
+      "yPlates": 0,
+      "z": 1000
+    }
+  ],
+  "schemaVersion": 2,
+  "superChunk": [-1, 0],
+  "track": []
+}

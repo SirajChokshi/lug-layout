@@ -17,7 +17,7 @@ import { expect, it } from "vitest";
 import catalogJson from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import { CLOSURE_BUDGET } from "./closure.ts";
 import { drawingKit } from "./drawing-kit.ts";
-import { arranged, type TrackArrangement } from "./track-arrangement.ts";
+import { arranged, arrangementSpan, type TrackArrangement } from "./track-arrangement.ts";
 import {
   crossingOf,
   crossoverBlueprint,
@@ -219,6 +219,30 @@ it("builds a crossover from either hand's switch whose second switch sits on a p
       ),
     ).toEqual([]);
   }
+});
+
+it("spans a passing siding of each size along its one line exactly as far as the straights it replaces in a run, and a crossover along two lines, its first as far as the straights it replaces there", () => {
+  for (let size = 0; size < SIZES; size++) {
+    const siding = arranged(
+      passingSidingBlueprint(kit, RIGHT, LEFT, size, CLOSURE_BUDGET),
+      indexOf,
+    );
+    const span = arrangementSpan(siding);
+    const replaced = insertedInRun(siding)?.replaced ?? 0;
+
+    expect(span).toEqual({
+      firstLine: replaced * Number(kit.straightStuds),
+      whole: replaced * Number(kit.straightStuds),
+      lines: 1,
+    });
+  }
+  const crossover = arranged(crossoverBlueprint(kit, RIGHT), indexOf);
+  const span = arrangementSpan(crossover);
+  const replacedOnOneLine = insertedInRun(crossover)?.replaced ?? 0;
+
+  expect(span?.lines).toBe(2);
+  expect(span?.firstLine).toBe(replacedOnOneLine * Number(kit.straightStuds));
+  expect(span?.whole).toBeGreaterThan(span?.firstLine ?? Infinity);
 });
 
 it("closes a reversing loop from a switch's straight exit back into its branch, leaving one open end at its points", () => {
