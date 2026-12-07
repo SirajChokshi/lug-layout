@@ -4266,7 +4266,7 @@ const needsItsModelFile: ReadonlyArray<{
       const wagons = await importUserFile(
         editor,
         "my-container-and-tank-wagons.ldr",
-        await readFile(MY_WAGONS),
+        await myWagons(),
       );
       await exportAndDeliver();
       expect(await editor.newWorld("Second")).toBe(true);
