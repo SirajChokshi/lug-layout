@@ -77,7 +77,7 @@ function compiledManifest() {
     trackShapes: [],
     tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },
-    compiler: null as { file?: string; unofficialAllowlist: string[]; cavityProbe: string } | null,
+    compiler: null as { unofficialAllowlist: string[]; cavityProbe: string } | null,
     crosswalk: { file: "crosswalk.json" },
     partTable: { file: "parts.json" },
     creditTable: { file: "credits.json" },
@@ -306,15 +306,11 @@ async function publish(edit: (bundle: CompiledBundle) => void) {
   return { directory, published: await publishBundle(directory, inputs) };
 }
 
-const COMPILER_FILE = "compiler.wasm";
-
 function withCompiler(bundle: CompiledBundle): ReturnType<typeof sectionVocabulary> {
   bundle.manifest.compiler = {
-    file: COMPILER_FILE,
     unofficialAllowlist: [],
     cavityProbe: "p/stud.dat",
   };
-  bundle.files.set(COMPILER_FILE, Buffer.from("compiler bytes"));
   const vocabulary = sectionVocabulary();
   bundle.vocabulary = vocabulary;
   return vocabulary;
@@ -692,7 +688,7 @@ describe("publishBundle", () => {
 
   it("publishes the section vocabulary byte for byte as its own content-addressed asset, which the manifest references with its SHA-256", async () => {
     const { directory, published } = await publish(withCompiler);
-    expect(published.files).toBe(15);
+    expect(published.files).toBe(14);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const { file, sha256 } = manifest.compiler.sectionVocabulary;
     expect(file).toMatch(/^section-vocabulary\.[0-9a-f]{16}\.json$/u);

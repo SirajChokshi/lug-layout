@@ -1164,7 +1164,6 @@ export const LibraryFilesFile = v.strictObject({
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
 export const BundleCompiler = v.object({
-  file: v.optional(v.string()),
   unofficialAllowlist: v.array(v.string()),
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
