@@ -1520,6 +1520,7 @@ interface TrackSkip {
 
 const NO_TRACK_SKIP: TrackSkip = { moving: new Set(), owners: new Set() };
 const NO_RIDING_TRAINS: ReadonlySet<ConsistHandle> = new Set();
+const NOTHING_RIDES: RidingTrains = { trains: [], block: null };
 const HALF_TURN_RADIANS = Math.PI;
 const GROUP_JOIN_TRIES = 2;
 
@@ -2147,6 +2148,13 @@ function writePlanarMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): v
   out.toZ = after.z * STUD_LDU;
 }
 
+function movingPieceMember(pieces: ReadonlyArray<PieceMember>, placement: number): number | null {
+  for (let member = 0; member < pieces.length; member++) {
+    if (pieces[member]?.index === placement) return member;
+  }
+  return null;
+}
+
 function addedTrains(edit: AppliedEdit): ReadonlyArray<ConsistHandle> {
   return edit.consists.flatMap((change) =>
     change.added && !change.ridesAlong ? [change.added] : [],
@@ -2617,8 +2625,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly carriedHeldBox = new Float64Array(BOX_FLOATS);
   private readonly carriedJoinBox = new Float64Array(BOX_FLOATS);
   private readonly boxedPlacements: number[] = [];
-  private readonly ridingMovingPieces = new Map<number, number>();
-  private readonly ridingCarriers = new Map<number, number>();
   private ghostRot = 0;
   private placeRot = 0;
   private readonly heldTurns = new Map<string, number>();
@@ -9791,29 +9797,32 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private carrierMember(
+    models: ReadonlyArray<PlacedModel>,
+    laid: number,
+    placement: number,
+  ): number | null {
+    for (let member = 0; member < models.length; member++) {
+      const model = models[member];
+      const range = model ? this.trackWorld.carriedRange(model) : null;
+      if (range && placement >= laid + range[0] && placement < laid + range[1]) return member;
+    }
+    return null;
+  }
+
   private ridingTrains(
     chosen: ReadonlyArray<ConsistHandle>,
     models: ReadonlyArray<PlacedModel>,
     pieces: ReadonlyArray<PieceMember>,
     action: GroupAction,
   ): RidingTrains {
+    const trains = this.railYard.trains();
+    if (trains.length === 0) return NOTHING_RIDES;
     const rails = this.railYard.rails();
     const laid = this.trackWorld.pieceCount;
-    const movingPieces = this.ridingMovingPieces;
-    movingPieces.clear();
-    pieces.forEach(({ index }, member) => {
-      if (index !== null) movingPieces.set(index, member);
-    });
-    const carriers = this.ridingCarriers;
-    carriers.clear();
-    models.forEach((model, member) => {
-      const range = this.trackWorld.carriedRange(model);
-      if (!range) return;
-      for (let p = laid + range[0]; p < laid + range[1]; p++) carriers.set(p, member);
-    });
     const verb = ACTION_VERBS[action];
     const riding: RidingTrain[] = [];
-    for (const { handle } of this.railYard.trains()) {
+    for (const { handle } of trains) {
       const seat = this.railYard.seatOf(handle);
       const ref = this.consistRefs.get(handle);
       if (!seat || !ref) continue;
@@ -9821,7 +9830,12 @@ export class Editor implements IEditor, IEditedWorld {
       let moving = 0;
       let firstMoving: number | null = null;
       for (const placement of seat.pieces) {
-        if (!movingPieces.has(placement) && !carriers.has(placement)) continue;
+        if (
+          movingPieceMember(pieces, placement) === null &&
+          this.carrierMember(models, laid, placement) === null
+        ) {
+          continue;
+        }
         moving++;
         firstMoving ??= placement;
       }
@@ -9834,8 +9848,8 @@ export class Editor implements IEditor, IEditedWorld {
         seat,
         label,
         selected,
-        piece: movingPieces.get(head) ?? null,
-        carrier: carriers.get(head) ?? null,
+        piece: movingPieceMember(pieces, head),
+        carrier: this.carrierMember(models, laid, head),
       };
       if (action === "delete" && selected) {
         riding.push(train);
@@ -9850,7 +9864,9 @@ export class Editor implements IEditor, IEditedWorld {
         return { trains: riding, block: this.trainRefusal(handle, seat, reason) };
       }
       const takeAlong = `Select ${label} too to ${ACTION_NAMES[action]} them together, or move it along the rails first.`;
-      const carrier = firstMoving === null ? undefined : models[carriers.get(firstMoving) ?? -1];
+      const carrierIndex =
+        firstMoving === null ? null : this.carrierMember(models, laid, firstMoving);
+      const carrier = carrierIndex === null ? undefined : models[carrierIndex];
       if (carrier) {
         const reason = `${carrier.placeable.label}: ${label} stands on its track, so ${verb} it would leave the train off the rails. ${takeAlong}`;
         return { trains: riding, block: refusedAt(carrier.placeable.id, carrier.handle, reason) };
@@ -9958,7 +9974,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private ridingRefusal(edit: GroupEdit, targets: GroupTargets): RefusedClick | null {
-    if (edit.action === "delete") return null;
+    if (edit.action === "delete" || edit.trains.length === 0) return null;
     const track = this.trackWorld.drawing();
     const moving = this.ridingPieces;
     moving.clear();
