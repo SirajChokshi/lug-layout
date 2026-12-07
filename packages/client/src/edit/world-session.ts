@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_WORLD_DOCUMENT,
   IMPORT_REF_PREFIX,
+  MANIFEST_FILE,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   canonicalJson,
@@ -352,6 +353,21 @@ export interface WorldLoadReport {
   readonly unloaded: { readonly counts: UnloadedCounts; readonly text: string } | null;
 }
 
+export interface UnloadedItems {
+  readonly count: number;
+  readonly parts: string;
+}
+
+export interface HeldMemberFile {
+  readonly issues: ReadonlyArray<Issue>;
+  readonly unloaded: UnloadedItems | null;
+  readonly unloadedTrack: UnloadedItems | null;
+}
+
+type LeftUnloaded = Omit<HeldMemberFile, "issues">;
+
+const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   loadReport(): WorldLoadReport;
@@ -373,6 +389,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -394,6 +411,7 @@ export interface IWorldFiles {
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
   openPlan(file: ModelFileInput): Promise<boolean>;
+  addToWorld(file: ModelFileInput): Promise<boolean>;
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null>;
   placeKit(id: string): Promise<boolean>;
   addKitFile(bytes: Uint8Array): Promise<boolean>;
@@ -445,6 +463,7 @@ const FILE_ACTIONS = {
   "opening the plan": { name: "Open the plan file", done: "Opened plan file" },
   "saving the kit": { name: "Save the kit", done: "Saved kit" },
   "placing the kit": { name: "Place the kit", done: "Holding kit" },
+  "adding to this world": { name: "Add to this world", done: "Holding" },
   "adding the kit": { name: "Add the kit file", done: "Added kit" },
   "downloading the kit": { name: "Download the kit", done: "Downloaded kit" },
   "removing the kit": { name: "Remove the kit", done: "Removed kit" },
@@ -607,6 +626,94 @@ function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
       owned(piece) ? [{ path: `${path}.track.${i}`, message: UNKEPT_TAGS }] : [],
     );
   });
+}
+
+interface CarriedPlan {
+  readonly name: string;
+  readonly tables: number;
+}
+
+interface MemberFile {
+  readonly name: string;
+  readonly bundleVersion: string;
+  readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly imports: ReadonlyArray<ImportedFile>;
+  readonly vehicleFiles: ReadonlyArray<ImportedFile>;
+  readonly trains: ReadonlyArray<ConsistRecordV1>;
+  readonly notes: number;
+  readonly plans: ReadonlyArray<CarriedPlan>;
+}
+
+const PLAN_ARCHIVE_SUFFIX = /(?:\.brrplan)?\.zip$/iu;
+const NOT_A_PLAN = `${MANIFEST_FILE}.format`;
+
+function planFileName(fileName: string, plan: PlanRecordV2): string {
+  const stem = fileName.replace(PLAN_ARCHIVE_SUFFIX, "").trim();
+  return decode(WorldName, stem, "name").ok ? stem : plan.name;
+}
+
+function countedText(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function joinedList(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function planLeftBehind({ name, tables }: CarriedPlan): string {
+  return tables === 0
+    ? `the room of ${name}`
+    : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
+}
+
+function cantLoad(items: UnloadedItems | null, one: string, many: string): ReadonlyArray<string> {
+  return items === null
+    ? []
+    : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
+}
+
+function leftBehindText(
+  member: MemberFile,
+  trains: ReadonlyArray<string>,
+  { unloaded, unloadedTrack }: LeftUnloaded,
+): string | null {
+  const left = [
+    ...cantLoad(unloaded, "placement", "placements"),
+    ...cantLoad(unloadedTrack, "track piece", "track pieces"),
+    ...(trains.length === 0
+      ? []
+      : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
+    ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
+    ...member.plans.map(planLeftBehind),
+  ];
+  if (left.length === 0) return null;
+  const reset =
+    trains.length === 0
+      ? ""
+      : ` Set ${trains.length === 1 ? "the train" : "the trains"} on the rails again once it's placed.`;
+  return `${member.name} is held without ${joinedList(left)}.${reset}`;
+}
+
+function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
+  const unkept = unkeptTagIssues(shards);
+  if (unkept.length > 0) throw new Error(issueText(unkept));
+  const plans = planStateOf(manifest);
+  if (!plans.ok) throw new Error(issueText(plans.issues));
+  const placed = referencedImports(shards, []);
+  return {
+    name: manifest.name,
+    bundleVersion: manifest.bundleVersion,
+    shards,
+    imports: imports.filter((file) => placed.has(file.sha256)),
+    vehicleFiles: imports.filter((file) => !placed.has(file.sha256)),
+    trains: manifest.consists ?? [],
+    notes: worldNotes(notes).length,
+    plans: plans.value.regions.map(({ name, footprint }) => ({
+      name,
+      tables: footprint.tables.length,
+    })),
+  };
 }
 
 const KIT_LEAVES = "a kit carries parts and track only";
@@ -2560,6 +2667,71 @@ export class WorldSession implements IWorldSession {
       },
       true,
     );
+  }
+
+  addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+    return this.fileAction(
+      "adding to this world",
+      async () => {
+        const member = await this.memberFile(name, bytes);
+        let unloaded = NOTHING_UNLOADED;
+        await this.placeCarried(
+          member.bundleVersion,
+          member.shards,
+          member.imports,
+          `${member.name} is held`,
+          async () => {
+            const { issues, ...left } = await this.editedWorld().holdMemberFile(
+              member.name,
+              member.shards,
+            );
+            unloaded = left;
+            return issues;
+          },
+        );
+        const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);
+        const leftBehind = leftBehindText(member, trains, unloaded);
+        this.update({ fileNote: leftBehind });
+        if (leftBehind !== null) this.reportHeldWithout(member.name, leftBehind);
+      },
+      true,
+    );
+  }
+
+  private reportHeldWithout(name: string, leftBehind: string): void {
+    this.reportDone(
+      FILE_ACTIONS["adding to this world"],
+      quotedName(name),
+      [
+        {
+          kind: "extension",
+          code: CHANGE.held,
+          subjects: [{ kind: SUBJECT.world, id: name, name }],
+        },
+      ],
+      [{ code: REASON.explained, subjects: [], detail: leftBehind }],
+    );
+  }
+
+  private async memberFile(fileName: string, bytes: Uint8Array): Promise<MemberFile> {
+    const world = await this.repository.readArchive(bytes);
+    if (world.ok) return memberWorld(world.value);
+    const plan = await this.repository.readPlanArchive(bytes);
+    if (plan.ok) {
+      const { manifest, imports } = plan.value;
+      return {
+        name: planFileName(fileName, manifest.plan),
+        bundleVersion: manifest.bundleVersion,
+        shards: plan.value.shards.map(migrateShardV1),
+        imports,
+        vehicleFiles: [],
+        trains: [],
+        notes: 0,
+        plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
+      };
+    }
+    const claimsPlan = !plan.issues.some((issue) => issue.path === NOT_A_PLAN);
+    throw new Error(issueText(claimsPlan ? plan.issues : world.issues));
   }
 
   private adoptWorldSheets(sheets: ReadonlyArray<PlanSheetsV2>): void {
