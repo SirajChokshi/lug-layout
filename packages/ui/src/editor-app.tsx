@@ -222,6 +222,8 @@ function CameraState({
     element.dataset["glideSettled"] = glideSettled ? "true" : "false";
     let renderedFrames = editor.renderedFrames();
     element.dataset["renderedFrames"] = String(renderedFrames);
+    let frameOwed = editor.frameOwed();
+    element.dataset["frameOwed"] = frameOwed ? "true" : "false";
     camera.onGlideStart(() => {
       if (!glideSettled) return;
       glideSettled = false;
@@ -240,6 +242,10 @@ function CameraState({
       if (editor.renderedFrames() !== renderedFrames) {
         renderedFrames = editor.renderedFrames();
         element.dataset["renderedFrames"] = String(renderedFrames);
+      }
+      if (editor.frameOwed() !== frameOwed) {
+        frameOwed = !frameOwed;
+        element.dataset["frameOwed"] = frameOwed ? "true" : "false";
       }
       frame = requestAnimationFrame(publish);
     };

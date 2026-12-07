@@ -971,6 +971,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
+  frameOwed(): boolean;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   chooseTrackBrush(brush: string): void;
@@ -3127,6 +3128,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   renderedFrames(): number {
     return this.frames.renderedFrames();
+  }
+
+  frameOwed(): boolean {
+    return this.frames.frameOwed();
   }
 
   subscribeFrameStats(listener: () => void): () => void {

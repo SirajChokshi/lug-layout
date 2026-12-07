@@ -202,6 +202,26 @@ describe("editor frame loop", () => {
     });
   });
 
+  it("owes a frame while the backend needs one, while a timed frame is pending, and while it waits on the GPU for one, and none once that frame is drawn and presented", async () => {
+    const { loop, backend, frame } = await pastFirstFrame();
+    const owed: boolean[] = [loop.frameOwed()];
+
+    backend.needed = true;
+    owed.push(loop.frameOwed());
+    backend.needed = false;
+    backend.holdGpu = true;
+    loop.timeNextFrame(() => {});
+    owed.push(loop.frameOwed());
+    frame();
+    await settle();
+    owed.push(loop.frameOwed());
+    backend.releaseGpu();
+    await settle();
+    owed.push(loop.frameOwed());
+
+    expect(owed).toEqual([false, true, true, true, false]);
+  });
+
   it("schedules the next frame at once after a steady frame, and only after the GPU wait resolves after a timed one", async () => {
     const { loop, backend, start, frame, isScheduled } = preparedLoop();
     backend.holdGpu = true;
