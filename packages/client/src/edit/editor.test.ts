@@ -14318,6 +14318,79 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
+const MY_TURNED_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const MY_LOOSE_TECHNIC_BRICK = moduleFile("my-loose-technic-brick.ldr", [
+  "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const PINLESS_EDGE_BRICK_Z = MY_PINNED_MODULE_AT - 120;
+const BESIDE_THE_PINNED_EDGE_X = MY_MODULES_JOINED_AT - 290;
+const BESIDE_THE_EMPTY_EDGE_X = MY_MODULES_JOINED_AT + 290;
+
+function againstPinlessEdge(x: number): LatticePose {
+  return { x: x + STUD / 2, z: PINLESS_EDGE_BRICK_Z, yPlates: 0, rot: 0 };
+}
+
+it("offers no pin for a hole a neighbour's pin already fills from the other end of its bore, and still offers one for the same hole left empty: a user's loose Technic brick held against each edge brick of a user's pinless module sitting on a user's pinned module's pins", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_TURNED_PINLESS_MODULE);
+  const brick = await importUserFile(editor, "my-loose-technic-brick.ldr", MY_LOOSE_TECHNIC_BRICK);
+  const place = placer(editor, backend);
+  await place(pinned, MY_PINNED_MODULE_AT, MY_PINNED_MODULE_AT);
+  await place(pinless, MY_MODULES_JOINED_AT, MY_PINNED_MODULE_AT);
+  const poses = posesOf(editor);
+  await chosen(editor, brick);
+  editor.setPlacementMode("precise");
+  const heldAgainst = async (x: number) => {
+    backend.aim(x, PINLESS_EDGE_BRICK_Z);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement;
+    return {
+      pose: placement?.pose,
+      bridges: (placement?.bridges ?? []).map(({ pin, holes, partners, waiting }) => ({
+        fits: pin !== null,
+        holes,
+        partners: partners.map(({ label, pose }) => `${label} at ${pose.x},${pose.z}`),
+        waiting,
+      })),
+    };
+  };
+  const empty = await vi.waitFor(
+    async () => {
+      const held = await heldAgainst(BESIDE_THE_EMPTY_EDGE_X);
+      expect(held.bridges).toEqual([expect.objectContaining({ waiting: false })]);
+      return held;
+    },
+    { timeout: 30_000 },
+  );
+  const filled = await heldAgainst(BESIDE_THE_PINNED_EDGE_X);
+
+  expect({ poses, empty, filled }).toEqual({
+    poses: [
+      `${pinned} ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT} y0`,
+      `${pinless} ${MY_MODULES_JOINED_AT},${MY_PINNED_MODULE_AT} y0`,
+    ].toSorted(),
+    empty: {
+      pose: againstPinlessEdge(BESIDE_THE_EMPTY_EDGE_X),
+      bridges: [
+        {
+          fits: true,
+          holes: 1,
+          partners: [`my-pinless-module.ldr at ${MY_MODULES_JOINED_AT},${MY_PINNED_MODULE_AT}`],
+          waiting: false,
+        },
+      ],
+    },
+    filled: { pose: againstPinlessEdge(BESIDE_THE_PINNED_EDGE_X), bridges: [] },
+  });
+}, 120_000);
+
 const TWO_ROW_HOLE_MODULE = "two-row-hole-module.ldr";
 const ONE_ROW_HOLE_MODULE = "one-row-hole-module.ldr";
 const SMOOTH_STEP = "smooth-step.ldr";
