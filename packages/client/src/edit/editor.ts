@@ -3042,6 +3042,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: boolean;
     groupRefusal: string | null;
     groupPlan: ReadonlyArray<HeldPlanHint>;
+    groupPlacement: PlacementHover | null;
     filling: boolean;
     settled: boolean;
     placementMode: PlacementMode | null;
@@ -3056,6 +3057,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: false,
     groupRefusal: null,
     groupPlan: NO_HELD_PLAN_HINTS,
+    groupPlacement: null,
     filling: false,
     settled: false,
     placementMode: null,
@@ -3582,6 +3584,8 @@ export class Editor implements IEditor, IEditedWorld {
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const groupPlan =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.plan : NO_HELD_PLAN_HINTS;
+    const groupPlacement =
+      gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
     const filling = fillDraft !== null;
     const shown = this.verdictShownFor;
     if (
@@ -3593,6 +3597,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
       shown.groupPlan === groupPlan &&
+      shown.groupPlacement === groupPlacement &&
       shown.filling === filling &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
@@ -3609,6 +3614,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
     shown.groupPlan = groupPlan;
+    shown.groupPlacement = groupPlacement;
     shown.filling = filling;
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
