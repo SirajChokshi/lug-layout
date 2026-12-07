@@ -19,9 +19,25 @@ const IDENTITY_ROTATION = "1 0 0 0 1 0 0 0 1";
 const INHERITED_COLOUR = 16;
 export const FRAME_ORIGIN_META = "0 !BRR FRAME ORIGIN";
 const NAME_DIGITS = 16;
+const WRAPPER_FILE = /^[ \t]*0[ \t]+FILE[ \t]+brr-frame-[0-9a-f]+-\S+\.ldr[ \t]*$/u;
+const WRAPPER_OFFSET =
+  /^[ \t]*0[ \t]+.+?, (?<x>\S+) (?<y>\S+) (?<z>\S+) LDU from its own origin[ \t]*$/u;
+const WRAPPER_HEAD_LINES = 4;
+const WRAPPER_META_LINE = 3;
 
 function ldu(sixteenths: number): string {
   return String(sixteenths / SIXTEENTHS_PER_LDU + 0);
+}
+
+export function originFramedOffsetLdu(text: string): [number, number, number] | null {
+  const head = text.split(/\r?\n/u, WRAPPER_HEAD_LINES);
+  if (!WRAPPER_FILE.test(head[0] ?? "")) return null;
+  if (head[WRAPPER_META_LINE]?.trim() !== FRAME_ORIGIN_META) return null;
+  const groups = WRAPPER_OFFSET.exec(head[1] ?? "")?.groups;
+  const x = Number(groups?.["x"]);
+  const y = Number(groups?.["y"]);
+  const z = Number(groups?.["z"]);
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? [x, y, z] : null;
 }
 
 function section(name: string, text: string): ReadonlyArray<string> {

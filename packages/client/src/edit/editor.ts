@@ -5680,6 +5680,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.ray,
       this.seatSight,
       this.assistLdu,
+      RESTS_ON_TABLE_Y_PLATES,
       this.frameOffset,
       this.frameSeat,
       pegsAndHolesOnly ? this.isStudShape : undefined,

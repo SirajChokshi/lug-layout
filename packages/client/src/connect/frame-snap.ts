@@ -70,6 +70,11 @@ function lattice(value: number, step: number): number {
   return ((value % step) + step) % step;
 }
 
+function nearestToZero(value: number, step: number): number {
+  const remainder = lattice(value, step);
+  return remainder > step / 2 ? remainder - step : remainder;
+}
+
 function stepAlong(axis: number, dimension: number): number {
   return axisDimension(axis) === dimension ? axisSign(axis) : 0;
 }
@@ -101,7 +106,7 @@ export function frameOffsetKey(offset: ArrayLike<number>): string {
 
 export function addFrameOffsets(a: ArrayLike<number>, b: ArrayLike<number>, out: Int32Array): void {
   for (let d = 0; d < VECTOR_INTS; d++) {
-    out[d] = lattice((a[d] ?? 0) + (b[d] ?? 0), LATTICE_SIXTEENTHS[d] ?? 1);
+    out[d] = nearestToZero((a[d] ?? 0) + (b[d] ?? 0), LATTICE_SIXTEENTHS[d] ?? 1);
   }
 }
 
@@ -122,9 +127,60 @@ export class FrameSnap {
     ray: Float64Array,
     sight: SeatSight,
     reachLdu: number,
+    tableYPlates: number,
     out: Int32Array,
     seat: Int32Array,
     skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
+  ): boolean {
+    const tableSixteenths = tableYPlates * PLATE_SIXTEENTHS;
+    return (
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        true,
+        out,
+        seat,
+        skipsMale,
+      ) ||
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        false,
+        out,
+        seat,
+        skipsMale,
+      )
+    );
+  }
+
+  private scan(
+    held: ModelConnectors,
+    rot: Rot90,
+    models: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
+    count: number,
+    ray: Float64Array,
+    sight: SeatSight,
+    reachLdu: number,
+    tableSixteenths: number,
+    skipsBelowTable: boolean,
+    out: Int32Array,
+    seat: Int32Array,
+    skipsMale: (shape: number) => boolean,
   ): boolean {
     const heldSeatsMale = hasSeatingMale(held, skipsMale);
     const heldSeatsFemale = hasFemale(held);
@@ -183,6 +239,7 @@ export class FrameSnap {
           this.turn(held, i, cos, sin);
           const tx = sx - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0);
           const ty = sy - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0);
+          if (skipsBelowTable && ty < tableSixteenths) continue;
           const tz = sz - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0);
           candidates++;
           if (candidates === 2) {
@@ -205,9 +262,9 @@ export class FrameSnap {
           this.candidateOrigin[X] = tx;
           this.candidateOrigin[Y] = ty;
           this.candidateOrigin[Z] = tz;
-          const ox = lattice(cos * tx - sin * tz, STUD_SIXTEENTHS);
-          const oy = lattice(ty, PLATE_SIXTEENTHS);
-          const oz = lattice(sin * tx + cos * tz, STUD_SIXTEENTHS);
+          const ox = nearestToZero(cos * tx - sin * tz, STUD_SIXTEENTHS);
+          const oy = nearestToZero(ty, PLATE_SIXTEENTHS);
+          const oz = nearestToZero(sin * tx + cos * tz, STUD_SIXTEENTHS);
           this.candidate[X] = ox;
           this.candidate[Y] = oy;
           this.candidate[Z] = oz;

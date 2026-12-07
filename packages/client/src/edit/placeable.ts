@@ -100,6 +100,7 @@ export interface RestTie {
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
+export const NO_VARIANT_OFFSET: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
 };
@@ -619,6 +620,7 @@ export function modelFrameShift(
   lattice: PartModelLattice,
   cells: ModelCells,
   restingOn: number,
+  variantOffset: Vec3,
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
@@ -628,8 +630,8 @@ export function modelFrameShift(
     minZ: lattice.aabbMin[2],
     maxZ: lattice.aabbMax[2],
   };
-  const centreX = (plan.minX + plan.maxX) / 2 + shiftX;
-  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ;
+  const centreX = (plan.minX + plan.maxX) / 2 + shiftX - variantOffset[0];
+  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ - variantOffset[2];
   return [shiftX - pivotOnStudCorner(centreX), -restingOn, shiftZ - pivotOnStudCorner(centreZ)];
 }
 
@@ -715,6 +717,7 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  variantOffset: Vec3 = NO_VARIANT_OFFSET,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
@@ -725,7 +728,7 @@ export function modelPlaceable(
     parts,
     cells,
   );
-  const shift = modelFrameShift(lattice, cells, rest.restingOn);
+  const shift = modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);
