@@ -266,11 +266,13 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   };
 
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
+    void editor.exportWorld().then((exported) => {
+      downloadBlob(
+        exported.fileName,
+        new Blob([exported.bytes.slice()], { type: "application/zip" }),
       );
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -486,6 +488,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       )}
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {snapshot.fileNote !== null && <p className="world-note">{snapshot.fileNote}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );

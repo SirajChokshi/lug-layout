@@ -11,7 +11,6 @@ use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::studio::read_io;
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
@@ -24,9 +23,14 @@ use brick_ldraw::model::{bake_model_with, submodel_index, BakeOptions, ModelInst
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::mesh::WELD_EPSILON_LDU;
+#[cfg(feature = "studio")]
+use brick_studio::read_io;
 
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
+#[cfg(not(feature = "studio"))]
+const WITHOUT_STUDIO: &str =
+    "this compiler module was built without the Studio reader (the studio feature)";
 const PIPELINE_ONLY_SOURCES: &str =
     "third-party curve sources are measured only by the asset pipeline";
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
@@ -150,9 +154,14 @@ impl Session {
                 },
                 body,
             ),
+            #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
+            }),
+            #[cfg(not(feature = "studio"))]
+            Operation::ReadStudio {} => Ok(Reply::Error {
+                message: WITHOUT_STUDIO.to_string(),
             }),
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
