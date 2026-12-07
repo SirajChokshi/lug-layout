@@ -19508,9 +19508,21 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   expect(clicked).toBe(0);
 }, 120_000);
 
-const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check ${GANTRY_SIDING} against the track laid there…`;
+const ARCH_SIDING = "my-arch-siding.ldr";
+
+function archSidingFile(): Uint8Array {
+  return userRoadFile(ARCH_SIDING, [
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 4 350 -8 20 1 0 0 0 1 0 0 0 1 3024.dat",
+    "1 4 350 -8 80 1 0 0 0 1 0 0 0 1 3024.dat",
+    "1 4 350 -32 50 0 0 1 0 1 0 -1 0 0 3659.dat",
+  ]);
+}
+
+const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check ${ARCH_SIDING} against the track laid there…`;
 const STRAIGHT_DID_NOT_LOAD =
-  /^my-gantry-siding\.ldr can't be checked against the track laid there: 74746 .+'s shape didn't load\.$/u;
+  /^my-arch-siding\.ldr can't be checked against the track laid there: 74746 .+'s shape didn't load\.$/u;
 const SHAPE_ARRIVES_MS = 10_000;
 const SIDING_OWN_JOINT = 1;
 const SIDING_RUN_JOINT = 1;
@@ -19521,24 +19533,29 @@ async function straightMeshPath(): Promise<string> {
   return path;
 }
 
-async function gantrySidingBesideRun(fetcher: IAssetFetcher, imported: () => void) {
+async function sidingBesideRun(
+  name: string,
+  bytes: Uint8Array,
+  fetcher: IAssetFetcher,
+  imported: () => void,
+) {
   const started = await startEditor([], fetcher, [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
   });
   const { editor, backend } = started;
-  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
+  const file = await importUserFile(editor, name, bytes);
   imported();
   trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
   editor.chooseItem(null);
   return { ...started, file, runJoins: editor.snapshot().track?.joins ?? 0 };
 }
 
-async function gantrySidingBesideWithheldRun() {
+async function sidingBesideWithheldRun(name: string, bytes: Uint8Array) {
   const straight = await straightMeshPath();
   const gate = new PathGate(new BundleDirectoryFetcher(), new Set());
-  const started = await gantrySidingBesideRun(gate, () => {
+  const started = await sidingBesideRun(name, bytes, gate, () => {
     gate.close((path) => path === straight);
   });
   return { ...started, gate };
@@ -19557,7 +19574,10 @@ function heldAtJoin(editor: IEditor): boolean {
 }
 
 it("places a user's file held onto laid track whose straight's shape is still loading from the click made meanwhile, once, when the shape arrives, and says until then that it waits for that shape", async () => {
-  const { editor, backend, frame, file, runJoins, gate } = await gantrySidingBesideWithheldRun();
+  const { editor, backend, frame, file, runJoins, gate } = await sidingBesideWithheldRun(
+    ARCH_SIDING,
+    archSidingFile(),
+  );
   await chosen(editor, file);
   backend.aim(STUD, STUD);
   editor.pointerMove(0, 0);
@@ -19583,7 +19603,9 @@ it("places a user's file held onto laid track whose straight's shape is still lo
 it("refuses a user's file held onto laid track whose straight's shape didn't load, saying so, and a click places nothing", async () => {
   const straight = await straightMeshPath();
   let lost = false;
-  const { editor, backend, frame, file } = await gantrySidingBesideRun(
+  const { editor, backend, frame, file } = await sidingBesideRun(
+    ARCH_SIDING,
+    archSidingFile(),
     new InFlightFetcher(new BundleDirectoryFetcher(), (path) => lost && path === straight),
     () => {
       lost = true;
@@ -19608,7 +19630,9 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
 }, 120_000);
 
 it("constructs no typed array once warm while a user's file is held joined to laid track and judged against it by the parts' solids", async () => {
-  const { editor, backend, frame, file } = await gantrySidingBesideRun(
+  const { editor, backend, frame, file } = await sidingBesideRun(
+    ARCH_SIDING,
+    archSidingFile(),
     new BundleDirectoryFetcher(),
     () => undefined,
   );
@@ -19647,8 +19671,12 @@ function sidingAtJoin(file: string): string {
 describe("a paste or a move of a user's file onto laid track whose straight's shape is still loading", () => {
   const FAR_Z = 40 * STUD;
 
-  const outcome = async (action: "paste" | "move") => {
-    const { editor, backend, file, gate } = await gantrySidingBesideWithheldRun();
+  const outcome = async (
+    action: "paste" | "move",
+    name = ARCH_SIDING,
+    bytes = archSidingFile(),
+  ) => {
+    const { editor, backend, file, gate } = await sidingBesideWithheldRun(name, bytes);
     await placer(editor, backend)(file, 0, FAR_Z);
     const before = groupOutcome(editor);
     selectAt(editor, backend, 0, FAR_Z);
@@ -19700,6 +19728,18 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       refusedClicks: 0,
     });
   }, 240_000);
+
+  it("lands a paste of a user's file whose plate rests beside the laid straight's rails at once, joined, without waiting for that straight's shape, since the straight's exact outline clears the plate", async () => {
+    const { file, before, meanwhile } = await outcome("paste", GANTRY_SIDING, gantrySidingFile());
+
+    expect(meanwhile).toEqual({
+      poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      joins: (before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 120_000);
 });
 
 const MY_CRANE_YARD = new URL(
