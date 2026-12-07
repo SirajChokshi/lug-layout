@@ -5024,7 +5024,7 @@ describe("a reopened world whose own models are still importing", () => {
     }).toEqual({ opened: false, world: "Kept", cottageImported: true, kept: [], exported: 0 });
   }, 240_000);
 
-  it("names a model refused while the world opens in the world's reopen outcome once every model is in, and exports its file with the world so it isn't lost", async () => {
+  it("names a model refused while the world opens once, by its file, in the world's reopen outcome once every model is in, and exports its file with the world so it isn't lost", async () => {
     const factory = new IDBFactory();
     const { cottage } = await authoredWorld(factory);
     const imports = Promise.withResolvers<void>();
@@ -5045,21 +5045,67 @@ describe("a reopened world whose own models are still importing", () => {
       .readArchive((await editor.exportWorld()).bytes);
     if (!archive.ok) throw new Error(issueText(archive.issues));
     const reopened = reopenedOf();
+    const byHash = `imported model ${cottage.slice("import:".length, "import:".length + 8)}`;
+    const namings = reopened
+      .flatMap((reported) => reported.outcome.reasons.map((reason) => reason.detail ?? ""))
+      .filter((detail) => detail.includes("my-cottage.mpd") || detail.includes(byHash))
+      .map((detail) => ({
+        byFile: detail.includes("my-cottage.mpd"),
+        byHash: detail.includes(byHash),
+      }));
 
     expect({
       atStart,
       reopened: reopened.length,
-      namesTheModel: reopened.some((reported) =>
-        reported.outcome.reasons.some((reason) => reason.detail?.includes("my-cottage.mpd")),
-      ),
+      namings,
       exported: archive.value.imports.map((file) => `import:${file.sha256}`),
       placed: archive.value.shards.flatMap((shard) => shard.placements).length,
     }).toEqual({
       atStart: { opening: { models: 1, imported: 0 }, reopened: 0 },
       reopened: 1,
-      namesTheModel: true,
+      namings: [{ byFile: true, byHash: false }],
       exported: [cottage],
       placed: 2,
+    });
+  }, 240_000);
+
+  it("reports a world that can't finish opening, because a model's import fails while it opens, as the reopen's outcome", async () => {
+    const factory = new IDBFactory();
+    await authoredWorld(factory);
+    const imports = Promise.withResolvers<void>();
+    const { editor, container } = await heldEditor(factory, imports.promise);
+    const outcomes = container.get(OUTCOMES);
+    const notices = container.get(NOTICES);
+    const refusedNow = () =>
+      outcomes.recent().filter(({ outcome }) => outcome.status === "refused");
+    const atStart = { opening: editor.snapshot().opening, refused: refusedNow().length };
+    imports.reject(new Error("the import worker stopped"));
+    await vi.waitFor(() => expect(refusedNow()).toHaveLength(1), { timeout: 60_000 });
+    const [told] = refusedNow();
+
+    expect({
+      atStart,
+      told: {
+        surface: told?.surface,
+        headline: told?.text.headline,
+        why: told?.outcome.reasons.map(({ detail }) => detail),
+      },
+      noticed: notices
+        .notices()
+        .filter(({ tone, text }) => tone === "error" && text.includes("couldn't finish opening"))
+        .length,
+      readOnly: editor.snapshot().readOnly,
+    }).toEqual({
+      atStart: { opening: { models: 1, imported: 0 }, refused: 0 },
+      told: {
+        surface: "document",
+        headline: "Reopen the world",
+        why: [
+          '"World 1" couldn\'t finish opening once its models were in (the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
+        ],
+      },
+      noticed: 1,
+      readOnly: true,
     });
   }, 240_000);
 

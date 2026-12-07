@@ -442,6 +442,7 @@ export interface IWorldFiles {
 
 export interface IWorldSession extends IWorldFiles {
   view(): WorldSessionView;
+  modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
   placementsEdited(edit: AppliedEdit): void;
@@ -498,6 +499,12 @@ const FILE_ACTIONS = {
 } as const satisfies Readonly<Record<string, OutcomeAction>>;
 
 type FileActionName = keyof typeof FILE_ACTIONS;
+
+interface WaitingOpenReport {
+  readonly action: OutcomeAction;
+  readonly object: string;
+  readonly report: () => void;
+}
 
 interface OpenedReport {
   readonly changes: ReadonlyArray<Change>;
@@ -891,7 +898,7 @@ export class WorldSession implements IWorldSession {
   private cameraSaveDueMs = 0;
   private fileQueue: Promise<void> = Promise.resolve();
   private openingModels: OpeningModels | null = null;
-  private openedWhenIn: ((skipped: ReadonlyArray<Reason>) => void) | null = null;
+  private openedWhenIn: WaitingOpenReport | null = null;
   private modelsIn: Promise<void> = Promise.resolve();
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
@@ -1008,15 +1015,24 @@ export class WorldSession implements IWorldSession {
     base: ReadonlyArray<Reason>,
     quiet: "canvas" | "document" = "document",
   ): void {
-    this.onceOpen((skipped) => {
-      const { changes, reasons, noted } = this.openedReport([...base, ...skipped]);
+    this.onceOpen(action, object, () => {
+      const { changes, reasons, noted } = this.openedReport(base);
       this.reportDone(action, object, changes, reasons, noted ? "document" : quiet);
     });
   }
 
-  private onceOpen(report: (skipped: ReadonlyArray<Reason>) => void): void {
-    if (this.openingModels === null) report([]);
-    else this.openedWhenIn = report;
+  private onceOpen(action: OutcomeAction, object: string, report: () => void): void {
+    if (this.openingModels === null) report();
+    else this.openedWhenIn = { action, object, report };
+  }
+
+  private openUnfinished(fileError: string): void {
+    const waiting = this.openedWhenIn;
+    this.openedWhenIn = null;
+    this.update({ fileError });
+    const action =
+      waiting === null ? FILE_ACTIONS.open : { ...waiting.action, object: waiting.object };
+    reportRefused(this.outcomes, action, failedBecause(fileError), "document");
   }
 
   private failed(action: FileActionName, fileError: string): void {
@@ -1026,6 +1042,10 @@ export class WorldSession implements IWorldSession {
 
   view(): WorldSessionView {
     return this.state;
+  }
+
+  modelFileName(sha256: string): string | null {
+    return (this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256))?.name ?? null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -1713,8 +1733,8 @@ export class WorldSession implements IWorldSession {
       await this.refreshWorlds();
       return;
     }
-    this.onceOpen((skipped) => {
-      const reopened = this.openedReport([reasonFor(REASON.historyAfterLoad), ...skipped]);
+    this.onceOpen(FILE_ACTIONS.reopen, quotedName(latest?.name ?? ""), () => {
+      const reopened = this.openedReport([reasonFor(REASON.historyAfterLoad)]);
       if (latest && (latest.placements + latest.track > 0 || reopened.noted)) {
         this.reportDone(
           FILE_ACTIONS.reopen,
@@ -2098,7 +2118,7 @@ export class WorldSession implements IWorldSession {
         this.ensureImports(unplaced, fileOf, kept, settle),
       ).catch((error: unknown) => {
         if (this.openingModels === opened) {
-          this.update({ fileError: unfinishedOpenText(manifest.name, error) });
+          this.openUnfinished(unfinishedOpenText(manifest.name, error));
         }
       }),
     );
@@ -2120,14 +2140,15 @@ export class WorldSession implements IWorldSession {
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
     this.openingModels = null;
-    const skipped =
-      opened.refusals.length > 0 ? skippedModelsText(manifest.name, opened.refusals) : null;
-    this.update({ opening: null, ...(skipped === null ? {} : { fileError: skipped }) });
-    const reportOpened = this.openedWhenIn;
+    this.update({
+      opening: null,
+      ...(opened.refusals.length > 0
+        ? { fileError: skippedModelsText(manifest.name, opened.refusals) }
+        : {}),
+    });
+    const waiting = this.openedWhenIn;
     this.openedWhenIn = null;
-    reportOpened?.(
-      skipped === null ? [] : [{ code: REASON.explained, subjects: [], detail: skipped }],
-    );
+    waiting?.report();
     this.syncUnsaved();
     if (this.unsavedContent() || this.cameraDirty) this.scheduleSave();
     await this.storeNumbers([...numbered, ...keptNumbered], manifest.name);
@@ -2492,15 +2513,10 @@ export class WorldSession implements IWorldSession {
           this.reportDone(FILE_ACTIONS.delete, quotedName(name), [removed]);
           return;
         }
-        const opened = quotedName(this.current?.name ?? "");
-        this.onceOpen((skipped) => {
-          const next = this.openedReport(skipped);
-          this.reportDone(
-            FILE_ACTIONS.delete,
-            `${quotedName(name)} and opened ${opened}`,
-            [removed, ...next.changes],
-            next.reasons,
-          );
+        const object = `${quotedName(name)} and opened ${quotedName(this.current?.name ?? "")}`;
+        this.onceOpen(FILE_ACTIONS.delete, object, () => {
+          const next = this.openedReport();
+          this.reportDone(FILE_ACTIONS.delete, object, [removed, ...next.changes], next.reasons);
         });
       },
       true,

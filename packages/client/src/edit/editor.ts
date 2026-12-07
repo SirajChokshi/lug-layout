@@ -9022,7 +9022,10 @@ export class Editor implements IEditor, IEditedWorld {
   private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
     const sha256 = importedSha256(ref);
     const what =
-      sha256 === null ? partNumber(ref) : `imported model ${sha256.slice(0, IMPORT_LABEL_DIGITS)}`;
+      sha256 === null
+        ? partNumber(ref)
+        : (this.session.modelFileName(sha256) ??
+          `imported model ${sha256.slice(0, IMPORT_LABEL_DIGITS)}`);
     return `${what} in ${this.colorName(color)}`;
   }
 
@@ -12150,7 +12153,10 @@ export class Editor implements IEditor, IEditedWorld {
     const consists = this.unresolvedConsists.filter((record) =>
       [record, ...(record.coupled ?? [])].every(resolves),
     );
-    if (placements.length === 0 && consists.length === 0 && notes === null) return [];
+    if (placements.length === 0 && consists.length === 0 && notes === null) {
+      this.update(this.unloadedState());
+      return [];
+    }
     const arrived = { shards: worldShards(placements, []), consists };
     await this.ensureStoredPlaceables(arrived);
     const trains = this.restoredConsists(consists);
@@ -12207,16 +12213,22 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({
       placements: this.world.size,
       studs: this.placed.studTotals(),
+      ...this.unloadedState(),
+      ...this.tracks.view(),
+    });
+    this.reportOpened(worldName);
+    return [];
+  }
+
+  private unloadedState(): Pick<EditorSnapshot, "unloadedNote" | "unloaded"> {
+    return {
       unloadedNote: this.unloadedNote({
         unresolved: this.unresolved,
         unresolvedTrack: this.unresolvedTrack,
         unresolvedConsists: this.unresolvedConsists,
       }),
       unloaded: this.unloadedViews(),
-      ...this.tracks.view(),
-    });
-    this.reportOpened(worldName);
-    return [];
+    };
   }
 
   private currentRef(ref: string): string {
