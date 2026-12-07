@@ -3,29 +3,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, translucent_codes};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
-use brick_compile::connect::{
-    lattice_receptors, published_faces, record_json, ConnectorExtractor, Extraction,
-    InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps,
-    TierRecord, CONNECTIVITY_LICENSE,
-};
-use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
-use brick_compile::lattice::{LatticeError, ModelLattice};
-use brick_compile::ldraw::{parse as parse_ldraw, Header};
-use brick_compile::model::{
-    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
-};
+use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
-use brick_compile::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
-use brick_compile::{compile_part, CompileOptions, CompiledPart, Library, Lod, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
 use brick_compile_cli::rails::{rail_head_texts, rail_heads};
@@ -35,6 +22,23 @@ use brick_compile_cli::shipped::{
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
+use brick_extract::TechnicPrimitives;
+use brick_extract::{
+    published_faces, record_json, ConnectorExtractor, Extraction, InferredFeatures, PartRecords,
+    PrimitiveConnectors, PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord,
+    CONNECTIVITY_LICENSE,
+};
+use brick_ldraw::authored::AUTHORED_RULE_VERSION;
+use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
+use brick_ldraw::model::{
+    bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
+};
+use brick_ldraw::{Library, Lod};
+use brick_solid::cover::{CoverShard, ModelCover};
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::lattice::{LatticeError, ModelLattice};
+use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
 
 const DISCLAIMER: &str =
@@ -278,6 +282,7 @@ struct Compiled {
     summary: Value,
     shape: LatticeShape,
     dominant_color: Option<u32>,
+    part: CompiledPart,
 }
 
 fn dominant_color(part: &CompiledPart) -> Option<u32> {
@@ -334,7 +339,74 @@ fn compile_entry(
         summary,
         shape: LatticeShape::of(&compiled),
         dominant_color: dominant_color(&compiled),
+        part: compiled,
     })
+}
+
+#[derive(Default)]
+struct PierCourses {
+    courses: Vec<(String, PierCourse)>,
+    caps: Vec<(String, PierCourse)>,
+}
+
+fn pier_course_json((part, course): &(String, PierCourse)) -> Value {
+    json!({
+        "part": part,
+        "plates": course.plates,
+        "columns": course.columns,
+        "rows": course.rows,
+        "centreX": course.centre[0],
+        "centreZ": course.centre[1],
+        "topSixteenths": course.top,
+        "bottomSixteenths": course.bottom,
+    })
+}
+
+fn stacked_pairs(
+    lower: &[(String, PierCourse)],
+    upper: &[(String, PierCourse)],
+) -> Vec<[usize; 2]> {
+    (0..lower.len())
+        .flat_map(|l| {
+            (0..upper.len())
+                .filter(move |&u| upper[u].1.stacks_on(&lower[l].1))
+                .map(move |u| [l, u])
+        })
+        .collect()
+}
+
+impl PierCourses {
+    fn note<L: Library, S: Library>(
+        &mut self,
+        extractor: &mut ConnectorExtractor<'_, L, S>,
+        extractions: &mut HashMap<String, Extraction>,
+        summary: &Value,
+        part: &CompiledPart,
+    ) -> Result<(), String> {
+        let (Some(id), Some(path)) = (summary["id"].as_str(), summary["path"].as_str()) else {
+            return Err(format!("part summary {summary} needs an id and a path"));
+        };
+        let records = PartRecords::of(extraction(extractor, extractions, path));
+        if let Some(course) = pier_course(&records, &part.mesh, &part.studs) {
+            self.courses.push((id.to_string(), course));
+        } else if let Some(cap) =
+            pier_cap(&records, &part.mesh, &part.studs, part.top_surface.as_ref())
+        {
+            self.caps.push((id.to_string(), cap));
+        }
+        Ok(())
+    }
+
+    fn json(mut self) -> Value {
+        self.courses.sort_by(|(a, _), (b, _)| a.cmp(b));
+        self.caps.sort_by(|(a, _), (b, _)| a.cmp(b));
+        json!({
+            "courses": self.courses.iter().map(pier_course_json).collect::<Vec<_>>(),
+            "stacks": stacked_pairs(&self.courses, &self.courses),
+            "caps": self.caps.iter().map(pier_course_json).collect::<Vec<_>>(),
+            "capStacks": stacked_pairs(&self.courses, &self.caps),
+        })
+    }
 }
 
 fn vehicle_json(vehicle: &Vehicle) -> Value {
@@ -355,6 +427,7 @@ fn vehicle_json(vehicle: &Vehicle) -> Value {
         "frontCoupler": coupler(&vehicle.front_coupler),
         "rearCoupler": coupler(&vehicle.rear_coupler),
         "railContacts": vehicle.rail_contacts.iter().map(|r| json!({ "railPart": r.rail_part, "railTopY": r.rail_top_y, "spreadLdu": r.spread })).collect::<Vec<_>>(),
+        "ends": vehicle.ends,
     })
 }
 
@@ -725,6 +798,7 @@ fn run(args: &Args) -> Result<(), String> {
     let mut parts = Vec::new();
     let mut shapes: Vec<LatticeShape> = Vec::new();
     let mut part_index: HashMap<String, usize> = HashMap::new();
+    let mut pier_courses = PierCourses::default();
     let palette_parts = palette["parts"]
         .as_array()
         .ok_or("palette.parts must be an array")?;
@@ -735,7 +809,10 @@ fn run(args: &Args) -> Result<(), String> {
         let reference = format!("{id}.dat");
         let role = palette_role(id, &roles, &derived_track)?;
         let Compiled {
-            mut summary, shape, ..
+            mut summary,
+            shape,
+            part,
+            ..
         } = compile_entry(
             &library,
             PartRef {
@@ -760,6 +837,7 @@ fn run(args: &Args) -> Result<(), String> {
             baker.part_glyph(&reference),
         )?;
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
         part_index.insert(reference, parts.len());
         parts.push(summary);
         shapes.push(shape);
@@ -913,7 +991,12 @@ fn run(args: &Args) -> Result<(), String> {
             let index = match part_index.get(&instance.part) {
                 Some(&index) => index,
                 None => {
-                    let Compiled { summary, shape, .. } = compile_entry(
+                    let Compiled {
+                        summary,
+                        shape,
+                        part,
+                        ..
+                    } = compile_entry(
                         &library,
                         PartRef {
                             namespace: LDRAW_NAMESPACE,
@@ -928,6 +1011,7 @@ fn run(args: &Args) -> Result<(), String> {
                     .map_err(|e| format!("{file}: {e}"))?;
                     let shape =
                         with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+                    pier_courses.note(&mut extractor, &mut extractions, &summary, &part)?;
                     part_index.insert(instance.part.clone(), parts.len());
                     parts.push(summary);
                     shapes.push(shape);
@@ -1159,6 +1243,7 @@ fn run(args: &Args) -> Result<(), String> {
             mut summary,
             shape,
             dominant_color,
+            part: compiled,
         } = compile_entry(
             &library,
             PartRef {
@@ -1184,6 +1269,7 @@ fn run(args: &Args) -> Result<(), String> {
             third_party_baker.part_glyph(&reference),
         )?;
         let shape = with_lattice_receptors(&mut extractor, &mut extractions, &summary, shape)?;
+        pier_courses.note(&mut extractor, &mut extractions, &summary, &compiled)?;
         let color = bake_color(&summary).ok_or(format!("{reference} has no display colour"))?;
         let cells = part_cells(&mut third_party_baker, |_| Some(&shape), &reference, color)?;
         if !cells.is_null() {
@@ -1215,7 +1301,7 @@ fn run(args: &Args) -> Result<(), String> {
         "parts": indexes.connectors,
     });
     let rolling_diagnostics = json!({
-        "stepsPerLdu": brick_compile::identify::SIXTEENTHS_PER_LDU,
+        "stepsPerLdu": brick_math::units::SIXTEENTHS_PER_LDU,
         "parts": diagnostics,
     });
     for (file, index) in [
@@ -1250,6 +1336,7 @@ fn run(args: &Args) -> Result<(), String> {
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
+        "pierCourses": pier_courses.json(),
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     fs::write(args.out.join("manifest.json"), text + "\n").map_err(|e| e.to_string())?;

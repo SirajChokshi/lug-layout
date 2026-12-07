@@ -1,4 +1,4 @@
-use brick_compile::colors::{parse_ldconfig, Colour, Material, MaterialKind};
+use brick_ldraw::colors::{parse_ldconfig, Colour, Material, MaterialKind};
 use serde_json::{json, Value};
 
 fn hex_rgb(rgb: [u8; 3]) -> String {

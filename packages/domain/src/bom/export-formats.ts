@@ -1,8 +1,15 @@
 import { isCustomPartId } from "@brr/schema/bundle";
-import type { CatalogLine, Crosswalk, PartCrosswalkEntry, ResolvedLine } from "./catalog-ids.ts";
+import {
+  catalogColor,
+  type CatalogLine,
+  type Crosswalk,
+  type PartCrosswalkEntry,
+  type ResolvedLine,
+} from "./catalog-ids.ts";
 
 const CSV_SPECIAL = /[",\r\n]/u;
 const BRICKLINK_PART_ITEM_TYPE = "P";
+const KEYWORD_ONLY_NOTE = "BrickLink id from an LDraw keyword only";
 
 function csvCell(value: string | number | null): string {
   if (value === null) return "";
@@ -47,6 +54,7 @@ export function brickLinkWantedListXml(
       `    <ITEMID>${xmlText(line.part)}</ITEMID>`,
       `    <COLOR>${xmlText(line.color)}</COLOR>`,
       `    <MINQTY>${xmlText(line.quantity)}</MINQTY>`,
+      ...(line.fromKeywordOnly ? [`    <REMARKS>${xmlText(KEYWORD_ONLY_NOTE)}</REMARKS>`] : []),
       "  </ITEM>",
     ].join("\n"),
   );
@@ -60,16 +68,25 @@ export function brickLinkWantedListXml(
   ].join("\n");
 }
 
+export type UncountedWhy =
+  | "drawnInFile"
+  | "leftOut"
+  | "looseGeometry"
+  | "notLoaded"
+  | "partNotFound"
+  | "unknownColour";
+
 export interface UncountedItem {
   readonly source: string;
   readonly item: string;
   readonly ldrawColor: number | null;
   readonly quantity: number | null;
+  readonly why: UncountedWhy;
   readonly reason: string;
 }
 
-const KEYWORD_ONLY_NOTE = "BrickLink id from an LDraw keyword only";
 const CUSTOM_PART_NOTE = "custom part from an imported file, not buyable";
+const NOT_SOLD_ALONE_NOTE = "not sold alone";
 
 function lineNote(
   partId: string,
@@ -79,6 +96,7 @@ function lineNote(
   if (isCustomPartId(partId)) return CUSTOM_PART_NOTE;
   if (vendor !== undefined)
     return `third-party part from ${vendor}, not on Rebrickable or BrickLink`;
+  if (part?.notSoldAlone === true) return NOT_SOLD_ALONE_NOTE;
   return part?.bricklink && part.bricklinkFromKeywordOnly ? KEYWORD_ONLY_NOTE : null;
 }
 
@@ -102,15 +120,14 @@ export function plainBomCsv(
     ],
     ...resolved.map((line) => {
       const part = crosswalk.parts.get(line.part);
-      const color = crosswalk.colors.get(line.ldrawColor);
       return [
         line.part,
         line.ldrawColor,
         line.quantity,
         part?.rebrickable ?? null,
-        color?.rebrickable ?? null,
+        catalogColor(crosswalk, part, line.ldrawColor, "rebrickable"),
         part?.bricklink ?? null,
-        color?.bricklink ?? null,
+        catalogColor(crosswalk, part, line.ldrawColor, "bricklink"),
         line.expandedFrom,
         lineNote(line.part, part, crosswalk.thirdParty?.get(line.part)),
       ];

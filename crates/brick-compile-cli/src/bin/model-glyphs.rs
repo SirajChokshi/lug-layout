@@ -6,10 +6,10 @@ use std::thread;
 use std::time::Instant;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
-use brick_compile::colors::{parse_ldconfig, translucent_codes};
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::model::{bake_model_with, BakeOptions, ModelInstance};
 use brick_compile_cli::{read_json, strings, DirectoryLibrary};
+use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
+use brick_ldraw::model::{bake_model_with, BakeOptions, ModelInstance};
 use serde_json::{json, Value};
 
 const GLYPH_EXTENSION: &str = ".glyph";

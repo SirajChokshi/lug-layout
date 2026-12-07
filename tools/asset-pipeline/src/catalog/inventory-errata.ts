@@ -1,6 +1,7 @@
 import type { CrosswalkFile, ElementExistence, OmrErratum } from "@brr/schema/bundle";
 import type { CsvRecord } from "./csv.ts";
 import { LDRAW_NAMESPACE, type LdrawPartFacts } from "./crosswalk.ts";
+import { SetInventories, type InventoryCount, type SetInventory } from "./set-inventory.ts";
 import type { LineEdit, NativePartUse } from "./native-omr-errata.ts";
 
 const INHERITED_COLOR = 16;
@@ -25,6 +26,7 @@ export interface InventoryErrataInputs {
   readonly inventories: ReadonlyArray<CsvRecord>;
   readonly inventoryParts: ReadonlyArray<CsvRecord>;
   readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
+  readonly inventorySets: ReadonlyArray<CsvRecord>;
 }
 
 export interface SkippedPair {
@@ -48,90 +50,6 @@ export interface ErratumDraft {
 export interface InventoryErrata {
   readonly drafts: ReadonlyArray<ErratumDraft>;
   readonly skipped: ReadonlyArray<SkippedPair>;
-}
-
-interface InventoryCount {
-  quantity: number;
-  readonly rows: string[];
-}
-
-interface SetInventory {
-  readonly id: string;
-  readonly version: number;
-  readonly parts: ReadonlyMap<string, ReadonlyMap<number, InventoryCount>>;
-}
-
-function groupBy(rows: ReadonlyArray<CsvRecord>, column: string): Map<string, CsvRecord[]> {
-  const grouped = new Map<string, CsvRecord[]>();
-  for (const row of rows) {
-    const key = row[column] ?? "";
-    const list = grouped.get(key) ?? [];
-    list.push(row);
-    grouped.set(key, list);
-  }
-  return grouped;
-}
-
-function rowText(row: CsvRecord): string {
-  return [
-    row["inventory_id"],
-    row["part_num"],
-    row["color_id"],
-    row["quantity"],
-    row["is_spare"],
-  ].join(",");
-}
-
-class InventoryRows {
-  private readonly versions: Map<string, CsvRecord[]>;
-  private readonly parts: Map<string, CsvRecord[]>;
-  private readonly minifigs: Map<string, CsvRecord[]>;
-
-  constructor(inputs: InventoryErrataInputs) {
-    this.versions = groupBy(inputs.inventories, "set_num");
-    this.parts = groupBy(inputs.inventoryParts, "inventory_id");
-    this.minifigs = groupBy(inputs.inventoryMinifigs, "inventory_id");
-  }
-
-  setInventory(set: string): SetInventory | null {
-    const first = this.firstVersion(set);
-    if (!first) return null;
-    const parts = new Map<string, Map<number, InventoryCount>>();
-    this.addParts(first.id, 1, "", parts);
-    for (const fig of this.minifigs.get(first.id) ?? []) {
-      const figInventory = this.firstVersion(fig["fig_num"] ?? "");
-      if (!figInventory) continue;
-      const times = Number(fig["quantity"]);
-      this.addParts(figInventory.id, times, `minifig ${fig["fig_num"]} ×${times}: `, parts);
-    }
-    return { id: first.id, version: first.version, parts };
-  }
-
-  private firstVersion(set: string): { id: string; version: number } | null {
-    const [first] = (this.versions.get(set) ?? [])
-      .map((row) => ({ id: row["id"] ?? "", version: Number(row["version"]) }))
-      .toSorted((a, b) => a.version - b.version);
-    return first ?? null;
-  }
-
-  private addParts(
-    inventoryId: string,
-    times: number,
-    prefix: string,
-    into: Map<string, Map<number, InventoryCount>>,
-  ): void {
-    for (const row of this.parts.get(inventoryId) ?? []) {
-      if (row["is_spare"] === "True") continue;
-      const part = row["part_num"] ?? "";
-      const color = Number(row["color_id"]);
-      const byColor = into.get(part) ?? new Map<number, InventoryCount>();
-      const count = byColor.get(color) ?? { quantity: 0, rows: [] };
-      count.quantity += Number(row["quantity"]) * times;
-      count.rows.push(`${prefix}${rowText(row)}`);
-      byColor.set(color, count);
-      into.set(part, byColor);
-    }
-  }
 }
 
 function ldrawColorOf(crosswalk: CrosswalkFile, rebrickable: number): number | null {
@@ -271,7 +189,7 @@ class Relations {
   }
 }
 
-function ldrawPartOf(
+export function ldrawPartOf(
   crosswalk: CrosswalkFile,
   ldrawParts: ReadonlyMap<string, LdrawPartFacts>,
   rebrickable: string,
@@ -393,7 +311,7 @@ export function erratumOf(draft: ErratumDraft, to: string): OmrErratum {
 }
 
 export function inventoryErrata(inputs: InventoryErrataInputs): InventoryErrata {
-  const inventoryRows = new InventoryRows(inputs);
+  const inventoryRows = new SetInventories(inputs);
   const relations = new Relations(inputs.relationships, inputs.sameComponents);
   const { crosswalk, existence } = inputs;
   const drafts: ErratumDraft[] = [];

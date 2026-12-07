@@ -1,0 +1,619 @@
+import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
+import { PLATE_LDU } from "@brr/math";
+import type { FrozenTechnic } from "../connect/frozen-technic.ts";
+import type { PartBoxes } from "../connect/part-boxes.ts";
+import type { FrozenVolumes } from "../connect/placeable-volumes.ts";
+import type { StudSolids } from "../connect/stud-solids.ts";
+import {
+  SETTLED_AT_ONCE,
+  placementChoice,
+  type IPlacementSearch,
+  type PlacementChoice,
+  type PlacementWindow,
+} from "../connect/placement-search.ts";
+import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
+import type { Placeable } from "../edit/placeable.ts";
+import {
+  NO_CARRIED_TRACK_JOINS,
+  type AssistNeighbourhood,
+  type CarriedTrackJoins,
+  type HoverMateCount,
+  type HoverRefusalHit,
+  type MagnetOffset,
+  type PlacedModelView,
+  type PlacementHover,
+  type PlacementMode,
+} from "../edit/placement-hover.ts";
+import { refusalText } from "../edit/placement-hover-view.ts";
+import { searchWindow, type GestureInput } from "./gesture-input.ts";
+
+export interface Connected {
+  readonly model: ModelConnectors;
+  readonly volumes: FrozenVolumes;
+  readonly boxes: PartBoxes;
+  readonly technic: FrozenTechnic;
+  readonly studs: StudSolids;
+}
+
+export interface HeldItem {
+  readonly kind: "item";
+  readonly placeable: Placeable;
+  readonly connected: Connected;
+  readonly mode: PlacementMode;
+}
+
+export interface MovedGroup {
+  readonly kind: "group";
+  readonly placeable: Placeable;
+  readonly connected: Connected;
+  readonly mode: PlacementMode;
+  readonly withheld: ReadonlySet<number>;
+}
+
+export type PlacementSubject = HeldItem | MovedGroup;
+
+export interface LiftOffer {
+  readonly pose: LatticePose;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly withheld: string | null;
+}
+
+export interface GroupVerdict<Group> {
+  readonly pose: LatticePose;
+  readonly refusal: string | null;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
+  readonly group: Group;
+}
+
+export interface KeptJoints {
+  readonly connectorJoints: number;
+  readonly trackJoins: number;
+}
+
+export interface PlacementHost<Group> {
+  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
+  refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
+  heldPoseWaits(): boolean;
+  restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
+  trackJoinPose(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+    kept: KeptJoints,
+  ): LatticePose | null;
+  lift(
+    placeable: Placeable,
+    connected: Connected,
+    window: PlacementWindow,
+    pose: LatticePose,
+  ): LiftOffer;
+  groupAt(pose: LatticePose): GroupVerdict<Group>;
+  neighbourhood(): AssistNeighbourhood;
+  showGhost(pose: LatticePose): void;
+}
+
+export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
+export type QuerySlice = "pointer" | "frame" | "between" | "commit";
+export type QueryFrameOutcome = "quiet" | "published" | "restart";
+type HeldStage = "provisional" | "held" | "final";
+type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints">;
+
+const SLICE_MS = 6;
+const FRAME_BUDGET_MS = 14;
+const UNIT_ALLOWANCE_MS = 2;
+const MIN_FRAME_SLICE_MS = 3;
+const NEXT_TURN = 1;
+const EVERY_TURN = 4;
+const NO_MATES: ReadonlyArray<HoverMateCount> = [];
+const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
+const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
+const NOTHING_WITHHELD: ReadonlySet<number> = new Set();
+
+function withheldOf(subject: PlacementSubject): ReadonlySet<number> {
+  return subject.kind === "group" ? subject.withheld : NOTHING_WITHHELD;
+}
+
+class HoverCell {
+  private placeable: Placeable | null = null;
+  private withheld: ReadonlySet<number> = NOTHING_WITHHELD;
+  private x = 0;
+  private z = 0;
+  private yPlates = 0;
+  private rot = 0;
+  private mode: PlacementMode = "assist";
+  private radiusLdu = 0;
+  private revision = -1;
+
+  holds(
+    subject: PlacementSubject,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
+    return this.holdsAt(subject.placeable, withheldOf(subject), subject.mode, pick, search);
+  }
+
+  holdsAt(
+    placeable: Placeable,
+    withheld: ReadonlySet<number>,
+    mode: PlacementMode,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
+    return (
+      placeable === this.placeable &&
+      withheld === this.withheld &&
+      pick.x === this.x &&
+      pick.z === this.z &&
+      pick.yPlates === this.yPlates &&
+      pick.rot === this.rot &&
+      mode === this.mode &&
+      pick.radiusLdu === this.radiusLdu &&
+      search.revision() === this.revision
+    );
+  }
+
+  keep(
+    subject: PlacementSubject,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): void {
+    this.placeable = subject.placeable;
+    this.withheld = withheldOf(subject);
+    this.x = pick.x;
+    this.z = pick.z;
+    this.yPlates = pick.yPlates;
+    this.rot = pick.rot;
+    this.mode = subject.mode;
+    this.radiusLdu = pick.radiusLdu;
+    this.revision = search.revision();
+  }
+
+  forget(): void {
+    this.placeable = null;
+  }
+}
+
+function frameSliceDeadlineMs(frameStartMs: number): number {
+  const sliceStartMs = performance.now();
+  const left = FRAME_BUDGET_MS - UNIT_ALLOWANCE_MS - (sliceStartMs - frameStartMs);
+  return sliceStartMs + Math.min(SLICE_MS, Math.max(MIN_FRAME_SLICE_MS, left));
+}
+
+function sliceDeadlineMs(slice: QuerySlice, startedMs: number): number {
+  switch (slice) {
+    case "pointer":
+    case "between":
+      return startedMs + SLICE_MS;
+    case "frame":
+      return frameSliceDeadlineMs(startedMs);
+    case "commit":
+      return Number.POSITIVE_INFINITY;
+    default: {
+      const unhandled: never = slice;
+      throw new Error(`unhandled query slice ${String(unhandled)}`);
+    }
+  }
+}
+
+function magnetOffset(cursor: CursorPick, pose: LatticePose): MagnetOffset {
+  const dxLdu = pose.x - cursor.x;
+  const dzLdu = pose.z - cursor.z;
+  const dyPlates = pose.yPlates - cursor.yPlates;
+  const dyLdu = dyPlates * PLATE_LDU;
+  return { dxLdu, dzLdu, dyPlates, distanceLdu: Math.hypot(dxLdu, dzLdu, dyLdu) };
+}
+
+function atCursor(cursor: CursorPick, pose: LatticePose): boolean {
+  return (
+    cursor.x === pose.x &&
+    cursor.z === pose.z &&
+    cursor.yPlates === pose.yPlates &&
+    cursor.rot === pose.rot
+  );
+}
+
+export class PlacementQuery<Group> {
+  private phase: QueryPhase = "idle";
+  private ticket = SETTLED_AT_ONCE;
+  private subject: PlacementSubject | null = null;
+  private readonly window = new CursorPick();
+  private readonly pick = new CursorPick();
+  private readonly choice = placementChoice();
+  private readonly turnChoice = placementChoice();
+  private readonly atPick = placementChoice();
+  private readonly mates = new MateReport();
+  private readonly cell = new HoverCell();
+  private sliceSinceFrame = false;
+  private lastPublishMs = 0;
+  private revision = -1;
+  private shown: PlacementHover | null = null;
+  private shownGroup: Group | null = null;
+  private shownRefusal: string | null = null;
+  private shownShapesWait = false;
+  private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
+  private snapRot = 0;
+
+  constructor(
+    private readonly search: IPlacementSearch,
+    private readonly host: PlacementHost<Group>,
+  ) {}
+
+  get placement(): PlacementHover | null {
+    return this.shown;
+  }
+
+  get group(): Group | null {
+    return this.shownGroup;
+  }
+
+  get refusal(): string | null {
+    return this.shownRefusal;
+  }
+
+  get waitsOnShapes(): boolean {
+    return this.shown !== null && this.shownShapesWait;
+  }
+
+  get yPlates(): number {
+    return this.shownYPlates;
+  }
+
+  get searching(): boolean {
+    return !this.idle();
+  }
+
+  get snapTurn(): number | null {
+    const shown = this.shown;
+    return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
+  }
+
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
+      !this.shownShapesWait &&
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+    );
+  }
+
+  propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
+    const window = this.window;
+    searchWindow(input, window);
+    if (this.shown && !this.shownShapesWait && this.cell.holds(subject, window, this.search)) {
+      return;
+    }
+    this.drop();
+    this.pick.copy(window);
+    this.subject = subject;
+    this.phase = "held";
+    this.ticket = this.begin(subject, this.choice);
+    this.cell.keep(subject, window, this.search);
+    this.revision = this.search.revision();
+    this.sliceSinceFrame = true;
+    if (!this.continue(startedMs, "pointer")) this.publish(subject, "provisional");
+  }
+
+  frame(startMs: number): QueryFrameOutcome {
+    const sliced = this.sliceSinceFrame;
+    this.sliceSinceFrame = false;
+    if (sliced || this.idle()) return "quiet";
+    if (this.continue(startMs, "frame")) return "published";
+    return this.idle() ? "restart" : "quiet";
+  }
+
+  between(startMs: number): QueryFrameOutcome {
+    if (this.idle()) return "quiet";
+    if (this.continue(startMs, "between")) return "published";
+    return this.idle() ? "restart" : "quiet";
+  }
+
+  commit(): void {
+    this.continue(performance.now(), "commit");
+  }
+
+  cancel(): void {
+    this.drop();
+    this.shown = null;
+    this.shownGroup = null;
+    this.shownRefusal = null;
+  }
+
+  leave(): void {
+    this.drop();
+    this.cell.forget();
+    this.shown = null;
+    this.shownGroup = null;
+  }
+
+  private idle(): boolean {
+    return this.phase === "idle";
+  }
+
+  private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
+    const withheld = withheldOf(subject);
+    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+  }
+
+  private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
+    const { model, volumes, boxes, technic, studs } = subject.connected;
+    return this.withoutWithheld(subject, () =>
+      this.search.begin(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        null,
+        out,
+      ),
+    );
+  }
+
+  private continue(startedMs: number, slice: QuerySlice): boolean {
+    const subject = this.subject;
+    if (!subject) return false;
+    const deadline = sliceDeadlineMs(slice, startedMs);
+    let published = false;
+    if (this.phase === "held") {
+      if (!this.advance(subject, deadline)) return false;
+      this.phase = "held-due";
+      if (
+        slice === "frame" &&
+        performance.now() - startedMs + this.lastPublishMs > FRAME_BUDGET_MS
+      ) {
+        return false;
+      }
+    }
+    if (this.phase === "held-due") {
+      if (this.search.revision() !== this.revision) {
+        this.drop();
+        this.cell.forget();
+        return false;
+      }
+      if (subject.kind === "group" || (this.choice.accepted && this.choice.votes > 0)) {
+        this.drop();
+        this.publish(subject, "final");
+        return true;
+      }
+      this.publish(subject, "held");
+      this.phase = "turn-next";
+      published = true;
+    }
+    if (slice === "commit") return published;
+    if (this.phase === "turn-next") {
+      if (performance.now() >= deadline) return published;
+      this.phase = "turn";
+      this.pick.turns = EVERY_TURN;
+      this.pick.firstTurn = NEXT_TURN;
+      this.ticket = this.begin(subject, this.turnChoice);
+    }
+    if (!this.advance(subject, deadline)) return published;
+    this.settleTurn();
+    return true;
+  }
+
+  private settleTurn(): void {
+    const connected = this.subject?.connected;
+    const turned = this.turnChoice;
+    const turnBlocksSnap = turned.accepted && turned.votes > 0 && turned.rot !== this.pick.rot;
+    this.snapRot = turned.rot;
+    const held = this.shown;
+    this.drop();
+    if (!held || !connected) return;
+    this.shown = {
+      ...held,
+      turnBlocksSnap,
+      ...(turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES),
+      turnSettled: true,
+    };
+  }
+
+  private advance(subject: PlacementSubject, deadlineMs: number): boolean {
+    if (this.ticket === SETTLED_AT_ONCE) return true;
+    const ticket = this.ticket;
+    const step = this.withoutWithheld(subject, () => this.search.advance(ticket, deadlineMs));
+    switch (step) {
+      case "running":
+        return false;
+      case "settled":
+        this.ticket = SETTLED_AT_ONCE;
+        return true;
+      case "stale":
+        this.ticket = SETTLED_AT_ONCE;
+        this.drop();
+        this.cell.forget();
+        return false;
+      default: {
+        const unhandled: never = step;
+        throw new Error(`unhandled search step ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private drop(): void {
+    if (this.ticket !== SETTLED_AT_ONCE) this.search.cancel();
+    this.ticket = SETTLED_AT_ONCE;
+    this.phase = "idle";
+    this.subject = null;
+  }
+
+  private turnMates(connected: Connected): TurnMates {
+    const turned = this.turnChoice;
+    this.search.evaluate(
+      connected.model,
+      { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
+      this.mates,
+    );
+    return {
+      turnMates: this.host.mateCounts(this.mates, connected.model),
+      turnJoints: this.mates.jointCount,
+    };
+  }
+
+  private publish(subject: PlacementSubject, stage: HeldStage): void {
+    switch (subject.kind) {
+      case "item":
+        this.publishItem(subject, stage);
+        return;
+      case "group":
+        this.publishGroup(subject, stage);
+        return;
+      default: {
+        const unhandled: never = subject;
+        throw new Error(`unhandled placement subject ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private publishItem(subject: HeldItem, stage: HeldStage): void {
+    const startedMs = performance.now();
+    const moved = this.show(subject, stage, this.choice);
+    if (moved && !moved.accepted && !this.shownShapesWait) {
+      const { model, volumes, boxes, technic, studs } = subject.connected;
+      this.search.check(
+        model,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        this.pick,
+        RESTS_ON_TABLE_Y_PLATES,
+        this.atPick,
+      );
+      this.show(subject, stage, this.atPick);
+    }
+    if (this.shown) this.host.showGhost(this.shown.pose);
+    this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private show(
+    { placeable, connected, mode }: HeldItem,
+    stage: HeldStage,
+    choice: PlacementChoice,
+  ): PlacementHover | null {
+    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
+    const offer =
+      hit && stage !== "provisional"
+        ? this.host.lift(placeable, connected, this.pick, chosen)
+        : null;
+    const lifts = offer?.lifts ?? NO_LIFTS;
+    const lifting = lifts.length > 0;
+    const offered = offer && lifting ? offer.pose : chosen;
+    this.search.evaluate(connected.model, offered, this.mates);
+    const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
+    const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
+    const offeredTrack = this.host.trackJoins(placeable, offered);
+    const kept = {
+      connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
+      trackJoins: choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0,
+    };
+    const joining =
+      lifting ||
+      stage === "provisional" ||
+      mode !== "assist" ||
+      kept.trackJoins >= offeredTrack.trackEnds
+        ? null
+        : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
+    const pose = joining ?? offered;
+    if (joining) this.search.evaluate(connected.model, pose, this.mates);
+    const magnet = magnetOffset(this.pick, pose);
+    const mates = this.host.mateCounts(this.mates, connected.model);
+    const joints = this.mates.jointCount;
+    const blocked = joining ? null : offeredBlocked;
+    const shapesWait = joining === null && offeredWaits;
+    this.shownShapesWait = shapesWait;
+    this.shownYPlates = pose.yPlates;
+    this.shownGroup = null;
+    const shown: PlacementHover = {
+      pose,
+      accepted: joining !== null || lifting || (choice.accepted && blocked === null),
+      hit: joining || lifting ? null : hit,
+      mates,
+      joints,
+      lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
+      restsOn: this.host.restsOn(connected, pose),
+      lifts,
+      turnBlocksSnap: false,
+      ...NO_TURN_MATES,
+      mode,
+      magnetised: magnet.distanceLdu > 0,
+      magnet,
+      assistNeighbourhood: this.host.neighbourhood(),
+      settled: stage !== "provisional" && !shapesWait,
+      turnSettled: stage === "final" && !shapesWait,
+      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
+    };
+    this.shown = shown;
+    this.shownRefusal =
+      joining || lifting
+        ? null
+        : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
+    return shown.magnetised ? shown : null;
+  }
+
+  private publishGroup(subject: MovedGroup, stage: HeldStage): void {
+    const { connected, mode } = subject;
+    const startedMs = performance.now();
+    const choice = this.choice;
+    const cursor = this.pick;
+    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+    let verdict = this.host.groupAt(chosen);
+    if (verdict.refusal !== null && !atCursor(cursor, chosen)) {
+      verdict = this.host.groupAt({
+        x: cursor.x,
+        z: cursor.z,
+        yPlates: cursor.yPlates,
+        rot: cursor.rot,
+      });
+    }
+    const { pose } = verdict;
+    const magnet = magnetOffset(cursor, pose);
+    this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
+    const mates = this.host.mateCounts(this.mates, connected.model);
+    const joints = this.mates.jointCount;
+    const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
+    const settled = stage !== "provisional";
+    this.shownShapesWait = false;
+    this.shownYPlates = pose.yPlates;
+    this.shownGroup = verdict.group;
+    this.shown = {
+      pose,
+      accepted: verdict.refusal === null,
+      hit: null,
+      mates,
+      joints,
+      lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
+      restsOn,
+      lifts: verdict.lifts,
+      turnBlocksSnap: false,
+      ...NO_TURN_MATES,
+      mode,
+      magnetised: magnet.distanceLdu > 0,
+      magnet,
+      assistNeighbourhood: this.host.neighbourhood(),
+      settled,
+      turnSettled: settled,
+      ...NO_CARRIED_TRACK_JOINS,
+    };
+    this.shownRefusal = verdict.refusal;
+    this.host.showGhost(pose);
+    this.lastPublishMs = performance.now() - startedMs;
+  }
+
+  private refusalOf(
+    placeable: Placeable,
+    choice: PlacementChoice,
+    blocked: string | null,
+    hit: HoverRefusalHit | null,
+    liftWithheld: string | null,
+  ): string | null {
+    return choice.accepted
+      ? blocked
+      : refusalText(placeable.label, hit, liftWithheld, choice.yPlates);
+  }
+}

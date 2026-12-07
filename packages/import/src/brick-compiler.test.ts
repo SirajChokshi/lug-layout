@@ -1,4 +1,6 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
+  COMPILER_PROTOCOL,
   decodePlanGlyph,
   SectionVocabularyFile,
   type CompilerGlyphInputs,
@@ -46,7 +48,6 @@ const BRICK_ON_SLOPE = [
 interface Manifest {
   readonly studPrimitives: ReadonlyArray<{ readonly name: string }>;
   readonly compiler: {
-    readonly file: string;
     readonly primitives?: CompileRequest["connectors"]["primitives"];
     readonly sectionVocabulary: { readonly file: string };
     readonly cavityProbe: string;
@@ -72,9 +73,7 @@ async function bundleCompiler(): Promise<{
   const manifest = JSON.parse(
     await readFile(new URL("manifest.json", bundleRoot), "utf8"),
   ) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const vocabularyFile = new URL(manifest.compiler.sectionVocabulary.file, bundleRoot);
   const vocabulary = decodedOrThrow(
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyFile, "utf8"))),
@@ -448,4 +447,185 @@ it("a file the reader refuses comes back with the reader's reason", async () => 
     message:
       'the BlueBrick map is damaged: Map/Layers/Layer[6]/RulerItems/CircularRuler[1]/Radius "twelve" isn\'t a finite decimal',
   });
+});
+
+const WASM_PREAMBLE = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+const TYPE_SECTION = 1;
+const IMPORT_SECTION = 2;
+const FUNCTION_SECTION = 3;
+const MEMORY_SECTION = 5;
+const EXPORT_SECTION = 7;
+const CODE_SECTION = 10;
+const DATA_SECTION = 11;
+const UNREACHABLE = 0x00;
+const FUNCTION_IMPORT = 0x00;
+const ACTIVE_DATA_SEGMENT = 0x00;
+const PANIC_AT = 32_768;
+const FUNCTION_TYPE = 0x60;
+const I32 = 0x7f;
+const I32_CONST = 0x41;
+const END = 0x0b;
+const NO_LOCALS = 0;
+const FUNCTION_EXPORT = 0x00;
+const MEMORY_EXPORT = 0x02;
+const MINIMUM_ONLY = 0x00;
+const ONE_PAGE = 1;
+const LEB_PAYLOAD_BITS = 7;
+const LEB_PAYLOAD = 0x7f;
+const LEB_MORE = 0x80;
+const LEB_SIGN = 0x40;
+const INITIALIZER_TYPE = 0;
+const ANSWER_TYPE = 1;
+const REQUEST_TYPE = 2;
+
+function unsignedLeb(value: number): number[] {
+  const bytes: number[] = [];
+  let rest = value;
+  do {
+    const low = rest & LEB_PAYLOAD;
+    rest >>>= LEB_PAYLOAD_BITS;
+    bytes.push(rest === 0 ? low : low | LEB_MORE);
+  } while (rest !== 0);
+  return bytes;
+}
+
+function signedLeb(value: number): number[] {
+  const bytes: number[] = [];
+  let rest = value;
+  for (;;) {
+    const low = rest & LEB_PAYLOAD;
+    rest >>= LEB_PAYLOAD_BITS;
+    const last = (rest === 0 && (low & LEB_SIGN) === 0) || (rest === -1 && (low & LEB_SIGN) !== 0);
+    bytes.push(last ? low : low | LEB_MORE);
+    if (last) return bytes;
+  }
+}
+
+function section(id: number, items: ReadonlyArray<ReadonlyArray<number>>): number[] {
+  const content = [...unsignedLeb(items.length), ...items.flat()];
+  return [id, ...unsignedLeb(content.length), ...content];
+}
+
+function exported(name: string, kind: number, index: number): number[] {
+  const bytes = [...encode(name)];
+  return [...unsignedLeb(bytes.length), ...bytes, kind, ...unsignedLeb(index)];
+}
+
+function body(...instructions: number[]): number[] {
+  const code = [NO_LOCALS, ...instructions, END];
+  return [...unsignedLeb(code.length), ...code];
+}
+
+function answering(value: number): number[] {
+  return body(I32_CONST, ...signedLeb(value));
+}
+
+function named(text: string): number[] {
+  const bytes = [...encode(text)];
+  return [...unsignedLeb(bytes.length), ...bytes];
+}
+
+interface StandInHost {
+  readonly imports?: ReadonlyArray<readonly [string, string]>;
+  readonly panic?: string;
+}
+
+function standInCompiler(
+  protocol: number | null,
+  { imports = [], panic }: StandInHost = {},
+): WebAssembly.Module {
+  const panicked = panic === undefined ? null : [...encode(panic)];
+  const functions = [
+    { name: "_initialize", type: INITIALIZER_TYPE, code: body() },
+    { name: "brr_request", type: REQUEST_TYPE, code: answering(0) },
+    { name: "brr_call", type: ANSWER_TYPE, code: panicked ? body(UNREACHABLE) : answering(0) },
+    { name: "brr_response", type: ANSWER_TYPE, code: answering(0) },
+    ...(protocol === null
+      ? []
+      : [{ name: "brr_protocol", type: ANSWER_TYPE, code: answering(protocol) }]),
+    ...(panicked
+      ? [
+          { name: "brr_panic_length", type: ANSWER_TYPE, code: answering(panicked.length) },
+          { name: "brr_panic_message", type: ANSWER_TYPE, code: answering(PANIC_AT) },
+        ]
+      : []),
+  ];
+  return new WebAssembly.Module(
+    new Uint8Array([
+      ...WASM_PREAMBLE,
+      ...section(TYPE_SECTION, [
+        [FUNCTION_TYPE, 0, 0],
+        [FUNCTION_TYPE, 0, 1, I32],
+        [FUNCTION_TYPE, 1, I32, 1, I32],
+      ]),
+      ...(imports.length === 0
+        ? []
+        : section(
+            IMPORT_SECTION,
+            imports.map(([from, name]) => [
+              ...named(from),
+              ...named(name),
+              FUNCTION_IMPORT,
+              INITIALIZER_TYPE,
+            ]),
+          )),
+      ...section(
+        FUNCTION_SECTION,
+        functions.map(({ type }) => [type]),
+      ),
+      ...section(MEMORY_SECTION, [[MINIMUM_ONLY, ONE_PAGE]]),
+      ...section(EXPORT_SECTION, [
+        exported("memory", MEMORY_EXPORT, 0),
+        ...functions.map(({ name }, index) =>
+          exported(name, FUNCTION_EXPORT, imports.length + index),
+        ),
+      ]),
+      ...section(
+        CODE_SECTION,
+        functions.map(({ code }) => code),
+      ),
+      ...(panicked
+        ? section(DATA_SECTION, [
+            [
+              ACTIVE_DATA_SEGMENT,
+              I32_CONST,
+              ...signedLeb(PANIC_AT),
+              END,
+              ...unsignedLeb(panicked.length),
+              ...panicked,
+            ],
+          ])
+        : []),
+    ]),
+  );
+}
+
+it("a compiler that speaks another protocol than the app, or states none, is refused by name before any request", () => {
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL))).not.toThrow();
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL + 1))).toThrow(
+    `brick-compile speaks protocol ${COMPILER_PROTOCOL + 1}, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
+  expect(() => new BrickCompiler(standInCompiler(null))).toThrow(
+    `brick-compile speaks protocol 0, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
+});
+
+it("a compiler built for the WASI host, before the host imports changed, is refused by its protocol rather than failing to link", () => {
+  const wasiHost = {
+    imports: [
+      ["wasi_snapshot_preview1", "fd_write"],
+      ["wasi_snapshot_preview1", "clock_time_get"],
+    ] as const,
+  };
+
+  expect(() => new BrickCompiler(standInCompiler(COMPILER_PROTOCOL - 1, wasiHost))).toThrow(
+    `brick-compile speaks protocol ${COMPILER_PROTOCOL - 1}, but this app speaks protocol ${COMPILER_PROTOCOL}`,
+  );
+});
+
+it("a compiler that panics hands the caller its panic message with the trap", () => {
+  const message = "index out of bounds: the len is 3 but the index is 7";
+  const compiler = new BrickCompiler(standInCompiler(COMPILER_PROTOCOL, { panic: message }));
+
+  expect(() => compiler.readStudio(new Uint8Array())).toThrow(`unreachable: ${message}`);
 });
