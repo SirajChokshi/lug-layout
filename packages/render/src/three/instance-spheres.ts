@@ -155,3 +155,103 @@ export function fitStudSphere(mesh: StudMesh, columns: Float32Array): void {
   }
   writeSphere(mesh.boundingSphere);
 }
+
+export class RowBounds {
+  private count = 0;
+  private minX = 0;
+  private minY = 0;
+  private minZ = 0;
+  private maxX = 0;
+  private maxY = 0;
+  private maxZ = 0;
+  private maxScaleSq = 0;
+
+  fitParts(matrices: Float32Array, from: number, count: number): void {
+    this.begin(count);
+    for (let i = 0; i < count; i++) {
+      const o = (from + i) * MATRIX4_FLOATS;
+      this.widen(matrices[o + 12] ?? 0, matrices[o + 13] ?? 0, matrices[o + 14] ?? 0);
+      this.scaleBy(
+        columnLengthSq(matrices, o),
+        columnLengthSq(matrices, o + 4),
+        columnLengthSq(matrices, o + 8),
+      );
+    }
+  }
+
+  fitStuds(
+    translations: Float32Array,
+    basisAndColorIndex: Uint32Array,
+    from: number,
+    count: number,
+    columns: Float32Array,
+  ): void {
+    this.begin(count);
+    let lastBasis = -1;
+    for (let i = 0; i < count; i++) {
+      const t = (from + i) * TRANSLATION_FLOATS;
+      this.widen(translations[t] ?? 0, translations[t + 1] ?? 0, translations[t + 2] ?? 0);
+      const basis = studBasisIndexOf(basisAndColorIndex[from + i] ?? 0);
+      if (basis === lastBasis) continue;
+      lastBasis = basis;
+      const c = basis * STUD_BASIS_FLOATS;
+      this.scaleBy(
+        columnLengthSq(columns, c),
+        columnLengthSq(columns, c + 4),
+        columnLengthSq(columns, c + 8),
+      );
+    }
+  }
+
+  write(geometry: BufferGeometry, out: Sphere): void {
+    const local = localSphereOf(geometry);
+    if (this.count === 0 || !local) {
+      out.center.set(0, 0, 0);
+      out.radius = EMPTY_RADIUS;
+      return;
+    }
+    const dx = this.maxX - this.minX;
+    const dy = this.maxY - this.minY;
+    const dz = this.maxZ - this.minZ;
+    const { x, y, z } = local.center;
+    const reach = Math.sqrt(x * x + y * y + z * z) + local.radius;
+    out.center.set(
+      (this.minX + this.maxX) * HALF,
+      (this.minY + this.maxY) * HALF,
+      (this.minZ + this.maxZ) * HALF,
+    );
+    out.radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * HALF + Math.sqrt(this.maxScaleSq) * reach;
+  }
+
+  private begin(count: number): void {
+    this.count = count;
+    this.minX = Number.POSITIVE_INFINITY;
+    this.minY = Number.POSITIVE_INFINITY;
+    this.minZ = Number.POSITIVE_INFINITY;
+    this.maxX = Number.NEGATIVE_INFINITY;
+    this.maxY = Number.NEGATIVE_INFINITY;
+    this.maxZ = Number.NEGATIVE_INFINITY;
+    this.maxScaleSq = 0;
+  }
+
+  private widen(x: number, y: number, z: number): void {
+    if (x < this.minX) this.minX = x;
+    if (x > this.maxX) this.maxX = x;
+    if (y < this.minY) this.minY = y;
+    if (y > this.maxY) this.maxY = y;
+    if (z < this.minZ) this.minZ = z;
+    if (z > this.maxZ) this.maxZ = z;
+  }
+
+  private scaleBy(xSq: number, ySq: number, zSq: number): void {
+    const largest = Math.max(xSq, ySq, zSq);
+    if (largest > this.maxScaleSq) this.maxScaleSq = largest;
+  }
+}
+
+function columnLengthSq(values: Float32Array, o: number): number {
+  const x = values[o] ?? 0;
+  const y = values[o + 1] ?? 0;
+  const z = values[o + 2] ?? 0;
+  return x * x + y * y + z * z;
+}

@@ -23,6 +23,16 @@ export function transparentSort(a: RenderSortKey, b: RenderSortKey): number {
   return a.z === b.z ? 0 : signOfDifference(b.z, a.z);
 }
 
+function insertAt<T>(list: T[], index: number, last: T): void {
+  for (let i = list.length - 1; i > index; i--) list[i] = list[i - 1] ?? last;
+  list[index] = last;
+}
+
+function removeAt<T>(list: T[], index: number): void {
+  list.copyWithin(index, index + 1);
+  list.length--;
+}
+
 export class KeyOrderedChildren {
   private readonly group = new Group();
   private readonly keys: number[] = [];
@@ -38,17 +48,18 @@ export class KeyOrderedChildren {
       throw new Error("key or child already held");
     }
     this.group.add(child);
-    const children = this.group.children;
-    children.pop();
-    children.splice(index, 0, child);
-    this.keys.splice(index, 0, key);
+    insertAt(this.group.children, index, child);
+    this.keys.push(key);
+    insertAt(this.keys, index, key);
   }
 
   remove(child: Object3D): void {
-    const index = this.group.children.indexOf(child);
+    const children = this.group.children;
+    const index = children.indexOf(child);
     if (index < 0) return;
-    this.group.remove(child);
-    this.keys.splice(index, 1);
+    child.parent = null;
+    removeAt(children, index);
+    removeAt(this.keys, index);
   }
 
   clear(): void {

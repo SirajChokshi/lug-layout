@@ -86,6 +86,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
+import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
@@ -2055,22 +2056,33 @@ function instancedDescendants(backend: ThreeSceneBackend): ReadonlyArray<Instanc
   return found;
 }
 
-function sphereBits(mesh: InstancedMesh | StudMesh): ReadonlyArray<number> {
-  const sphere = mesh.boundingSphere;
-  if (!sphere) throw new Error("the mesh has no bounding sphere");
-  return [sphere.center.x, sphere.center.y, sphere.center.z, sphere.radius];
+const SPHERE_SLACK_LDU = 1e-6;
+
+function drawnInstanceMatrix(
+  backend: ThreeSceneBackend,
+  mesh: InstancedMesh | StudMesh,
+  i: number,
+): Matrix4 {
+  if (mesh instanceof StudMesh) return studMatrixOf(backend, mesh, i);
+  const matrix = new Matrix4();
+  mesh.getMatrixAt(i, matrix);
+  return matrix;
 }
 
-function sameBits(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
-}
-
-function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
+function spheresHoldEveryInstance(backend: ThreeSceneBackend): boolean {
   return instancedDescendants(backend).every((mesh) => {
     if (!mesh.visible) return true;
-    const kept = sphereBits(mesh);
-    mesh.computeBoundingSphere();
-    return sameBits(kept, sphereBits(mesh));
+    const sphere = mesh.boundingSphere;
+    const local = mesh.geometry.boundingSphere;
+    if (!sphere || !local) return false;
+    const count = mesh instanceof StudMesh ? mesh.geometry.instanceCount : mesh.count;
+    return Array.from({ length: count }, (_, i) =>
+      local.clone().applyMatrix4(drawnInstanceMatrix(backend, mesh, i)),
+    ).every(
+      (instance) =>
+        instance.center.distanceTo(sphere.center) + instance.radius <=
+        sphere.radius + SPHERE_SLACK_LDU,
+    );
   });
 }
 
@@ -2141,7 +2153,7 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fre
     },
   );
 
-  it("gives every instanced mesh and drawn state of the rebuilt chunk the bounding sphere a fresh computation gives, bit for bit, tiered or not", () => {
+  it("gives every instanced mesh and drawn state of the rebuilt chunk a bounding sphere that holds every instance it draws, tiered or not", () => {
     const tiered = edgeBackend();
     tiered.forceTier("mid");
     tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
@@ -2152,16 +2164,16 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fre
     prepare(untiered);
     rebuild(untiered);
 
-    const asRebuilt = spheresMatchRecomputation(tiered);
+    const asRebuilt = spheresHoldEveryInstance(tiered);
     const matches = (["near", "mid", "far"] as const).map((tier) => {
       tiered.forceTier(tier);
-      return spheresMatchRecomputation(tiered);
+      return spheresHoldEveryInstance(tiered);
     });
 
     expect({
       asRebuilt,
       tiered: matches,
-      untiered: spheresMatchRecomputation(untiered),
+      untiered: spheresHoldEveryInstance(untiered),
     }).toEqual({
       asRebuilt: true,
       tiered: [true, true, true],
@@ -2171,73 +2183,45 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fre
 });
 
 it.each([
-  { drawing: true, until: "until the frame that draws the rebuilt chunk is drawn" },
-  { drawing: false, until: "at once when nothing draws" },
+  { drawing: true, settles: "after the frame that draws each rebuild" },
+  { drawing: false, settles: "after each rebuild when nothing draws" },
 ])(
-  "keeps the meshes a chunk rebuild drops, so the rows drawn next inherit what the renderer built for them, $until",
+  `keeps the meshes a chunk rebuild drops while the next ${String(KEPT_GENERATIONS)} rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when one more settles without them, settling $settles`,
   ({ drawing }) => {
     const backend = new ThreeSceneBackend();
     backend.setPalette(palette([part("a", 20), part("b", 20)]));
-    backend.setChunk(1, chunkOf(0));
-    if (drawing) drawnScene(backend);
-    const dropped = renderablesUnder(placedRecord(backend).group);
+    const rebuild = (chunk: ChunkInstances): void => {
+      backend.setChunk(1, chunk);
+      if (drawing) drawnScene(backend);
+    };
+    rebuild(chunkOf(0));
+    const first = renderablesUnder(placedRecord(backend).group);
     const watch = new DisposeWatch();
-    watch.watch(dropped);
+    watch.watch(first);
+    const droppedThenKept = (): void => {
+      for (let settle = 0; settle <= KEPT_GENERATIONS; settle++) rebuild(chunkOf(1));
+    };
+    droppedThenKept();
+    const disposedWhileKept = watch.disposedAmong(first);
+    rebuild(chunkOf(0));
+    const drawnAgain = renderablesUnder(placedRecord(backend).group);
+    droppedThenKept();
+    const disposedWhileKeptAgain = watch.disposedAmong(first);
+    rebuild(chunkOf(1));
 
-    backend.setChunk(1, chunkOf(1));
-    const disposedBeforeTheFrame = watch.disposedAmong(dropped);
-    if (drawing) drawnScene(backend);
-
-    expect({ disposedBeforeTheFrame, disposedAfter: watch.disposedAmong(dropped) }).toEqual({
-      disposedBeforeTheFrame: drawing ? [] : ["Mesh object"],
-      disposedAfter: ["Mesh object"],
+    expect({
+      disposedWhileKept,
+      drawsTheKeptMeshesAgain: drawnAgain.length > 0 && drawnAgain.every((r) => first.includes(r)),
+      disposedWhileKeptAgain,
+      disposedAfterOneMore: watch.disposedAmong(first),
+    }).toEqual({
+      disposedWhileKept: [],
+      drawsTheKeptMeshesAgain: true,
+      disposedWhileKeptAgain: [],
+      disposedAfterOneMore: ["Mesh object"],
     });
   },
 );
-
-function centred(id: string): PartAsset {
-  return {
-    ...part(id, 20),
-    boundsMin: [-10, -10, 0],
-    boundsMax: [10, 10, 0],
-    mesh: {
-      positions: Float32Array.of(-10, -10, 0, 10, -10, 0, 0, 10, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-  };
-}
-
-function signedZeroChunk(translationX: number): ChunkInstances {
-  return {
-    originX: 0,
-    originZ: 0,
-    count: 1,
-    partIndex: Uint16Array.of(0),
-    colorIndex: Uint16Array.of(0),
-    matrices: Float32Array.of(-1, -0, -0, translationX, 0, 1, 0, 0, 0, 0, 1, 0),
-    studs: NO_STUDS,
-  };
-}
-
-function signedZeroCentreX(backend: ThreeSceneBackend): ReadonlyArray<unknown> {
-  const [mesh] = instancedDescendants(backend);
-  return [Object.is(mesh?.boundingSphere?.center.x, -0), spheresMatchRecomputation(backend)];
-}
-
-it("keeps the sign of a zero in a rebuilt chunk's bounding sphere, whether the sphere is computed or reused", () => {
-  const backend = new ThreeSceneBackend();
-  backend.setPalette(palette([centred("a")]));
-  backend.setChunk(1, signedZeroChunk(0));
-  backend.setChunk(1, signedZeroChunk(-0));
-  const computed = signedZeroCentreX(backend);
-  backend.setChunk(1, signedZeroChunk(-0));
-
-  expect({ computed, reused: signedZeroCentreX(backend) }).toEqual({
-    computed: [true, true],
-    reused: [true, true],
-  });
-});
 
 const SHADOWS_ONLY = {
   plastic: false,
