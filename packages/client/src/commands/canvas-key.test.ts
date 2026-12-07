@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canvasKey, type CanvasKeySource } from "./canvas-key.ts";
+import { canvasKey, heldModelJoin, type CanvasKeySource } from "./canvas-key.ts";
 
 const BARE: CanvasKeySource = {
   mode: "select",
@@ -31,7 +31,7 @@ describe("canvas key", () => {
     expect(canvasKey(BARE, "build")).toEqual([]);
   });
 
-  it("names the laid end a held model's own track joins, in words for a model, only while a model is held and joins", () => {
+  it("names the laid end a held model's own track joins, in words for a model, only while a model is held and joins, and gives the pointer's chip that same entry", () => {
     const withEnds = {
       ...BARE,
       mode: "place" as const,
@@ -44,11 +44,18 @@ describe("canvas key", () => {
       joiningLabels: labels(holding(1)),
       notJoining: cues(holding(0)),
       nothingHeld: cues({ ...holding(1), mode: "select" }),
+      byThePointer: [
+        holding(1),
+        holding(0),
+        { ...holding(1), mode: "select" as const },
+        { ...holding(1), track: { openEnds: 2, gaps: [], held: {}, crossings: [] } },
+      ].map(heldModelJoin),
     }).toEqual({
       joining: ["Track ends: end-open", "Track ends: end-target"],
       joiningLabels: ["Open end", "The end your model joins"],
       notJoining: ["Track ends: end-open"],
       nothingHeld: ["Track ends: end-open"],
+      byThePointer: [{ cue: "end-target", label: "The end your model joins" }, null, null, null],
     });
   });
 
