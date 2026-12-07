@@ -53,6 +53,7 @@ import {
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
+import type { BakeCache, CachedBake } from "./bake-cache.ts";
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
@@ -202,6 +203,8 @@ export interface ImportReport {
   readonly bakeIssue: string | null;
   readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
+  readonly bakeShards: number;
+  readonly bakeShardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly fetched: MirrorStats;
   readonly records: RecordReport | null;
@@ -251,7 +254,7 @@ export interface IBakeHelper {
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
-  ): Promise<BakeOutcome>;
+  ): Promise<CachedBake>;
 }
 
 export interface ImportResult {
@@ -324,6 +327,12 @@ function settledWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     };
     promise.then(settle, () => settle(null));
   });
+}
+
+function recordedMs(shard: CachedBake | null): number {
+  if (shard === null || !shard.cached || shard.outcome.status !== "baked") return 0;
+  const { decodeMs, compileMs, latticeMs, coverMs, vehiclesMs } = shard.outcome.phases;
+  return decodeMs + compileMs + latticeMs + coverMs + vehiclesMs;
 }
 
 function asksForHeldFiles(outcome: BakeOutcome, library: ImportLibrary): boolean {
@@ -411,6 +420,8 @@ interface Assembled {
       | "bakeIssue"
       | "vehicleIssue"
       | "bakeHelpersFailed"
+      | "bakeShards"
+      | "bakeShardsFromCache"
       | "glyphFromCache"
       | "fetched"
       | "records"
@@ -434,6 +445,8 @@ interface BakeRounds {
   readonly issue: string | null;
   readonly rounds: number;
   readonly helpersFailed: number;
+  readonly shards: number;
+  readonly shardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly recordedParts: number;
   readonly phases: BakePhases | null;
@@ -591,6 +604,7 @@ export class ModelImportEngine {
     private readonly helpers: ReadonlyArray<IBakeHelper>,
     private readonly shadowLibrary: IShadowLibrary | null,
     private readonly glyphs: PlanGlyphCache | null = null,
+    private readonly bakes: BakeCache | null = null,
   ) {}
 
   async importText(
@@ -688,6 +702,8 @@ export class ModelImportEngine {
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
         bakeHelpersFailed: baked.helpersFailed,
+        bakeShards: baked.shards,
+        bakeShardsFromCache: baked.shardsFromCache,
         glyphFromCache: baked.glyphFromCache,
         fetched: this.mirror.stats(),
         records:
@@ -1026,6 +1042,8 @@ export class ModelImportEngine {
         issue: "nothing in the file is drawn",
         rounds: 0,
         helpersFailed: 0,
+        shards: 0,
+        shardsFromCache: 0,
         glyphFromCache: false,
         recordedParts: 0,
         phases: null,
@@ -1069,43 +1087,51 @@ export class ModelImportEngine {
         keepParts: true,
       };
       const primaryStarted = this.now();
-      const placement = this.compiler.bake(placementRequest, library, records);
-      const seat = placement.status === "baked" ? seatOffsetOf(placement) : {};
+      const placement = await this.bake(placementRequest, library, records);
+      const placed = placement.outcome;
+      const seat = placed.status === "baked" ? seatOffsetOf(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
         return { request: seated, outcome: helper.bake(seated, library, records) };
       });
-      if (placement.status === "baked") await announce(placement);
+      if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
       cached =
-        placement.status === "baked"
+        placed.status === "baked"
           ? ((await this.glyphs?.entry(library.key, { ...inputs, ...seat })) ?? UNCACHED_GLYPH)
           : UNCACHED_GLYPH;
       const primaryCover =
-        placement.status === "baked"
-          ? this.compiler.bake(
-              { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null, ...seat },
+        placed.status === "baked"
+          ? await this.bake(
+              {
+                ...visibility(0, PRIMARY_SLICES),
+                glyph: this.bakes !== null || cached.glyph === null,
+                ...seat,
+              },
               library,
               records,
             )
           : null;
-      const deadlineMs =
-        HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
+      const primaryMs =
+        this.now() - primaryStarted + recordedMs(placement) + recordedMs(primaryCover);
+      const deadlineMs = HELPER_DEADLINE_PER_PRIMARY_MS * primaryMs + HELPER_DEADLINE_SLACK_MS;
       const answered = await Promise.all(
         assisted.map(async ({ request, outcome }) => ({
           request,
           outcome: await settledWithin(outcome, deadlineMs),
         })),
       );
-      const outcomes = primaryCover === null ? [placement] : [placement, primaryCover];
+      const shards = primaryCover === null ? [placement] : [placement, primaryCover];
       for (const { request, outcome } of answered) {
-        if (outcome !== null && !asksForHeldFiles(outcome, library)) {
-          outcomes.push(outcome);
+        if (outcome !== null && !asksForHeldFiles(outcome.outcome, library)) {
+          shards.push(outcome);
           continue;
         }
         helpersFailed++;
-        outcomes.push(this.compiler.bake(request, library, records));
+        shards.push(await this.bake(request, library, records));
       }
+      for (const { fresh } of shards) if (fresh !== null) await this.bakes?.keep(fresh);
+      const outcomes = shards.map((shard) => shard.outcome);
       const needed = new Set(
         outcomes.flatMap((outcome) => (outcome.status === "need" ? outcome.paths : [])),
       );
@@ -1125,6 +1151,8 @@ export class ModelImportEngine {
               issue: withoutReservedPaths(outcome.message),
               rounds,
               helpersFailed,
+              shards: shards.length,
+              shardsFromCache: shards.filter((shard) => shard.cached).length,
               glyphFromCache: false,
               recordedParts: 0,
               phases: null,
@@ -1141,7 +1169,7 @@ export class ModelImportEngine {
       }
       const [first, ...others] = baked;
       if (!first) throw new Error("the bake round returned no shard");
-      const cover = primaryCover?.status === "baked" ? primaryCover : null;
+      const cover = primaryCover?.outcome.status === "baked" ? primaryCover.outcome : null;
       if (cached.glyph === null && cover?.glyph) await cached.keep(cover.glyph);
       return {
         bake: {
@@ -1152,6 +1180,8 @@ export class ModelImportEngine {
         issue: null,
         rounds,
         helpersFailed,
+        shards: shards.length,
+        shardsFromCache: shards.filter((shard) => shard.cached).length,
         glyphFromCache: cached.glyph !== null,
         recordedParts: first.recordedParts,
         phases: first.phases,
@@ -1160,6 +1190,17 @@ export class ModelImportEngine {
       };
     }
     throw new Error(`bake closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async bake(
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null,
+  ): Promise<CachedBake> {
+    if (this.bakes === null) {
+      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
+    }
+    return this.bakes.bake(this.compiler, request, library, records);
   }
 
   private async fromRecords(

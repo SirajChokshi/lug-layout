@@ -181,12 +181,12 @@ test("a model import that fails names its file in the World menu and in its noti
   await writeFile(failing, selfPlacing());
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  const failed = `Couldn't import ${SELF_PLACING}: `;
+  const failed = `Import ${SELF_PLACING}`;
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".world-menu p.error")).toContainText(failed);
-  await expect(page.locator(".toast", { hasText: failed })).toHaveCount(1);
+  await expect(page.locator(".world-menu .world-outcome strong")).toHaveText(failed);
+  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
 });
 
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
@@ -378,7 +378,9 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
 
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
-  expect(held.text).toContain("Left out: Grid.ldr: nothing in the file is drawn.");
+  expect(held.text).toBe(
+    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: nothing in the file is drawn",
+  );
   await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
   await editor.escape();
@@ -457,7 +459,7 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu p.error")).toContainText(
+  await expect(page.locator(".world-menu .world-outcome span")).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
 });

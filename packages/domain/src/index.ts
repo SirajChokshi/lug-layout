@@ -46,6 +46,7 @@ export {
   type AppliedEdit,
   type AppliedGroupChange,
   type ConsistRef,
+  type ConsistRequest,
   type EditKind,
   type EditSummary,
   type EventChange,
@@ -730,6 +731,23 @@ export {
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
+export {
+  LAID_TRACK_OWNER,
+  NO_EXCEPT,
+  NO_TRACK_INSTANCE,
+  NetworkMates,
+  TrackNetwork,
+  WORLD_NETWORK_FRAME,
+  latticeNetworkFrame,
+  memberEnds,
+  type NetworkEndRef,
+  type NetworkHeldEnd,
+  type NetworkMember,
+  type NetworkPieceEnd,
+  type NetworkWindow,
+  type TrackNetworkIndex,
+} from "./track/track-network.ts";
+export { KernelTrackNetwork } from "./track/kernel-track-network.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
