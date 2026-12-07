@@ -1,7 +1,9 @@
 import { EMPTY_COLUMN } from "@brr/catalog";
 import {
   BOX_MAX_X,
+  BOX_MAX_Z,
   BOX_MIN_X,
+  BOX_MIN_Z,
   BOX_STRIDE,
   FACT_STRIDE,
   NO_MEETINGS,
@@ -25,6 +27,7 @@ import {
   STUD_LDU,
   chunkKey,
   chunkOf,
+  chunkOfAt,
   isRot90,
   rot90Cos,
   rot90Sin,
@@ -1333,6 +1336,7 @@ export class PlacedChunks {
   private readonly byAntiStudChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byColumnChunk = new Map<number, Set<PlacedEntry>>();
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
+  private readonly overEdges = new Float64Array(BOX_STRIDE);
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
   private readonly planShapes = new PlanShapes();
   private readonly chunkStuds = new Map<number, ChunkStuds>();
@@ -1531,10 +1535,16 @@ export class PlacedChunks {
   over(box: WorldBox, out: PlacedModel[]): number {
     let count = 0;
     const epoch = ++this.touchEpoch;
-    const x1 = chunkOf(box.maxX);
-    const z1 = chunkOf(box.maxZ);
-    for (let cz = chunkOf(box.minZ); cz <= z1; cz++) {
-      for (let cx = chunkOf(box.minX); cx <= x1; cx++) {
+    const edges = this.overEdges;
+    edges[BOX_MIN_X] = box.minX;
+    edges[BOX_MAX_X] = box.maxX;
+    edges[BOX_MIN_Z] = box.minZ;
+    edges[BOX_MAX_Z] = box.maxZ;
+    const x0 = chunkOfAt(edges, BOX_MIN_X);
+    const x1 = chunkOfAt(edges, BOX_MAX_X);
+    const z1 = chunkOfAt(edges, BOX_MAX_Z);
+    for (let cz = chunkOfAt(edges, BOX_MIN_Z); cz <= z1; cz++) {
+      for (let cx = x0; cx <= x1; cx++) {
         const entries = this.byBoxChunk.get(cx)?.get(cz) ?? NO_ENTRIES;
         for (let e = 0; e < entries.length; e++) {
           const entry = entries[e];
