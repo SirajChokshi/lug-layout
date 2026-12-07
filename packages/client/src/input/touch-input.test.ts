@@ -47,7 +47,7 @@ class TotallingCamera extends EditorCamera {
   panTravel = 0;
   zoom = 1;
 
-  override twoFingerMove(move: Float64Array): void {
+  override twoFingerMoveAbout(move: Float64Array): void {
     this.pans++;
     this.panTravel +=
       Math.abs((move[TWO_FINGER_TO_NDC_X] ?? 0) - (move[TWO_FINGER_FROM_NDC_X] ?? 0)) +

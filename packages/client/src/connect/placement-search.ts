@@ -143,6 +143,8 @@ export interface IPlacementSearch {
     item: string,
   ): void;
   remove(placement: number): void;
+  insertFixed(owner: number, model: ModelConnectors): void;
+  removeFixed(owner: number): void;
   clear(): void;
   search(
     model: ModelConnectors,
@@ -187,6 +189,7 @@ export interface IPlacementSearch {
   revision(): number;
   has(placement: number): boolean;
   holdingMates(placement: number): number;
+  matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
   partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
   connectorCount(placement: number): number;
@@ -209,6 +212,11 @@ interface Placed extends PlacedParts {
   readonly row: number;
   readonly grid: FootprintGrid;
   readonly sequence: number;
+}
+
+interface PosedConnectors {
+  readonly model: ModelConnectors;
+  readonly pose: LatticePose;
 }
 
 const TURNS = 4;
@@ -403,10 +411,13 @@ function quarterTurnsBetween(a: number, b: number): number {
   return Math.min(turns, TURNS - turns);
 }
 
+const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+
 @injectable()
 export class PlacementSearch implements IPlacementSearch {
   private readonly volumes = new VolumeIndex();
   private readonly placed = new Map<number, Placed>();
+  private readonly fixed = new Map<number, PosedConnectors>();
   private readonly records: Array<Placed | undefined> = [];
   private readonly report = new MateReport();
   private readonly tieReport = new MateReport();
@@ -444,7 +455,7 @@ export class PlacementSearch implements IPlacementSearch {
   private moving = NO_PLACEMENT;
   private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
-  private readonly withdrawing: Array<[number, Placed]> = [];
+  private readonly withdrawing: Array<[number, PosedConnectors]> = [];
   private withdrawingCount = 0;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
@@ -486,17 +497,24 @@ export class PlacementSearch implements IPlacementSearch {
   private sequence = 0;
 
   private readonly requirePlaced = (placement: number): void => {
-    if (!this.placed.has(placement)) throw new RangeError(`placement ${placement} is not placed`);
+    if (!this.placed.has(placement) && !this.fixed.has(placement)) {
+      throw new RangeError(`placement ${placement} is not placed`);
+    }
   };
 
   private readonly collectStrandCandidates = (removed: number): void => {
     const removing = this.strandRemoved;
     const candidates = this.strandCandidates;
-    this.connectorBoxes.collectReaching(removed, this.strandReach, removing, candidates);
-    const placed = this.records[removed];
-    if (!placed || placed.model.trackEndCount === 0) return;
     const report = this.report;
-    this.solver.familyMates(TRACK_FAMILY, placed.model, placed.pose, report);
+    const fixed = this.fixed.get(removed);
+    if (fixed) {
+      this.solver.evaluate(fixed.model, FIXED_POSE, report);
+    } else {
+      this.connectorBoxes.collectReaching(removed, this.strandReach, removing, candidates);
+      const placed = this.records[removed];
+      if (!placed || placed.model.trackEndCount === 0) return;
+      this.solver.familyMates(TRACK_FAMILY, placed.model, placed.pose, report);
+    }
     for (let k = 0; k < report.count; k++) {
       this.connectorBoxes.collect(report.partner[k] ?? NO_PARTNER, removing, candidates);
     }
@@ -572,6 +590,21 @@ export class PlacementSearch implements IPlacementSearch {
     this.records[placement] = placed;
   }
 
+  insertFixed(owner: number, model: ModelConnectors): void {
+    if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
+    this.solver.insert(model, FIXED_POSE, owner);
+    this.fixed.set(owner, { model, pose: FIXED_POSE });
+    this.edits++;
+  }
+
+  removeFixed(owner: number): void {
+    const fixed = this.fixed.get(owner);
+    if (!fixed) throw new RangeError(`fixed connectors ${owner} aren't in`);
+    this.solver.remove(fixed.model, FIXED_POSE, owner);
+    this.fixed.delete(owner);
+    this.edits++;
+  }
+
   remove(placement: number): void {
     const placed = this.placed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
@@ -586,12 +619,13 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   clear(): void {
-    if (this.placed.size > 0) {
+    if (this.placed.size > 0 || this.fixed.size > 0) {
       this.volumes.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.connectorBoxes.clear();
       this.placed.clear();
+      this.fixed.clear();
       this.grids.clear();
       this.edits++;
     }
@@ -1328,7 +1362,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private readonly collectWithdrawn = (placement: number): void => {
-    const placed = this.placed.get(placement);
+    const placed = this.placed.get(placement) ?? this.fixed.get(placement);
     if (!placed) return;
     const entry = this.withdrawing[this.withdrawingCount];
     if (entry) {
@@ -1354,6 +1388,12 @@ export class PlacementSearch implements IPlacementSearch {
       if (model.axis[report.connector[k] ?? 0] !== AXIS_POS_Y) holding++;
     }
     return holding;
+  }
+
+  matedPartners(placement: number, out: Set<number>): void {
+    const { model, pose } = this.placedAt(placement);
+    this.solver.evaluate(model, pose, this.report);
+    for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
   }
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
