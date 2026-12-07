@@ -1791,7 +1791,7 @@ function PlanFiles({
     if (!file) return;
     void file
       .arrayBuffer()
-      .then((buffer) => editor.openPlan(new Uint8Array(buffer)))
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         field.value = "";
       });

@@ -15,6 +15,7 @@
     "brick-layout-wasm",
     "brick-outcome",
     "brick-plugin",
+    "brick-studio",
     "brick-tablegen",
     "brick-track",
     "lug-engine"

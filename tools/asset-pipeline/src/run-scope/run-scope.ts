@@ -19,14 +19,22 @@ export interface ChangedRun {
   readonly rootScripts: Readonly<Record<string, string>>;
 }
 
-type ScopedJob = "verify" | "e2e" | "library-connectors" | "library-bake";
+type ScopedJob =
+  | "verify"
+  | "client-tests"
+  | "e2e"
+  | "held-out"
+  | "library-connectors"
+  | "library-bake";
 
 export const WORKFLOW_FILE = ".github/workflows/ci.yml";
 export const ACTIONS_DIRECTORY = ".github/actions";
 const GITHUB_DIRECTORY = ".github";
 const SCOPED_JOBS: ReadonlyArray<ScopedJob> = [
   "verify",
+  "client-tests",
   "e2e",
+  "held-out",
   "library-connectors",
   "library-bake",
 ];
@@ -418,10 +426,12 @@ function either(a: RunScope, b: RunScope): RunScope {
 }
 
 function ciScope({ jobs, verifyFlags }: CiTouch): RunScope {
+  const clientTests = jobs.has("client-tests");
   return {
-    verify: jobs.has("verify"),
+    verify: jobs.has("verify") || clientTests,
     ...verifyFlags,
-    e2e: jobs.has("e2e"),
+    verifyCode: verifyFlags.verifyCode || clientTests,
+    e2e: jobs.has("e2e") || jobs.has("held-out"),
     libraryConnectors: jobs.has("library-connectors"),
     libraryBake: jobs.has("library-bake"),
   };

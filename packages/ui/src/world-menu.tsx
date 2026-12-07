@@ -240,6 +240,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, readOnly } = snapshot;
@@ -266,11 +267,13 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   };
 
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
+    void editor.exportWorld().then((exported) => {
+      downloadBlob(
+        exported.fileName,
+        new Blob([exported.bytes.slice()], { type: "application/zip" }),
       );
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -287,6 +290,18 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
     void file
       .arrayBuffer()
       .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         input.value = "";
       });
@@ -445,6 +460,23 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
         />
         <button
           type="button"
+          data-action="add-to-world"
+          disabled={!ready || readOnly}
+          title="Hold a member's world or plan file under the cursor to place it here"
+          onClick={() => addInput.current?.click()}
+        >
+          Add to this world
+        </button>
+        <input
+          ref={addInput}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
+          onChange={onAdd}
+        />
+        <button
+          type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
           onClick={() => modelInput.current?.click()}
         >
@@ -486,6 +518,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
       )}
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {snapshot.fileNote !== null && <p className="world-note">{snapshot.fileNote}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );

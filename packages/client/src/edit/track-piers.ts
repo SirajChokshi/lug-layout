@@ -1,205 +1,47 @@
-import {
-  LIBRARY_PART_CATALOG,
-  PART_BUNDLE_LOADER,
-  type CatalogCrosswalk,
-  type ILibraryPartCatalog,
-  type IPartBundleLoader,
-} from "@brr/catalog";
-import type { BundleLod, LibraryPartsFile, ManifestPart } from "@brr/schema/bundle";
-import {
-  AXIS_POS_Y,
-  ConnectorTable,
-  GENDER_MALE,
-  type PlacementPose,
-  type SnapMating,
-  type SnapShapes,
-} from "@brr/domain";
-import type { WorldBox } from "@brr/render";
+import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
+import type { BundleLod } from "@brr/schema/bundle";
+import type { PlacementPose } from "@brr/domain";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import { PLACEABLE_CATALOG, SNAP_MATING, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
+import { PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
 import type { IWorldSession } from "./world-session.ts";
-import { PLATE_LDU, STUD_LDU, planeHypot } from "@brr/math";
+import { BOX_FLOATS } from "./local-box.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   flatPierStack,
-  pierCap,
   pierColors,
-  pierCourse,
   pierFile,
-  pierKitFor,
   pierKits,
   pierStack,
-  solidCourse,
-  type PierCourse,
+  type PierFile,
   type PierKit,
 } from "./pier-kit.ts";
-import { posedBox, posedCell } from "./placed-chunks.ts";
-import { cellKey } from "./track-obstacles.ts";
-
-const ON_LATTICE = 1;
-const QUARTER_TURNS = 4;
-const X = 0;
-const Y = 1;
-const Z = 2;
-const NOTHING_PRODUCED: ReadonlyArray<number> = [];
-
-export interface PierSite {
-  readonly x: number;
-  readonly z: number;
-  readonly rot: number;
-  readonly mates: number;
-}
-
-function topStuds(pier: Placeable): ReadonlyArray<readonly [number, number]> {
-  const { onLattice, cellX, cellZ, baseLdu } = pier.studLattice;
-  let top = Number.NEGATIVE_INFINITY;
-  for (let s = 0; s < onLattice.length; s++) {
-    if (onLattice[s] === ON_LATTICE) top = Math.max(top, baseLdu[s] ?? 0);
-  }
-  const studs: Array<readonly [number, number]> = [];
-  for (let s = 0; s < onLattice.length; s++) {
-    if (onLattice[s] === ON_LATTICE && baseLdu[s] === top)
-      studs.push([cellX[s] ?? 0, cellZ[s] ?? 0]);
-  }
-  return studs;
-}
-
-export function pierTopLdu(pier: Placeable): number | null {
-  const { onLattice, baseLdu } = pier.studLattice;
-  let top: number | null = null;
-  for (let s = 0; s < onLattice.length; s++) {
-    if (onLattice[s] === ON_LATTICE)
-      top = Math.max(top ?? Number.NEGATIVE_INFINITY, baseLdu[s] ?? 0);
-  }
-  return top;
-}
-
-interface RankedSite extends PierSite {
-  readonly distance: number;
-  readonly grounded: number;
-}
-
-export type PierGrounding = (posed: WorldBox) => number;
-
-const UNGROUNDED: PierGrounding = () => 0;
-
-function ranked(a: RankedSite, b: RankedSite): number {
-  return (
-    b.mates - a.mates ||
-    b.grounded - a.grounded ||
-    a.distance - b.distance ||
-    a.rot - b.rot ||
-    a.x - b.x ||
-    a.z - b.z
-  );
-}
-
-function siteAt(
-  pier: Placeable,
-  x: number,
-  z: number,
-  rot: number,
-  mates: number,
-  centreX: number,
-  centreZ: number,
-  grounding: PierGrounding,
-): RankedSite {
-  const box = posedBox(pier.box, x, z, 0, rot);
-  const dx = (box.minX + box.maxX) / 2 - centreX;
-  const dz = (box.minZ + box.maxZ) / 2 - centreZ;
-  return { x, z, rot, mates, distance: planeHypot(dx, dz), grounded: grounding(box) };
-}
-
-function bestFirst(sites: Iterable<RankedSite>): ReadonlyArray<PierSite> {
-  return [...sites].toSorted(ranked).map(({ x, z, rot, mates }) => ({ x, z, rot, mates }));
-}
-
-export function flatPierSites(
-  pier: Placeable,
-  points: Float64Array,
-  centreX: number,
-  centreZ: number,
-  grounding: PierGrounding = UNGROUNDED,
-): ReadonlyArray<PierSite> {
-  const sites = new Map<string, RankedSite>();
-  for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-    const top = posedBox(pier.box, 0, 0, 0, rot);
-    for (let i = 0; i < points.length; i += 2) {
-      const px = points[i] ?? 0;
-      const pz = points[i + 1] ?? 0;
-      for (let x = latticeAbove(px - top.maxX); x + top.minX < px; x += STUD_LDU) {
-        for (let z = latticeAbove(pz - top.maxZ); z + top.minZ < pz; z += STUD_LDU) {
-          const key = `${rot}:${x}:${z}`;
-          if (sites.has(key)) continue;
-          const mates = pointsUnder(points, x + top.minX, z + top.minZ, x + top.maxX, z + top.maxZ);
-          sites.set(key, siteAt(pier, x, z, rot, mates, centreX, centreZ, grounding));
-        }
-      }
-    }
-  }
-  return bestFirst(sites.values());
-}
-
-function latticeAbove(ldu: number): number {
-  return (Math.floor(ldu / STUD_LDU) + 1) * STUD_LDU;
-}
-
-function pointsUnder(
-  points: Float64Array,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-): number {
-  let under = 0;
-  for (let i = 0; i < points.length; i += 2) {
-    const px = points[i] ?? 0;
-    const pz = points[i + 1] ?? 0;
-    if (px > minX && px < maxX && pz > minZ && pz < maxZ) under++;
-  }
-  return under;
-}
-
-export function pierSites(
-  pier: Placeable,
-  antiStuds: Int32Array,
-  centreX: number,
-  centreZ: number,
-  grounding: PierGrounding = UNGROUNDED,
-): ReadonlyArray<PierSite> {
-  const studs = topStuds(pier);
-  const [first] = studs;
-  if (!first || antiStuds.length === 0) return [];
-  const under = new Set<number>();
-  for (let i = 0; i < antiStuds.length; i += 2) {
-    under.add(cellKey(antiStuds[i] ?? 0, antiStuds[i + 1] ?? 0));
-  }
-  const cell = new Int32Array(2);
-  const sites = new Map<string, RankedSite>();
-  for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-    posedCell(0, 0, rot, first[0], first[1], cell);
-    const firstX = cell[0] ?? 0;
-    const firstZ = cell[1] ?? 0;
-    for (let i = 0; i < antiStuds.length; i += 2) {
-      const x = ((antiStuds[i] ?? 0) - firstX) * STUD_LDU;
-      const z = ((antiStuds[i + 1] ?? 0) - firstZ) * STUD_LDU;
-      const key = `${rot}:${x}:${z}`;
-      if (sites.has(key)) continue;
-      let mates = 0;
-      for (const [sx, sz] of studs) {
-        posedCell(x, z, rot, sx, sz, cell);
-        if (under.has(cellKey(cell[0] ?? 0, cell[1] ?? 0))) mates++;
-      }
-      sites.set(key, siteAt(pier, x, z, rot, mates, centreX, centreZ, grounding));
-    }
-  }
-  return bestFirst(sites.values());
-}
+import {
+  PierSites,
+  UNGROUNDED,
+  pierGeometry,
+  type PierGeometry,
+  type PierGrounding,
+} from "./pier-sites.ts";
+import { posedBoxInto } from "./placed-chunks.ts";
 
 const PIER_PARTS_LOD: BundleLod = "standard";
 const PIER_COLOR_ID = 0;
 const ON_THE_TABLE = 0;
+const NO_TRACK_COLOR = -1;
+const NOT_PREPARED = -1;
+const MIN_X = 0;
+const MIN_Z = 2;
+const MAX_X = 3;
+const MAX_Z = 5;
+const Y = 1;
+const STUD_TOP = 0;
+const FLAT_TOP = 1;
+const TOPS = 2;
+const NO_PIERS: ReadonlyArray<PlacementPose> = [];
+
+type PierTop = typeof STUD_TOP | typeof FLAT_TOP;
 
 export interface PierPiece {
   readonly indices: ReadonlyArray<number>;
@@ -212,279 +54,344 @@ export interface PierPiece {
   readonly centreZ: number;
 }
 
+export type PierFits = (
+  pier: Placeable,
+  pose: PlacementPose,
+  posed: Float64Array,
+  piece: PierPiece,
+) => boolean;
+
+export interface PierGroundSource {
+  around(minX: number, minZ: number, maxX: number, maxZ: number): void;
+  readonly grounded: PierGrounding;
+}
+
 export interface PierRequest {
   readonly pieces: ReadonlyArray<PierPiece>;
-  readonly fits: (
-    pier: Placeable,
-    pose: PlacementPose,
-    posed: WorldBox,
-    piece: PierPiece,
-  ) => boolean;
-  readonly grounding: PierGrounding;
-  readonly studsChecked: (item: string) => Promise<void>;
+  readonly fits: PierFits;
+  readonly ground?: PierGroundSource;
+}
+
+export interface PierWant {
+  readonly heldAntiStuds: Int32Array;
+  readonly restPoints: Float64Array;
+  readonly bottomLdu: number;
+  readonly trackColor: number | null;
 }
 
 export interface ITrackPiers {
+  prepare(wants: ReadonlyArray<PierWant>): void;
+  chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null;
   piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>>;
 }
 
-interface PierParts {
-  readonly kits: ReadonlyArray<PierKit>;
-  readonly produced: (part: string) => ReadonlyArray<number>;
+interface PierOffer {
+  refId: number;
+  settled: boolean;
+  readonly ready: Promise<void>;
 }
 
-interface PierChoice {
-  readonly kit: PierKit;
-  readonly stack: ReadonlyArray<PierCourse>;
-  readonly top: (pier: Placeable) => number | null;
-  readonly sites: (pier: Placeable, piece: PierPiece) => ReadonlyArray<PierSite>;
-}
+class PierOffers {
+  private readonly byKey: Array<Map<number, Map<number, PierOffer>>> = [];
 
-interface Siting {
-  readonly refs: Map<string, number | null>;
-  readonly taken: WorldBox[];
-  readonly parts: PierParts;
-  readonly request: PierRequest;
-}
-
-interface Sited {
-  readonly pose: PlacementPose | null;
-  readonly held: boolean;
-}
-
-const NOT_SITED: Sited = { pose: null, held: false };
-
-function flatTopLdu(pier: Placeable): number {
-  return pier.box.max[Y];
-}
-
-function planOverlap(a: WorldBox, b: WorldBox): boolean {
-  return a.minX < b.maxX && b.minX < a.maxX && a.minZ < b.maxZ && b.minZ < a.maxZ;
-}
-
-function producedColors(
-  file: LibraryPartsFile,
-  crosswalk: CatalogCrosswalk,
-): ReadonlyMap<string, ReadonlyArray<number>> {
-  const { rebrickable, colorCount, colors } = file.parts;
-  const byRebrickable = new Map<string, ReadonlyArray<number>>();
-  let at = 0;
-  for (let i = 0; i < rebrickable.length; i++) {
-    const count = colorCount[i] ?? 0;
-    const element = rebrickable[i] ?? "";
-    if (!byRebrickable.has(element)) byRebrickable.set(element, colors.slice(at, at + count));
-    at += count;
+  get(key: number, heightPlates: number, trackColor: number): PierOffer | undefined {
+    return this.byKey[key]?.get(heightPlates)?.get(trackColor);
   }
-  const byPart = new Map<string, ReadonlyArray<number>>();
-  for (const [part, ids] of crosswalk.parts) {
-    const produced = ids.rebrickable === null ? undefined : byRebrickable.get(ids.rebrickable);
-    if (produced) byPart.set(part, produced);
+
+  set(key: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
+    const heights = (this.byKey[key] ??= new Map());
+    let colors = heights.get(heightPlates);
+    if (!colors) {
+      colors = new Map();
+      heights.set(heightPlates, colors);
+    }
+    colors.set(trackColor, offer);
   }
-  return byPart;
-}
 
-function hasUpwardStud(table: ConnectorTable): boolean {
-  for (let c = 0; c < table.count; c++) {
-    if (table.gender[c] === GENDER_MALE && table.axis[c] === AXIS_POS_Y) return true;
+  drop(key: number, heightPlates: number, trackColor: number, offer: PierOffer): void {
+    const colors = this.byKey[key]?.get(heightPlates);
+    if (colors?.get(trackColor) === offer) colors.delete(trackColor);
   }
-  return false;
 }
 
-function wholePlatesOnCells({ bounds }: ManifestPart): boolean {
-  const width = bounds.max[X] - bounds.min[X];
-  const depth = bounds.max[Z] - bounds.min[Z];
-  const height = bounds.max[Y] - bounds.min[Y];
-  return (
-    width > 0 &&
-    depth > 0 &&
-    height > 0 &&
-    width % STUD_LDU === 0 &&
-    depth % STUD_LDU === 0 &&
-    height % PLATE_LDU === 0
-  );
+function heightOf(bottomLdu: number): number | null {
+  return bottomLdu > 0 && bottomLdu % PLATE_LDU === 0 ? bottomLdu / PLATE_LDU : null;
 }
 
-function refKey(stack: ReadonlyArray<PierCourse>, colors: ReadonlyArray<number>): string {
-  return stack.map((course, i) => `${course.part}@${colors[i] ?? ""}`).join("/");
+export function pierPose(refId: number, x: number, z: number, rot: number): PlacementPose {
+  return { refId, colorId: PIER_COLOR_ID, x, z, yPlates: ON_THE_TABLE, rot };
 }
 
 @injectable()
 export class TrackPiers implements ITrackPiers {
-  private parts: Promise<PierParts> | null = null;
+  private kits: Promise<ReadonlyArray<PierKit>> | null = null;
+  private loadedKits: ReadonlyArray<PierKit> | null = null;
+  private readonly offers = new PierOffers();
+  private readonly geometries = new WeakMap<Placeable, PierGeometry | null>();
+  private readonly sites = new PierSites();
+  private readonly posed = new Float64Array(BOX_FLOATS);
+  private taken = new Float64Array(BOX_FLOATS);
+  private takenCount = 0;
+  private waiting: PierOffer | null = null;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
-    @inject(LIBRARY_PART_CATALOG) private readonly library: ILibraryPartCatalog,
-    @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
-    @inject(SNAP_MATING) private readonly mating: SnapMating,
   ) {}
 
-  async piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>> {
-    const parts = await this.pierParts();
-    const siting: Siting = { refs: new Map(), taken: [], parts, request };
-    const chosen: PlacementPose[] = [];
-    for (const piece of request.pieces) {
-      const { bottomLdu } = piece;
-      if (bottomLdu <= 0 || bottomLdu % PLATE_LDU !== 0) continue;
-      const pose = await this.pierFor(piece, siting);
-      if (pose) chosen.push(pose);
-    }
-    return chosen;
+  prepare(wants: ReadonlyArray<PierWant>): void {
+    if (wants.length === 0) return;
+    void this.kitList().then(
+      (kits) => {
+        for (const want of wants) {
+          void this.preparedOffer(kits, want)?.ready.catch(() => undefined);
+        }
+      },
+      () => undefined,
+    );
   }
 
-  private async pierFor(piece: PierPiece, siting: Siting): Promise<PlacementPose | null> {
-    const { kits } = siting.parts;
-    const { grounding } = siting.request;
-    const stud = this.studChoice(piece, kits, grounding);
-    if (stud) {
-      const { pose, held } = await this.sited(stud, piece, siting);
-      if (pose || held) return pose;
+  chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null {
+    const kits = this.loadedKits;
+    if (!kits) return null;
+    this.takenCount = 0;
+    this.waiting = null;
+    let chosen: PlacementPose[] | null = null;
+    const { pieces, ground } = request;
+    if (ground) this.surround(kits, pieces, ground);
+    for (let p = 0; p < pieces.length; p++) {
+      const piece = pieces[p];
+      if (!piece) continue;
+      const pose = this.pierFor(kits, piece, request);
+      if (this.waiting) return null;
+      if (pose) (chosen ??= []).push(pose);
     }
-    for (const flat of this.flatChoices(piece, kits, grounding)) {
-      const { pose } = await this.sited(flat, piece, siting);
+    return chosen ?? NO_PIERS;
+  }
+
+  async piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>> {
+    await this.kitList();
+    for (;;) {
+      const chosen = this.chosen(request);
+      if (chosen) return chosen;
+      const waiting = this.waiting;
+      if (!waiting) return NO_PIERS;
+      await waiting.ready;
+    }
+  }
+
+  private pierFor(
+    kits: ReadonlyArray<PierKit>,
+    piece: PierPiece,
+    request: PierRequest,
+  ): PlacementPose | null {
+    const height = heightOf(piece.bottomLdu);
+    if (height === null) return null;
+    const grounding = request.ground?.grounded ?? UNGROUNDED;
+    const kit = this.sites.kitOf(kits, piece.heldAntiStuds);
+    if (kit >= 0) {
+      const offer = this.settledOffer(kits, kit, height, piece.trackColor, STUD_TOP);
+      const pier = offer && this.pierOf(offer);
+      const geometry = pier && this.geometryOf(pier);
+      if (offer && pier && geometry && geometry.topLdu === piece.bottomLdu) {
+        const { antiStuds, centreX, centreZ } = piece;
+        const count = this.sites.rank(geometry, pier.box, antiStuds, centreX, centreZ, grounding);
+        if (count > 0) return this.firstFitting(pier, offer.refId, count, piece, request.fits);
+      }
+      if (this.waiting) return null;
+    }
+    if (piece.restPoints.length === 0) return null;
+    for (let k = 0; k < kits.length; k++) {
+      const capped = kits[k];
+      if (!capped || !flatPierStack(capped, height)) continue;
+      const offer = this.settledOffer(kits, k, height, piece.trackColor, FLAT_TOP);
+      if (this.waiting) return null;
+      const pier = offer && this.pierOf(offer);
+      if (!offer || !pier || pier.box.max[Y] !== piece.bottomLdu) continue;
+      const { restPoints, centreX, centreZ } = piece;
+      const count = this.sites.rankFlat(pier.box, restPoints, centreX, centreZ, grounding);
+      const pose = this.firstFitting(pier, offer.refId, count, piece, request.fits);
       if (pose) return pose;
     }
     return null;
   }
 
-  private studChoice(
-    piece: PierPiece,
-    kits: PierParts["kits"],
-    grounding: PierGrounding,
-  ): PierChoice | null {
-    const kit = pierKitFor(kits, piece.heldAntiStuds);
-    const stack = kit && pierStack(kit, piece.bottomLdu / PLATE_LDU);
-    if (!kit || !stack) return null;
-    return {
-      kit,
-      stack,
-      top: pierTopLdu,
-      sites: (pier, held) => pierSites(pier, held.antiStuds, held.centreX, held.centreZ, grounding),
+  private surround(
+    kits: ReadonlyArray<PierKit>,
+    pieces: ReadonlyArray<PierPiece>,
+    ground: PierGroundSource,
+  ): void {
+    let reach = 0;
+    for (const kit of kits) reach = Math.max(reach, kit.footprint.wide * STUD_LDU);
+    let minX = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    const cover = (x0: number, z0: number, x1: number, z1: number) => {
+      minX = Math.min(minX, x0);
+      minZ = Math.min(minZ, z0);
+      maxX = Math.max(maxX, x1);
+      maxZ = Math.max(maxZ, z1);
     };
+    for (const piece of pieces) {
+      const { antiStuds, restPoints } = piece;
+      for (let i = 0; i + 1 < antiStuds.length; i += 2) {
+        const x = (antiStuds[i] ?? 0) * STUD_LDU;
+        const z = (antiStuds[i + 1] ?? 0) * STUD_LDU;
+        cover(x, z, x + STUD_LDU, z + STUD_LDU);
+      }
+      for (let i = 0; i + 1 < restPoints.length; i += 2) {
+        cover(
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+          restPoints[i] ?? 0,
+          restPoints[i + 1] ?? 0,
+        );
+      }
+    }
+    if (minX > maxX || minZ > maxZ) ground.around(0, 0, 0, 0);
+    else ground.around(minX - reach, minZ - reach, maxX + reach, maxZ + reach);
   }
 
-  private *flatChoices(
+  private settledOffer(
+    kits: ReadonlyArray<PierKit>,
+    kit: number,
+    height: number,
+    trackColor: number | null,
+    top: PierTop,
+  ): PierOffer | null {
+    const offer = this.offer(kits, kit, height, trackColor, top);
+    if (offer.settled) return offer;
+    this.waiting = offer;
+    return null;
+  }
+
+  private pierOf(offer: PierOffer): Placeable | null {
+    return offer.refId === NOT_PREPARED ? null : (this.catalog.placeables()[offer.refId] ?? null);
+  }
+
+  private firstFitting(
+    pier: Placeable,
+    refId: number,
+    count: number,
     piece: PierPiece,
-    kits: PierParts["kits"],
-    grounding: PierGrounding,
-  ): Generator<PierChoice> {
-    const plates = piece.bottomLdu / PLATE_LDU;
-    if (piece.restPoints.length === 0) return;
-    for (const capped of kits) {
-      const flat = flatPierStack(capped, plates, this.mating);
-      if (!flat) continue;
-      yield {
-        kit: capped,
-        stack: flat,
-        top: flatTopLdu,
-        sites: (pier, held) =>
-          flatPierSites(pier, held.restPoints, held.centreX, held.centreZ, grounding),
-      };
+    fits: PierFits,
+  ): PlacementPose | null {
+    const sites = this.sites;
+    for (let rank = 0; rank < count; rank++) {
+      const x = sites.x(rank);
+      const z = sites.z(rank);
+      const rot = sites.rot(rank);
+      posedBoxInto(pier.box, x, z, ON_THE_TABLE, rot, this.posed);
+      if (this.overlapsTaken()) continue;
+      const pose = pierPose(refId, x, z, rot);
+      if (!fits(pier, pose, this.posed, piece)) continue;
+      this.take();
+      return pose;
     }
+    return null;
   }
 
-  private async sited(
-    { kit, stack, top, sites }: PierChoice,
-    piece: PierPiece,
-    { refs, taken, parts, request }: Siting,
-  ): Promise<Sited> {
-    const colors = pierColors(stack, piece.trackColor, parts.produced);
-    if (!colors) return NOT_SITED;
-    const key = refKey(stack, colors);
-    if (!refs.has(key)) {
-      const file = pierFile(kit, stack, colors);
-      refs.set(key, file && (await this.pierRef(file.name, file.text, request.studsChecked)));
+  private geometryOf(pier: Placeable): PierGeometry | null {
+    const known = this.geometries.get(pier);
+    if (known !== undefined) return known;
+    const geometry = pierGeometry(pier);
+    this.geometries.set(pier, geometry);
+    return geometry;
+  }
+
+  private overlapsTaken(): boolean {
+    const posed = this.posed;
+    for (let t = 0; t < this.takenCount; t++) {
+      const at = t * BOX_FLOATS;
+      if (
+        (this.taken[at + MIN_X] ?? 0) < (posed[MAX_X] ?? 0) &&
+        (posed[MIN_X] ?? 0) < (this.taken[at + MAX_X] ?? 0) &&
+        (this.taken[at + MIN_Z] ?? 0) < (posed[MAX_Z] ?? 0) &&
+        (posed[MIN_Z] ?? 0) < (this.taken[at + MAX_Z] ?? 0)
+      ) {
+        return true;
+      }
     }
-    const refId = refs.get(key) ?? null;
-    const pier = refId === null ? null : this.catalog.placeables()[refId];
-    if (refId === null || !pier || top(pier) !== piece.bottomLdu) return NOT_SITED;
-    let held = false;
-    for (const site of sites(pier, piece)) {
-      if (site.mates === 0) break;
-      held = true;
-      const { x, z, rot } = site;
-      const pose = { refId, colorId: PIER_COLOR_ID, x, z, yPlates: ON_THE_TABLE, rot };
-      const posed = posedBox(pier.box, x, z, ON_THE_TABLE, rot);
-      if (taken.some((other) => planOverlap(other, posed))) continue;
-      if (!request.fits(pier, pose, posed, piece)) continue;
-      taken.push(posed);
-      return { pose, held };
+    return false;
+  }
+
+  private take(): void {
+    const at = this.takenCount * BOX_FLOATS;
+    if (at + BOX_FLOATS > this.taken.length) {
+      const grown = new Float64Array(this.taken.length * 2);
+      grown.set(this.taken);
+      this.taken = grown;
     }
-    return { pose: null, held };
+    this.taken.set(this.posed, at);
+    this.takenCount++;
   }
 
-  private pierParts(): Promise<PierParts> {
-    this.parts ??= this.measureParts().catch((error: unknown) => {
-      this.parts = null;
-      throw error;
-    });
-    return this.parts;
+  private preparedOffer(kits: ReadonlyArray<PierKit>, want: PierWant): PierOffer | null {
+    const height = heightOf(want.bottomLdu);
+    if (height === null) return null;
+    const kit = this.sites.kitOf(kits, want.heldAntiStuds);
+    if (kit >= 0) return this.offer(kits, kit, height, want.trackColor, STUD_TOP);
+    if (want.restPoints.length === 0) return null;
+    const capped = kits.findIndex((candidate) => flatPierStack(candidate, height) !== null);
+    return capped < 0 ? null : this.offer(kits, capped, height, want.trackColor, FLAT_TOP);
   }
 
-  private async measureParts(): Promise<PierParts> {
-    const [manifest, crosswalk, library] = await Promise.all([
-      this.loader.loadManifest(PIER_PARTS_LOD),
-      this.loader.loadCrosswalk(PIER_PARTS_LOD),
-      this.library.load(),
-    ]);
-    const colors = library
-      ? producedColors(library.file, crosswalk)
-      : new Map<string, ReadonlyArray<number>>();
-    const produced = (part: string) => colors.get(part) ?? NOTHING_PRODUCED;
-    const candidates = manifest.parts.filter(
-      (part) => produced(part.id).length > 0 && wholePlatesOnCells(part),
+  private offer(
+    kits: ReadonlyArray<PierKit>,
+    kit: number,
+    height: number,
+    trackColor: number | null,
+    top: PierTop,
+  ): PierOffer {
+    const color = trackColor ?? NO_TRACK_COLOR;
+    const key = kit * TOPS + top;
+    const known = this.offers.get(key, height, color);
+    if (known) return known;
+    const chosenKit = kits[kit];
+    const stack = !chosenKit
+      ? null
+      : top === FLAT_TOP
+        ? flatPierStack(chosenKit, height)
+        : pierStack(chosenKit, height);
+    const colors = stack && pierColors(stack, trackColor);
+    const file = chosenKit && stack && colors ? pierFile(chosenKit, stack, colors) : null;
+    const offer: PierOffer = {
+      refId: NOT_PREPARED,
+      settled: file === null,
+      ready:
+        file === null
+          ? Promise.resolve()
+          : this.imported(file).then((refId) => {
+              offer.refId = refId;
+              offer.settled = true;
+            }),
+    };
+    this.offers.set(key, height, color, offer);
+    offer.ready.catch(() => this.offers.drop(key, height, color, offer));
+    return offer;
+  }
+
+  private async imported(file: PierFile): Promise<number> {
+    const bytes = new TextEncoder().encode(file.text);
+    const added = await this.session.addModelFile({ name: file.name, bytes }, "offer");
+    if (added.kind === "refused") return NOT_PREPARED;
+    return this.catalog.itemRefId(added.item) ?? NOT_PREPARED;
+  }
+
+  private kitList(): Promise<ReadonlyArray<PierKit>> {
+    this.kits ??= this.loader.loadManifest(PIER_PARTS_LOD).then(
+      ({ pierCourses }) => {
+        const kits = pierKits(pierCourses);
+        this.loadedKits = kits;
+        return kits;
+      },
+      (error: unknown) => {
+        this.kits = null;
+        throw error;
+      },
     );
-    const tables = await Promise.all(candidates.map((part) => this.connectors(part)));
-    const courses: PierCourse[] = [];
-    const capCandidates: Array<{ part: ManifestPart; table: ConnectorTable }> = [];
-    candidates.forEach((part, i) => {
-      const table = tables[i];
-      if (!table) return;
-      const course = pierCourse(part.id, table, part.bounds, this.mating, this.shapes);
-      if (course) courses.push(course);
-      else if (!hasUpwardStud(table)) capCandidates.push({ part, table });
-    });
-    const capAssets = await this.loader.loadPartSet(
-      PIER_PARTS_LOD,
-      capCandidates.map(({ part }) => part.id),
-      [],
-    );
-    const caps = capCandidates.flatMap(({ part, table }, i) => {
-      const asset = capAssets.parts[i];
-      if (asset?.id !== part.id) return [];
-      const cap = pierCap(part.id, table, part.bounds, asset.topSurface);
-      return cap ? [{ cap, asset }] : [];
-    });
-    const assets = await this.loader.loadPartSet(
-      PIER_PARTS_LOD,
-      courses.map((course) => course.part),
-      [],
-    );
-    const solid = courses.filter((course, i) => {
-      const asset = assets.parts[i];
-      return asset !== undefined && asset.id === course.part && solidCourse(course, asset);
-    });
-    const solidCaps = caps.flatMap(({ cap, asset }) => (solidCourse(cap, asset) ? [cap] : []));
-    return { kits: pierKits(solid, this.mating, solidCaps), produced };
-  }
-
-  private async connectors(part: ManifestPart): Promise<ConnectorTable | null> {
-    const loaded = await this.loader.readPartConnectors(PIER_PARTS_LOD, part.id);
-    if (loaded.kind !== "loaded") return null;
-    return ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
-  }
-
-  private async pierRef(
-    name: string,
-    text: string,
-    studsChecked: (item: string) => Promise<void>,
-  ): Promise<number | null> {
-    const bytes = new TextEncoder().encode(text);
-    const added = await this.session.addModelFile({ name, bytes }, "quiet");
-    if (added.kind === "refused") return null;
-    await studsChecked(added.item);
-    return this.catalog.itemRefId(added.item);
+    return this.kits;
   }
 }
