@@ -24287,6 +24287,64 @@ it.each(CONSIST_ENGINES)(
   },
   120_000,
 );
+it("names the vehicle a take-out removes, from the front or the rear of a user's train, in what it says and in the Undo title: a user's flatbed in front of the user's wagons on a user's own 9V run", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const outcomes = container.get(OUTCOMES);
+  const run = await importUserFile(
+    editor,
+    "my-long-9v-run.ldr",
+    userRoadFile(
+      "my-long-9v-run.ldr",
+      [-800, -480, -160, 160, 480, 800].map((x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  const flatbed = await importUserFile(editor, MY_FLATBED_FILE, await readFile(MY_FLATBED));
+  for (const [item, x] of [
+    [wagons, MY_WAGONS_ON_THE_RUN_X],
+    [flatbed, MY_WAGONS_ON_THE_RUN_X + MY_WAGONS_HALF_LDU],
+  ] as const) {
+    await chosen(editor, item);
+    editor.rotate(0, 1);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(item, x, 0);
+  }
+  const yard = container.get(RAIL_YARD);
+  const walker = railWalker(container);
+  const takeOut = (member: number) => {
+    const [train] = yard.trains();
+    const offsets = train ? yard.memberOffsets(train.handle) : null;
+    if (!train || !offsets) throw new Error("the user's train isn't standing");
+    const middle = ((offsets[member] ?? 0) + (offsets[member + 1] ?? 0)) / 2;
+    const at = pointBehind(walker, train.head.edge, train.head.offsetLdu, middle);
+    if (!at) throw new Error("the picked vehicle has no rails under it");
+    selectAt(editor, backend, at.xLdu, at.zLdu);
+    if (editor.snapshot().selection?.primary.kind !== "vehicle") editor.click(0, 0, 0);
+    const picked = editor.snapshot().selection?.primary;
+    editor.deleteSelection(0);
+    const said = saidLast(outcomes);
+    const undoTitle = editor.snapshot().history.undoTitle;
+    editor.undo(0);
+    return { picked, said, undoTitle, undone: saidLast(outcomes)?.headline };
+  };
+  const front = takeOut(0);
+  const rear = takeOut(1);
+
+  expect({ front, rear }).toMatchObject({
+    front: {
+      picked: { kind: "vehicle", position: 1, count: 2 },
+      said: { status: "applied", headline: `Deleted ${MY_FLATBED_FILE}`, detail: null },
+      undoTitle: `delete ${MY_FLATBED_FILE}`,
+      undone: `Undid delete ${MY_FLATBED_FILE}`,
+    },
+    rear: {
+      picked: { kind: "vehicle", position: 2, count: 2 },
+      said: { status: "applied", headline: `Deleted ${MY_WAGONS_LABEL}`, detail: null },
+      undoTitle: `delete ${MY_WAGONS_LABEL}`,
+      undone: `Undid delete ${MY_WAGONS_LABEL}`,
+    },
+  });
+}, 120_000);
 
 const MY_BLUE_CABOOSE_FILE = "my-blue-caboose.mpd";
 const MY_CABOOSE_HALF_LDU = 195;
