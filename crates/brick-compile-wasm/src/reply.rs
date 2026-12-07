@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
 use brick_compile::studio::{StudioArchive, StudioError};
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
@@ -133,10 +132,6 @@ pub enum Reply {
     },
     #[serde(rename = "rejected")]
     StudioRejected { kind: &'static str, message: String },
-    #[serde(rename = "read")]
-    BlueBrickRead { map: BlueBrickMap },
-    #[serde(rename = "rejected")]
-    BlueBrickRejected { kind: &'static str, message: String },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
@@ -600,15 +595,6 @@ impl From<StudioArchive> for Reply {
                     text: file.text,
                 })
                 .collect(),
-        }
-    }
-}
-
-impl From<BlueBrickError> for Reply {
-    fn from(error: BlueBrickError) -> Self {
-        Reply::BlueBrickRejected {
-            kind: error.kind(),
-            message: error.to_string(),
         }
     }
 }

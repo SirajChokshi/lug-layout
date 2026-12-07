@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
-use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
@@ -150,12 +149,6 @@ impl Session {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
             }),
-            Operation::ReadBlueBrick {} => {
-                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
-                    Ok(map) => Reply::BlueBrickRead { map },
-                    Err(error) => Reply::from(error),
-                })
-            }
             Operation::WheelsetRides { surfaces, heads } => Ok(
                 match wheelset_rides_json(
                     serde_json::json!({ "surfaces": surfaces, "heads": heads }),

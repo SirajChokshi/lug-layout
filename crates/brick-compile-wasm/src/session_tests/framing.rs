@@ -78,14 +78,6 @@ fn malformed_frames_come_back_as_error_replies_and_the_session_keeps_serving() {
             "unknown field `password`",
         ),
         (
-            "a field the compiler doesn't know on the other operation that takes none",
-            framed(
-                br#"{"request":{"op":"readBlueBrick","version":9},"segments":{}}"#,
-                b"",
-            ),
-            "unknown field `version`",
-        ),
-        (
             "a request without the segment its operation reads",
             Frame::default().encode(&json!({ "op": "readModel" })),
             "has no source segment",

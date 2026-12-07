@@ -49,8 +49,6 @@ const UNOFFICIAL: &str = "0 !LDRAW_ORG Unofficial_Part
 
 const MY_WAGONS: &str =
     include_str!("../../../../packages/import/test-data/my-container-and-tank-wagons.ldr");
-const SYNTHETIC_YARD: &[u8] =
-    include_bytes!("../../../../packages/test-fixtures/bluebrick/synthetic-yard.bbm");
 
 fn json_file(path: &str) -> Value {
     let bytes = fs::read(repository_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -638,99 +636,6 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("read-studio-rejected", &compiler, &refused);
 }
 
-const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
-
-fn bluebrick_brick(id: u64, group: u64, links: &[(u64, Option<u64>)]) -> String {
-    let connections: String = links
-        .iter()
-        .map(|(id, linked)| {
-            let linked = linked.map(|id| id.to_string()).unwrap_or_default();
-            format!("<Connexion id=\"{id}\"><LinkedTo>{linked}</LinkedTo></Connexion>")
-        })
-        .collect();
-    format!(
-        "<Brick id=\"{id}\"><DisplayArea><X>0</X><Y>0</Y><Width>1</Width><Height>1</Height></DisplayArea>\
-         <MyGroup>{group}</MyGroup><PartNumber>3001.4</PartNumber><Orientation>0</Orientation>\
-         <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>0</Altitude>\
-         <Connexions count=\"{}\">{connections}</Connexions></Brick>",
-        links.len()
-    )
-}
-
-fn bluebrick_group(id: u64, parent: Option<u64>) -> String {
-    let parent = parent.map(|id| id.to_string()).unwrap_or_default();
-    format!("<Group id=\"{id}\"><PartNumber /><MyGroup>{parent}</MyGroup></Group>")
-}
-
-fn bluebrick_with_broken_references() -> String {
-    let hull = format!(
-        "<HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>"
-    );
-    let bricks = [
-        bluebrick_brick(10, 50, &[(100, Some(101)), (102, Some(999))]),
-        bluebrick_brick(11, 51, &[(101, Some(100)), (103, Some(100))]),
-        bluebrick_brick(12, 52, &[(104, Some(105)), (105, Some(104))]),
-        bluebrick_brick(13, 53, &[(105, None), (106, Some(106))]),
-    ]
-    .concat();
-    let groups = [
-        bluebrick_group(50, Some(51)),
-        bluebrick_group(51, Some(50)),
-        bluebrick_group(52, None),
-        bluebrick_group(52, Some(50)),
-    ]
-    .concat();
-    let track = format!(
-        "<Layer type=\"brick\" id=\"1\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>{hull}\
-         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{bricks}</Bricks><Groups>{groups}</Groups></Layer>"
-    );
-    let measures = format!(
-        "<Layer type=\"ruler\" id=\"2\"><Name>r</Name><Visible>true</Visible><Transparency>100</Transparency>{hull}\
-         <RulerItems><CircularRuler><DisplayArea><X>0</X><Y>0</Y><Width>2</Width><Height>2</Height></DisplayArea><MyGroup />\
-         <Color>{BLUEBRICK_BLACK}</Color><LineThickness>1</LineThickness><DisplayDistance>true</DisplayDistance><DisplayUnit>true</DisplayUnit>\
-         <GuidelineColor>{BLUEBRICK_BLACK}</GuidelineColor><GuidelineThickness>1</GuidelineThickness><GuidelineDashPattern />\
-         <Unit>1</Unit><MeasureFont><FontFamily>Arial</FontFamily><Size>8</Size><Style>Regular</Style></MeasureFont>\
-         <MeasureFontColor>{BLUEBRICK_BLACK}</MeasureFontColor><Center><X>1</X><Y>1</Y></Center><Radius>1</Radius>\
-         <AttachedBrick>77</AttachedBrick></CircularRuler></RulerItems><Groups /></Layer>"
-    );
-    format!(
-        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
-         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment>\
-         <Layers><Layer type=\"flex\" id=\"9\" />{track}{measures}</Layers></Map>"
-    )
-}
-
-fn read_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
-    let read_bluebrick = json!({ "op": "readBlueBrick" });
-    let mut compiler = inputs.compiler();
-    let read = compiler.call(
-        &read_bluebrick,
-        &[(wire::segment::BBM, SYNTHETIC_YARD.to_vec())],
-        None,
-    );
-    assert_eq!(read.status(), "read", "{}", read.header);
-    corpus.record("read-bluebrick", &compiler, &read);
-    let broken = compiler.call(
-        &read_bluebrick,
-        &[(
-            wire::segment::BBM,
-            bluebrick_with_broken_references().into_bytes(),
-        )],
-        None,
-    );
-    assert!(broken.header["map"]["issues"]
-        .as_array()
-        .is_some_and(|issues| !issues.is_empty()));
-    corpus.record("read-bluebrick-issues", &compiler, &broken);
-    let refused = compiler.call(
-        &read_bluebrick,
-        &[(wire::segment::BBM, b"<NotABlueBrickMap/>".to_vec())],
-        None,
-    );
-    assert_eq!(refused.status(), "rejected", "{}", refused.header);
-    corpus.record("read-bluebrick-rejected", &compiler, &refused);
-}
-
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
 0 Compiler wire corpus inline parts
 0 Name: corpus-inline.mpd
@@ -1151,7 +1056,6 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
-    read_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);
     bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);

@@ -27,7 +27,6 @@ import {
   type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
-import type { BlueBrickRead } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -473,14 +472,6 @@ export class BrickCompiler {
     return decodedOrThrow(
       decode(CompilerReplies.trackGeometry, header),
       "brick-compile trackGeometry",
-    );
-  }
-
-  readBlueBrick(bbm: Uint8Array): BlueBrickRead {
-    const { header } = this.call({ op: "readBlueBrick" }, { [SEGMENT.bbm]: bbm });
-    return decodedOrThrow(
-      decode(CompilerReplies.readBlueBrick, header),
-      "brick-compile readBlueBrick",
     );
   }
 

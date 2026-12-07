@@ -42,7 +42,7 @@ export async function renderCompilerWireAttribution(
     "| The LDraw files listed above | each file's author | each file's `!LICENSE` line |",
     `| LDCad Shadow Library, github.com/${repo} at ${commit} | ${SHADOW_AUTHORS} | ${CONNECTIVITY_LICENSE} |`,
     `| Brick Railroad shadow patches, \`${SHADOW_PATCHES}\` | ${CORPUS_AUTHOR} | ${CONNECTIVITY_LICENSE} |`,
-    `| \`packages/import/test-data/my-container-and-tank-wagons.ldr\`, \`packages/test-fixtures/bluebrick/synthetic-yard.bbm\` and the parts, models and maps \`wire_corpus.rs\` writes | ${CORPUS_AUTHOR} | ${CORPUS_LICENSE} |`,
+    `| \`packages/import/test-data/my-container-and-tank-wagons.ldr\` and the parts and models \`wire_corpus.rs\` writes | ${CORPUS_AUTHOR} | ${CORPUS_LICENSE} |`,
     `| ${usersOwnTrack.vendor}, github.com/${usersOwnTrack.source.repo} at ${usersOwnTrack.source.commit}: the curve \`wire_corpus.rs\` imports as a user's own part, read from the pinned, never committed \`${join(THIRD_PARTY_CACHE_DIRECTORY, usersOwnTrack.namespace)}\`; the corpus carries only its file paths, its title and what the compiler measured from it | ${usersOwnTrack.vendor} | each file's \`!LICENSE\` line |`,
     "",
     "| File |",
