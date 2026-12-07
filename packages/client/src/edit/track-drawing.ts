@@ -1610,6 +1610,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidSetList: ReadonlyArray<LatticeStudSet> | null = null;
+  laidSetsRevision = 0;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -2842,6 +2843,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSupport(support: TrackSupport): void {
     this.support = support;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.bands.clear();
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
@@ -6149,6 +6151,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.changes++;
     this.openEndViews = null;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;

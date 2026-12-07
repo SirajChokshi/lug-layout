@@ -1483,6 +1483,8 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
 const NO_LAID_SETS: ReadonlyArray<LatticeStudSet> = [];
+const UNSYNCED_LAID_REVISION = -1;
+const NO_LAID_DRAWING_REVISION = -2;
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
@@ -3200,6 +3202,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly laidSets = new Map<string, FixedLaidSet>();
   private syncedLaidSets: ReadonlyArray<LatticeStudSet> | null = null;
+  private syncedLaidDrawing: TrackDrawing | null = null;
+  private syncedLaidRevision = UNSYNCED_LAID_REVISION;
   private nextLaidOwner = HIGHEST_LAID_OWNER;
   private readonly freeLaidOwners: number[] = [];
   private readonly carriedLaid = new WeakMap<ReadonlyArray<PieceMember>, CarriedLaid>();
@@ -4448,7 +4452,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private syncLaidTrack(): void {
-    const sets = this.trackWorld.drawing()?.laidConnectorSets() ?? NO_LAID_SETS;
+    const drawing = this.trackWorld.drawing();
+    const revision = drawing?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION;
+    if (drawing === this.syncedLaidDrawing && revision === this.syncedLaidRevision) return;
+    this.syncedLaidDrawing = drawing;
+    this.syncedLaidRevision = revision;
+    const sets = drawing?.laidConnectorSets() ?? NO_LAID_SETS;
     if (sets === this.syncedLaidSets) return;
     this.syncedLaidSets = sets;
     const wanted = new Set(sets.map((set) => set.key));
@@ -12964,6 +12973,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.freeLaidOwners.length = 0;
     this.nextLaidOwner = HIGHEST_LAID_OWNER;
     this.syncedLaidSets = null;
+    this.syncedLaidRevision = UNSYNCED_LAID_REVISION;
     this.searchIds.clear();
     this.searchModels.clear();
     this.tracks.resetWorld();
