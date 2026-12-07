@@ -46,6 +46,11 @@ export interface StrokeSite {
 export interface StrokeGoal {
   readonly pose: Pose16;
   readonly owner: number;
+  readonly closesRun?: boolean;
+}
+
+function goalOwnerIn(goal: StrokeGoal, runMark: number): number {
+  return goal.closesRun ? runMark : goal.owner;
 }
 
 export interface StudlessScan {
@@ -65,7 +70,16 @@ export type StrokeJoin =
   | { readonly kind: "exact"; readonly moves: ReadonlyArray<TrackMove> }
   | { readonly kind: "impossible" }
   | { readonly kind: "blocked"; readonly blocker: number }
-  | { readonly kind: "limit" };
+  | { readonly kind: "limit" }
+  | { readonly kind: "searching" };
+
+export type WholeClosure = (site: ClosureSite) => ClosureResult | null;
+
+export type SettledWholeClosure = (site: ClosureSite) => ClosureResult;
+
+export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching" }>;
+
+const SEARCHING: StrokeJoin = { kind: "searching" };
 
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const LOOKAHEAD_PIECES = 3;
@@ -114,6 +128,7 @@ export class StrokeRouter {
   private lastScanMoves: ReadonlyArray<TrackMove> | null = null;
   private lastScanSite: StrokeSite | null = null;
   private lastScanGoalOwner = NO_OBSTACLE;
+  private lastScanClosesRun = false;
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
@@ -170,7 +185,7 @@ export class StrokeRouter {
           x,
           z,
           count === 0 ? site.startOwner : mark + count - 1,
-          lands && goal ? goal.owner : NO_OBSTACLE,
+          lands && goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE,
         );
         if (hit !== NO_OBSTACLE) {
           blocked = frame.move;
@@ -244,7 +259,23 @@ export class StrokeRouter {
     followed: FollowedRun,
     goal: StrokeGoal,
     site: StrokeSite,
-    closeWhole: (site: ClosureSite) => ClosureResult,
+    closeWhole: SettledWholeClosure,
+  ): SettledStrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
+  ): StrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
   ): StrokeJoin {
     if (followed.joined) return { kind: "exact", moves: followed.moves };
     const { supportedPieces } = this.studlessScan(start, followed.moves, site, NO_OBSTACLE);
@@ -263,6 +294,10 @@ export class StrokeRouter {
       return last;
     }
     const joined = this.searchJoin(start, followed, goal, site, closeWhole, backoffFrom, backoffTo);
+    if (joined.kind === "searching") {
+      this.lastJoin = null;
+      return joined;
+    }
     this.lastJoin = joined;
     this.lastJoinStart = start;
     this.lastJoinMoves = followed.moves;
@@ -301,7 +336,7 @@ export class StrokeRouter {
     followed: FollowedRun,
     goal: StrokeGoal,
     site: StrokeSite,
-    closeWhole: (site: ClosureSite) => ClosureResult,
+    closeWhole: WholeClosure,
     backoffFrom: number,
     backoffTo: number,
   ): StrokeJoin {
@@ -327,7 +362,13 @@ export class StrokeRouter {
           kit,
           from,
           goal.pose,
-          { clearance, support, outlines, startOwner: mark + k - 1, goalOwner: goal.owner },
+          {
+            clearance,
+            support,
+            outlines,
+            startOwner: mark + k - 1,
+            goalOwner: goalOwnerIn(goal, mark),
+          },
           maxPieces,
         );
         if (run) {
@@ -335,6 +376,7 @@ export class StrokeRouter {
         }
       }
       clearance.truncate(mark);
+      if (goal.closesRun) return { kind: "impossible" };
       const whole = closeWhole({
         clearance,
         support,
@@ -342,6 +384,7 @@ export class StrokeRouter {
         startOwner: site.startOwner,
         goalOwner: goal.owner,
       });
+      if (whole === null) return SEARCHING;
       switch (whole.kind) {
         case "exact":
           return { kind: "exact", moves: runMoves(kit, whole.run) };
@@ -364,6 +407,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun = false,
   ): StudlessScan {
     const last = this.lastScan;
     if (
@@ -371,16 +415,18 @@ export class StrokeRouter {
       start === this.lastScanStart &&
       moves === this.lastScanMoves &&
       site === this.lastScanSite &&
-      goalOwner === this.lastScanGoalOwner
+      goalOwner === this.lastScanGoalOwner &&
+      closesRun === this.lastScanClosesRun
     ) {
       return last;
     }
-    const scan = this.scanStudless(start, moves, site, goalOwner);
+    const scan = this.scanStudless(start, moves, site, goalOwner, closesRun);
     this.lastScan = scan;
     this.lastScanStart = start;
     this.lastScanMoves = moves;
     this.lastScanSite = site;
     this.lastScanGoalOwner = goalOwner;
+    this.lastScanClosesRun = closesRun;
     return scan;
   }
 
@@ -389,6 +435,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun: boolean,
   ): StudlessScan {
     const { outlines } = this;
     const { clearance, support } = site;
@@ -408,7 +455,7 @@ export class StrokeRouter {
           at.x,
           at.z,
           i === 0 ? site.startOwner : mark + i - 1,
-          i === moves.length - 1 ? goalOwner : NO_OBSTACLE,
+          i === moves.length - 1 ? (closesRun ? mark : goalOwner) : NO_OBSTACLE,
         );
         if (top !== NO_OBSTACLE && !support.supported(frame, pose)) {
           return { supportedPieces: i, blocker: studlessTopBlocker(top) };

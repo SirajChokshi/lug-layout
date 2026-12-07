@@ -1,6 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
+  AlwaysDepth,
   BufferAttribute,
   Color,
   DoubleSide,
@@ -13,6 +14,8 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
+  Vector2,
+  type Node,
 } from "three/webgpu";
 import {
   attribute,
@@ -28,6 +31,7 @@ import {
   sin,
   smoothstep,
   texture,
+  uniform,
   varying,
   vec3,
 } from "three/tsl";
@@ -58,6 +62,7 @@ import {
   MARKER_COLORS,
   STROKE_RHYTHMS,
   STROKE_SHOWN_THRESHOLD,
+  writeStrokeRhythm,
 } from "./cue-styles.ts";
 import { type AtlasPage, type AtlasSlot, GlyphAtlas, type LdrawColorOf } from "./glyph-atlas.ts";
 import { GLYPH_AFFINE_FLOATS, HeldGlyph, heldOutline, quarterTurnAffine } from "./held-glyph.ts";
@@ -69,6 +74,8 @@ import {
   type InstancePage,
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
+import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { PLAN_MARKER_RENDER_ORDER, PLAN_TRACK_LINE_RENDER_ORDER } from "./render-orders.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -92,16 +99,16 @@ const NO_DETAIL = 0;
 const OUTLINES = 1;
 const FULL_DETAIL = 2;
 const DOT_RING_INNER = 0.7;
+const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
-const LINE_RENDER_ORDER = 2;
 const OUTLINE_COLOR = 0x262626;
 const CENTRELINE_COLOR = 0xd96c1f;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+const NO_GHOST_SPRITES: NonNullable<GhostGlyphs["sprites"]> = [];
 const MATRIX_XX = 0;
 const MATRIX_XZ = 2;
 const MATRIX_TX = 3;
@@ -211,25 +218,32 @@ function dotMaterial(): MeshBasicNodeMaterial {
   return material;
 }
 
-function markerMaterial(): MeshBasicNodeMaterial {
+function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
+    transparent: true,
     alphaTest: STROKE_SHOWN_THRESHOLD,
   });
   const corner = positionGeometry.xz;
   const box = attribute("markerBox", "vec4");
   const color = attribute("markerColor", "vec4");
   const rhythm = attribute("markerRhythm", "vec4");
-  const x = mix(box.x, box.z, corner.x);
-  const z = mix(box.y, box.w, corner.y);
+  const leastHalf = lduPerPx.mul(LEAST_MARKER_PX / 2);
+  const halfX = max(box.z.sub(box.x).mul(0.5), leastHalf);
+  const halfZ = max(box.w.sub(box.y).mul(0.5), leastHalf);
+  const centreX = box.x.add(box.z).mul(0.5);
+  const centreZ = box.y.add(box.w).mul(0.5);
+  const x = centreX.add(corner.x.mul(2).sub(1).mul(halfX));
+  const z = centreZ.add(corner.y.mul(2).sub(1).mul(halfZ));
   material.positionNode = vec3(x, color.w, z);
   material.colorNode = varying(color.rgb);
   const lengthwise = select(box.z.sub(box.x).greaterThanEqual(box.w.sub(box.y)), x, z);
-  material.opacityNode = strokeShown(varying(lengthwise), varying(rhythm.xy));
+  material.opacityNode = strokeShown(varying(lengthwise), varying(rhythm));
   return material;
 }
 
-function detailAt(studPitchPx: number): number {
+function detailAt(scale: Float64Array): number {
+  const studPitchPx = scale[PLAN_STUD_PITCH_PX] ?? 0;
   if (studPitchPx >= DETAIL_MIN_PITCH_PX) return FULL_DETAIL;
   return studPitchPx >= OUTLINE_MIN_PITCH_PX ? OUTLINES : NO_DETAIL;
 }
@@ -306,6 +320,7 @@ class PlanBatch {
 function disposeChildren(group: Group): void {
   for (const child of group.children) {
     if (child instanceof Mesh || child instanceof LineSegments) child.geometry.dispose();
+    child.dispose();
   }
   group.clear();
 }
@@ -317,16 +332,26 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
-  private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
+  private readonly outlines = new LineBasicNodeMaterial({
+    color: OUTLINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
+  private readonly centrelines = new LineBasicNodeMaterial({
+    color: CENTRELINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private readonly overlays = new Group();
   private readonly markerGroup = new Group();
-  private readonly markerSurface = markerMaterial();
+  private readonly markerLduPerPx = uniform(new Vector2(1, 0));
+  private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
   private markerAnchorZ = 0;
   private renderOriginX = 0;
@@ -356,8 +381,15 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.root.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
-    this.root.add(this.markerGroup);
-    this.root.add(this.held.group);
+    this.overlays.matrixAutoUpdate = false;
+    this.overlays.add(this.markerGroup, this.held.group);
+    this.root.add(this.overlays);
+  }
+
+  showOverlays(shown: boolean): void {
+    if (shown === this.overlays.visible) return;
+    this.overlays.visible = shown;
+    this.source.changed();
   }
 
   hold(sprite: number | null, sides: GhostSideMarks | null = null): void {
@@ -419,9 +451,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       color[o + 1] = this.dotColor.g;
       color[o + 2] = this.dotColor.b;
       color[o + 3] = marker.box.maxY;
-      const stroke = STROKE_RHYTHMS[EDGE_STROKES[marker.kind]];
-      rhythm[o] = stroke.periodLdu;
-      rhythm[o + 1] = stroke.onLdu;
+      writeStrokeRhythm(rhythm, o, STROKE_RHYTHMS[EDGE_STROKES[marker.kind]]);
       bounds.add(box[o] ?? 0, marker.box.maxY, box[o + 1] ?? 0);
       bounds.add(box[o + 2] ?? 0, marker.box.maxY, box[o + 3] ?? 0);
     });
@@ -433,7 +463,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     bounds.sphereOf(geometry);
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = LINE_RENDER_ORDER;
+    mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
     this.markerGroup.add(mesh);
     this.markerAnchorX = anchorX;
     this.markerAnchorZ = anchorZ;
@@ -508,7 +538,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.rebase(renderOriginX, renderOriginZ);
   }
 
-  prepare(studPitchPx: number, lduPerPx: number): void {
+  prepare(scale: Float64Array): void {
     if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
     for (let i = 0; i < this.dirty.length; i++) {
       const batch = this.dirty[i];
@@ -516,11 +546,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     this.dirty.length = 0;
     if (this.heldStale) this.showHeld();
-    this.held.setScale(lduPerPx);
-    const detail = detailAt(studPitchPx);
+    this.held.setScale(scale);
+    this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
+    this.markerGroup.visible = true;
+    const detail = detailAt(scale);
     if (detail === this.detail) return;
     this.detail = detail;
-    this.markerGroup.visible = detail === FULL_DETAIL;
     for (const batch of this.batches.values()) {
       for (const child of batch.group.children) {
         if (child instanceof Mesh || child instanceof LineSegments) {
@@ -853,7 +884,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
-    lines.renderOrder = LINE_RENDER_ORDER;
+    lines.renderOrder = PLAN_TRACK_LINE_RENDER_ORDER;
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }
