@@ -133,6 +133,55 @@ export class FrameSnap {
     skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
     const tableSixteenths = tableYPlates * PLATE_SIXTEENTHS;
+    return (
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        true,
+        out,
+        seat,
+        skipsMale,
+      ) ||
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        false,
+        out,
+        seat,
+        skipsMale,
+      )
+    );
+  }
+
+  private scan(
+    held: ModelConnectors,
+    rot: Rot90,
+    models: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
+    count: number,
+    ray: Float64Array,
+    sight: SeatSight,
+    reachLdu: number,
+    tableSixteenths: number,
+    skipsBelowTable: boolean,
+    out: Int32Array,
+    seat: Int32Array,
+    skipsMale: (shape: number) => boolean,
+  ): boolean {
     const heldSeatsMale = hasSeatingMale(held, skipsMale);
     const heldSeatsFemale = hasFemale(held);
     if (!heldSeatsMale && !heldSeatsFemale) return false;
@@ -190,7 +239,7 @@ export class FrameSnap {
           this.turn(held, i, cos, sin);
           const tx = sx - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0);
           const ty = sy - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0);
-          if (ty < tableSixteenths) continue;
+          if (skipsBelowTable && ty < tableSixteenths) continue;
           const tz = sz - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0);
           candidates++;
           if (candidates === 2) {
