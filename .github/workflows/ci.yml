@@ -180,6 +180,8 @@ jobs:
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      LAVAPIPE_APT: --no-install-recommends mesa-vulkan-drivers
     strategy:
       fail-fast: false
       matrix:
@@ -204,13 +206,13 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
-      - id: runner-image
-        run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - id: lavapipe-key
+        run: echo "key=lavapipe-debs-${ImageOS:-unknown}-${ImageVersion:-unknown}-$(printf '%s' "$LAVAPIPE_APT" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - id: lavapipe-debs
         uses: actions/cache/restore@v4
         with:
           path: .cache/lavapipe-debs
-          key: lavapipe-debs-${{ steps.runner-image.outputs.image }}
+          key: ${{ steps.lavapipe-key.outputs.key }}
       - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
         timeout-minutes: 4
         env:
@@ -220,7 +222,8 @@ jobs:
           if [ "$CACHED" != "true" ]; then
             sudo apt-get update -q
             sudo mkdir -p /tmp/lavapipe-apt/partial
-            sudo apt-get install -y -q --no-install-recommends --download-only -o Dir::Cache::Archives=/tmp/lavapipe-apt mesa-vulkan-drivers
+            read -r -a apt_args <<< "$LAVAPIPE_APT"
+            sudo apt-get install -y -q --download-only -o Dir::Cache::Archives=/tmp/lavapipe-apt "${apt_args[@]}"
             mkdir -p .cache/lavapipe-debs
             find /tmp/lavapipe-apt -maxdepth 1 -name '*.deb' -exec cp -t .cache/lavapipe-debs {} +
           fi
