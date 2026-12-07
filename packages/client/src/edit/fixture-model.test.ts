@@ -2,7 +2,7 @@ import { BundleIndex, FixtureModels, type PaletteModel } from "@brr/schema/bundl
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { fixtureModel } from "./fixture-model.test-support.ts";
+import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 
 const repoRoot = new URL("../../../../", import.meta.url);
 const fixtureList = new URL("tools/asset-pipeline/fixture-models.json", repoRoot);
@@ -54,11 +54,11 @@ it("loads every test fixture model fully baked from its own bundle, and the ship
 
   for (const model of models) {
     const source = await readFile(new URL(model.file, modelRoots[model.origin]), "utf8");
-    const placeable = await fixtureModel(model.name);
+    const baked = await fixtureBundleLoader().loadModel("standard", model.name);
     expect({
       shipped: shipped.has(model.name),
-      id: placeable.id,
-      instances: placeable.parts.count,
+      id: `${baked.entry.origin}:${baked.entry.name}`,
+      instances: baked.model.instanceCount,
     }).toEqual({
       shipped: false,
       id: `${model.origin}:${model.name}`,

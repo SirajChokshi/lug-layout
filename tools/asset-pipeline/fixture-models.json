@@ -111,6 +111,14 @@
       "sha256": "7ff04bfd6a33130b0d60e11f38de66b35e7ca42ff982fd695e8d4b9ac5381319",
       "source": "a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand",
       "retrieved": "2026-12-07"
+    },
+    {
+      "name": "my-plate-half-an-ldu-off-the-grid",
+      "origin": "generated",
+      "file": "../import/test-data/my-plate-half-an-ldu-off-the-grid.ldr",
+      "sha256": "8bb2272c089fb0857dd40fa37e2f3e74c04edafaeb427cb5fcbbd98fed2038af",
+      "source": "a user's own model file written for tests (packages/import/test-data): a 3022 2 x 2 plate half an LDU off the stud grid, so none of its studs stands on a whole-LDU lattice phase, built from an official part",
+      "retrieved": "2026-12-07"
     }
   ]
 }

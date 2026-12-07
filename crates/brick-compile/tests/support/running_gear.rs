@@ -180,12 +180,12 @@ impl Pipeline {
         self.vehicles_of(&bake_model(text).expect("the model reads").instances)
     }
 
-    pub fn official_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
-        let official = BakeOptions {
+    pub fn identified_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
+        let identified = BakeOptions {
             omr_authoring_identification: true,
         };
         self.vehicles_of(
-            &bake_model_with(text, official)
+            &bake_model_with(text, identified)
                 .expect("the model reads")
                 .instances,
         )

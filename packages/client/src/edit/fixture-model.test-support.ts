@@ -102,6 +102,8 @@ export async function fixtureModel(name: string): Promise<Placeable> {
   );
 }
 
+const FIXTURE_BUNDLE_LOD: BundleLod = "standard";
+
 export class WithFixtureModels implements IPartBundleLoader {
   constructor(
     private readonly shipped: IPartBundleLoader,
@@ -114,6 +116,7 @@ export class WithFixtureModels implements IPartBundleLoader {
   }
 
   async loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    if (lod !== FIXTURE_BUNDLE_LOD) return this.shipped.loadIndex(lod);
     const [index, fixtures] = await Promise.all([
       this.shipped.loadIndex(lod),
       this.fixtures.loadIndex(lod),
@@ -134,7 +137,9 @@ export class WithFixtureModels implements IPartBundleLoader {
   }
 
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
-    return this.from(name).loadModelRecord(lod, name);
+    return this.names.includes(name)
+      ? this.fixtures.loadModelRecord(FIXTURE_BUNDLE_LOD, name)
+      : this.shipped.loadModelRecord(lod, name);
   }
 
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh> {
@@ -145,8 +150,9 @@ export class WithFixtureModels implements IPartBundleLoader {
     this.shipped.setPartMeshPriority(lod, file, priority);
   }
 
-  loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
-    return this.from(name).loadFarModelMesh(name, priority);
+  async loadFarModelMesh(name: string, priority: FetchPriority): Promise<PartMesh | null> {
+    if (this.names.includes(name)) return null;
+    return this.shipped.loadFarModelMesh(name, priority);
   }
 
   loadPartFiles(lod: BundleLod): Promise<ReadonlyMap<string, string>> {
@@ -162,7 +168,9 @@ export class WithFixtureModels implements IPartBundleLoader {
   }
 
   loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
-    return this.from(name).loadModel(lod, name);
+    return this.names.includes(name)
+      ? this.fixtures.loadModel(FIXTURE_BUNDLE_LOD, name)
+      : this.shipped.loadModel(lod, name);
   }
 
   loadPartConnectors(lod: BundleLod, partId: string): Promise<PartConnectors | null> {
@@ -219,9 +227,5 @@ export class WithFixtureModels implements IPartBundleLoader {
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
     return this.shipped.loadElementExistence(lod);
-  }
-
-  private from(name: string): IPartBundleLoader {
-    return this.names.includes(name) ? this.fixtures : this.shipped;
   }
 }

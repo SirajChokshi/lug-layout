@@ -14,7 +14,6 @@ import {
   type ListedFiles,
   type LayoutPart,
   type PartConnectorSource,
-  type PlacementListener,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
@@ -27,7 +26,7 @@ import {
   pinnedArchive,
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
-import type { IModelImporter, TextImportOptions } from "./worker-model-importer.ts";
+import type { IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -537,28 +536,17 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  importText(
-    fileName: string,
-    text: string,
-    lod: BundleLod = "standard",
-    _onPlaced?: PlacementListener,
-    options: TextImportOptions = {},
-  ): Promise<ImportResult> {
-    return keptInItsTest(this.imported(fileName, text, lod, options), fileName, this.recordFailure);
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return keptInItsTest(this.imported(fileName, text, lod), fileName, this.recordFailure);
   }
 
-  private async imported(
-    fileName: string,
-    text: string,
-    lod: BundleLod,
-    options: TextImportOptions,
-  ): Promise<ImportResult> {
+  private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
     const declarations = testDeclarations();
     const startedIn = TestRunner.getCurrentTest();
     const record: OutsidePartFailure = (issues, help) => {
       if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
     };
-    const { context, result, dropped } = await this.compiled(fileName, text, lod, options).catch(
+    const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
       (error: unknown) => {
         declarations?.failed.add(fileName);
         const missing = missingTestLibrary(error);
@@ -588,12 +576,7 @@ export class InThreadModelImporter implements IModelImporter {
     return result;
   }
 
-  private async compiled(
-    fileName: string,
-    text: string,
-    lod: BundleLod,
-    options: TextImportOptions,
-  ): Promise<CompiledImport> {
+  private async compiled(fileName: string, text: string, lod: BundleLod): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
     const engine = new ModelImportEngine(
@@ -626,7 +609,6 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
-      ...options,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }

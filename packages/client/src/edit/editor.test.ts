@@ -320,7 +320,8 @@ const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", impo
 const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
-const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL];
+const OFF_GRID_MODEL = "my-plate-half-an-ldu-off-the-grid";
+const USER_FILE_MODELS: ReadonlyArray<string> = [PLAIN_MODULE_MODEL, OFF_GRID_MODEL];
 
 function sheetRefusals(outcome: SheetDownload): ReadonlyArray<string> {
   return outcome.ok ? [] : outcome.refused;
@@ -342,7 +343,6 @@ const STUD = 20;
 const HOVER_STEPS_ON_ONE_PIECE = 24;
 const GLIDE_FRAME_MS = 16;
 const GLIDE_FRAMES = 120;
-const STUDLESS_SET = "10016-1";
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -806,7 +806,7 @@ function layoutModuleSettled(editor: IEditor): Promise<void> {
 }
 
 async function startEditor(
-  models: ReadonlyArray<string> | null = [PLACEABLE_SET, STUDLESS_SET],
+  models: ReadonlyArray<string> | null = [PLACEABLE_SET, OFF_GRID_MODEL],
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
   userModels: ReadonlyArray<string> = [],
   rebind: (container: Container) => void = () => undefined,
@@ -1128,7 +1128,7 @@ it("a failure after the editor is ready says it stopped and to reload, not that 
   });
 }, 120_000);
 
-it("starts with a stud-less set in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
+it("starts with a model whose studs stand off every whole-LDU lattice phase in the bundle, leaving it out of the catalog and reporting it as skipped", async () => {
   const { editor } = await startEditor();
 
   const snapshot = editor.snapshot();
@@ -1136,17 +1136,17 @@ it("starts with a stud-less set in the bundle, leaving it out of the catalog and
   expect(snapshot.status).toBe("ready");
   const ids = snapshot.catalog.map((item) => item.id);
   expect(ids).toContain(`omr:${PLACEABLE_SET}`);
-  expect(ids).not.toContain(`omr:${STUDLESS_SET}`);
+  expect(ids).not.toContain(`omr:${OFF_GRID_MODEL}`);
   expect(
     snapshot.catalogSkipped.map(({ item, reason }) => ({ id: item.id, label: item.label, reason })),
   ).toEqual([
     {
-      id: `omr:${STUDLESS_SET}`,
-      label: `${STUDLESS_SET} Tanker (2001)`,
+      id: `omr:${OFF_GRID_MODEL}`,
+      label: OFF_GRID_MODEL,
       reason: NO_LATTICE_REASON,
     },
   ]);
-  expect(snapshot.credits?.models.map((credit) => credit.name)).toContain(STUDLESS_SET);
+  expect(snapshot.credits?.models.map((credit) => credit.name)).toContain(OFF_GRID_MODEL);
 }, 120_000);
 
 const LOCOMOTIVE = "omr:10133-1";
@@ -2246,6 +2246,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 }, 240_000);
 
 const HOPPER = "omr:10017-1";
+const AHEAD_OF_THE_LOCOMOTIVE_LDU = 100;
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
@@ -2324,7 +2325,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   for (const item of [LOCOMOTIVE, HOPPER]) await loadCatalogItem(catalog, item);
   const place = placer(editor, backend);
   await place(LOCOMOTIVE, 0, 0);
-  await place(HOPPER, 0, 0);
+  await place(HOPPER, AHEAD_OF_THE_LOCOMOTIVE_LDU, 0);
   await editor.importModelFile({ name: "4557-1.mpd", bytes: await readFile(FREIGHT_STATION) });
   const station = editor.snapshot().modelImport?.item ?? "";
   await editor.importModelFile({ name: "my-odd-parts.ldr", bytes: await readFile(MY_ODD_PARTS) });
@@ -11395,7 +11396,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
 
@@ -11412,7 +11413,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
     status: "check-failed",
     reason: `stud check failed: ${FAILED_STUD_CHECK}`,
     reported: true,
-    offLattice: [{ part: "3001.dat", at: [160.004, 0, 0] }],
+    offLattice: [{ part: "3001.dat", at: [160.4, 0, 0] }],
   });
 }, 120_000);
 
@@ -11546,7 +11547,7 @@ it.each(["0.004", "0.04"])(
   180_000,
 );
 
-it("keeps a user's rest tie in the Import report when the model's stud check fails", async () => {
+it("keeps a user's rest tie, between a brick and one turned on the table 0.004 LDU lower, in the Import report when the model's stud check fails", async () => {
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -11564,7 +11565,7 @@ it("keeps a user's rest tie in the Import report when the model's stud check fai
     "my-tied-bricks.ldr",
     usersBricks("my-tied-bricks.ldr", [
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 0.004 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.004 40 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
     ]),
   );
 
@@ -11614,18 +11615,18 @@ it("rests a user's bricks exactly on the offset most of them share, so bricks wi
   });
 }, 180_000);
 
-it("rests a user's file on the underside most of what it stands on shares, though one brick stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
+it("rests a user's file on the underside most of what it stands on shares, though one brick, turned on the table, stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
   const { editor, backend, frame } = await startEditorImportingInThread();
   await placer(editor, backend)(BASEPLATE_32, 320, 320);
   editor.chooseItem(null);
   const stepped = await importUserFile(
     editor,
-    "my-step-0.04.ldr",
-    usersBricks("my-step-0.04.ldr", [
+    "my-turned-step-0.04.ldr",
+    usersBricks("my-turned-step-0.04.ldr", [
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 0.04 120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.04 120 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
     ]),
   );
   const offLattice = offLatticeShown(editor);
@@ -11696,8 +11697,8 @@ async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
       "0 Author: lug-layout test",
       `0 !LICENSE ${CC_BY_4}`,
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      `1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
+      "1 4 80.3 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
       "0 NOFILE",
       `0 FILE ${STUDIO_STYLE_COPY}`,
       ...official.split(/\r?\n/u),
@@ -11736,8 +11737,8 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
       [STUDIO_STYLE_COPY, "ldraw:3001"],
     ],
     offLattice: [
-      { part: "3001.dat", at: [80.003, 0, 0] },
-      { part: STUDIO_STYLE_COPY, at: [0, -24.004, 0] },
+      { part: "3001.dat", at: [80.3, 0, 0] },
+      { part: STUDIO_STYLE_COPY, at: [0, -24.4, 0] },
     ],
   });
 }, 120_000);
@@ -11790,7 +11791,7 @@ it("records a user's off-lattice parts in the saved import report when the model
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
   const live = editor.snapshot().modelImport;
@@ -11816,7 +11817,7 @@ it("records a failed import's off-lattice list from its own report, not a later 
       name: MY_FAILS_LATER_FILE,
       bytes: usersBricks(MY_FAILS_LATER_FILE, [
         "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-        "1 4 40.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
         "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     }),
@@ -27812,7 +27813,7 @@ function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlac
 }
 
 const LDRAW_DECIMALS = 6;
-const RUN_OFF_THE_LATTICE_LDU = 0.3;
+const RUN_OFF_THE_LATTICE_LDU = 0.35;
 const RUN_STRAIGHT = "ldraw:74746";
 const BASEPLATE_UNDER_THE_RUN = "1 2 320 0 160 1 0 0 0 1 0 0 0 1 3811.dat";
 

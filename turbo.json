@@ -49,6 +49,7 @@
         "$TURBO_ROOT$/packages/import/test-data/terrain-module.ldr",
         "$TURBO_ROOT$/packages/import/test-data/my-flatbed-wagon.ldr",
         "$TURBO_ROOT$/packages/import/test-data/my-articulated-turntable-train.ldr",
+        "$TURBO_ROOT$/packages/import/test-data/my-plate-half-an-ldu-off-the-grid.ldr",
         "$TURBO_ROOT$/docs/verified-facts/geometry.json",
         "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
         "$TURBO_ROOT$/docs/verified-facts/track-gate.json",

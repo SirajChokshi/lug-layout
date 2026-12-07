@@ -749,18 +749,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private async importedResult(
-    file: ImportedFile,
-    onPlaced: PlacementListener,
-  ): Promise<ImportResult> {
+  private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
     if (STUDIO_FILE.test(file.name)) {
       return this.importer.importStudio(file.name, file.bytes.slice(), this.lod, onPlaced);
     }
     const text = new TextDecoder().decode(file.bytes);
-    const { officialSet } = await this.importNaming(file);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, {
-      omrAuthoringIdentification: officialSet,
-    });
+    return this.importer.importText(file.name, text, this.lod, onPlaced);
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {

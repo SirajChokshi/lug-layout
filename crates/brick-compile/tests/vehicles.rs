@@ -468,7 +468,7 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
 #[test]
 fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() {
     let vehicles = Pipeline::new()
-        .official_vehicles(&omr("10170-1.mpd"))
+        .identified_vehicles(&omr("10170-1.mpd"))
         .expect("10170-1 is read");
 
     let shape: Vec<_> = vehicles
@@ -561,7 +561,7 @@ fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_bet
 #[test]
 fn trucks_that_turn_on_turntables_are_bogies() {
     let vehicles = Pipeline::new()
-        .official_vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
+        .identified_vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
         .expect("the Hobby Train diesel is read");
 
     assert_eq!(
@@ -580,10 +580,10 @@ fn trucks_that_turn_on_turntables_are_bogies() {
 #[test]
 fn a_part_with_a_single_stud_up_is_no_pivot_where_its_group_is_clutched_to_the_body() {
     let snow_remover = Pipeline::new()
-        .official_vehicles(&omr("4533-1.mpd"))
+        .identified_vehicles(&omr("4533-1.mpd"))
         .expect("4533-1 is read");
     let wagon = Pipeline::new()
-        .official_vehicles(&omr("7819-1.mpd"))
+        .identified_vehicles(&omr("7819-1.mpd"))
         .expect("7819-1 is read");
 
     assert_eq!(
@@ -630,4 +630,33 @@ fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
             panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
         }
     }
+}
+
+#[test]
+fn a_users_recoloured_copy_of_an_official_train_reads_the_running_gear_the_official_file_does() {
+    let official = omr("10014-1.mpd");
+    let recoloured = official
+        .replace("10014 - ", "my blue caboose - ")
+        .split('\n')
+        .map(|line| match line.strip_prefix("1 0 ") {
+            Some(rest) => format!("1 1 {rest}"),
+            None => line.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let pipeline = Pipeline::new();
+    let read = |text: &str| {
+        pipeline
+            .identified_vehicles(text)
+            .unwrap_or_else(|e| panic!("the caboose is read: {e}"))
+    };
+
+    let mine = read(&recoloured);
+
+    assert_ne!(recoloured, official);
+    assert_eq!(mine, read(&official));
+    assert_eq!(
+        mine.iter().map(ends).collect::<Vec<_>>(),
+        vec![[End::Axle, End::Axle]]
+    );
 }

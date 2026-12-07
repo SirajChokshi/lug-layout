@@ -33,6 +33,7 @@ import {
   TRACK_PIECE_PREFIX,
   trackToolId,
 } from "../edit/track-edit-session.ts";
+import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
@@ -95,7 +96,8 @@ const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
-const UNPLACEABLE_SET = "omr:10016-1";
+const OFF_GRID_MODEL = "my-plate-half-an-ldu-off-the-grid";
+const UNPLACEABLE_MODEL = `generated:${OFF_GRID_MODEL}`;
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -322,6 +324,13 @@ async function startEditor(configure: (container: Container) => void = () => {})
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
   const manifest = await container.get(PART_BUNDLE_LOADER).loadManifest("standard");
   return { container, editor, backend, fetcher, manifest };
+}
+
+function withOffGridModel(container: Container): void {
+  const shipped = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(PART_BUNDLE_LOADER)
+    .toConstantValue(new WithFixtureModels(shipped, [OFF_GRID_MODEL]));
 }
 
 function hitKeys(snapshot: PaletteSearchSnapshot): ReadonlyArray<string> {
@@ -817,14 +826,14 @@ describe("palette search over the editor's catalog", () => {
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
-  it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
-    const { container } = await startEditor();
+  it("lists a model whose studs stand off every whole-LDU lattice phase, which can't be placed, where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
+    const { container } = await startEditor(withOffGridModel);
     const search = container.get(PALETTE_SEARCH);
     const unplaceable = (): ReadonlyArray<string> =>
       search.snapshot().unplaceable.map(({ item }) => item.id);
 
     const browsing = unplaceable();
-    search.setQuery("tanker");
+    search.setQuery("half an ldu");
     const all = unplaceable();
     const hits = hitKeys(search.snapshot());
     search.setTab("sets");
@@ -832,28 +841,26 @@ describe("palette search over the editor's catalog", () => {
     search.setTab("road");
     const road = unplaceable();
     search.setTab("all");
-    search.setQuery("#10016");
-    const byNumber = unplaceable();
     search.setQuery("");
     search.setTab("favorites");
     const notFavourite = unplaceable();
-    container.get(PALETTE_MEMORY).toggleFavorite(UNPLACEABLE_SET);
+    container.get(PALETTE_MEMORY).toggleFavorite(UNPLACEABLE_MODEL);
     const favourite = unplaceable();
 
-    expect(hits).not.toContain(UNPLACEABLE_SET);
-    expect({ browsing, all, sets, road, byNumber, notFavourite, favourite }).toEqual({
+    expect(hits).not.toContain(UNPLACEABLE_MODEL);
+    expect({ browsing, all, sets, road, notFavourite, favourite }).toEqual({
       browsing: [],
-      all: [UNPLACEABLE_SET],
-      sets: [UNPLACEABLE_SET],
+      all: [UNPLACEABLE_MODEL],
+      sets: [UNPLACEABLE_MODEL],
       road: [],
-      byNumber: [UNPLACEABLE_SET],
       notFavourite: [],
-      favourite: [UNPLACEABLE_SET],
+      favourite: [UNPLACEABLE_MODEL],
     });
   }, 120_000);
 
   it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
+      withOffGridModel(loading);
       loading
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
@@ -890,11 +897,12 @@ describe("palette search over the editor's catalog", () => {
           "omr:10022-1_Dining-Car",
           "omr:10025-1_Baggage-Car",
           "omr:10205-1",
+          "omr:10013-1",
+          "omr:10016-1",
           "omr:10017-1",
-          "omr:10013-1 (not placeable)",
-          "omr:10016-1 (not placeable)",
         ],
       ],
+      ["Other sets", [`${UNPLACEABLE_MODEL} (not placeable)`]],
     ]);
   }, 120_000);
 
