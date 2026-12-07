@@ -104,6 +104,8 @@ export type {
   SelectionView,
   TrackSelectionView,
   TrainSelectionView,
+  VehicleEnd,
+  VehicleSelectionView,
 } from "./edit/editor.ts";
 export {
   ANY_SELECTION,

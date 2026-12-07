@@ -10,7 +10,8 @@ import { Session } from "node:inspector/promises";
 import { expect, it } from "vitest";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import { translated } from "./group-transform.ts";
+import { PlacementSearch } from "../connect/placement-search.ts";
+import { liftedBy, translated } from "./group-transform.ts";
 import { posedBox } from "./placed-chunks.ts";
 import {
   importUsersBricks,
@@ -56,6 +57,8 @@ const FRAMES_PER_STACK = 5;
 const NO_FRAMES: ReadonlyArray<string> = [];
 const POSE_SHAPE_TAGS = ["first", "second", "third", "fourth", "fifth"];
 const HALF_LDU = 0.5;
+const CLEAR_OF_EVERY_BRICK_PLATES = 30;
+const TABLE_TOP_Y_PLATES = 0;
 
 function displayBase(k: number): ReadonlyArray<string> {
   const lines: string[] = [];
@@ -325,4 +328,47 @@ it(
     });
   },
   AIM_AND_BOX_TIMEOUT_MS,
+);
+
+it(
+  "checks whether a held display base of a user's nine, lifted clear of every brick, is carried, allocating nothing in either generation and collecting nothing once warm, even when the pose it's given has double coordinates and the connection solver has met more pose shapes than V8 keeps polymorphic, with its bodies in the layout module",
+  async () => {
+    const { editor, solver, held, frameModel } = await holdingMyNineBases("layout module");
+    const search = editor["search"];
+    if (!(search instanceof PlacementSearch)) {
+      throw new Error("the placement search token is bound to another class");
+    }
+    const frame = held.models[frameModel];
+    if (!frame) throw new Error("the held group lost its frame model");
+    const frameConnectors = editor["connectedOf"](frame.placeable).model;
+    const shapedMates = meetMorePoseShapesThanV8KeepsPolymorphic(
+      solver,
+      frameConnectors,
+      frame.pose,
+    );
+    const lifted = liftedBy(frame.pose, CLEAR_OF_EVERY_BRICK_PLATES);
+    const first = search["support"](frameConnectors, lifted, TABLE_TOP_Y_PLATES);
+    let changed = 0;
+    const check = (): void => {
+      if (search["support"](frameConnectors, lifted, TABLE_TOP_Y_PLATES) !== first) changed++;
+    };
+
+    const windows = allocationWindows(check, DRAG_WINDOWS);
+    const allocatingFrames = windows.every(isQuiet)
+      ? NO_FRAMES
+      : await topAllocatingFrames(check, PROFILED_MOVES);
+
+    expect({
+      shapedMated: shapedMates > 0,
+      supportSteady: changed === 0,
+      windows,
+      allocatingFrames,
+    }).toEqual({
+      shapedMated: true,
+      supportSteady: true,
+      windows: Array.from({ length: DRAG_WINDOWS.windows }, () => QUIET_WINDOW),
+      allocatingFrames: NO_FRAMES,
+    });
+  },
+  CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS,
 );
