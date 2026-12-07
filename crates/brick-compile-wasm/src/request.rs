@@ -59,6 +59,8 @@ pub enum Operation {
     ReadModel {
         #[serde(default)]
         omr_authoring_identification: bool,
+        #[serde(default)]
+        authored_pose_parts: Vec<String>,
     },
     ReadStudio {},
     ReadBlueBrick {},
@@ -97,6 +99,8 @@ pub enum Operation {
         keep_parts: bool,
         #[serde(default)]
         omr_authoring_identification: bool,
+        #[serde(default)]
+        authored_pose_parts: Vec<String>,
         #[serde(default)]
         glyph: bool,
     },

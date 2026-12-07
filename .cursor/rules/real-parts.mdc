@@ -23,6 +23,7 @@ alwaysApply: true
   4. **Rest height by footing vote (coordinator decision 2026-12-01; decided Dec 3, revised Dec 4, pending owner review):** which offset from the 1/16 LDU grid a model rests on, counting its footing's underside offsets, or its upright studs' offsets when nothing seats, within the residual of each other as one. The vote picks among identifications and never joins.
 
   Model files have one more data identification, at the pipeline boundary for official OMR records and in the import for every LDraw file it reads, a user's own included (the dust step below, and the import applying it to every file, which replaces the 2026-11-19 rule that user imports keep 0.0005: coordinator decision at Siraj's direction, 2026-12-06, pending owner review). Each type-1 position coordinate of a line whose own rotation is an exact signed permutation is identified once, in its parent frame, from its printed decimals in exact arithmetic.
+  - At import, a line whose part is a track catalog piece, or places one, keeps its authored pose: track has its own exact pose identification (coordinator decision 2026-12-07, pending owner review).
   - It first takes the 0.0005 sixteenth step above.
   - Otherwise it identifies to whole LDU within 0.05.
   - Otherwise, if it's printed with two or more decimals and lies within 0.3 of whole LDU, it identifies to whole LDU (authoring dust).

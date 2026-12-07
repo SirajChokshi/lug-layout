@@ -1914,6 +1914,7 @@ const CompilerAuthoredIdentification = v.strictObject({
   ruleVersion: AuthoredRuleVersion,
   rows: CompilerAuthoredRows,
   excludedRotated: CompilerAuthoredLines,
+  excludedTrack: CompilerAuthoredLines,
 });
 
 export function authoredLinesFit(
@@ -1944,6 +1945,7 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    authoredPoseParts: v.exactOptional(StringList),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
@@ -1982,6 +1984,7 @@ export const CompilerRequest = v.variant("op", [
     shard: v.exactOptional(BakeShard),
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    authoredPoseParts: v.exactOptional(StringList),
     glyph: v.exactOptional(v.boolean()),
   }),
 ]);

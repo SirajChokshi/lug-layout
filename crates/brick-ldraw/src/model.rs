@@ -15,9 +15,19 @@ const OMR_SET_SEPARATOR: &str = " - ";
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions {
     pub omr_authoring_identification: bool,
+    pub authored_pose_parts: BTreeSet<String>,
+}
+
+pub fn pose_part_key(reference: &str) -> String {
+    let lower = reference.to_ascii_lowercase().replace('\\', "/");
+    let in_parts = lower.strip_prefix("parts/").unwrap_or(&lower);
+    in_parts
+        .strip_suffix(PART_FILE_EXTENSION)
+        .unwrap_or(in_parts)
+        .to_owned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +83,7 @@ pub struct AuthoredRow {
 pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
+    pub excluded_track: Vec<(AuthoredLineKind, usize)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -86,6 +97,8 @@ pub struct AuthoredColumns {
     pub residual: Vec<Option<RationalText>>,
     pub excluded_line: Vec<usize>,
     pub excluded_line_kind: Vec<&'static str>,
+    pub excluded_track_line: Vec<usize>,
+    pub excluded_track_line_kind: Vec<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +154,12 @@ impl AuthoredIdentification {
             if let Some(line) = line_of(kind, line) {
                 columns.excluded_line.push(line);
                 columns.excluded_line_kind.push(kind.name());
+            }
+        }
+        for &(kind, line) in &self.excluded_track {
+            if let Some(line) = line_of(kind, line) {
+                columns.excluded_track_line.push(line);
+                columns.excluded_track_line_kind.push(kind.name());
             }
         }
         columns
@@ -377,6 +396,11 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         authored: options
             .omr_authoring_identification
             .then(AuthoredIdentification::default),
+        authored_pose_parts: options
+            .authored_pose_parts
+            .iter()
+            .map(|part| pose_part_key(part))
+            .collect(),
         ..WalkOutput::default()
     };
     walk(
@@ -399,6 +423,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        authored_pose_parts: _,
     } = out;
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
@@ -449,6 +474,7 @@ struct WalkOutput {
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    authored_pose_parts: BTreeSet<String>,
 }
 
 impl WalkOutput {
@@ -458,12 +484,17 @@ impl WalkOutput {
         printed: &[Option<PrintedDecimal>; 3],
         kind: AuthoredLineKind,
         line: usize,
+        keeps_pose: bool,
     ) -> Affine {
         let Some(authored) = self.authored.as_mut() else {
             return *line_matrix;
         };
         if !is_signed_permutation(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])) {
             authored.excluded_rotated.push((kind, line));
+            return *line_matrix;
+        }
+        if keeps_pose {
+            authored.excluded_track.push((kind, line));
             return *line_matrix;
         }
         let mut identified = *line_matrix;
@@ -562,7 +593,14 @@ fn walk(
         } else {
             (AuthoredLineKind::Instance, out.instances.len())
         };
-        let line_matrix = out.identified_line(line_matrix, printed_translation, kind, line_index);
+        let keeps_pose = !placement && out.authored_pose_parts.contains(&pose_part_key(reference));
+        let line_matrix = out.identified_line(
+            line_matrix,
+            printed_translation,
+            kind,
+            line_index,
+            keeps_pose,
+        );
         let child_matrix = matrix.then(&line_matrix);
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
@@ -826,6 +864,7 @@ mod tests {
 
     const OMR: BakeOptions = BakeOptions {
         omr_authoring_identification: true,
+        authored_pose_parts: BTreeSet::new(),
     };
 
     fn part_line(x: &str, rotation: &str) -> String {
@@ -945,6 +984,37 @@ mod tests {
         assert_eq!(
             (columns.excluded_line, columns.excluded_line_kind),
             (vec![1], vec!["instance"])
+        );
+    }
+
+    #[test]
+    fn a_line_whose_part_keeps_its_pose_is_left_as_authored_and_recorded_while_the_rest_are_identified(
+    ) {
+        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 74746.dat\n1 4 40.02 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 16 0.03 0 0 0 0 1 0 1 0 -1 0 0 parts/74746.DAT\n";
+        let options = BakeOptions {
+            authored_pose_parts: BTreeSet::from(["74746".to_owned()]),
+            ..OMR
+        };
+        let baked = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+
+        assert_eq!(
+            baked
+                .instances
+                .iter()
+                .map(|instance| instance.matrix.m[3])
+                .collect::<Vec<_>>(),
+            vec![706.146652, 40.0, 0.03]
+        );
+        assert_eq!(
+            authored.excluded_track,
+            vec![
+                (AuthoredLineKind::Instance, 0),
+                (AuthoredLineKind::Instance, 2)
+            ]
         );
     }
 

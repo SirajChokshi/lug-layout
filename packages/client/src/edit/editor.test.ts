@@ -95,6 +95,7 @@ import {
   PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  composePose16,
   exactRationalToFloat64,
   isRot90,
   parseExactRational,
@@ -105,6 +106,7 @@ import {
   zeta16,
   zeta16ToStuds,
   ZETA16_ZERO,
+  type Pose16,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -255,7 +257,13 @@ import type { BomScope } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
-import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
+import {
+  chainedPoses,
+  connectorPose16,
+  instancesAt,
+  laidFrom,
+  type ChainStep,
+} from "../connect/track-instances.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { EditorSnapshot, IEditor } from "./editor.ts";
@@ -27817,25 +27825,75 @@ const RUN_OFF_THE_LATTICE_LDU = 0.35;
 const RUN_STRAIGHT = "ldraw:74746";
 const BASEPLATE_UNDER_THE_RUN = "1 2 320 0 160 1 0 0 0 1 0 0 0 1 3811.dat";
 
-async function offLatticeRunFile(loader: IPartBundleLoader): Promise<Uint8Array> {
-  const bundle = await loader.load("standard", (part) => part.role === "track");
-  const origin = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
-  const { count, partIndex, matrices } = instancesAt(
-    bundle,
-    chainedPoses(bundle, origin, [RUN_STRAIGHT, RUN_STRAIGHT]),
-  );
-  const lines = Array.from({ length: count }, (_, i) => {
+function trackFileLines(
+  bundle: PartBundle,
+  pieces: ReadonlyArray<readonly [string, Pose16]>,
+  shiftXLdu: number,
+): ReadonlyArray<string> {
+  const { count, partIndex, matrices } = instancesAt(bundle, pieces);
+  return Array.from({ length: count }, (_, i) => {
     const m = Array.from(matrices.subarray(i * 12, i * 12 + 12));
     const at = (row: number, column: number) => m[row * 4 + column] ?? 0;
     const part = bundle.parts[partIndex[i] ?? 0]?.id.replace("ldraw:", "") ?? "";
-    const entries = [at(0, 3) + RUN_OFF_THE_LATTICE_LDU, -at(1, 3), at(2, 3)];
-    entries.push(at(0, 0), -at(0, 1), at(0, 2));
-    entries.push(-at(1, 0), at(1, 1), -at(1, 2));
-    entries.push(at(2, 0), -at(2, 1), at(2, 2));
+    const entries = [at(0, 3) + shiftXLdu, -at(1, 3), -at(2, 3)];
+    entries.push(at(0, 0), -at(0, 1), -at(0, 2));
+    entries.push(-at(1, 0), at(1, 1), at(1, 2));
+    entries.push(-at(2, 0), at(2, 1), at(2, 2));
     return `1 7 ${entries.map((value) => value.toFixed(LDRAW_DECIMALS)).join(" ")} ${part}.dat`;
   });
+}
+
+async function offLatticeRunFile(loader: IPartBundleLoader): Promise<Uint8Array> {
+  const bundle = await loader.load("standard", (part) => part.role === "track");
+  const origin = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
+  const lines = trackFileLines(
+    bundle,
+    chainedPoses(bundle, origin, [RUN_STRAIGHT, RUN_STRAIGHT]),
+    RUN_OFF_THE_LATTICE_LDU,
+  );
   return userRoadFile("my-off-lattice-run.ldr", [BASEPLATE_UNDER_THE_RUN, ...lines]);
 }
+
+const SWITCH_9V = "ldraw:75541-f2";
+const CURVE_9V = "ldraw:74747";
+const SWITCH_ENTRY = 0;
+const SWITCH_STRAIGHT = 1;
+const TURNING_RIGHT: ChainStep = [CURVE_9V, 1, 0];
+const TURNING_LEFT: ChainStep = [CURVE_9V, 0, 1];
+const ALONG: ChainStep = [RUN_STRAIGHT, 0, 1];
+
+function switchedLayout(bundle: PartBundle): ReadonlyArray<readonly [string, Pose16]> {
+  const turnout = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
+  const leaving = (exit: number) =>
+    composePose16(turnout, connectorPose16(bundle, SWITCH_9V, exit));
+  return [
+    [SWITCH_9V, turnout],
+    ...laidFrom(bundle, leaving(SWITCH_ENTRY), [ALONG]),
+    ...laidFrom(bundle, leaving(SWITCH_STRAIGHT), [TURNING_RIGHT, TURNING_LEFT, ALONG, ALONG]),
+  ];
+}
+
+it("keeps the track of a user's own layout where the file places it, so beyond its switch an S-bend of curves that make no quarter turn joins every inner end though the straights after it stand off the lattice", async () => {
+  const { editor, backend, container } = await startEditorImportingInThread();
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = switchedLayout(bundle);
+  const name = "my-switched-layout.ldr";
+  const item = await importUserFile(
+    editor,
+    name,
+    userRoadFile(name, trackFileLines(bundle, layout, 0)),
+  );
+  await placer(editor, backend)(item, 0, 0);
+  const [, lastStraight] = layout.at(-1) ?? [];
+  if (!lastStraight) throw new Error("the layout has no pieces");
+
+  expect(
+    Number.isInteger(zeta16ToStuds(lastStraight.position).z * STUD_LDU * SIXTEENTHS_PER_LDU),
+  ).toBe(false);
+  expect(editor.dump().trackEnds).toHaveLength(3);
+}, 120_000);
 
 function rampsByCrossing(editor: IEditor) {
   return new Map(

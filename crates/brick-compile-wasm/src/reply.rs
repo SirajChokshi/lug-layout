@@ -39,6 +39,7 @@ pub struct AuthoredIdentification {
     rule_version: u32,
     rows: AuthoredRows,
     excluded_rotated: AuthoredLines,
+    excluded_track: AuthoredLines,
 }
 
 #[derive(Serialize)]
@@ -102,6 +103,10 @@ impl From<AuthoredColumns> for AuthoredIdentification {
             excluded_rotated: AuthoredLines {
                 line: columns.excluded_line,
                 line_kind: columns.excluded_line_kind,
+            },
+            excluded_track: AuthoredLines {
+                line: columns.excluded_track_line,
+                line_kind: columns.excluded_track_line_kind,
             },
         }
     }

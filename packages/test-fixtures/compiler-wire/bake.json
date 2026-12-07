@@ -67,6 +67,7 @@
       "references": ["3001.dat","corpus-wide.dat"]
     },
     "request": {
+      "authoredPoseParts": ["74746"],
       "glyph": true,
       "keepParts": true,
       "omrAuthoringIdentification": true,

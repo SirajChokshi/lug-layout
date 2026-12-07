@@ -65,6 +65,7 @@ export interface ModelRead {
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
 }
 
 export interface LibraryFiles {
@@ -124,6 +125,7 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
   readonly glyph?: boolean;
 }
 
@@ -431,7 +433,11 @@ export class BrickCompiler {
 
   readModel(source: string, options: ModelBakeOptions = {}): ModelRead {
     const { header, body } = this.call(
-      { op: "readModel", omrAuthoringIdentification: options.omrAuthoringIdentification ?? false },
+      {
+        op: "readModel",
+        omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        authoredPoseParts: options.authoredPoseParts ?? [],
+      },
       { [SEGMENT.source]: utf8.encode(source) },
     );
     const read = decodedOrThrow(

@@ -150,6 +150,8 @@
     "bake request.records.references: array",
     "bake request.records.references[]: string",
     "bake request.records: object",
+    "bake request.request.authoredPoseParts: array",
+    "bake request.request.authoredPoseParts[]: string",
     "bake request.request.glyph: boolean",
     "bake request.request.keepParts: boolean",
     "bake request.request.omrAuthoringIdentification: boolean",
@@ -660,6 +662,11 @@
     "readModel read reply.authoredIdentification.excludedRotated.lineKind[]: string",
     "readModel read reply.authoredIdentification.excludedRotated.line[]: number",
     "readModel read reply.authoredIdentification.excludedRotated: object",
+    "readModel read reply.authoredIdentification.excludedTrack.line: array",
+    "readModel read reply.authoredIdentification.excludedTrack.lineKind: array",
+    "readModel read reply.authoredIdentification.excludedTrack.lineKind[]: string",
+    "readModel read reply.authoredIdentification.excludedTrack.line[]: number",
+    "readModel read reply.authoredIdentification.excludedTrack: object",
     "readModel read reply.authoredIdentification.rows.axis: array",
     "readModel read reply.authoredIdentification.rows.grid: array",
     "readModel read reply.authoredIdentification.rows.identified: array",
@@ -709,6 +716,8 @@
     "readModel request.library.files: array",
     "readModel request.library.key: string",
     "readModel request.library: object",
+    "readModel request.request.authoredPoseParts: array",
+    "readModel request.request.authoredPoseParts[]: string",
     "readModel request.request.omrAuthoringIdentification: boolean",
     "readModel request.request.op: string",
     "readModel request.request: object",
@@ -958,5 +967,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 12
+  "protocol": 13
 }

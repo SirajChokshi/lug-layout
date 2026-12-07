@@ -143,10 +143,12 @@ impl Session {
         match &request.envelope.request {
             Operation::ReadModel {
                 omr_authoring_identification,
+                authored_pose_parts,
             } => read_model(
                 &request.text(wire::segment::SOURCE)?,
                 BakeOptions {
                     omr_authoring_identification: *omr_authoring_identification,
+                    authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                 },
                 body,
             ),
@@ -286,6 +288,7 @@ impl Session {
                 shard,
                 keep_parts,
                 omr_authoring_identification,
+                authored_pose_parts,
                 glyph,
             } => {
                 let drawn = drawn_instances(
@@ -293,6 +296,7 @@ impl Session {
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
                         omr_authoring_identification: *omr_authoring_identification,
+                        authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                     },
                 )?;
                 let visibility_only = shard.is_some_and(|shard| shard.visibility_only);

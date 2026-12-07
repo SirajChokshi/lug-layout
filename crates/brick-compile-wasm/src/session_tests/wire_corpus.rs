@@ -594,6 +594,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
+1 16 706.146652 0 0.02 1 0 0 0 1 0 0 0 1 74746.dat
 3 16 0 0 0 20 0 0 0 0 20
 0 FILE corpus-sub.ldr
 0 Corpus submodel
@@ -605,7 +606,11 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 ";
     let mut compiler = inputs.compiler();
     let read = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "authoredPoseParts": ["74746"],
+        }),
         &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
         None,
     );
@@ -861,6 +866,7 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let mut baking = bake_request(inputs, false);
     baking["keepParts"] = json!(true);
     baking["omrAuthoringIdentification"] = json!(true);
+    baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));

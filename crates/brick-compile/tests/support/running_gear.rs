@@ -183,6 +183,7 @@ impl Pipeline {
     pub fn identified_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
         let identified = BakeOptions {
             omr_authoring_identification: true,
+            ..BakeOptions::default()
         };
         self.vehicles_of(
             &bake_model_with(text, identified)

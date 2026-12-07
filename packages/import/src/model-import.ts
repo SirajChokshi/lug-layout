@@ -60,6 +60,7 @@ import { TimeSpent } from "./time-spent.ts";
 import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import {
   importedTrack,
+  libraryReference,
   NO_IMPORTED_TRACK,
   placedLibraryReport,
   trackReport,
@@ -373,6 +374,16 @@ function placementBake(baked: BakedModel): PlacementBake {
   };
 }
 
+function trackPoseParts(track: ImportTrackInputs | null): ReadonlyArray<string> {
+  if (track === null) return [];
+  return [
+    ...new Set([
+      ...track.catalogParts,
+      ...track.placedBy.map(({ part }) => libraryReference(part)),
+    ]),
+  ];
+}
+
 export function bundlePartId(reference: string): string {
   return `ldraw:${reference.replace(/(\.dat)+$/u, "").replaceAll("/", "-")}`;
 }
@@ -587,7 +598,10 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const read = this.compiler.readModel(job.text, { omrAuthoringIdentification: true });
+    const read = this.compiler.readModel(job.text, {
+      omrAuthoringIdentification: true,
+      authoredPoseParts: trackPoseParts(job.track),
+    });
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -1026,6 +1040,7 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
       omrAuthoringIdentification: true,
+      authoredPoseParts: trackPoseParts(job.track),
     };
     const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
