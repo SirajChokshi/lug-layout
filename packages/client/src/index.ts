@@ -676,6 +676,7 @@ export type {
   BomScope,
   IBomService,
   IBomSource,
+  LeftOutLine,
   OwnVsBuyReport,
   PartNames,
   LeftOutOfFile,
