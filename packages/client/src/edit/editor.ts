@@ -171,6 +171,7 @@ import {
   decodeTrackPosition,
   importRef,
   importedSha256,
+  worldShards,
   worldTrack,
   type ConsistPieceV1,
   type ConsistRecordV1,
@@ -533,6 +534,7 @@ import type {
   WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
+import { worldReadOnly } from "./world-session.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -1261,6 +1263,8 @@ function boxAround(boxes: ReadonlyArray<WorldBox>): WorldBox | null {
     first,
   );
 }
+
+const IMPORT_LABEL_DIGITS = 8;
 
 function partNumber(ref: string): string {
   return ref.slice(ref.indexOf(":") + 1);
@@ -2428,6 +2432,11 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
+interface RestoredConsists {
+  readonly poses: ReadonlyArray<ConsistPose>;
+  readonly unresolved: ReadonlyArray<ConsistRecordV1>;
+}
+
 interface RestoredWorld {
   readonly consists: ReadonlyArray<ConsistPose>;
   readonly world: World;
@@ -2826,6 +2835,7 @@ export class Editor implements IEditor, IEditedWorld {
   private lastLabels: ReadonlyArray<LabelView> = NO_LABELS;
   private readonly searchIds = new Map<number, number>();
   private readonly searchModels = new Map<number, PlacedModel>();
+  private readonly importsInFlight = new Map<string, Promise<ModelFileOutcome>>();
   private readonly connected = new Map<string, Connected>();
   private studShapeFlags = new Uint8Array(0);
   private readonly studShapes: Pick<ReadonlySet<number>, "has"> = {
@@ -3105,7 +3115,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private sessionChanged(): void {
     const view = this.session.view();
-    this.update({ ...view, readOnly: view.readOnly || view.opening !== null });
+    this.update({ ...view, readOnly: worldReadOnly(view) });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItem(null);
@@ -3471,12 +3481,23 @@ export class Editor implements IEditor, IEditedWorld {
       offLattice: NO_OFF_LATTICE_PARTS,
       restTie: null,
     } as const;
+    const inFlight = this.importsInFlight.get(id);
+    if (inFlight) {
+      const outcome = await inFlight;
+      const recorded = this.state.importReports.get(id);
+      if (announced && recorded) this.update({ modelImport: recorded });
+      return outcome;
+    }
     if (announced) this.update({ modelImport: importing });
+    const adopting = this.adoptImport(file, importing, announced, forPlacement);
+    this.importsInFlight.set(id, adopting);
     try {
-      return await this.adoptImport(file, importing, announced, forPlacement);
+      return await adopting;
     } catch (error) {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
+    } finally {
+      this.importsInFlight.delete(id);
     }
   }
 
@@ -8493,7 +8514,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
-    return `${partNumber(ref)} in ${this.colorName(color)}`;
+    const sha256 = importedSha256(ref);
+    const what =
+      sha256 === null ? partNumber(ref) : `imported model ${sha256.slice(0, IMPORT_LABEL_DIGITS)}`;
+    return `${what} in ${this.colorName(color)}`;
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
@@ -11286,6 +11310,22 @@ export class Editor implements IEditor, IEditedWorld {
       .map((record) => ({ ...record, ref: this.currentPieceRef(record.ref) }));
     const trackIssues = this.trackWorld.restore(laidOrder(records.filter(lays)));
     if (trackIssues.length > 0) return { ok: false, issues: trackIssues };
+    const trains = this.restoredConsists(consists);
+    if (!trains.ok) return trains;
+    return {
+      ok: true,
+      value: {
+        world,
+        handles: handles.value,
+        consists: trains.value.poses,
+        unresolved: unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) })),
+        unresolvedTrack,
+        unresolvedConsists: trains.value.unresolved,
+      },
+    };
+  }
+
+  private restoredConsists(consists: ReadonlyArray<ConsistRecordV1>): Decoded<RestoredConsists> {
     const issues: Issue[] = [];
     const poses: ConsistPose[] = [];
     const unresolvedConsists: ConsistRecordV1[] = [];
@@ -11320,17 +11360,87 @@ export class Editor implements IEditor, IEditedWorld {
       else poses.push(pose);
     });
     if (issues.length > 0) return { ok: false, issues };
-    return {
-      ok: true,
-      value: {
-        world,
-        handles: handles.value,
-        consists: poses,
-        unresolved: unresolved.map((record) => ({ ...record, ref: this.currentRef(record.ref) })),
-        unresolvedTrack,
-        unresolvedConsists,
-      },
-    };
+    return { ok: true, value: { poses, unresolved: unresolvedConsists } };
+  }
+
+  async addArrived(
+    worldName: string,
+    notes: Pick<StoredContents, "notes" | "document"> | null,
+  ): Promise<ReadonlyArray<Issue>> {
+    const resolve = (ref: string, color: number) => this.catalog.resolveRef(ref, color);
+    const resolves = ({ ref, color }: { readonly ref: string; readonly color: number }) =>
+      resolve(ref, color) !== null;
+    const placements = this.unresolved.filter(resolves);
+    const consists = this.unresolvedConsists.filter((record) =>
+      [record, ...(record.coupled ?? [])].every(resolves),
+    );
+    if (placements.length === 0 && consists.length === 0 && notes === null) return [];
+    const arrived = { shards: worldShards(placements, []), consists };
+    await this.ensureStoredPlaceables(arrived);
+    const trains = this.restoredConsists(consists);
+    if (!trains.ok) return trains.issues;
+    const handles = addShards(this.world, arrived.shards, resolve);
+    if (!handles.ok) return handles.issues;
+    const fresh = new Set<PlacementHandle>(handles.value);
+    const report = this.placed.addAll(
+      handles.value.flatMap((handle) => {
+        const placeable = this.catalog.placeables()[handle.refId];
+        return placeable ? [{ placement: this.history.adopt(handle), handle, placeable }] : [];
+      }),
+    );
+    const added = this.placed.models().filter((model) => fresh.has(model.handle));
+    for (const model of added) this.searchable(model);
+    for (const placeable of new Set(added.map((model) => model.placeable))) {
+      this.requestMeshes(placeable);
+      this.requestFarModel(placeable);
+    }
+    const placed = new Set(placements);
+    const trainsIn = new Set(consists);
+    this.unresolved = this.unresolved.filter((record) => !placed.has(record));
+    this.unresolvedConsists = [
+      ...this.unresolvedConsists.filter((record) => !trainsIn.has(record)),
+      ...trains.value.unresolved,
+    ];
+    this.plans.setUnloaded(this.unloadedPoints());
+    this.refreshRoads();
+    const carriedTrackChanged = this.syncModelTrack();
+    this.railsChanged();
+    for (const pose of trains.value.poses) {
+      const handle = this.consists.add(pose);
+      this.consistRefs.set(handle, this.history.adoptConsist(handle));
+      this.parkConsist(handle);
+    }
+    this.refreshTrains();
+    if (carriedTrackChanged) this.facts.noteTrackChanged();
+    const delta = this.planDelta;
+    delta.reset();
+    this.appendModelView(delta, { added, removed: [], report });
+    if (carriedTrackChanged) this.trackWorld.writeIssues(delta);
+    this.plans.apply(delta);
+    this.trackWorld.invalidateObstacles();
+    this.layoutChanged();
+    const noteIssues =
+      notes === null
+        ? []
+        : this.annotations.load({
+            notes: notes.notes,
+            document: notes.document,
+            world: this.world,
+          });
+    if (noteIssues.length > 0) return noteIssues;
+    this.update({
+      placements: this.world.size,
+      studs: this.placed.studTotals(),
+      unloadedNote: this.unloadedNote({
+        unresolved: this.unresolved,
+        unresolvedTrack: this.unresolvedTrack,
+        unresolvedConsists: this.unresolvedConsists,
+      }),
+      unloaded: this.unloadedViews(),
+      ...this.tracks.view(),
+    });
+    this.reportOffLattice(worldName);
+    return [];
   }
 
   private currentRef(ref: string): string {

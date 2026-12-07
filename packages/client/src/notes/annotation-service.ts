@@ -29,7 +29,7 @@ import {
 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { IWorldSession } from "../edit/world-session.ts";
+import { worldReadOnly, type IWorldSession } from "../edit/world-session.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { CONTRIBUTOR_ROSTER, LAYER_SERVICE, PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
@@ -134,7 +134,7 @@ export class AnnotationService implements IAnnotationService {
 
   remove(id: string): ReadonlyArray<Issue> {
     if (!this.entryOf(id)) return [{ path: id, message: UNKNOWN_NOTE }];
-    if (this.session.view().readOnly) return [{ path: id, message: READ_ONLY }];
+    if (worldReadOnly(this.session.view())) return [{ path: id, message: READ_ONLY }];
     this.edit(withoutNote(this.entries, id));
     return [];
   }
@@ -194,7 +194,7 @@ export class AnnotationService implements IAnnotationService {
   }
 
   private checkedBody(body: NoteBody): Decoded<NoteBody> {
-    if (this.session.view().readOnly) {
+    if (worldReadOnly(this.session.view())) {
       return { ok: false, issues: [{ path: NEW_NOTE_PATH, message: READ_ONLY }] };
     }
     const decoded = decode(NoteRecordV2, noteAt(body, 0), NEW_NOTE_PATH);

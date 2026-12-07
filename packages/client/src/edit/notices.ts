@@ -164,6 +164,7 @@ export class NoticeService implements INotices {
     frameRefusal,
     loadNote,
     unloadedNote,
+    opening,
     track,
   }: EditorSnapshot): void {
     const before = this.shown;
@@ -199,9 +200,10 @@ export class NoticeService implements INotices {
       this.loadNote = loadNote;
       this.show("load", loadNote === null ? null : { tone: "note", text: loadNote });
     }
-    if (unloadedNote !== this.unloadedNote) {
-      this.unloadedNote = unloadedNote;
-      this.show("unloaded", unloadedNote === null ? null : { tone: "warn", text: unloadedNote });
+    const unloaded = opening === null ? unloadedNote : null;
+    if (unloaded !== this.unloadedNote) {
+      this.unloadedNote = unloaded;
+      this.show("unloaded", unloaded === null ? null : { tone: "warn", text: unloaded });
     }
     if (this.shown !== before) this.changed();
   }

@@ -250,9 +250,11 @@ export function LayersPanel({
               {issue}
             </p>
           )}
-          {readOnly && !opening && (
+          {readOnly && (
             <p className="layers-note">
-              This world is open in another tab, so its layers can't change here.
+              {opening
+                ? "This world is still opening, so its layers can't change until every model is in."
+                : "This world is open in another tab, so its layers can't change here."}
             </p>
           )}
         </>
