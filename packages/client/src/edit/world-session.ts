@@ -673,6 +673,7 @@ export class WorldSession implements IWorldSession {
   private worldSavesInFlight = 0;
   private savedReports = 0;
   private sheetSetWritesInFlight = 0;
+  private contentSaving = false;
   private lastSheetSetWrite: Promise<void> = Promise.resolve();
   private restoringWorld: string | null = null;
   private openSheetSets: SheetSetStore | null = null;
@@ -1038,6 +1039,7 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
+    this.contentSaving = this.unsavedContent();
     const contents = this.editedWorld().contents();
     const change = this.dirty.take(
       contents.world,
@@ -1072,14 +1074,16 @@ export class WorldSession implements IWorldSession {
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
       };
-      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange)).catch(
-        async (error: unknown) => {
+      const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
+        .catch(async (error: unknown) => {
           if (!(error instanceof WorldNotStored)) throw error;
           restored = true;
           this.copyLost = true;
           return this.restoreClearedWorld(current, id);
-        },
-      );
+        })
+        .finally(() => {
+          this.contentSaving = false;
+        });
       this.savedNotes.accept(noteChange);
       void this.checkStorageKept();
       const rewritten =
@@ -1134,7 +1138,11 @@ export class WorldSession implements IWorldSession {
   private syncUnsaved(): void {
     const unsavedEdits =
       !this.openWorldDeleted() &&
-      (this.unsavedContent() || this.unstoredContent() || this.sheetSetsUnsaved() || this.copyLost);
+      (this.unsavedContent() ||
+        this.contentSaving ||
+        this.unstoredContent() ||
+        this.sheetSetsUnsaved() ||
+        this.copyLost);
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
   }
 
