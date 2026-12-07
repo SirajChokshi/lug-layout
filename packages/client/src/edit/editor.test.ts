@@ -7742,6 +7742,17 @@ it("uncouples a user's two cabooses where they stand against the end of a user's
   expect(behind).toEqual({ toItsTail: true, pastTheEnd: null });
 }, 120_000);
 
+it("couples or refuses a user's own caboose dropped exactly 1 LDU into another one's body on a user's own 9V track file, never leaving the two overlapping", async () => {
+  const { editor, caboose, place } = await startOnMyNineVoltRun();
+  await place(caboose, 0, 0);
+  const alone = trainLabels(editor);
+  const dropped = await place(caboose, ONE_LDU_INTO - 2 * CABOOSE_HALF_LDU, 0);
+  const after = { labels: trainLabels(editor), refusal: dropped.reason };
+
+  expect(alone).toEqual([CABOOSE_FILE]);
+  expect(after).toEqual({ labels: [`${CABOOSE_FILE} + 1`], refusal: null });
+}, 120_000);
+
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
 const STRAIGHT_CLEAR_OF_THE_CRANE = 2;
