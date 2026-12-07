@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ConnectorRecords, type PartConnectors } from "@brr/catalog/connector-records";
 import { parseGlb } from "@brr/catalog/glb";
 import { importTrackContext } from "@brr/catalog/import-track-context";
@@ -20,6 +21,7 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   AXIS_NEG_Y,
   AXIS_POS_Y,
@@ -38,7 +40,7 @@ import {
 } from "@brr/domain";
 import type { ModelErratum, ModelFile, NotDrawnSection } from "@brr/schema/bundle";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BrickCompiler, type CompileRequest } from "./brick-compiler.ts";
+import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
@@ -46,6 +48,7 @@ import {
   ModelImportEngine,
   type IBakeHelper,
   type ImportResult,
+  type PartConnectorSource,
   type PartResolution,
   type PlacedImport,
   type PlacementListener,
@@ -57,6 +60,7 @@ import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 const bundleRoot = new URL("../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const pinnedLibrary = new URL("../../../.cache/ldraw/", import.meta.url);
 const probeFile = new URL("../test-data/critic-gap.mpd", import.meta.url);
+const freightLoadingStationFile = new URL("../test-data/4557-1.mpd", import.meta.url);
 const holeProbeFile = new URL("../test-data/critic-gap-3.mpd", import.meta.url);
 const customPileFile = new URL("../test-data/custom-pile.ldr", import.meta.url);
 const terrainModuleFile = new URL("../test-data/terrain-module.ldr", import.meta.url);
@@ -204,8 +208,7 @@ function bundleConnectors(manifest: Manifest): ConnectorRecords {
 }
 
 async function compilerModule(): Promise<WebAssembly.Module> {
-  const manifest = await bundleManifest();
-  return new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot)));
+  return new WebAssembly.Module(await engineModuleBytes("compiler"));
 }
 
 async function bundleCompiler(): Promise<BrickCompiler> {
@@ -244,6 +247,7 @@ interface ImportOptions {
   readonly withoutPrimitiveTable?: boolean;
   readonly glyphs?: PlanGlyphCache;
   readonly track?: boolean;
+  readonly connectors?: PartConnectorSource;
 }
 
 async function importWith(
@@ -260,6 +264,7 @@ async function importWith(
     withoutPrimitiveTable = false,
     glyphs,
     track = false,
+    connectors,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -270,7 +275,7 @@ async function importWith(
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
-    bundleConnectors(manifest),
+    connectors ?? bundleConnectors(manifest),
     null,
     () => 0,
     helpers,
@@ -515,6 +520,7 @@ it(
         placed: {
           ...shape,
           sections: report.sections,
+          fileInstanceCount: report.instanceCount,
           refusedConnectorRecords: report.refusedConnectorRecords,
           bake: placement,
         },
@@ -1302,6 +1308,46 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+function movedConnectors(
+  source: PartConnectorSource,
+  partId: string,
+  sixteenthsInX: number,
+): PartConnectorSource {
+  return {
+    read: async (id) => {
+      const load = await source.read(id);
+      if (id !== partId || load.kind !== "loaded") return load;
+      const origin = Int32Array.from(load.connectors.origin);
+      for (let at = 0; at < origin.length; at += 3) origin[at] = (origin[at] ?? 0) + sixteenthsInX;
+      return { kind: "loaded", connectors: { ...load.connectors, origin } };
+    },
+  };
+}
+
+it(
+  "draws a plan glyph again once the connector records move the model's seat, instead of taking the glyph cached for its old seat",
+  async () => {
+    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryByteCache());
+    const tile = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n";
+    const records = bundleConnectors(await bundleManifest());
+    const first = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      glyphs,
+      connectors: records,
+    });
+    const moved = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      glyphs,
+      connectors: movedConnectors(records, "ldraw:3068b", 4),
+    });
+
+    expect([first, moved].map(({ bake }) => bake?.lattice?.seatOffset)).toEqual([
+      [0, 0],
+      [-0.25, 0],
+    ]);
+    expect(moved.report.glyphFromCache).toBe(false);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
 it("refuses a Studio custom part whose own files refer to each other in a loop, rather than closing the loop with the library part of that name", async () => {
   const result = await importWith(
     pinnedMirror,
@@ -1767,6 +1813,52 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+const OFF_GRID_FIGURE = [
+  "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+  "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "",
+].join("\n");
+
+function coverSeen({ bake }: ImportResult) {
+  return {
+    seatOffset: bake?.lattice?.seatOffset,
+    visibleBits: [...(bake?.studCover.visibleBits ?? [])],
+    covered: bake?.studCover.covered,
+    columnTop: [...(bake?.cells?.columnTop ?? [])],
+    footprint: [...(bake?.cells?.footprint ?? [])],
+  };
+}
+
+it(
+  "bakes a seated model's visibility shards in its seat frame, so helper reactors give the same stud cover and cells as one compiler",
+  async () => {
+    const asked: Array<BakeRequest["seatOffset"]> = [];
+    const helpers = (await reactorHelpers(2)).map((helper): IBakeHelper => ({
+      bake: (request, library, records) => {
+        asked.push(request.seatOffset);
+        return helper.bake(request, library, records);
+      },
+    }));
+    const alone = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE);
+    const helped = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE, { helpers });
+    const seatOffset = coverSeen(alone).seatOffset;
+
+    expect(seatOffset?.[0]).not.toBe(0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((offset) => isDeepStrictEqual(offset, seatOffset))).toBe(true);
+    expect(coverSeen(helped)).toEqual(coverSeen(alone));
+  },
+  BAKE_TIMEOUT_MS,
+);
+
 it.each([0, 2])(
   "bakes an imported file to the same lattice, stud cover, footprint, columns and instance footing as the pipeline's own bake of that file, with %i helper reactors",
   async (helperReactors) => {
@@ -2159,6 +2251,69 @@ it(
     expect(result.report.bakeIssue).toBe(
       `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
     );
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const MY_STAMPED_PARTS = [
+  "0 FILE my-stamped-parts.ldr",
+  "0 My stamped parts",
+  "0 Name: my-stamped-parts.ldr",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  `0 !LICENSE ${CC_BY_4}`,
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 my-ribbed-tile.dat",
+  "1 1 0 -24 20 1 0 0 0 1 0 0 0 1 my-untitled-plate.dat",
+  "0 NOFILE",
+  "0 FILE my-ribbed-tile.dat",
+  "0 !LEOCAD PART NAME my-ribbed-tile.dat",
+  "0 Ribbed Tile  1 x  2 of my own",
+  "0 Name: my-ribbed-tile.dat",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `0 !LICENSE ${CC_BY_4}`,
+  "0 BFC CERTIFY CCW",
+  "4 16 -20 -8 -10 -20 -8 10 20 -8 10 20 -8 -10",
+  "4 16 -20 -8 10 -20 0 10 20 0 10 20 -8 10",
+  "4 16 20 -8 -10 20 0 -10 -20 0 -10 -20 -8 -10",
+  "0 NOFILE",
+  "0 FILE my-untitled-plate.dat",
+  "0 !LEOCAD PART NAME my-untitled-plate.dat",
+  "0 Author: Siraj Chokshi's part-title check (lug-layout)",
+  "0 !LDRAW_ORG Unofficial_Part",
+  `0 !LICENSE ${CC_BY_4}`,
+  "0 BFC CERTIFY CCW",
+  "0 // a plate cut to fit, with no title line",
+  "4 16 -20 -8 -10 -20 -8 10 20 -8 10 20 -8 -10",
+  "4 16 -20 -8 10 -20 0 10 20 0 10 20 -8 10",
+  "4 16 20 -8 -10 20 0 -10 -20 0 -10 -20 -8 -10",
+  "0 NOFILE",
+  "",
+].join("\n");
+
+function customPartTitles(result: ImportResult): string[][] {
+  return drawnCustomParts(result).map((part) => [part.reference, part.header.title]);
+}
+
+it(
+  "titles a custom part by its title line past a meta stamped on line 1, never by a meta or a comment, and by its file name when it has no title line: my own stamped parts and the LSynth string ls60 in the pinned 4557-1.mpd",
+  async () => {
+    const mine = await importWith(pinnedMirror, "my-stamped-parts.mpd", MY_STAMPED_PARTS);
+    const freightLoadingStation = await importWith(
+      pinnedMirror,
+      "4557-1.mpd",
+      await readFile(freightLoadingStationFile, "utf8"),
+    );
+    expect({
+      mine: customPartTitles(mine),
+      freightLoadingStation: customPartTitles(freightLoadingStation),
+    }).toEqual({
+      mine: [
+        ["my-ribbed-tile.dat", "Ribbed Tile 1 x 2 of my own"],
+        ["my-untitled-plate.dat", "my-untitled-plate.dat"],
+      ],
+      freightLoadingStation: [["4557 - ls60.dat", "4557 - LS60.dat"]],
+    });
   },
   BAKE_TIMEOUT_MS,
 );

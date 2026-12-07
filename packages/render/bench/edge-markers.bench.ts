@@ -12,7 +12,7 @@ const MARKER_HEIGHT_LDU = 2;
 const CALLS = 1_000;
 const WARMUP_CALLS = 6_000;
 const CHUNK_LDU = 640;
-const KINDS: ReadonlyArray<MarkerKind> = ["joined", "open", "mismatch"];
+const KINDS: ReadonlyArray<MarkerKind> = ["joined", "open", "flush", "mismatch", "ramp"];
 const SEED = 0x2545f491;
 
 function markers(count: number): EdgeMarker[] {

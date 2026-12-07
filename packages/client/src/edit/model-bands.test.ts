@@ -78,9 +78,11 @@ class NoSceneBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -90,6 +92,7 @@ class NoSceneBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -148,7 +151,8 @@ async function baseplate(): Promise<Placeable> {
   const index = await loader.loadIndex("standard");
   const part = index.catalogParts.find((catalogPart) => catalogPart.id === BASEPLATE);
   if (!part) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const shape = await loader.loadPartShape("standard", part);
+  const [shape] = await loader.loadPartShapes("standard", [part]);
+  if (!shape) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return partPlaceable(
     shape,
@@ -192,6 +196,8 @@ function liveHandle(
     rot,
     layer: 0,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },

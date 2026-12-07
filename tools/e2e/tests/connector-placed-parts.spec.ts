@@ -2,10 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { writeStoredZip } from "@brr/storage/zip";
 import { EditorPage, byPosition, type Box, type Pose } from "./editor-page.ts";
+import { libraryPart } from "./library-part.ts";
 
 const BASEPLATE = "ldraw:3811@2";
-const TECHNIC_PIN = { part: "3673", color: 71 };
-const TECHNIC_AXLE = { part: "3705", color: 4 };
+const TECHNIC_PIN = { part: libraryPart("3673"), color: 71 };
+const TECHNIC_AXLE = { part: libraryPart("3705"), color: 4 };
 const ORIGIN = { x: 0, z: 0 };
 const SECOND_POST = { x: 0, z: 100 };
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
@@ -77,7 +78,7 @@ test("a Technic pin and a Technic axle from the pinned library, which have no st
   for (const [index, { part, color }] of [TECHNIC_PIN, TECHNIC_AXLE].entries()) {
     const box = posts[index];
     if (!box) throw new Error(`post ${index} has no footprint`);
-    await editor.searchPalette(part);
+    await editor.searchPalette(part.number);
     const picked = await editor.pickLibraryPart(part, color);
     expect(picked.status, picked.text).toBe("placeable");
     const [x, y, z] = eastFace(box);
@@ -85,10 +86,10 @@ test("a Technic pin and a Technic axle from the pinned library, which have no st
     await page.mouse.move(atHole.sx, atHole.sy);
     await expect
       .poll(async () => (await editor.hoverPlacement())?.joints ?? 0, {
-        message: `the held ${part} engages the hole of post ${index}`,
+        message: `the held ${part.number} engages the hole of post ${index}`,
       })
       .toBeGreaterThan(0);
-    expect(await editor.hoverPlacement(), `${part} is carried by the hole`).toMatchObject({
+    expect(await editor.hoverPlacement(), `${part.number} is carried by the hole`).toMatchObject({
       accepted: true,
     });
     const item = await heldItem(page);
@@ -149,9 +150,13 @@ test("a custom Studio .io whose only part is a custom peg, with no stud lattice,
   expect(variant).toMatch(IMPORT_REF);
   expect(variant, "the seat is off the peg's own frame").not.toBe(peg.item);
   await expect(
-    page.locator(`.palette [data-item="${variant}"] [data-badge="custom"]`),
-    "the copy at the seat's offset carries the .io's custom part",
+    page.locator(`.palette [data-item="${peg.item}"] [data-badge="custom"]`),
+    "the library lists the .io once, with its custom part",
   ).toBeVisible();
+  await expect(
+    page.locator(`.palette [data-item="${variant}"]`),
+    "the copy at the seat's offset stands for the .io and isn't listed beside it",
+  ).toHaveCount(0);
   await page.mouse.click(atHole.sx, atHole.sy);
   await editor.escape();
   const placed = (await editor.poses()).toSorted(byItem);

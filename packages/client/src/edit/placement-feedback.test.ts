@@ -73,6 +73,14 @@ const PLATE_SOCKET: ConnectorKindView = {
   sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 4 }],
 };
 
+const HIP_SOCKET: ConnectorKindView = {
+  gender: "female",
+  slides: false,
+  stud: false,
+  sections: [{ profile: "round", sizeLdu: 6, lengthLdu: 11 }],
+};
+const HIP_PEG: ConnectorKindView = { ...HIP_SOCKET, gender: "male" };
+
 function model(label: string, x: number): PlacedModelView {
   return { item: `custom:${label}`, label, pose: { x, z: 0, yPlates: 0, rot: 0 } };
 }
@@ -96,12 +104,16 @@ function mate(
   status: {
     readonly inferred?: number;
     readonly jointIds?: ReadonlyArray<number>;
+    readonly connectors?: number;
+    readonly seatable?: number;
   } = {},
 ): HoverMateCount {
+  const connectors = status.connectors ?? joints * 2;
   return {
     kind,
     partnerKinds,
-    connectors: joints * 2,
+    connectors,
+    seatable: status.seatable ?? connectors,
     joints,
     jointIds: new Set(status.jointIds ?? Array.from({ length: joints }, (_, joint) => joint)),
     partners,
@@ -161,6 +173,8 @@ const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
+  wholeModel: false,
+  hasCopies: false,
   cellX: 16,
   cellZ: -7,
   placedBottomLdu: 0,
@@ -287,6 +301,35 @@ it.each([
     lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
   },
   {
+    name: "a seat engaging fewer of a joint's pegs than the two parts could engage says how many hold it",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 1, [PINNED], { connectors: 1, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: [
+      "1 round socket takes 1 round peg from custom-modular-pinned · held by 1 of 2 round pegs",
+    ],
+  },
+  {
+    name: "a seat engaging every peg the two parts could engage says nothing more",
+    placement: {
+      mates: [mate(HIP_SOCKET, [HIP_PEG], 2, [PINNED], { connectors: 2, seatable: 2 })],
+    },
+    tone: "mates",
+    lines: ["2 round sockets take 2 round pegs from custom-modular-pinned"],
+  },
+  {
+    name: "studs held by fewer than the two parts could engage, as in a running bond, say nothing more",
+    placement: {
+      pose: { x: 0, z: 0, yPlates: 3, rot: 0 },
+      lifted: true,
+      restsOn: [PINNED],
+      mates: [mate(BRICK_SOCKET, [STUD], 4, [], { connectors: 4, seatable: 8 })],
+    },
+    tone: "mates",
+    lines: ["4 studs hold it", "Lands 3 plates up on custom-modular-pinned"],
+  },
+  {
     name: "kinds that read alike but name different partners as their own lines under the lead line",
     placement: {
       mates: [
@@ -353,6 +396,42 @@ it.each([
   const feedback = placementFeedback(hover(placement, "view" in row ? row.view : {}));
 
   expect({ tone: feedback?.tone, lines: feedback?.lines.map(lineText) }).toEqual({ tone, lines });
+});
+
+const MISMATCHED_ROAD = {
+  item: null,
+  continues: 0,
+  level: 0,
+  mismatched: 2,
+  ends: 0,
+  stepped: 0,
+  stepPlates: null,
+};
+
+function pastStage(view: PlacementView): PlacementView {
+  return { ...view, hover: view.hover && { ...view.hover, pastStage: true } };
+}
+
+function stageSaid(view: PlacementView) {
+  const feedback = placementFeedback(view);
+  return {
+    tone: feedback?.tone,
+    stage: (feedback?.lines ?? []).filter((line) => line.kind === "stage").map(lineText),
+  };
+}
+
+it("says a held model past the stage's edge is past it whenever it would land, a road that needs attention included, and never over a refusal", () => {
+  const past = ["Past the table's edge: the table grows to take it"];
+
+  expect({
+    fits: stageSaid(pastStage(hover({}))),
+    warns: stageSaid(pastStage(hover({}, { snap: { partners: [MISMATCHED_ROAD] } }))),
+    refused: stageSaid(pastStage(hover({ accepted: false, hit: HIT }))),
+  }).toEqual({
+    fits: { tone: "fits", stage: past },
+    warns: { tone: "warns", stage: past },
+    refused: { tone: "refused", stage: [] },
+  });
 });
 
 it("boxes a refusal's hit in its stud cell over the height the held and placed parts share", () => {
@@ -432,7 +511,7 @@ function holdingGroup(refusal: string | null): PlacementView {
   return {
     ...hover({ magnetised: true, mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
     mode: "select",
-    gesture: { kind: "move", refusal },
+    gesture: { kind: "move", refusal, placement: null, leaves: [] },
   };
 }
 

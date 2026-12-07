@@ -1,5 +1,6 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["crates/*/constants.json"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -22,7 +23,9 @@
         "!src/publication/**",
         "!src/library-connectors/**",
         "!src/input-key-cli.ts",
+        "!src/run-scope/**",
         "!src/shadow-library/**",
+        "!src/starter-inputs/**",
         "palette.json",
         "fixture-models.json",
         "omr-errata.json",
@@ -44,6 +47,7 @@
         "$TURBO_ROOT$/rust-toolchain.toml",
         "$TURBO_ROOT$/docs/verified-facts/scenes/**",
         "$TURBO_ROOT$/packages/import/test-data/terrain-module.ldr",
+        "$TURBO_ROOT$/packages/import/test-data/my-flatbed-wagon.ldr",
         "$TURBO_ROOT$/docs/verified-facts/geometry.json",
         "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
         "$TURBO_ROOT$/docs/verified-facts/track-gate.json",
@@ -53,45 +57,120 @@
         "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/compiler-wire/**",
+        "!$TURBO_ROOT$/packages/schema/src/compiler-wire/**/*.test.ts",
         "$TURBO_ROOT$/packages/math/src/**",
         "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
         "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
         "$TURBO_ROOT$/packages/catalog/src/glb.ts",
         "$TURBO_ROOT$/packages/catalog/src/part-bundle.ts",
         "$TURBO_ROOT$/packages/catalog/src/crosswalk.ts",
+        "$TURBO_ROOT$/packages/domain/src/bom/catalog-ids.ts",
+        "$TURBO_ROOT$/packages/catalog/src/thumbnail/**",
+        "!$TURBO_ROOT$/packages/catalog/src/thumbnail/**/*.test.ts",
         "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts",
         "$TURBO_ROOT$/packages/domain/src/track/heading-footprints.ts",
         "$TURBO_ROOT$/packages/domain/src/track/piece-outline.ts"
       ],
-      "outputs": ["dist/**", "fixture-bundle/**"],
+      "outputs": [
+        "dist/bundle/**",
+        "!dist/bundle/*.assembling-*",
+        "!dist/bundle/*.assembling-*/**",
+        "!dist/bundle/*.replaced",
+        "!dist/bundle/*.replaced/**",
+        "!dist/bundle/*.writing-*",
+        "fixture-bundle/**",
+        "!fixture-bundle/*.assembling-*",
+        "!fixture-bundle/*.assembling-*/**",
+        "!fixture-bundle/*.replaced",
+        "!fixture-bundle/*.replaced/**",
+        "!fixture-bundle/*.writing-*"
+      ],
       "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
     },
+    "@brr/asset-pipeline#library-connectors:records": {
+      "inputs": [
+        "package.json",
+        "src/**",
+        "!src/**/*.test.ts",
+        "ldraw.lock.json",
+        "shadow-patches/**",
+        "primitive-connectors.json",
+        "inferred-connectors.json",
+        "section-vocabulary.json",
+        "library-connectors.json",
+        "library-end-faces.json",
+        "library-moves.json",
+        "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
+        "$TURBO_ROOT$/crates/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/packages/schema/src/bundle/**",
+        "!$TURBO_ROOT$/packages/schema/src/bundle/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/bundle-pointer/**",
+        "!$TURBO_ROOT$/packages/schema/src/bundle-pointer/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/decode/**",
+        "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/math/src/**",
+        "!$TURBO_ROOT$/packages/math/src/**/*.test.ts",
+        "$TURBO_ROOT$/packages/catalog/src/connector-license.ts",
+        "$TURBO_ROOT$/packages/domain/src/plan/degenerate-outline.ts"
+      ],
+      "outputs": ["dist/library-connectors/**"],
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
+    },
+    "@brr/schema#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/outcome-vectors.json"]
+    },
     "@brr/asset-pipeline#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/packages/test-fixtures/**",
+        "$TURBO_ROOT$/packages/import/test-data/**",
+        "$TURBO_ROOT$/apps/web/starters/**"
+      ]
     },
     "@brr/domain#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
+    "@brr/asset-pipeline#starter-inputs:restore": {
+      "cache": false
+    },
     "@brr/client#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": [
+        "^build",
+        "@brr/asset-pipeline#build",
+        "@brr/asset-pipeline#library-connectors:records",
+        "@brr/asset-pipeline#starter-inputs:restore"
+      ]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/library-connectors/**",
+        "$TURBO_ROOT$/tools/asset-pipeline/dist/shadow-library/**"
+      ],
       "outputs": ["dist/**"]
     },
     "@brr/import#test": {
-      "dependsOn": ["^build", "@brr/asset-pipeline#build"]
+      "dependsOn": ["^build", "@brr/asset-pipeline#build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/test-fixtures/compiler-wire/**"]
     },
     "@brr/import-worker#test": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"]
     },
     "@brr/e2e#e2e": {
-      "dependsOn": ["@brr/web#build"],
+      "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
-      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "LIBRARY_BAKE_REQUEST_LOG"]
+      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED"]
     },
     "@brr/e2e#e2e:library-bake": {
-      "dependsOn": ["@brr/web#build"],
+      "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
       "passThroughEnv": ["CI", "CHROME"]
     }
