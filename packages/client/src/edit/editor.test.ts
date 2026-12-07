@@ -6247,6 +6247,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
   const gaps = await leftOutGaps(saving);
   const reopenedGaps = await leftOutGaps(reopened);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
   await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
