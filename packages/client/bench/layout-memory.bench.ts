@@ -276,6 +276,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -320,12 +321,17 @@ class WindowlessBackend implements ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setSelectionBoxes(boxes);
   }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.scene.setHoverBoxes(boxes);
+  }
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }
@@ -356,6 +362,9 @@ class WindowlessBackend implements ISceneBackend {
     out[4] = -1;
     out[5] = 0;
   }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
+  }
   setVehicle(vehicle: number, model: ChunkInstances): void {
     this.scene.setVehicle(vehicle, model);
   }
@@ -365,16 +374,8 @@ class WindowlessBackend implements ISceneBackend {
   deleteVehicle(vehicle: number): void {
     this.scene.deleteVehicle(vehicle);
   }
-  setView(
-    eyeX: number,
-    eyeY: number,
-    eyeZ: number,
-    atX: number,
-    atY: number,
-    atZ: number,
-    orthoHalfHeightLdu?: number,
-  ): void {
-    this.scene.setView(eyeX, eyeY, eyeZ, atX, atY, atZ, orthoHalfHeightLdu);
+  setView(view: Float64Array): void {
+    this.scene.setView(view);
   }
   resize(width: number, height: number): void {
     this.scene.resize(width, height);

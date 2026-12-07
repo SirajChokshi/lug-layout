@@ -15,7 +15,7 @@ import { inject, injectable } from "inversify";
 import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
-import type { IWorldSession } from "../edit/world-session.ts";
+import type { FileActionOutcome, IWorldSession } from "../edit/world-session.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { EDITOR, EDITOR_CAMERA, PLAN_SERVICE, STARTER_FILES, WORLD_SESSION } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
@@ -30,12 +30,18 @@ export interface StarterWorldView {
 
 export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
 
+export interface UnsavedBlock {
+  readonly starter: string;
+  readonly world: string;
+}
+
 export interface WelcomeView {
   readonly open: boolean;
   readonly shelf: StarterShelfStatus;
   readonly starters: ReadonlyArray<StarterWorldView>;
   readonly opening: string | null;
   readonly error: string | null;
+  readonly blockedByUnsaved: UnsavedBlock | null;
 }
 
 export interface IStarterWorlds {
@@ -44,6 +50,7 @@ export interface IStarterWorlds {
   show(): void;
   dismiss(): void;
   open(id: string): Promise<boolean>;
+  discardUnsavedAndOpen(): Promise<boolean>;
 }
 
 type Offer = "none" | "emptyWorld" | "asked";
@@ -54,6 +61,7 @@ const UNREAD: WelcomeView = {
   starters: [],
   opening: null,
   error: null,
+  blockedByUnsaved: null,
 };
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
@@ -64,7 +72,8 @@ function sameView(a: WelcomeView, b: WelcomeView): boolean {
     a.shelf === b.shelf &&
     a.starters === b.starters &&
     a.opening === b.opening &&
-    a.error === b.error
+    a.error === b.error &&
+    a.blockedByUnsaved === b.blockedByUnsaved
   );
 }
 
@@ -79,7 +88,8 @@ export class StarterWorlds implements IStarterWorlds {
 
   constructor(
     @inject(EDITOR) private readonly editor: Pick<IEditor, "snapshot" | "subscribe">,
-    @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "importWorldFiles">,
+    @inject(WORLD_SESSION)
+    private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll">,
@@ -104,26 +114,42 @@ export class StarterWorlds implements IStarterWorlds {
 
   dismiss(): void {
     this.offer = "none";
-    this.publish({ error: null });
+    this.publish({ error: null, blockedByUnsaved: null });
   }
 
   async open(id: string): Promise<boolean> {
     if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
-    this.publish({ opening: id, error: null });
-    let opened = false;
+    this.publish({ opening: id, error: null, blockedByUnsaved: null });
+    let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
-      opened = await this.session.importWorldFiles(await this.filesOf(id));
-      if (!opened) error = this.editor.snapshot().fileError ?? "the starter can't be opened";
+      outcome = await this.session.importWorldFiles(await this.filesOf(id));
+      if (outcome !== "done") {
+        error = this.editor.snapshot().fileError ?? "the starter can't be opened";
+      }
     } catch (caught) {
       error = errorText(caught);
     }
-    if (opened) {
+    if (outcome === "done") {
       this.offer = "none";
       this.camera.fitAll();
     }
-    this.publish({ opening: null, error });
-    return opened;
+    const world = this.editor.snapshot().world?.name ?? "";
+    const blockedByUnsaved = outcome === "refusedUnsaved" ? { starter: id, world } : null;
+    this.publish({ opening: null, error, blockedByUnsaved });
+    return outcome === "done";
+  }
+
+  async discardUnsavedAndOpen(): Promise<boolean> {
+    const blocked = this.state.blockedByUnsaved;
+    if (blocked === null || this.state.opening !== null) return false;
+    if (!(await this.session.discardUnsavedEdits())) {
+      this.publish({
+        error: this.editor.snapshot().fileError ?? "the unsaved edits can't be discarded",
+      });
+      return false;
+    }
+    return this.open(blocked.starter);
   }
 
   private editorChanged(): void {

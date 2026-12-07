@@ -57,7 +57,7 @@ function customCottage(): string {
   ].join("\n");
 }
 
-test("an imported model drags flush beside a baseplate and is refused one stud in, the arrows nudge it, and a box-selected group moves, turns, pastes and deletes, each one undo step", async ({
+test("an imported model drags flush beside a baseplate and, dragged one stud in, replaces the plate as a click there does, the arrows nudge it, and a box-selected group moves, turns, pastes and deletes, each one undo step", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -89,9 +89,14 @@ test("an imported model drags flush beside a baseplate and is refused one stud i
   await record();
   const refusedBefore = await editor.counter("refused");
   await editor.dragFrom(flush, START, oneIn);
-  expect(await cottagePose()).toMatchObject({ x: flush.x, z: flush.z });
-  expect(await editor.counter("refused")).toBe(refusedBefore + 1);
-  await expect(page.locator(".tool-hud")).toContainText("Can't move it there.");
+  const replaced = (await editor.poses()).map((pose) => `${pose.item} ${pose.x},${pose.z}`);
+  const refusedByDrag = (await editor.counter("refused")) - refusedBefore;
+  await editor.undo();
+  expect({ replaced, refusedByDrag, undone: await editor.poses() }).toEqual({
+    replaced: [`${cottage} ${oneIn.x},${oneIn.z}`],
+    refusedByDrag: 0,
+    undone: states.at(-1),
+  });
 
   await editor.press("ArrowRight");
   expect(await cottagePose()).toMatchObject({ x: flush.x + STUD, z: 0 });
@@ -101,7 +106,8 @@ test("an imported model drags flush beside a baseplate and is refused one stud i
   await record();
   await editor.press("ArrowLeft");
   expect(await cottagePose()).toMatchObject({ x: flush.x, z: flush.z });
-  expect(await editor.counter("refused")).toBe(refusedBefore + 2);
+  expect(await editor.counter("refused")).toBe(refusedBefore + 1);
+  await expect(page.locator(".tool-hud")).toContainText("Can't move it there.");
 
   await editor.escape();
   await editor.dragFrom({ x: -560, z: -480 }, { x: flush.x + 400, z: 480 });
@@ -322,13 +328,13 @@ test("a refusal names a one-part model once, and by where it stands once there a
   await editor.zoom(400);
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
+  await expect(page.locator(".placement-chip")).toContainText(
     `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME}`,
   );
   const alone = await editor.toolHint();
   await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
+  await expect(page.locator(".placement-chip")).toContainText(
     `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME} at stud 0, 0`,
   );
 

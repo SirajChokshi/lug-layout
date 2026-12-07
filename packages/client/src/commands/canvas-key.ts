@@ -9,7 +9,8 @@ export type CanvasCue =
   | "edge-joined"
   | "edge-flush"
   | "edge-open"
-  | "edge-mismatch";
+  | "edge-mismatch"
+  | "ramp-suggested";
 
 export interface CanvasKeyEntry {
   readonly cue: CanvasCue;
@@ -34,7 +35,9 @@ export interface CanvasKeySource {
     readonly openEnds: number;
     readonly gaps: { readonly length: number };
     readonly held: object | null;
+    readonly crossings: ReadonlyArray<{ readonly suggested: number }>;
   } | null;
+  readonly hover: { readonly placement: { readonly trackJoins: number } | null } | null;
 }
 
 const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
@@ -46,26 +49,40 @@ const CUE_LABELS: Readonly<Record<CanvasCue, string>> = {
   "edge-flush": "Flush against a piece, no road through",
   "edge-open": "Open, nothing joined",
   "edge-mismatch": "Doesn't match its neighbour",
+  "ramp-suggested": "Suggested ramp, not built yet",
 };
 
-function entries(cues: ReadonlyArray<CanvasCue | false>): ReadonlyArray<CanvasKeyEntry> {
+const MODEL_JOIN_LABELS: Readonly<Record<CanvasCue, string>> = {
+  ...CUE_LABELS,
+  "end-target": "The end your model joins",
+};
+
+function entries(
+  cues: ReadonlyArray<CanvasCue | false>,
+  labels: Readonly<Record<CanvasCue, string>> = CUE_LABELS,
+): ReadonlyArray<CanvasKeyEntry> {
   return cues
     .filter((cue): cue is CanvasCue => cue !== false)
-    .map((cue) => ({ cue, label: CUE_LABELS[cue] }));
+    .map((cue) => ({ cue, label: labels[cue] }));
 }
 
 function trackEnds(source: CanvasKeySource): CanvasKeyGroup | null {
   const { track } = source;
   if (!track || track.openEnds === 0) return null;
   const laying = source.mode === "track" || track.held !== null;
+  const modelJoins =
+    !laying && source.mode === "place" && (source.hover?.placement?.trackJoins ?? 0) > 0;
   return {
     title: "Track ends",
-    entries: entries([
-      "end-open",
-      laying && "end-target",
-      laying && "end-joinable",
-      (laying || track.gaps.length > 0) && "end-gap",
-    ]),
+    entries: entries(
+      [
+        "end-open",
+        (laying || modelJoins) && "end-target",
+        laying && "end-joinable",
+        (laying || track.gaps.length > 0) && "end-gap",
+      ],
+      modelJoins ? MODEL_JOIN_LABELS : CUE_LABELS,
+    ),
   };
 }
 
@@ -81,11 +98,17 @@ function edges(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | 
   return shown.length === 0 ? null : { title: "Edges", entries: shown };
 }
 
+function crossings(source: CanvasKeySource, shellMode: ShellMode): CanvasKeyGroup | null {
+  if (shellMode === "play") return null;
+  const suggested = source.track?.crossings.some((crossing) => crossing.suggested > 0) ?? false;
+  return suggested ? { title: "Level crossings", entries: entries(["ramp-suggested"]) } : null;
+}
+
 export function canvasKey(
   source: CanvasKeySource,
   shellMode: ShellMode,
 ): ReadonlyArray<CanvasKeyGroup> {
-  return [trackEnds(source), edges(source, shellMode)].filter(
+  return [trackEnds(source), edges(source, shellMode), crossings(source, shellMode)].filter(
     (group): group is CanvasKeyGroup => group !== null,
   );
 }
