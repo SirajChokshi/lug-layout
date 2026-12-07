@@ -612,6 +612,8 @@ export class PlacementQuery<Group> {
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted
+      ? blocked
+      : refusalText(placeable.label, hit, liftWithheld, choice.yPlates);
   }
 }

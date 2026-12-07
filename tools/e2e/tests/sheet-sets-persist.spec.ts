@@ -188,7 +188,7 @@ test("a sheet set added and named while the browser's storage is full says it wa
   });
 
   const world = page.locator("details.world-menu");
-  await expect(world.locator("p.error")).toHaveText(STORAGE_FULL_ERROR);
+  await expect(world.locator(".world-outcome span")).toHaveText(STORAGE_FULL_ERROR);
   await expect.poll(() => refusedRenames(page)).toBe(TRIES_OF_A_REFUSED_WRITE);
   await expect(page.locator(".editor")).toHaveAttribute("data-save", "failed");
   await expect(page.locator(".editor")).toHaveAttribute("data-unsaved", "1");
@@ -197,7 +197,9 @@ test("a sheet set added and named while the browser's storage is full says it wa
   await expect(retry).toBeVisible();
   await retry.click();
   await editor.saved();
-  await expect(world.locator("p.error")).toHaveCount(0);
+  await expect(world.locator(".world-outcome strong")).toHaveText(
+    `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
+  );
   await editor.reload();
 
   expect((await yardSheet(page)).sets).toEqual([
@@ -217,13 +219,15 @@ test("a sheet set renamed while the browser's storage is full keeps its newest n
   });
 
   const world = page.locator("details.world-menu");
-  await expect(world.locator("p.error")).toHaveText(STORAGE_FULL_ERROR);
+  await expect(world.locator(".world-outcome span")).toHaveText(STORAGE_FULL_ERROR);
   await expect.poll(() => refusedRenames(page)).toBe(1);
   const retry = world.locator(".world-retry");
   await expect(retry).toBeVisible();
   await retry.click();
   await editor.saved();
-  await expect(world.locator("p.error")).toHaveCount(0);
+  await expect(world.locator(".world-outcome strong")).toHaveText(
+    `Saved "${await world.locator(".world-glance strong").textContent()}" in this browser`,
+  );
   await editor.reload();
 
   expect((await yardSheet(page)).sets).toEqual([

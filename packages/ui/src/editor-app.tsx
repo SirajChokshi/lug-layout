@@ -84,6 +84,7 @@ import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
+import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
@@ -388,6 +389,7 @@ export function EditorApp({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useToastReach(root);
   useStatusbarReach(root);
   useEffect(() => {
     let held = editor.snapshot().activeItem;
@@ -505,7 +507,13 @@ export function EditorApp({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
+          <WorldMenu
+            editor={editor}
+            snapshot={snapshot}
+            starters={starters}
+            outcomes={outcomes}
+            showcase={showcase}
+          />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
