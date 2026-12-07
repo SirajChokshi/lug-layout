@@ -13176,7 +13176,10 @@ class GatedModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
   private result: ImportResult | null = null;
-  private passing: { readonly gated: string; readonly others: IModelImporter } | null = null;
+  private passing: {
+    readonly gated: ReadonlyArray<string>;
+    readonly others: IModelImporter;
+  } | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
     this.open = resolve;
@@ -13186,7 +13189,7 @@ class GatedModelImporter implements IModelImporter {
     this.result = result;
   }
 
-  passOthersTo(gated: string, others: IModelImporter): void {
+  passOthersTo(gated: ReadonlyArray<string>, others: IModelImporter): void {
     this.passing = { gated, others };
   }
 
@@ -13201,7 +13204,7 @@ class GatedModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     const { passing } = this;
-    if (passing && fileName !== passing.gated) {
+    if (passing && !passing.gated.includes(fileName)) {
       return passing.others.importText(fileName, text, lod, onPlaced);
     }
     const { result } = this;
@@ -13410,12 +13413,13 @@ async function checkingImport(
   models: ReadonlyArray<string> = [],
   bringsRecords = false,
   glyph: Uint8Array | null = null,
+  gated: ReadonlyArray<string> = [CHECKING_FILE],
 ) {
   const importer = new GatedModelImporter();
   const started = await startEditor(models, fetcher, [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
-    importer.passOthersTo(CHECKING_FILE, new InThreadModelImporter(loader, records));
+    importer.passOthersTo(gated, new InThreadModelImporter(loader, records));
     bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
   });
   const { container, editor } = started;
@@ -13449,6 +13453,10 @@ it("says a file imported again while its studs are still checked is that same im
   const { editor, importer, container } = await checkingImport(
     new BundleDirectoryFetcher(),
     PLAIN_MODULE_MODEL,
+    [],
+    false,
+    null,
+    ["my-terrain.ldr", "my-terrain-copy.ldr"],
   );
   const outcomes = container.get(OUTCOMES);
   const terrain = new TextEncoder().encode("0 My terrain module\n");
