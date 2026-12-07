@@ -732,21 +732,17 @@ export class RailYard implements IRailYard {
     if (!rails || !seat) return null;
     const { network } = rails;
     const { edge, offsetLdu } = seat.head;
+    if (network.reachBehind(edge, offsetLdu, distanceLdu) < distanceLdu) return null;
     const back = edge ^ 1;
-    const reach = network.advance(
-      back,
-      network.edgeLength(edge) - offsetLdu,
-      distanceLdu,
-      this.spot,
-    );
-    if (reach < distanceLdu - 1) return null;
+    network.advance(back, network.edgeLength(edge) - offsetLdu, distanceLdu, this.spot);
     const reached = this.spot[SPOT_EDGE] ?? back;
     const length = network.edgeLength(reached);
     const at = Math.min(length, Math.max(0, this.spot[SPOT_OFFSET] ?? 0));
-    const head = turned
-      ? { edge: reached, offsetLdu: Math.round(at) }
-      : { edge: reached ^ 1, offsetLdu: Math.round(length - at) };
-    return rails.anchorOf({ edge: head.edge, offsetLdu: Math.min(head.offsetLdu, length) });
+    return rails.anchorOf(
+      turned
+        ? { edge: reached, offsetLdu: Math.floor(at) }
+        : { edge: reached ^ 1, offsetLdu: Math.floor(length - at) },
+    );
   }
 
   trial(
