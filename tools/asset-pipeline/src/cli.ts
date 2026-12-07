@@ -9,6 +9,7 @@ import {
   TablePlane,
   TrackCatalog,
   type PlanOutline,
+  type TrackStudSurface,
   type CatalogSourceUse,
   type CrosswalkFile,
   ElementExistence,
@@ -21,7 +22,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
@@ -75,6 +76,7 @@ import {
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
 import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
+import { studSurfaces } from "./crossing/stud-surface.ts";
 import {
   derivePartRoles,
   readPartRoles,
@@ -162,8 +164,9 @@ import {
   attachSectionVocabulary,
   MANIFEST_FILE,
   publishBundle,
+  type PublishedBundle,
 } from "./publish.ts";
-import { attachRecords } from "./records.ts";
+import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
 import {
   extractShadowArchive,
@@ -172,6 +175,8 @@ import {
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
 import { writeOrCheckPin } from "./pin-file.ts";
+import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
+import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -248,6 +253,7 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
 }
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
 const FIXTURE_LOD: BundleLod = "standard";
+const coverCachePrefix = join(toolRoot, "dist", "cover-cache-");
 
 async function readLock(): Promise<InputLock> {
   return JSON.parse(await readFile(lockPath, "utf8")) as InputLock;
@@ -1115,7 +1121,7 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
   return { part: entry.slice(0, at), wheelset };
 }
 
-async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> {
+async function catalogPlanOutlines(): Promise<CatalogOutlines> {
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
   const catalog = decodedOrThrow(
@@ -1142,7 +1148,30 @@ async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> 
     );
     outlines.set(part, rings);
   }
-  return outlines;
+  const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
+  const surfaces = new Map<string, TrackStudSurface>();
+  const trackParts = [...new Set(catalog.pieces.map((piece) => piece.part))];
+  const byLibrary = Map.groupBy(trackParts, (part) => libraries.library(part));
+  const measured = new Map(
+    [...byLibrary].flatMap(([library, grouped]) => {
+      const found = studSurfaces(
+        library,
+        grouped.map((part) => libraries.file(part)),
+        studs,
+      );
+      return grouped.map((part) => [part, found.get(libraries.file(part)) ?? null] as const);
+    }),
+  );
+  for (const part of trackParts) {
+    const surface = measured.get(part) ?? null;
+    process.stdout.write(
+      surface
+        ? `stud surface ${part}: y ${surface.yLdu} LDU, ${surface.above.rings.length} rings above, largest rounding ${surface.above.roundedLdu} LDU\n`
+        : `stud surface ${part}: no upward stud\n`,
+    );
+    if (surface) surfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
+  }
+  return { plan: outlines, studSurfaces: surfaces };
 }
 
 const BYTES_PER_KB = 1024;
@@ -1200,16 +1229,24 @@ interface SharedBuild {
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
-  readonly outlines: ReadonlyMap<string, PlanOutline>;
+  readonly outlines: CatalogOutlines;
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
-async function compileLod(
+async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
+  const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
+    buildLod({ ...build, out }, shared),
+  );
+  process.stdout.write(
+    `bundle ${build.lod} ${bundleVersion}: ${files} content-addressed files in ${build.out}\n`,
+  );
+}
+
+async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
-): Promise<void> {
-  await rm(out, { recursive: true, force: true });
+): Promise<PublishedBundle> {
   runCargo([
     "run",
     "--release",
@@ -1280,10 +1317,7 @@ async function compileLod(
   const started = performance.now();
   reportThumbnails(lod, await attachThumbnails(out, lod, () => performance.now()), started);
   const inputs = { ...shared.inputs, paletteSha256: await fileSha256(palette) };
-  const { bundleVersion, files } = await publishBundle(out, inputs);
-  process.stdout.write(
-    `bundle ${lod} ${bundleVersion}: ${files} content-addressed files in ${out}\n`,
-  );
+  return publishBundle(out, inputs);
 }
 
 const LIBRARY_PART_SOURCES: ReadonlyArray<CatalogSourceUse> = [
@@ -1312,9 +1346,10 @@ function reportLibraryParts({ report }: DerivedLibraryParts): void {
 
 async function writeFixturePalette(palette: Palette, path: string): Promise<void> {
   const fixtures = await readFixtureModels(fixtureModelsPath);
-  await rm(fixtureBundleRoot, { recursive: true, force: true });
-  await mkdir(fixtureBundleRoot, { recursive: true });
-  await writeFile(path, `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`);
+  await writeFileAtomically(
+    path,
+    `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`,
+  );
 }
 
 async function bundleCommand(): Promise<void> {
@@ -1370,8 +1405,6 @@ async function bundleCommand(): Promise<void> {
     "-p",
     "brick-compile-wasm",
   ]);
-  const coverCache = join(toolRoot, "dist", "cover-cache");
-  await rm(coverCache, { recursive: true, force: true });
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1429,7 +1462,6 @@ async function bundleCommand(): Promise<void> {
   const shared = {
     inputs,
     crosswalk,
-    coverCache,
     ldrawParts,
     categories,
     libraryParts,
@@ -1439,7 +1471,9 @@ async function bundleCommand(): Promise<void> {
     omrSets,
     outlines,
   };
-  for (const build of builds) await compileLod(build, shared);
+  await withRunDirectory(coverCachePrefix, async (coverCache) => {
+    for (const build of builds) await compileLod(build, { ...shared, coverCache });
+  });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
   }
