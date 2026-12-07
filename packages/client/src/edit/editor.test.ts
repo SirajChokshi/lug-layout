@@ -31311,7 +31311,9 @@ it("seats a user's own minifig head on the neck peg of the user's own figure sta
     [],
     (bound) => {
       const loader = bound.get(PART_BUNDLE_LOADER);
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     },
   );
@@ -31377,7 +31379,9 @@ it("seats a user's own bare minifig torso, with no arms, on both hip pegs of the
     [],
     (bound) => {
       const loader = bound.get(PART_BUNDLE_LOADER);
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     },
   );
   const legs = await importUserFile(
@@ -31537,7 +31541,9 @@ it("seats the user's own bare torso, framed by its origin, on both hip pegs of t
     [],
     (bound) => {
       const loader = bound.get(PART_BUNDLE_LOADER);
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
     },
   );
   const legs = await importUserFile(
@@ -31576,4 +31582,3 @@ it("seats the user's own bare torso, framed by its origin, on both hip pegs of t
     partners: [legs],
   });
 }, 120_000);
-
