@@ -2544,6 +2544,31 @@ describe("the watch on the open world's stored copy", () => {
       thirdReadOnly: false,
     });
   });
+
+  it("stores no prepared offer and tells the builder nothing when it checks the stored copy of a world whose offers no lay has placed", async () => {
+    const tab = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const pier = await customModel("track-pier-2x4-1-plates.ldr", 2);
+    const offered = await tab.session.addModelFile({ name: pier.name, bytes: pier.bytes }, "offer");
+    const storedWhenOffered = (await tab.repository.importedFile(pier.sha256)) !== undefined;
+
+    await tab.session.keepStoredWorld();
+
+    expect({
+      offered: offered.kind,
+      storedWhenOffered,
+      storedAfterCheck: (await tab.repository.importedFile(pier.sha256)) !== undefined,
+      told: tab.session.view().fileError,
+      unsaved: tab.session.view().unsavedEdits,
+    }).toEqual({
+      offered: "added",
+      storedWhenOffered: false,
+      storedAfterCheck: false,
+      told: null,
+      unsaved: false,
+    });
+  });
 });
 
 const WORLD_1_STORED_AGAIN =
