@@ -20,7 +20,6 @@ The source of truth is `docs/architecture.md`. Section numbers like "§14" refer
 ```
 apps/web                Vite + React; main-thread composition root
   starters              starter worlds the welcome card offers: unpacked world archives, data only (docs/starter-worlds.md)
-apps/catalog-api        Cloudflare Worker: catalog search over D1, release files in R2. Imports no @brr/* package.
 packages/
   config                shared tsconfig presets, the Vitest preset, and the shared allocation probe (`@brr/config/allocation`: young plus old generation inside GCProfiler's bracket, one full collection at entry before the pre-warm, a minor GC before each window, run with `--expose-gc`, inlining off and `--no-concurrent-recompilation`). Its 4,000-call warm-up is a floor: deep call chains reach their last tier later (`LatticeStudFinder.count` at about 13,000 calls, deep chains at about 40,000), and the confirmation catches those, up to warm-up plus settling plus `confirmCalls` (60,000 by default), so shrinking `confirmCalls` shrinks that span
   math                  L0: units, Rot90, lattice check, chunk key
@@ -96,7 +95,6 @@ docs/                   architecture.md, verified-facts.md
 - The app's viewer takes `?api=webgpu|webgl2&lod=standard|low`, and `&measure=1` for GPU-synced frame timing. The editor shows its developer Stats drawer only with `?dev=1`
 - `pnpm lint:boundaries` runs dependency-cruiser (`.dependency-cruiser.json`) against the §14.2 layer table; CI and `pnpm check` run it
 - `pnpm check:infra` runs `terraform fmt -check`, `init -backend=false` and `validate` on `infra/cloudflare` (needs Terraform ≥ 1.10); CI and `pnpm check` run it
-- `pnpm --filter @brr/catalog-api dev`, `load-release` and `measure` run the catalog Worker locally, load a release into D1 and R2, and measure it (see `apps/catalog-api/README.md`)
 - Later: `turbo run bench`
 
 Before you finish: `pnpm check` is green.

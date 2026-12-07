@@ -1,5 +1,5 @@
 variable "account_id" {
-  description = "Cloudflare account that owns the bucket, database and Worker."
+  description = "Cloudflare account that owns the buckets and database."
   type        = string
 
   validation {
@@ -33,27 +33,10 @@ variable "d1_read_replication" {
   default     = true
 }
 
-variable "workers_dev_enabled" {
-  description = "Serve the Worker on <name>.<account>.workers.dev. The edge Cache API is a no-op there; use a zone route for caching."
-  type        = bool
-  default     = true
-}
-
 variable "zone_id" {
-  description = "Zone that owns route_pattern. Required when route_pattern is set."
+  description = "Zone that owns the custom bucket domains. Required when one is set."
   type        = string
   default     = null
-}
-
-variable "route_pattern" {
-  description = "Zone route for the Worker, for example catalog.example.org/*. Null serves workers.dev only."
-  type        = string
-  default     = null
-
-  validation {
-    condition     = var.route_pattern == null || var.zone_id != null
-    error_message = "route_pattern needs zone_id."
-  }
 }
 
 variable "part_bundle_domain" {
@@ -90,8 +73,3 @@ variable "ldraw_library_r2_dev" {
   default     = true
 }
 
-variable "worker_bundle" {
-  description = "Worker module built by `pnpm --filter @brr/catalog-api build`."
-  type        = string
-  default     = "../../apps/catalog-api/dist/index.js"
-}

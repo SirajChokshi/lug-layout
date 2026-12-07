@@ -322,7 +322,6 @@ function isLatticeSize(word: string): boolean {
 
 export class PaletteIndex {
   private readonly indexed: ReadonlyArray<IndexedEntry>;
-  private readonly entryOfItem = new Map<string, IndexedEntry>();
   private readonly ranks: ReadonlyMap<number, number>;
   private readonly colorVocabulary: ReadonlyArray<string>;
   private readonly colorTokenCache = new Map<string, boolean>();
@@ -369,9 +368,6 @@ export class PaletteIndex {
     this.colorVocabulary = [
       ...new Set(this.indexed.flatMap((indexed) => indexed.colorWords.flat())),
     ].filter((word) => !HAS_DIGIT.test(word));
-    for (const indexed of this.indexed) {
-      for (const item of indexed.entry.items) this.entryOfItem.set(item.id, indexed);
-    }
   }
 
   private isColorWordOrPrefix(token: string): boolean {
@@ -439,14 +435,6 @@ export class PaletteIndex {
     );
     this.choiceCache.set(filter, choices);
     return choices;
-  }
-
-  admits(itemId: string, query: LibraryQuery): boolean {
-    const indexed = this.entryOfItem.get(itemId);
-    if (indexed === undefined) return false;
-    if (query.constraints.length === 0) return true;
-    const hit = this.match(indexed, query.constraints);
-    return hit !== null && hit.items.some((item) => item.id === itemId);
   }
 
   search(query: LibraryQuery, filter: PaletteFilter): ReadonlyArray<PaletteHit> {

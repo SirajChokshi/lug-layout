@@ -5,13 +5,11 @@ import {
   catalogView,
   type CatalogKind,
 } from "../catalog/catalog-listing.ts";
-import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { PaletteIndex } from "../catalog/palette-index.ts";
-import { workerHitsFor } from "../catalog/palette-results.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
@@ -53,7 +51,6 @@ export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
-  readonly remote: CatalogSearchView;
   readonly library: Pick<LibrarySearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
   readonly placed: (items: ReadonlySet<string>) => ReadonlyArray<PlacedCopy>;
@@ -174,24 +171,6 @@ function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   ];
 }
 
-function serverItems(
-  query: LibraryQuery,
-  { remote, catalog, index, recent }: PaletteSources,
-  listed: ReadonlyArray<PaletteResult>,
-): ReadonlyArray<ItemResult> {
-  const workerHits = workerHitsFor(query, remote);
-  if (workerHits === null || workerHits.length === 0) return [];
-  const shown = new Set(
-    listed.flatMap((result) => (result.kind === "item" ? [result.item.id] : [])),
-  );
-  const byId = new Map(catalog.map((item) => [item.id, item]));
-  return workerHits.flatMap((hit): ItemResult[] => {
-    const item = byId.get(hit.id);
-    if (item === undefined || shown.has(item.id) || !index.admits(item.id, query)) return [];
-    return [itemResult(item, recent.includes(catalogItemOf(item)))];
-  });
-}
-
 export function searchPalette(
   query: string,
   sources: PaletteSources,
@@ -259,8 +238,7 @@ export function searchPalette(
   const strong = sorted.filter((entry) => !entry.fuzzy).map((entry) => entry.result);
   const fuzzy = sorted.filter((entry) => entry.fuzzy).map((entry) => entry.result);
   const partRows = parts.flatMap((row) => [row, ...(copiesOfPart.get(row.hit.part.id) ?? [])]);
-  const ranked = [...strong, ...partRows, ...fuzzy];
-  return [...ranked, ...serverItems(parsed, sources, ranked)].slice(0, RESULT_LIMIT);
+  return [...strong, ...partRows, ...fuzzy].slice(0, RESULT_LIMIT);
 }
 
 function partResults(

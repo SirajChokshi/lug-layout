@@ -997,7 +997,6 @@ export const PalettePanel = memo(function PalettePanel({
     unplaceable,
     counts,
     elsewhere,
-    status,
     library,
     omrSets,
     ranked,
@@ -1307,11 +1306,6 @@ export const PalettePanel = memo(function PalettePanel({
                 {omrSets?.status === "unavailable" && (
                   <p className="palette-hint" data-omr-error>
                     The set list can't be loaded: {omrSets.error}
-                  </p>
-                )}
-                {status === "offline" && (
-                  <p className="palette-hint" data-search-offline>
-                    Search offline
                   </p>
                 )}
                 {nothingFound && tab === "all" && (

@@ -89,7 +89,6 @@ const VERIFY_PIPELINE_EXTRA_INPUTS = ["packages/test-fixtures", "apps/web/starte
 
 const OUTSIDE_THE_APP = [
   "infra",
-  "apps/catalog-api",
   "tools/oxlint-plugin",
   "tools/rust-comment-check",
   "tools/wasi-test-runner",

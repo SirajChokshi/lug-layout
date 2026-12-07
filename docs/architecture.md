@@ -18,7 +18,7 @@ Sources: [part-data.md](research/part-data.md), [engine-stack.md](research/engin
 | D2 | **Users work with whole modules and models; we don't do brick-level modeling.** Users build in Studio, LDCad or LeoCAD and import the result. | The editor places imported models, OMR sets, modules, baseplates, track and road pieces. A model is immutable once imported, and users fix bricks in their own tool and re-import. Brick-level structural checks become import badges, never live editing rules. Renderer and storage work at model granularity (§4, §6, §9). |
 | D3 | **Third-party track (BrickTracks, TrixBrix, ME Models) is out of scope for now, but adding it must be easy later.** | Parts come from pluggable *part sources*, each with provenance and license. Track rules live in *track profiles*. Exact track arithmetic is generic over the angle step. Everything third-party is flagged in the BOM. Only official LEGO track ships (§3.5, §5.4). |
 | D4 | **It must be both a boundless sandbox and a solid tool for planning a real layout:** real table and room footprint, a parts list, buildable as planned. | **One world model in two modes.** The world is an unbounded, sparse chunk map, stored and streamed per super-chunk (§6, §9). **Plan regions** are bounded areas tied to a physical footprint (room, tables, obstacles, aisles) in millimetres. Inside a plan region the rules are strict, and the region gets its own complete BOM (including baseplates and module substructure), an "own vs buy" view, printable plans, and a **"Buildable as planned"** status (§7.3). Outside plan regions the rules only warn. Planning features move into the MVP. |
-| D5 | **Catalog search is served from the server, on Cloudflare** (owner decision, 2026-11-16). | `apps/catalog-api` is a Worker that answers search, set inventory and theme browse from D1. Every catalog release is a content-addressed SQLite file kept in R2 as the source of truth and offline fallback. URLs name the release, so responses are immutable and edge-cached. `infra/cloudflare` provisions the Worker, D1 and R2 with Terraform. Search needs at least 3 characters (owner decision, 2026-11-16). |
+| D5 | **Catalog search is served from the server, on Cloudflare** (owner decision, 2026-11-16; the Worker, never wired into the app, was removed in the bloat experiment of 2026-12-06, and its D1 database and release bucket stay in Terraform). | `apps/catalog-api` is a Worker that answers search, set inventory and theme browse from D1. Every catalog release is a content-addressed SQLite file kept in R2 as the source of truth and offline fallback. URLs name the release, so responses are immutable and edge-cached. `infra/cloudflare` provisions the Worker, D1 and R2 with Terraform. Search needs at least 3 characters (owner decision, 2026-11-16). |
 | D6 | **Brick Railroad becomes a modern BlueBrick: a 2D-first planner for real shows** (owner direction, 2026-11-27: "we have some great core components but what we really want to build is an excellent modern version of BlueBrick"). | **The product is the planner a LUG uses to lay out a real show:** tables, track, roads and members' own models, with budgets and printable sheets, shared and edited together in the browser. D4's two modes stay; the sandbox is the same document without a plan region. **2D first:** the main surface is a top-down, north-up, orthographic plan with its own backend, drawing each part and model as a top-view glyph baked from its LDraw triangles (§6). Glyphs are presentation only: placing, joining and checking still read connectors, footprints and part boxes. 3D and Play are views of the same document, and P switches between 2D and 3D. **One document:** plans, layers, groups, notes (zones, text, rulers, legend, underlay), contributors and event metadata persist with the world in world schema v2, which migrates v1 (§13, B1). **Layers organise; they never change physics:** a part on a hidden or locked layer still collides and still counts, unless the parts list is told to skip hidden layers. **Notes are not parts:** they never join, never block a part and never enter the parts list, so a zone is a labelled area, not a placeholder. **Nothing new in the physics:** no per-part, per-set or per-category rule, no snap radius, no hand-typed offset, and models still turn in 90° steps only. **Freeze, don't delete:** the 3D look passes, far LOD, the 250k and 1M 3D gates and Play features stay working with no new work, and the connector engine gets no new connector families. **Roadmap:** milestones B0 to B8 (§13) replace P1, P2 and the D3 "later" list. Wide-curve third-party track moves into B7, still only through `PartSource` and `TrackProfile` (D3). |
 
 ## 1. One-paragraph architecture
@@ -1070,10 +1070,9 @@ This is a **Turborepo** monorepo using pnpm workspaces, plus a Cargo workspace f
 ```
 apps/
   web/                    Vite + React app; main-thread composition root
-  catalog-api/            Cloudflare Worker: catalog search, set inventory and theme browse over D1; release files from R2 (D5)
 packages/
   math/                   exact ℤ[ζ_N] arithmetic, lattice poses, Rot90, SoA vector helpers
-  schema/                 valibot schemas for every wire and file format, one subpath each (bundle, catalog-api, world, decode); types are inferred from them
+  schema/                 valibot schemas for every wire and file format, one subpath each (bundle, world, decode); types are inferred from them
   domain/                 world/chunk store, placements, joins, track and road graph derivation, layout and plan rules, BOM engine, profiles
   sim/                    fixed-timestep simulation core (consists, routing, occupancy, later IDM-lite)
   catalog/                asset-bundle client: manifest, part records, connector tables, element-existence table, GLB loading
@@ -1097,14 +1096,14 @@ crates/
 tools/
   asset-pipeline/         Node CLI: fetch/pin inputs, attribution, Rebrickable → SQLite → shards, connector merge, OMR ingest, publish
 infra/
-  cloudflare/             Terraform for the catalog Worker, its D1 database and its R2 release bucket (D5)
+  cloudflare/             Terraform for the part bundle and LDraw library buckets, and the catalog release bucket and D1 database (D5)
 ```
 
 ### 14.2 Dependency direction
 Dependencies only point downward; nothing imports a package from its own layer or a layer above.
 
 ```
-L6  apps/web                             apps/catalog-api (server; imports only schema)
+L6  apps/web
 L5  ui                                   workers/*  (entry points)
 L4  client
 L3  sim · import
@@ -1130,10 +1129,9 @@ L0  math
 | `apps/web` | ui, client, workers (as `new Worker(new URL(...))` entries), and *types only* from schema (owner ruling, 2026-11-17: no re-export layers, so `apps/web` names wire types where they are defined) |
 | `tools/asset-pipeline` | math, schema, domain, catalog, valibot, the brick-compile CLI; never imported by apps |
 | `tools/e2e` | math, schema, catalog, import, client, render, storage and inversify; valibot, Playwright and Vitest. A test-tooling composition root like `apps/web` (owner ruling, 2026-11-19): it builds a `Container` from `client`'s `mainThreadModules` and rebinds only boundary tokens. Nothing imports it. |
-| `apps/catalog-api` | schema and valibot only; `@brr/config` presets as dev tooling. Nothing imports it. |
 
 **Enforced rules:**
-- Every wire and file format is one valibot schema in `schema`, with its type inferred from it (owner decision, 2026-11-16). That covers the CDN bundle (manifest, model files, GLB JSON) and the palette that feeds its compiler, the catalog API and the D1 release rows behind it, and saved worlds. A query's projection of D1 rows is composed from the row schemas next to its SQL in `apps/catalog-api`. Packages that run schemas depend on `valibot`; packages that only name the types use `import type` from `schema`.
+- Every wire and file format is one valibot schema in `schema`, with its type inferred from it (owner decision, 2026-11-16). That covers the CDN bundle (manifest, model files, GLB JSON) and the palette that feeds its compiler, the catalog API and the D1 release rows behind it, and saved worlds. Packages that run schemas depend on `valibot`; packages that only name the types use `import type` from `schema`.
 - `math`, `schema`, `domain` and `sim` are **pure**: no DOM, no three.js, no IndexedDB, no workers and no Inversify. They run unchanged in Node tests, in workers and in the pipeline.
 - Only `client`, `workers/*`, `apps/web` and the L2 adapter packages `storage`, `render`, `catalog` and `rpc` import `inversify` (owner decision, 2026-11-16). Only `apps/web` and each worker entry **create containers**; they are the composition roots. `tools/e2e` is the one test-tooling composition root (owner ruling, 2026-11-19): it imports `inversify` and builds a container from `mainThreadModules`, rebinding only boundary tokens.
 - `ui` never imports `domain`, `render` or `storage` directly. It goes through `client`.

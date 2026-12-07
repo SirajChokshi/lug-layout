@@ -101,9 +101,6 @@ container.load(
     libraryBakeBaseUrl,
     libraryConnectorsBaseUrl,
     shadowLibraryBaseUrl,
-    ...(import.meta.env.VITE_CATALOG_API_BASE_URL
-      ? { catalogApiBaseUrl: import.meta.env.VITE_CATALOG_API_BASE_URL }
-      : {}),
     starterFileUrls,
     engine,
     disclaimer: TRADEMARK_DISCLAIMER,

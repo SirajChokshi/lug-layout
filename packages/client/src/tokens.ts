@@ -3,7 +3,6 @@ import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
-import type { ICatalogSearch } from "./catalog/catalog-search.ts";
 import type { ILibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import type { ILibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
@@ -104,12 +103,6 @@ export const EDITOR_CAMERA: ServiceIdentifier<IEditorCamera> =
 export const SCALE_BAR: ServiceIdentifier<IScaleBar> = Symbol.for("brr.client.ScaleBar");
 export const TABLE_GROUND: ServiceIdentifier<ITableGround> = Symbol.for("brr.client.TableGround");
 export const CREDITS: ServiceIdentifier<ICredits> = Symbol.for("brr.client.Credits");
-export const CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
-  "brr.client.CatalogSearch",
-);
-export const COMMAND_CATALOG_SEARCH: ServiceIdentifier<ICatalogSearch> = Symbol.for(
-  "brr.client.CommandCatalogSearch",
-);
 export const PALETTE_CATALOG: ServiceIdentifier<IPaletteCatalog> = Symbol.for(
   "brr.client.PaletteCatalog",
 );

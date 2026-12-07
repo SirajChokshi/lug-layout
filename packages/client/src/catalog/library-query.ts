@@ -8,7 +8,6 @@ export type QueryTerm =
 const QUERY_TERM = /([+-]?)(?:"([^"]*)"?|#(\S+)|(\S+))/gu;
 const UNFINISHED_SIZE = /(\d+)\s*[x×]\s*$/u;
 const EXCLUDE = "-";
-const SPACE = " ";
 
 export function termWords(term: QueryTerm): ReadonlyArray<string> {
   switch (term.kind) {
@@ -23,10 +22,6 @@ export function termWords(term: QueryTerm): ReadonlyArray<string> {
       throw new Error(`unhandled query term ${String(unhandled)}`);
     }
   }
-}
-
-function isConstraint(term: QueryTerm): boolean {
-  return term.negated || term.kind !== "word";
 }
 
 function stemmed(term: QueryTerm): QueryTerm {
@@ -51,9 +46,6 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
 }
 
 export class LibraryQuery {
-  readonly constraints: ReadonlyArray<QueryTerm>;
-  readonly remoteText: string;
-
   readonly terms: ReadonlyArray<QueryTerm>;
 
   private constructor(
@@ -61,11 +53,6 @@ export class LibraryQuery {
     typed: ReadonlyArray<QueryTerm>,
   ) {
     this.terms = typed.map(stemmed);
-    this.constraints = this.terms.filter(isConstraint);
-    this.remoteText = typed
-      .filter((term) => !term.negated)
-      .flatMap(termWords)
-      .join(SPACE);
   }
 
   static parse(text: string): LibraryQuery {

@@ -31,16 +31,3 @@ output "ldraw_library_base_url" {
   description = "public_base_url for ldraw-library.json: the custom domain when one is set, otherwise r2.dev."
   value       = var.ldraw_library_domain == null ? "https://${cloudflare_r2_managed_domain.ldraw_library.domain}/" : "https://${var.ldraw_library_domain}/"
 }
-
-output "worker_name" {
-  value = cloudflare_workers_script.catalog_api.script_name
-}
-
-output "route_pattern" {
-  value = var.route_pattern
-}
-
-output "catalog_api_base_url" {
-  description = "base_url for catalog-api.json: the Worker's zone route. Null without route_pattern, since workers.dev has no edge cache."
-  value       = var.route_pattern == null ? null : "https://${trimsuffix(var.route_pattern, "/*")}/"
-}

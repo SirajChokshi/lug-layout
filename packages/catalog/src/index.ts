@@ -1,7 +1,6 @@
 export { AssetResponseError } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
 export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
-export type { ICatalogApi } from "./catalog-api-client.ts";
 export { catalogModule } from "./catalog.module.ts";
 export {
   DIRECT_COLOR_ALPHA,
@@ -72,8 +71,6 @@ export {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
   BUNDLE_MANIFEST_FILE,
-  CATALOG_API,
-  CATALOG_API_BASE_URL,
   FETCH_POOL_POLICY,
   LIBRARY_PART_CATALOG,
   LINK_PROGRESS,

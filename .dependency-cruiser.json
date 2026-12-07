@@ -345,27 +345,6 @@
       }
     },
     {
-      "name": "catalog-api-imports-only-schema",
-      "severity": "error",
-      "from": {
-        "path": "^apps/catalog-api/"
-      },
-      "to": {
-        "path": "^(packages|tools|apps/web)/",
-        "pathNot": "^packages/schema/"
-      }
-    },
-    {
-      "name": "nothing-imports-catalog-api",
-      "severity": "error",
-      "from": {
-        "pathNot": "^apps/catalog-api/"
-      },
-      "to": {
-        "path": "^apps/catalog-api/"
-      }
-    },
-    {
       "name": "engine-wasm-only-from-roots-and-fixtures",
       "severity": "error",
       "from": {

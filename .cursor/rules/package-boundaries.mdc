@@ -8,7 +8,7 @@ alwaysApply: true
 Dependencies only point **down**. A package never imports from its own layer (except the listed same-layer edges) or from a layer above it.
 
 ```
-L6 apps/web · apps/catalog-api (server)
+L6 apps/web
 L5 ui · workers/*
 L4 client
 L3 sim · import
@@ -36,7 +36,6 @@ L0 math
 | engine-wasm | nothing: cargo builds it, and its only TypeScript is the build's publish step, on Node built-ins (`@brr/config` as dev tooling). It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
 | test-fixtures | engine-wasm and Node built-ins. Imported only by tests (as a devDependency) and tools/e2e. |
 | config | Node built-ins and Vitest. Every package's tsconfig extends its presets. Its runtime exports, `vitest-preset` and `allocation`, are imported only by Vitest configs, tests and benches (as a devDependency), never by production code. |
-| apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
 | tools/oxlint-plugin | `@oxlint/plugins` only. Loaded by `.oxlintrc.json`, never imported by code. |
 | tools/wasi-test-runner | Node built-ins only (`@brr/config` as dev tooling). Run by `pnpm test:wasm`, never imported by code. |
 | tools/rust-comment-check, tools/rust-boundary-check | Node built-ins only (`@brr/config` as dev tooling), each importing only its own files (dependency-cruiser `rust-checks-use-only-node-built-ins`). Run by `pnpm lint:rust`, never imported by code. |

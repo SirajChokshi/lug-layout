@@ -22,7 +22,7 @@ jq -r '
   | ($changes | map(select(.action == "update")) | length) as $change
   | ($changes | map(select(.action == "destroy" or .action == "replace")) | length) as $destroy
   | if ($changes | length) == 0 then
-      "No changes. The deployed Worker and its resources match this commit."
+      "No changes. The deployed resources match this commit."
     else
       "**Plan: \($add) to add, \($change) to change, \($destroy) to destroy.**",
       "",

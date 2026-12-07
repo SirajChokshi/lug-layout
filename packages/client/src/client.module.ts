@@ -2,13 +2,10 @@ import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
   BUNDLE_MANIFEST_FILE,
-  CATALOG_API,
-  CATALOG_API_BASE_URL,
   catalogModule,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   LINK_PROGRESS,
   LINK_PROGRESS_SHARE,
-  PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
   RetryingAssetFetcher,
 } from "@brr/catalog";
@@ -18,11 +15,10 @@ import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/d
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
-import { ContainerModule, type ResolutionContext } from "inversify";
+import { ContainerModule } from "inversify";
 import { EditorCamera } from "./camera/editor-camera.ts";
 import { ScaleBar } from "./camera/scale-bar.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
-import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
 import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
@@ -110,8 +106,6 @@ import {
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
   OWNED_PARTS,
-  CATALOG_SEARCH,
-  COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
@@ -207,15 +201,6 @@ import {
   WORLD_SESSION,
 } from "./tokens.ts";
 
-function catalogSearch(context: ResolutionContext): CatalogSearch {
-  return new CatalogSearch(
-    context.get(CATALOG_API_BASE_URL, { optional: true }) === undefined
-      ? null
-      : context.get(CATALOG_API),
-    context.get(PART_BUNDLE_LOADER),
-  );
-}
-
 const clientModule = new ContainerModule(({ bind }) => {
   bind(RETRIED_ASSET_FETCHER).to(CachingAssetFetcher).inSingletonScope();
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
@@ -304,8 +289,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(STUD_CLEARANCE).to(StudClearance).inSingletonScope();
   bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();
   bind(CONNECTOR_TABLES).to(ConnectorTables).inSingletonScope();
-  bind(CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
-  bind(COMMAND_CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
   bind(PALETTE_MEMORY_STORE).to(LocalStoragePaletteMemoryStore).inSingletonScope();
   bind(PALETTE_MEMORY).to(PaletteMemoryService).inSingletonScope();
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
@@ -346,7 +329,6 @@ export interface MainThreadConfig {
   readonly libraryBakeBaseUrl?: string;
   readonly libraryConnectorsBaseUrl?: string;
   readonly shadowLibraryBaseUrl?: string;
-  readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
@@ -371,9 +353,6 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     bind(LIBRARY_CONNECTORS_BASE_URL).toConstantValue(config.libraryConnectorsBaseUrl ?? null);
     bind(SHADOW_LIBRARY_BASE_URL).toConstantValue(config.shadowLibraryBaseUrl ?? null);
     bind(ENGINE_MODULE_SOURCES).toConstantValue(config.engine ?? NO_ENGINE_MODULES);
-    if (config.catalogApiBaseUrl !== undefined) {
-      bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
-    }
     bind(SIM_WORKER_PORT)
       .toDynamicValue(() => {
         if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");

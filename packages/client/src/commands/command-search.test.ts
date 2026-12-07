@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
@@ -100,7 +99,6 @@ const catalog: ReadonlyArray<CatalogItemView> = [
 ];
 
 const index = new PaletteIndex(catalog);
-const SERVER_OFF: CatalogSearchView = { query: "", status: "off", hits: [] };
 const NO_PARTS = { query: "", hits: [] };
 const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
 const TREE: LibraryPartHit = {
@@ -117,24 +115,9 @@ const TREE: LibraryPartHit = {
   quality: "exact",
 };
 
-function served(query: string, ids: ReadonlyArray<string>): CatalogSearchView {
-  return {
-    query,
-    status: "ready",
-    hits: ids.map((id) => ({
-      id,
-      label: id,
-      section: "baseplates",
-      kind: "baseplate",
-      file: null,
-    })),
-  };
-}
-
 function search(
   query: string,
   recent: ReadonlyArray<string> = [],
-  remote: CatalogSearchView = SERVER_OFF,
   library: { readonly query: string; readonly hits: ReadonlyArray<LibraryPartHit> } = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
 ) {
@@ -142,7 +125,6 @@ function search(
     catalog,
     index,
     recent,
-    remote,
     library,
     enabled: (id: CommandId) => id !== "delete",
     placed: (items) => placed.filter((copy) => items.has(copy.item)),
@@ -245,37 +227,16 @@ describe("palette search", () => {
     ).toEqual(expect.arrayContaining(["toggle-joins"]));
   });
 
-  it("lists the server's hits on parts the catalog has after every local result, in the server's order, each part once", () => {
-    const remote = served("road", [
-      "ldraw:3811@1",
-      "ldraw:2358p02@72",
-      "ldraw:99999@4",
-      "ldraw:4186@2",
-    ]);
-
-    expect(search("road", [], remote).map(name)).toEqual([
-      ...search("road").map(name),
-      "ldraw:3811@1",
-      "ldraw:4186@2",
-    ]);
-  });
-
-  it("keeps the server's hits for an earlier query out of the results", () => {
-    expect(search("road", [], served("roa", ["ldraw:3811@1"])).map(name)).toEqual(
-      search("road").map(name),
-    );
-  });
-
   it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
     const trees = { query: "tree", hits: [TREE] };
-    const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
+    const results = search("tree", ["ldraw:3470@2"], trees);
     const typos = search("tree").map(name);
 
     expect({
       typos: typos.length > 0,
       order: results.map(name),
       recent: results[0]?.kind === "part" && results[0].recent,
-      stale: search("tre", [], SERVER_OFF, trees).map(name).includes("part:3470"),
+      stale: search("tre", [], trees).map(name).includes("part:3470"),
     }).toEqual({ typos: true, order: ["part:3470", ...typos], recent: true, stale: false });
   });
 
@@ -285,7 +246,7 @@ describe("palette search", () => {
       copyOf("ldraw:3811@2", 2, 0, -320),
       copyOf("ldraw:3867@2", 3, 0, 0),
     ];
-    const names = search("green 32x32", [], SERVER_OFF, NO_PARTS, placed).map(name);
+    const names = search("green 32x32", [], NO_PARTS, placed).map(name);
 
     expect(names.filter((found) => found.includes("3811"))).toEqual([
       "ldraw:3811@2",
@@ -318,7 +279,6 @@ describe("palette search", () => {
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],
-      remote: SERVER_OFF,
       enabled: () => true,
       placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
     };

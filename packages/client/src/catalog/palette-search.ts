@@ -2,7 +2,6 @@ import { inject, injectable } from "inversify";
 import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
 import { idleTime } from "../edit/idle-time.ts";
 import {
-  CATALOG_SEARCH,
   LIBRARY_FILTER_STORE,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
@@ -10,7 +9,6 @@ import {
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
-import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
 import { rankedRows, type CatalogRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilterScope, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
@@ -88,7 +86,6 @@ export interface PaletteSearchSnapshot {
   readonly ranked: ReadonlyArray<CatalogRow>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
-  readonly status: CatalogSearchStatus;
   readonly library: LibrarySearchView | null;
   readonly omrSets: OmrSetSearchView | null;
   readonly setFilter: OmrSetFilter;
@@ -272,7 +269,6 @@ export class PaletteSearch implements IPaletteSearch {
   constructor(
     @inject(PALETTE_CATALOG)
     private readonly catalog: Pick<IPaletteCatalog, "snapshot" | "subscribe">,
-    @inject(CATALOG_SEARCH) private readonly catalogSearch: ICatalogSearch,
     @inject(PALETTE_MEMORY) private readonly memory: Pick<IPaletteMemory, "snapshot" | "subscribe">,
     @inject(LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(LIBRARY_FILTER_STORE) private readonly store: ILibraryFilterStore,
@@ -284,7 +280,6 @@ export class PaletteSearch implements IPaletteSearch {
     this.state = this.searched();
     this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
-    catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
     library.subscribe(() => this.update());
     omrSets.subscribe(() => this.update());
@@ -357,9 +352,7 @@ export class PaletteSearch implements IPaletteSearch {
   }
 
   private searchSources(): void {
-    const query = this.currentQuery();
-    this.catalogSearch.search(query.remoteText);
-    this.searchLibraries(query);
+    this.searchLibraries(this.currentQuery());
   }
 
   private searchLibraries(query: LibraryQuery): void {
@@ -398,7 +391,7 @@ export class PaletteSearch implements IPaletteSearch {
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
     const filter = paletteFilter(tab);
-    const results = paletteResults(index, parsed, filter, this.catalogSearch.view());
+    const results = paletteResults(index, parsed, filter);
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
@@ -486,7 +479,6 @@ export class PaletteSearch implements IPaletteSearch {
       ranked,
       counts,
       elsewhere: searching && countsForThisQuery && !listsOwn ? tabsMatching(counts, tab) : [],
-      status: results.status,
       library: listsLibraryParts(tab) ? this.library.view() : null,
       omrSets: listsOnDemandSets(tab) ? onDemandSets : null,
       setFilter: this.setFilter,

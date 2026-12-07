@@ -11,8 +11,6 @@ if [ -n "$VITE_LDRAW_LIBRARY_BASE_URL" ]; then
 else
   unset VITE_LDRAW_LIBRARY_BASE_URL
 fi
-: "${VITE_CATALOG_API_BASE_URL:=$(node -p "require('../../infra/cloudflare/catalog-api.json').base_url ?? ''")}"
-export VITE_CATALOG_API_BASE_URL
 rustup install
 pnpm --filter "@brr/web^..." --if-present run build
 exec pnpm run build

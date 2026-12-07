@@ -1,12 +1,10 @@
 import {
   ASSET_FETCHER,
-  CATALOG_API_BASE_URL,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
@@ -40,7 +38,6 @@ import type { CatalogRow } from "./catalog-results.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
-  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -59,7 +56,6 @@ import {
   PLACEABLE_CATALOG,
   THUMBNAIL_RENDERER,
 } from "../tokens.ts";
-import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
 import type { PaletteTab } from "./palette-index.ts";
 import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
@@ -109,9 +105,6 @@ const NOT_MADE_IN_WHITE = ["ldraw:3334", "ldraw:3497"];
 const RED = 4;
 const BRICK_2_X_4 = "3001";
 const WORKER_UNREACHABLE = "the import worker is unreachable";
-const PUBLISHED_KEY = "0123456789abcdef";
-const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
-const CATALOG_WORKER = "https://catalog.test";
 const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
 const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
@@ -148,13 +141,6 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
 
   override async text(path: string): Promise<string> {
     return path === this.indexPath ? JSON.stringify(this.index) : super.text(path);
-  }
-}
-
-class PublishedBundleFetcher extends BundleDirectoryFetcher {
-  override async text(path: string): Promise<string> {
-    if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
-    return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
   }
 }
 
@@ -478,51 +464,8 @@ async function searchRestoredOn(tab: PaletteTab): Promise<IPaletteSearch> {
   return container.get(PALETTE_SEARCH);
 }
 
-function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
-  const asked: Array<string | null> = [];
-  vi.stubGlobal("fetch", async (input: string) => {
-    const url = new URL(input);
-    if (url.origin !== CATALOG_WORKER || url.pathname !== `/v1/bundles/${PUBLISHED_KEY}/search`) {
-      throw new Error(`unexpected request ${input}`);
-    }
-    const query = url.searchParams.get("q");
-    asked.push(query);
-    const results = ids.map((id) => ({
-      id,
-      label: id,
-      section: id === CROSSROADS ? "road" : "baseplates",
-      kind: id === CROSSROADS ? "road-plate" : "baseplate",
-      file: null,
-    }));
-    return new Response(JSON.stringify({ manifest: PUBLISHED_KEY, query, results }));
-  });
-  return asked;
-}
-
-function withCatalogWorker(loading: Container): void {
-  loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
-  loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
-}
-
 function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
-}
-
-function untilNotified(
-  source: { subscribe(listener: () => void): () => void },
-  holds: () => boolean,
-): Promise<void> {
-  return new Promise((resolve) => {
-    if (holds()) {
-      resolve();
-      return;
-    }
-    const stop = source.subscribe(() => {
-      if (!holds()) return;
-      stop();
-      resolve();
-    });
-  });
 }
 
 function placedItems(editor: IEditor): ReadonlyArray<string> {
@@ -789,30 +732,6 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("asks the catalog Worker only for the words a part must have, and keeps none of its hits that a minus rules out, in the library and the find palette", async () => {
-    const asked = workerAnswering([GREEN_BASEPLATE, CROSSROADS]);
-    const { container } = await startEditor(withCatalogWorker);
-    const library = container.get(PALETTE_SEARCH);
-    const find = container.get(COMMAND_PALETTE_SEARCH);
-    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const query = `${BASEPLATE_32} -green`;
-
-    library.setQuery(query);
-    find.search(query);
-    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
-    await untilNotified(library, () => library.snapshot().status !== "searching");
-    await untilNotified(find, () => findWorker.view().status !== "searching");
-
-    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
-    expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
-    expect(shownItems(library)).toContain(CROSSROADS);
-    expect(shownItems(library)).toContain("ldraw:3811@15");
-    expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
-    expect(foundItems(find, query)).toContain(CROSSROADS);
-    expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
-  }, 120_000);
-
   it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
@@ -997,28 +916,6 @@ describe("find palette", () => {
       memory: upgraded,
       lastSaved: upgraded,
     });
-  }, 120_000);
-
-  it("asks the catalog Worker for its own query beside the library's, and lists the Worker's hits after its own matches once they arrive", async () => {
-    const asked = workerAnswering([GREEN_BASEPLATE]);
-    const { container } = await startEditor(withCatalogWorker);
-    const library = container.get(PALETTE_SEARCH);
-    const find = container.get(COMMAND_PALETTE_SEARCH);
-    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-
-    library.setQuery(BASEPLATE_32);
-    find.search("crossroads");
-    const local = foundItems(find, "crossroads");
-    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
-    await untilNotified(library, () => library.snapshot().status !== "searching");
-    await untilNotified(find, () => findWorker.view().status !== "searching");
-
-    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
-    expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
-    expect(local).toContain(CROSSROADS);
-    expect(local).not.toContain(GREEN_BASEPLATE);
-    expect(foundItems(find, "crossroads")).toEqual([...local, GREEN_BASEPLATE]);
   }, 120_000);
 });
 

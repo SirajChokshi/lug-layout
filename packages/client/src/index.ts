@@ -338,7 +338,6 @@ export {
   RUNNING_GEAR,
   BOM_SERVICE,
   OWNED_PARTS,
-  CATALOG_SEARCH,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
@@ -660,12 +659,6 @@ export type {
 } from "./catalog/palette-search.ts";
 export type { IPaletteDrag } from "./catalog/palette-drag.ts";
 export type { IPalettePrefetch } from "./catalog/palette-prefetch.ts";
-export { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog/catalog-search.ts";
-export type {
-  CatalogSearchStatus,
-  CatalogSearchView,
-  ICatalogSearch,
-} from "./catalog/catalog-search.ts";
 export type { Lever } from "./edit/track-pieces.ts";
 export type {
   BillOfMaterials,
