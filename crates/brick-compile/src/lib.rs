@@ -16,6 +16,7 @@ pub mod record;
 pub mod road_cells;
 pub mod rolling;
 pub mod shortcut;
+pub mod stud_surface;
 pub mod studio;
 pub mod track_ends;
 pub mod track_gate;
