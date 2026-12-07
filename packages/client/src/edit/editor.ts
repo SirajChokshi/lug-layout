@@ -282,7 +282,15 @@ import {
   type LatticeSpot,
 } from "../connect/connector-snap.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
-import { FRAME_OFFSET_INTS, FrameSnap, restFrameOffset } from "../connect/frame-snap.ts";
+import {
+  FRAME_OFFSET_INTS,
+  FrameSnap,
+  addFrameOffsets,
+  restFrameOffset,
+  sightRay,
+  sightThrough,
+  type SeatSight,
+} from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -3126,6 +3134,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studShapes: Pick<ReadonlySet<number>, "has"> = {
     has: (shape) => this.studShapeFlags[shape] === 1,
   };
+  private readonly isStudShape = (shape: number): boolean => this.studShapeFlags[shape] === 1;
   private readonly frozenVolumes = new Map<string, FrozenVolumes>();
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
@@ -3314,12 +3323,20 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly restOffset = new Int32Array(FRAME_OFFSET_INTS);
   private restOffsetOf: Placeable | null = null;
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
-  private readonly frameModels: ModelConnectors[] = [];
+  private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly frameModels: (ModelConnectors | undefined)[] = [];
   private pinsStarted = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
   private readonly awaitedPins = new Set<string>();
   private pinGateBumps = 0;
-  private readonly framePoses: PlacementHandle[] = [];
+  private readonly framePoses: (PlacementHandle | undefined)[] = [];
+  private readonly framePlaced: (PlacedModel | undefined)[] = [];
+  private frameCount = 0;
+  private readonly sight = sightRay();
+  private readonly seatSight: SeatSight = {
+    seen: (placed, x16, y16, z16) => this.seatSeen(placed, x16, y16, z16),
+  };
   private pinnedHeld: ReadonlyArray<ModelMember> | null = null;
   private partlyPinnedHeld: ReadonlyArray<ModelMember> | null = null;
   private partlyPinnedCount = 0;
@@ -5601,7 +5618,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncLaidTrack();
     this.aimPick(this.placeRot, HELD_TURN_ONLY, mode);
     const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
-    const refusal = framed ? this.followFrame(placeable, connected.model, mode === "assist") : null;
+    const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
+    const refusal = framed
+      ? this.followFrame(placeable, connected.model, mode === "assist")
+      : seatsByConnector
+        ? this.followConnectorSeat(placeable, connected.model)
+        : null;
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
     if (!this.query.holds(placeable, this.pick, mode)) {
@@ -5633,13 +5655,22 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  private carriesStud(model: ModelConnectors): boolean {
+    for (let c = 0; c < model.count; c++) {
+      if (model.gender[c] === GENDER_MALE && this.isStudShape(model.shape[c] ?? NO_SHAPE)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private followFrame(
     placeable: Placeable,
     held: ModelConnectors,
     seeksConnectors: boolean,
   ): FrameRefusal | null {
     const { frameOffset, frameSeat } = this;
-    const seated = seeksConnectors && this.seatOnConnector(held);
+    const seated = seeksConnectors && this.seatOnConnector(held, this.carriesStud(held));
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
       this.pick.yPlates = frameSeat[1] ?? this.pick.yPlates;
@@ -5650,7 +5681,28 @@ export class Editor implements IEditor, IEditedWorld {
       frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
     }
-    const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
+    return this.holdVariantAt(placeable, frameOffset, seated);
+  }
+
+  private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+    if (!this.seatOnConnector(held, true)) return null;
+    const { frameShift, seatOffset } = placeable;
+    for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
+      this.fileShiftSixteenths[d] = Math.round(
+        ((frameShift[d] ?? 0) + (seatOffset[d] ?? 0)) * SIXTEENTHS_PER_LDU,
+      );
+    }
+    addFrameOffsets(this.frameOffset, this.fileShiftSixteenths, this.sourceOffset);
+    if (isZeroOffset(this.sourceOffset)) return null;
+    return this.holdVariantAt(placeable, this.sourceOffset, true);
+  }
+
+  private holdVariantAt(
+    placeable: Placeable,
+    offset: Int32Array,
+    seated: boolean,
+  ): FrameRefusal | null {
+    const lookup = this.frameVariants.variantFor(placeable.id, offset);
     switch (lookup.kind) {
       case "variant":
         if (this.catalog.itemRefId(lookup.item) !== null) this.holdFrameVariant(lookup.item);
@@ -5667,7 +5719,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private seatOnConnector(held: ModelConnectors): boolean {
+  private seatOnConnector(held: ModelConnectors, pegsAndHolesOnly: boolean): boolean {
     const count = this.connectorsNearRay(this.assistLdu);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
     const found = this.frameSnap.nearest(
@@ -5677,12 +5729,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.framePoses,
       count,
       this.ray,
+      this.seatSight,
       this.assistLdu,
       this.frameOffset,
       this.frameSeat,
+      pegsAndHolesOnly ? this.isStudShape : undefined,
     );
-    this.frameModels.length = 0;
-    this.framePoses.length = 0;
+    this.releaseNearRay(count);
     return found;
   }
 
@@ -5695,9 +5748,32 @@ export class Editor implements IEditor, IEditedWorld {
       if (!connected || !handle.live) continue;
       this.frameModels[count] = connected.model;
       this.framePoses[count] = handle;
+      this.framePlaced[count] = model;
       count++;
     }
+    this.frameCount = count;
     return count;
+  }
+
+  private releaseNearRay(count: number): void {
+    for (let k = 0; k < count; k++) {
+      this.frameModels[k] = undefined;
+      this.framePoses[k] = undefined;
+      this.framePlaced[k] = undefined;
+    }
+    this.frameCount = 0;
+  }
+
+  private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
+    const depth = sightThrough(this.ray, x16, y16, z16, this.sight);
+    if (Number.isNaN(depth)) return true;
+    for (let other = 0; other < this.frameCount; other++) {
+      if (other === placed) continue;
+      if ((this.framePlaced[other]?.rayHit(this.sight) ?? Number.POSITIVE_INFINITY) < depth) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private readonly frameWork = (startMs: number): void => {
