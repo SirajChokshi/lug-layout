@@ -445,6 +445,33 @@ pub fn lattice_receptors(extraction: &Extraction) -> Vec<LatticeReceptor> {
         .collect()
 }
 
+pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, LatticeError> {
+    if instances.is_empty() {
+        return Err(LatticeError::NoInstances);
+    }
+    let mut aabb_min = [f64::INFINITY; 3];
+    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            let p = instance.matrix.apply(corner);
+            for axis in 0..3 {
+                aabb_min[axis] = aabb_min[axis].min(p[axis]);
+                aabb_max[axis] = aabb_max[axis].max(p[axis]);
+            }
+        }
+    }
+    Ok(ModelLattice {
+        phase: ORIGIN_ON_CELL_CORNER,
+        phase_layer_y: 0.0,
+        phase_layer_votes: 0,
+        phase_layer_agreeing: 0,
+        aabb_min: aabb_min.map(|v| v + 0.0),
+        aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: true,
+        seat_offset: [0.0, 0.0],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
