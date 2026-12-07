@@ -119,6 +119,7 @@ export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
   transferablesOf,
+  type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,

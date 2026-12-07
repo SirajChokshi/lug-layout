@@ -1,4 +1,5 @@
 import type {
+  FlushBakesRequest,
   ImportResult,
   ImportWorkerPlaced,
   ImportWorkerRequest,
@@ -16,7 +17,9 @@ import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
 
-type Sent = RpcEnvelope<ImportWorkerRequest | UseCompilerRequest | BakeHelperHandoff>;
+type Sent = RpcEnvelope<
+  ImportWorkerRequest | UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff
+>;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
 
@@ -242,6 +245,28 @@ it("hands each import only the placement its own worker request announced, befor
     ["first", "a"],
     ["second", "b"],
   ]);
+});
+
+it("tells the primary and every bake helper to write the bakes they hold once no import is waiting, and not between imports queued behind each other", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const flushes = (): ReadonlyArray<number> =>
+    started.map(
+      (worker) => worker.received.filter(({ body }) => body.kind === "flushBakes").length,
+    );
+
+  const first = pool.run(run, []);
+  const second = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await first;
+  const betweenImports = flushes();
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(2));
+  primary().answer(primary().imports()[1] as Sent, imported(0));
+  await second;
+
+  expect(started).toHaveLength(1 + HELPERS);
+  expect(betweenImports).toEqual(started.map(() => 0));
+  await vi.waitFor(() => expect(flushes()).toEqual(started.map(() => 1)));
 });
 
 function compilerBeforeWork(worker: FakeWorker, compiler: WebAssembly.Module): boolean {

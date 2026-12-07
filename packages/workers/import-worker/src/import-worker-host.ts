@@ -1,6 +1,7 @@
 import {
   layoutParts,
   transferablesOf,
+  type FlushBakesRequest,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
@@ -12,15 +13,16 @@ import {
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
-import { ASSET_CACHE, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import type { IHeldWrites } from "./held-writes.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { thumbnailDataUrl } from "./thumbnail-png.ts";
 import {
   BAKE_HELPER_REGISTRY,
+  BAKE_WRITES,
   COMPILER_LOADER,
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
@@ -56,6 +58,7 @@ export class ImportWorkerHost {
     | StudioSourceRequest
     | ThumbnailRequest
     | UseCompilerRequest
+    | FlushBakesRequest
     | BakeHelperHandoff
   >;
 
@@ -64,7 +67,7 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
-    @inject(ASSET_CACHE) private readonly assetCache: IAssetCache,
+    @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -117,7 +120,10 @@ export class ImportWorkerHost {
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, () => this.compilers.load(), this.assetCache);
+          serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "flushBakes":
+          void this.bakeWrites.flush();
           return;
         default: {
           const unhandled: never = message;

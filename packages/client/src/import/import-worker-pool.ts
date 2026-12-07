@@ -1,4 +1,5 @@
 import type {
+  FlushBakesRequest,
   ImportResult,
   ImportWorkerPlaced,
   ImportWorkerRequest,
@@ -75,11 +76,17 @@ interface Primary {
     | StudioSourceRequest
     | ThumbnailRequest
     | UseCompilerRequest
+    | FlushBakesRequest
     | BakeHelperHandoff,
     ImportWorkerResponse | ImportWorkerPlaced
   >;
   readonly crashed: Promise<never>;
   compilerKey: string | null;
+}
+
+interface Helper {
+  readonly worker: Worker;
+  readonly endpoint: RpcEndpoint<UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff, never>;
 }
 
 interface Listening {
@@ -100,9 +107,10 @@ async function compilerKey(source: EngineModuleSource): Promise<string | null> {
 @injectable()
 export class ImportWorkerPool implements IImportWorkerPool {
   private primary: Primary | null = null;
-  private helpers: ReadonlyArray<Worker> = [];
+  private helpers: ReadonlyArray<Helper> = [];
   private helperFailed = false;
   private queue: Promise<unknown> = Promise.resolve();
+  private waiting = 0;
   private idleRelease: ReturnType<typeof setTimeout> | null = null;
   private nextTicket = 1;
   private listening: Listening | null = null;
@@ -120,9 +128,18 @@ export class ImportWorkerPool implements IImportWorkerPool {
     transfer: Transferable[],
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
+    this.waiting++;
     const result = this.queue.then(() => this.runAlone(request, transfer, onPlaced));
-    this.queue = result.catch(() => undefined);
+    const settled = (): void => this.importSettled();
+    this.queue = result.then(settled, settled);
     return result;
+  }
+
+  private importSettled(): void {
+    this.waiting--;
+    if (this.waiting > 0) return;
+    this.primary?.endpoint.post({ kind: "flushBakes" }, []);
+    for (const helper of this.helpers) helper.endpoint.post({ kind: "flushBakes" }, []);
   }
 
   private async runAlone(
@@ -334,16 +351,15 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   private startHelpers(primary: Primary, compiler: PostedCompiler): void {
     this.releaseHelpers();
-    const helpers = Array.from({ length: this.helperCount }, () => this.createWorker());
-    const ports = helpers.map((helper) => {
+    const helpers = Array.from({ length: this.helperCount }, (): Helper => {
+      const worker = this.createWorker();
+      return { worker, endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL) };
+    });
+    const ports = helpers.map(({ worker, endpoint }) => {
       const channel = new MessageChannel();
-      const handoff = new RpcEndpoint<UseCompilerRequest | BakeHelperHandoff, never>(
-        helper,
-        IMPORT_PROTOCOL,
-      );
-      handoff.post({ kind: "useCompiler", ...compiler }, []);
-      handoff.post({ kind: "serveBakes", port: channel.port2 }, [channel.port2]);
-      helper.addEventListener("error", () => {
+      endpoint.post({ kind: "useCompiler", ...compiler }, []);
+      endpoint.post({ kind: "serveBakes", port: channel.port2 }, [channel.port2]);
+      worker.addEventListener("error", () => {
         if (this.helpers === helpers) this.helperFailed = true;
       });
       return channel.port1;
@@ -353,7 +369,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private releaseHelpers(): void {
-    for (const helper of this.helpers) helper.terminate();
+    for (const helper of this.helpers) helper.worker.terminate();
     this.helpers = [];
     this.helperFailed = false;
   }

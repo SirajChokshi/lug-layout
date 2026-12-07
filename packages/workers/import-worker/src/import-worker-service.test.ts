@@ -43,7 +43,13 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import type { IImportWorkerService } from "./import-worker-service.ts";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { COMPILER_LOADER, IMPORT_CLOCK, IMPORT_FETCH, IMPORT_WORKER_SERVICE } from "./tokens.ts";
+import {
+  BAKE_WRITES,
+  COMPILER_LOADER,
+  IMPORT_CLOCK,
+  IMPORT_FETCH,
+  IMPORT_WORKER_SERVICE,
+} from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibrary = new URL("../../../../.cache/ldraw/", import.meta.url);
@@ -822,26 +828,32 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
   expect(requested.filter((url) => url.endsWith(".wasm"))).toEqual([]);
 });
 
-it("bakes a custom model once: a later worker reopening the same file takes every bake shard from the asset cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
+it("holds a custom model's bake replies in the worker until its pool is idle, then a later worker reopening the file takes every bake shard from the cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
   const { manifest, request } = await probeRequests();
   const text = await readFile(probeFile, "utf8");
   const moved = text.replace("1 4 100 0 0 ", "1 4 120 0 0 ");
   const indexedDb = new IDBFactory();
-  const worker = (compilerKey = COMPILER_KEY): IImportWorkerService => {
+  const worker = (compilerKey = COMPILER_KEY) => {
     const container = workerContainer(compilerKey);
     container.rebind(INDEXED_DB).toConstantValue(indexedDb);
     container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, []));
-    return container.get(IMPORT_WORKER_SERVICE);
+    return { service: container.get(IMPORT_WORKER_SERVICE), writes: container.get(BAKE_WRITES) };
   };
 
-  const first = await worker().run(request(text));
-  const reopened = await worker().run(request(text));
-  const otherCompiler = await worker("another build's compiler").run(request(text));
-  const changed = await worker().run(request(moved));
+  const opening = worker();
+  const first = await opening.service.run(request(text));
+  const again = await opening.service.run(request(text));
+  const beforeIdle = await worker().service.run(request(text));
+  await opening.writes.flush();
+  const reopened = await worker().service.run(request(text));
+  const otherCompiler = await worker("another build's compiler").service.run(request(text));
+  const changed = await worker().service.run(request(moved));
 
   expect(moved).not.toBe(text);
   expect(first.report.bakeShards).toBeGreaterThan(0);
   expect(first.report.bakeShardsFromCache).toBe(0);
+  expect(again.report.bakeShardsFromCache).toBe(again.report.bakeShards);
+  expect(beforeIdle.report.bakeShardsFromCache).toBe(0);
   expect(reopened.report.bakeShardsFromCache).toBe(reopened.report.bakeShards);
   expect(reopened.bake).toEqual(first.bake);
   expect(otherCompiler.report.bakeShardsFromCache).toBe(0);
