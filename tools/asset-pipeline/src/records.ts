@@ -14,7 +14,9 @@ import {
   type PartRole,
   type PartShape,
   type PlanOutline,
+  type TrackPartFrame,
   type TrackShape,
+  type TrackStudSurface,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile, writeFile } from "node:fs/promises";
@@ -76,20 +78,34 @@ function partShape(
   };
 }
 
+export interface CatalogOutlines {
+  readonly plan: ReadonlyMap<string, PlanOutline>;
+  readonly studSurfaces: ReadonlyMap<string, TrackStudSurface>;
+}
+
 function trackShape(
   piece: string,
   positions: Float32Array,
-  headingHalfSteps: number,
+  frame: TrackPartFrame,
   outline: PlanOutline,
+  studSurface: TrackStudSurface | undefined,
 ): TrackShape {
   const [minY, maxY] = verticalRange(positions);
   return {
     piece,
-    footprints: Array.from(headingFootprints(positions, headingHalfSteps)),
-    hull: Array.from(planHull(positions, headingHalfSteps)),
+    footprints: Array.from(headingFootprints(positions, frame.headingHalfSteps)),
+    hull: Array.from(planHull(positions, frame.headingHalfSteps)),
     minY,
     maxY,
-    outline,
+    outline: withoutDegeneratePieces(pieceFrameOutline(outline, frame)),
+    ...(studSurface
+      ? {
+          studSurface: {
+            y: studSurface.y,
+            above: withoutDegeneratePieces(pieceFrameOutline(studSurface.above, frame)),
+          },
+        }
+      : {}),
   };
 }
 
@@ -101,10 +117,7 @@ async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, JSON.stringify(value));
 }
 
-export async function attachRecords(
-  directory: string,
-  outlines: ReadonlyMap<string, PlanOutline>,
-): Promise<void> {
+export async function attachRecords(directory: string, outlines: CatalogOutlines): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: Record<string, unknown> = JSON.parse(await readFile(manifestPath, "utf8"));
   const { parts, credits, models, trackCatalog, levelCrossing } = decodedOrThrow(
@@ -115,7 +128,7 @@ export async function attachRecords(
   const positions = new Map<string, Float32Array>();
   for (const part of parts) {
     const glb = parseGlb(arrayBuffer(await readFile(join(directory, part.file))), part.file);
-    shapes.set(part.id, partShape(part, glb.document.extras, outlines.get(part.id)));
+    shapes.set(part.id, partShape(part, glb.document.extras, outlines.plan.get(part.id)));
     if (part.role === "track") positions.set(part.id, readPartMesh(glb, part.file).positions);
   }
   const shapeOf = (id: string, where: string): PartShape => {
@@ -146,13 +159,14 @@ export async function attachRecords(
     const mesh = positions.get(piece.part);
     if (!mesh)
       throw new Error(`track piece ${piece.id} names ${piece.part}, not a bundled track part`);
-    const outline = outlines.get(piece.part);
+    const outline = outlines.plan.get(piece.part);
     if (!outline) throw new Error(`track piece ${piece.id} has no plan outline for ${piece.part}`);
     return trackShape(
       piece.id,
       mesh,
-      piece.partFrame.headingHalfSteps,
-      withoutDegeneratePieces(pieceFrameOutline(outline, piece.partFrame)),
+      piece.partFrame,
+      outline,
+      outlines.studSurfaces.get(piece.part),
     );
   });
   await writeJson(join(directory, PART_TABLE_FILE), { parts: tableParts });

@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import {
   libraryReferences,
@@ -57,6 +57,7 @@ export interface InputLock {
 }
 
 const RESTORE_CONCURRENCY = 16;
+const RESTORING_SUFFIX = ".restoring";
 const NOT_FOUND = 404;
 
 function sha256(bytes: Uint8Array): string {
@@ -317,6 +318,18 @@ export interface RestoreResult {
   readonly pruned: number;
 }
 
+async function writeByRename(target: string, bytes: Uint8Array): Promise<void> {
+  await mkdir(dirname(target), { recursive: true });
+  const staging = `${target}.${process.pid}.${randomUUID()}${RESTORING_SUFFIX}`;
+  try {
+    await writeFile(staging, bytes);
+    await rename(staging, target);
+  } catch (error) {
+    await rm(staging, { force: true });
+    throw error;
+  }
+}
+
 async function hasPinnedBytes(path: string, expected: string): Promise<boolean> {
   try {
     return sha256(await readFile(path)) === expected;
@@ -346,13 +359,14 @@ export async function restoreFiles(
       if (!bytes)
         throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
       if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, bytes);
+      await writeByRename(target, bytes);
       downloaded += 1;
     }
   };
   await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
-  const unpinned = (await listFiles(directory)).filter((path) => !(path in files));
+  const unpinned = (await listFiles(directory)).filter(
+    (path) => !(path in files) && !path.endsWith(RESTORING_SUFFIX),
+  );
   await Promise.all(unpinned.map((path) => rm(join(directory, path))));
   return { present, downloaded, pruned: unpinned.length };
 }
