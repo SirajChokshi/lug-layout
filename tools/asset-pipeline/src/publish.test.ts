@@ -77,6 +77,7 @@ function compiledManifest() {
     trackShapes: [],
     tablePlane: { depthBelowTopLdu: 4 },
     levelCrossing: { systems: [], ramps: [] },
+    pierCourses: { courses: [], stacks: [], caps: [], capStacks: [] },
     compiler: null as { file?: string; unofficialAllowlist: string[]; cavityProbe: string } | null,
     crosswalk: { file: "crosswalk.json" },
     partTable: { file: "parts.json" },
