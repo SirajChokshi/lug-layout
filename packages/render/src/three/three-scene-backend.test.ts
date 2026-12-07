@@ -834,6 +834,23 @@ it.each<ViewKind>(["3D view", "2D plan"])(
   },
 );
 
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws the hover outline in the %s, and hides it with the other overlays",
+  (view) => {
+    const backend = laidOut(view);
+    const plain = drawnScene(backend);
+    backend.setHoverBoxes([worldBox(0, 0, 40)]);
+    const hovered = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+
+    expect({ drawsMore: hovered.length > plain.length, hidden }).toEqual({
+      drawsMore: true,
+      hidden: plain,
+    });
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -1620,6 +1637,8 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
+  backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -1631,6 +1650,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1641,6 +1661,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],

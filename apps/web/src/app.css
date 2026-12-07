@@ -1503,6 +1503,20 @@ button.plan-issue:hover {
   display: none;
 }
 
+.orbit-handle {
+  cursor: all-scroll;
+  touch-action: none;
+}
+
+.scene[data-cursor="aim"],
+.scene[data-drag="box"] {
+  cursor: crosshair;
+}
+
+.scene[data-cursor="pick"] {
+  cursor: pointer;
+}
+
 .scene[data-table-cursor="crosshair"] {
   cursor: crosshair;
 }
@@ -1531,9 +1545,12 @@ button.plan-issue:hover {
   cursor: grab;
 }
 
-.scene[data-drag="pan"],
-.scene[data-drag="orbit"] {
+.scene[data-drag="pan"] {
   cursor: grabbing;
+}
+
+.scene[data-drag="orbit"] {
+  cursor: all-scroll;
 }
 
 .scene[data-drag="move"] {

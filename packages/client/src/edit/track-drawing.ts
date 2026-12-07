@@ -119,6 +119,9 @@ import {
   type TrackPieceDef,
   type TrackPieceSpec,
   WORLD_TRACK_FRAME,
+  AXIS_POS_Y,
+  ConnectorTable,
+  GENDER_MALE,
   boxesOverlap,
   outlinesOverlap,
   rampRises,
@@ -415,6 +418,7 @@ const NO_OWNERS: ReadonlySet<number> = new Set();
 const NO_LIFTS: ReadonlyArray<number> = [];
 const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const PIECE_BOX_FLOATS = 6;
+const MAX_Y_IN_BOX = 4;
 const PLAN_POINT_FLOATS = 2;
 
 interface SkippedIds {
@@ -590,6 +594,33 @@ interface FramedSurface {
   readonly raised: ReadonlyArray<Float64Array>;
   readonly raisedHull: Float64Array | null;
 }
+
+export interface LatticeStudSet {
+  readonly kind: "studs";
+  readonly key: string;
+  readonly table: ConnectorTable;
+  readonly box: WorldBox;
+}
+
+export interface LaidEndSet {
+  readonly kind: "ends";
+  readonly key: string;
+  readonly ends: ReadonlyArray<TrackEnd>;
+}
+
+export type LaidConnectorSet = LatticeStudSet | LaidEndSet;
+
+function laidPieceKey(entry: TrackPlacement): string {
+  return `${entry.piece}:${entry.pose.position.join(",")}:${entry.pose.heading}:${entry.yPlates}`;
+}
+
+interface CachedStudSet {
+  readonly support: TrackSupport;
+  readonly set: LatticeStudSet | null;
+}
+
+const NO_UNREADABLE: ReadonlyArray<string> = [];
+const ORIGIN_COORDINATES = 3;
 
 interface StudLayer {
   readonly bottomLdu: number;
@@ -988,8 +1019,8 @@ export interface SwitchThrow {
 }
 
 export interface TrackPieceHit {
-  readonly placement: number;
-  readonly distance: number;
+  placement: number;
+  distance: number;
 }
 
 export interface LaidPieceView {
@@ -1457,6 +1488,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private pieceBoxes = new Float64Array(0);
   private pieceCentres = new Float64Array(0);
   private pieceKeys = new Float64Array(0);
+  private pieceOutlines: ReadonlyArray<Float64Array> = [];
+  private pieceOutlineBoxes = new Float64Array(0);
   private failedEnds = new Uint8Array(0);
   private readonly ownerBox = new Float64Array(PIECE_BOX_FLOATS);
   private readonly headingOutlines = new Map<number, HeadingOutline>();
@@ -1501,6 +1534,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private framedSurfaces: Array<FramedSurface | null> = [];
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
   private readonly exactSkipped = new OwnerList();
+  private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
   private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
   private studLayersVersion = -1;
   private studPoints = new Float64Array(0);
@@ -1580,8 +1614,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private openEndWidthList: ReadonlyArray<number | null> = [];
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
-  private laidEndList: ReadonlyArray<TrackEnd> | null = null;
-  private laidEndsMoving: ReadonlySet<number> = NO_PLACEMENTS;
+  private laidSetList: ReadonlyArray<LaidConnectorSet> | null = null;
+  private laidSetsMoving: ReadonlySet<number> = NO_PLACEMENTS;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -2227,31 +2261,56 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }));
   }
 
-  laidEnds(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<TrackEnd> {
-    if (!this.laidEndList || this.laidEndsMoving !== moving) {
-      this.laidEndList = this.unjoinedLaidEnds(moving);
-      this.laidEndsMoving = moving;
-    }
-    return this.laidEndList;
+  laidStudSetKey(placement: number): string {
+    return laidPieceKey(this.placements.at(placement));
   }
 
-  private unjoinedLaidEnds(moving: ReadonlySet<number>): ReadonlyArray<TrackEnd> {
+  laidStudTableAt(placement: number, pose: Pose16): ConnectorTable | null {
+    const support = this.support;
+    const entry = this.placements.at(placement);
+    if (!support || entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) return null;
+    return this.latticeStudTable(placement, entry, pose, support);
+  }
+
+  laidConnectorSets(moving: ReadonlySet<number> = NO_PLACEMENTS): ReadonlyArray<LaidConnectorSet> {
+    if (this.laidSetList && this.laidSetsMoving === moving) return this.laidSetList;
+    const sets: LaidConnectorSet[] = [];
+    this.latticeStudSets(sets);
+    this.laidEndSets(sets, moving);
+    this.laidSetList = sets;
+    this.laidSetsMoving = moving;
+    return sets;
+  }
+
+  private laidEndSets(sets: LaidConnectorSet[], moving: ReadonlySet<number>): void {
     const graph = this.graph;
     const laid = this.layout.count;
-    const ends: TrackEnd[] = [];
-    for (let end = 0; end < graph.endCount; end++) {
-      const placement = graph.endPlacement[end] ?? laid;
-      if (placement >= laid || moving.has(placement)) continue;
-      const partner = graph.endPartner[end] ?? NO_END;
-      const partnerAt = partner === NO_END ? laid : (graph.endPlacement[partner] ?? laid);
-      if (partnerAt < laid && !moving.has(partnerAt)) continue;
-      ends.push({
-        pose: this.combined.connectorPose(placement, graph.endConnector[end] ?? 0),
-        yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
-        frame: WORLD_TRACK_FRAME,
-      });
+    for (let p = 0; p < laid; p++) {
+      if (moving.has(p)) continue;
+      let ends: TrackEnd[] | null = null;
+      let connectors = "";
+      const last = graph.endStart[p + 1] ?? 0;
+      for (let end = graph.endStart[p] ?? 0; end < last; end++) {
+        const partner = graph.endPartner[end] ?? NO_END;
+        const partnerAt = partner === NO_END ? laid : (graph.endPlacement[partner] ?? laid);
+        if (partnerAt < laid && !moving.has(partnerAt)) continue;
+        const connector = graph.endConnector[end] ?? 0;
+        ends ??= [];
+        ends.push({
+          pose: this.combined.connectorPose(p, connector),
+          yPlates: graph.endYPlates[end] ?? GROUND_PLATES,
+          frame: WORLD_TRACK_FRAME,
+        });
+        connectors += `>${connector}`;
+      }
+      if (ends) {
+        sets.push({
+          kind: "ends",
+          key: `${laidPieceKey(this.placements.at(p))}${connectors}`,
+          ends,
+        });
+      }
     }
-    return ends;
   }
 
   gaps(): ReadonlyArray<TrackGapView> {
@@ -2780,6 +2839,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   setSupport(support: TrackSupport): void {
     this.support = support;
+    this.laidSetList = null;
     this.bands.clear();
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
@@ -3567,6 +3627,91 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (rectMeetsRings(rects, r, this.exactRings(layer, placement))) return hit;
       cleared.add(hit);
     }
+  }
+
+  private latticeStudSets(sets: LaidConnectorSet[]): void {
+    const support = this.support;
+    if (!support) return;
+    for (let p = 0; p < this.pieceCount; p++) {
+      const entry = this.placements.at(p);
+      if (entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) continue;
+      const cached = this.studSetOf.get(entry);
+      const set = cached?.support === support ? cached.set : this.latticeStudSet(p, entry, support);
+      if (cached?.support !== support) this.studSetOf.set(entry, { support, set });
+      if (set) sets.push(set);
+    }
+  }
+
+  private latticeStudSet(
+    p: number,
+    entry: TrackPlacement,
+    support: TrackSupport,
+  ): LatticeStudSet | null {
+    const outline = this.framed[p];
+    const table = outline ? this.latticeStudTable(p, entry, entry.pose, support) : null;
+    if (!outline || !table) return null;
+    const box = new Float64Array(OUTLINE_BOX_FLOATS);
+    outlineBox(outline, box, 0);
+    return {
+      kind: "studs",
+      key: laidPieceKey(entry),
+      table,
+      box: {
+        minX: box[0] ?? 0,
+        minY: this.spanBottom[p] ?? 0,
+        minZ: box[1] ?? 0,
+        maxX: box[2] ?? 0,
+        maxY: this.spanTop[p] ?? 0,
+        maxZ: box[3] ?? 0,
+      },
+    };
+  }
+
+  private latticeStudTable(
+    p: number,
+    entry: TrackPlacement,
+    pose: Pose16,
+    support: TrackSupport,
+  ): ConnectorTable | null {
+    const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
+    const studs = support.surfaceStuds(entry.piece);
+    const piece = this.pieces[entry.piece];
+    const y16 = surfaceLdu * SIXTEENTHS_PER_LDU;
+    if (!studs || !piece || !Number.isInteger(y16)) return null;
+    const count = studs.shape.length;
+    const points = new Float64Array(count * PLACED_STUD_FLOATS);
+    placedStudsInto(piece.partFrame, pose, entry.frame, studs.origins, points);
+    const kept: number[] = [];
+    for (let s = 0; s < count; s++) {
+      if (points[s * PLACED_STUD_FLOATS + 2] === 1) kept.push(s);
+    }
+    if (kept.length === 0) return null;
+    const origin = new Int32Array(kept.length * ORIGIN_COORDINATES);
+    const axisFree = new Float64Array(kept.length * ORIGIN_COORDINATES);
+    const originFree = new Float64Array(kept.length * ORIGIN_COORDINATES);
+    kept.forEach((s, k) => {
+      origin[k * ORIGIN_COORDINATES] = points[s * PLACED_STUD_FLOATS] ?? 0;
+      origin[k * ORIGIN_COORDINATES + 1] = y16;
+      origin[k * ORIGIN_COORDINATES + 2] = points[s * PLACED_STUD_FLOATS + 1] ?? 0;
+      for (let axis = 0; axis < ORIGIN_COORDINATES; axis++) {
+        axisFree[k * ORIGIN_COORDINATES + axis] =
+          studs.axisFree[s * ORIGIN_COORDINATES + axis] ?? 0;
+        originFree[k * ORIGIN_COORDINATES + axis] =
+          studs.originFree[s * ORIGIN_COORDINATES + axis] ?? 0;
+      }
+    });
+    return new ConnectorTable(
+      Uint16Array.from(kept, (s) => studs.shape[s] ?? 0),
+      new Uint8Array(kept.length).fill(GENDER_MALE),
+      Uint8Array.from(kept, (s) => studs.source[s] ?? 0),
+      Uint8Array.from(kept, (s) => studs.status[s] ?? 0),
+      origin,
+      new Int8Array(kept.length).fill(AXIS_POS_Y),
+      axisFree,
+      Uint16Array.from(kept, (s) => studs.piece[s] ?? 0),
+      originFree,
+      NO_UNREADABLE,
+    );
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
@@ -4792,6 +4937,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.pieceBoxes = new Float64Array(this.layout.count * PIECE_BOX_FLOATS);
     this.pieceCentres = new Float64Array(this.layout.count * PLAN_POINT_FLOATS);
     this.pieceKeys = new Float64Array(this.layout.count);
+    this.indexOutlines();
     for (let p = 0; p < this.layout.count; p++) {
       const placed = this.placedAt(p);
       const box = partBox(placed);
@@ -4811,6 +4957,29 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (members) members.push(p);
       else this.chunkMembers.set(key, [p]);
     }
+  }
+
+  private indexOutlines(): void {
+    const count = this.layout.count;
+    let floats = 0;
+    for (let p = 0; p < count; p++) floats += this.placedAt(p).part.outline.length;
+    const all = new Float64Array(floats);
+    const outlines: Float64Array[] = [];
+    this.pieceOutlineBoxes = new Float64Array(count * OUTLINE_BOX_FLOATS);
+    let start = 0;
+    for (let p = 0; p < count; p++) {
+      const placed = this.placedAt(p);
+      const end = start + placed.part.outline.length;
+      const outline = placedOutlineInto(
+        placed.part.outline,
+        placed.placement,
+        all.subarray(start, end),
+      );
+      outlineBox(outline, this.pieceOutlineBoxes, p * OUTLINE_BOX_FLOATS);
+      outlines.push(outline);
+      start = end;
+    }
+    this.pieceOutlines = outlines;
   }
 
   private chunkOfPlaced(placed: Placed): number {
@@ -5819,23 +5988,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const { member, to } of retags) this.layout.regroup(member, to);
   }
 
-  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">): TrackPieceHit | null {
+  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">, out: TrackPieceHit): boolean {
     const dy = ray[RAY_DIRECTION_Y] ?? 0;
-    if (dy === 0) return null;
-    let best: TrackPieceHit | null = null;
+    if (dy === 0) return false;
+    const boxes = this.pieceBoxes;
+    const outlineBoxes = this.pieceOutlineBoxes;
+    let bestPlacement = -1;
+    let bestDistance = Number.POSITIVE_INFINITY;
     for (let p = 0; p < this.layout.count; p++) {
       if (layers.isHidden(this.layout.layer(p))) continue;
-      const placed = this.placedAt(p);
-      const top = partBox(placed).maxY;
+      const top = boxes[p * PIECE_BOX_FLOATS + MAX_Y_IN_BOX] ?? 0;
       const distance = (top - (ray[RAY_ORIGIN_Y] ?? 0)) / dy;
-      if (distance < 0 || (best && distance >= best.distance)) continue;
+      if (distance < 0 || distance >= bestDistance) continue;
       const x = (ray[RAY_ORIGIN_X] ?? 0) + distance * (ray[RAY_DIRECTION_X] ?? 0);
       const z = (ray[RAY_ORIGIN_Z] ?? 0) + distance * (ray[RAY_DIRECTION_Z] ?? 0);
-      if (outlineContains(placedOutline(placed.part.outline, placed.placement), x, z)) {
-        best = { placement: p, distance };
+      const at = p * OUTLINE_BOX_FLOATS;
+      if (
+        x < (outlineBoxes[at] ?? 0) ||
+        z < (outlineBoxes[at + 1] ?? 0) ||
+        x > (outlineBoxes[at + 2] ?? 0) ||
+        z > (outlineBoxes[at + 3] ?? 0)
+      ) {
+        continue;
+      }
+      const outline = this.pieceOutlines[p];
+      if (outline && outlineContains(outline, x, z)) {
+        bestPlacement = p;
+        bestDistance = distance;
       }
     }
-    return best;
+    if (bestPlacement < 0) return false;
+    out.placement = bestPlacement;
+    out.distance = bestDistance;
+    return true;
   }
 
   laidPieceView(placement: number): LaidPieceView {
@@ -5961,7 +6146,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.gapList = endGaps(this.openList);
     this.changes++;
     this.openEndViews = null;
-    this.laidEndList = null;
+    this.laidSetList = null;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
