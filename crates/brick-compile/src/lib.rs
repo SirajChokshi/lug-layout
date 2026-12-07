@@ -16,7 +16,7 @@ pub mod record;
 pub mod road_cells;
 pub mod rolling;
 pub mod shortcut;
-pub mod studio;
+pub mod stud_surface;
 pub mod track_ends;
 pub mod track_gate;
 pub mod track_geometry;
@@ -24,6 +24,5 @@ pub mod track_paths;
 pub mod track_piece;
 pub mod vehicle;
 pub mod wheelset;
-pub mod zip;
 
 pub use compile::{compile_part, CompileError, CompileOptions, CompiledPart};

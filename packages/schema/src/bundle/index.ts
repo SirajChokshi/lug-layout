@@ -12,7 +12,7 @@ import {
 import * as v from "valibot";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
-import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
+import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
 const STUD_PHASES = 20;
@@ -1065,6 +1065,12 @@ export const PART_FOOTPRINT_FLOATS = 4;
 
 const TRACK_HULL_MIN_FLOATS = 6;
 
+export const TrackStudSurface = v.object({
+  y: Finite,
+  above: v.array(PlanRing),
+});
+export type TrackStudSurface = v.InferOutput<typeof TrackStudSurface>;
+
 export const TrackShape = v.object({
   piece: v.string(),
   footprints: v.pipe(v.array(Finite), v.length(ZETA16_ORDER * PART_FOOTPRINT_FLOATS)),
@@ -1076,6 +1082,7 @@ export const TrackShape = v.object({
   minY: Finite,
   maxY: Finite,
   outline: PlanOutline,
+  studSurface: v.optional(TrackStudSurface),
 });
 export type TrackShape = v.InferOutput<typeof TrackShape>;
 
@@ -1683,6 +1690,12 @@ export const VehicleRailContact = v.object(vehicleRailContactEntries);
 export type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
 const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
 
+export const VehicleEnds = v.pipe(
+  v.tuple([Finite, Finite]),
+  v.check(([front, rear]) => rear < front, "a vehicle's front end must lie ahead of its rear end"),
+);
+export type VehicleEnds = v.InferOutput<typeof VehicleEnds>;
+
 export const ModelVehicle = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -1696,6 +1709,7 @@ export const ModelVehicle = v.pipe(
     frontCoupler: v.nullable(VehicleCoupler),
     rearCoupler: v.nullable(VehicleCoupler),
     railContacts: v.array(VehicleRailContact),
+    ends: v.exactOptional(VehicleEnds),
   }),
   v.check(
     ({ bogies, frontCoupler, rearCoupler }) =>
@@ -2076,6 +2090,7 @@ export const CompilerVehicle = v.strictObject({
   frontCoupler: v.nullable(CompilerCoupler),
   rearCoupler: v.nullable(CompilerCoupler),
   railContacts: v.array(CompilerRailContact),
+  ends: VehicleEnds,
 });
 export type CompilerVehicle = v.InferOutput<typeof CompilerVehicle>;
 
