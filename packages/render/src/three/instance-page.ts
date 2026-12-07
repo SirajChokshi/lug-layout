@@ -187,16 +187,113 @@ interface OrderScratch {
   readonly groupStart: Uint32Array;
   readonly firstIndex: Uint32Array;
   readonly groups: Uint32Array;
+  readonly buckets: KeyBuckets;
 }
 
-function orderScratch(count: number): OrderScratch {
+function orderScratch(count: number, buckets = new KeyBuckets()): OrderScratch {
   return {
     keys: new Float64Array(count),
     sorted: new Uint32Array(count),
     groupStart: new Uint32Array(count + 1),
     firstIndex: new Uint32Array(count),
     groups: new Uint32Array(count),
+    buckets,
   };
+}
+
+const NO_BUCKET = -1;
+const INITIAL_BUCKET_SLOTS = 16;
+const HASH_MULTIPLIER = 0x9e3779b1;
+const UINT32_BITS = 32;
+
+class KeyBuckets {
+  private slotKey = new Float64Array(INITIAL_BUCKET_SLOTS);
+  private slotBucket = new Int32Array(INITIAL_BUCKET_SLOTS).fill(NO_BUCKET);
+  private slotBits = Math.log2(INITIAL_BUCKET_SLOTS);
+  private bucketKey = new Float64Array(INITIAL_BUCKET_SLOTS);
+  private bucketSlot = new Uint32Array(INITIAL_BUCKET_SLOTS);
+  private bucketStart = new Uint32Array(INITIAL_BUCKET_SLOTS);
+  private bucketOrder = new Uint32Array(INITIAL_BUCKET_SLOTS);
+  private bucketSorted = new Uint32Array(INITIAL_BUCKET_SLOTS);
+  private bucketOf = new Uint32Array(0);
+  private size = 0;
+
+  sort(indices: Uint32Array, count: number, keys: Float64Array, out: Uint32Array): void {
+    if (count > this.bucketOf.length)
+      this.bucketOf = new Uint32Array(grownCapacity(this.bucketOf.length, count));
+    for (let i = 0; i < count; i++) {
+      const bucket = this.bucketFor(keys[i] ?? 0);
+      this.bucketOf[i] = bucket;
+      this.bucketStart[bucket] = (this.bucketStart[bucket] ?? 0) + 1;
+    }
+    for (let b = 0; b < this.size; b++) this.bucketOrder[b] = b;
+    sortByKey(this.bucketOrder, this.size, this.bucketKey, this.bucketSorted);
+    let at = 0;
+    for (let r = 0; r < this.size; r++) {
+      const bucket = this.bucketOrder[r] ?? 0;
+      const size = this.bucketStart[bucket] ?? 0;
+      this.bucketStart[bucket] = at;
+      at += size;
+    }
+    for (let i = 0; i < count; i++) {
+      const bucket = this.bucketOf[i] ?? 0;
+      const slot = this.bucketStart[bucket] ?? 0;
+      out[slot] = indices[i] ?? 0;
+      this.bucketStart[bucket] = slot + 1;
+    }
+    for (let i = 0; i < count; i++) indices[i] = out[i] ?? 0;
+    this.clear();
+  }
+
+  private bucketFor(key: number): number {
+    let slot = this.slotOf(key);
+    while ((this.slotBucket[slot] ?? NO_BUCKET) !== NO_BUCKET) {
+      if (this.slotKey[slot] === key) return this.slotBucket[slot] ?? 0;
+      slot = (slot + 1) & (this.slotKey.length - 1);
+    }
+    if ((this.size + 1) * 2 > this.slotKey.length) {
+      this.grow();
+      return this.bucketFor(key);
+    }
+    const bucket = this.size++;
+    this.slotKey[slot] = key;
+    this.slotBucket[slot] = bucket;
+    this.bucketKey[bucket] = key;
+    this.bucketSlot[bucket] = slot;
+    this.bucketStart[bucket] = 0;
+    return bucket;
+  }
+
+  private slotOf(key: number): number {
+    return Math.imul(key >>> 0, HASH_MULTIPLIER) >>> (UINT32_BITS - this.slotBits);
+  }
+
+  private grow(): void {
+    const slots = this.slotKey.length * 2;
+    const keys = this.bucketKey.subarray(0, this.size);
+    const counts = this.bucketStart.subarray(0, this.size);
+    const size = this.size;
+    const keptKeys = Float64Array.from(keys);
+    const keptCounts = Uint32Array.from(counts);
+    this.slotKey = new Float64Array(slots);
+    this.slotBucket = new Int32Array(slots).fill(NO_BUCKET);
+    this.slotBits++;
+    this.bucketKey = new Float64Array(slots);
+    this.bucketSlot = new Uint32Array(slots);
+    this.bucketStart = new Uint32Array(slots);
+    this.bucketOrder = new Uint32Array(slots);
+    this.bucketSorted = new Uint32Array(slots);
+    this.size = 0;
+    for (let b = 0; b < size; b++) {
+      const bucket = this.bucketFor(keptKeys[b] ?? 0);
+      this.bucketStart[bucket] = keptCounts[b] ?? 0;
+    }
+  }
+
+  private clear(): void {
+    for (let b = 0; b < this.size; b++) this.slotBucket[this.bucketSlot[b] ?? 0] = NO_BUCKET;
+    this.size = 0;
+  }
 }
 
 function sortByKey(
@@ -251,7 +348,7 @@ function writePageOrder(
     sortKeys[i] =
       (shape[i] ?? 0) * SHAPE_KEY_SPAN + (slots[i] ?? 0) * SLOT_KEY_SPAN + (classes[i] ?? 0);
   }
-  sortByKey(order, keys.count, sortKeys, scratch.sorted);
+  scratch.buckets.sort(order, keys.count, sortKeys, scratch.sorted);
   orderGroupsByFirstIndex(order, keys, slots, classes, scratch);
 }
 
@@ -689,7 +786,7 @@ export class PageWriteScratch {
   orderScratchFor(count: number): OrderScratch {
     if (count > this.scratchCapacity) {
       this.scratchCapacity = grownCapacity(this.scratchCapacity, count);
-      this.scratch = orderScratch(this.scratchCapacity);
+      this.scratch = orderScratch(this.scratchCapacity, this.scratch.buckets);
     }
     return this.scratch;
   }
