@@ -1,0 +1,25 @@
+0 my-friends-garden.ldr, a user's own garden of official parts: two poodles, three puppies, a bell flower, a girder and three motor housings, each standing on 1 x 1 plates under its own stud holes
+0 Name: my-friends-garden.ldr
+0 Author: lug-layout tests
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 11575.dat
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 2 0 0 20 1 0 0 0 1 0 0 0 1 3024.dat
+1 15 60 0 0 1 0 0 0 1 0 0 0 1 11575p01.dat
+1 2 60 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 2 60 0 20 1 0 0 0 1 0 0 0 1 3024.dat
+1 70 120 0 0 1 0 0 0 1 0 0 0 1 93088.dat
+1 2 120 0 -10 1 0 0 0 1 0 0 0 1 3024.dat
+1 15 180 0 0 1 0 0 0 1 0 0 0 1 93088p01.dat
+1 2 180 0 -10 1 0 0 0 1 0 0 0 1 3024.dat
+1 15 240 0 0 1 0 0 0 1 0 0 0 1 93088p02.dat
+1 2 240 0 -10 1 0 0 0 1 0 0 0 1 3024.dat
+1 14 300 0 0 1 0 0 0 1 0 0 0 1 6017.dat
+1 2 300 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 72 360 -240 0 1 0 0 0 1 0 0 0 1 95347.dat
+1 2 360 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 0 480 -64 50 1 0 0 0 1 0 0 0 1 47715.dat
+1 2 480 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 0 600 -88 50 1 0 0 0 1 0 0 0 1 54562.dat
+1 2 600 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 0 720 -88 50 1 0 0 0 1 0 0 0 1 54802.dat
+1 2 720 0 0 1 0 0 0 1 0 0 0 1 3024.dat

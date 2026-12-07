@@ -276,6 +276,7 @@ class WindowlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -320,12 +321,17 @@ class WindowlessBackend implements ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setSelectionBoxes(boxes);
   }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.scene.setHoverBoxes(boxes);
+  }
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }
   setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
     this.scene.setTrackEnds(markers);
   }
+  setShadows(): void {}
   setGround(ground: GroundSettings | null): void {
     this.scene.setGround(ground);
   }

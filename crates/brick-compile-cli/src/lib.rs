@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use brick_compile::connect::SectionVocabulary;
-pub use brick_compile::connect::{patch_path, verified_patch_paths};
-use brick_compile::library::Library;
+use brick_extract::SectionVocabulary;
+pub use brick_extract::{patch_path, verified_patch_paths};
+use brick_ldraw::library::Library;
 
+pub mod connector_words;
 pub mod errata;
 pub mod ldconfig;
 pub mod rails;
@@ -93,7 +94,7 @@ fn index_folder(base: &Path, folder: &str, at: &Path, index: &mut HashMap<String
             .join("/");
         let key = format!(
             "{folder}/{}",
-            brick_compile::exact_tree::normalized_reference(&relative)
+            brick_ldraw::exact_tree::normalized_reference(&relative)
         );
         index.entry(key).or_insert(path);
     }
