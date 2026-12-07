@@ -669,23 +669,34 @@ class PooledPage implements InstancePage {
   studRuns = NO_RUNS;
 }
 
-export class PooledInstancePage {
-  private readonly page = new PooledPage();
-  private readonly parts = new PooledPartSource();
-  private readonly studs = new PooledStudSource();
-  private readonly sourceMatrices = grownFloat32();
-  private readonly sourceVoxelized = grownUint8();
-  private readonly sourceTranslations = grownFloat32();
-  private readonly sourceBasisAndColorIndex = grownUint32();
-  private readonly sourceMirrored = grownUint8();
-  private readonly partSlots = grownUint8();
-  private readonly partClasses = grownUint8();
-  private readonly partOrder = grownUint32();
-  private readonly studSlots = grownUint8();
-  private readonly studClasses = grownUint8();
-  private readonly studOrder = grownUint32();
+export class PageWriteScratch {
+  readonly parts = new PooledPartSource();
+  readonly studs = new PooledStudSource();
+  readonly sourceMatrices = grownFloat32();
+  readonly sourceVoxelized = grownUint8();
+  readonly sourceTranslations = grownFloat32();
+  readonly sourceBasisAndColorIndex = grownUint32();
+  readonly sourceMirrored = grownUint8();
+  readonly partSlots = grownUint8();
+  readonly partClasses = grownUint8();
+  readonly partOrder = grownUint32();
+  readonly studSlots = grownUint8();
+  readonly studClasses = grownUint8();
+  readonly studOrder = grownUint32();
   private scratchCapacity = 0;
   private scratch = orderScratch(0);
+
+  orderScratchFor(count: number): OrderScratch {
+    if (count > this.scratchCapacity) {
+      this.scratchCapacity = grownCapacity(this.scratchCapacity, count);
+      this.scratch = orderScratch(this.scratchCapacity);
+    }
+    return this.scratch;
+  }
+}
+
+export class PooledInstancePage {
+  private readonly page = new PooledPage();
   private readonly matrices = grownFloat32();
   private readonly linearColors = grownFloat32();
   private readonly colorIndex = grownUint32();
@@ -697,6 +708,8 @@ export class PooledInstancePage {
   private readonly partRuns = new GrownRuns();
   private readonly studRuns = new GrownRuns();
 
+  constructor(private readonly scratch: PageWriteScratch = new PageWriteScratch()) {}
+
   write(
     instances: ChunkInstances,
     linearColors: Float32Array,
@@ -705,18 +718,19 @@ export class PooledInstancePage {
     marks: InstanceMarks | null = null,
     marksOut: Uint8Array | null = null,
   ): InstancePage {
-    const parts = this.readParts(instances);
-    const studs = this.readStuds(instances, studBases);
-    const scratch = this.orderScratchFor(Math.max(parts.count, studs.count));
-    const partSlots = this.partSlots.atLeast(parts.count);
-    const partClasses = this.partClasses.atLeast(parts.count);
-    const partOrder = this.partOrder.atLeast(parts.count);
+    const shared = this.scratch;
+    const parts = readParts(instances, shared);
+    const studs = readStuds(instances, studBases, shared);
+    const scratch = shared.orderScratchFor(Math.max(parts.count, studs.count));
+    const partSlots = shared.partSlots.atLeast(parts.count);
+    const partClasses = shared.partClasses.atLeast(parts.count);
+    const partOrder = shared.partOrder.atLeast(parts.count);
     writePartSlots(parts, colorLookSlot, partSlots);
     writePartClasses(parts, partClasses);
     writePageOrder(parts, partSlots, partClasses, partOrder, scratch);
-    const studSlots = this.studSlots.atLeast(studs.count);
-    const studClasses = this.studClasses.atLeast(studs.count);
-    const studOrder = this.studOrder.atLeast(studs.count);
+    const studSlots = shared.studSlots.atLeast(studs.count);
+    const studClasses = shared.studClasses.atLeast(studs.count);
+    const studOrder = shared.studOrder.atLeast(studs.count);
     writeStudSlots(studs, colorLookSlot, studSlots);
     writeStudClasses(studs, studClasses);
     writePageOrder(studs, studSlots, studClasses, studOrder, scratch);
@@ -756,48 +770,44 @@ export class PooledInstancePage {
     );
     return page;
   }
+}
 
-  private readParts(instances: ChunkInstances): PartSource {
-    const parts = this.parts;
-    const count = instances.count;
-    const matrices = this.sourceMatrices.atLeast(count * MATRIX4_FLOATS);
-    writeMatrices4(instances.matrices, count, matrices);
-    parts.count = count;
-    parts.matrices = matrices;
-    parts.shape = instances.partIndex;
-    parts.colorIndex = instances.colorIndex;
-    parts.voxelized = instances.voxelized ?? this.noVoxels(count);
-    return parts;
-  }
+function readParts(instances: ChunkInstances, scratch: PageWriteScratch): PartSource {
+  const parts = scratch.parts;
+  const count = instances.count;
+  const matrices = scratch.sourceMatrices.atLeast(count * MATRIX4_FLOATS);
+  writeMatrices4(instances.matrices, count, matrices);
+  parts.count = count;
+  parts.matrices = matrices;
+  parts.shape = instances.partIndex;
+  parts.colorIndex = instances.colorIndex;
+  parts.voxelized = instances.voxelized ?? noVoxels(count, scratch);
+  return parts;
+}
 
-  private noVoxels(count: number): Uint8Array {
-    const voxels = this.sourceVoxelized.atLeast(count);
-    voxels.fill(0, 0, count);
-    return voxels;
-  }
+function noVoxels(count: number, scratch: PageWriteScratch): Uint8Array {
+  const voxels = scratch.sourceVoxelized.atLeast(count);
+  voxels.fill(0, 0, count);
+  return voxels;
+}
 
-  private readStuds(instances: ChunkInstances, studBases: StudBasisTable): StudSource {
-    const studs = this.studs;
-    const count = instances.studs.count;
-    const translations = this.sourceTranslations.atLeast(count * TRANSLATION_FLOATS);
-    const basisAndColorIndex = this.sourceBasisAndColorIndex.atLeast(count);
-    const mirrored = this.sourceMirrored.atLeast(count);
-    writeStudSource(instances, studBases, translations, basisAndColorIndex, mirrored);
-    studs.count = count;
-    studs.shape = instances.studs.primitiveIndex;
-    studs.translations = translations;
-    studs.basisAndColorIndex = basisAndColorIndex;
-    studs.mirrored = mirrored;
-    return studs;
-  }
-
-  private orderScratchFor(count: number): OrderScratch {
-    if (count > this.scratchCapacity) {
-      this.scratchCapacity = grownCapacity(this.scratchCapacity, count);
-      this.scratch = orderScratch(this.scratchCapacity);
-    }
-    return this.scratch;
-  }
+function readStuds(
+  instances: ChunkInstances,
+  studBases: StudBasisTable,
+  scratch: PageWriteScratch,
+): StudSource {
+  const studs = scratch.studs;
+  const count = instances.studs.count;
+  const translations = scratch.sourceTranslations.atLeast(count * TRANSLATION_FLOATS);
+  const basisAndColorIndex = scratch.sourceBasisAndColorIndex.atLeast(count);
+  const mirrored = scratch.sourceMirrored.atLeast(count);
+  writeStudSource(instances, studBases, translations, basisAndColorIndex, mirrored);
+  studs.count = count;
+  studs.shape = instances.studs.primitiveIndex;
+  studs.translations = translations;
+  studs.basisAndColorIndex = basisAndColorIndex;
+  studs.mirrored = mirrored;
+  return studs;
 }
 
 const LOOK_SLOT_LIMIT = 256;
