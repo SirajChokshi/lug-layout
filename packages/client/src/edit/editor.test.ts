@@ -31210,6 +31210,62 @@ it("says a torso turned a quarter on the user's own hips is held by 1 of 2 hip p
   });
 }, 180_000);
 
+const BELOW_THE_BASEPLATE_TOP = -1;
+const BASEPLATE_STUDS_IN_THE_HIP_SOCKETS = 2;
+const BASEPLATE_HALF_WIDTH = 16 * STUD;
+
+async function torsoOnBaseplateStuds(baseplateX: number, baseplateZ: number) {
+  const { editor, backend, frame } = await userModelEditor();
+  const torso = await importUserFile(
+    editor,
+    "my-minifig-torso.ldr",
+    userRoadFile("my-minifig-torso.ldr", MINIFIG_TORSO_WITH_ARMS),
+  );
+  expect(
+    (await settledPlacer(editor, backend)(BASEPLATE, baseplateX, baseplateZ)).reason,
+  ).toBeNull();
+  await chosen(editor, torso);
+  backend.aim(LEGS_X, LEGS_Z);
+  const onTheStuds = await vi.waitFor(
+    async () => {
+      editor.pointerMove(0, 0);
+      const hover = await settledHover(editor, frame);
+      if ((hover?.placement?.joints ?? 0) === 0) throw new Error(hover?.refusal ?? "unseated");
+      return hover;
+    },
+    { timeout: 60_000, interval: 20 },
+  );
+  return {
+    refusal: onTheStuds?.refusal ?? null,
+    accepted: onTheStuds?.placement?.accepted,
+    yPlates: onTheStuds?.placement?.pose.yPlates,
+    joints: onTheStuds?.placement?.joints,
+    overlapped: onTheStuds?.placement?.hit?.placed.item ?? null,
+  };
+}
+
+it("refuses a user's own torso with arms, seated by its hip sockets on studs at a bare 3811's corner with its hands hanging past the edge below the 3811's top, as going below the table, not as having nothing to rest on", async () => {
+  expect(
+    await torsoOnBaseplateStuds(LEGS_X - BASEPLATE_HALF_WIDTH, LEGS_Z - BASEPLATE_HALF_WIDTH),
+  ).toEqual({
+    refusal: "my-minifig-torso.ldr would go below the table",
+    accepted: false,
+    yPlates: BELOW_THE_BASEPLATE_TOP,
+    joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
+    overlapped: null,
+  });
+}, 180_000);
+
+it("refuses a user's own torso with arms, seated by its hip sockets on studs in the middle of a bare 3811 with its hands down in the 3811, as overlapping the 3811, by name", async () => {
+  expect(await torsoOnBaseplateStuds(LEGS_X, LEGS_Z)).toEqual({
+    refusal: "my-minifig-torso.ldr overlaps 3811 Baseplate 32 x 32, Green",
+    accepted: false,
+    yPlates: BELOW_THE_BASEPLATE_TOP,
+    joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
+    overlapped: BASEPLATE,
+  });
+}, 180_000);
+
 async function placedCottages() {
   const { editor, backend, container } = await startImportingEditor();
   const cottage = await importUserFile(
