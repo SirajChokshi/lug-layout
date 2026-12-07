@@ -712,9 +712,10 @@ export class PlacementSearch implements IPlacementSearch {
     out.walked++;
     out.accepted = false;
     this.cursorOverlaps = false;
+    const blocked = this.blocked(model, volumes, boxes, technic, studs, pose, out.votes > 0, false);
+    if (blocked) copyHit(this.hit, out.overlap);
     if (pose.yPlates < tableYPlates) return;
-    if (this.blocked(model, volumes, boxes, technic, studs, pose, out.votes > 0, false)) {
-      copyHit(this.hit, out.overlap);
+    if (blocked) {
       this.cursorOverlaps = true;
       return;
     }
