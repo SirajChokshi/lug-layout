@@ -11,9 +11,11 @@ const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1
 const SIX_WIDE_TRACK = "track:ldraw:53401";
 const PRESSED_DRAG_STEPS = 8;
 const MODEL_TRACK_NAMED =
-  "would cross the track laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
+  "crosses the Train Track 9V Straight laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
 const SMART_TRACK_DOES = "Lays a real crossing or switch where a drawn run meets laid track.";
 const SMART_TRACK_OFF = "Smart track off: a drawn run stops where it meets laid track";
+const SMART_OFF_ACROSS_THE_RUN =
+  "crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off (S)";
 const USERS_YARD = new URL(
   "../../../packages/import/test-data/my-twin-line-yard.ldr",
   import.meta.url,
@@ -93,8 +95,8 @@ test('the Draw track section says whether Smart track is on and what it does, S 
   await page.mouse.up();
 
   expect(run).toMatchObject({ lastCommit: "laid", pieces: 4, openEnds: 2 });
-  expect(across).toContain("would cross the track laid there; Smart track is off (S)");
-  expect(pressedHint).toContain("would cross the track laid there; Smart track is off (S)");
+  expect(across).toContain(SMART_OFF_ACROSS_THE_RUN);
+  expect(pressedHint).toContain(SMART_OFF_ACROSS_THE_RUN);
   expect((await editor.trackCounts()).pieces).toBe(run.pieces);
 });
 
