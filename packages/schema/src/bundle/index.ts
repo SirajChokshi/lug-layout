@@ -424,6 +424,12 @@ function modelLatticeEntries<TBounds extends v.GenericSchema>(aabb: TBounds) {
     phaseLayerAgreeing: Count,
     aabb,
     framed: v.exactOptional(v.literal(true)),
+    seatOffset: v.pipe(
+      v.exactOptional(v.tuple([Finite, Finite])),
+      v.description(
+        "the rigid x and z move, in LDU, that puts the model's own seating connectors on the stud lattice when its file's origin doesn't: its anti-studs at its underside, else its lowest upright studs, voted within the 0.0005 LDU identification residual. Every instance, cell and glyph of the model is in that moved frame; left out when the model needs no move",
+      ),
+    ),
   };
 }
 export const ModelLattice = v.object(modelLatticeEntries(Bounds));
@@ -1956,6 +1962,12 @@ export const CompilerRequest = v.variant("op", [
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     glyph: v.exactOptional(v.boolean()),
+    seatOffset: v.pipe(
+      v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),
+      v.description(
+        "for a visibility-only shard: the seat offset the placement shard found, so this shard moves the model into the same frame before it draws the glyph",
+      ),
+    ),
   }),
 ]);
 export type CompilerRequest = v.InferOutput<typeof CompilerRequest>;
