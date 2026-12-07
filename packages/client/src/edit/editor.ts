@@ -131,6 +131,8 @@ import {
   zeta16FloorStuds,
   subtractZeta16,
   zeta16ToStuds,
+  pose16,
+  ZETA16_ZERO,
   type Pose16,
   planeHypot,
   planeHypotInto,
@@ -237,7 +239,8 @@ import {
   type TrackLayRequest,
   type TrackClickRefusal,
 } from "./track-edit-session.ts";
-import type { ITrackPiers, PierPiece } from "./track-piers.ts";
+import type { ITrackPiers, PierPiece, PierRequest } from "./track-piers.ts";
+import { PierGround } from "./pier-ground.ts";
 import type { ITallestTrain } from "../trains/tallest-train.ts";
 import type { TrackSupport } from "./track-support.ts";
 import type {
@@ -2046,6 +2049,11 @@ function liesUnder(model: PlacedModel, topLdu: number): boolean {
   return topOfLdu(model) <= topLdu;
 }
 
+interface OfferedItem {
+  readonly item: CatalogItemView;
+  readonly credit: ModelCredit;
+}
+
 interface LayoutPiece {
   readonly refId: number;
   readonly placeable: Placeable;
@@ -2555,6 +2563,13 @@ function sameHover(a: HoverView | null, b: HoverView | null): boolean {
 }
 
 const NO_LOW_CLEARANCE: ReadonlyMap<number, PlateHeights> = new Map();
+const NO_PLACEMENT_POSES: ReadonlyArray<PlacementPose> = [];
+const AT_ORIGIN: Pose16 = pose16(ZETA16_ZERO, 0);
+
+function worldBoxOf(posed: Float64Array): WorldBox {
+  const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = posed;
+  return { minX, minY, minZ, maxX, maxY, maxZ };
+}
 const NO_LABELS: ReadonlyArray<LabelView> = [];
 
 interface ReachBox {
@@ -2820,7 +2835,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftChoice = placementChoice();
   private readonly liftNeighbours: PlacedModel[] = [];
   private readonly liftSupports: PlacedModel[] = [];
-  private readonly pierGround: PlacedModel[] = [];
+  private readonly pierGround = new PierGround({
+    touching: (box, out) => this.placed.touching(box, out),
+  });
   private liftPlateBoxes = new Float64Array(0);
   private liftPartBoxes = new Float64Array(0);
   private readonly liftCover = new LiftCover();
@@ -2915,6 +2932,7 @@ export class Editor implements IEditor, IEditedWorld {
   private replayReachLdu: number | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
+  private readonly offeredItems = new Map<string, OfferedItem>();
   private nextSearchId = 1;
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
@@ -3536,6 +3554,7 @@ export class Editor implements IEditor, IEditedWorld {
     const id = importRef(file.sha256);
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
+      if (notice !== "offer") this.keepOffered(id);
       const recorded = this.state.importReports.get(id);
       if (announced && recorded) this.update({ modelImport: recorded });
       return { kind: "added", item: id };
@@ -3552,7 +3571,7 @@ export class Editor implements IEditor, IEditedWorld {
     } as const;
     if (announced) this.update({ modelImport: importing });
     try {
-      return await this.adoptImport(file, importing, announced, forPlacement);
+      return await this.adoptImport(file, importing, notice, forPlacement);
     } catch (error) {
       if (this.state.modelImport === importing) this.update({ modelImport: null });
       throw error;
@@ -3562,9 +3581,10 @@ export class Editor implements IEditor, IEditedWorld {
   private async adoptImport(
     file: LibraryImport,
     importing: ModelImportView,
-    announced: boolean,
+    notice: ModelImportNotice,
     forPlacement: boolean,
   ): Promise<ModelFileOutcome> {
+    const announced = notice === "announce";
     const outcome = await this.catalog.addImported(file);
     switch (outcome.kind) {
       case "refused": {
@@ -3595,7 +3615,12 @@ export class Editor implements IEditor, IEditedWorld {
           restTie: imported?.restTie ?? null,
         };
         this.recordReport(reported);
-        this.addImportedItem(outcome.item, outcome.credit, announced ? reported : null);
+        this.registerImportedItem(
+          outcome.item,
+          outcome.credit,
+          notice,
+          announced ? reported : null,
+        );
         if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
       }
@@ -3612,13 +3637,19 @@ export class Editor implements IEditor, IEditedWorld {
           restTie: outcome.pending.restTie,
         };
         this.recordReport(checking);
-        this.addImportedItem(outcome.item, outcome.credit, announced ? checking : null);
+        this.registerImportedItem(
+          outcome.item,
+          outcome.credit,
+          notice,
+          announced ? checking : null,
+        );
         if (announced) void this.reportRealElements(outcome.pending);
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
         this.studsLanding.set(outcome.item.id, landed);
         void landed.finally(() => this.studsLanding.delete(outcome.item.id));
+        if (notice === "offer") await landed;
         return { kind: "added", item: outcome.item.id };
       }
       default: {
@@ -3809,12 +3840,34 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ importReports: reports });
   }
 
-  private addImportedItem(
+  private registerImportedItem(
+    item: CatalogItemView,
+    credit: ModelCredit,
+    notice: ModelImportNotice,
+    modelImport: ModelImportView | null,
+  ): void {
+    this.catalogItems = [...this.catalogItems, item];
+    if (notice !== "offer") {
+      this.showImportedItem(item, credit, modelImport);
+      return;
+    }
+    this.offeredItems.set(item.id, { item, credit });
+    this.update({ studChecks: this.studChecks.size });
+  }
+
+  private keepOffered(item: string): void {
+    const offered = this.offeredItems.get(item);
+    if (!offered) return;
+    this.offeredItems.delete(item);
+    this.showImportedItem(offered.item, offered.credit, null);
+    this.session.keepModelFile(item);
+  }
+
+  private showImportedItem(
     item: CatalogItemView,
     credit: ModelCredit,
     modelImport: ModelImportView | null,
   ): void {
-    this.catalogItems = [...this.catalogItems, item];
     const credits = this.state.credits;
     this.update({
       catalog: [...this.state.catalog, item],
@@ -4133,16 +4186,55 @@ export class Editor implements IEditor, IEditedWorld {
     change: TrackChange,
   ): Promise<ReadonlyArray<PlacementPose>> {
     const support = await this.loadedSupport();
-    if (!support) return [];
+    const request = support && this.pierRequest(track, support, raised, change);
+    return request ? this.piers.piersFor(request) : NO_PLACEMENT_POSES;
+  }
+
+  private trackColorOf(track: TrackDrawing, catalogIndices: ReadonlyArray<number>): number | null {
+    const colors = this.catalog.colors();
+    const codes = new Set(catalogIndices.map((i) => colors.codeAt(track.pieceByIndex(i).color)));
+    const [only] = codes;
+    return codes.size === 1 && only !== undefined ? only : null;
+  }
+
+  private preparePiers(): void {
+    const track = this.trackWorld.drawing();
+    if (!track || track.drawingPlates <= 0 || this.state.readOnly) return;
+    if (!this.tracks.buildsPiers()) return;
+    void this.loadedSupport().then((support) => {
+      const drawing = this.trackWorld.drawing();
+      if (!support || !drawing) return;
+      const bottomLdu = drawing.bandBottomLdu(drawing.drawingPlates);
+      const active = drawing.systems().find(({ system }) => system === drawing.activeSystem);
+      const wants = [active?.straight, active?.curve].flatMap((part) => {
+        if (!part) return [];
+        const { partFrame } = part.piece;
+        const heldAntiStuds = support.antiStudCells(part.catalogIndex, partFrame, AT_ORIGIN);
+        const restPoints = support.antiStudPoints(
+          part.catalogIndex,
+          partFrame,
+          AT_ORIGIN,
+          WORLD_TRACK_FRAME,
+        );
+        const trackColor = this.trackColorOf(drawing, [part.catalogIndex]);
+        if (heldAntiStuds.length === 0 && restPoints.length === 0) return [];
+        return [{ heldAntiStuds, restPoints, bottomLdu, trackColor }];
+      });
+      this.piers.prepare(wants);
+    });
+  }
+
+  private pierRequest(
+    track: TrackDrawing,
+    support: TrackSupport,
+    raised: ReadonlyArray<RaisedPiece>,
+    change: TrackChange,
+  ): PierRequest | null {
     const unseated = raised.filter((piece) => !track.seated(piece));
     const rampEnds = track.rampEndsAbove(change).filter((rest) => !track.rampEndSeated(rest));
-    if (unseated.length === 0 && rampEnds.length === 0) return [];
-    const colors = this.catalog.colors();
-    const trackColor = (catalogIndices: ReadonlyArray<number>): number | null => {
-      const codes = new Set(catalogIndices.map((i) => colors.codeAt(track.pieceByIndex(i).color)));
-      const [only] = codes;
-      return codes.size === 1 && only !== undefined ? only : null;
-    };
+    if (unseated.length === 0 && rampEnds.length === 0) return null;
+    const trackColor = (catalogIndices: ReadonlyArray<number>) =>
+      this.trackColorOf(track, catalogIndices);
     const levelPieces = unseated.map((piece): PierPiece => {
       const { partFrame } = track.pieceByIndex(piece.catalogIndex).piece;
       const box = track.pieceBox(piece.catalogIndex, piece.placement);
@@ -4175,11 +4267,11 @@ export class Editor implements IEditor, IEditedWorld {
     }));
     const pieces = [...levelPieces, ...rampPieces];
     const trains = this.railYard.standingFootprints();
-    return this.piers.piersFor({
+    return {
       pieces,
-      grounding: (posed) => this.groundedCells(posed),
-      studsChecked: (item) => this.studsLanding.get(item) ?? Promise.resolve(),
-      fits: (pier, pose, posed, piece) => {
+      ground: this.pierGround,
+      fits: (pier, pose, posedFloats, piece) => {
+        const posed = worldBoxOf(posedFloats);
         if (track.changeOverlaps(change, piece.indices, posed)) return false;
         if (trains.some((train) => footprintMeetsBox(train, posed))) return false;
         const layered = this.asNewPlacement(pose);
@@ -4192,21 +4284,7 @@ export class Editor implements IEditor, IEditedWorld {
         };
         return this.modelRefusal(check, [layered]) === null;
       },
-    });
-  }
-
-  private groundedCells(posed: WorldBox): number {
-    const base = posed.minY;
-    this.placed.touching({ ...posed, maxY: base }, this.pierGround);
-    let grounded = 0;
-    const cellX1 = Math.ceil(posed.maxX / STUD_LDU);
-    const cellZ1 = Math.ceil(posed.maxZ / STUD_LDU);
-    for (let cellZ = Math.floor(posed.minZ / STUD_LDU); cellZ < cellZ1; cellZ++) {
-      for (let cellX = Math.floor(posed.minX / STUD_LDU); cellX < cellX1; cellX++) {
-        if (this.pierGround.some((model) => model.seatsStudAt(cellX, cellZ, base))) grounded++;
-      }
-    }
-    return grounded;
+    };
   }
 
   async placeCrossingRamps(crossing: number, eventTimeMs: number): Promise<number> {
@@ -4448,6 +4526,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "track" || this.trackWorld.drawing() === null) return false;
     if (this.state.readOnly || this.tracks.holding()) return false;
     if (this.tracks.piering() || !this.groundHit(ndcX, ndcY)) return false;
+    this.preparePiers();
     this.tracks.beginDrag(
       this.hitX,
       this.hitZ,
@@ -4590,6 +4669,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.tracks.finishLay(lay, change);
       return;
     }
+    const support = this.trackWorld.support();
+    const request = support && this.pierRequest(track, support, raised, change);
+    const prepared = request && this.piers.chosen(request);
+    if (prepared) {
+      this.layOnPiers(prepared, layer, change, lay, eventTimeMs, used);
+      return;
+    }
     const depth = this.history.undoDepth;
     const redo = this.history.redoDepth;
     this.tracks.setPiering(true);
@@ -4606,18 +4692,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.update(this.tracks.view());
           return;
         }
-        const requests = piers.map((to) => ({
-          placement: null,
-          to: { ...to, layer, group: null },
-        }));
-        this.tracks.notePiers(requests.length);
-        this.show(
-          this.history.commit("lay-track", requests, change),
-          eventTimeMs,
-          lay.sample ?? undefined,
-          used,
-        );
-        this.tracks.finishLay(lay, change);
+        this.layOnPiers(piers, layer, change, lay, eventTimeMs, used);
         this.update(this.tracks.view());
         this.repaintTrackPreview();
       },
@@ -4629,6 +4704,29 @@ export class Editor implements IEditor, IEditedWorld {
         });
       },
     );
+  }
+
+  private layOnPiers(
+    piers: ReadonlyArray<PlacementPose>,
+    layer: number,
+    change: TrackChange,
+    lay: TrackLayRequest,
+    eventTimeMs: number,
+    used: string | null,
+  ): void {
+    const requests = piers.map((to) => ({ placement: null, to: { ...to, layer, group: null } }));
+    this.tracks.notePiers(requests.length);
+    this.show(
+      this.history.commit("lay-track", requests, change),
+      eventTimeMs,
+      lay.sample ?? undefined,
+      used,
+    );
+    for (const { refId } of piers) {
+      const pier = this.catalog.placeables()[refId];
+      if (pier) this.keepOffered(pier.id);
+    }
+    this.tracks.finishLay(lay, change);
   }
 
   private commitThrow(thrown: SwitchThrowRequest, eventTimeMs: number): void {
@@ -4700,7 +4798,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "track") return;
     const height = this.tracks.raise(plates);
     if (height === null) return;
-    if (height > 0) this.measureTallestTrain();
+    if (height > 0) {
+      this.measureTallestTrain();
+      this.preparePiers();
+    }
     if (this.hovering) this.groundHit(this.pointerNdcX, this.pointerNdcY);
     if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
     else this.refreshTrackPreview();
@@ -4717,6 +4818,7 @@ export class Editor implements IEditor, IEditedWorld {
   setTrackBuildPiers(on: boolean): void {
     if (this.state.readOnly) return;
     this.tracks.setBuildPiers(on);
+    this.preparePiers();
     this.update(this.tracks.view());
   }
 

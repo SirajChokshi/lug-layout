@@ -296,7 +296,12 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
-export { canvasKey, type CanvasCue } from "./commands/canvas-key.ts";
+export {
+  canvasKey,
+  heldModelJoin,
+  type CanvasCue,
+  type CanvasKeyEntry,
+} from "./commands/canvas-key.ts";
 export { noFitText, trackBlockText } from "./edit/track-drag.ts";
 export {
   TOO_STEEP,

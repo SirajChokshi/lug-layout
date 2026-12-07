@@ -19,16 +19,15 @@ import {
   secondOtherAxis,
   technicItemsOverlap,
   technicScratch,
-  type CellVolumes,
   type LatticePose,
   type MateReport,
   type OverlapHit,
   type PairExcuse,
   type PosedTechnic,
   type TechnicSet,
-  type VolumeIndex,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import type { HeldCells, IBodyIndex, ZoneCovers } from "./body-index.ts";
 import { PART_BOX_FLOATS, posedBox, type PartBoxes } from "./part-boxes.ts";
 
 export interface PlacedParts {
@@ -64,6 +63,8 @@ const PEG_Z1 = 5;
 const JOINT_FLOATS = 6;
 const INITIAL_ZONES = 16;
 const NO_ZONE = -1;
+const COVER_INTS = 5;
+const NO_COVERS = new Int32Array(0);
 
 function intersect(a: Float64Array, b: Float64Array, out: Float64Array): boolean {
   for (let k = 0; k < AXES; k++) {
@@ -98,7 +99,8 @@ export function copyBlocker(owner: number, from: OverlapHit, to: OverlapHit): vo
   to.candidateTopLdu = from.candidateTopLdu;
 }
 
-export class MateZones implements PairExcuse {
+export class MateZones implements PairExcuse, ZoneCovers {
+  private coverWords = new Int32Array(0);
   private zones = 0;
   private zoneInts = new Int32Array(INITIAL_ZONES * ZONE_INTS);
   private zoneBoxes = new Float64Array(INITIAL_ZONES * PART_BOX_FLOATS);
@@ -199,7 +201,23 @@ export class MateZones implements PairExcuse {
     return true;
   }
 
-  firstOverlap(index: VolumeIndex, held: CellVolumes, out: OverlapHit): number {
+  coverRects(): Int32Array {
+    if (this.zones === 0) return NO_COVERS;
+    const words = this.zones * COVER_INTS;
+    if (this.coverWords.length < words) this.coverWords = new Int32Array(words);
+    for (let z = 0; z < this.zones; z++) {
+      const at = z * ZONE_INTS;
+      const to = z * COVER_INTS;
+      this.coverWords[to] = this.zoneInts[at + PARTNER] ?? 0;
+      this.coverWords[to + 1] = this.zoneInts[at + CELL_X0] ?? 0;
+      this.coverWords[to + 2] = this.zoneInts[at + CELL_Z0] ?? 0;
+      this.coverWords[to + 3] = this.zoneInts[at + CELL_X1] ?? 0;
+      this.coverWords[to + 4] = this.zoneInts[at + CELL_Z1] ?? 0;
+    }
+    return this.coverWords.subarray(0, words);
+  }
+
+  firstOverlap(index: IBodyIndex, held: HeldCells, out: OverlapHit): number {
     const placed = this.placed;
     if (!placed) return NO_OVERLAP;
     for (let d = 0; d < this.deferred; d++) {
@@ -209,7 +227,7 @@ export class MateZones implements PairExcuse {
       const cellZ = this.deferredInts[at + 2] ?? 0;
       const heldCell = this.deferredInts[at + 3] ?? 0;
       if (!placed.has(owner)) throw new RangeError(`placement ${owner} has volume but no parts`);
-      if (!index.firstUnexcusedOverlap(cellX, cellZ, held, heldCell, owner, this, out)) continue;
+      if (!index.firstUnexcusedOverlap(held, cellX, cellZ, heldCell, owner, this, out)) continue;
       out.cellX = cellX;
       out.cellZ = cellZ;
       return heldCell;
@@ -218,8 +236,8 @@ export class MateZones implements PairExcuse {
   }
 
   leastOverlapAt(
-    index: VolumeIndex,
-    held: CellVolumes,
+    index: IBodyIndex,
+    held: HeldCells,
     heldCell: number,
     ahead: OwnerOrder,
     out: OverlapHit,
@@ -229,7 +247,7 @@ export class MateZones implements PairExcuse {
       const owner = this.nextDeferredAhead(heldCell, out.owner, tested, ahead);
       if (owner === NO_PARTNER) return;
       if (
-        index.firstUnexcusedOverlap(out.cellX, out.cellZ, held, heldCell, owner, this, this.rival)
+        index.firstUnexcusedOverlap(held, out.cellX, out.cellZ, heldCell, owner, this, this.rival)
       ) {
         copyBlocker(owner, this.rival, out);
         return;
@@ -440,7 +458,7 @@ export class MateZones implements PairExcuse {
     return next;
   }
 
-  private defer(owner: number, cellX: number, cellZ: number, heldCell: number): void {
+  defer(owner: number, cellX: number, cellZ: number, heldCell: number): void {
     for (let d = 0; d < this.deferred; d++) {
       const at = d * DEFERRED_INTS;
       if (

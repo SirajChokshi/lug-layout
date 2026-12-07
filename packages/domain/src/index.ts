@@ -139,7 +139,6 @@ export {
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
 export { pierCourses } from "./track/pier-courses.ts";
-export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
 export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
@@ -547,6 +546,9 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  VOLUME_CELL_WORDS,
+  VOLUME_HIT_WORDS,
+  VOLUME_PAIR_WORDS,
   NO_ANCHOR,
   NO_TARGET,
   type LayoutExportName,
@@ -583,11 +585,15 @@ export {
   NO_OVERLAP,
   NO_PART_INSTANCE,
   firstOverlapFrom,
-  overlapsAt,
   type CellParts,
   type CellVolumes,
   type OverlapHit,
+  type OwnerFilter,
+  type OwnerSkip,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartIndex,
+  type PlacedPartVisitor,
   type VolumeHit,
 } from "./volume-index.ts";
 export {

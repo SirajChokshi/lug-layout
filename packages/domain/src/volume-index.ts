@@ -163,6 +163,24 @@ export interface PlacedPartVisitor {
   part(owner: number, placedInstance: number): void;
 }
 
+export interface PlacedPartIndex {
+  overlappingParts(
+    cellX: number,
+    cellZ: number,
+    held: CellVolumes,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PartOverlaps,
+  ): void;
+  placedPartsAt(
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    ignore: OwnerFilter,
+    out: PlacedPartVisitor,
+  ): void;
+}
+
 export class NearFootprints {
   count = 0;
   cellX0 = new Int32Array(NEAR_FOOTPRINTS);
@@ -207,7 +225,7 @@ export interface PairExcuse {
   ): boolean;
 }
 
-export class VolumeIndex {
+export class VolumeIndex implements PlacedPartIndex {
   private readonly byChunkX = new Map<number, Map<number, FootprintChunk>>();
   private readonly grids: Array<FootprintGrid | null> = [];
   private owners = new Int32Array(0);
@@ -824,7 +842,7 @@ function firstPartContact(
 
 export const NO_OVERLAP = -1;
 
-export function overlapsAt(
+function overlapsAt(
   volumes: CellVolumes,
   index: VolumeIndex,
   ignore: OwnerFilter,
