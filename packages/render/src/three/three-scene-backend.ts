@@ -284,6 +284,8 @@ const TIER_NAMES: ReadonlyArray<ChunkTier> = ["near", "mid", "far"];
 const SPHERE_DOUBLES = 4;
 const MESH_SPHERE_DOUBLES = 2 * SPHERE_DOUBLES;
 const SPARE_CHUNK_RECORDS = 64;
+const FLOAT_BYTES = 4;
+const STUD_ROW_BYTES = (TRANSLATION_FLOATS + 1) * FLOAT_BYTES;
 const NO_ROW_COUNTS = new Uint32Array(0);
 const NO_ROW_FLAGS = new Uint8Array(0);
 const NO_NEEDS = new ChunkNeeds([], []);
@@ -1182,6 +1184,39 @@ function fixedGeometryBlends(level: LevelGeometries, shape: number, index: numbe
 
 function rowCapacity(mesh: ColorIndexedMesh): number {
   return mesh.instanceMatrix.count;
+}
+
+function partMeshInOneBuffer(
+  geometry: BufferGeometry,
+  material: Material,
+  capacity: number,
+  colored: boolean,
+): ColorIndexedMesh {
+  const colorBytes = colored ? COLOR_CHANNELS * FLOAT_BYTES : 0;
+  const buffer = new ArrayBuffer(
+    capacity * (MATRIX4_FLOATS * FLOAT_BYTES + colorBytes + FLOAT_BYTES),
+  );
+  const colorsAt = capacity * MATRIX4_FLOATS * FLOAT_BYTES;
+  const mesh = new ColorIndexedMesh(
+    geometry,
+    material,
+    capacity,
+    new InstancedBufferAttribute(
+      new Uint32Array(buffer, colorsAt + capacity * colorBytes, capacity),
+      1,
+    ),
+  );
+  mesh.instanceMatrix = new InstancedBufferAttribute(
+    new Float32Array(buffer, 0, capacity * MATRIX4_FLOATS),
+    MATRIX4_FLOATS,
+  );
+  if (colored) {
+    mesh.instanceColor = new InstancedBufferAttribute(
+      new Float32Array(buffer, colorsAt, capacity * COLOR_CHANNELS),
+      COLOR_CHANNELS,
+    );
+  }
+  return mesh;
 }
 
 function orderedPartMesh(
@@ -3349,18 +3384,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const capacity = slimCapacity(taken ? rowCapacity(taken) : 0, count);
     const mesh = blends
       ? orderedPartMesh(geometry, material, capacity, colored)
-      : new ColorIndexedMesh(
-          geometry,
-          material,
-          capacity,
-          new InstancedBufferAttribute(new Uint32Array(capacity), 1),
-        );
-    if (colored && !blends) {
-      mesh.instanceColor = new InstancedBufferAttribute(
-        new Float32Array(capacity * COLOR_CHANNELS),
-        COLOR_CHANNELS,
-      );
-    }
+      : partMeshInOneBuffer(geometry, material, capacity, colored);
     mesh.matrixAutoUpdate = false;
     shareIdentityOnParent(mesh, mesh);
     return mesh;
@@ -3426,11 +3450,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (taken && taken.capacity >= count) return taken;
     taken?.dispose();
     const capacity = slimCapacity(taken ? taken.capacity : 0, count);
+    const buffer = new ArrayBuffer(capacity * STUD_ROW_BYTES);
     const translations = new InstancedBufferAttribute(
-      new Float32Array(capacity * TRANSLATION_FLOATS),
+      new Float32Array(buffer, 0, capacity * TRANSLATION_FLOATS),
       TRANSLATION_FLOATS,
     );
-    const basisAndColorIndex = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
+    const basisAndColorIndex = new InstancedBufferAttribute(
+      new Uint32Array(buffer, capacity * TRANSLATION_FLOATS * FLOAT_BYTES, capacity),
+      1,
+    );
     const mesh = new StudMesh(
       studGeometry(nearSource, translations, basisAndColorIndex, count),
       material,

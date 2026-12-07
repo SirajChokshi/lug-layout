@@ -394,10 +394,12 @@ class TouchedChunks {
   }
 }
 
+const UINT16_INDICES = 65_536;
+
 class ChunkBucket {
   constructor(
-    readonly order: Uint32Array,
-    readonly start: Uint32Array,
+    private readonly order: Uint16Array | Uint32Array | null,
+    private readonly start: Uint32Array,
   ) {}
 
   static of(rowOf: Uint32Array, rows: number): ChunkBucket {
@@ -406,9 +408,17 @@ class ChunkBucket {
       const row = rowOf[i] ?? 0;
       start[row + 1] = (start[row + 1] ?? 0) + 1;
     }
-    for (let row = 0; row < rows; row++) start[row + 1] = (start[row + 1] ?? 0) + (start[row] ?? 0);
+    let occupied = 0;
+    for (let row = 0; row < rows; row++) {
+      if ((start[row + 1] ?? 0) > 0) occupied++;
+      start[row + 1] = (start[row + 1] ?? 0) + (start[row] ?? 0);
+    }
+    if (occupied <= 1) return new ChunkBucket(null, start);
     const cursor = start.slice(0, rows);
-    const order = new Uint32Array(rowOf.length);
+    const order =
+      rowOf.length <= UINT16_INDICES
+        ? new Uint16Array(rowOf.length)
+        : new Uint32Array(rowOf.length);
     for (let i = 0; i < rowOf.length; i++) {
       const row = rowOf[i] ?? 0;
       const at = cursor[row] ?? 0;
@@ -424,6 +434,10 @@ class ChunkBucket {
 
   endAt(row: number): number {
     return row >= 0 && row + 1 < this.start.length ? (this.start[row + 1] ?? 0) : 0;
+  }
+
+  instanceAt(n: number): number {
+    return this.order ? (this.order[n] ?? 0) : n;
   }
 }
 
@@ -1249,7 +1263,7 @@ class PlacedEntry implements PlacedModel {
     const end = bucket.endAt(row);
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
-      const i = bucket.order[n] ?? 0;
+      const i = bucket.instanceAt(n);
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1271,7 +1285,7 @@ class PlacedEntry implements PlacedModel {
     const end = bucket.endAt(row);
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
-      const i = bucket.order[n] ?? 0;
+      const i = bucket.instanceAt(n);
       if (this.isStudCulled(i, footprints, columns)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;

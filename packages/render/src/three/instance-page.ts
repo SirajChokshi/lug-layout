@@ -641,7 +641,11 @@ export const CHUNK_STORAGE: StorageKeep = { views: 2, grown: slimCapacity };
 
 class GrownArray<T extends PooledArray> {
   private array: T;
-  private readonly views = new Map<number, T>();
+  private lengthA = NO_VIEW;
+  private viewA: T | null = null;
+  private lengthB = NO_VIEW;
+  private viewB: T | null = null;
+  private more: Map<number, T> | null = null;
 
   constructor(
     private readonly make: (length: number) => T,
@@ -658,78 +662,103 @@ class GrownArray<T extends PooledArray> {
 
   exactly(length: number): T {
     if (length > this.array.length) this.grow(length);
-    let view = this.views.get(length);
-    if (view === undefined) {
-      if (this.views.size >= this.keep.views) this.views.clear();
-      view = this.view(this.array, length);
-      this.views.set(length, view);
-    }
-    return view;
+    if (length === this.lengthA && this.viewA) return this.viewA;
+    if (length === this.lengthB && this.viewB) return this.viewB;
+    const kept = this.more?.get(length);
+    if (kept) return kept;
+    const made = this.view(this.array, length);
+    if (this.keep.views > KEPT_IN_FIELDS) this.keepMore(length, made);
+    this.lengthB = this.lengthA;
+    this.viewB = this.viewA;
+    this.lengthA = length;
+    this.viewA = made;
+    return made;
+  }
+
+  private keepMore(length: number, made: T): void {
+    this.more ??= new Map();
+    if (this.more.size >= this.keep.views - KEPT_IN_FIELDS) this.more.clear();
+    this.more.set(length, made);
   }
 
   private grow(length: number): void {
     this.array = this.make(this.keep.grown(this.array.length, length));
-    this.views.clear();
+    this.lengthA = NO_VIEW;
+    this.viewA = null;
+    this.lengthB = NO_VIEW;
+    this.viewB = null;
+    this.more?.clear();
   }
 }
 
+const KEPT_IN_FIELDS = 2;
+const NO_VIEW = -1;
+const makeUint8 = (length: number): Uint8Array<ArrayBuffer> => new Uint8Array(length);
+const makeUint16 = (length: number): Uint16Array<ArrayBuffer> => new Uint16Array(length);
+const makeUint32 = (length: number): Uint32Array<ArrayBuffer> => new Uint32Array(length);
+const makeFloat32 = (length: number): Float32Array<ArrayBuffer> => new Float32Array(length);
+const viewUint8 = (array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> =>
+  array.subarray(0, length);
+const viewUint16 = (array: Uint16Array<ArrayBuffer>, length: number): Uint16Array<ArrayBuffer> =>
+  array.subarray(0, length);
+const viewUint32 = (array: Uint32Array<ArrayBuffer>, length: number): Uint32Array<ArrayBuffer> =>
+  array.subarray(0, length);
+const viewFloat32 = (array: Float32Array<ArrayBuffer>, length: number): Float32Array<ArrayBuffer> =>
+  array.subarray(0, length);
+
 function grownUint8(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint8Array<ArrayBuffer>> {
-  return new GrownArray(
-    (length) => new Uint8Array(length),
-    (array, length) => array.subarray(0, length),
-    keep,
-  );
+  return new GrownArray(makeUint8, viewUint8, keep);
 }
 
 function grownUint16(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint16Array<ArrayBuffer>> {
-  return new GrownArray(
-    (length) => new Uint16Array(length),
-    (array, length) => array.subarray(0, length),
-    keep,
-  );
+  return new GrownArray(makeUint16, viewUint16, keep);
 }
 
 function grownUint32(keep: StorageKeep = HELD_STORAGE): GrownArray<Uint32Array<ArrayBuffer>> {
-  return new GrownArray(
-    (length) => new Uint32Array(length),
-    (array, length) => array.subarray(0, length),
-    keep,
-  );
+  return new GrownArray(makeUint32, viewUint32, keep);
 }
 
 function grownFloat32(keep: StorageKeep = HELD_STORAGE): GrownArray<Float32Array<ArrayBuffer>> {
-  return new GrownArray(
-    (length) => new Float32Array(length),
-    (array, length) => array.subarray(0, length),
-    keep,
-  );
+  return new GrownArray(makeFloat32, viewFloat32, keep);
 }
 
 class GrownRuns {
-  constructor(private readonly keep: StorageKeep) {}
-
   private capacity = 0;
   private shape = new Uint16Array(0);
   private lookSlot = new Uint8Array(0);
   private instanceClass = new Uint8Array(0);
   private start = new Uint32Array(0);
   private end = new Uint32Array(0);
-  private readonly views = new Map<number, InstanceRuns>();
+  private countA = NO_VIEW;
+  private runsA: InstanceRuns | null = null;
+  private countB = NO_VIEW;
+  private runsB: InstanceRuns | null = null;
+  private more: Map<number, InstanceRuns> | null = null;
+
+  constructor(private readonly keep: StorageKeep) {}
 
   exactly(count: number): InstanceRuns {
     if (count > this.capacity) this.grow(count);
-    let runs = this.views.get(count);
-    if (runs === undefined) {
-      if (this.views.size >= this.keep.views) this.views.clear();
-      runs = {
-        shape: this.shape.subarray(0, count),
-        lookSlot: this.lookSlot.subarray(0, count),
-        instanceClass: this.instanceClass.subarray(0, count),
-        start: this.start.subarray(0, count),
-        end: this.end.subarray(0, count),
-      };
-      this.views.set(count, runs);
+    if (count === this.countA && this.runsA) return this.runsA;
+    if (count === this.countB && this.runsB) return this.runsB;
+    const kept = this.more?.get(count);
+    if (kept) return kept;
+    const runs: InstanceRuns = {
+      shape: this.shape.subarray(0, count),
+      lookSlot: this.lookSlot.subarray(0, count),
+      instanceClass: this.instanceClass.subarray(0, count),
+      start: this.start.subarray(0, count),
+      end: this.end.subarray(0, count),
+    };
+    if (this.keep.views > KEPT_IN_FIELDS) {
+      this.more ??= new Map();
+      if (this.more.size >= this.keep.views - KEPT_IN_FIELDS) this.more.clear();
+      this.more.set(count, runs);
     }
+    this.countB = this.countA;
+    this.runsB = this.runsA;
+    this.countA = count;
+    this.runsA = runs;
     return runs;
   }
 
@@ -740,7 +769,11 @@ class GrownRuns {
     this.instanceClass = new Uint8Array(this.capacity);
     this.start = new Uint32Array(this.capacity);
     this.end = new Uint32Array(this.capacity);
-    this.views.clear();
+    this.countA = NO_VIEW;
+    this.runsA = null;
+    this.countB = NO_VIEW;
+    this.runsB = null;
+    this.more?.clear();
   }
 }
 
