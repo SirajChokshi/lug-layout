@@ -322,6 +322,10 @@ class WindowlessBackend implements ISceneBackend {
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setSelectionBoxes(boxes);
   }
+
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.scene.setHoverBoxes(boxes);
+  }
   setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
     this.scene.setMarkers(markers);
   }

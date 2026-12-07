@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 use crate::end_faces::{end_faces_of, find_end_faces, FaceEnd};
 use crate::end_rails::{
-    end_face_bands, measured_rails, midpoint_of, EndFaceLine, EndRail, MeasuredRail, RailReason,
+    end_face_bands, measured_rails, EndFaceLine, EndRail, MeasuredRail, RailReason,
 };
 use crate::interlock::{
     bands_identify, end_shape, interlock_classes, interlocking_system, published_ends, EndShape,
@@ -17,14 +17,18 @@ use crate::moves::moved_target;
 use crate::rail_profile::{measure_rail_profile, RailProfile};
 use crate::rail_scan::{Interval, RailSection};
 use crate::rolling::RollingSurface;
+use crate::stud_surface::stud_surface;
 use crate::track_ends::{entry_inward_angle, relative_to_entry, EndPose, RelativeEnd};
 use crate::track_gate::{outward_heads, HeadBand};
 use crate::track_paths::{FittedPath, Segment};
-use crate::track_piece::{build_track_piece, mirror_segment, BuiltPiece, Derivation, PieceKind};
+use crate::track_piece::{
+    build_track_piece, help_rotation_centre, help_rotation_point, mirror_segment, BuiltPiece,
+    Derivation, PieceKind, RotationPoint,
+};
 use crate::vehicle::{surfaces_from_json, wheelset_rides};
 use brick_ldraw::exact_tree::{
-    flat_polygons_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree, PlanPoint,
-    TreeLibrary,
+    flat_polygons_of, rail_surfaces_of, rational_to_f64, ExactMatrix, FlatPolygon, PlacementTree,
+    PlanPoint, TreeLibrary,
 };
 use brick_ldraw::ldraw::header_of;
 use brick_ldraw::library::Library;
@@ -149,8 +153,13 @@ fn derivation(value: &Derivation) -> Value {
             turn,
             line,
             text,
+            stated_in,
         } => {
-            json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn, "line": line, "text": text })
+            let mut row = json!({ "kind": "arc-from-help", "radiusStuds": radius_studs, "pivotX": pivot_x, "pivotZ": pivot_z, "turn": turn, "line": line, "text": text });
+            if let Some(file) = stated_in {
+                row["statedIn"] = json!(file);
+            }
+            row
         }
     }
 }
@@ -250,13 +259,38 @@ fn strings(request: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn part_source<'a, L: Library>(library: &'a L, part: &str) -> Option<&'a str> {
-    let name = format!("{part}.dat").to_lowercase();
+fn file_source<'a, L: Library>(library: &'a L, name: &str) -> Option<&'a str> {
     ["parts", "p"]
         .iter()
         .map(|folder| format!("{folder}/{name}"))
-        .chain(std::iter::once(name.clone()))
+        .chain(std::iter::once(name.to_string()))
         .find_map(|path| library.source(&path))
+}
+
+fn part_source<'a, L: Library>(library: &'a L, part: &str) -> Option<&'a str> {
+    file_source(library, &format!("{part}.dat").to_lowercase())
+}
+
+fn rotation_point_of<L: Library>(
+    library: &L,
+    tree: &PlacementTree,
+    source: &str,
+) -> Option<RotationPoint> {
+    if let Some(point) = help_rotation_point(source) {
+        return Some(point);
+    }
+    tree.nodes.iter().skip(1).find_map(|node| {
+        let stated = help_rotation_centre(file_source(library, &node.file)?)?;
+        let [x, y, z] = stated.centre;
+        let world = &node.float_world;
+        Some(RotationPoint {
+            x: world[0] * x + world[1] * y + world[2] * z + world[9],
+            z: world[6] * x + world[7] * y + world[8] * z + world[11],
+            line: stated.line,
+            text: stated.text,
+            stated_in: Some(node.file.clone()),
+        })
+    })
 }
 
 struct Geometry<'a, L: Library> {
@@ -284,7 +318,7 @@ impl<'a, L: Library> Geometry<'a, L> {
             .trees
             .placement_tree(part, true)
             .map_err(|e| e.to_string())?;
-        let flat = flat_polygons_of(&tree);
+        let flat = rail_surfaces_of(&tree);
         let ends = end_faces_of(&tree);
         Ok(PartFaces { tree, flat, ends })
     }
@@ -300,9 +334,10 @@ impl<'a, L: Library> Geometry<'a, L> {
         rails: &[MeasuredRail],
     ) -> Result<(BuiltPiece, Vec<EndShape>), String> {
         let source = part_source(self.library, part).unwrap_or("");
+        let rotation = rotation_point_of(self.library, &faces.tree, source);
         let piece = build_track_piece(
             part,
-            source,
+            rotation.as_ref(),
             &header_of(source).shown_title(part),
             &faces.ends,
             &faces.flat,
@@ -392,11 +427,7 @@ fn rails_from(profiles: &[RailProfile]) -> Vec<MeasuredRail> {
 }
 
 fn face_line(end: &FaceEnd) -> EndFaceLine {
-    EndFaceLine {
-        centre: midpoint_of(&end.face),
-        outward: end.outward,
-        extremes: end.face.clone(),
-    }
+    end.line()
 }
 
 pub fn reach_track_geometry<L: Library>(request: &Value, library: &L) {
@@ -417,6 +448,23 @@ pub fn track_geometry<L: Library, V: Library>(
         trees: TreeLibrary::new(library),
     };
     match op {
+        "stud-surfaces" => {
+            let studs = strings(request, "studPrimitives");
+            let rows: Vec<Value> = strings(request, "files")
+                .iter()
+                .map(|file| match stud_surface(library, file, &studs) {
+                    Ok(surface) => json!({
+                        "file": file,
+                        "surface": surface.map(|found| json!({
+                            "yLdu": found.y_ldu,
+                            "polygons": found.polygons,
+                        })),
+                    }),
+                    Err(error) => json!({ "file": file, "error": error }),
+                })
+                .collect();
+            Ok(json!(rows))
+        }
         "ends" => {
             let rows: Vec<Value> = strings(request, "parts")
                 .iter()
@@ -450,7 +498,7 @@ pub fn track_geometry<L: Library, V: Library>(
                     .placement_tree(&part, true)
                     .map_err(|e| e.to_string())?;
                 let ends = end_faces_of(&tree);
-                let flat = flat_polygons_of(&tree);
+                let flat = rail_surfaces_of(&tree);
                 let bands: Vec<Value> = ends
                     .iter()
                     .map(|end| {
@@ -948,13 +996,14 @@ fn import_part<L: Library>(
             offered: None,
         };
     }
-    let flat = flat_polygons_of(&tree);
+    let flat = rail_surfaces_of(&tree);
     let faces: Vec<EndFaceLine> = ends.iter().map(face_line).collect();
     let gate = gate_json(&flat, &faces, inputs);
     let source = part_source(geometry.library, part).unwrap_or("");
+    let rotation = rotation_point_of(geometry.library, &tree, source);
     let built = build_track_piece(
         part,
-        source,
+        rotation.as_ref(),
         &header_of(source).shown_title(part),
         &ends,
         &flat,

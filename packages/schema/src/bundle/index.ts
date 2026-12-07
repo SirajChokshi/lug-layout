@@ -12,7 +12,7 @@ import {
 import * as v from "valibot";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
-import { LevelCrossingFacts, PlanOutline } from "./level-crossing.ts";
+import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 
 const MATRIX_FLOATS = 12;
 const STUD_PHASES = 20;
@@ -424,6 +424,12 @@ function modelLatticeEntries<TBounds extends v.GenericSchema>(aabb: TBounds) {
     phaseLayerAgreeing: Count,
     aabb,
     framed: v.exactOptional(v.literal(true)),
+    seatOffset: v.pipe(
+      v.exactOptional(v.tuple([Finite, Finite])),
+      v.description(
+        "the rigid x and z move, in LDU, that puts the model's own seating connectors on the stud lattice when its file's origin doesn't: its anti-studs at its underside, else its lowest upright studs, voted within the 0.0005 LDU identification residual. Every instance, cell and glyph of the model is in that moved frame; left out when the model needs no move",
+      ),
+    ),
   };
 }
 export const ModelLattice = v.object(modelLatticeEntries(Bounds));
@@ -1065,6 +1071,12 @@ export const PART_FOOTPRINT_FLOATS = 4;
 
 const TRACK_HULL_MIN_FLOATS = 6;
 
+export const TrackStudSurface = v.object({
+  y: Finite,
+  above: v.array(PlanRing),
+});
+export type TrackStudSurface = v.InferOutput<typeof TrackStudSurface>;
+
 export const TrackShape = v.object({
   piece: v.string(),
   footprints: v.pipe(v.array(Finite), v.length(ZETA16_ORDER * PART_FOOTPRINT_FLOATS)),
@@ -1076,6 +1088,7 @@ export const TrackShape = v.object({
   minY: Finite,
   maxY: Finite,
   outline: PlanOutline,
+  studSurface: v.optional(TrackStudSurface),
 });
 export type TrackShape = v.InferOutput<typeof TrackShape>;
 
@@ -1375,6 +1388,46 @@ export const TablePlane = v.object({
 });
 export type TablePlane = v.InferOutput<typeof TablePlane>;
 
+const Positive = v.pipe(Count, v.minValue(1));
+
+export const PierCourse = v.object({
+  part: v.string(),
+  plates: Positive,
+  columns: Positive,
+  rows: Positive,
+  centreX: Integer,
+  centreZ: Integer,
+  topSixteenths: Integer,
+  bottomSixteenths: Integer,
+  producedColors: v.array(Integer),
+});
+export type PierCourse = v.InferOutput<typeof PierCourse>;
+
+function indexOf(count: number): (index: number) => boolean {
+  return (index) => index >= 0 && index < count;
+}
+
+export const PierCourses = v.pipe(
+  v.object({
+    courses: v.array(PierCourse),
+    stacks: v.array(v.tuple([Integer, Integer])),
+    caps: v.array(PierCourse),
+    capStacks: v.array(v.tuple([Integer, Integer])),
+  }),
+  v.check(
+    ({ courses, stacks }) => stacks.every((pair) => pair.every(indexOf(courses.length))),
+    "every stacked pair names two of the pier courses",
+  ),
+  v.check(
+    ({ courses, caps, capStacks }) =>
+      capStacks.every(
+        ([lower, cap]) => indexOf(courses.length)(lower) && indexOf(caps.length)(cap),
+      ),
+    "every capped pair names a pier course and a cap",
+  ),
+);
+export type PierCourses = v.InferOutput<typeof PierCourses>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1399,6 +1452,7 @@ export const BundleIndex = v.object({
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
   levelCrossing: LevelCrossingFacts,
+  pierCourses: PierCourses,
   compiler: v.nullable(BundleCompiler),
   connectors: FileRef,
   connectivity: FileRef,
@@ -1683,6 +1737,12 @@ export const VehicleRailContact = v.object(vehicleRailContactEntries);
 export type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
 const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
 
+export const VehicleEnds = v.pipe(
+  v.tuple([Finite, Finite]),
+  v.check(([front, rear]) => rear < front, "a vehicle's front end must lie ahead of its rear end"),
+);
+export type VehicleEnds = v.InferOutput<typeof VehicleEnds>;
+
 export const ModelVehicle = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -1696,6 +1756,7 @@ export const ModelVehicle = v.pipe(
     frontCoupler: v.nullable(VehicleCoupler),
     rearCoupler: v.nullable(VehicleCoupler),
     railContacts: v.array(VehicleRailContact),
+    ends: v.exactOptional(VehicleEnds),
   }),
   v.check(
     ({ bogies, frontCoupler, rearCoupler }) =>
@@ -1942,6 +2003,12 @@ export const CompilerRequest = v.variant("op", [
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     glyph: v.exactOptional(v.boolean()),
+    seatOffset: v.pipe(
+      v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),
+      v.description(
+        "for a visibility-only shard: the seat offset the placement shard found, so this shard moves the model into the same frame before it draws the glyph",
+      ),
+    ),
   }),
 ]);
 export type CompilerRequest = v.InferOutput<typeof CompilerRequest>;
@@ -2076,6 +2143,7 @@ export const CompilerVehicle = v.strictObject({
   frontCoupler: v.nullable(CompilerCoupler),
   rearCoupler: v.nullable(CompilerCoupler),
   railContacts: v.array(CompilerRailContact),
+  ends: VehicleEnds,
 });
 export type CompilerVehicle = v.InferOutput<typeof CompilerVehicle>;
 

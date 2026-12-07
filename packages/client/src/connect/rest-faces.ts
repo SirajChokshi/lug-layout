@@ -33,9 +33,11 @@ export class RestFaces {
   }
 
   insert(model: RestModel, pose: LatticePose, owner: number): void {
-    const at = { x: pose.x, z: pose.z, yPlates: pose.yPlates, rot: pose.rot };
-    this.placed?.set(owner, { model, pose: at });
-    this.kernel?.insert(model, at, owner);
+    if (this.placed !== null) {
+      const at = { x: pose.x, z: pose.z, yPlates: pose.yPlates, rot: pose.rot };
+      this.placed.set(owner, { model, pose: at });
+    }
+    this.kernel?.insert(model, pose, owner);
   }
 
   remove(owner: number): void {

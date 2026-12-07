@@ -19,14 +19,22 @@ export interface ChangedRun {
   readonly rootScripts: Readonly<Record<string, string>>;
 }
 
-type ScopedJob = "verify" | "e2e" | "library-connectors" | "library-bake";
+type ScopedJob =
+  | "verify"
+  | "client-tests"
+  | "e2e"
+  | "held-out"
+  | "library-connectors"
+  | "library-bake";
 
 export const WORKFLOW_FILE = ".github/workflows/ci.yml";
 export const ACTIONS_DIRECTORY = ".github/actions";
 const GITHUB_DIRECTORY = ".github";
 const SCOPED_JOBS: ReadonlyArray<ScopedJob> = [
   "verify",
+  "client-tests",
   "e2e",
+  "held-out",
   "library-connectors",
   "library-bake",
 ];
@@ -65,8 +73,11 @@ export const RUST_INPUTS = [
 ];
 const RUST_PIN_FILE = /^tools\/asset-pipeline\/[^/]+\.json$/;
 const RUST_STEP_GUARD = "outputs.verify-rust";
+const CODE_STEP_GUARD = "outputs.verify-code";
+const PIPELINE_STEP_GUARD = "outputs.verify-pipeline";
 const VERIFY_JOB = "verify";
 const STEP_START = /^ {6}- /;
+const STEP_CONDITION = /^(\s*(?:- )?)if:(.*)$/;
 const RUN_COMMAND = /^\s*(?:- )?run:\s*(.+)$/;
 const PNPM_SCRIPT = /^pnpm\s+(?:run\s+)?([\w:-]+)\s*$/;
 const WORKSPACE_PATH = /(?:^|\s)((?:apps|packages|tools)\/[\w.@/-]+)/g;
@@ -114,6 +125,11 @@ const NO_JOB: RunScope = {
   libraryConnectors: false,
   libraryBake: false,
 };
+
+type VerifyFlags = Pick<RunScope, "verifyCode" | "verifyRust" | "verifyPipeline">;
+
+const EVERY_VERIFY_FLAG: VerifyFlags = { verifyCode: true, verifyRust: true, verifyPipeline: true };
+const NO_VERIFY_FLAG: VerifyFlags = { verifyCode: false, verifyRust: false, verifyPipeline: false };
 
 function under(file: string, path: string): boolean {
   return file === path || file.startsWith(`${path}/`);
@@ -260,9 +276,78 @@ function isScopedJob(job: string): job is ScopedJob {
   return SCOPED_JOBS.some((scoped) => scoped === job);
 }
 
-function jobsTouchedByCi(change: ChangedRun): ReadonlySet<ScopedJob> | "every job" {
+function eitherFlags(a: VerifyFlags, b: VerifyFlags): VerifyFlags {
+  return {
+    verifyCode: a.verifyCode || b.verifyCode,
+    verifyRust: a.verifyRust || b.verifyRust,
+    verifyPipeline: a.verifyPipeline || b.verifyPipeline,
+  };
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+function conditionOf(step: string): string | undefined {
+  const lines = step.split("\n");
+  for (const [at, line] of lines.entries()) {
+    const key = STEP_CONDITION.exec(line);
+    if (!key) continue;
+    const keyColumn = key[1]?.length ?? 0;
+    const value = [key[2] ?? ""];
+    for (const next of lines.slice(at + 1)) {
+      if (next.trim() === "") continue;
+      if (indentOf(next) <= keyColumn) break;
+      value.push(next);
+    }
+    const condition = value
+      .map((part) => part.trim())
+      .join(" ")
+      .trim();
+    return condition === "" ? undefined : condition;
+  }
+  return undefined;
+}
+
+function flagsGuarding(step: string): VerifyFlags {
+  const condition = conditionOf(step);
+  if (condition === undefined) return EVERY_VERIFY_FLAG;
+  const flags: VerifyFlags = {
+    verifyCode: condition.includes(CODE_STEP_GUARD),
+    verifyRust: condition.includes(RUST_STEP_GUARD),
+    verifyPipeline: condition.includes(PIPELINE_STEP_GUARD),
+  };
+  return flags.verifyCode || flags.verifyRust || flags.verifyPipeline ? flags : EVERY_VERIFY_FLAG;
+}
+
+function usesAny(
+  text: string,
+  wanted: ReadonlySet<string>,
+  actions: ReadonlyMap<string, string>,
+): boolean {
+  const used = actionClosure(text, actions);
+  return [...wanted].some((action) => used.has(action));
+}
+
+function verifyFlagsUsing(
+  block: string,
+  changed: ReadonlySet<string>,
+  actions: ReadonlyMap<string, string>,
+): VerifyFlags {
+  const using = stepsOf(block).filter((step) => usesAny(step, changed, actions));
+  if (using.length === 0) return EVERY_VERIFY_FLAG;
+  return using.reduce((flags, step) => eitherFlags(flags, flagsGuarding(step)), NO_VERIFY_FLAG);
+}
+
+interface CiTouch {
+  readonly jobs: ReadonlySet<ScopedJob>;
+  readonly verifyFlags: VerifyFlags;
+}
+
+function jobsTouchedByCi(change: ChangedRun): CiTouch | "every job" {
   const after = workflowParts(change.workflowAfter);
   const touched = new Set<string>();
+  let verifyFlags = NO_VERIFY_FLAG;
   if (change.files.includes(WORKFLOW_FILE)) {
     if (change.workflowBefore === null) return "every job";
     const before = workflowParts(change.workflowBefore);
@@ -270,14 +355,18 @@ function jobsTouchedByCi(change: ChangedRun): ReadonlySet<ScopedJob> | "every jo
     for (const job of new Set([...before.jobs.keys(), ...after.jobs.keys()])) {
       if (before.jobs.get(job) !== after.jobs.get(job)) touched.add(job);
     }
+    if (touched.has(VERIFY_JOB)) verifyFlags = EVERY_VERIFY_FLAG;
   }
   const actions = changedActions(change.files);
   for (const [job, block] of after.jobs) {
-    const used = actionClosure(block, change.actions);
-    if ([...actions].some((action) => used.has(action))) touched.add(job);
+    if (!usesAny(block, actions, change.actions)) continue;
+    touched.add(job);
+    if (job === VERIFY_JOB) {
+      verifyFlags = eitherFlags(verifyFlags, verifyFlagsUsing(block, actions, change.actions));
+    }
   }
   const scoped = [...touched].filter(isScopedJob);
-  return scoped.length === touched.size ? new Set(scoped) : "every job";
+  return scoped.length === touched.size ? { jobs: new Set(scoped), verifyFlags } : "every job";
 }
 
 function workspaceDirectoryOf(
@@ -336,14 +425,13 @@ function either(a: RunScope, b: RunScope): RunScope {
   };
 }
 
-function ciScope(jobs: ReadonlySet<ScopedJob>): RunScope {
-  const verify = jobs.has("verify");
+function ciScope({ jobs, verifyFlags }: CiTouch): RunScope {
+  const clientTests = jobs.has("client-tests");
   return {
-    verify,
-    verifyCode: verify,
-    verifyRust: verify,
-    verifyPipeline: verify,
-    e2e: jobs.has("e2e"),
+    verify: jobs.has("verify") || clientTests,
+    ...verifyFlags,
+    verifyCode: verifyFlags.verifyCode || clientTests,
+    e2e: jobs.has("e2e") || jobs.has("held-out"),
     libraryConnectors: jobs.has("library-connectors"),
     libraryBake: jobs.has("library-bake"),
   };

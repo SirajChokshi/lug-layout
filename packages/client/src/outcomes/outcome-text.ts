@@ -24,6 +24,14 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.layer]: ["layer", "layers"],
   [SUBJECT.group]: ["group", "groups"],
   [SUBJECT.selection]: ["item", "items"],
+  [SUBJECT.catalogItem]: ["model", "models"],
+  [SUBJECT.colour]: ["part in an unknown colour", "parts in unknown colours"],
+  [SUBJECT.modelSection]: ["loose shape", "loose shapes"],
+  [SUBJECT.world]: ["world", "worlds"],
+  [SUBJECT.file]: ["file", "files"],
+  [SUBJECT.kit]: ["kit", "kits"],
+  [SUBJECT.eventDetails]: ["event details", "event details"],
+  [SUBJECT.tableType]: ["table type", "table types"],
 };
 
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];
@@ -89,16 +97,13 @@ function changedSubjects(changes: ReadonlyArray<Change>): ChangedSubjects {
 }
 
 function skippedText(changes: ReadonlyArray<Change>): string {
-  let count = 0;
-  const kinds = new Set<string>();
+  const byKind = new Map<string, number>();
   for (const change of changes) {
     if (change.kind !== "skipped") continue;
-    count += change.count;
-    if (change.subject) kinds.add(change.subject.kind);
+    const kind = change.subject?.kind ?? "";
+    byKind.set(kind, (byKind.get(kind) ?? 0) + change.count);
   }
-  const [kind] = kinds;
-  const noun = kinds.size === 1 && kind !== undefined ? (NOUNS[kind] ?? OTHER_NOUN) : OTHER_NOUN;
-  return `skipped ${counted(count, noun)}`;
+  return `skipped ${listed([...byKind].map(([kind, count]) => counted(count, NOUNS[kind] ?? OTHER_NOUN)))}`;
 }
 
 function objectText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {

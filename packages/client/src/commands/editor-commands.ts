@@ -18,6 +18,7 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
+import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -71,6 +72,7 @@ export type EditorActionId =
   | "ungroup"
   | "undo"
   | "redo"
+  | "save"
   | NudgeId
   | CursorMoveId
   | "cursor-commit"
@@ -527,6 +529,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "save",
+    title: "Save in this browser",
+    group: "Edit",
+    keys: [{ key: "s", mod: true }],
+    keywords: "store keep autosave",
+  },
+  {
     id: "redo",
     title: "Redo",
     group: "Edit",
@@ -810,10 +819,11 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
       "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
   },
   { gesture: "Drag a selected model or track piece", action: "Move the selection" },
-  { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
+  { gesture: "Right-drag, or drag the Orbit button", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
-  { gesture: "Wheel or pinch", action: "Zoom" },
-  { gesture: "Two-finger scroll", action: "Pan (Alt orbits)" },
+  { gesture: "Wheel, two-finger scroll or pinch", action: "Zoom toward what's under the pointer" },
+  { gesture: "Alt and scroll", action: "Orbit" },
+  { gesture: "Shift and scroll", action: "Pan (scroll pans instead when Scroll is set to Pan)" },
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
   { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
@@ -828,6 +838,7 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
 };
 
 const PAN_STEP_PX = 120;
+const POINTER_SURFACE = new Float64Array(3);
 const ORBIT_STEP_PX = 52;
 
 const SPECS = new Map(COMMANDS.map((spec) => [spec.id, spec]));
@@ -973,7 +984,8 @@ export function runsDuringPlay(id: CommandId): boolean {
     isPlayCommand(id) ||
     isShowcaseCommand(id) ||
     CAMERA_COMMANDS.has(id) ||
-    TOOL_COMMANDS.has(id)
+    TOOL_COMMANDS.has(id) ||
+    id === "save"
   );
 }
 
@@ -1347,11 +1359,14 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
-      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
+      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
+      return editBlocker(snapshot);
+    case "save":
+      if (snapshot.storageError !== null) return refused(REASON.storageUnavailable);
       return editBlocker(snapshot);
     case "centre":
       return snapshot.hover !== null ? null : refused(REASON.noHover);
@@ -1632,6 +1647,9 @@ export function runEditorAction(
     case "redo":
       editor.redo(eventTimeMs);
       return;
+    case "save":
+      void editor.saveWorld();
+      return;
     case "focus": {
       const selection = editor.snapshot().selection;
       if (selection) camera.focus(selection.box);
@@ -1644,6 +1662,10 @@ export function runEditorAction(
       camera.setMode(camera.snapshot().mode === "plan" ? "orbit" : "plan");
       return;
     case "centre": {
+      if (editor.surfaceAtPointer(POINTER_SURFACE)) {
+        camera.goTo(POINTER_SURFACE[0] ?? 0, POINTER_SURFACE[2] ?? 0, true);
+        return;
+      }
       const hover = editor.snapshot().hover;
       if (hover) camera.goTo(hover.x, hover.z, true);
       return;

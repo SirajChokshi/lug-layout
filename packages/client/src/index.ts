@@ -140,6 +140,8 @@ export {
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
+  type ReportedWorldExport,
+  type WorldExport,
   type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
@@ -496,6 +498,7 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasCursor,
   type CanvasDrag,
   type DragKind,
   type IInputController,
@@ -552,6 +555,7 @@ export {
 } from "./commands/hotbar-view.ts";
 export {
   canvasKey,
+  heldModelJoin,
   type CanvasCue,
   type CanvasKeyEntry,
   type CanvasKeyGroup,
@@ -674,6 +678,7 @@ export type {
   BomScope,
   IBomService,
   IBomSource,
+  LeftOutLine,
   OwnVsBuyReport,
   PartNames,
   LeftOutOfFile,

@@ -615,6 +615,12 @@ export class PlacementQuery<Group> {
   ): string | null {
     return choice.accepted
       ? blocked
-      : refusalText(placeable.label, hit, liftWithheld, this.host.unsupported(choice));
+      : refusalText(
+          placeable.label,
+          hit,
+          liftWithheld,
+          this.host.unsupported(choice),
+          choice.yPlates,
+        );
   }
 }

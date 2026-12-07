@@ -621,6 +621,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/r04o1000.dat` | Torus Outside 1 x 1.0000 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/r04o1500.dat` | Torus Outside 1 x 1.5000 x 0.25 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/r04o4600.dat` | Torus Outside 1 x 4.6000 x 0.25 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/rail12v.dat` | Train Track 12V Electric Connector | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect.dat` | Rectangle | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect1.dat` | Rectangle with 1 Edge | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/rect2a.dat` | Rectangle with 2 Adjacent Edges | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1059,6 +1060,13 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/32221.dat` | Znap Connector 3 x 3 - 4 Way Axial | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32270.dat` | Technic Gear 12 Tooth Double Bevel | Marc Klein [marckl] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3229b.dat` | Train Track Slotted Rail Curved Outside | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3230b.dat` | Train Track Slotted Rail Curved Inside | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3240b.dat` | Train Track 12V Straight Insert Type 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3240bc01.dat` | Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241a.dat` | Train Track 12V Curved Insert Type 2 with Plug Sockets | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3241ac01.dat` | Train Track 12V Slotted Curved (Complete 1 Segment) | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32449.dat` | Technic Beam 4 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3245b.dat` | Brick 1 x 2 x 2 with Inside Axle Holder | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32474.dat` | Technic Ball Joint with Axlehole Blind | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1255,6 +1263,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4159998c.dat` | Sticker 2.2 x 1.8 with Silver Frame and Rivets on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4161.dat` | Slope Brick 33 3 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4162.dat` | Tile 1 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4166a.dat` | Train Track Sleeper Plate 2 x 8 without Cable Grooves | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41677.dat` | Technic Beam 2 x 0.5 Liftarm | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4168.dat` | Train Signal Mast | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41682.dat` | Bracket 2 x 2 - 1 x 2 Up Centred | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1559,6 +1568,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/756.dat` | ~Hose Flexible Segment Center Section | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/76382.dat` | Minifig Torso with Arms and Hands | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/76382puh.dat` | Minifig Torso with Arms and Hands with Diagonal Lower Pockets, Pen, Sweater and Orange Stripes Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/767.dat` | ~Moved to 4166a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/77.dat` | ~Technic Flex-System Hose Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/80547.dat` | Baseplate 32 x 32 Road 7-Stud Straight with Road Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/84954.dat` | Windscreen 3 x 4 x 3 | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1800,6 +1810,18 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/32087s02.dat` | ~Train Track 9V Crossing - Approach Track | Ludo Soete [ludo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32124s01.dat` | ~Technic Rotor 2 Blade with 4 Studs - Quarter | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3228s01.dat` | ~Train Track Rail Straight 4 Teeth | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230bs01.dat` | ~Train Track Slotted Rail Curved Inside - Middle Slot Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230bs02.dat` | ~Train Track Slotted Rail Curved Inside - End Slot Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3230s01.dat` | ~Train Track Rail Curved Inside - Plain Segment | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3240s01.dat` | ~Train Track 12V Straight Insert: Sweep Front/End | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s01.dat` | ~Train Track 12V Curved Insert: Sweep Front/End | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s02.dat` | ~Train Track 12V Insert: Main Sweep, no Top, no Rim | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s03.dat` | ~Train Track 12V Insert: Main Sweep, with Top | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s04.dat` | ~Train Track 12V Insert: main sweep, plus top, plus rim | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s05.dat` | ~Train Track 12V Insert: Plug Socket Sweep Half Segment | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s06.dat` | ~Train Track 12V Insert: Plug Socket Metal Portion | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s07.dat` | ~Train Track 12V Insert: Sweep Half Segment | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/3241s08.dat` | ~Train Track 12V Underside Metal Lip | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3245bs01.dat` | ~Brick 1 x 2 x 2 with Inside Axle Holder without Front Face | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3245bs02.dat` | ~Brick 1 x 2 x 2 with Inside Axleholder without Side Surfaces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32474s01.dat` | ~Technic Ball Joint with Axlehole Blind Interior | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2134,6 +2156,7 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 | terrain-module | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own module file written for tests (packages/import/test-data): a 3811 raised four plates on a ring of bricks with Technic bricks along its sides, built from official parts and placed by hand (retrieved 2026-11-28) |
 | jumper | 1 | Brick Railroad tools/asset-pipeline (cli.ts facts), one 3794b at the identity pose |  | generated by tools/asset-pipeline `cli.ts facts`: one 3794b at the identity pose, whose two anti-studs sit half a stud off its centre stud (retrieved 2026-11-20) |
 | switch-then-reversed-curve | 1 | Brick Railroad tools/asset-pipeline (cli.ts facts), placed from measured track-end poses |  | generated by tools/asset-pipeline `cli.ts facts`: a 9V switch, a reversed curve and straights placed from their measured track-end poses (retrieved 2026-11-20) |
+| my-flatbed-wagon | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand (retrieved 2026-12-03) |
 
 ### Modified from OMR
 
@@ -2228,13 +2251,30 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/critic-gap.mpd` | `9998-1 - 3001.dat` | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-11-16 [critic] Modified from LDraw parts/3001.dat: side quads listed from a different starting vertex |
 | `packages/import/test-data/custom-pile.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-container-and-tank-wagons.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-flatbed-wagon.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `my-fraction-yard.mpd` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `base.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `shed.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `sign.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `crate.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fraction-yard.mpd` | `bench.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
+| `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-luggage-yard.mpd` | `luggage.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `post.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-odd-parts.ldr` | `` | Siraj Chokshi's exports pass (lug-layout) | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `my-seated-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022 |
+| `packages/import/test-data/my-seated-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `roof.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-seated-yard.mpd` | `lamp.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `my-signal-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3031, 3022 and 3005, after screener six's yard |
 | `packages/import/test-data/my-signal-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-signal-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2310,8 +2350,10 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
+| `packages/test-fixtures/compiler-wire/bake-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
+| `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard.json` |
 | `packages/test-fixtures/compiler-wire/bake.json` |
 | `packages/test-fixtures/compiler-wire/compile-need.json` |

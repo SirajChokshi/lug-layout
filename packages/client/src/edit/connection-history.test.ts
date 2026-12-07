@@ -9,6 +9,7 @@ import {
 } from "@brr/domain";
 import { expect, it } from "vitest";
 import { solverFinders } from "../connect/finders.ts";
+import { TsBodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
 import { StudClearance } from "../connect/stud-clearance.ts";
@@ -155,7 +156,13 @@ function freshSearchOf(editor: Editor): PlacementSearch {
       new TrackEndFinder(),
     ),
   );
-  const fresh = new PlacementSearch(solver, mating, new StudClearance(mating), new RestFaces());
+  const fresh = new PlacementSearch(
+    solver,
+    mating,
+    new StudClearance(mating),
+    new TsBodyIndex(),
+    new RestFaces(),
+  );
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);
     return id === undefined ? [] : [{ id, model }];

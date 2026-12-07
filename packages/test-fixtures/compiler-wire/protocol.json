@@ -51,6 +51,8 @@
     "bake baked reply.lattice.phaseLayerStuds: number",
     "bake baked reply.lattice.phaseLayerY: number",
     "bake baked reply.lattice.phase[]: number",
+    "bake baked reply.lattice.seatOffset: array",
+    "bake baked reply.lattice.seatOffset[]: number",
     "bake baked reply.lattice: null",
     "bake baked reply.lattice: object",
     "bake baked reply.latticeIssue: string",
@@ -87,6 +89,8 @@
     "bake baked reply.vehicles[].bogies[].pivot: array",
     "bake baked reply.vehicles[].bogies[].pivot[]: number",
     "bake baked reply.vehicles[].bogies[]: object",
+    "bake baked reply.vehicles[].ends: array",
+    "bake baked reply.vehicles[].ends[]: number",
     "bake baked reply.vehicles[].fixedAxles: array",
     "bake baked reply.vehicles[].frontCoupler.bogie: null",
     "bake baked reply.vehicles[].frontCoupler.face: array",
@@ -149,6 +153,8 @@
     "bake request.request.keepParts: boolean",
     "bake request.request.omrAuthoringIdentification: boolean",
     "bake request.request.op: string",
+    "bake request.request.seatOffset: array",
+    "bake request.request.seatOffset[]: number",
     "bake request.request.shard.from: number",
     "bake request.request.shard.of: number",
     "bake request.request.shard.to: number",
@@ -945,5 +951,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 4
+  "protocol": 6
 }

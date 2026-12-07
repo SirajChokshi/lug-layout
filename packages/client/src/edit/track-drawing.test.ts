@@ -12,6 +12,7 @@ import {
   KitOutlines,
   LayerTable,
   PlanDelta,
+  NO_OBSTACLE,
   NO_STUD,
   TrackGraph,
   WORLD_TRACK_FRAME,
@@ -66,6 +67,9 @@ import {
   TrackDrawing,
   type ClosureState,
   type LoopClosureView,
+  type SolidRects,
+  type StudSeatProbe,
+  type StudTakeProbe,
   type TrackBlockView,
   type TrackCarrier,
   type TrackDragView,
@@ -100,7 +104,13 @@ import {
 import { DragField } from "./track-drag.ts";
 import { FRAME_CLOSURE_WORK, FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, undersideOf, type TrackUnderside } from "./track-support.ts";
+import {
+  TrackSupport,
+  surfaceStudsOf,
+  undersideOf,
+  type TrackStuds,
+  type TrackUnderside,
+} from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
@@ -140,6 +150,7 @@ class PlanOnlyBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
@@ -2173,8 +2184,9 @@ const TILED_PLAZA = "Tiled plaza";
 async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
-  const { parts } = await trackAndRoadBundle();
+  const { parts, trackShapes } = await trackAndRoadBundle();
   const undersides = new Map<number, TrackUnderside>();
+  const studs = new Map<number, TrackStuds>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
@@ -2182,8 +2194,10 @@ async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
     undersides.set(kit.catalogIndex, undersideOf(table, part.boundsMin[1]));
+    const surface = trackShapes.find((shape) => shape.piece === kit.piece.id)?.studSurface;
+    if (surface) studs.set(kit.catalogIndex, surfaceStudsOf(table, surface.y, shapes));
   }
-  return new TrackSupport(undersides);
+  return new TrackSupport(undersides, studs);
 }
 
 async function roadPlateGround() {
@@ -2792,6 +2806,127 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   });
 });
 
+const STUD_TAKEN: StudTakeProbe = () => true;
+const STUD_NOT_TAKEN: StudTakeProbe = () => false;
+
+function solidBox(
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  bottom: number,
+  top: number,
+) {
+  const rects = Float64Array.of(minX, minZ, maxX, maxZ);
+  return (bandBottomLdu: number, bandTopLdu: number) => ({
+    rects,
+    floats: bottom < bandTopLdu && bandBottomLdu < top ? rects.length : 0,
+  });
+}
+
+it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside, railTop] = layout.verticalRange();
+  const onStuds = underside + PLATE_LDU;
+  const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
+    layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
+  const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
+  const atStudHeight = (minX: number, minZ: number) =>
+    solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
+
+  expect({
+    seated: blocker(outsideRails(onStuds), STUD_TAKEN),
+    clearAbove: blocker(outsideRails(railTop), STUD_NOT_TAKEN),
+    inSleepers: blocker(outsideRails(underside), STUD_TAKEN),
+    onStudsNotTaken: blocker(outsideRails(onStuds), STUD_NOT_TAKEN),
+    acrossRail: blocker(solidBox(60, 40, 100, 80, onStuds, onStuds + PLATE_LDU), STUD_TAKEN),
+    inAStudsCornerGap: blocker(atStudHeight(63.5, 63.5), STUD_NOT_TAKEN),
+    inAStudsRoundSection: blocker(atStudHeight(65.5, 65.5), STUD_NOT_TAKEN),
+  }).toEqual({
+    seated: null,
+    clearAbove: null,
+    inSleepers: { kind: "track" },
+    onStudsNotTaken: { kind: "track" },
+    acrossRail: { kind: "track" },
+    inAStudsCornerGap: null,
+    inAStudsRoundSection: { kind: "track" },
+  });
+});
+
+const NOTHING_SEATED: StudSeatProbe = () => false;
+
+it("blocks a model on the sleeper studs of a laid 9V straight that it takes no stud of, and reports that block as no placement, since no model lies under it", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const onStudsOutsideTheRails = solidBox(
+    60,
+    60,
+    100,
+    100,
+    underside + PLATE_LDU,
+    underside + 2 * PLATE_LDU,
+  );
+
+  expect({
+    blocked: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    ),
+    placement: layout.modelTrackPlacement(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      NOTHING_SEATED,
+    ),
+    seatedBlock: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_TAKEN,
+    ),
+  }).toEqual({ blocked: { kind: "track" }, placement: NO_OBSTACLE, seatedBlock: null });
+});
+
+it("refuses a model in the end sleepers where two laid 9V straights join, so one straight's hull that its exact outline clears never excuses the other straight there", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const straightStuds = Number(layout.kit.straightStuds);
+  layAt(layout, studPose(-straightStuds, 0, 0), 0);
+  layAt(layout, studPose(0, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const inTheSleepers = (minX: number, minZ: number) =>
+    layout.modelBlocker(
+      solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    );
+
+  expect({
+    atTheJoint: inTheSleepers(0, 0),
+    pastTheJoint: inTheSleepers(4, 0),
+    besideTheJoint: inTheSleepers(-2, -20),
+  }).toEqual({
+    atTheJoint: { kind: "track" },
+    pastTheJoint: { kind: "track" },
+    besideTheJoint: { kind: "track" },
+  });
+});
+
 it("draws a ramp piece sheared between its two end heights, and keeps both heights through a save and reload", async () => {
   const layout = await bareDrawing();
   const halfLength = Number(layout.kit.straightStuds) / 2;
@@ -2931,6 +3066,8 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
     outline: (placement) => Float64Array.from(pieceAt(placement).outline),
     bottomLdu: (placement) => (pieceAt(placement).shares ? range[0] : range[1]),
     topLdu: () => range[1],
+    surfaceLdu: () => Number.NaN,
+    raised: () => null,
   };
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
