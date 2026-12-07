@@ -26,6 +26,7 @@ import {
 import {
   DEFAULT_WORLD_DOCUMENT,
   IMPORT_REF_PREFIX,
+  MANIFEST_FILE,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   canonicalJson,
@@ -44,6 +45,7 @@ import {
   type ConsistRecordV1,
   type EventRecordV2,
   type ImportedFile,
+  type LeftOutPieceV2,
   type NoteRecordV2,
   type KitIndexEntry,
   type KitLibrary,
@@ -267,6 +269,7 @@ export interface WorldContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
 }
 
 export interface StoredContents {
@@ -318,6 +321,21 @@ export type PlanOpening =
   | { readonly kind: "present" }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
+export interface UnloadedItems {
+  readonly count: number;
+  readonly parts: string;
+}
+
+export interface HeldMemberFile {
+  readonly issues: ReadonlyArray<Issue>;
+  readonly unloaded: UnloadedItems | null;
+  readonly unloadedTrack: UnloadedItems | null;
+}
+
+type LeftUnloaded = Omit<HeldMemberFile, "issues">;
+
+const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   placedCredits(): ReadonlyArray<ModelCredit>;
@@ -338,6 +356,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
   holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>>;
+  holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile>;
   trainLabels(
     consists: ReadonlyArray<ConsistRecordV1>,
     imports: ReadonlyArray<ImportedFile>,
@@ -358,6 +377,7 @@ export interface IWorldFiles {
   importWorld(bytes: Uint8Array): Promise<boolean>;
   exportPlan(planId: string): Promise<ExportedWorld | null>;
   openPlan(file: ModelFileInput): Promise<boolean>;
+  addToWorld(file: ModelFileInput): Promise<boolean>;
   saveKit(name: string, library: KitLibrary): Promise<ExportedWorld | null>;
   placeKit(id: string): Promise<boolean>;
   addKitFile(bytes: Uint8Array): Promise<boolean>;
@@ -381,6 +401,7 @@ export interface IWorldSession extends IWorldFiles {
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
@@ -393,7 +414,7 @@ export interface ModelFileInput {
   readonly bytes: Uint8Array;
 }
 
-export type ModelImportNotice = "announce" | "quiet";
+export type ModelImportNotice = "announce" | "quiet" | "offer";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
@@ -527,6 +548,94 @@ function unkeptTagIssues(shards: ReadonlyArray<WorldShardV2>): Issue[] {
   });
 }
 
+interface CarriedPlan {
+  readonly name: string;
+  readonly tables: number;
+}
+
+interface MemberFile {
+  readonly name: string;
+  readonly bundleVersion: string;
+  readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly imports: ReadonlyArray<ImportedFile>;
+  readonly vehicleFiles: ReadonlyArray<ImportedFile>;
+  readonly trains: ReadonlyArray<ConsistRecordV1>;
+  readonly notes: number;
+  readonly plans: ReadonlyArray<CarriedPlan>;
+}
+
+const PLAN_ARCHIVE_SUFFIX = /(?:\.brrplan)?\.zip$/iu;
+const NOT_A_PLAN = `${MANIFEST_FILE}.format`;
+
+function planFileName(fileName: string, plan: PlanRecordV2): string {
+  const stem = fileName.replace(PLAN_ARCHIVE_SUFFIX, "").trim();
+  return decode(WorldName, stem, "name").ok ? stem : plan.name;
+}
+
+function countedText(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function joinedList(items: ReadonlyArray<string>): string {
+  const last = items.at(-1) ?? "";
+  return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+function planLeftBehind({ name, tables }: CarriedPlan): string {
+  return tables === 0
+    ? `the room of ${name}`
+    : `the room and ${countedText(tables, "table", "tables")} of ${name}`;
+}
+
+function cantLoad(items: UnloadedItems | null, one: string, many: string): ReadonlyArray<string> {
+  return items === null
+    ? []
+    : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
+}
+
+function leftBehindText(
+  member: MemberFile,
+  trains: ReadonlyArray<string>,
+  { unloaded, unloadedTrack }: LeftUnloaded,
+): string | null {
+  const left = [
+    ...cantLoad(unloaded, "placement", "placements"),
+    ...cantLoad(unloadedTrack, "track piece", "track pieces"),
+    ...(trains.length === 0
+      ? []
+      : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
+    ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
+    ...member.plans.map(planLeftBehind),
+  ];
+  if (left.length === 0) return null;
+  const reset =
+    trains.length === 0
+      ? ""
+      : ` Set ${trains.length === 1 ? "the train" : "the trains"} on the rails again once it's placed.`;
+  return `${member.name} is held without ${joinedList(left)}.${reset}`;
+}
+
+function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFile {
+  const unkept = unkeptTagIssues(shards);
+  if (unkept.length > 0) throw new Error(issueText(unkept));
+  const plans = planStateOf(manifest);
+  if (!plans.ok) throw new Error(issueText(plans.issues));
+  const placed = referencedImports(shards, []);
+  return {
+    name: manifest.name,
+    bundleVersion: manifest.bundleVersion,
+    shards,
+    imports: imports.filter((file) => placed.has(file.sha256)),
+    vehicleFiles: imports.filter((file) => !placed.has(file.sha256)),
+    trains: manifest.consists ?? [],
+    notes: worldNotes(notes).length,
+    plans: plans.value.regions.map(({ name, footprint }) => ({
+      name,
+      tables: footprint.tables.length,
+    })),
+  };
+}
+
 const KIT_LEAVES = "a kit carries parts and track only";
 const PLAN_LEAVES = "a plan file carries no trains";
 
@@ -641,6 +750,7 @@ export class WorldSession implements IWorldSession {
   } | null = null;
   private unstoredSheetSets: UnstoredSheetSets | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
+  private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
@@ -750,11 +860,12 @@ export class WorldSession implements IWorldSession {
   }
 
   private header(current: OpenWorld): WorldHeader {
-    const { consists, groups, allowThirdParty } = this.editedWorld().contents();
+    const { consists, groups, allowThirdParty, leftOut } = this.editedWorld().contents();
     const event = this.events.event();
     const {
       groups: _opened,
       allowThirdParty: _stored,
+      leftOut: _openedLeftOut,
       contributors: _listed,
       ...document
     } = worldDocument(current.document);
@@ -772,6 +883,7 @@ export class WorldSession implements IWorldSession {
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
       ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
+      ...(leftOut.length > 0 ? { leftOut: [...leftOut] } : {}),
     };
   }
 
@@ -2156,6 +2268,54 @@ export class WorldSession implements IWorldSession {
     );
   }
 
+  addToWorld({ name, bytes }: ModelFileInput): Promise<boolean> {
+    return this.fileAction(
+      "adding to this world",
+      async () => {
+        const member = await this.memberFile(name, bytes);
+        let unloaded = NOTHING_UNLOADED;
+        await this.placeCarried(
+          member.bundleVersion,
+          member.shards,
+          member.imports,
+          `${member.name} is held`,
+          async () => {
+            const { issues, ...left } = await this.editedWorld().holdMemberFile(
+              member.name,
+              member.shards,
+            );
+            unloaded = left;
+            return issues;
+          },
+        );
+        const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);
+        this.update({ fileNote: leftBehindText(member, trains, unloaded) });
+      },
+      true,
+    );
+  }
+
+  private async memberFile(fileName: string, bytes: Uint8Array): Promise<MemberFile> {
+    const world = await this.repository.readArchive(bytes);
+    if (world.ok) return memberWorld(world.value);
+    const plan = await this.repository.readPlanArchive(bytes);
+    if (plan.ok) {
+      const { manifest, imports } = plan.value;
+      return {
+        name: planFileName(fileName, manifest.plan),
+        bundleVersion: manifest.bundleVersion,
+        shards: plan.value.shards.map(migrateShardV1),
+        imports,
+        vehicleFiles: [],
+        trains: [],
+        notes: 0,
+        plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
+      };
+    }
+    const claimsPlan = !plan.issues.some((issue) => issue.path === NOT_A_PLAN);
+    throw new Error(issueText(claimsPlan ? plan.issues : world.issues));
+  }
+
   private adoptWorldSheets(sheets: ReadonlyArray<PlanSheetsV2>): void {
     for (const { plan, sets } of sheets) {
       const region = this.plans.regions[plan];
@@ -2457,21 +2617,12 @@ export class WorldSession implements IWorldSession {
         const candidate = stored ?? { sha256, name: input.name, bytes: input.bytes.slice() };
         const file = known ?? this.numberedImport(candidate, await this.storedNumbers([candidate]));
         const placed = await this.editedWorld().addImportedModel(file, notice);
-        if (placed.kind === "added" && !this.keptModels.has(sha256)) {
-          this.keptModels.add(sha256);
-          this.documentEdited();
-        }
+        if (placed.kind === "added" && notice !== "offer") this.keepModel(sha256);
         if (placed.kind === "added" && !known) {
           this.importedFiles.set(sha256, file);
           if (this.state.storageError === null && stored?.number === undefined) {
-            void this.backgroundFileAction(
-              "model import",
-              () => this.repository.putImportedFiles([file]),
-              true,
-              false,
-              (error) => importedFileStoreFailure(input.name, error),
-              failureKey,
-            );
+            if (notice === "offer") this.unstoredOffers.add(sha256);
+            else this.storeImportedFile(file);
           }
         }
         outcome = placed;
@@ -2482,6 +2633,31 @@ export class WorldSession implements IWorldSession {
       failureKey,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  keepModelFile(item: string): void {
+    if (!item.startsWith(IMPORT_REF_PREFIX)) return;
+    const sha256 = item.slice(IMPORT_REF_PREFIX.length);
+    const file = this.importedFiles.get(sha256);
+    if (file && this.unstoredOffers.delete(sha256)) this.storeImportedFile(file);
+    this.keepModel(sha256);
+  }
+
+  private keepModel(sha256: string): void {
+    if (this.keptModels.has(sha256)) return;
+    this.keptModels.add(sha256);
+    this.documentEdited();
+  }
+
+  private storeImportedFile(file: LibraryImport): void {
+    void this.backgroundFileAction(
+      "model import",
+      () => this.repository.putImportedFiles([file]),
+      true,
+      false,
+      (error) => importedFileStoreFailure(file.name, error),
+      modelImportFailureKey(file.name),
+    );
   }
 
   async addFrameVariant(

@@ -307,6 +307,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const MATRIX_TRANSLATION_X = 3;
+const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
 
 function bitCount(word: number): number {
@@ -649,7 +651,7 @@ export class ModelImportEngine {
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
-        ...shape,
+        ...seatedShape(shape, placement),
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
@@ -672,7 +674,7 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...assembled.result,
+      ...seatedShape(assembled.result, baked.bake),
       connectors,
       bake: baked.bake,
       track,
@@ -1044,16 +1046,12 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
     };
-    const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
+    let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
     const visibility = (from: number, slices: number): VisibilityBakeRequest => ({
       ...inputs,
       shard: { from, to: from + slices, of, visibilityOnly: true },
     });
-    const primaryCoverRequest = {
-      ...visibility(0, PRIMARY_SLICES),
-      glyph: this.bakes !== null || cached.glyph === null,
-    };
     const helped = this.helpers.map((helper, index) => ({
       helper,
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
@@ -1066,10 +1064,6 @@ export class ModelImportEngine {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
       }
-      const assisted = helped.map(({ helper, request }) => ({
-        request,
-        outcome: helper.bake(request, library, records),
-      }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
         faces,
@@ -1078,11 +1072,29 @@ export class ModelImportEngine {
       };
       const primaryStarted = this.now();
       const placement = await this.bake(placementRequest, library, records);
-      if (placement.outcome.status === "baked") await announce(placement.outcome);
+      const placed = placement.outcome;
+      const seat = placed.status === "baked" ? seatOffsetOf(placed) : {};
+      const assisted = helped.map(({ helper, request }) => {
+        const seated = { ...request, ...seat };
+        return { request: seated, outcome: helper.bake(seated, library, records) };
+      });
+      if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
+      cached =
+        placed.status === "baked"
+          ? ((await this.glyphs?.entry(library.key, { ...inputs, ...seat })) ?? UNCACHED_GLYPH)
+          : UNCACHED_GLYPH;
       const primaryCover =
-        placement.outcome.status === "baked"
-          ? await this.bake(primaryCoverRequest, library, records)
+        placed.status === "baked"
+          ? await this.bake(
+              {
+                ...visibility(0, PRIMARY_SLICES),
+                glyph: this.bakes !== null || cached.glyph === null,
+                ...seat,
+              },
+              library,
+              records,
+            )
           : null;
       const primaryMs =
         this.now() - primaryStarted + recordedMs(placement) + recordedMs(primaryCover);
@@ -1556,6 +1568,37 @@ function assemble(
       compiled,
     },
   };
+}
+
+function translatedRows<Rows extends Float32Array | Float64Array>(
+  rows: Rows,
+  [x, z]: readonly [number, number],
+): Rows {
+  const moved = rows.slice() as Rows;
+  for (let o = 0; o < moved.length; o += MATRIX_FLOATS) {
+    moved[o + MATRIX_TRANSLATION_X] = (moved[o + MATRIX_TRANSLATION_X] ?? 0) + x;
+    moved[o + MATRIX_TRANSLATION_Z] = (moved[o + MATRIX_TRANSLATION_Z] ?? 0) + z;
+  }
+  return moved;
+}
+
+function seatedShape<Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">>(
+  shape: Shape,
+  bake: { readonly lattice: { readonly seatOffset: readonly [number, number] } | null } | null,
+): Shape {
+  const offset = bake?.lattice?.seatOffset;
+  if (offset === undefined || (offset[0] === 0 && offset[1] === 0)) return shape;
+  return {
+    ...shape,
+    matrices: translatedRows(shape.matrices, offset),
+    partTransforms: translatedRows(shape.partTransforms, offset),
+    submodels: { ...shape.submodels, matrices: translatedRows(shape.submodels.matrices, offset) },
+  };
+}
+
+function seatOffsetOf(baked: BakedModel): Pick<BakeInputs, "seatOffset"> {
+  const offset = baked.lattice?.seatOffset;
+  return offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset };
 }
 
 function compiledGlb(
