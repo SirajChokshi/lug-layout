@@ -9,6 +9,7 @@ import {
   TablePlane,
   TrackCatalog,
   type PlanOutline,
+  type TrackStudSurface,
   type CatalogSourceUse,
   type CrosswalkFile,
   ElementExistence,
@@ -21,15 +22,17 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
-  PINNED_USER_FILES,
+  MILS_FIXTURES,
   renderCommittedFixtureAttribution,
+  USER_FILES,
 } from "./committed-fixture-attribution.ts";
 import {
   bundleBuildKey,
@@ -52,6 +55,7 @@ import {
   readElementsAndRelationships,
   readInventoryTables,
   readPartCategories,
+  readPartGroups,
   readSetCatalog,
 } from "./catalog/inputs.ts";
 import { erratumOf, inventoryErrata, isInventoryErratum } from "./catalog/inventory-errata.ts";
@@ -65,6 +69,7 @@ import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts"
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
 import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
+import { attachPierCourseColors, libraryProducedColors } from "./catalog/pier-course-colors.ts";
 import {
   attachPartCategories,
   paletteCategoryProblems,
@@ -73,6 +78,7 @@ import {
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
 import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
+import { studSurfaces } from "./crossing/stud-surface.ts";
 import {
   derivePartRoles,
   readPartRoles,
@@ -80,18 +86,20 @@ import {
   type DerivedRole,
 } from "./catalog/part-roles.ts";
 import {
+  auditSeeds,
+  bundleRoots,
   catalogSourceDirectory,
+  droppedPins,
   fetchAuditInputs,
   fetchCatalogSources,
   fetchClosure,
+  lockDrift,
   modelPath,
   omrFiles,
   renderAttribution,
   renderModelAttribution,
   readUserFiles,
   restoreFiles,
-  unpinnedUserFileReferences,
-  type UserFile,
   verifyAuditInputs,
   verifyCatalogSources,
   verifyClosure,
@@ -102,7 +110,15 @@ import {
   type ConnectivityLock,
   type InputLock,
   type ModelRoots,
+  type UserFile,
 } from "./fetch-ldraw.ts";
+import {
+  auditClosure,
+  bundleClosure,
+  pinnedDirectory,
+  RestoredFiles,
+  type BundleClosureRoots,
+} from "./ldraw-closure.ts";
 import {
   readE2eImports,
   unpinnedLibraryPicks,
@@ -120,7 +136,12 @@ import { omrSetNumber, readSetExport, rebrickableSets } from "./catalog/rebricka
 import {
   bundleTrackBrushes,
   deriveTrackBrushes,
+  movedParts,
+  readShortcut,
+  readShortcutColorInputs,
   readTrackBrushInputs,
+  shortcutColorSource,
+  shortcutProducedColors,
   trackBrushSource,
 } from "./catalog/track-brushes.ts";
 import {
@@ -150,8 +171,9 @@ import {
   attachSectionVocabulary,
   MANIFEST_FILE,
   publishBundle,
+  type PublishedBundle,
 } from "./publish.ts";
-import { attachRecords } from "./records.ts";
+import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
 import {
   extractShadowArchive,
@@ -160,6 +182,8 @@ import {
 } from "./section-vocabulary.ts";
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
 import { writeOrCheckPin } from "./pin-file.ts";
+import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
+import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
 import {
   isPartBundlePublished,
@@ -215,6 +239,7 @@ const omrRoot = join(repoRoot, ".cache", "omr");
 const omrLibraryRoot = join(repoRoot, ".cache", "omr-library");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const modelRoots: ModelRoots = { omr: omrRoot, generated: fixturesRoot };
+const PINNED_USER_FILES = [USER_FILES, MILS_FIXTURES];
 const E2E_TESTS = join("tools", "e2e", "tests");
 const verifiedFactsRoot = join(repoRoot, "docs", "verified-facts");
 const bundleRoot = join(toolRoot, "dist", "bundle");
@@ -235,6 +260,7 @@ async function inferredConnectors(): Promise<v.InferOutput<typeof InferredConnec
 }
 const fixtureBundleRoot = join(toolRoot, "fixture-bundle");
 const FIXTURE_LOD: BundleLod = "standard";
+const coverCachePrefix = join(toolRoot, "dist", "cover-cache-");
 
 async function readLock(): Promise<InputLock> {
   return JSON.parse(await readFile(lockPath, "utf8")) as InputLock;
@@ -273,6 +299,11 @@ async function restoreModels(palette: Palette): Promise<void> {
   );
 }
 
+interface ClosureRoots {
+  readonly bundle: BundleClosureRoots;
+  readonly vocabularySnaps: ReadonlyArray<string>;
+}
+
 async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
@@ -282,16 +313,21 @@ async function libraryListing(
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
+  const directories = await Promise.all(
+    PINNED_USER_FILES.map((directory) => readUserFiles(repoRoot, directory)),
+  );
   const files = new Map<string, UserFile>();
-  for (const file of [...(await readUserFiles(repoRoot, PINNED_USER_FILES)), ...e2e.files]) {
+  for (const file of [...directories.flat(), ...e2e.files]) {
     files.set(file.path, file);
   }
   return [...files.values()];
 }
 
-async function fetchCommand(): Promise<void> {
-  const palette = await readPalette(palettePath);
-  await restoreModels(palette);
+async function closureRoots(
+  palette: Palette,
+  e2e: E2eImports,
+  library: ReadonlySet<string>,
+): Promise<ClosureRoots> {
   const models = await paletteAndFixtureModels(palette);
   const modelProblems = await verifyModels(models, modelRoots);
   if (modelProblems.length > 0) throw new Error(modelProblems.join("\n"));
@@ -310,33 +346,85 @@ async function fetchCommand(): Promise<void> {
     ),
   );
   const inferred = await inferredConnectors();
+  return {
+    bundle: bundleRoots(
+      palette,
+      modelSources,
+      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      [inferred.cavityProbe, inferred.axleProbe],
+      await pinnedUserFiles(e2e),
+      [
+        ...e2e.picks.map(({ part }) => `${part}.dat`),
+        ...writtenLibraryReferences(e2e.written, library),
+      ],
+    ),
+    vocabularySnaps: inferred.vocabularySnaps,
+  };
+}
+
+async function fetchCommand(): Promise<void> {
+  const palette = await readPalette(palettePath);
+  const previous = await readLock();
+  await restoreModels(palette);
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   if (e2e.refused.length > 0) throw new Error(e2e.refused.join("\n"));
   const catalog = await fetchCatalogSources(palette.catalogSources, catalogRoot);
-  const library = await libraryListing(catalog, palette.source);
+  const roots = await closureRoots(palette, e2e, await libraryListing(catalog, palette.source));
   const { closure, connectivity } = await fetchClosure(
     palette,
+    roots.bundle,
     ldrawRoot,
     bundleConnectivityRoot,
-    modelSources,
-    studPrimitives(await readPrimitiveTable(primitiveTablePath)),
-    [inferred.cavityProbe, inferred.axleProbe],
-    await pinnedUserFiles(e2e),
-    [
-      ...e2e.picks.map(({ part }) => `${part}.dat`),
-      ...writtenLibraryReferences(e2e.written, library),
-    ],
   );
-  const audit = await fetchAuditInputs(
-    palette,
-    auditRoot,
-    connectivityRoot,
-    inferred.vocabularySnaps,
-  );
+  const audit = await fetchAuditInputs(palette, auditRoot, connectivityRoot, roots.vocabularySnaps);
   const lock: InputLock = { ...closure, connectivity, audit, catalog };
+  const dropped = droppedPins(previous, lock);
+  if (dropped.length > 0) process.stderr.write(`${dropped.join("\n")}\n`);
   await writeFile(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
   await writeAttribution(lock, palette);
   process.stdout.write(`pinned ${Object.keys(lock.files).length} files\n`);
+}
+
+function restoredArchive(lock: InputLock, mirror: Palette["source"]): string | undefined {
+  for (const [name, entry] of Object.entries(catalogLock(lock))) {
+    const [file, ...others] = Object.keys(entry.files);
+    if (file === undefined || others.length > 0 || entry.source.kind !== "github-archive") continue;
+    if (entry.source.repo !== mirror.repo || entry.source.commit !== mirror.commit) continue;
+    return join(catalogSourceDirectory(catalogRoot, name), file);
+  }
+  return undefined;
+}
+
+async function offlineDrift(palette: Palette, lock: InputLock, e2e: E2eImports): Promise<string[]> {
+  const libraryArchive = restoredArchive(lock, palette.source);
+  const shadowArchive = restoredArchive(lock, palette.connectivitySource);
+  if (libraryArchive === undefined || shadowArchive === undefined) {
+    return [palette.source, palette.connectivitySource]
+      .filter((mirror) => restoredArchive(lock, mirror) === undefined)
+      .map(
+        (mirror) =>
+          `no restored archive of ${mirror.repo}@${mirror.commit} to check ldraw.lock.json against offline; pin it under catalogSources`,
+      );
+  }
+  const roots = await closureRoots(
+    palette,
+    e2e,
+    await libraryListing(catalogLock(lock), lock.source),
+  );
+  const library = new RestoredFiles(libraryArchive, palette.source.root, [
+    ...pinnedDirectory(ldrawRoot, lock.files),
+    ...pinnedDirectory(auditRoot, lock.audit?.files),
+  ]);
+  const shadow = new RestoredFiles(shadowArchive, palette.connectivitySource.root, [
+    ...pinnedDirectory(bundleConnectivityRoot, lock.connectivity?.files),
+    ...pinnedDirectory(connectivityRoot, lock.audit?.connectivity.files),
+  ]);
+  return lockDrift(
+    lock,
+    palette,
+    await bundleClosure(roots.bundle, library, shadow),
+    await auditClosure(auditSeeds(palette), roots.vocabularySnaps, library, shadow),
+  );
 }
 
 async function writeAttribution(lock: InputLock, palette: Palette): Promise<void> {
@@ -347,7 +435,11 @@ async function writeAttribution(lock: InputLock, palette: Palette): Promise<void
       modelRoots,
       await readOmrErrata(omrErrataPath),
     ),
-    ...(await renderCommittedFixtureAttribution(repoRoot, connectivityLock(lock))),
+    ...(await renderCommittedFixtureAttribution(
+      repoRoot,
+      connectivityLock(lock),
+      await readThirdPartyTrack(thirdPartyTrackPath),
+    )),
   ].join("\n");
   await writeFile(join(fixturesRoot, "ATTRIBUTION.md"), attribution);
 }
@@ -432,7 +524,6 @@ async function verifyCommand(): Promise<void> {
   const e2e = await readE2eImports(repoRoot, E2E_TESTS);
   const problems = [
     ...(await verifyClosure(lock, ldrawRoot)),
-    ...unpinnedUserFileReferences(lock, await pinnedUserFiles(e2e)),
     ...e2e.refused,
     ...unpinnedLibraryPicks(lock, e2e.picks),
     ...unpinnedWrittenNames(
@@ -460,13 +551,14 @@ async function verifyCommand(): Promise<void> {
     ),
     ...(await verifyAllThirdParty(await readThirdPartyTrack(thirdPartyTrackPath), thirdPartyRoot)),
   ];
+  if (problems.length === 0) problems.push(...(await offlineDrift(palette, lock, e2e)));
   if (problems.length > 0) {
     process.stderr.write(`${problems.join("\n")}\n`);
     process.exitCode = 1;
     return;
   }
   process.stdout.write(
-    "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, third-party track matches third-party-track.json\n",
+    "LDraw inputs match ldraw.lock.json, omr-errata.json and omr-library.json, a fresh fetch from the current inputs would pin the same files, and third-party track matches third-party-track.json\n",
   );
 }
 
@@ -811,6 +903,41 @@ function producedColorSource(): string {
   return `Rebrickable database export (${files}), docs/verified-facts.md S13; a colour counts only when its Rebrickable id and name equal an LDConfig code and name`;
 }
 
+async function shortcutDisplayColors(
+  palette: Palette,
+  roles: Awaited<ReturnType<typeof readPartRoles>>,
+  rebrickableDirectory: string,
+): Promise<ReadonlyMap<string, { ldraw: number; source: string }>> {
+  const unshown = palette.parts.filter(
+    (part) =>
+      roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track" &&
+      (part.displayColor === undefined || part.displayColor.source.startsWith(`${part.id}: `)),
+  );
+  if (unshown.length === 0) return new Map();
+  const inputs = await readShortcutColorInputs(rebrickableDirectory, ldrawRoot);
+  const moved = movedParts(await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves)));
+  const names = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
+  const shortcuts = (
+    await Promise.all(
+      palette.parts
+        .filter((part) => roles.get(`${LDRAW_NAMESPACE}${part.id}`) === "track")
+        .map((part) => readShortcut(ldrawRoot, part.id, moved)),
+    )
+  ).flatMap((shortcut) => (shortcut ? [shortcut] : []));
+  const shown = new Map<string, { ldraw: number; source: string }>();
+  for (const part of unshown) {
+    const shortcut = shortcuts.find((candidate) => candidate.ldraw === part.id);
+    const [first] = shortcut ? shortcutProducedColors(shortcut, inputs, shortcuts) : [];
+    if (!first) throw new Error(`no produced colour for track part ${part.id}`);
+    const name = names.get(first.ldraw)?.name.replaceAll("_", " ") ?? String(first.ldraw);
+    shown.set(part.id, {
+      ldraw: first.ldraw,
+      source: shortcutColorSource(part.id, first, name),
+    });
+  }
+  return shown;
+}
+
 async function colorsCommand(
   rebrickableDirectory: string | undefined,
   check: boolean,
@@ -842,12 +969,15 @@ async function colorsCommand(
       `no produced colour for ${unproduced.map(([id, entry]) => `${id} (${entry.rebrickable})`).join(", ")}`,
     );
   }
+  const displayColors = await shortcutDisplayColors(palette, roles, rebrickableDirectory);
   const updated: Palette = {
     ...palette,
     producedColorSource: producedColorSource(),
     parts: palette.parts.map((part) => {
       const entry = report.parts.get(part.id);
-      return entry ? { ...part, producedColors: entry } : part;
+      const shown = displayColors.get(part.id);
+      const colored = shown ? { ...part, displayColor: shown } : part;
+      return entry ? { ...colored, producedColors: entry } : colored;
     }),
   };
   const text = `${JSON.stringify(updated, null, 2)}\n`;
@@ -923,7 +1053,13 @@ async function trackBrushesCommand(
   );
   const brushes = deriveTrackBrushes(
     palette.trackBrushes ?? [],
-    await readTrackBrushInputs(rebrickableDirectory, ldrawRoot, pieces, displayColors),
+    await readTrackBrushInputs(
+      rebrickableDirectory,
+      ldrawRoot,
+      pieces,
+      displayColors,
+      movedParts(await readLibraryMoves(join(repoRoot, BUNDLE_DATA_FILES.libraryMoves))),
+    ),
   );
   const updated: Palette = {
     ...palette,
@@ -954,9 +1090,20 @@ const compilerWasm = join(
   "brick_compile_wasm.wasm",
 );
 
+const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+
 function runCargo(args: ReadonlyArray<string>): void {
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
+  const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
+}
+
+async function refuseMachinePaths(module: string): Promise<void> {
+  const cargoHome = (process.env["CARGO_HOME"] ?? join(homedir(), ".cargo")).replace(/\/+$/u, "");
+  if ((await readFile(module)).includes(`${cargoHome}/`)) {
+    throw new Error(
+      `${module} names this machine's cargo home ${cargoHome}, so it would differ between machines; build it through tools/cargo-reproducible.sh`,
+    );
+  }
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1036,7 +1183,7 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
   return { part: entry.slice(0, at), wheelset };
 }
 
-async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> {
+async function catalogPlanOutlines(): Promise<CatalogOutlines> {
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
   const catalog = decodedOrThrow(
@@ -1063,7 +1210,30 @@ async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> 
     );
     outlines.set(part, rings);
   }
-  return outlines;
+  const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
+  const surfaces = new Map<string, TrackStudSurface>();
+  const trackParts = [...new Set(catalog.pieces.map((piece) => piece.part))];
+  const byLibrary = Map.groupBy(trackParts, (part) => libraries.library(part));
+  const measured = new Map(
+    [...byLibrary].flatMap(([library, grouped]) => {
+      const found = studSurfaces(
+        library,
+        grouped.map((part) => libraries.file(part)),
+        studs,
+      );
+      return grouped.map((part) => [part, found.get(libraries.file(part)) ?? null] as const);
+    }),
+  );
+  for (const part of trackParts) {
+    const surface = measured.get(part) ?? null;
+    process.stdout.write(
+      surface
+        ? `stud surface ${part}: y ${surface.yLdu} LDU, ${surface.above.rings.length} rings above, largest rounding ${surface.above.roundedLdu} LDU\n`
+        : `stud surface ${part}: no upward stud\n`,
+    );
+    if (surface) surfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
+  }
+  return { plan: outlines, studSurfaces: surfaces };
 }
 
 const BYTES_PER_KB = 1024;
@@ -1121,16 +1291,24 @@ interface SharedBuild {
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
-  readonly outlines: ReadonlyMap<string, PlanOutline>;
+  readonly outlines: CatalogOutlines;
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
-async function compileLod(
+async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
+  const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
+    buildLod({ ...build, out }, shared),
+  );
+  process.stdout.write(
+    `bundle ${build.lod} ${bundleVersion}: ${files} content-addressed files in ${build.out}\n`,
+  );
+}
+
+async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
-): Promise<void> {
-  await rm(out, { recursive: true, force: true });
+): Promise<PublishedBundle> {
   runCargo([
     "run",
     "--release",
@@ -1177,6 +1355,10 @@ async function compileLod(
     "--part-roles",
     partRolesPath,
   ]);
+  await attachPierCourseColors(
+    join(out, MANIFEST_FILE),
+    libraryProducedColors(shared.libraryParts.file.parts, shared.crosswalk),
+  );
   await attachSectionVocabulary(out, join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary));
   await attachPartCategories(join(out, MANIFEST_FILE), shared.ldrawParts, shared.categories);
   await attachMovedFrom(
@@ -1201,10 +1383,7 @@ async function compileLod(
   const started = performance.now();
   reportThumbnails(lod, await attachThumbnails(out, lod, () => performance.now()), started);
   const inputs = { ...shared.inputs, paletteSha256: await fileSha256(palette) };
-  const { bundleVersion, files } = await publishBundle(out, inputs);
-  process.stdout.write(
-    `bundle ${lod} ${bundleVersion}: ${files} content-addressed files in ${out}\n`,
-  );
+  return publishBundle(out, inputs);
 }
 
 const LIBRARY_PART_SOURCES: ReadonlyArray<CatalogSourceUse> = [
@@ -1227,15 +1406,16 @@ function reportElementExistence({ report }: DerivedElementExistence): void {
 
 function reportLibraryParts({ report }: DerivedLibraryParts): void {
   process.stdout.write(
-    `library parts: ${report.listed} of ${report.scanned} listed; left out ${report.unlisted} moved, alias, "~", baked-colour or inactive-category files, ${report.unofficial} unofficial, ${report.withoutRebrickable} without a Rebrickable part and ${report.withoutProducedColor} without a produced colour\n`,
+    `library parts: ${report.listed} of ${report.scanned} listed; left out ${report.unlisted} moved, alias, "~", baked-colour or inactive-category files, ${report.unofficial} unofficial, ${report.withoutRebrickable} without a Rebrickable part and ${report.withoutProducedColor} without a produced colour; ${report.withoutGroup} listed parts have no Rebrickable part category\n`,
   );
 }
 
 async function writeFixturePalette(palette: Palette, path: string): Promise<void> {
   const fixtures = await readFixtureModels(fixtureModelsPath);
-  await rm(fixtureBundleRoot, { recursive: true, force: true });
-  await mkdir(fixtureBundleRoot, { recursive: true });
-  await writeFile(path, `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`);
+  await writeFileAtomically(
+    path,
+    `${JSON.stringify({ ...palette, models: fixtures.models }, null, 2)}\n`,
+  );
 }
 
 async function bundleCommand(): Promise<void> {
@@ -1291,8 +1471,7 @@ async function bundleCommand(): Promise<void> {
     "-p",
     "brick-compile-wasm",
   ]);
-  const coverCache = join(toolRoot, "dist", "cover-cache");
-  await rm(coverCache, { recursive: true, force: true });
+  await refuseMachinePaths(compilerWasm);
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1308,6 +1487,7 @@ async function bundleCommand(): Promise<void> {
       crosswalk,
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
+      partGroups: await readPartGroups(catalog, catalogRoot),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
   );
@@ -1349,7 +1529,6 @@ async function bundleCommand(): Promise<void> {
   const shared = {
     inputs,
     crosswalk,
-    coverCache,
     ldrawParts,
     categories,
     libraryParts,
@@ -1359,7 +1538,9 @@ async function bundleCommand(): Promise<void> {
     omrSets,
     outlines,
   };
-  for (const build of builds) await compileLod(build, shared);
+  await withRunDirectory(coverCachePrefix, async (coverCache) => {
+    for (const build of builds) await compileLod(build, { ...shared, coverCache });
+  });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
   }

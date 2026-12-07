@@ -1,13 +1,15 @@
 import { roomRect, type LduRect } from "@brr/domain";
-import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type ISceneBackend, type WorldBox } from "@brr/render";
+import { CHUNK_LDU } from "@brr/math";
+import { CAMERA_FOV_DEGREES, SCENE_BACKEND, type WorldBox } from "@brr/render";
 import type { SavedViewV1 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IPlanService } from "../plan/plan-service.ts";
 import { placementBoxes, placementsBox } from "../plan/placements-box.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
-import { BOX_FLOATS, boxFloats } from "./projected-fit.ts";
+import { BOX_FLOATS, boxFloats, unionBox, type FitBox } from "./projected-fit.ts";
 import {
   ViewCamera,
+  type CameraTarget,
   TWO_FINGER_SPREAD_RATIO,
   ZOOM_REQUEST_FLOATS,
   ZOOM_REQUEST_LOG_SCALE,
@@ -53,19 +55,23 @@ export interface IEditorCamera {
   pan(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void;
   panBy(dxPx: number, dyPx: number): void;
   groundDirection(rightPx: number, downPx: number): GroundDirection;
-  wheel(input: WheelInput): void;
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void;
+  wheel(input: WheelInput, anchor: Float64Array | null): void;
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void;
   twoFingerMove(move: Float64Array): void;
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void;
+  orbitRequest(request: Float64Array): void;
   zoomStep(steps: number): void;
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
   setScroll(scroll: ScrollChoice): void;
   focus(box: WorldBox): void;
+  frameFollowed(box: WorldBox): void;
   fitAll(): void;
   setFitsPlan(fitsPlan: boolean): void;
   setHeld(held: boolean): void;
   isHeld(): boolean;
   lookAt(x: number, z: number, animate: boolean): void;
+  showsGround(x: number, z: number): boolean;
   goTo(x: number, z: number, animate: boolean): void;
   follow(x: number, z: number): void;
   viewPlan(planId: string): void;
@@ -78,6 +84,8 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
+  keepInView(x: number, y: number, z: number, share: number): void;
+  placeView(view: SavedViewV1): void;
 }
 
 const DOM_DELTA_PIXEL = 0;
@@ -88,9 +96,13 @@ const PAGE_PX = 800;
 const WHEEL_GESTURE_GAP_MS = 300;
 const WHEEL_GESTURE_GAP_FRAMES = 2;
 const WHEEL_ZOOM_PER_PX = 0.0015;
+const WHEEL_ORBIT_SCALE = 0.5;
+const WHEEL_ORBIT_MAX_PX = 60;
 const PINCH_ZOOM_PER_PX = 0.01;
 const ZOOM_STEP_LOG = 0.35;
 const HOME_HALF_LDU = 640;
+const SHOWN_MARGIN_SHARE = 0.15;
+const ZOOM_OUT_FLOOR_HALF_LDU = 2 * CHUNK_LDU;
 
 const HOME_BOX: WorldBox = {
   minX: -HOME_HALF_LDU,
@@ -105,6 +117,23 @@ function wheelPixels(delta: number, deltaMode: number): number {
   if (deltaMode === DOM_DELTA_LINE) return delta * LINE_PX;
   if (deltaMode === DOM_DELTA_PAGE) return delta * PAGE_PX;
   return delta;
+}
+
+function clamped(value: number, limit: number): number {
+  return Math.min(Math.max(value, -limit), limit);
+}
+
+function zoomOutFloorAround(box: FitBox): WorldBox {
+  const centreX = (box.minX + box.maxX) / 2;
+  const centreZ = (box.minZ + box.maxZ) / 2;
+  return {
+    minX: centreX - ZOOM_OUT_FLOOR_HALF_LDU,
+    minY: 0,
+    minZ: centreZ - ZOOM_OUT_FLOOR_HALF_LDU,
+    maxX: centreX + ZOOM_OUT_FLOOR_HALF_LDU,
+    maxY: 0,
+    maxZ: centreZ + ZOOM_OUT_FLOOR_HALF_LDU,
+  };
 }
 
 function isDiagonal(input: WheelInput): boolean {
@@ -166,13 +195,16 @@ export class EditorCamera implements IEditorCamera {
   private readonly hit = new Float64Array(2);
   private state: CameraSnapshot = { mode: "orbit", scroll: "auto" };
   private fitsPlan = false;
+  private zoomOutLayout: Float64Array = boxFloats(HOME_BOX);
+  private zoomOutPlansVersion = Number.NaN;
+  private zoomOutFitsPlan = false;
   private wheelGesture: ScrollGesture = "pan";
   private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
   private framesSinceWheel = Number.POSITIVE_INFINITY;
   private held = false;
 
   constructor(
-    @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
+    @inject(SCENE_BACKEND) private readonly backend: CameraTarget,
     @inject(PLAN_SERVICE) private readonly plans: IPlanService,
   ) {}
 
@@ -240,32 +272,74 @@ export class EditorCamera implements IEditorCamera {
     return this.view.groundDirection(rightPx, downPx);
   }
 
-  wheel(input: WheelInput): void {
-    this.applyWheel(input);
+  wheel(input: WheelInput, anchor: Float64Array | null): void {
+    this.applyWheel(input, anchor);
     this.view.apply(this.backend);
   }
 
-  private applyWheel(input: WheelInput): void {
+  private applyWheel(input: WheelInput, anchor: Float64Array | null): void {
     const dx = wheelPixels(input.deltaX, input.deltaMode);
     const dy = wheelPixels(input.deltaY, input.deltaMode);
+    if (input.altKey && !input.ctrlKey) {
+      this.view.orbit(
+        clamped(-dx * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+        clamped(-dy * WHEEL_ORBIT_SCALE, WHEEL_ORBIT_MAX_PX),
+      );
+      return;
+    }
     const request = this.zoomRequest;
     request[ZOOM_REQUEST_NDC_X] = input.ndcX;
     request[ZOOM_REQUEST_NDC_Y] = input.ndcY;
     if (input.ctrlKey) {
-      request[ZOOM_REQUEST_LOG_SCALE] = dy * PINCH_ZOOM_PER_PX;
-      this.view.zoomAtRequest(request);
+      request[ZOOM_REQUEST_LOG_SCALE] = Math.min(
+        Math.max(dy * PINCH_ZOOM_PER_PX, -ZOOM_STEP_LOG),
+        ZOOM_STEP_LOG,
+      );
+      this.zoomToward(anchor, false);
       return;
     }
     if (this.scrollGesture(input) === "zoom") {
       request[ZOOM_REQUEST_LOG_SCALE] = (dy === 0 ? dx : dy) * WHEEL_ZOOM_PER_PX;
-      this.view.glideZoomAtRequest(request);
-      return;
-    }
-    if (input.altKey) {
-      this.view.orbit(-dx, -dy);
+      this.zoomToward(anchor, true);
       return;
     }
     this.view.scrollPan(dx, dy);
+  }
+
+  private zoomToward(anchor: Float64Array | null, glide: boolean): void {
+    this.limitZoomOut();
+    const request = this.zoomRequest;
+    if (this.state.mode === "plan") {
+      if (glide) this.view.glideZoomAtRequest(request);
+      else this.view.zoomAtRequest(request);
+      return;
+    }
+    if (!anchor) {
+      if (glide) this.view.glideZoomAtTargetRequest(request);
+      else this.view.zoomAtTargetRequest(request);
+      return;
+    }
+    if (glide) this.view.glideZoomAboutRequest(anchor, request);
+    else this.view.zoomAboutRequest(anchor, request);
+  }
+
+  private limitZoomOut(): void {
+    const plansVersion = this.plans.version();
+    if (plansVersion !== this.zoomOutPlansVersion || this.fitsPlan !== this.zoomOutFitsPlan) {
+      this.zoomOutLayout = this.zoomOutBoxes();
+      this.zoomOutPlansVersion = plansVersion;
+      this.zoomOutFitsPlan = this.fitsPlan;
+    }
+    this.view.limitZoomOut(this.zoomOutLayout);
+  }
+
+  private zoomOutBoxes(): Float64Array {
+    const fitted = this.fitAllBoxes();
+    const boxes = fitted.length > 0 ? fitted : boxFloats(fitAllBox(this.plans, this.fitsPlan));
+    const withFloor = new Float64Array(boxes.length + BOX_FLOATS);
+    withFloor.set(boxes);
+    withFloor.set(boxFloats(zoomOutFloorAround(unionBox(boxes))), boxes.length);
+    return withFloor;
   }
 
   private scrollGesture(input: WheelInput): ScrollGesture {
@@ -282,27 +356,50 @@ export class EditorCamera implements IEditorCamera {
     return this.wheelGesture;
   }
 
-  pinch(scaleRatio: number, ndcX: number, ndcY: number): void {
+  pinch(scaleRatio: number, ndcX: number, ndcY: number, anchor: Float64Array | null): void {
     if (!(scaleRatio > 0)) return;
-    this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    this.limitZoomOut();
+    if (this.state.mode === "plan") this.view.zoomByRatioAt(ndcX, ndcY, scaleRatio);
+    else if (anchor) this.view.zoomByRatioAbout(anchor, scaleRatio);
+    else this.view.zoomByRatioAtTarget(scaleRatio);
     this.view.apply(this.backend);
   }
 
   twoFingerMove(move: Float64Array): void {
+    if (!this.panWithFingers(move)) return;
+    this.view.zoomByRatioAtMove(move);
+    this.view.apply(this.backend);
+  }
+
+  twoFingerMoveAbout(move: Float64Array, anchor: Float64Array): void {
+    if (!this.panWithFingers(move)) return;
+    if (this.state.mode === "plan") this.view.zoomByRatioAtMove(move);
+    else this.view.zoomByRatioAboutMove(anchor, move);
+    this.view.apply(this.backend);
+  }
+
+  private panWithFingers(move: Float64Array): boolean {
     this.view.grabPanMove(move);
     this.view.apply(this.backend);
-    if (!((move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0)) return;
-    this.view.zoomByRatioAtMove(move);
+    const spreads = (move[TWO_FINGER_SPREAD_RATIO] ?? 0) > 0;
+    if (spreads) this.limitZoomOut();
+    return spreads;
+  }
+
+  orbitRequest(request: Float64Array): void {
+    this.view.orbitRequest(request);
     this.view.apply(this.backend);
   }
 
   zoomBy(scaleRatio: number): void {
     if (!(scaleRatio > 0)) return;
+    this.limitZoomOut();
     this.view.zoomAtSafeCentre(-Math.log(scaleRatio));
     this.view.apply(this.backend);
   }
 
   zoomStep(steps: number): void {
+    this.limitZoomOut();
     this.view.glideZoomAtSafeCentre(-steps * ZOOM_STEP_LOG);
   }
 
@@ -318,6 +415,10 @@ export class EditorCamera implements IEditorCamera {
   focus(box: WorldBox): void {
     this.view.frame(box);
     this.framed();
+  }
+
+  frameFollowed(box: WorldBox): void {
+    this.view.frame(box);
   }
 
   fitAll(): void {
@@ -353,6 +454,10 @@ export class EditorCamera implements IEditorCamera {
   lookAt(x: number, z: number, animate: boolean): void {
     if (animate) this.view.centreOn(x, z);
     else this.view.jumpTo(x, z);
+  }
+
+  showsGround(x: number, z: number): boolean {
+    return this.view.showsGround(x, z, SHOWN_MARGIN_SHARE);
   }
 
   goTo(x: number, z: number, animate: boolean): void {
@@ -409,5 +514,14 @@ export class EditorCamera implements IEditorCamera {
   resumeView(view: CapturedView): void {
     this.view.resume(view);
     if (this.state.mode !== view.mode) this.update({ mode: view.mode });
+  }
+
+  keepInView(x: number, y: number, z: number, share: number): void {
+    this.view.keepInView(x, y, z, share);
+  }
+
+  placeView(view: SavedViewV1): void {
+    if (this.state.mode !== "orbit") return;
+    this.view.place(view);
   }
 }

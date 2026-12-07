@@ -1,7 +1,23 @@
 #![doc = include_str!("../README.md")]
 
+pub mod clear_closure;
+pub mod clearance;
+pub mod kit;
+#[cfg(feature = "layout")]
+pub mod network;
+pub mod polygon;
+
 #[cfg(feature = "layout")]
 mod layout;
+
+pub use clear_closure::{Algebraic, ClearClosure, ClosureEnds, Outcome, Step, SupportQuery};
+pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use kit::{Frame, KitFrames, HEADINGS};
+#[cfg(feature = "layout")]
+pub use network::{
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
+    TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+};
 
 #[cfg(feature = "layout")]
 pub use layout::{TrackLayout, DESCRIPTOR, END};

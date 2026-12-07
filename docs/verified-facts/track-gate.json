@@ -1,6 +1,6 @@
 {
   "pool": {
-    "parts": 892,
+    "parts": 930,
     "failed": [],
     "wheelsets": 4,
     "railway": [
@@ -430,6 +430,81 @@
           ],
           "reason": "4 railway wheelsets ride its rail heads"
         },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:3228bc01",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:3240bc01",
+      "ends": [
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        },
+        {
+          "bands": 2,
+          "riders": [
+            "ldraw:2878c01#0",
+            "ldraw:2878c02#0",
+            "ldraw:57877c01#0",
+            "ldraw:70720c01#0"
+          ],
+          "reason": "4 railway wheelsets ride its rail heads"
+        }
+      ]
+    },
+    {
+      "part": "ldraw:3241ac01",
+      "ends": [
         {
           "bands": 2,
           "riders": [

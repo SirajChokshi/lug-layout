@@ -53,6 +53,11 @@ export class SparseFinder implements PartNamingFinder {
     this.finder.remove(model, pose, owner);
   }
 
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.placed?.remove(model, pose, owner);
+    this.finder.withdraw(model, pose, owner);
+  }
+
   clear(): void {
     this.placed?.clear();
     this.finder.clear();
@@ -60,6 +65,10 @@ export class SparseFinder implements PartNamingFinder {
 
   placedChanged(): void {
     this.finder.placedChanged();
+  }
+
+  reach(): number {
+    return this.finder.reach();
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {

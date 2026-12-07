@@ -24,9 +24,11 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "brick-compile"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
+ "brick-extract",
+ "brick-ldraw",
  "brick-math",
- "brick-tablegen",
- "miniz_oxide",
+ "brick-solid",
  "num-bigint",
  "quick-xml",
  "rustc-hash",
@@ -39,8 +41,12 @@ name = "brick-compile-cli"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
+ "brick-extract",
  "brick-layout",
+ "brick-ldraw",
  "brick-math",
+ "brick-solid",
  "serde_json",
 ]
 
@@ -49,10 +55,44 @@ name = "brick-compile-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-compile",
+ "brick-connect",
+ "brick-extract",
+ "brick-ldraw",
  "brick-math",
+ "brick-solid",
+ "brick-studio",
+ "brick-tablegen",
  "serde",
  "serde_json",
  "wasmparser",
+]
+
+[[package]]
+name = "brick-connect"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "brick-tablegen",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-extract"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-geom"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "serde_json",
 ]
 
 [[package]]
@@ -70,8 +110,20 @@ name = "brick-layout-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-math",
  "brick-plugin",
+ "brick-track",
  "lug-engine",
+]
+
+[[package]]
+name = "brick-ldraw"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-geom",
+ "brick-math",
+ "num-bigint",
 ]
 
 [[package]]
@@ -84,8 +136,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-outcome"
+version = "0.1.0"
+dependencies = [
+ "brick-plugin",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
+
+[[package]]
+name = "brick-solid"
+version = "0.1.0"
+dependencies = [
+ "brick-connect",
+ "brick-extract",
+ "brick-geom",
+ "brick-ldraw",
+ "brick-math",
+ "num-bigint",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-studio"
+version = "0.1.0"
+dependencies = [
+ "brick-ldraw",
+ "miniz_oxide",
+ "serde_json",
+]
 
 [[package]]
 name = "brick-tablegen"
@@ -99,7 +183,9 @@ name = "brick-track"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-math",
  "brick-plugin",
+ "rustc-hash",
  "serde_json",
 ]
 

@@ -26,8 +26,10 @@ export class ViewRecordingBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}

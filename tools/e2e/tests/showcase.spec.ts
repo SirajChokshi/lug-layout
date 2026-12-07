@@ -10,7 +10,14 @@ const BASEPLATE = "ldraw:3811@2";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
 const BASEPLATE_CLEAR_OF_RUN = { x: 160, z: 160 } as const;
-const PANELS = [".chrome", ".library", ".side-panel", ".tool-hud", ".canvas-key"] as const;
+const PANELS = [
+  ".chrome",
+  ".library",
+  ".side-panel",
+  ".tool-hud",
+  ".hotbar-dock",
+  ".canvas-key",
+] as const;
 const LAYOUT_CLIP = { x: 420, y: 160, width: 740, height: 560 } as const;
 const PLAN_ZOOM_STEPS = 3;
 const THROTTLE_PRESSES = 3;
@@ -150,7 +157,7 @@ async function canvasSize(page: Page): Promise<{ widthPx: number; heightPx: numb
   }));
 }
 
-test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back", async ({
+test("the showcase view hides the editor and its overlays, keeps the camera and the selection, refuses edits, and Esc brings the editor back without the refusals made in the showcase", async ({
   page,
 }) => {
   const built = await EditorPage.open(page);
@@ -159,7 +166,7 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await built.dragTrack(RUN_FROM, RUN_TO);
   await built.escape();
   expect(await built.select(BASEPLATE_CLEAR_OF_RUN)).toBe(BASEPLATE);
-  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeVisible();
+  await expect(page.locator('.canvas-key li[data-cue="end-open"]')).toBeAttached();
   const editor = page.locator(".editor");
   const camera = page.locator("#camera-state");
   const selected = await editor.getAttribute("data-selection-count");
@@ -187,13 +194,15 @@ test("the showcase view hides the editor and its overlays, keeps the camera and 
   await expect(editor).toHaveAttribute("data-showcase", "off");
   for (const panel of PANELS) await expect(page.locator(panel)).toBeVisible();
   await expect(page.locator(".showcase-bar")).toBeHidden();
+  const lineAfterLeaving = await page.locator(".tool-outcome").textContent();
 
   expect(editingLook.selectionPixels).toBeGreaterThan(0);
-  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels }).toEqual({
+  expect({ ...showcase, selectionPixels: showcaseLook.selectionPixels, lineAfterLeaving }).toEqual({
     camera: view,
     placements,
     mode: "select",
     selectionPixels: 0,
+    lineAfterLeaving: "",
   });
   await expect(editor).toHaveAttribute("data-selection-count", selected ?? "");
 

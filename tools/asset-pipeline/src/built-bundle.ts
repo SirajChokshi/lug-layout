@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { bundleInputKey, untrackedBundleInputs } from "./bundle-key.ts";
 import { MANIFEST_FILE } from "./publish.ts";
+import { writeFileAtomically } from "./write-file-atomically.ts";
 
 const BUILD_KEY_FILE = "build-key.json";
 const LOCKFILE = "pnpm-lock.yaml";
@@ -49,5 +50,5 @@ export async function forgetBundleBuild(bundleRoot: string): Promise<void> {
 }
 
 export async function recordBundleBuild(bundleRoot: string, key: BundleBuildKey): Promise<void> {
-  await writeFile(join(bundleRoot, BUILD_KEY_FILE), buildKeyText(key));
+  await writeFileAtomically(join(bundleRoot, BUILD_KEY_FILE), buildKeyText(key));
 }

@@ -30,7 +30,7 @@ function countCommits(page: Page): Promise<void> {
       rest: "",
     };
     const saveAttribute = "data-save";
-    const reactPanels = ".chrome, .library, .side-panel, .tool-hud, footer";
+    const reactPanels = ".chrome, .library, .side-panel, .tool-hud, .hotbar-dock, footer";
     const restOfTheEditor = (editor: Element | null): string => {
       if (!editor) return "";
       const rootAttributes = [...editor.attributes]
@@ -118,17 +118,23 @@ async function restingView(page: Page, camera: Locator): Promise<string> {
   return view;
 }
 
-async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator }> {
+async function trainLoop(page: Page): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
   await page.goto("/?api=webgl2&state=1");
   const editor = page.locator(".editor");
   await expect(editor).toHaveAttribute("data-status", "ready", { timeout: READY_TIMEOUT_MS });
   await page.locator('.welcome [data-starter="train-loop"]').click();
   await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const cab = page.locator("section.play-panel");
-  return { cab, follow: cab.locator(".play-follow input") };
+  return {
+    cab,
+    follow: cab.locator('.play-camera [data-camera="follow"]'),
+    free: cab.locator('.play-camera [data-camera="free"]'),
+  };
 }
 
-async function trainLoopInPlay(page: Page): Promise<{ cab: Locator; follow: Locator }> {
+async function trainLoopInPlay(
+  page: Page,
+): Promise<{ cab: Locator; follow: Locator; free: Locator }> {
   const opened = await trainLoop(page);
   await chooseShellMode(page, "play");
   return opened;
@@ -140,25 +146,25 @@ async function run(cab: Locator, page: Page): Promise<void> {
   await expect.poll(async () => Number(await cab.getAttribute("data-speed"))).toBeGreaterThan(0);
 }
 
-test("Fit all while a train runs leaves Follow as it was: on stays on, and off stays off with the whole layout framed as the train goes round, until ticking Follow follows again", async ({
+test("Fit all while a train runs leaves Follow as it was: on stays on, and off stays off with the whole layout framed as the train goes round, until pressing Follow follows again", async ({
   page,
 }) => {
-  const { cab, follow } = await trainLoopInPlay(page);
+  const { cab, follow, free } = await trainLoopInPlay(page);
   await run(cab, page);
-  await expect(follow).toBeChecked();
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
   const camera = page.locator("#camera-state");
   const fitAll = page.locator('[data-action="fit-all"]');
 
   await fitAll.click();
   await settled(page);
-  await expect(follow).toBeChecked();
-  await follow.uncheck();
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
+  await free.click();
   await fitAll.click();
   const framed = await restingView(page, camera);
   await page.waitForTimeout(TRAIN_RUNS_MS);
   const later = await restingView(page, camera);
-  await expect(follow).not.toBeChecked();
-  await follow.check();
+  await expect(follow).toHaveAttribute("aria-pressed", "false");
+  await follow.click();
   await expect.poll(async () => camera.textContent()).not.toBe(later);
 
   expect(later).toBe(framed);
@@ -176,7 +182,7 @@ test("Fit all before Run leaves Follow on, so Run follows the train away from th
   await run(cab, page);
 
   await expect.poll(async () => camera.textContent()).not.toBe(framed);
-  await expect(follow).toBeChecked();
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
 });
 
 test("a minimap drag stops following when it's pressed, then pans the view with every move without re-rendering the editor, and Play opened after it doesn't follow", async ({
@@ -190,6 +196,7 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   await expect(cab).toHaveAttribute("data-play-status", "idle");
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
+  await expect(page.locator(".toasts .toast")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const box = await minimap.boundingBox();
   if (!box) throw new Error("the minimap is not laid out");
   const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
@@ -219,5 +226,5 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
       "commits left out as changing only the save status, at most one camera save's",
     )
     .toBeLessThanOrEqual(ONE_CAMERA_SAVE_COMMITS);
-  await expect(follow).not.toBeChecked();
+  await expect(follow).toHaveAttribute("aria-pressed", "false");
 });
