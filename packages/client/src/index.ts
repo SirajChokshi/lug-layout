@@ -142,6 +142,7 @@ export {
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
+  type ReportedWorldExport,
   type WorldExport,
   type WorldFileView,
 } from "./edit/world-session.ts";

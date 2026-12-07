@@ -93,6 +93,10 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     this.kernel.sparseRemove(this.finder, this.keyOf(model), pose, owner);
   }
 
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.remove(model, pose, owner);
+  }
+
   clear(): void {
     this.kernel.sparseClear(this.finder);
   }
