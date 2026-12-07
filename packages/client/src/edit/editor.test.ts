@@ -169,7 +169,7 @@ import {
   runEditorAction,
   type CommandId,
 } from "../commands/editor-commands.ts";
-import { toolHints } from "../commands/tool-hints.ts";
+import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
@@ -284,9 +284,9 @@ import {
   typedArraysConstructedDuring,
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
+import { lineText, placementFeedback, placementVerdict, showsLate } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
-import type { PlacementHover, PlacementMode } from "./placement-hover.ts";
+import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { ViewCamera } from "../camera/view-camera.ts";
@@ -297,6 +297,15 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+
+function shownHint(snapshot: EditorSnapshot): ToolHintView {
+  const view = toolHints(snapshot);
+  const atPointer = (placementFeedback(snapshot)?.lines ?? [])
+    .filter((placementLine) => !showsLate(placementLine))
+    .map(lineText);
+  const shown = [view.detail, ...atPointer].filter((part) => part !== null);
+  return { ...view, detail: shown.length === 0 ? null : shown.join(" · ") };
+}
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -321,6 +330,9 @@ function isUserFileModel(name: string): boolean {
 const OPEN_TABLE_X = 2_560;
 const NO_LATTICE_REASON = "off the stud grid";
 const STUD = 20;
+const HOVER_STEPS_ON_ONE_PIECE = 24;
+const GLIDE_FRAME_MS = 16;
+const GLIDE_FRAMES = 120;
 const STUDLESS_SET = "10016-1";
 const BASEPLATE = "ldraw:3811@2";
 const USER_BRICK = "brick-2x4";
@@ -962,6 +974,11 @@ const PLASTIC_SYSTEM = "ldraw:53401";
 const PLASTIC_TRACK = trackToolId(PLASTIC_SYSTEM);
 const NINE_VOLT_BRUSH = "rebrickable-theme:236";
 const PLASTIC_BRUSH = "rebrickable-theme:66";
+const TWELVE_VOLT_SYSTEM = "ldraw:3240bc01";
+const TWELVE_VOLT_TRACK = trackToolId(TWELVE_VOLT_SYSTEM);
+const TWELVE_VOLT_BRUSH = "rebrickable-theme:234";
+const FOUR_AND_A_HALF_VOLT_SYSTEM = "ldraw:3228bc01";
+const FOUR_AND_A_HALF_VOLT_BRUSH = "rebrickable-theme:235";
 const DARK_GREY = 8;
 const DARK_GREY_9V_BRUSH = `${NINE_VOLT_BRUSH}@${DARK_GREY}`;
 const DARK_GREY_9V_TRACK = `${TRACK_ITEM_ID}@${DARK_GREY}`;
@@ -1160,7 +1177,7 @@ it("turns my own track module held a quarter turn off onto the laid 9V end one o
       at: [placement?.pose.x, placement?.pose.z],
       rot: placement?.pose.rot,
       trackJoins: placement?.trackJoins,
-      hint: toolHints(editor.snapshot()).detail,
+      hint: shownHint(editor.snapshot()).detail,
     };
   };
 
@@ -1216,7 +1233,7 @@ it("keeps my own plastic run where it's held beside a laid 9V run when its only 
     at: [placement?.pose.x, placement?.pose.z],
     rot: placement?.pose.rot,
     trackJoins: placement?.trackJoins,
-    hint: toolHints(editor.snapshot()).detail,
+    hint: shownHint(editor.snapshot()).detail,
   };
   editor.click(0, 0, 1);
 
@@ -1271,13 +1288,14 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     [TRACK_ITEM_ID, "Track: 9V · Dark Bluish Grey straights and R40 curves"],
     [DARK_GREY_9V_TRACK, "Track: 9V · Dark Grey straights and R40 curves"],
     [PLASTIC_TRACK, "Track: RC / Powered Up straights and R40 curves"],
+    [TWELVE_VOLT_TRACK, "Track: 12V straights and R40 curves"],
   ]);
   expect(brushes).toEqual([
     { label: "9V · Dark Bluish Grey", tool: TRACK_ITEM_ID, pieces: 7 },
     { label: "9V · Dark Grey", tool: DARK_GREY_9V_TRACK, pieces: 6 },
     { label: "RC / Powered Up", tool: PLASTIC_TRACK, pieces: 2 },
-    { label: "12V", tool: null, pieces: 0 },
-    { label: "4.5V", tool: null, pieces: 0 },
+    { label: "12V", tool: TWELVE_VOLT_TRACK, pieces: 2 },
+    { label: "4.5V", tool: null, pieces: 1 },
     { label: "Fx Bricks", tool: null, pieces: 2 },
   ]);
   expect(new Set(plastic.map((piece) => piece.ref))).toEqual(
@@ -1291,11 +1309,68 @@ it("draws an oval of 6-wide plastic track with the RC / Powered Up brush picked 
     { item: TRACK_ITEM_ID, status: "certified", active: false },
     { item: DARK_GREY_9V_TRACK, status: "certified", active: false },
     { item: PLASTIC_TRACK, status: "certified", active: true },
+    { item: TWELVE_VOLT_TRACK, status: "unverified", active: false },
   ]);
   expect(curves).toBeGreaterThan(0);
   expect(warnings).toEqual([]);
   expect(nineVolt.length).toBeGreaterThan(0);
   expect(new Set(nineVolt.map((piece) => piece.ref))).toEqual(new Set(["ldraw:74746"]));
+}, 120_000);
+
+it("draws a closed oval of 12V track with the 12V brush, from its straight and its curve though they are two systems, every end joined exactly, with smart track on and off", async () => {
+  const ovals = [];
+  for (const smart of [true, false]) {
+    const { editor, backend } = await startEditor([]);
+    editor.setSmartTrack(smart);
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.chooseTrackBrush(TWELVE_VOLT_BRUSH);
+    const tool = activeTool(editor);
+    drawOval(editor, backend, tool);
+    const laid = editor.dump().laidTrack;
+    const counts = editor.snapshot().track;
+    ovals.push({
+      smart: counts?.smart,
+      tool,
+      refs: new Set(laid.map((piece) => piece.ref)),
+      openEnds: counts?.openEnds,
+      unjoined: laid.length - (counts?.joins ?? 0),
+    });
+  }
+
+  expect(ovals).toEqual(
+    [true, false].map((smart) => ({
+      smart,
+      tool: TWELVE_VOLT_TRACK,
+      refs: new Set(["ldraw:3240bc01", "ldraw:3241ac01"]),
+      openEnds: 0,
+      unjoined: 0,
+    })),
+  );
+}, 120_000);
+
+it("lists the 4.5V straight under the 4.5V brush, which has no curve to draw with, and lays a run of it piece by piece at its open end, every piece joined to the next", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  const brush = editor
+    .snapshot()
+    .trackBrushes.find((choice) => choice.brush === FOUR_AND_A_HALF_VOLT_BRUSH);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${FOUR_AND_A_HALF_VOLT_SYSTEM}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  for (let more = 0; more < 3; more++) {
+    const east = editor.dump().trackEnds.toSorted((a, b) => b.xLdu - a.xLdu)[0];
+    if (!east) throw new Error("the run has no open end");
+    backend.aim(onLattice(east.xLdu) + END_OFFSET_LDU, onLattice(east.zLdu));
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  }
+  const laid = editor.dump().laidTrack;
+  const counts = editor.snapshot().track;
+
+  expect({ pieces: brush?.pieces, tool: brush?.tool }).toEqual({ pieces: 1, tool: null });
+  expect(laid.map((piece) => piece.ref)).toEqual(Array.from({ length: 4 }, () => "ldraw:3228bc01"));
+  expect({ openEnds: counts?.openEnds, joins: counts?.joins }).toEqual({ openEnds: 2, joins: 3 });
 }, 120_000);
 
 it("on a bundle published before track brushes, offers no system picker and a track tool for each system that draws, named from its pieces, lists every piece under its own system's tool, and draws a joined oval of 6-wide plastic track with that system's tool", async () => {
@@ -1774,6 +1849,91 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
 }, 240_000);
 
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
+const MY_PUSHED_TOGETHER_TRAIN = new URL(
+  "../../../import/test-data/my-pushed-together-train.mpd",
+  import.meta.url,
+);
+const BARE_NOSED_COACH_MAGNETS = ["ldraw:2959", "ldraw:70023"];
+
+async function myBareNosedCoach(): Promise<Uint8Array> {
+  const train = await readFile(MY_PUSHED_TOGETHER_TRAIN, "utf8");
+  const coach = train.slice(train.indexOf("0 FILE my-coach.ldr"));
+  const frontCoupler = /^1 0 (270|304) /u;
+  const bare = coach
+    .split("\n")
+    .filter((line) => !frontCoupler.test(line))
+    .join("\n");
+  return new TextEncoder().encode(bare.replaceAll("my-coach.ldr", "my-bare-nosed-coach.ldr"));
+}
+
+it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
+  const coachFile = "my-bare-nosed-coach.mpd";
+  const outsideParts = ["ldraw:2878", "ldraw:70720c01", ...BARE_NOSED_COACH_MAGNETS].map(
+    (part): OutsidePart => ({ file: coachFile, part }),
+  );
+  const sim = new InThreadSim();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts(outsideParts),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  const coachBytes = await myBareNosedCoach();
+  const coachImport = await container
+    .get(MODEL_IMPORTER)
+    .importText(coachFile, new TextDecoder().decode(coachBytes));
+  const magnets = BARE_NOSED_COACH_MAGNETS.map((part) => [
+    part,
+    coachImport.connectors[coachImport.partIds.indexOf(part)] ? "loaded" : "not loaded",
+  ]);
+  await editor.importModelFile({ name: coachFile, bytes: coachBytes });
+  const coach = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: "my-log-train.ldr", bytes: await readFile(MY_LOG_TRAIN) });
+  const logTrain = editor.snapshot().modelImport?.item ?? "";
+  const hold = async (item: string, x: number) => {
+    await chosen(editor, item);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const couples = editor.snapshot().hover?.couples ?? null;
+    const before = editor.snapshot().lastRefusal;
+    editor.click(0, 0, 0);
+    const after = editor.snapshot().lastRefusal;
+    return { couples, refused: after === before ? null : (after?.reason ?? null) };
+  };
+
+  const coachAlone = await hold(coach, 0);
+  const inFront = await hold(logTrain, 700);
+  const behind = await hold(logTrain, -700);
+  editor.chooseItem(null);
+  const trains = editor.snapshot().trains.map((train) => train.label);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const running = play.snapshot().trains.map((train) => train.vehicles);
+  play.stop();
+
+  expect(magnets).toEqual(BARE_NOSED_COACH_MAGNETS.map((part) => [part, "loaded"]));
+  expect({ coachAlone, inFront, behind }).toEqual({
+    coachAlone: { couples: null, refused: null },
+    inFront: {
+      couples: null,
+      refused:
+        "my-bare-nosed-coach.mpd has no coupler at its front, so my-log-train.ldr can't couple in front of it.",
+    },
+    behind: { couples: { end: "rear", train: "my-bare-nosed-coach.mpd" }, refused: null },
+  });
+  expect({ trains, running }).toEqual({ trains: ["my-bare-nosed-coach.mpd + 1"], running: [3] });
+}, 240_000);
 
 it("lists every vehicle of a train under Rolling stock, a set's locomotive and the user's own two-wagon log train coupled behind it alike: in the world, in a selection of the train and in a plan it stands in, whose Rebrickable export then matches the world's, and not in a plan away from it", async () => {
   const { editor, backend, container, catalog } = await startEditor(
@@ -3586,6 +3746,231 @@ describe("groups", () => {
       selected: brick,
       next: baseplate,
       back: brick,
+    });
+  }, 240_000);
+
+  it("zooms toward the surface under the pointer: over a user's own tower of bricks, a Ctrl+wheel notch through the input controller moves the orbit target toward the tower's top by the zoom's own factor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const [topX = 0, topY = 0, topZ = 0] = top;
+    const before = camera.savedView();
+    input.wheel({
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      ctrlKey: true,
+      altKey: false,
+      eventTimeMs: 0,
+      ndcX: 0,
+      ndcY: 0,
+    });
+    const after = camera.savedView();
+    const scale = after.distance / before.distance;
+
+    expect({ found, raised: topY > 3 * PLATE_LDU, zoomedIn: scale < 1 }).toEqual({
+      found: true,
+      raised: true,
+      zoomedIn: true,
+    });
+    expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+    expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
+  }, 240_000);
+
+  it("zooms toward the surface under the pointer on a plain wheel notch: over a user's own tower of bricks, the notch's glide, stepped through camera.frame until it settles, moves the orbit target toward the tower's top by the zoom's own factor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const [topX = 0, topY = 0, topZ = 0] = top;
+    camera.frame(0);
+    const before = camera.savedView();
+    input.wheel({
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      ctrlKey: false,
+      altKey: false,
+      eventTimeMs: 0,
+      ndcX: 0,
+      ndcY: 0,
+    });
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const after = camera.savedView();
+    camera.frame((GLIDE_FRAMES + 1) * GLIDE_FRAME_MS);
+    const scale = after.distance / before.distance;
+
+    expect({
+      found,
+      raised: topY > 3 * PLATE_LDU,
+      zoomedIn: scale < 1,
+      settled: camera.matchesView(after),
+    }).toEqual({ found: true, raised: true, zoomedIn: true, settled: true });
+    expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+    expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
+  }, 240_000);
+
+  it("centres on the surface under the pointer with C, as a framing the user asked for: over a user's own tower of bricks, the view's target moves to the tower's top under the pointer and Follow is told the user took the view", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    editor.pointerMove(0, 0);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    let framings = 0;
+    camera.subscribeFraming(() => framings++);
+    camera.frame(0);
+    input.run("centre", 0);
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const target = camera.target();
+
+    expect({
+      found,
+      raised: (top[1] ?? 0) > 3 * PLATE_LDU,
+      framings,
+      targetX: target.x,
+      targetZ: target.z,
+    }).toEqual({
+      found: true,
+      raised: true,
+      framings: 1,
+      targetX: top[0],
+      targetZ: top[2],
+    });
+  }, 240_000);
+
+  it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const surface = new Float64Array(3);
+    const hovered = (at: Ground) => {
+      backend.aim(...at);
+      editor.pointerMove(0, 0);
+      return {
+        pick: editor.snapshot().hoverPick,
+        outlines: backend.hoverBoxes,
+        surface: editor.surfaceAt(0, 0, surface) ? Math.round(surface[1] ?? 0) : null,
+      };
+    };
+    const onPlate = hovered(onBaseplate);
+    const onTrack = hovered([0, 0]);
+    const bare = hovered([3000, 3000]);
+    layers.setLocked(scenery, true);
+    const locked = hovered(onBaseplate);
+    layers.setLocked(scenery, false);
+    hovered(onBaseplate);
+    editor.chooseItem(baseplate);
+    const held = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    editor.chooseItem(null);
+    backend.aim(...onBaseplate);
+    editor.pointerMove(0, 0);
+    editor.pointerLeave();
+    const left = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect({
+      onPlate: { pick: onPlate.pick, outlines: onPlate.outlines, found: onPlate.surface !== null },
+      onTrack: {
+        isTrack: onTrack.pick?.startsWith("track") ?? false,
+        outlines: onTrack.outlines,
+        onTop: (onTrack.surface ?? 0) > 0,
+      },
+      bare,
+      locked: { pick: locked.pick, outlines: locked.outlines },
+      held,
+      left,
+    }).toEqual({
+      onPlate: { pick: baseplate, outlines: 1, found: true },
+      onTrack: { isTrack: true, outlines: 1, onTop: true },
+      bare: { pick: null, outlines: 0, surface: null },
+      locked: { pick: null, outlines: 0 },
+      held: { pick: null, outlines: 0 },
+      left: { pick: null, outlines: 0 },
+    });
+  }, 240_000);
+
+  it("keeps the hover outline without building anything while the pointer stays on one member in Select: no Set and no typed array per move, and a move onto another member outlines that one", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const hoverAt = ([x, z]: Ground) => {
+      backend.aim(x, z);
+      input.hover(0, 0);
+    };
+    hoverAt([0, 0]);
+    const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
+      for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
+    });
+    const stayed = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    hoverAt(onBaseplate);
+    const moved = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect(onTrack.pick?.startsWith("track") ?? false).toBe(true);
+    expect({ built, stayed, moved }).toEqual({
+      built: 0,
+      stayed: onTrack,
+      moved: { pick: baseplate, outlines: 1 },
     });
   }, 240_000);
 
@@ -11429,6 +11814,84 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
+
+const MY_PINNED_MODULE_AT = 320;
+const MY_MODULES_JOINED_AT = MY_PINNED_MODULE_AT + 32 * STUD;
+
+function connectorKind({ gender, sections }: ConnectorKindView): string {
+  return `${gender} ${sections.map(({ profile }) => profile).join("-")}`;
+}
+
+function heldMates(placement: PlacementHover | null | undefined) {
+  return {
+    joints: placement?.joints ?? 0,
+    mates: (placement?.mates ?? []).map((mate) => ({
+      held: connectorKind(mate.kind),
+      partners: mate.partnerKinds.map(connectorKind),
+      connectors: mate.connectors,
+      joints: mate.joints,
+      placed: mate.partners.map(({ label, pose }) => `${label} at ${pose.x},${pose.z}`),
+    })),
+  };
+}
+
+it("joins a user's pinless module onto the pins of a user's pinned module that an opened world brought in while the pinless one was already held, at the pose it takes when the world was opened first", async () => {
+  const authoring = await startConnectingEditor();
+  const pinned = await importUserFile(authoring.editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
+  await placer(authoring.editor, authoring.backend)(
+    pinned,
+    MY_PINNED_MODULE_AT,
+    MY_PINNED_MODULE_AT,
+  );
+  const { bytes } = await authoring.editor.exportWorld();
+  const joinedAfter = async (
+    beforeOpening: (editor: IEditor, backend: AimedBackend, pinless: string) => Promise<void>,
+  ) => {
+    const { editor, backend, frame } = await startConnectingEditor();
+    const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+    await beforeOpening(editor, backend, pinless);
+    expect(await editor.importWorld(bytes)).toBe(true);
+    await chosen(editor, pinless);
+    backend.aim(MY_MODULES_JOINED_AT + STUD, MY_PINNED_MODULE_AT);
+    editor.pointerMove(0, 0);
+    const atClick = heldMates((await settledHover(editor, frame))?.placement);
+    editor.click(0, 0, 0);
+    return { pinless, atClick, poses: posesOf(editor) };
+  };
+
+  const openedFirst = await joinedAfter(async () => {});
+  const heldFirst = await joinedAfter(async (editor, backend, pinless) => {
+    await chosen(editor, pinless);
+    backend.aim(-MY_MODULES_JOINED_AT, -MY_MODULES_JOINED_AT);
+    editor.pointerMove(0, 0);
+  });
+
+  const joined = {
+    atClick: {
+      joints: 2,
+      mates: [
+        {
+          held: "female round-round-round",
+          partners: ["male round-round-flare"],
+          connectors: 2,
+          joints: 2,
+          placed: [`my-pinned-module.ldr at ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT}`],
+        },
+      ],
+    },
+    poses: [
+      `${pinned} ${MY_PINNED_MODULE_AT},${MY_PINNED_MODULE_AT} y0`,
+      `${heldFirst.pinless} ${MY_MODULES_JOINED_AT},${MY_PINNED_MODULE_AT} y0`,
+    ].toSorted(),
+  };
+  expect({
+    openedFirst: { atClick: openedFirst.atClick, poses: openedFirst.poses },
+    heldFirst: { atClick: heldFirst.atClick, poses: heldFirst.poses },
+  }).toEqual({
+    openedFirst: joined,
+    heldFirst: joined,
+  });
+}, 120_000);
 const MY_BRIDGE_PLATE = moduleFile("my-bridge-plate.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"]);
 const SEAM_ROW_Z = [320, 1600] as const;
 
@@ -12425,17 +12888,18 @@ const OVERLAP_REFUSED = {
     detail: expect.stringContaining("overlaps 3811 Baseplate 32 x 32"),
   },
 };
+const GROWS_THE_TABLE = "Past the table's edge: the table grows to take it";
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+  hint: { tone: "place", detail: `Magnetic · 0° · Click replaces 1 plate · ${GROWS_THE_TABLE}` },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0°" },
+  hint: { tone: "place", detail: `Magnetic · 0° · ${GROWS_THE_TABLE}` },
 };
 const SEATED_ON_STUDS = {
   ...PLACED_BESIDE,
@@ -12483,7 +12947,7 @@ it.each([
     editor.pointerMove(0, 0);
     const ghostRefusal = (await settledHover(editor, frame))?.refusal ?? null;
     const ghostTone = backend.verdict?.tone ?? null;
-    const { tone, detail } = toolHints(editor.snapshot());
+    const { tone, detail } = shownHint(editor.snapshot());
     const outcome = await place(held, at[0], at[1]);
 
     expect({ outcome, ghostRefusal, ghostTone, hint: { tone, detail } }).toEqual(expected);
@@ -12505,7 +12969,7 @@ it("says what mates when a set is held over a user's own baseplate file, which i
   await chosen(editor, SET);
   backend.aim(0, -320);
   editor.pointerMove(0, 0);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
 
   expect({ ghost: backend.verdict?.tone, hint: { tone, detail } }).toEqual({
     ghost: "mates",
@@ -12605,7 +13069,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
   const sliced = await setTwoStudsIntoSet();
   const clock = slowClock();
   const shown = () => {
-    const { tone, detail, busy, waiting, speech } = toolHints(sliced.editor.snapshot());
+    const { tone, detail, busy, waiting, speech } = shownHint(sliced.editor.snapshot());
     return {
       settled: sliced.editor.snapshot().hover?.placement?.settled,
       ghost: sliced.backend.verdict,
@@ -12626,7 +13090,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
           tone: "place",
           detail: "Magnetic · 0°",
           busy: true,
-          waiting: "Finding a fit…",
+          waiting: null,
           verdict: null,
         },
       },
@@ -12841,7 +13305,7 @@ async function myModuleOverFourPlates() {
     backend.aim(0, 0);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
-    return toolHints(editor.snapshot()).detail;
+    return shownHint(editor.snapshot()).detail;
   };
   return { ...started, module, place, hintAtCentre };
 }
@@ -13030,7 +13494,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   const verdictHere = async () => {
     const hover = await settledHover(editor, frame);
     return {
-      hint: toolHints(editor.snapshot()).detail,
+      hint: shownHint(editor.snapshot()).detail,
       accepted: hover?.placement?.accepted ?? null,
       refusal: hover?.refusal ?? null,
     };
@@ -13212,7 +13676,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     backend.aim(x, CHAIN_ROW_Z);
     editor.pointerMove(0, 0);
     const pose = (await settledHover(editor, frame))?.placement?.pose;
-    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+    return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
   };
 
   const first = await offered(1600);
@@ -13379,7 +13843,7 @@ it.each([
       backend.aim(x, z);
       editor.pointerMove(0, 0);
       const pose = (await settledHover(editor, frame))?.placement?.pose;
-      return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+      return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
     };
 
     const beyondReach = await hovered(100, 0);
@@ -13436,7 +13900,7 @@ it("says how many of a held module's track ends join, from the same exact test l
     backend.aim(x, z);
     editor.pointerMove(0, 0);
     const pose = (await settledHover(editor, frame))?.placement?.pose;
-    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+    return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
   };
 
   const flush = await heldAt(MODULE_LDU, 0);
@@ -13448,7 +13912,9 @@ it("says how many of a held module's track ends join, from the same exact test l
   expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
     flush: {
       at: [MODULE_LDU, 0],
-      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · Past the table's edge: the table grows to take it$/u,
+      ),
     },
     besidePlain: {
       at: [MODULE_LDU, 2 * MODULE_LDU],
@@ -13470,7 +13936,7 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
   const lifts = (hover?.placement?.lifts ?? []).map(
     ({ item, pose }) => `${item} ${pose.x},${pose.z}`,
   );
@@ -13546,7 +14012,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   const hit = (await settledHover(editor, frame))?.placement?.hit;
-  const hint = toolHints(editor.snapshot()).detail;
+  const hint = shownHint(editor.snapshot()).detail;
   editor.chooseItem(null);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
 
@@ -14135,7 +14601,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     backend.aim(640, 0);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
-    const held = toolHints(editor.snapshot()).detail;
+    const held = shownHint(editor.snapshot()).detail;
     await place(neighbour, 640, 0);
     pinned.push({ held, placed: posesOf(editor).length, moves: await seamMoves() });
     editor.undo(0);
@@ -14798,14 +15264,12 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
     acrossTheSeam: {
       tone: "caution",
-      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      detail: "Magnetic · 0°",
       chip: ["would stand across a table seam"],
     },
     overTheEdge: {
       tone: "caution",
-      detail: expect.stringMatching(
-        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
-      ),
+      detail: "Magnetic · 0°",
       chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
     },
   });
@@ -14905,7 +15369,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settledHover(editor, frame);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
 
   expect({ tone, detail }).toEqual({
     tone: "caution",
@@ -17767,6 +18231,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   }
   setSelectionBoxes(...args: Parameters<ISceneBackend["setSelectionBoxes"]>): void {
     this.three.setSelectionBoxes(...args);
+  }
+  setHoverBoxes(...args: Parameters<ISceneBackend["setHoverBoxes"]>): void {
+    this.three.setHoverBoxes(...args);
   }
   setMarkers(...args: Parameters<ISceneBackend["setMarkers"]>): void {
     this.three.setMarkers(...args);
@@ -23961,7 +24428,7 @@ class SharedWorldLocks implements IWorldLocks {
 }
 
 async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
-  const { editor, container } = await startEditor(
+  const { editor, backend, container } = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
     [USER_BRICK],
@@ -23975,6 +24442,7 @@ async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
   );
   return {
     editor,
+    backend,
     plans: container.get(PLAN_SERVICE),
     saves: container.get(WORLD_SAVES),
     sheetSets: container.get(SHEET_SETS),
@@ -24395,6 +24863,60 @@ it("follows the saves of another tab that holds the world a tab opens as it star
   await vi.waitFor(() => expect(plans.plans().map((plan) => plan.id)).toEqual([holderPlan]), {
     timeout: 10_000,
   });
+}, 120_000);
+
+const LAID_STRAIGHT = `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`;
+const LAID_CROSSING = `${TRACK_PIECE_PREFIX}${NINE_VOLT_CROSSING}`;
+
+it("outlines, under a read-only tab's still pointer, the piece the holding tab laid in place of the one it pointed at, once that tab's save reloads the world", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  const holderSaved = () =>
+    vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+  const layAtOrigin = (item: string) => {
+    holder.editor.chooseItem(item);
+    holder.backend.aim(0, 0);
+    holder.editor.pointerMove(0, 0);
+    holder.editor.click(0, 0, 0);
+    holder.editor.chooseItem(null);
+  };
+  const hoveredAtOrigin = (tab: Awaited<ReturnType<typeof anotherTab>>) => {
+    tab.backend.aim(0, 0);
+    tab.editor.pointerMove(0, 0);
+    return { pick: tab.editor.snapshot().hoverPick, outline: tab.backend.hoverOutline };
+  };
+  layAtOrigin(LAID_STRAIGHT);
+  await holderSaved();
+  const reader = await anotherTab(origin, locks);
+  const opened = await reader.editor.openWorld(held);
+  const readOnly = reader.session.view().readOnly;
+  const beforeSave = hoveredAtOrigin(reader);
+
+  holder.backend.aim(0, 0);
+  holder.editor.click(0, 0, 0);
+  holder.editor.deleteSelection(0);
+  layAtOrigin(LAID_CROSSING);
+  const holderSees = hoveredAtOrigin(holder);
+  await holderSaved();
+  await vi.waitFor(() =>
+    expect(reader.editor.dump().laidTrack.map(({ ref }) => ref)).toEqual([NINE_VOLT_CROSSING]),
+  );
+  reader.editor.pointerMove(0, 0);
+  const afterSave = {
+    pick: reader.editor.snapshot().hoverPick,
+    outline: reader.backend.hoverOutline,
+  };
+
+  expect({ opened, readOnly, before: beforeSave.pick, holder: holderSees.pick }).toEqual({
+    opened: true,
+    readOnly: true,
+    before: LAID_STRAIGHT,
+    holder: LAID_CROSSING,
+  });
+  expect(holderSees.outline).not.toEqual(beforeSave.outline);
+  expect(afterSave).toEqual(holderSees);
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
@@ -30312,6 +30834,36 @@ describe("the showcase view, through the input controller", () => {
       mode: "select",
       cursor: null,
       tables: drawn,
+    });
+  }, 240_000);
+
+  it("offers a pick cursor over a placement while editing, none in the showcase view, where a click picks nothing, and leaves the table tool's press to its own resize cursor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(null);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 1280);
+    input.hover(0, 0);
+    const editing = input.snapshot().cursor;
+
+    pressKey(input, "h");
+    const showcase = input.snapshot().cursor;
+    pressKey(input, "Escape");
+    const left = input.snapshot().cursor;
+    editor.setTableTool(true);
+    input.hover(0, 0);
+    const tableTool = { cursor: input.snapshot().cursor, table: input.snapshot().tableCursor };
+
+    expect({ editing, showcase, left, tableTool }).toEqual({
+      editing: "pick",
+      showcase: null,
+      left: "pick",
+      tableTool: { cursor: null, table: "crosshair" },
     });
   }, 240_000);
 

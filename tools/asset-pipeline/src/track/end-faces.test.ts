@@ -78,6 +78,28 @@ writePart(
     "1 2 400 8 -140 1 0 0 0 1 0 0 0 1 3811.dat",
   ],
 );
+writePart(
+  "user-12v-section",
+  "User-made 12V straight: two slotted rails, two sleepers and an insert",
+  [
+    "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+    "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+    "1 8 0 16 0 0 0 1 0 1 0 -1 0 0 4166a.dat",
+    "1 8 -160 16 0 0 0 1 0 1 0 -1 0 0 4166a.dat",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3240b.dat",
+  ],
+);
+writePart(
+  "user-12v-turned",
+  "User-made part: the user's 12V straight turned a quarter, off the origin",
+  ["1 16 400 0 -100 0 0 1 0 1 0 -1 0 0 user-12v-section.dat"],
+);
+writePart("user-4v5-straight", "User-made 4.5V straight: two slotted rails on two sleepers", [
+  "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+  "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+  "1 8 0 16 0 0 0 1 0 1 0 -1 0 0 4166a.dat",
+  "1 8 -160 16 0 0 0 1 0 1 0 -1 0 0 4166a.dat",
+]);
 writePart("user-printed-offset", "Hand-built part: a 9V straight placed at a 3-decimal offset", [
   "1 16 10.125 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
 ]);
@@ -112,6 +134,24 @@ describe("track ends from end faces", () => {
       { x: 300, z: 20, facing: [0, 1] },
       { x: 500, z: -300, facing: [0, -1] },
       { x: 500, z: 20, facing: [0, 1] },
+    ]);
+  });
+
+  it("find a user-made 12V straight's ends where its rails end, not at the sleeper a stud past them, however it is turned", () => {
+    expect(ends("user-12v-section")).toEqual([
+      { x: -160, z: 0, facing: [-1, 0] },
+      { x: 160, z: 0, facing: [1, 0] },
+    ]);
+    expect(ends("user-12v-turned")).toEqual([
+      { x: 400, z: -260, facing: [0, -1] },
+      { x: 400, z: 60, facing: [0, 1] },
+    ]);
+  });
+
+  it("find a user-made 4.5V straight's ends at the faces its two rails end in, with nothing across the midline", () => {
+    expect(ends("user-4v5-straight")).toEqual([
+      { x: -160, z: 0, facing: [-1, 0] },
+      { x: 160, z: 0, facing: [1, 0] },
     ]);
   });
 
