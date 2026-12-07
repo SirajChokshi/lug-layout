@@ -7,16 +7,23 @@ import { byCodePoints } from "../code-point-order.ts";
 import { modelStructure, parseLdraw, subfileReferences } from "../ldraw/parse.ts";
 
 export const STARTER_INPUTS_PIN = "tools/asset-pipeline/starter-inputs.json";
+export const STARTER_OUTSIDE_PARTS = "tools/asset-pipeline/starter-outside-parts.json";
 export const STARTERS_DIRECTORY = "apps/web/starters";
 
 const IMPORTS_DIRECTORY = "imports";
 const SEARCH_DIRECTORIES = ["parts/", "p/"] as const;
+const PART_DIRECTORY = "parts/";
+const LDRAW_NAMESPACE = "ldraw:";
+const DAT_SUFFIX = /\.dat$/iu;
 
 export const StarterInputsPin = v.strictObject({
   source: GithubMirror,
   files: v.record(v.string(), Sha256Hex),
 });
 export type StarterInputsPin = v.InferOutput<typeof StarterInputsPin>;
+
+export const StarterOutsideParts = v.record(v.string(), v.array(v.string()));
+export type StarterOutsideParts = v.InferOutput<typeof StarterOutsideParts>;
 
 export interface StarterImport {
   readonly path: string;
@@ -66,6 +73,22 @@ export function starterReferences(imports: ReadonlyArray<StarterImport>): Readon
     }
   }
   return [...references].toSorted(byCodePoints);
+}
+
+export function starterOutsideParts(
+  imports: ReadonlyArray<StarterImport>,
+  libraryFiles: ReadonlySet<string>,
+  bundleParts: ReadonlySet<string>,
+): StarterOutsideParts {
+  const outside: Record<string, string[]> = {};
+  for (const { path, text } of imports) {
+    const parts = modelStructure(text)
+      .parts.filter((reference) => libraryFiles.has(PART_DIRECTORY + reference))
+      .map((reference) => LDRAW_NAMESPACE + reference.replace(DAT_SUFFIX, ""))
+      .filter((part) => !bundleParts.has(part));
+    if (parts.length > 0) outside[path] = [...new Set(parts)].toSorted(byCodePoints);
+  }
+  return outside;
 }
 
 interface Closure {

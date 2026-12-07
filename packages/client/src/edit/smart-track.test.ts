@@ -40,6 +40,7 @@ import {
   type TrackInstances,
 } from "../connect/model-track-ends.ts";
 import {
+  declareOutsideParts,
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
@@ -65,6 +66,8 @@ const SMART_OFF_GOLDEN = new URL(
   import.meta.url,
 );
 const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
+const USERS_MILS_CORNER_FILE = "my-mils-corner.ldr";
+const USERS_MILS_CORNER_DECK = "ldraw:91405";
 const USERS_YARD_FILE = "my-twin-line-yard.ldr";
 const USERS_SIDING_FILE = "my-six-wide-siding.ldr";
 const USERS_SIDING = [
@@ -469,7 +472,10 @@ async function usersYardLaid(layout: TrackDrawing): Promise<number> {
 async function usersMilsCornerLaid(layout: TrackDrawing): Promise<number> {
   const heights = laidFrom(
     layout,
-    await importedInstances("my-mils-corner.ldr", await readFile(USERS_MILS_CORNER, "utf8")),
+    await importedInstances(
+      declareOutsideParts(USERS_MILS_CORNER_FILE, [USERS_MILS_CORNER_DECK]),
+      await readFile(USERS_MILS_CORNER, "utf8"),
+    ),
   );
   return Math.max(...heights);
 }
