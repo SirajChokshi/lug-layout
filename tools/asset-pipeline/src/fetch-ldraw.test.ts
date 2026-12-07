@@ -1,5 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -24,8 +34,8 @@ const SOURCE = {
 const INCLUDER = "parts/includer.dat";
 const INCLUDER_TEXT = "0 !LDCAD SNAP_INCL [ref=Target.dat]\n";
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+function sha256(content: string | Uint8Array): string {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 const directory = mkdtempSync(join(tmpdir(), "connectivity-"));
@@ -87,6 +97,7 @@ describe("verifyConnectivity", () => {
   });
 });
 
+const OWNER_ID = "00000000-0000-4000-8000-000000000001";
 const PRESENT = "parts/3001.dat";
 const PRESENT_TEXT = "0 Brick 2 x 4\n";
 const MISSING = "parts/3003.dat";
@@ -94,6 +105,8 @@ const MISSING_TEXT = "0 Brick 2 x 2\n";
 const UNPINNED = "parts/3002.dat";
 const LOCK = { [PRESENT]: sha256(PRESENT_TEXT), [MISSING]: sha256(MISSING_TEXT) };
 const NOT_FOUND = 404;
+const ARCHIVE = "ldraw-parts.tar.gz";
+const ARCHIVE_BYTES = 16 * 1024 * 1024;
 
 function rawUrl(path: string): string {
   return `https://raw.githubusercontent.com/${SOURCE.repo}/${SOURCE.commit}/${path}`;
@@ -122,6 +135,12 @@ function serving(answers: Readonly<Record<string, ReadonlyArray<number | string>
     log: () => {},
   };
   return { network, requested, sleeps };
+}
+
+function exitedPid(): number {
+  const { pid } = spawnSync(process.execPath, ["-e", ""]);
+  if (pid === undefined) throw new Error("could not start node");
+  return pid;
 }
 
 function memoryFiles(entries: Readonly<Record<string, string>>): LdrawFiles {
@@ -309,6 +328,25 @@ describe("restoreFiles", () => {
     });
   });
 
+  it("prunes the staged download an exited restore left, and keeps a running restore's", async () => {
+    const cache = cacheDirectory();
+    const exited = `3003.dat.writing-${exitedPid()}-${OWNER_ID}`;
+    const running = `3003.dat.writing-${process.pid}-${OWNER_ID}`;
+    for (const name of [exited, running]) writeFileSync(join(cache, "parts", name), "partial");
+
+    const result = await restoreFiles(
+      SOURCE,
+      LOCK,
+      cache,
+      serving({ [rawUrl(MISSING)]: [MISSING_TEXT] }).network,
+    );
+
+    expect({ result, parts: readdirSync(join(cache, "parts")).toSorted() }).toEqual({
+      result: { present: 1, downloaded: 1, pruned: 2 },
+      parts: [running, "3001.dat", "3003.dat"].toSorted(),
+    });
+  });
+
   it.each([
     {
       upstream: "answers 404",
@@ -334,6 +372,41 @@ describe("restoreFiles", () => {
       }).toEqual({ requested: [rawUrl(MISSING)], sleeps: [], written: false });
     },
   );
+
+  it("never shows a reader part of a pinned archive while a second restore of it, begun into an empty directory before the first finished, writes it again", async () => {
+    const cache = mkdtempSync(join(tmpdir(), "restore-race-"));
+    restored.push(cache);
+    const archive = new Uint8Array(ARCHIVE_BYTES).map((_, index) => index % 251);
+    const lock = { [ARCHIVE]: sha256(archive) };
+    const { promise: secondMayDownload, resolve: downloadSecond } = Promise.withResolvers<void>();
+    const first = serving({}).network;
+    const second: RetryingFetch = {
+      ...first,
+      fetch: async () => {
+        await secondMayDownload;
+        return new Response(archive);
+      },
+    };
+    const target = join(cache, ARCHIVE);
+
+    const secondRestore = restoreFiles(SOURCE, lock, cache, second);
+    await restoreFiles(SOURCE, lock, cache, { ...first, fetch: async () => new Response(archive) });
+    const sizes: number[] = [];
+    const restoring = { again: true };
+    const reader = (async () => {
+      while (restoring.again) sizes.push(await stat(target).then(({ size }) => size));
+    })();
+    downloadSecond();
+    await secondRestore;
+    restoring.again = false;
+    await reader;
+
+    expect({
+      partial: sizes.filter((size) => size !== ARCHIVE_BYTES),
+      restored: sha256(readFileSync(target)),
+      files: readdirSync(cache),
+    }).toEqual({ partial: [], restored: lock[ARCHIVE], files: [ARCHIVE] });
+  });
 });
 
 describe("verifyOmrErrata", () => {
