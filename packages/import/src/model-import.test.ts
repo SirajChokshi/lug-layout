@@ -21,6 +21,7 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import {
   AXIS_NEG_Y,
   AXIS_POS_Y,
@@ -39,7 +40,8 @@ import {
 } from "@brr/domain";
 import type { ModelErratum, ModelFile, NotDrawnSection } from "@brr/schema/bundle";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BrickCompiler, type CompileRequest } from "./brick-compiler.ts";
+import { BakeCache } from "./bake-cache.ts";
+import { BrickCompiler, type BakeRequest, type CompileRequest } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
 import { LdrawMirror, type FetchFunction } from "./ldraw-mirror.ts";
@@ -47,6 +49,7 @@ import {
   ModelImportEngine,
   type IBakeHelper,
   type ImportResult,
+  type PartConnectorSource,
   type PartResolution,
   type PlacedImport,
   type PlacementListener,
@@ -141,6 +144,7 @@ interface BundledModel {
     readonly phase: readonly [number, number];
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
     readonly framed?: true;
+    readonly seatOffset?: readonly [number, number];
   } | null;
   readonly cover: {
     readonly studs: number;
@@ -217,7 +221,11 @@ async function reactorHelpers(count: number): Promise<ReadonlyArray<IBakeHelper>
   return Array.from({ length: count }, (): IBakeHelper => {
     const reactor = new BrickCompiler(module);
     return {
-      bake: async (request, library, records) => reactor.bake(request, library, records),
+      bake: async (request, library, records) => ({
+        outcome: reactor.bake(request, library, records),
+        cached: false,
+        fresh: null,
+      }),
     };
   });
 }
@@ -231,7 +239,11 @@ const crashingHelper: IBakeHelper = {
 const silentHelper: IBakeHelper = { bake: () => new Promise(() => undefined) };
 
 const outOfSyncHelper: IBakeHelper = {
-  bake: async (_, library) => ({ status: "need", paths: [...library.files.keys()].slice(0, 1) }),
+  bake: async (_, library) => ({
+    outcome: { status: "need", paths: [...library.files.keys()].slice(0, 1) },
+    cached: false,
+    fresh: null,
+  }),
 };
 
 interface ImportOptions {
@@ -243,7 +255,9 @@ interface ImportOptions {
   readonly customFiles?: ReadonlyArray<CustomSource>;
   readonly withoutPrimitiveTable?: boolean;
   readonly glyphs?: PlanGlyphCache;
+  readonly bakes?: BakeCache;
   readonly track?: boolean;
+  readonly connectors?: PartConnectorSource;
 }
 
 async function importWith(
@@ -259,7 +273,9 @@ async function importWith(
     customFiles = [],
     withoutPrimitiveTable = false,
     glyphs,
+    bakes,
     track = false,
+    connectors,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
@@ -270,12 +286,13 @@ async function importWith(
   const engine = new ModelImportEngine(
     compiler ?? (await bundleCompiler()),
     new LdrawMirror(manifest.source, fetchUrl),
-    bundleConnectors(manifest),
+    connectors ?? bundleConnectors(manifest),
     null,
     () => 0,
     helpers,
     shadowLibrary ?? null,
     glyphs ?? null,
+    bakes ?? null,
   );
   const job = {
     fileName,
@@ -1303,6 +1320,242 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+it(
+  "bakes afresh, the same as with no cache, when the bake cache hands back bytes that aren't a bake reply",
+  async () => {
+    const text = [
+      "0 a brick on a plate beside a slope",
+      "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3034.dat",
+      "1 1 60 0 0 1 0 0 0 1 0 0 0 1 3040b.dat",
+      "",
+    ].join("\n");
+    const unreadable: IByteCache = {
+      get: async () => new Uint8Array([0, 0, 0, 9, 1, 2]),
+      put: async () => undefined,
+    };
+
+    const plain = await importWith(pinnedMirror, "brick-on-plate.ldr", text);
+    const cached = await importWith(pinnedMirror, "brick-on-plate.ldr", text, {
+      bakes: new BakeCache("brick-compile.wasm", unreadable),
+    });
+
+    expect(plain.bake?.studCover.studs).toBeGreaterThan(0);
+    expect(cached.report.bakeShards).toBeGreaterThan(0);
+    expect(cached.report.bakeShardsFromCache).toBe(0);
+    expect(cached.bake).toEqual(plain.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const BRICK_ON_PLATE = [
+  "0 a brick on a plate beside a slope",
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3034.dat",
+  "1 1 60 0 0 1 0 0 0 1 0 0 0 1 3040b.dat",
+  "",
+].join("\n");
+const RECORDED_COMPILE_MS = 2_000;
+const HELPERS_HELD_MS = 8_000;
+const ONE_LDU_SIXTEENTHS = 16;
+const TABLE_STEP_LDU = 8;
+
+function memoryCache(): { readonly cache: IByteCache; readonly store: Map<string, Uint8Array> } {
+  const store = new Map<string, Uint8Array>();
+  return {
+    store,
+    cache: {
+      get: async (key) => store.get(key),
+      put: async (key, bytes) => {
+        store.set(key, bytes);
+      },
+    },
+  };
+}
+
+function recordingCompileMs(reply: Uint8Array, compileMs: number): Uint8Array {
+  const headerLength = new DataView(reply.buffer, reply.byteOffset).getUint32(0, true);
+  const header = JSON.parse(new TextDecoder().decode(reply.subarray(4, 4 + headerLength)));
+  const json = new TextEncoder().encode(
+    JSON.stringify({ ...header, phases: { ...header.phases, compileMs } }),
+  );
+  const rest = reply.subarray(4 + headerLength);
+  const rewritten = new Uint8Array(4 + json.length + rest.length);
+  new DataView(rewritten.buffer).setUint32(0, json.length, true);
+  rewritten.set(json, 4);
+  rewritten.set(rest, 4 + json.length);
+  return rewritten;
+}
+
+it(
+  "gives bake helpers that missed the cache the bake time a reopen's cached primary shards recorded, so they aren't cut short",
+  async () => {
+    const module = await compilerModule();
+    const { cache, store } = memoryCache();
+    const helpersAfter = (held: Promise<void>): ReadonlyArray<IBakeHelper> =>
+      Array.from({ length: 2 }, (): IBakeHelper => {
+        const reactor = new BrickCompiler(module);
+        return {
+          bake: async (request, library, records) => {
+            await held;
+            return { outcome: reactor.bake(request, library, records), cached: false, fresh: null };
+          },
+        };
+      });
+    const first = await importWith(pinnedMirror, "brick-on-plate.ldr", BRICK_ON_PLATE, {
+      compiler: new BrickCompiler(module),
+      helpers: helpersAfter(Promise.resolve()),
+      bakes: new BakeCache("compiler", cache),
+    });
+    for (const [key, reply] of store)
+      store.set(key, recordingCompileMs(reply, RECORDED_COMPILE_MS));
+    const keptByTheFirst = store.size;
+    const held = new Promise<void>((resolve) => setTimeout(resolve, HELPERS_HELD_MS));
+
+    const reopened = await importWith(pinnedMirror, "brick-on-plate.ldr", BRICK_ON_PLATE, {
+      compiler: new BrickCompiler(module),
+      helpers: helpersAfter(held),
+      bakes: new BakeCache("compiler", cache),
+    });
+
+    expect({
+      firstHelpersFailed: first.report.bakeHelpersFailed,
+      shards: reopened.report.bakeShards,
+      fromCache: reopened.report.bakeShardsFromCache,
+      helpersFailed: reopened.report.bakeHelpersFailed,
+    }).toEqual({ firstHelpersFailed: 0, shards: 4, fromCache: keptByTheFirst, helpersFailed: 0 });
+    expect(reopened.bake).toEqual(first.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "misses the bake cache when the pinned library, the library bake records offered, one connector face or one header input differs",
+  async () => {
+    const module = await compilerModule();
+    const asked: Array<Parameters<BrickCompiler["bakeWithReply"]>> = [];
+    class AskedCompiler extends BrickCompiler {
+      override bakeWithReply(
+        ...args: Parameters<BrickCompiler["bakeWithReply"]>
+      ): ReturnType<BrickCompiler["bakeWithReply"]> {
+        asked.push(args);
+        return super.bakeWithReply(...args);
+      }
+    }
+    await importWith(pinnedMirror, "brick-on-plate.ldr", BRICK_ON_PLATE, {
+      compiler: new AskedCompiler(module),
+      bakes: new BakeCache("compiler", memoryCache().cache),
+    });
+    const placement = asked.find(([request]) => request.faces !== undefined);
+    if (!placement) throw new Error("the import asked for no placement bake");
+    const [request, library, offered] = placement;
+    if (request.faces === undefined) throw new Error("a placement bake carries its faces");
+    const records = offered ?? { key: "records", files: new Map<string, Uint8Array>() };
+    const sixteenths = request.faces.sixteenths.slice();
+    sixteenths[0] = (sixteenths[0] ?? 0) + ONE_LDU_SIXTEENTHS;
+    const variants: Record<string, Parameters<BrickCompiler["bakeWithReply"]>> = {
+      same: [request, library, records],
+      library: [request, { ...library, key: `${library.key}+` }, records],
+      records: [request, library, { ...records, key: `${records.key}+` }],
+      face: [{ ...request, faces: { ...request.faces, sixteenths } }, library, records],
+      header: [
+        { ...request, tableDepthLdu: request.tableDepthLdu + TABLE_STEP_LDU },
+        library,
+        records,
+      ],
+    };
+    const compiler = new BrickCompiler(module);
+    const bakes = new BakeCache("compiler", memoryCache().cache);
+    const primed = await bakes.bake(compiler, request, library, records);
+    if (primed.fresh === null) throw new Error("the placement didn't bake");
+    await bakes.keep(primed.fresh);
+
+    const fromCache: Record<string, boolean> = {};
+    for (const [name, [varied, variedLibrary, variedRecords]] of Object.entries(variants)) {
+      fromCache[name] = (
+        await bakes.bake(compiler, varied, variedLibrary, variedRecords ?? null)
+      ).cached;
+    }
+
+    expect(fromCache).toEqual({
+      same: true,
+      library: false,
+      records: false,
+      face: false,
+      header: false,
+    });
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+function movedConnectors(
+  source: PartConnectorSource,
+  partId: string,
+  sixteenthsInX: number,
+): PartConnectorSource {
+  return {
+    read: async (id) => {
+      const load = await source.read(id);
+      if (id !== partId || load.kind !== "loaded") return load;
+      const origin = Int32Array.from(load.connectors.origin);
+      for (let at = 0; at < origin.length; at += 3) origin[at] = (origin[at] ?? 0) + sixteenthsInX;
+      return { kind: "loaded", connectors: { ...load.connectors, origin } };
+    },
+  };
+}
+
+it(
+  "draws a plan glyph again once the connector records move the model's seat, instead of taking the glyph cached for its old seat",
+  async () => {
+    const glyphs = new PlanGlyphCache("brick-compile.wasm", memoryByteCache());
+    const tile = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n";
+    const records = bundleConnectors(await bundleManifest());
+    const first = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      glyphs,
+      connectors: records,
+    });
+    const moved = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      glyphs,
+      connectors: movedConnectors(records, "ldraw:3068b", 4),
+    });
+
+    expect([first, moved].map(({ bake }) => bake?.lattice?.seatOffset)).toEqual([
+      [0, 0],
+      [-0.25, 0],
+    ]);
+    expect(moved.report.glyphFromCache).toBe(false);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "bakes a user's tile afresh when its connector records move its seat, rather than taking the shards a bake cache holds for its old seat",
+  async () => {
+    const tile = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n";
+    const records = bundleConnectors(await bundleManifest());
+    const moved = movedConnectors(records, "ldraw:3068b", 4);
+    const { cache } = memoryCache();
+    const first = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      connectors: records,
+      bakes: new BakeCache("compiler", cache),
+    });
+    const fresh = await importWith(pinnedMirror, "my-tile.ldr", tile, { connectors: moved });
+    const reseated = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      connectors: moved,
+      bakes: new BakeCache("compiler", cache),
+    });
+
+    expect([first, reseated].map(({ bake }) => bake?.lattice?.seatOffset)).toEqual([
+      [0, 0],
+      [-0.25, 0],
+    ]);
+    expect(reseated.report.bakeShards).toBe(2);
+    expect(reseated.report.bakeShardsFromCache).toBe(0);
+    expect(reseated.bake).toEqual(fresh.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
 it("refuses a Studio custom part whose own files refer to each other in a loop, rather than closing the loop with the library part of that name", async () => {
   const result = await importWith(
     pinnedMirror,
@@ -1762,7 +2015,54 @@ it(
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
+      seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
     });
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+const OFF_GRID_FIGURE = [
+  "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+  "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "",
+].join("\n");
+
+function coverSeen({ bake }: ImportResult) {
+  return {
+    seatOffset: bake?.lattice?.seatOffset,
+    visibleBits: [...(bake?.studCover.visibleBits ?? [])],
+    covered: bake?.studCover.covered,
+    columnTop: [...(bake?.cells?.columnTop ?? [])],
+    footprint: [...(bake?.cells?.footprint ?? [])],
+  };
+}
+
+it(
+  "bakes a seated model's visibility shards in its seat frame, so helper reactors give the same stud cover and cells as one compiler",
+  async () => {
+    const asked: Array<BakeRequest["seatOffset"]> = [];
+    const helpers = (await reactorHelpers(2)).map((helper): IBakeHelper => ({
+      bake: (request, library, records) => {
+        asked.push(request.seatOffset);
+        return helper.bake(request, library, records);
+      },
+    }));
+    const alone = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE);
+    const helped = await importWith(pinnedMirror, "my-figure.ldr", OFF_GRID_FIGURE, { helpers });
+    const seatOffset = coverSeen(alone).seatOffset;
+
+    expect(seatOffset?.[0]).not.toBe(0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((offset) => isDeepStrictEqual(offset, seatOffset))).toBe(true);
+    expect(coverSeen(helped)).toEqual(coverSeen(alone));
   },
   BAKE_TIMEOUT_MS,
 );
@@ -1795,6 +2095,7 @@ it.each([0, 2])(
       aabbMin: bundled.lattice?.aabb.min,
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
+      seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
     });
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);

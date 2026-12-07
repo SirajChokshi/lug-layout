@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use brick_connect::{Gender, SnapShape};
 use brick_extract::{published_faces, Extraction};
 use brick_math::affine::{Affine, Vec3};
-use brick_math::identify::sixteenths;
 pub use brick_math::identify::IDENTIFY_LDU;
+use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
@@ -67,6 +67,13 @@ pub struct ModelLattice {
     pub aabb_min: Vec3,
     pub aabb_max: Vec3,
     pub framed: bool,
+    pub seat_offset: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StudPhases {
+    Exact,
+    Identified,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,9 +120,104 @@ pub(crate) fn downward(axis: Vec3) -> bool {
     axis[0] == 0.0 && axis[2] == 0.0 && axis[1] < 0.0
 }
 
-fn integer_phase(value: f64) -> Option<u32> {
+fn integer_phase(value: f64, phases: StudPhases) -> Option<u32> {
     let phase = value.rem_euclid(STUD_LDU);
-    (phase.fract() == 0.0).then_some(phase as u32 % STUD_LDU as u32)
+    let whole = match phases {
+        StudPhases::Exact => (phase.fract() == 0.0).then_some(phase),
+        StudPhases::Identified => identifies(phase - phase.round()).then_some(phase.round()),
+    };
+    whole.map(|whole| whole as u32 % STUD_LDU as u32)
+}
+
+fn circular_gap(a: f64, b: f64) -> f64 {
+    let gap = (a - b).rem_euclid(STUD_LDU);
+    gap.min(STUD_LDU - gap)
+}
+
+fn same_phase(a: [f64; 2], b: [f64; 2]) -> bool {
+    identifies(circular_gap(a[0], b[0])) && identifies(circular_gap(a[1], b[1]))
+}
+
+fn majority_phase(phases: &[[f64; 2]]) -> Option<[f64; 2]> {
+    let agreeing: Vec<usize> = phases
+        .iter()
+        .map(|&a| phases.iter().filter(|&&b| same_phase(a, b)).count())
+        .collect();
+    let best = agreeing.iter().copied().max()?;
+    let mut winners = phases
+        .iter()
+        .zip(&agreeing)
+        .filter(|(_, &count)| count == best)
+        .map(|(&phase, _)| phase);
+    let first = winners.next()?;
+    winners
+        .all(|other| same_phase(first, other))
+        .then_some(first)
+}
+
+fn plan_phase(p: Vec3) -> [f64; 2] {
+    [p[0].rem_euclid(STUD_LDU), p[2].rem_euclid(STUD_LDU)]
+}
+
+fn lowest_upright_stud_phases(instances: &[LatticeInstance]) -> Option<Vec<[f64; 2]>> {
+    let mut layers: BTreeMap<i64, Vec<[f64; 2]>> = BTreeMap::new();
+    for instance in instances {
+        for pose in instance.studs {
+            if !vertical(instance.matrix.rotate(pose.axis)) {
+                continue;
+            }
+            let p = instance.matrix.apply(pose.origin);
+            layers
+                .entry(layer_key(p[1]))
+                .or_default()
+                .push(plan_phase(p));
+        }
+    }
+    layers.into_values().next()
+}
+
+fn standing_receptor_phases(instances: &[LatticeInstance]) -> Vec<[f64; 2]> {
+    let mut floor_y = f64::INFINITY;
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            floor_y = floor_y.min(instance.matrix.apply(corner)[1]);
+        }
+    }
+    let Some(underside) = sixteenths(floor_y) else {
+        return Vec::new();
+    };
+    instances
+        .iter()
+        .flat_map(|instance| {
+            instance.receptors.iter().filter_map(move |receptor| {
+                let p = instance.matrix.apply(receptor.origin);
+                (downward(instance.matrix.rotate(receptor.axis))
+                    && sixteenths(p[1]) == Some(underside))
+                .then(|| plan_phase(p))
+            })
+        })
+        .collect()
+}
+
+fn offset_to_whole(phase: [f64; 2]) -> Option<[f64; 2]> {
+    let offset = phase.map(|value| value.round() - value + 0.0);
+    (offset != [0.0, 0.0]).then_some(offset)
+}
+
+pub fn seat_offset(instances: &[LatticeInstance]) -> Option<[f64; 2]> {
+    let phase = majority_phase(&standing_receptor_phases(instances)).or_else(|| {
+        lowest_upright_stud_phases(instances).and_then(|phases| majority_phase(&phases))
+    })?;
+    offset_to_whole(phase)
+}
+
+pub fn standing_offset_off_whole_ldu(instances: &[LatticeInstance]) -> Option<[f64; 2]> {
+    let phase = majority_phase(&standing_receptor_phases(instances))?;
+    let on_whole_ldu = phase.iter().all(|value| identifies(value - value.round()));
+    if on_whole_ldu {
+        return None;
+    }
+    offset_to_whole(phase)
 }
 
 fn sixteenth_phase(steps: i64) -> Option<u32> {
@@ -129,13 +231,19 @@ fn layer_key(y: f64) -> i64 {
     (y * LAYER_KEY_SCALE).round() as i64
 }
 
-fn count_vertical(layers: &mut PhaseLayers, matrix: &Affine, poses: &[AxisPose]) {
+fn count_vertical(
+    layers: &mut PhaseLayers,
+    matrix: &Affine,
+    poses: &[AxisPose],
+    phases: StudPhases,
+) {
     for pose in poses {
         if !vertical(matrix.rotate(pose.axis)) {
             continue;
         }
         let p = matrix.apply(pose.origin);
-        let (Some(px), Some(pz)) = (integer_phase(p[0]), integer_phase(p[2])) else {
+        let (Some(px), Some(pz)) = (integer_phase(p[0], phases), integer_phase(p[2], phases))
+        else {
             continue;
         };
         *layers
@@ -221,16 +329,9 @@ fn corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     out
 }
 
-pub fn model_lattice(
-    instances: &[LatticeInstance],
-    mut collides: impl FnMut([u32; 2], f64) -> bool,
-) -> Result<ModelLattice, LatticeError> {
-    if instances.is_empty() {
-        return Err(LatticeError::NoInstances);
-    }
+fn bounds(instances: &[LatticeInstance]) -> (Vec3, Vec3) {
     let mut aabb_min = [f64::INFINITY; 3];
     let mut aabb_max = [f64::NEG_INFINITY; 3];
-    let mut studs = PhaseLayers::new();
     for instance in instances {
         for corner in corners(instance.bounds_min, instance.bounds_max) {
             let p = instance.matrix.apply(corner);
@@ -239,7 +340,46 @@ pub fn model_lattice(
                 aabb_max[axis] = aabb_max[axis].max(p[axis]);
             }
         }
-        count_vertical(&mut studs, instance.matrix, instance.studs);
+    }
+    (aabb_min, aabb_max)
+}
+
+pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
+    if instances.is_empty() || has_upright_stud(instances) {
+        return None;
+    }
+    let (aabb_min, aabb_max) = bounds(instances);
+    Some(ModelLattice {
+        phase: ORIGIN_ON_CELL_CORNER,
+        phase_layer_y: 0.0,
+        phase_layer_votes: 0,
+        phase_layer_agreeing: 0,
+        aabb_min: aabb_min.map(|v| v + 0.0),
+        aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: true,
+        seat_offset: [0.0, 0.0],
+    })
+}
+
+pub fn model_lattice(
+    instances: &[LatticeInstance],
+    collides: impl FnMut([u32; 2], f64) -> bool,
+) -> Result<ModelLattice, LatticeError> {
+    model_lattice_by(instances, StudPhases::Exact, collides)
+}
+
+pub fn model_lattice_by(
+    instances: &[LatticeInstance],
+    phases: StudPhases,
+    mut collides: impl FnMut([u32; 2], f64) -> bool,
+) -> Result<ModelLattice, LatticeError> {
+    if instances.is_empty() {
+        return Err(LatticeError::NoInstances);
+    }
+    let (aabb_min, aabb_max) = bounds(instances);
+    let mut studs = PhaseLayers::new();
+    for instance in instances {
+        count_vertical(&mut studs, instance.matrix, instance.studs, phases);
     }
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
@@ -249,6 +389,7 @@ pub fn model_lattice(
         aabb_min: aabb_min.map(|v| v + 0.0),
         aabb_max: aabb_max.map(|v| v + 0.0),
         framed: false,
+        seat_offset: [0.0, 0.0],
     };
     let underside = sixteenths(aabb_min[1]);
     let standing = underside.and_then(|underside| stood_on(instances, underside));
@@ -257,20 +398,8 @@ pub fn model_lattice(
             Some(receptors) if !collides(receptors.phase.phase, receptors.floor_y) => {
                 Ok(lattice(receptors.floor_y, receptors.phase))
             }
-            None if !has_upright_stud(instances)
-                && !underside.is_some_and(|underside| faces_down_at(instances, underside)) =>
-            {
-                Ok(ModelLattice {
-                    framed: true,
-                    ..lattice(
-                        0.0,
-                        LayerPhase {
-                            phase: ORIGIN_ON_CELL_CORNER,
-                            votes: 0,
-                            agreeing: 0,
-                        },
-                    )
-                })
+            None if !underside.is_some_and(|underside| faces_down_at(instances, underside)) => {
+                framed_by_origin(instances).ok_or(LatticeError::NoIntegerPhase)
             }
             _ => Err(LatticeError::NoIntegerPhase),
         };
@@ -714,6 +843,25 @@ mod tests {
         let lattice = model_lattice(&instances, |_, _| true).expect("the plate's studs phase it");
         assert_eq!(lattice.phase, [10, 0]);
         assert_eq!(lattice.phase_layer_y, 16.0);
+    }
+
+    #[test]
+    fn a_seat_offset_counts_studs_within_the_identification_residual_as_one_phase_and_no_further() {
+        let offset = |gap: f64| {
+            let a = at(0.3, 0.0, 0.0);
+            let b = at(0.3 + gap, 0.0, 40.0);
+            seat_offset(&[brick(&a), brick(&b)])
+        };
+        let identified = offset(0.0005).expect("one phase");
+        assert!((identified[0] + 0.3).abs() < 1e-12 && identified[1] == 0.0);
+        assert_eq!(offset(0.0006), None);
+    }
+
+    #[test]
+    fn a_model_already_on_whole_ldu_phases_needs_no_seat_offset() {
+        let a = at(5.0, 0.0, 0.0);
+        let b = at(45.0, 24.0, 0.0);
+        assert_eq!(seat_offset(&[brick(&a), brick(&b)]), None);
     }
 
     #[test]

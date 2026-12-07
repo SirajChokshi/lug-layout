@@ -874,6 +874,13 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     assert_eq!(shard.status(), "baked", "{}", shard.header);
     corpus.record("bake-visibility-shard", &compiler, &shard);
 
+    let mut seated = bake_request(inputs, false);
+    seated["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
+    seated["seatOffset"] = json!([-0.25, 0.0]);
+    let seated_shard = compiler.served(&seated, &model_segments(A_PLATE_A_QUARTER_LDU_OFF), None);
+    assert_eq!(seated_shard.status(), "baked", "{}", seated_shard.header);
+    corpus.record("bake-visibility-shard-seated", &compiler, &seated_shard);
+
     let mut split = ModelFaces::of(inputs, BAKE_MODEL);
     split.instance_parts[1] = split.instance_parts[2];
     let refused = compiler.served(
@@ -898,6 +905,10 @@ const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
 const PLATES_HALF_A_STUD_APART: &str = "0 Custom pair of 1 x 1 plates half a stud apart
 1 4 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat
 1 4 30 0 0 1 0 0 0 1 0 0 0 1 3024.dat
+";
+
+const A_PLATE_A_QUARTER_LDU_OFF: &str = "0 Custom 1 x 1 plate a quarter LDU off whole LDU
+1 4 0.25 0 0 1 0 0 0 1 0 0 0 1 3024.dat
 ";
 
 const A_PART_TOO_WIDE_FOR_A_GLYPH: &str = "0 Custom part wider than a plan glyph holds
@@ -953,6 +964,13 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
         inputs,
         "bake-lattice-issue",
         PLATES_HALF_A_STUD_APART,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-seated",
+        A_PLATE_A_QUARTER_LDU_OFF,
         false,
     );
     bake_outcome(

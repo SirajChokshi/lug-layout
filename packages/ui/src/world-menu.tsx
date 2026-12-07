@@ -5,9 +5,12 @@ import {
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
+  type IOutcomes,
   type IShowcase,
   type IStarterWorlds,
+  type LeftOutLine,
   type ModelImportView,
+  type ReportedOutcome,
   type UnloadedView,
   type WorldFileView,
 } from "@brr/client";
@@ -16,6 +19,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { downloadBlob } from "./download.ts";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { useLatestOutcome } from "./outcome-line.tsx";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -24,6 +28,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly outcomes: IOutcomes;
   readonly showcase: IShowcase;
 }
 
@@ -40,7 +45,7 @@ function saveText(world: WorldFileView): string {
     case "off":
       return "Not saved";
     case "saved":
-      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
+      return `Saved in this browser · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
     default: {
       const unhandled: never = world.save;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -99,6 +104,39 @@ function WorldRow({
         Delete
       </button>
     </li>
+  );
+}
+
+function LeftOutReport({
+  file,
+  pieces,
+}: {
+  readonly file: string;
+  readonly pieces: ReadonlyArray<LeftOutLine>;
+}) {
+  return (
+    <details className="model-import-report" data-left-out={pieces.length}>
+      <summary>Import report</summary>
+      <section className="module-report" data-file={file}>
+        <h2>{file}</h2>
+        <dl>
+          <div>
+            <dt>Left out</dt>
+            <dd>
+              {plural(pieces.length, "piece", "pieces")}, not drawn, checked or counted
+              <ul>
+                {pieces.map((piece) => (
+                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
+                    {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
+                    {piece.reason}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </details>
   );
 }
 
@@ -169,8 +207,19 @@ function ModelImportStatus({
           {replaceOfferText(replaces)}
         </button>
       )}
+      {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
       <ModelImportReport view={view} />
     </section>
+  );
+}
+
+function DocumentOutcome({ reported }: { readonly reported: ReportedOutcome }) {
+  const { tone, headline, detail } = reported.text;
+  return (
+    <p className="world-outcome" data-tone={tone} data-status={reported.outcome.status}>
+      <strong>{headline}</strong>
+      {detail !== null && <span>{detail}</span>}
+    </p>
   );
 }
 
@@ -199,20 +248,27 @@ function useStoredWorldCheck(editor: IEditor): void {
   }, [editor]);
 }
 
-export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
+export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
-  const { world, worlds, storageError, readOnly } = snapshot;
+  const { world, worlds, storageError, storageWarnings, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
-  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
+  const latest = useLatestOutcome(outcomes, "document");
+  const importOutcome = modelImport?.outcome;
+  const importCurrent =
+    modelImport !== null &&
+    (importOutcome === undefined || importOutcome.serial === latest?.serial);
+  const needsAttention =
+    storageError !== null || storageWarnings.length > 0 || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
 
@@ -231,11 +287,18 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   };
 
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
-      );
+    void editor.exportWorld().then((exported) => {
+      try {
+        downloadBlob(
+          exported.fileName,
+          new Blob([exported.bytes.slice()], { type: "application/zip" }),
+        );
+      } catch (error) {
+        exported.undelivered(error);
+        return;
+      }
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -252,6 +315,18 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
     void file
       .arrayBuffer()
       .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         input.value = "";
       });
@@ -322,6 +397,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           Storage unavailable
         </p>
       )}
+      {storageWarnings.map((warning) => (
+        <p key={warning} className="error" data-storage="unstored">
+          {warning}
+        </p>
+      ))}
       {stored && snapshot.storageKept === "best-effort" && snapshot.placements > 0 && (
         <p className="world-warning world-not-kept" data-storage="best-effort">
           <span>
@@ -410,6 +490,23 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
         />
         <button
           type="button"
+          data-action="add-to-world"
+          disabled={!ready || readOnly}
+          title="Hold a member's world or plan file under the cursor to place it here"
+          onClick={() => addInput.current?.click()}
+        >
+          Add to this world
+        </button>
+        <input
+          ref={addInput}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
+          onChange={onAdd}
+        />
+        <button
+          type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
           onClick={() => modelInput.current?.click()}
         >
@@ -449,8 +546,10 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           {pictureStatus}
         </p>
       )}
-      {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
-      {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
+      {modelImport && importCurrent && (
+        <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />
+      )}
+      {latest !== null && !importCurrent && <DocumentOutcome reported={latest} />}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );

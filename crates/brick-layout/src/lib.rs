@@ -21,6 +21,7 @@ pub mod stud_lattice;
 pub mod stud_plane;
 pub mod turn;
 pub mod units;
+pub mod volume;
 pub mod world;
 
 pub use axis::Axis;

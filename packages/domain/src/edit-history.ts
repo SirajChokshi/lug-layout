@@ -1,6 +1,6 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
-import type { EventRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
 import type {
   GroupAction,
   GroupChange,
@@ -9,7 +9,12 @@ import type {
 } from "./groups/group-table.ts";
 import type { LayerAction, LayerChange } from "./layers/layer-table.ts";
 import type { PlanState } from "./plan/plan-region.ts";
-import { ConsistLayout, type ConsistHandle, type ConsistPose } from "./rail/consist-layout.ts";
+import {
+  ConsistLayout,
+  consistPoseProblem,
+  type ConsistHandle,
+  type ConsistPose,
+} from "./rail/consist-layout.ts";
 import { INT8_MAX, INT8_MIN } from "./track/track-layout.ts";
 import {
   checkLabels,
@@ -72,6 +77,11 @@ export interface PlanChange {
 export interface EventChange {
   readonly before: EventRecordV2 | null;
   readonly after: EventRecordV2 | null;
+}
+
+export interface LeftOutChange {
+  readonly before: ReadonlyArray<LeftOutPieceV2>;
+  readonly after: ReadonlyArray<LeftOutPieceV2>;
 }
 
 export type EditSummary =
@@ -138,12 +148,19 @@ export interface ConsistRef {
   readonly handle: ConsistHandle | null;
 }
 
+export interface ConsistRequest {
+  readonly consist: ConsistRef;
+  readonly to: ConsistPose | null;
+  readonly ridesAlong?: boolean;
+}
+
 export interface AppliedConsistChange {
   readonly consist: ConsistRef;
   readonly from: ConsistPose | null;
   readonly to: ConsistPose | null;
   readonly removed: ConsistHandle | null;
   readonly added: ConsistHandle | null;
+  readonly ridesAlong: boolean;
 }
 
 export interface AppliedEdit {
@@ -157,6 +174,7 @@ export interface AppliedEdit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
+  readonly leftOut?: LeftOutChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -183,6 +201,7 @@ interface ConsistChange {
   readonly ref: TrainRef;
   readonly before: ConsistPose | null;
   readonly after: ConsistPose | null;
+  readonly ridesAlong: boolean;
 }
 
 interface Edit {
@@ -195,6 +214,7 @@ interface Edit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
+  readonly leftOut?: LeftOutChange;
 }
 
 export function labelsOf(handle: Pick<PlacementHandle, "owner" | "name">): PlacementLabels {
@@ -401,7 +421,7 @@ export class EditHistory {
     return this.record({
       kind: "place",
       changes: [],
-      consists: [{ ref: new TrainRef(this), before: null, after: pose }],
+      consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -421,7 +441,7 @@ export class EditHistory {
     return this.record({
       kind,
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: pose }],
+      consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -437,7 +457,7 @@ export class EditHistory {
     return this.record({
       kind: "remove",
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: null }],
+      consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -520,6 +540,8 @@ export class EditHistory {
     track: TrackChange = NO_TRACK_CHANGE,
     plan: PlanChange | null = null,
     groups: GroupTableChange | null = null,
+    leftOut: LeftOutChange | null = null,
+    consists: ReadonlyArray<ConsistRequest> = [],
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -542,13 +564,14 @@ export class EditHistory {
     return this.record({
       kind,
       changes,
-      consists: [],
+      consists: this.consistChanges(consists),
       track,
       plan,
       notes: this.follower.follow(changes),
       event: null,
       layers: null,
       groups: groups && { ...groups, placements: [], pieces: [] },
+      ...(leftOut ? { leftOut } : {}),
     });
   }
 
@@ -610,6 +633,21 @@ export class EditHistory {
     return placement;
   }
 
+  private consistChanges(requests: ReadonlyArray<ConsistRequest>): ConsistChange[] {
+    const seen = new Set<TrainRef>();
+    return requests.map(({ consist, to, ridesAlong = false }) => {
+      const ref = this.ownConsist(consist);
+      if (seen.has(ref)) throw new Error("an edit names the same consist twice");
+      seen.add(ref);
+      if (!ref.handle?.live) throw new Error("consist is not on the layout");
+      if (to) {
+        const problem = consistPoseProblem(to);
+        if (problem) throw new RangeError(`a consist can't stand there: ${problem}`);
+      }
+      return { ref, before: ref.handle.pose, after: to, ridesAlong };
+    });
+  }
+
   private ownConsist(consist: ConsistRef): TrainRef {
     if (!(consist instanceof TrainRef) || consist.history !== this) {
       throw new Error("consist belongs to another edit history");
@@ -669,6 +707,10 @@ export class EditHistory {
       backwards && edit.layers
         ? { ...edit.layers, before: edit.layers.after, after: edit.layers.before }
         : edit.layers;
+    const leftOut =
+      backwards && edit.leftOut
+        ? { before: edit.leftOut.after, after: edit.leftOut.before }
+        : edit.leftOut;
     return {
       kind: edit.kind,
       step,
@@ -680,6 +722,7 @@ export class EditHistory {
       event,
       layers,
       groups: this.applyGroups(edit, step),
+      ...(leftOut ? { leftOut } : {}),
     };
   }
 
@@ -718,7 +761,14 @@ export class EditHistory {
       }
       const added = to === null ? null : this.trains.add(to);
       if (added) change.ref.handle = added;
-      applied.push({ consist: change.ref, from, to, removed, added });
+      applied.push({
+        consist: change.ref,
+        from,
+        to,
+        removed,
+        added,
+        ridesAlong: change.ridesAlong,
+      });
     }
     return applied;
   }

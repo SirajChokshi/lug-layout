@@ -48,6 +48,7 @@ export interface MovedGroup {
   readonly connected: Connected;
   readonly mode: PlacementMode;
   readonly withheld: ReadonlySet<number>;
+  readonly movingPieces: ReadonlySet<number>;
 }
 
 export type PlacementSubject = HeldItem | MovedGroup;
@@ -91,6 +92,7 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -332,8 +334,11 @@ export class PlacementQuery<Group> {
   }
 
   private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
-    const withheld = withheldOf(subject);
-    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+    if (subject.kind !== "group") return during();
+    const { withheld, movingPieces } = subject;
+    return this.host.withoutLaid(movingPieces, () =>
+      withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
+    );
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
@@ -612,6 +617,8 @@ export class PlacementQuery<Group> {
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted
+      ? blocked
+      : refusalText(placeable.label, hit, liftWithheld, choice.yPlates);
   }
 }

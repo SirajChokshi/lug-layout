@@ -29,7 +29,6 @@ dependencies = [
  "brick-ldraw",
  "brick-math",
  "brick-solid",
- "miniz_oxide",
  "num-bigint",
  "quick-xml",
  "rustc-hash",
@@ -61,6 +60,7 @@ dependencies = [
  "brick-ldraw",
  "brick-math",
  "brick-solid",
+ "brick-studio",
  "brick-tablegen",
  "serde",
  "serde_json",
@@ -110,6 +110,7 @@ name = "brick-layout-wasm"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-math",
  "brick-plugin",
  "brick-track",
  "lug-engine",
@@ -162,6 +163,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-studio"
+version = "0.1.0"
+dependencies = [
+ "brick-ldraw",
+ "miniz_oxide",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-tablegen"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +183,7 @@ name = "brick-track"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-math",
  "brick-plugin",
  "rustc-hash",
  "serde_json",
