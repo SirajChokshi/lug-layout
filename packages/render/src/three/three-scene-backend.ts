@@ -210,6 +210,7 @@ import { writeLookRotation } from "./look-rotation.ts";
 import { writeOrthographicProjection } from "./orthographic-projection.ts";
 import { CameraWorld } from "./camera-world.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
+import { RetiredRows, rowIdentityOf } from "./retired-rows.ts";
 import { NO_MATCH, RowSpheres, type SphereReuse } from "./row-spheres.ts";
 import { SceneBounds } from "./scene-bounds.ts";
 import {
@@ -1029,6 +1030,7 @@ class ChunkRecord {
   constructor(
     readonly page: InstancePage,
     readonly group: Group,
+    private readonly meshes: MeshPage,
     readonly meshCount: number,
     private readonly edgeSlot: number,
     private readonly swaps: SwapColumns | undefined,
@@ -1065,6 +1067,16 @@ class ChunkRecord {
     for (let row = 0; row < this.meshCount; row++) {
       const mesh = children[row];
       if (mesh && isInstanced(mesh)) mesh.dispose();
+    }
+  }
+
+  retireRows(retired: RetiredRows): void {
+    const children = this.group.children;
+    for (let row = 0; row < this.meshCount; row++) {
+      const mesh = children[row];
+      if (mesh instanceof ColorIndexedMesh || mesh instanceof StudMesh) {
+        retired.retire(rowIdentityOf(this.meshes, row), mesh);
+      }
     }
   }
 }
@@ -1136,8 +1148,10 @@ function backToFrontOrder(views: InstanceAttributes, colored: boolean): Transpar
   );
 }
 
-function orderBackToFront(mesh: InstancedMesh, order: TransparentInstanceOrder): void {
-  mesh.onBeforeRender = (_renderer, _scene, camera) => order.order(camera, mesh);
+function orderInstances(mesh: InstancedMesh, order: TransparentInstanceOrder | undefined): void {
+  mesh.onBeforeRender = order
+    ? (_renderer, _scene, camera) => order.order(camera, mesh)
+    : Object3D.prototype.onBeforeRender;
 }
 
 function writeNearEdgeIds(holder: Group, meshes: MeshPage, edgeSlot: number): void {
@@ -1309,6 +1323,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private blendingLooks = new Uint8Array(1);
   private colorLookSlot = new Uint8Array(0);
   private readonly chunks = new Map<number, ChunkRecord>();
+  private readonly retiredRows = new RetiredRows();
   private readonly vehicles = new Map<number, VehicleRecord>();
   private chunkList: ChunkRecord[] = [];
   private tiered = false;
@@ -1988,6 +2003,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       needs,
       chunkEdgeSlot(page.originX, page.originZ),
       replaced?.rowSpheres,
+      this.retiredRows,
     );
     record.key = key;
     this.measureStudPitch(record, this.camera === this.orthographic);
@@ -2001,6 +2017,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.sceneBounds.extend(record);
     this.shadowFitStale = true;
     this.staleShadows();
+    this.disposeRetiredRowsWhenHeadless();
+  }
+
+  private disposeRetiredRowsWhenHeadless(): void {
+    if (!this.renderer) this.retiredRows.disposeUnused();
   }
 
   setVehicle(vehicle: number, model: ChunkInstances): void {
@@ -2021,6 +2042,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       needs,
       vehicleEdgeSlot(vehicle),
       replaced?.rowSpheres,
+      null,
       this.vehicleMaterials,
       this.vehicleShellMaterials,
     );
@@ -2110,6 +2132,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = this.chunks.get(key);
     if (record) this.releaseHolds(record);
     this.removeChunk(key);
+    this.disposeRetiredRowsWhenHeadless();
     this.plan.setPartPage(key, null);
   }
 
@@ -2149,7 +2172,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const existing = this.chunks.get(key);
     if (!existing) return;
     this.chunkHolders.remove(existing.group);
-    existing.dispose();
+    existing.retireRows(this.retiredRows);
     this.chunks.delete(key);
     this.chunkList = this.chunkList.filter((record) => record !== existing);
     this.sceneBounds.invalidate();
@@ -3013,6 +3036,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.releaseHolds(record);
       this.removeChunk(key);
     }
+    this.retiredRows.disposeAll();
     this.plan.clearPartPages();
     for (const [vehicle, record] of this.vehicles) {
       this.releaseHolds(record.body);
@@ -3026,6 +3050,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     needs: ChunkNeeds,
     edgeSlot: number,
     replacedSpheres: RowSpheres | undefined,
+    reusable: RetiredRows | null,
     materials: PlasticMaterials = this.materials,
     shellMaterials: PlasticMaterials = this.shellMaterials,
   ): ChunkRecord {
@@ -3038,7 +3063,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       replaced: replacedSpheres,
       built: new RowSpheres(page, meshes.kind.length),
     };
-    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, reuse, true);
+    this.addInstances(group, page, meshes, materials, shellMaterials, swaps, reuse, true, reusable);
     const meshCount = group.children.length;
     if (!swaps) writeNearEdgeIds(group, meshes, edgeSlot);
     const extent = pageExtent(page, this.partBounds);
@@ -3046,6 +3071,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const record = new ChunkRecord(
       page,
       group,
+      meshes,
       meshCount,
       edgeSlot,
       swaps,
@@ -3085,6 +3111,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
     ordersTransparent: boolean,
+    reusable: RetiredRows | null,
   ): void {
     let views: InstanceAttributes | undefined;
     let viewsStart = -1;
@@ -3103,6 +3130,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           shellMaterials,
           swaps,
           reuse,
+          reusable,
         );
         shareIdentityOnParent(studMesh, holder);
         holder.add(studMesh);
@@ -3122,6 +3150,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         swaps,
         reuse,
         ordersTransparent,
+        reusable,
       );
       shareIdentityOnParent(partMesh, holder);
       holder.add(partMesh);
@@ -3190,6 +3219,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
     ordersTransparent: boolean,
+    reusable: RetiredRows | null,
   ): InstancedMesh {
     const nearCount = meshes.nearCount[row] ?? 0;
     const shellCount = meshes.shellCount[row] ?? 0;
@@ -3201,15 +3231,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         ? backToFrontOrder(views, colored)
         : undefined;
     const drawn = order ?? views;
-    const mesh = this.instancedMesh(
-      geometry,
-      this.partMaterial(firstLevel, meshes, row, materials),
-      Math.max(nearCount, shellCount),
-      drawn.matrices,
-      colored ? drawn.colors : undefined,
-      drawn.colorIndices,
-    );
-    if (order) orderBackToFront(mesh, order);
+    const material = this.partMaterial(firstLevel, meshes, row, materials);
+    const count = Math.max(nearCount, shellCount);
+    const colors = colored ? drawn.colors : undefined;
+    const reused = reusable?.takePart(rowIdentityOf(meshes, row));
+    const mesh = reused
+      ? this.rebound(reused, geometry, material, count, drawn.matrices, colors, drawn.colorIndices)
+      : this.instancedMesh(geometry, material, count, drawn.matrices, colors, drawn.colorIndices);
+    orderInstances(mesh, order);
     if (!swaps) {
       this.fillSphere(
         mesh,
@@ -3285,6 +3314,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     shellMaterials: PlasticMaterials,
     swaps: SwapColumns | undefined,
     reuse: SphereReuse | undefined,
+    reusable: RetiredRows | null,
   ): StudMesh {
     const primitive = meshes.shape[row] ?? 0;
     const detailedPrimitive = this.detailedLevel.studs[primitive];
@@ -3301,18 +3331,28 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       1,
     );
     const nearSource = this.handed(detailedPrimitive, meshes, row);
-    const near = studGeometry(nearSource, translations, basisAndColorIndex);
-    const mesh = new StudMesh(near, material, translations, basisAndColorIndex, this.studBases);
+    const mesh =
+      reusable?.takeStud(rowIdentityOf(meshes, row)) ??
+      new StudMesh(
+        studGeometry(nearSource, translations, basisAndColorIndex),
+        material,
+        translations,
+        basisAndColorIndex,
+        this.studBases,
+      );
+    mesh.bindInstances(translations, basisAndColorIndex);
+    mesh.geometry = mesh.near;
+    mesh.material = material;
     mesh.matrixAutoUpdate = false;
     shadeBy(mesh, material);
     const count = end - start;
     this.fillSphere(mesh, nearSource, MESH_KIND_STUD, start, count, reuse);
     if (!swaps) return mesh;
-    swaps.capture(row, "near", near, material, mesh.boundingSphere);
+    swaps.capture(row, "near", mesh.near, material, mesh.boundingSphere);
     const coarsePrimitive = this.farLevel.studs[primitive];
     if ((meshes.shellCount[row] ?? 0) === 0 || !coarsePrimitive) return mesh;
     const shellSource = this.handed(coarsePrimitive, meshes, row);
-    const shell = studGeometry(shellSource, translations, basisAndColorIndex);
+    const shell = mesh.shellOf(shellSource);
     mesh.geometry = shell;
     this.fillSphere(mesh, shellSource, MESH_KIND_STUD, start, count, reuse);
     swaps.capture(row, "shell", shell, shellMaterials.basisInstanced(look), mesh.boundingSphere);
@@ -3330,11 +3370,30 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     matrices: InstancedBufferAttribute,
     colors: InstancedBufferAttribute | undefined,
     colorIndices: InstancedBufferAttribute,
-  ): InstancedMesh {
+  ): ColorIndexedMesh {
     const mesh = new ColorIndexedMesh(geometry, material, count, colorIndices);
     mesh.instanceMatrix = matrices;
     if (colors) mesh.instanceColor = colors;
     mesh.matrixAutoUpdate = false;
+    shadeBy(mesh, material);
+    return mesh;
+  }
+
+  private rebound(
+    mesh: ColorIndexedMesh,
+    geometry: BufferGeometry,
+    material: MeshStandardNodeMaterial,
+    count: number,
+    matrices: InstancedBufferAttribute,
+    colors: InstancedBufferAttribute | undefined,
+    colorIndices: InstancedBufferAttribute,
+  ): ColorIndexedMesh {
+    mesh.geometry = geometry;
+    mesh.material = material;
+    mesh.count = count;
+    mesh.instanceMatrix = matrices;
+    mesh.instanceColor = colors ?? null;
+    mesh.instanceColorIndex = colorIndices;
     shadeBy(mesh, material);
     return mesh;
   }
@@ -3729,6 +3788,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.settleIfDue();
     this.readTierStats(out);
     this.draw(renderer);
+    this.retiredRows.disposeUnused();
     out.drawCalls = renderer.info.render.drawCalls;
     out.triangles = renderer.info.render.triangles;
     out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;
