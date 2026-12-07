@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::end_faces::FaceEnd;
-use crate::end_rails::{end_face_bands, midpoint_of, residual_limit, EndFaceLine};
+use crate::end_rails::{end_face_bands, residual_limit};
 use crate::rail_scan::Interval;
 use brick_ldraw::exact_tree::{apply, FlatPolygon, PlacementTree};
 use brick_math::exact::{Exact, ExactRational};
@@ -161,11 +161,7 @@ fn face_region(tree: &PlacementTree, end: &FaceEnd) -> Result<Vec<FaceTriangle>,
 }
 
 pub fn end_shape(tree: &PlacementTree, flat: &[FlatPolygon], end: &FaceEnd) -> EndShape {
-    let line = EndFaceLine {
-        centre: midpoint_of(&end.face),
-        outward: end.outward,
-        extremes: end.face.clone(),
-    };
+    let line = end.line();
     EndShape {
         holder: tree.nodes[end.holder].file.clone(),
         face: face_region(tree, end),

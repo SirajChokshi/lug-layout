@@ -47,6 +47,7 @@
         "$TURBO_ROOT$/rust-toolchain.toml",
         "$TURBO_ROOT$/docs/verified-facts/scenes/**",
         "$TURBO_ROOT$/packages/import/test-data/terrain-module.ldr",
+        "$TURBO_ROOT$/packages/import/test-data/my-flatbed-wagon.ldr",
         "$TURBO_ROOT$/docs/verified-facts/geometry.json",
         "$TURBO_ROOT$/docs/verified-facts/track-catalog.json",
         "$TURBO_ROOT$/docs/verified-facts/track-gate.json",
