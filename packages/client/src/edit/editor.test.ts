@@ -44,27 +44,17 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
-  RAY_NDC_X,
-  RAY_NDC_Y,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
   type ChunkTier,
-  type EdgeMarker,
   type FarModelPlacement,
-  type GhostGlyphs,
-  type GhostSideMarks,
-  type GhostVerdict,
-  type GroundSettings,
   type ISceneBackend,
-  type LookSettings,
   type NeededMeshListener,
   type PaletteLevel,
   type PartMeshUpdate,
   type PartPalette,
   type RebaseEvent,
-  type TrackEndMarker,
-  type WorldBox,
 } from "@brr/render";
 import {
   CandidatePoses,
@@ -171,6 +161,14 @@ import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
+import {
+  BundleDirectoryFetcher,
+  HeadlessBackend,
+  NDC_SPAN_LDU,
+  NO_LOOK,
+  RAY_HEIGHT_LDU,
+  type AimedBackend,
+} from "./headless-editor.test-support.ts";
 import {
   commandEnabled,
   commandForKey,
@@ -313,7 +311,6 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
-import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
   const view = toolHints(snapshot);
@@ -327,7 +324,6 @@ function shownHint(snapshot: EditorSnapshot): ToolHintView {
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CATALOG_PACK = /\/catalog-pack\.[0-9a-f]{16}\.bin$/u;
 const PLACEABLE_SET = "7936-1";
 const PLAIN_MODULE_MODEL = "terrain-module";
@@ -346,37 +342,16 @@ function isUserFileModel(name: string): boolean {
   return USER_FILE_MODELS.includes(name);
 }
 const OPEN_TABLE_X = 2_560;
-const RAY_HEIGHT_LDU = 10_000;
 const NO_LATTICE_REASON = "off the stud grid";
-const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
 const HOVER_STEPS_ON_ONE_PIECE = 24;
 const GLIDE_FRAME_MS = 16;
 const GLIDE_FRAMES = 120;
 const STUDLESS_SET = "10016-1";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const BASEPLATE = "ldraw:3811@2";
 const USER_BRICK = "brick-2x4";
 const HELD_BRICK = `omr:${USER_BRICK}`;
 const DUAL_CARRIAGEWAY = "ldraw:30225b@72";
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class UnseatedSetFetcher extends BundleDirectoryFetcher {
   constructor(private readonly setName: string) {
@@ -605,206 +580,6 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
     return this.loader.loadElementExistence(lod);
-  }
-}
-
-interface AimedBackend {
-  aim(x: number, z: number, slope?: number): void;
-}
-
-class HeadlessBackend implements ISceneBackend {
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  readonly partIds: string[] = [];
-  readonly chunks = new Map<number, ChunkInstances>();
-  readonly chunksSet: number[] = [];
-  readonly farModels = new Map<number, FarModelPlacement>();
-  private readonly detailedMeshes: PartMesh[] = [];
-  setPalette(palette: PartPalette): void {
-    this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
-    this.detailedMeshes.splice(
-      0,
-      this.detailedMeshes.length,
-      ...palette.detailed.parts.map((part) => part.mesh),
-    );
-  }
-  addParts(parts: ReadonlyArray<PartAsset>): void {
-    this.partIds.push(...parts.map((part) => part.id));
-    this.detailedMeshes.push(...parts.map((part) => part.mesh));
-  }
-  setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void {
-    for (const { index, level, part } of updates) {
-      if (level === "detailed") this.detailedMeshes[index] = part.mesh;
-    }
-  }
-  trianglesOf(partId: string): number {
-    const mesh = this.detailedMeshes[this.partIds.indexOf(partId)];
-    return mesh?.groups.reduce((sum, group) => sum + group.indices.length / 3, 0) ?? 0;
-  }
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, copiedChunk(chunk));
-    this.chunksSet.push(key);
-  }
-  deleteChunk(key: number): void {
-    this.chunks.delete(key);
-  }
-  setNeededMeshListener(): void {}
-  ghostInstances = 0;
-  ghostPlanSprite: number | null = null;
-  ghostSides: GhostSideMarks | null = null;
-  ghostColors: ReadonlyArray<number> = [];
-  ghostParts: ReadonlyArray<string> = [];
-  ghostMarks: ReadonlyArray<number> = [];
-  ghostStudMarks: ReadonlyArray<number> = [];
-  ghostStudColors: ReadonlyArray<number> = [];
-  ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
-  readonly ghostPose: number[] = [];
-  setGhost(
-    model: ChunkInstances | null,
-    planSprite?: number | null,
-    glyphs?: GhostGlyphs | null,
-    sides?: GhostSideMarks | null,
-  ): void {
-    this.ghostInstances = model?.count ?? 0;
-    this.ghostStudMarks = glyphs?.studs ? Array.from(glyphs.studs) : [];
-    this.ghostStudColors = model
-      ? Array.from(model.studs.colorIndex.subarray(0, model.studs.count))
-      : [];
-    this.ghostPlanSprite = planSprite ?? null;
-    this.ghostSides = sides ?? null;
-    this.ghostColors = model ? Array.from(model.colorIndex.subarray(0, model.count)) : [];
-    this.ghostParts = model
-      ? Array.from(model.partIndex.subarray(0, model.count), (part) => this.partIds[part] ?? "")
-      : [];
-    this.ghostMarks = glyphs?.parts
-      ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
-      : [];
-    this.ghost = null;
-  }
-  placeGhost(x: number, yLdu: number, z: number, rot: number): void {
-    this.ghost = { x, z, rot };
-    this.ghostPose.splice(0, this.ghostPose.length, x, yLdu, z, rot);
-  }
-  selectionBoxes = 0;
-  setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
-    this.selectionBoxes = boxes.length;
-  }
-  hoverBoxes = 0;
-  hoverOutline: ReadonlyArray<WorldBox> = [];
-  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
-    this.hoverBoxes = boxes.length;
-    this.hoverOutline = boxes.map((box) => ({ ...box }));
-  }
-  verdict: GhostVerdict | null = null;
-  setGhostVerdict(verdict: GhostVerdict | null): void {
-    this.verdict = verdict;
-  }
-  setPlanOverlays(): void {}
-  markers: ReadonlyArray<EdgeMarker> = [];
-  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
-    this.markers = markers;
-  }
-  trackEnds: ReadonlyArray<TrackEndMarker> = [];
-  private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
-    if (markers === this.heldTrackEnds) return;
-    this.heldTrackEnds = markers;
-    this.trackEnds = markers.map((marker) => ({ ...marker }));
-  }
-  setShadows(): void {}
-  ground: GroundSettings | null = null;
-  setGround(ground: GroundSettings | null): void {
-    this.ground = ground;
-  }
-  readonly vehicles = new Map<number, ReadonlyArray<number>>();
-  readonly vehicleModels = new Map<number, ChunkInstances>();
-  setVehicle(vehicle: number, model: ChunkInstances): void {
-    this.vehicles.set(vehicle, []);
-    this.vehicleModels.set(vehicle, model);
-  }
-  setVehiclePose(vehicle: number, x: number, y: number, z: number, yaw: number): void {
-    this.vehicles.set(vehicle, [x, y, z, yaw]);
-  }
-  deleteVehicle(vehicle: number): void {
-    this.vehicles.delete(vehicle);
-    this.vehicleModels.delete(vehicle);
-  }
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
-    out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
-    out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;
-  }
-  private aimX = 0;
-  private aimZ = 0;
-  private aimSlope = 0;
-  viewHalfWidthLdu = NDC_SPAN_LDU;
-  aim(x: number, z: number, slope = 0): void {
-    this.aimX = x;
-    this.aimZ = z;
-    this.aimSlope = slope;
-  }
-  camera: ViewCamera | null = null;
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    const ndcX = ndc[RAY_NDC_X] ?? 0;
-    const ndcY = ndc[RAY_NDC_Y] ?? 0;
-    if (this.camera) {
-      this.camera.rayThrough(ndcX, ndcY, out);
-      return;
-    }
-    const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = -this.aimSlope;
-  }
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    if (this.camera) {
-      this.camera.rayThrough(ndcX, ndcY, out);
-      return;
-    }
-    const back = this.aimSlope * RAY_HEIGHT_LDU;
-    out[0] = this.aimX + ndcX * this.viewHalfWidthLdu;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU + back;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = -this.aimSlope;
-  }
-  setView(): void {}
-  resize(): void {}
-  onRender: (() => void) | null = null;
-  renderFrame(): void {
-    this.onRender?.();
-  }
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(id: number, placement: FarModelPlacement | null): void {
-    if (placement) this.farModels.set(id, placement);
-    else this.farModels.delete(id);
   }
 }
 
@@ -22521,6 +22296,59 @@ describe.each([
     });
   }, 240_000);
 });
+
+it("extends the open ends of a user's file of 9V straights by the parts' real solids: a straight runs on past a plate resting beside the rails over the next sleeper, by click and by drag, and stays blocked by a brick standing on the rail line", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const file = await importUserFile(
+    editor,
+    "my-gantry-siding.ldr",
+    userRoadFile("my-gantry-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) throw new Error("my-gantry-siding.ldr has no east and west open ends");
+  editor.chooseItem(TRACK_ITEM_ID);
+  const straightAt = async (end: { readonly xLdu: number; readonly zLdu: number }) => {
+    backend.aim(end.xLdu, end.zLdu);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    });
+    await Promise.resolve();
+    return editor.snapshot().track?.extend?.choices.find((choice) => choice.kind === "straight");
+  };
+
+  const eastStraight = await straightAt(east);
+  const westStraight = await straightAt(west);
+  backend.aim(east.xLdu, east.zLdu);
+  editor.pointerMove(0, 0);
+  editor.extendTrack("straight", 0);
+  const clicked = editor.dump().laidTrack.length;
+  editor.undo(0);
+  dragTrack(editor, backend, [east.xLdu, east.zLdu], [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu]);
+  const dragged = editor.dump().laidTrack.length;
+
+  expect(eastStraight?.blocked).toBeNull();
+  expect(westStraight?.blocked).toEqual({
+    kind: "model",
+    label: "my-gantry-siding.ldr",
+    unseated: false,
+  });
+  expect(clicked).toBe(1);
+  expect(dragged).toBe(3);
+}, 120_000);
 
 const HOVER_SWEEP_STEPS = 24;
 
