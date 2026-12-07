@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -20,10 +21,11 @@ use brick_solid::cover::{
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
 };
 use brick_solid::lattice::{
-    AxisPose, LatticeError, LatticeInstance, LatticeReceptor, ModelLattice,
+    seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError, LatticeInstance,
+    LatticeReceptor, ModelLattice, StudPhases,
 };
 use brick_solid::mesh::Mesh;
-use brick_solid::seat::{seat, Seating};
+use brick_solid::seat::{seat_by, Seating};
 use brick_solid::stud_fit::StudShape;
 use brick_solid::stud_fit::{ReceptorSeats, StudFit};
 use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
@@ -457,10 +459,73 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         }
     }
 
+    pub fn seated<'d>(
+        &mut self,
+        drawn: &'d [ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> Result<SeatedModel<'d>, BakeError> {
+        let seating = self.seating_by(drawn, shapes, StudPhases::Exact)?;
+        let unmoved = |seating| SeatedModel {
+            instances: Cow::Borrowed(drawn),
+            seating,
+        };
+        let voting: Vec<Vec<AxisPose>> = shapes
+            .iter()
+            .map(|shape| {
+                shape
+                    .receptors
+                    .iter()
+                    .map(|receptor| receptor.pose)
+                    .collect()
+            })
+            .collect();
+        let voters: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .zip(&voting)
+            .map(|((instance, shape), receptors)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors,
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        let offset = if seating.lattice.is_ok() {
+            standing_offset_off_whole_ldu(&voters)
+        } else {
+            seat_offset(&voters)
+        };
+        let Some(offset) = offset else {
+            return Ok(unmoved(seating));
+        };
+        let moved = translated(drawn, offset);
+        let mut reseated = self.seating_by(&moved, shapes, StudPhases::Identified)?;
+        match &mut reseated.lattice {
+            Ok(lattice) => {
+                lattice.seat_offset = offset;
+                Ok(SeatedModel {
+                    instances: Cow::Owned(moved),
+                    seating: reseated,
+                })
+            }
+            Err(_) => Ok(unmoved(seating)),
+        }
+    }
+
     pub fn seating(
         &mut self,
         drawn: &[ModelInstance],
         shapes: &[&LatticeShape],
+    ) -> Result<Seating, BakeError> {
+        self.seating_by(drawn, shapes, StudPhases::Exact)
+    }
+
+    fn seating_by(
+        &mut self,
+        drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
+        phases: StudPhases,
     ) -> Result<Seating, BakeError> {
         let slots = self.slots(drawn)?;
         let mut receptors: HashMap<*const LatticeShape, PartReceptors> = HashMap::new();
@@ -508,7 +573,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             .collect();
         let seats = ReceptorSeats::of(&seating_instances);
         let field = StudField::new(&cover_instances, &self.solids, self.stud_shape, &seats);
-        Ok(seat(&lattice_instances, &field))
+        Ok(seat_by(&lattice_instances, phases, &field))
     }
 
     pub fn stud_total(
@@ -673,6 +738,23 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             Err(error) => Err(BakeError::Voxel(error)),
         }
     }
+}
+
+pub struct SeatedModel<'d> {
+    pub instances: Cow<'d, [ModelInstance]>,
+    pub seating: Seating,
+}
+
+pub fn translated(drawn: &[ModelInstance], offset: [f64; 2]) -> Vec<ModelInstance> {
+    drawn
+        .iter()
+        .map(|instance| {
+            let mut moved = instance.clone();
+            moved.matrix.m[3] += offset[0];
+            moved.matrix.m[11] += offset[1];
+            moved
+        })
+        .collect()
 }
 
 #[derive(Debug)]

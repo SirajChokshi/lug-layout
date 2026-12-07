@@ -771,13 +771,13 @@ impl SparseFinder {
     }
 
     fn take_turned(&mut self, part: PartKey) -> Result<Turned, SparseError> {
+        let class_count = self.classes.classes();
         if let Some((key, turned)) = self.turned.take() {
-            if key == part {
+            if key == part && turned.class_count == class_count {
                 return Ok(turned);
             }
             self.cache.checkin(key, turned);
         }
-        let class_count = self.classes.classes();
         let cached = if self.cache.touch(part) {
             self.cache.checkout(part)
         } else {
@@ -1797,17 +1797,24 @@ mod tests {
     const PINS: PartKey = PartKey(1);
     const HOLES: PartKey = PartKey(2);
 
-    fn finder() -> SparseFinder {
-        let mut finder = SparseFinder::new();
-        let table = MateClassTable::new(
+    fn pin_and_hole_classes() -> MateClassTable {
+        MateClassTable::new(
             vec![0, 1, 2],
             vec![HOLE, PIN],
             vec![0, 1, 2],
             vec![0, 0],
             vec![160, 160],
         )
-        .unwrap();
-        finder.set_classes(table);
+        .unwrap()
+    }
+
+    fn pin_only_classes() -> MateClassTable {
+        MateClassTable::new(vec![0, 0], Vec::new(), vec![0], Vec::new(), Vec::new()).unwrap()
+    }
+
+    fn finder() -> SparseFinder {
+        let mut finder = SparseFinder::new();
+        finder.set_classes(pin_and_hole_classes());
         let connector = |x: i32, z: i32, axis: u8, class: u32, instance: i32| SparseConnector {
             origin: [x, 64, z],
             axis,
@@ -1915,6 +1922,48 @@ mod tests {
             finder.remove(HOLES, pose(10, 0), 7),
             Err(SparseError::NothingToRemove(_))
         ));
+    }
+
+    fn pins_on_the_lattice_near(finder: &mut SparseFinder, x: i32) -> Vec<[i32; 4]> {
+        let window = SparseWindow {
+            pose: pose(x, 0),
+            cells: 2,
+            plates: 1,
+            turns: 4,
+        };
+        let mut progress = WalkProgress {
+            turn: 0,
+            cell: 0,
+            slot: NO_SLOT,
+            resumed: false,
+            revision: 0,
+        };
+        let mut proposed = Vec::new();
+        assert_eq!(
+            finder.propose(PINS, window, true, &mut progress, None, &mut proposed),
+            Ok(true)
+        );
+        proposed
+    }
+
+    #[test]
+    fn proposes_the_pins_onto_holes_whose_class_arrived_after_the_pins_were_last_turned_as_it_does_with_every_class_known_first(
+    ) {
+        let holes_at = 40;
+        let mut known_first = finder();
+        known_first.insert(HOLES, pose(holes_at, 0), 7).unwrap();
+        let mut arrived_later = finder();
+        arrived_later.set_classes(pin_only_classes());
+        arrived_later.insert(HOLES, pose(holes_at, 0), 7).unwrap();
+        let before_the_hole_class = pins_on_the_lattice_near(&mut arrived_later, holes_at);
+        arrived_later.set_classes(pin_and_hole_classes());
+
+        let proposed = pins_on_the_lattice_near(&mut arrived_later, holes_at);
+
+        let expected = pins_on_the_lattice_near(&mut known_first, holes_at);
+        assert!(before_the_hole_class.is_empty());
+        assert!(!expected.is_empty());
+        assert_eq!(proposed, expected);
     }
 
     #[test]

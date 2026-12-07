@@ -116,7 +116,7 @@ function instanceCount(chunks: ReadonlyArray<ChunkInstances>): number {
 }
 
 it.each([
-  { model: "10016-1", hasFarMesh: false },
+  { model: "10020-1", hasFarMesh: false },
   { model: "7936-1", hasFarMesh: true },
 ])(
   "loads $model in the model viewer, with a voxel far tier only when the bake made one",
