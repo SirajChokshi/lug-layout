@@ -86,6 +86,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
+import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
@@ -2196,7 +2197,7 @@ it.each([
   { drawing: true, settles: "after the frame that draws each rebuild" },
   { drawing: false, settles: "after each rebuild when nothing draws" },
 ])(
-  "keeps the meshes a chunk rebuild drops while the next two rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when a third settles without them, settling $settles",
+  `keeps the meshes a chunk rebuild drops while the next ${String(KEPT_GENERATIONS)} rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when one more settles without them, settling $settles`,
   ({ drawing }) => {
     const backend = new ThreeSceneBackend();
     backend.setPalette(palette([part("a", 20), part("b", 20)]));
@@ -2208,28 +2209,27 @@ it.each([
     const first = renderablesUnder(placedRecord(backend).group);
     const watch = new DisposeWatch();
     watch.watch(first);
-    rebuild(chunkOf(1));
-    rebuild(chunkOf(1));
-    rebuild(chunkOf(1));
-    const disposedAfterTwoMore = watch.disposedAmong(first);
+    const droppedThenKept = (): void => {
+      for (let settle = 0; settle <= KEPT_GENERATIONS; settle++) rebuild(chunkOf(1));
+    };
+    droppedThenKept();
+    const disposedWhileKept = watch.disposedAmong(first);
     rebuild(chunkOf(0));
     const drawnAgain = renderablesUnder(placedRecord(backend).group);
-    rebuild(chunkOf(1));
-    rebuild(chunkOf(1));
-    rebuild(chunkOf(1));
-    const disposedAfterTwoMoreAgain = watch.disposedAmong(first);
+    droppedThenKept();
+    const disposedWhileKeptAgain = watch.disposedAmong(first);
     rebuild(chunkOf(1));
 
     expect({
-      disposedAfterTwoMore,
+      disposedWhileKept,
       drawsTheKeptMeshesAgain: drawnAgain.length > 0 && drawnAgain.every((r) => first.includes(r)),
-      disposedAfterTwoMoreAgain,
-      disposedAfterAThird: watch.disposedAmong(first),
+      disposedWhileKeptAgain,
+      disposedAfterOneMore: watch.disposedAmong(first),
     }).toEqual({
-      disposedAfterTwoMore: [],
+      disposedWhileKept: [],
       drawsTheKeptMeshesAgain: true,
-      disposedAfterTwoMoreAgain: [],
-      disposedAfterAThird: ["Mesh object"],
+      disposedWhileKeptAgain: [],
+      disposedAfterOneMore: ["Mesh object"],
     });
   },
 );

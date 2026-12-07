@@ -6,7 +6,7 @@ const MESH_KIND_VALUES = 4;
 const MIRRORED_VALUES = 2;
 const LOOK_SLOT_VALUES = 256;
 const RETIRED_IN = "retiredIn";
-const KEPT_GENERATIONS = 2;
+export const KEPT_GENERATIONS = 6;
 
 type RowMesh = ColorIndexedMesh | StudMesh;
 

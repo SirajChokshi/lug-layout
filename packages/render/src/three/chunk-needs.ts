@@ -104,17 +104,21 @@ export class NeedsMatch implements NeedSink {
     this.markedCount[slot] = count + 1;
   }
 
-  matchesAndClears(needs: ChunkNeeds | null): boolean {
-    let same = needs !== null;
+  matches(needs: ChunkNeeds | null): boolean {
+    if (needs === null) return false;
     for (let tier = 0; tier < this.tiers; tier++) {
-      if (same && needs) {
-        same =
-          this.holdsExactly(levelSlot(tier, "detailed"), needs.detailedAt(tier)) &&
-          this.holdsExactly(levelSlot(tier, "far"), needs.farAt(tier));
+      if (
+        !this.holdsExactly(levelSlot(tier, "detailed"), needs.detailedAt(tier)) ||
+        !this.holdsExactly(levelSlot(tier, "far"), needs.farAt(tier))
+      ) {
+        return false;
       }
     }
-    for (let slot = 0; slot < this.markedCount.length; slot++) this.clear(slot);
-    return same;
+    return true;
+  }
+
+  clear(): void {
+    for (let slot = 0; slot < this.markedCount.length; slot++) this.clearSlot(slot);
   }
 
   private holdsExactly(slot: number, list: Uint32Array): boolean {
@@ -127,7 +131,7 @@ export class NeedsMatch implements NeedSink {
     return true;
   }
 
-  private clear(slot: number): void {
+  private clearSlot(slot: number): void {
     const marks = this.marks[slot];
     const marked = this.marked[slot];
     const count = this.markedCount[slot] ?? 0;

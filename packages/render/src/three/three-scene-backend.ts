@@ -1040,6 +1040,38 @@ class SwapColumns {
   }
 }
 
+const NO_EARLIER_NEEDS = -1;
+
+class EarlierNeeds {
+  private needsA: ChunkNeeds | null = null;
+  private needsB: ChunkNeeds | null = null;
+  private needsC: ChunkNeeds | null = null;
+  private oldest = 0;
+
+  matching(match: NeedsMatch): number {
+    if (match.matches(this.needsA)) return 0;
+    if (match.matches(this.needsB)) return 1;
+    if (match.matches(this.needsC)) return 2;
+    return NO_EARLIER_NEEDS;
+  }
+
+  swap(slot: number, current: ChunkNeeds): ChunkNeeds | null {
+    const at = slot === NO_EARLIER_NEEDS ? this.oldest : slot;
+    const found = slot === NO_EARLIER_NEEDS ? null : this.at(at);
+    if (slot === NO_EARLIER_NEEDS) this.oldest = (this.oldest + 1) % EARLIER_NEEDS_KEPT;
+    if (at === 0) this.needsA = current;
+    else if (at === 1) this.needsB = current;
+    else this.needsC = current;
+    return found;
+  }
+
+  private at(slot: number): ChunkNeeds | null {
+    return slot === 0 ? this.needsA : slot === 1 ? this.needsB : this.needsC;
+  }
+}
+
+const EARLIER_NEEDS_KEPT = 3;
+
 class ChunkRecord {
   key = 0;
   needsRebuild = false;
@@ -1048,7 +1080,7 @@ class ChunkRecord {
   studPitchPx = 0;
   heldNeeds: ChunkNeeds | null = null;
   heldTier = TIER_UNSET;
-  spareNeeds: ChunkNeeds | null = null;
+  readonly earlierNeeds = new EarlierNeeds();
   tiered = false;
   edgeSlot = 0;
   meshCount = 0;
@@ -1104,6 +1136,13 @@ class ChunkRecord {
       mesh.matrixWorld = group.matrixWorld;
     }
     children.length = this.meshCount;
+  }
+
+  detachRows(): void {
+    const group = this.group;
+    for (const child of group.children) {
+      if (child.parent === group) child.parent = null;
+    }
   }
 
   dispose(): void {
@@ -2163,17 +2202,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private needsFor(record: ChunkRecord, page: InstancePage): ChunkNeeds {
-    const tiered = this.tiered;
-    writeNeeds(page, tiered, this.needsMatch);
-    if (this.needsMatch.matchesAndClears(record.needs)) return record.needs;
-    const spare = record.spareNeeds;
-    writeNeeds(page, tiered, this.needsMatch);
-    if (this.needsMatch.matchesAndClears(spare) && spare) {
-      record.spareNeeds = record.needs;
-      return spare;
-    }
-    record.spareNeeds = record.needs;
-    return pageNeeds(page, tiered);
+    const match = this.needsMatch;
+    writeNeeds(page, this.tiered, match);
+    const current = match.matches(record.needs);
+    const earlier = current ? NO_EARLIER_NEEDS : record.earlierNeeds.matching(match);
+    match.clear();
+    if (current) return record.needs;
+    const found = record.earlierNeeds.swap(earlier, record.needs);
+    return found ?? pageNeeds(page, this.tiered);
   }
 
   private disposeRetiredRowsWhenHeadless(): void {
@@ -2320,7 +2356,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (!existing) return;
     this.chunkHolders.remove(existing.group);
     existing.retireRows(this.retiredRows);
-    existing.showRows();
+    existing.detachRows();
     this.chunks.delete(key);
     const at = this.chunkList.indexOf(existing);
     if (at >= 0) {
