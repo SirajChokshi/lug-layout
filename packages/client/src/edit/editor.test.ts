@@ -2377,6 +2377,142 @@ it("credits every imported file a world archive or plan file carries, with the l
   expect(planArchive?.ok && credited(planArchive.value.credits)).toEqual(expected);
 }, 480_000);
 
+it("names the trains a kit or a plan file leaves behind where they stand, and the trains a world file holds when it's refused as a kit", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts([{ file: MY_WAGONS_FILE, part: MY_WAGONS_ROOF }]),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const yard = plans.createPlan({
+    name: "Yard",
+    roomWidthMm: 4000,
+    roomDepthMm: 4000,
+    originChunkX: -4,
+    originChunkZ: -4,
+  });
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await editor.importModelFile({
+    name: MY_WAGONS_FILE,
+    bytes: await readFile(MY_WAGONS),
+  });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(wagons, 0, 1600);
+  editor.chooseItem(null);
+  const trains = editor
+    .snapshot()
+    .trains.map((train) => train.label)
+    .toSorted()
+    .join(", ");
+  boxSelect(editor, backend, [-2400, -1200], [2400, 2800]);
+  await editor.saveKit("Yard", "personal");
+  const kitNote = editor.snapshot().fileNote;
+  await vi.waitFor(() => expect(plans.unmeasuredCount(yard)).toBe(0), { timeout: 60_000 });
+  await editor.exportPlan(yard);
+  const planNote = editor.snapshot().fileNote;
+  const added = await editor.addKitFile((await editor.exportWorld()).bytes);
+
+  expect(editor.snapshot().trains).toHaveLength(2);
+  expect({ kitNote, planNote, added, refusal: editor.snapshot().fileError }).toEqual({
+    kitNote: `Trains left behind: ${trains} (a kit carries parts and track only)`,
+    planNote: `Trains left behind: ${trains} (a plan file carries no trains)`,
+    added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the trains ${trains}`,
+  });
+}, 480_000);
+
+it("names a train standing on the track a selected model carries when that model is saved as a kit, with no laid track selected, for a user's own file of 9V straights beside a brick hut", async () => {
+  const { editor, backend, catalog } = await startImportingEditor(undefined, [LOCOMOTIVE.slice(4)]);
+  const halt = await importUserFile(
+    editor,
+    "my-9v-halt-siding.ldr",
+    userRoadFile("my-9v-halt-siding.ldr", [
+      "1 16 -800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 -480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  await placer(editor, backend)(halt, 0, 0);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const trains = editor.snapshot().trains.map((train) => train.label);
+  const selected = selectAt(editor, backend, 44 * STUD, 0)?.item;
+
+  await editor.saveKit("Halt siding", "personal");
+
+  expect({ trains, selected, laid: editor.dump().laidTrack.length }).toEqual({
+    trains: [LOCOMOTIVE_NAME],
+    selected: halt,
+    laid: 0,
+  });
+  expect(editor.snapshot().fileNote).toBe(
+    `Train left behind: ${LOCOMOTIVE_NAME} (a kit carries parts and track only)`,
+  );
+}, 240_000);
+
+const LOCOMOTIVE_RECORD = /\/model-10133-1\.[0-9a-f]{16}\.json$/u;
+
+async function worldFileWithTrains(sets: ReadonlyArray<string>): Promise<Uint8Array> {
+  const { editor, backend, wagons } = await startTrainEditor(sets);
+  const place = placer(editor, backend);
+  for (const set of sets) await place(set, 0, 0);
+  await place(wagons, 0, 1600);
+  editor.chooseItem(null);
+  expect(editor.snapshot().trains).toHaveLength(sets.length + 1);
+  return (await editor.exportWorld()).bytes;
+}
+
+it("names a train of a builder's own wagons by its file's name when a world file holding it is refused as a kit by an editor that hasn't imported that file", async () => {
+  const world = await worldFileWithTrains([]);
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
+  );
+
+  const added = await editor.addKitFile(world);
+
+  expect({ added, refusal: editor.snapshot().fileError }).toEqual({
+    added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the train ${MY_WAGONS_FILE}`,
+  });
+}, 240_000);
+
+it("names the trains a world file holds when it's refused as a kit, though the library can't fetch their models", async () => {
+  const world = await worldFileWithTrains([LOCOMOTIVE]);
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), (path) =>
+    LOCOMOTIVE_RECORD.test(path),
+  );
+  const { editor } = await startEditor([LOCOMOTIVE.slice(4)], fetcher, [], (bound) =>
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
+  );
+
+  const added = await editor.addKitFile(world);
+
+  expect({ added, refusal: editor.snapshot().fileError }).toEqual({
+    added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the trains ${LOCOMOTIVE_NAME}, ${MY_WAGONS_FILE}`,
+  });
+}, 240_000);
+
 function bought(lines: ReadonlyArray<{ readonly part: string; readonly quantity: number }>) {
   return lines.map((line) => `${line.quantity}× ${line.part}`).toSorted();
 }
@@ -5987,7 +6123,7 @@ it("saves a plan's tables, placements, laid track and every user file it places,
     .get(BOM_SERVICE)
     .billOfMaterials(saving.editor, { kind: "plan", planId });
   const fresh = await startImportingEditor();
-  const opened = await fresh.editor.openPlan(saved.bytes);
+  const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const errorAfterOpen = fresh.editor.snapshot().fileError;
   const freshPlans = fresh.container.get(PLAN_SERVICE);
   const reopened = {
@@ -6215,7 +6351,7 @@ it("says a plan file is already in the world it was saved from, and still names 
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
   const before = { ...editedWorld(saving.editor), plans: plans.plans().length };
-  const reopened = await saving.editor.openPlan(saved.bytes);
+  const reopened = await saving.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const after = { ...editedWorld(saving.editor), plans: plans.plans().length };
 
   const blocked = await startImportingEditor();
@@ -6226,7 +6362,10 @@ it("says a plan file is already in the world it was saved from, and still names 
   );
   await placer(blocked.editor, blocked.backend)(shed, 1600, 1600);
   blocked.editor.chooseItem(null);
-  const openedOverShed = await blocked.editor.openPlan(saved.bytes);
+  const openedOverShed = await blocked.editor.openPlan({
+    name: saved.fileName,
+    bytes: saved.bytes,
+  });
 
   expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
     reopened: false,
@@ -6237,7 +6376,7 @@ it("says a plan file is already in the world it was saved from, and still names 
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
   expect(openedOverShed).toBe(false);
   expect(blocked.editor.snapshot().fileError).toMatch(
-    /^opening the plan failed: Plan 1: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
+    /^opening the plan failed: World-1\.plan-1\.brrplan\.zip: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
   );
 }, 240_000);
 
@@ -6335,10 +6474,10 @@ it("saves the event and the print sheets kept beside a user's own world in its p
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
   const fresh = await startImportingEditor();
-  const opened = await fresh.editor.openPlan(saved.bytes);
+  const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const keeping = await startImportingEditor();
   keeping.container.get(EVENT_DETAILS).edit({ ...eventDraft(null), title: "Spring Show" });
-  await keeping.editor.openPlan(saved.bytes);
+  await keeping.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
 
   expect({
     opened,
@@ -6375,7 +6514,7 @@ it("says why a plan file's print sheets aren't saved when it opens into a user's
   expect(await tab.editor.openWorld(tab.id)).toBe(true);
   await vi.waitFor(() => expect(tab.editor.snapshot().fileError).toBe(NEWER_SHEET_SETS));
 
-  const opened = await tab.editor.openPlan(saved.bytes);
+  const opened = await tab.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const openedPlan = tab.container.get(PLAN_SERVICE).activePlanId() ?? "";
   const setNames = (container: Container) =>
     container
@@ -6558,7 +6697,7 @@ it("saves a venue's room, aisle, door and power point in its plan file, and a fr
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
   const fresh = await startImportingEditor();
-  const opened = await fresh.editor.openPlan(saved.bytes);
+  const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
 
   expect(opened).toBe(true);
   expect(planWithoutIds(fresh.container.get(PLAN_SERVICE))).toEqual(venue);
@@ -6634,7 +6773,7 @@ it("keeps an opened plan open, and says so, when its carried model files can't b
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
   const opening = await startImportingEditor((archives) => new FileRefusingRepository(archives));
-  const opened = await opening.editor.openPlan(saved.bytes);
+  const opened = await opening.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
 
   expect(opened).toBe(true);
   expect(opening.editor.snapshot().fileError).toMatch(
