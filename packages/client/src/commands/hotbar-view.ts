@@ -3,7 +3,7 @@ import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { canPin, type Hotbar } from "./hotbar.ts";
 
-interface HotbarFootprint {
+export interface HotbarFootprint {
   readonly studsWide: number;
   readonly studsDeep: number;
   readonly wideShare: number;

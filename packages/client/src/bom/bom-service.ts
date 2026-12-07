@@ -181,7 +181,7 @@ interface ToBuyLeftOut {
   readonly bricklink: LeftOutOfFile;
 }
 
-interface ToBuyFolds {
+export interface ToBuyFolds {
   readonly rebrickable: StickerFold;
   readonly bricklink: StickerFold;
 }

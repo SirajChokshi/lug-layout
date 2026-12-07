@@ -20,7 +20,7 @@ interface PaletteCommandSpec extends CommandSpec {
   readonly id: Exclude<CommandId, "pick-slot">;
 }
 
-interface CommandResult {
+export interface CommandResult {
   readonly kind: "command";
   readonly spec: PaletteCommandSpec;
   readonly enabled: boolean;

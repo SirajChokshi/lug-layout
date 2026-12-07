@@ -23,7 +23,7 @@ export interface StarterWorldView {
   readonly track: number;
 }
 
-type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
+export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
 
 interface UnsavedBlock {
   readonly starter: string;

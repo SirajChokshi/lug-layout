@@ -870,7 +870,7 @@ export interface LoopPlan {
   readonly change: TrackChange;
 }
 
-interface LoopPartCount {
+export interface LoopPartCount {
   readonly part: string;
   readonly title: string;
   readonly count: number;

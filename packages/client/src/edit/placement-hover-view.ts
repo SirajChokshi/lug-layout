@@ -25,6 +25,7 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
+import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { countsSeats } from "./placement-feedback.ts";
 import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
 
@@ -570,8 +571,13 @@ export function refusalText(
   heldLabel: string,
   hit: HoverRefusalHit | null,
   liftWithheld: string | null = null,
+  yPlates: number = RESTS_ON_TABLE_Y_PLATES,
 ): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
+  if (!hit) {
+    return yPlates < RESTS_ON_TABLE_Y_PLATES
+      ? `${heldLabel} would go below the table`
+      : `${heldLabel}: nothing to rest on`;
+  }
   const model = overlappedModelName(hit);
   const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
   return withLiftWithheld(`${heldLabel} overlaps ${overlapped}`, liftWithheld);

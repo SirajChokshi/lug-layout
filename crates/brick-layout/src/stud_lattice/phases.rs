@@ -14,7 +14,7 @@ pub fn partner_phase(phase: i32) -> i32 {
     stud_phase(STUD_CENTRE_SIXTEENTHS - phase)
 }
 
-fn centred_cell(turned16: i32) -> i32 {
+pub fn centred_cell(turned16: i32) -> i32 {
     (turned16 + partner_phase(stud_phase(turned16)) - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS
 }
 

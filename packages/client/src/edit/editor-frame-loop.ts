@@ -18,7 +18,7 @@ export interface EditorStats {
   readonly nearestStudPitchPx: number;
 }
 
-interface FrameMeasurement {
+export interface FrameMeasurement {
   readonly frames: number;
   readonly medianFrameMs: number;
   readonly p95FrameMs: number;

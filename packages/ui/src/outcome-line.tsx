@@ -1,19 +1,33 @@
-import type { IOutcomes, ReportedOutcome } from "@brr/client";
+import type { IOutcomes, OutcomeSurface, ReportedOutcome } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-const OUTCOME_SHOWN_MS = 8000;
+export const OUTCOME_SHOWN_MS = 8000;
 const RESERVED_ROW = "\u00a0";
 
-function useShownOutcome(outcomes: IOutcomes): ReportedOutcome | null {
+export function useLatestOutcome(
+  outcomes: IOutcomes,
+  surface: OutcomeSurface,
+): ReportedOutcome | null {
+  const recent = useSyncExternalStore(
+    (listener) => outcomes.subscribe(listener),
+    () => outcomes.recent(),
+  );
+  return recent.findLast((reported) => reported.surface === surface) ?? null;
+}
+
+export function useShownOutcome(
+  outcomes: IOutcomes,
+  surface: OutcomeSurface,
+): ReportedOutcome | null {
   const shown = useSyncExternalStore(
     (listener) => outcomes.subscribe(listener),
     () => outcomes.shown(),
   );
-  return shown.at(-1) ?? null;
+  return shown.findLast((reported) => reported.surface === surface) ?? null;
 }
 
 export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
-  const latest = useShownOutcome(outcomes);
+  const latest = useShownOutcome(outcomes, "canvas");
   const [expired, setExpired] = useState(0);
   useEffect(() => {
     if (latest === null) return undefined;

@@ -161,7 +161,7 @@ export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
   | { readonly kind: "missing"; readonly reason: string };
 
-interface ICatalogAssets {
+export interface ICatalogAssets {
   meshProgress(): MeshProgress;
   subscribe(listener: () => void): () => void;
   requestMeshes(partIndices: Iterable<number>): void;

@@ -34,7 +34,7 @@ import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { CONTRIBUTOR_ROSTER, LAYER_SERVICE, PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
 
-type NoteDocument = Pick<WorldDocument, "layers" | "contributors">;
+export type NoteDocument = Pick<WorldDocument, "layers" | "contributors">;
 
 export interface NoteContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;

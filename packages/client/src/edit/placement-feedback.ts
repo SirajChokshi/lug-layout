@@ -24,7 +24,7 @@ import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
-type ConnectorBadge = "inferred";
+export type ConnectorBadge = "inferred";
 
 export interface BadgeCount {
   readonly badge: ConnectorBadge;
