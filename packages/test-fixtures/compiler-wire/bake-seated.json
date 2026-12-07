@@ -1,0 +1,88 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [61,2],
+      "columnTop": [63,2],
+      "flat": [61,0],
+      "footingCell": [69,4],
+      "footingInstance": [65,4],
+      "footprint": [57,4],
+      "partBoxes": [81,24],
+      "partCell": [73,4],
+      "partInstance": [77,4],
+      "visibleBits": [105,4]
+    },
+    "cover": {
+      "cells": {"bottomY":-8.0,"origin":[-10.0,-10.0],"size":[1,1]},
+      "coveredStuds": 0,
+      "keptOpenBelow": 0,
+      "studs": 1
+    },
+    "glyph": [0,57],
+    "instances": 1,
+    "lattice": {
+      "aabb": {"max":[10.0,0.0,10.0],"min":[-10.0,-8.0,-10.0]},
+      "phase": [0,0],
+      "phaseLayerAgreeing": 1,
+      "phaseLayerStuds": 1,
+      "phaseLayerY": 0.0,
+      "seatOffset": [-0.25,0.0]
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "2-4cyli.dat",
+        "2-4edge.dat",
+        "box4t.dat",
+        "box5.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/2-4cyli.dat",
+        "parts/2-4edge.dat",
+        "parts/box4t.dat",
+        "parts/box5.dat"
+      ],
+      "files": [
+        {"bytes":[187,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[993,480],"path":"p/1-8edge.dat"},
+        {"bytes":[1473,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3016,683],"path":"p/2-4edge.dat"},
+        {"bytes":[3699,963],"path":"p/box4t.dat"},
+        {"bytes":[4662,963],"path":"p/box5.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {
+      "drawn": [89,1],
+      "faceCaps": [130,2],
+      "faceDirections": [126,2],
+      "faceGenders": [128,2],
+      "faceGroups": [134,7],
+      "faceParts": [90,4],
+      "faceSectionCodes": [153,2],
+      "faceSectionLengths": [171,16],
+      "faceSectionSizes": [155,16],
+      "faceSectionStarts": [141,12],
+      "faceSixteenths": [102,24],
+      "faceSlides": [132,2],
+      "faceStarts": [94,8],
+      "source": [0,89]
+    }
+  }
+}
