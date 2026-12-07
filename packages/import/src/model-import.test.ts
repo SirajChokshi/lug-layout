@@ -1528,6 +1528,34 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+it(
+  "bakes a user's tile afresh when its connector records move its seat, rather than taking the shards a bake cache holds for its old seat",
+  async () => {
+    const tile = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat\n";
+    const records = bundleConnectors(await bundleManifest());
+    const moved = movedConnectors(records, "ldraw:3068b", 4);
+    const { cache } = memoryCache();
+    const first = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      connectors: records,
+      bakes: new BakeCache("compiler", cache),
+    });
+    const fresh = await importWith(pinnedMirror, "my-tile.ldr", tile, { connectors: moved });
+    const reseated = await importWith(pinnedMirror, "my-tile.ldr", tile, {
+      connectors: moved,
+      bakes: new BakeCache("compiler", cache),
+    });
+
+    expect([first, reseated].map(({ bake }) => bake?.lattice?.seatOffset)).toEqual([
+      [0, 0],
+      [-0.25, 0],
+    ]);
+    expect(reseated.report.bakeShards).toBe(2);
+    expect(reseated.report.bakeShardsFromCache).toBe(0);
+    expect(reseated.bake).toEqual(fresh.bake);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
 it("refuses a Studio custom part whose own files refer to each other in a loop, rather than closing the loop with the library part of that name", async () => {
   const result = await importWith(
     pinnedMirror,
