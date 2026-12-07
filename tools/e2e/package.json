@@ -17,6 +17,7 @@
     "wheelset-rides-parity": "node --experimental-transform-types --no-warnings src/wheelset-rides-parity.ts",
     "track-geometry-parity": "node --experimental-transform-types --no-warnings src/track-geometry-parity.ts",
     "pins-parity": "node --experimental-transform-types --no-warnings src/pins-parity.ts",
+    "spec-seconds": "node src/spec-seconds-cli.ts",
     "held-out": "vitest run --config held-out.config.ts",
     "show-world": "vitest run --config held-out.config.ts src/show-world"
   },
