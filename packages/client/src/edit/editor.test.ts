@@ -92,6 +92,7 @@ import geometryFacts from "../../../../docs/verified-facts/geometry.json" with {
 import trackCatalogFacts from "../../../../docs/verified-facts/track-catalog.json" with { type: "json" };
 import {
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   exactRationalToFloat64,
@@ -151,7 +152,7 @@ import {
   type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
-import { readZip } from "@brr/storage/zip";
+import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import {
@@ -20247,7 +20248,7 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   expect(onto.reason).toMatch(/69958 .* would cross the track laid there$/u);
 }, 120_000);
 
-it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece or the model dropped onto track, and lays a run that joins an open end", async () => {
+it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece dropped onto the brick, seats the brick dropped onto the track on its sleeper studs between the rails, and lays a run that joins an open end", async () => {
   const { editor, backend, catalog } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -20280,7 +20281,8 @@ it("with Smart track off, stops a run short at a user's brick model or track it 
     pieces: fromOpenEnd.pieces,
     reason: `Train Track 9V Straight would run into ${label}`,
   });
-  expect(brickOntoTrack.reason).toBe(`${label} would cross the track laid there`);
+  expect(brickOntoTrack).toMatchObject({ placements: 2, refusedClicks: 1 });
+  expect(posesOf(editor)).toContain(`${brick} 0,400 y1`);
 }, 120_000);
 
 function outwardFrom(
@@ -22281,6 +22283,7 @@ it("constructs no Set or typed array once warm while a double oval just laid on 
     }
   };
   sweep();
+  await supportChecked(editor);
   seen.length = 0;
 
   const constructed = await constructedDuring(["Set", ...TYPED_ARRAYS], sweep);
@@ -29441,6 +29444,453 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
     onTheSleepers: `${MY_CURVE_POST} would cross the track laid there`,
   });
 }, 120_000);
+
+const PLATFORM_ON_THE_OUTER_STUDS: Ground = [80, 80];
+const UTF8 = new TextDecoder();
+
+async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Array> {
+  const files = await readZip(world);
+  if (!files.ok) throw new Error("the exported world isn't a readable archive");
+  const entries = [...files.value].map(([name, bytes]) => {
+    if (!name.endsWith(".json") || !name.includes("shard")) return { name, bytes };
+    const shard = JSON.parse(UTF8.decode(bytes)) as {
+      placements?: Array<{ ref: string; pose: { height: number } }>;
+    };
+    for (const placement of shard.placements ?? []) {
+      if (placement.ref === ref) placement.pose.height += PLATE_SIXTEENTHS;
+    }
+    return { name, bytes: new TextEncoder().encode(JSON.stringify(shard)) };
+  });
+  return writeStoredZip(entries);
+}
+
+it("offers and holds a user's platform seated one plate up on a laid 9V straight's outer sleeper studs, and flags the same platform one plate higher in a world the user saved as not held", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const unsupported = (planId: string) =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "unsupported")
+      .map((issue) => issue.message);
+  const table = { minX: -640, minZ: -640, maxX: 640, maxZ: 640 };
+  const seatedPlan = plans.drawTable(table).planId;
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0));
+  const seated = {
+    pose: hover?.placement?.pose,
+    accepted: hover?.placement?.accepted,
+    holding: hover?.placement?.mates.reduce((sum, mate) => sum + mate.connectors, 0),
+    placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+    unsupported: unsupported(seatedPlan),
+  };
+  const saved = await liftedOnePlate((await editor.exportWorld()).bytes, platform);
+  expect(await editor.importWorld(saved)).toBe(true);
+  await supportChecked(editor);
+  const liftedPlan = plans.drawTable(table).planId;
+  await vi.waitFor(() => expect(plans.unmeasuredCount(liftedPlan)).toBe(0));
+
+  expect({
+    seated,
+    lifted: {
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      unsupported: unsupported(liftedPlan),
+    },
+  }).toEqual({
+    seated: {
+      pose: { x: 80, z: 80, yPlates: 1, rot: 0 },
+      accepted: true,
+      holding: 2,
+      placed: [`${platform} 80,80 y1`],
+      unsupported: [],
+    },
+    lifted: {
+      placed: [`${platform} 80,80 y2`],
+      unsupported: [expect.stringMatching(/^my-platform\.ldr at stud 4, 4 isn't held/u)],
+    },
+  });
+}, 240_000);
+
+it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it withholds a placement: a user's platform seated on its outer sleeper studs is held by 2 mates before, by none during, and by 2 again after", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const search = container.get(PLACEMENT_SEARCH);
+  const insertedFixed = vi.spyOn(search, "insertFixed");
+  const added = vi.spyOn(search, "add");
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const platformId = added.mock.calls.filter((call) => call[7] === platform).at(-1)?.[0];
+  if (platformId === undefined) throw new Error("the platform never entered the placement search");
+  const laidOwners = new Set(insertedFixed.mock.calls.map(([owner]) => owner));
+  const partners = new Set<number>();
+  search.matedPartners(platformId, partners);
+  const laidUnder = new Set([...partners].filter((partner) => laidOwners.has(partner)));
+  const before = search.holdingMates(platformId);
+  const during = search.withdrawn(laidUnder, () => search.holdingMates(platformId));
+  const after = search.holdingMates(platformId);
+
+  expect({ laidUnder: laidUnder.size, before, during, after }).toEqual({
+    laidUnder: 1,
+    before: 2,
+    during: 0,
+    after: 2,
+  });
+}, 240_000);
+
+const PLATFORM_PAST_THE_SLEEPER_ENDS: Ground = [80, 90];
+
+it("refuses to delete laid track a user's platform is seated on, as it refuses to delete a baseplate under a model, keeps both, and deletes the track once the platform is gone", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const state = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      pieces: editor.snapshot().track?.pieces ?? 0,
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      unsupported: plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "unsupported")
+        .map((issue) => issue.message),
+    };
+  };
+  const seated = await state();
+  const underThePlatform = selectAt(editor, backend, 8 * STUD, 0)?.item;
+  editor.deleteSelection(0);
+  const refused = { refusal: editor.snapshot().selectionRefusal, ...(await state()) };
+  const pickedPlatform = selectAt(editor, backend, ...PLATFORM_PAST_THE_SLEEPER_ENDS)?.item;
+  editor.deleteSelection(0);
+  const pickedTrack = selectAt(editor, backend, 8 * STUD, 0)?.item;
+  editor.deleteSelection(0);
+
+  expect({ accepted: hover?.placement?.accepted, seated, underThePlatform }).toEqual({
+    accepted: true,
+    seated: { pieces: 2, placed: [`${platform} 80,80 y1`], unsupported: [] },
+    underThePlatform: STRAIGHT_PIECE,
+  });
+  expect({ refused, pickedPlatform, pickedTrack, left: await state() }).toEqual({
+    refused: {
+      refusal: expect.stringContaining(
+        "my-platform.ldr rests on it, so deleting it would leave my-platform.ldr floating. Delete my-platform.ldr first, or select it too.",
+      ),
+      pieces: 2,
+      placed: [`${platform} 80,80 y1`],
+      unsupported: [],
+    },
+    pickedPlatform: platform,
+    pickedTrack: STRAIGHT_PIECE,
+    left: { pieces: 1, placed: [], unsupported: [] },
+  });
+}, 240_000);
+
+it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, and refuses to move the track alone out from under it", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 1280 });
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const outcome = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    return {
+      refusal: editor.snapshot().selectionRefusal,
+      undo: editor.snapshot().history.undoLabel,
+      placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
+      ends: editor
+        .dump()
+        .trackEnds.map((end) => `${end.xLdu},${end.zLdu}`)
+        .toSorted(),
+      unsupported: plans
+        .issues(planId)
+        .filter((issue) => issue.rule === "unsupported")
+        .map((issue) => issue.message),
+    };
+  };
+  selectAt(editor, backend, 8 * STUD, 0);
+  editor.moveSelectionBy(0, 32 * STUD, 0);
+  const alone = await outcome();
+  selectAt(editor, backend, 8 * STUD, 0);
+  const selected = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  editor.moveSelectionBy(0, 32 * STUD, 0);
+  const together = await outcome();
+
+  expect({ accepted: hover?.placement?.accepted, selected }).toEqual({
+    accepted: true,
+    selected: [platform, STRAIGHT_PIECE].toSorted(),
+  });
+  expect({ alone, together }).toEqual({
+    alone: {
+      refusal: expect.stringContaining(
+        "my-platform.ldr rests on it, so moving it would leave my-platform.ldr floating. Select my-platform.ldr too to take it along.",
+      ),
+      undo: "place",
+      placed: [`${platform} 80,80 y1`],
+      ends: ["-320,0", "320,0"],
+      unsupported: [],
+    },
+    together: {
+      refusal: null,
+      undo: "move",
+      placed: [`${platform} 80,720 y1`],
+      ends: ["-320,0", "0,0", "0,640", "320,640"].toSorted(),
+      unsupported: [],
+    },
+  });
+}, 240_000);
+
+it("leaves the placement search unchanged while laid track with no model on it is dragged, and while a user's platform is dragged with the straight it sits on, adding a bare straight to the group changes the search no further", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const search = container.get(PLACEMENT_SEARCH);
+  const searchEditsPerMove = () => {
+    backend.aim(8 * STUD, 0);
+    editor.selectDragStart(0, 0, false);
+    const revisions: number[] = [];
+    for (let step = 1; step <= 6; step++) {
+      backend.aim(8 * STUD + step * STUD, 32 * STUD + step * STUD);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      revisions.push(search.revision());
+    }
+    editor.cancelGesture();
+    const steps = revisions.slice(1).map((revision, move) => revision - (revisions[move] ?? 0));
+    return [...new Set(steps)];
+  };
+  selectAt(editor, backend, -8 * STUD, 0);
+  const bothStraights = toggleAt(editor, backend, [8 * STUD, 0]);
+  const trackAlone = searchEditsPerMove();
+  selectAt(editor, backend, 8 * STUD, 0);
+  const platformAndItsStraight = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  const underThePlatform = searchEditsPerMove();
+  const withTheBareStraight = toggleAt(editor, backend, [-8 * STUD, 0]);
+  const withBareStraight = searchEditsPerMove();
+  const [platformStep] = underThePlatform;
+
+  expect({ bothStraights, platformAndItsStraight, withTheBareStraight }).toEqual({
+    bothStraights: [STRAIGHT_PIECE, STRAIGHT_PIECE],
+    platformAndItsStraight: [platform, STRAIGHT_PIECE].toSorted(),
+    withTheBareStraight: [platform, STRAIGHT_PIECE, STRAIGHT_PIECE].toSorted(),
+  });
+  expect({
+    trackAlone,
+    steadyUnderThePlatform: underThePlatform.length,
+    changesUnderThePlatform: (platformStep ?? 0) > 0,
+    withBareStraight,
+  }).toEqual({
+    trackAlone: [0],
+    steadyUnderThePlatform: 1,
+    changesUnderThePlatform: true,
+    withBareStraight: underThePlatform,
+  });
+}, 240_000);
+
+it("keeps laid track's connector owners below 2^30 so they stay small integers, and reuses the owners a deleted piece freed when track is laid again", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const search = container.get(PLACEMENT_SEARCH);
+  const inserted = vi.spyOn(search, "insertFixed");
+  const removed = vi.spyOn(search, "removeFixed");
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  editor.chooseItem(null);
+  const laid = inserted.mock.calls.map(([owner]) => owner);
+  expect(selectAt(editor, backend, 8 * STUD, 0)?.item).toBe(STRAIGHT_PIECE);
+  editor.deleteSelection(0);
+  const freed = new Set(removed.mock.calls.map(([owner]) => owner));
+  inserted.mockClear();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  const relaid = inserted.mock.calls.map(([owner]) => owner);
+
+  expect({
+    laid: laid.length > 0,
+    relaid: relaid.length > 0,
+    belowSmallIntegerLimit: [...laid, ...relaid].every((owner) => owner < 2 ** 30),
+    reusesFreed: relaid.some((owner) => freed.has(owner)),
+  }).toEqual({ laid: true, relaid: true, belowSmallIntegerLimit: true, reusesFreed: true });
+}, 120_000);
+
+it("holds the middle of three straights in a row, a user's own 9V straight and two laid ones, one stud off and drops it back joining both ends it left, and 16 studs off opens both joins", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const siding = await importUserFile(
+    editor,
+    "my-siding.ldr",
+    new TextEncoder().encode(MY_SIDING_RUN),
+  );
+  await placer(editor, backend)(siding, 0, 0);
+  const sidingEnd = ONE_STRAIGHT_LDU / 2;
+  trackDrawer(editor, backend)([sidingEnd, 0], [sidingEnd + 2 * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const middle = sidingEnd + ONE_STRAIGHT_LDU / 2;
+  const trial = (dx: number, dz: number) => {
+    const picked = selectAt(editor, backend, middle, 0)?.item ?? null;
+    backend.aim(middle, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(middle + dx, dz);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    editor.selectDragEnd(0, 0, 0);
+    const dropped = groupOutcome(editor);
+    return {
+      picked,
+      joins: gesture?.kind === "move" ? gesture.trackJoins : null,
+      openEnds: dropped.openEnds,
+      layoutJoins: dropped.joins,
+      samePoses: JSON.stringify(dropped.poses) === JSON.stringify(laid.poses),
+    };
+  };
+  const near = trial(STUD, 0);
+  const far = trial(0, 16 * STUD);
+
+  expect(near).toEqual({
+    picked: STRAIGHT_PIECE,
+    joins: 2,
+    openEnds: laid.openEnds,
+    layoutJoins: laid.joins,
+    samePoses: true,
+  });
+  expect(far).toEqual({
+    picked: STRAIGHT_PIECE,
+    joins: 0,
+    openEnds: (laid.openEnds ?? 0) + 4,
+    layoutJoins: (laid.joins ?? 0) - 2,
+    samePoses: true,
+  });
+}, 300_000);
 
 const KERNEL_PARITY_BASEPLATES = [
   [320, 320],
