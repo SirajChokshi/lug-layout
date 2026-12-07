@@ -1,14 +1,9 @@
-import type { BundleLod } from "@brr/schema/bundle";
 import type { ReactNode } from "react";
 import type { CreditsState } from "./use-credits.ts";
 
 export const CREDITS_HREF = "?page=credits";
 const ABOUT_HREF = "?page=about";
 const EDITOR_HREF = "./";
-
-export function partsCreditText(files: number, lod: BundleLod): string {
-  return `Parts and colours: LDraw parts library, ${files} files credited for the ${lod}-detail bundle (every level of detail is on the Credits page), modified from LDraw: flattened, studs extracted. `;
-}
 
 export function CreditLinks() {
   return (

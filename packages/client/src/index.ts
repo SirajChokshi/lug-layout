@@ -1,13 +1,4 @@
-export type {
-  BackendInfo,
-  BufferMemory,
-  ChunkTier,
-  FrameStats,
-  GraphicsApi,
-  LookFeature,
-  LookSettings,
-  RebaseEvent,
-} from "@brr/render";
+export type { ChunkTier, GraphicsApi, LookFeature, LookSettings } from "@brr/render";
 export {
   DEFAULT_LOOK_FEATURES,
   LOOK_FEATURES,
@@ -17,8 +8,6 @@ export {
   PROJECTION_FLOATS,
 } from "@brr/render";
 export { mainThreadModules } from "./client.module.ts";
-export type { IViewerScene, SceneSummary, TrackSummary } from "./scene/viewer-scene.ts";
-export type { ModelView } from "./scene/model-scene.ts";
 export type { ICredits } from "./credits/credits-service.ts";
 export {
   licenseText,
@@ -65,7 +54,6 @@ export { heldItem, type HeldItemView } from "./edit/held-item.ts";
 export { fillGridText } from "./edit/fill-tool.ts";
 export { newWorldName, type WorldFileView } from "./edit/world-session.ts";
 export type { IImportWorkerPool, ImportRun } from "./import/import-worker-pool.ts";
-export type { IImportScene, ImportedModule } from "./scene/import-scene.ts";
 export type { ImportReport, PartResolution, StudioPart, StudioReport } from "@brr/import";
 export type {
   CouplerEnd,
@@ -192,12 +180,9 @@ export {
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
-  IMPORT_SCENE,
   IMPORT_WORKER_POOL,
-  MODEL_SCENE,
   PALETTE,
   PANEL_LAYOUT,
-  TRACK_SCENE,
   TRAIN_PLAY,
   SWITCH_ROUTES,
   PLAN_SERVICE,

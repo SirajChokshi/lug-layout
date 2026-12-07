@@ -24,8 +24,9 @@ import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { finishIndexOf } from "@brr/render";
-import { TRACK_PARTS } from "../scene/track-scene.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
+
+const TRACK_PARTS = (part: { readonly role: string }): boolean => part.role === "track";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const fixtureBundleRoot = new URL(
