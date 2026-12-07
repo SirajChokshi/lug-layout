@@ -1,4 +1,5 @@
 import type {
+  FlushBakesRequest,
   ImportResult,
   ImportWorkerPlaced,
   ImportWorkerRequest,
@@ -12,13 +13,18 @@ import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ENGINE_MODULES, IMPORT_WORKER_POOL } from "../tokens.ts";
+import type { EngineModuleSource } from "../engine/engine-modules.ts";
 import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
 
-type Sent = RpcEnvelope<ImportWorkerRequest | UseCompilerRequest | BakeHelperHandoff>;
+type Sent = RpcEnvelope<
+  ImportWorkerRequest | UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff
+>;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+const REBUILT_MODULE = Uint8Array.of(...EMPTY_MODULE, 0x00, 0x03, 0x02, 0x62, 0x32);
+const COMPILER_URL = "https://app.test/assets/brick-compile.wasm";
 
 class FakeWorker extends EventTarget {
   readonly received: Sent[] = [];
@@ -67,7 +73,7 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes(withCompiler = true) {
+function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
   const started: FakeWorker[] = [];
   const container = new Container();
   container.load(
@@ -75,7 +81,7 @@ function poolOfFakes(withCompiler = true) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
-      ...(withCompiler ? { engine: { layout: null, compiler: { bytes: EMPTY_MODULE } } } : {}),
+      ...(compiler === null ? {} : { engine: { layout: null, compiler } }),
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -244,6 +250,30 @@ it("hands each import only the placement its own worker request announced, befor
   ]);
 });
 
+it("tells the primary to write the bakes it holds once no import is waiting, and not between imports queued behind each other", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const flushes = (): ReadonlyArray<number> =>
+    started.map(
+      (worker) => worker.received.filter(({ body }) => body.kind === "flushBakes").length,
+    );
+
+  const first = pool.run(run, []);
+  const second = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await first;
+  const betweenImports = flushes();
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(2));
+  primary().answer(primary().imports()[1] as Sent, imported(0));
+  await second;
+
+  expect(started).toHaveLength(1 + HELPERS);
+  expect(betweenImports).toEqual(started.map(() => 0));
+  await vi.waitFor(() =>
+    expect(flushes()).toEqual(started.map((worker) => (worker === primary() ? 1 : 0))),
+  );
+});
+
 function compilerBeforeWork(worker: FakeWorker, compiler: WebAssembly.Module): boolean {
   const kinds = worker.received.map(({ body }) => body.kind);
   const first = kinds.findIndex((kind) => kind === "import" || kind === "serveBakes");
@@ -272,8 +302,30 @@ it("hands the primary and every bake helper the same compiled compiler before th
   expect(primary().received.filter(({ body }) => body.kind === "useCompiler")).toHaveLength(1);
 });
 
+async function keyServing(bytes: Uint8Array<ArrayBuffer>): Promise<ReadonlyArray<unknown>> {
+  vi.stubGlobal("fetch", async () => new Response(bytes));
+  const { pool, primary } = poolOfFakes({ url: COMPILER_URL });
+  const running = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await running;
+  vi.unstubAllGlobals();
+  return primary().received.flatMap(({ body }) => (body.kind === "useCompiler" ? [body.key] : []));
+}
+
+it("hands the primary a compiler key from the bytes it compiled, so two builds served at one url get different keys and one build the same", async () => {
+  const built = await keyServing(EMPTY_MODULE);
+  const rebuilt = await keyServing(REBUILT_MODULE);
+  const builtAgain = await keyServing(EMPTY_MODULE);
+
+  expect(built).toHaveLength(1);
+  expect(rebuilt).toHaveLength(1);
+  expect(rebuilt).not.toEqual(built);
+  expect(builtAgain).toEqual(built);
+});
+
 it("refuses an import, with a message a builder can read, when the app was composed without a compiler, and starts no worker", async () => {
-  const { pool, started } = poolOfFakes(false);
+  const { pool, started } = poolOfFakes(null);
 
   await expect(pool.run(run, [])).rejects.toThrow(
     "Can't import models: this build of the app has no model compiler.",

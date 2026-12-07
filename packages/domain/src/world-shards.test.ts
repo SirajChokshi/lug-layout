@@ -127,3 +127,24 @@ describe("world shards", () => {
     expect(addShards(new World(), shardsOf(world, REFS), resolve).ok).toBe(false);
   });
 });
+
+describe("placement names and owners in shards", () => {
+  it("writes each placement's owner and name to its record, reads them back unchanged, and leaves unlabelled records without them", () => {
+    const world = new World();
+    world.add(1, 0, 40, -60, 0, 1, SCENERY_LAYER, YARD_GROUP, { owner: 2, name: "Ada's yard" });
+    world.add(0, 2, 640, 0, 0, 0, 0, null, { owner: 0 });
+    world.add(0, 2, 0, 0, 0, 0, 0, null);
+    const shards = shardsOf(world, REFS);
+    const reloaded = new World();
+    expect(addShards(reloaded, shards, resolve).ok).toBe(true);
+
+    expect(shardsOf(reloaded, REFS).map(canonicalJson)).toEqual(shards.map(canonicalJson));
+    expect(
+      shards.flatMap((shard) => shard.placements.map(({ x, owner, name }) => ({ x, owner, name }))),
+    ).toEqual([
+      { x: 40, owner: 2, name: "Ada's yard" },
+      { x: 0, owner: undefined, name: undefined },
+      { x: 640, owner: 0, name: undefined },
+    ]);
+  });
+});

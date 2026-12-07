@@ -1,0 +1,984 @@
+{
+  "reply": {
+    "result": [
+      {
+        "faceEnds": 2,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "part": "my-straight",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "heading": 8,
+              "railPart": "ldraw:53401",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["16","0","0","0","0","0","0","0"],
+              "heading": 0,
+              "railPart": "ldraw:53401",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            }
+          ],
+          "kind": "straight",
+          "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "routes": [
+            {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
+          ],
+          "status": "unverified",
+          "title": "Compiler wire corpus my-straight.dat"
+        },
+        "placed": [],
+        "system": {"catalog":"ldraw:53401"}
+      },
+      {
+        "faceEnds": 2,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "part": "my-9v-straight",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "heading": 8,
+              "railPart": "ldraw:74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["16","0","0","0","0","0","0","0"],
+              "heading": 0,
+              "railPart": "ldraw:74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            }
+          ],
+          "kind": "straight",
+          "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "routes": [
+            {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
+          ],
+          "status": "unverified",
+          "title": "Compiler wire corpus my-9v-straight.dat"
+        },
+        "placed": [],
+        "system": {"catalog":"ldraw:74746"}
+      },
+      {
+        "faceEnds": 2,
+        "gate": [],
+        "part": "my-siding",
+        "placed": [
+          {"matrix":["1","0","0","0","0","1","0","0","0","0","1","0"],"part":"53401"},
+          {"matrix":["1","0","0","320","0","1","0","0","0","0","1","0"],"part":"53401"}
+        ]
+      },
+      {
+        "faceEnds": 3,
+        "gate": [
+          {"reason":null,"riders":[0]},
+          {"reason":null,"riders":[0]},
+          {"reason":null,"riders":[0]}
+        ],
+        "part": "my-tee",
+        "placed": [],
+        "refusal": "my-tee: 3 ends with routes 0-1 match no track piece kind"
+      },
+      {"part":"my-missing","unreadable":"my-nowhere.dat is not in the library"},
+      {
+        "faceEnds": 0,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "measuredEnds": 2,
+        "part": "FxTrackR56",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "endFace": {
+                "from": {"denominator":"4","numerator":"-319"},
+                "status": "unverified",
+                "to": {"denominator":"4","numerator":"319"}
+              },
+              "heading": 8,
+              "railPart": null,
+              "residualLdu": 0.2494016874374649,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["0","0","0","0","56","-56","0","0"],
+              "endFace": {
+                "from": {"denominator":"4","numerator":"-319"},
+                "status": "unverified",
+                "to": {"denominator":"4","numerator":"319"}
+              },
+              "heading": 1,
+              "railPart": null,
+              "residualLdu": 0.2327221236074024,
+              "status": "unverified"
+            }
+          ],
+          "kind": "curve",
+          "partFrame": {"headingHalfSteps":25.0,"xLdu":218.50052204752396,"zLdu":21.520507967660414},
+          "routes": [
+            {
+              "from": 0,
+              "lengthLdu": 439.8229715025711,
+              "segments": [
+                {"kind":"arc","radiusLdu":1119.9999999999989,"sweepRadians":0.3926990816987246}
+              ],
+              "to": 1
+            }
+          ],
+          "status": "unverified",
+          "title": "FxTrack FxTrackR56.dat"
+        },
+        "placed": [],
+        "system": {"own":"FxTrackR56"}
+      }
+    ],
+    "status": "geometry"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "1-8cyli.dat",
+        "1-8edge.dat",
+        "5-16cyli.dat",
+        "5-16edge.dat",
+        "parts/1-8cyli.dat",
+        "parts/1-8edge.dat",
+        "parts/5-16cyli.dat",
+        "parts/5-16edge.dat"
+      ],
+      "files": [
+        {"bytes":[0,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[806,480],"path":"p/1-8edge.dat"},
+        {"bytes":[1286,946],"path":"p/5-16cyli.dat"},
+        {"bytes":[2232,437],"path":"p/5-16edge.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "op": "trackGeometry",
+      "query": {
+        "catalogParts": [
+          "74746",
+          "74747",
+          "75541-f1",
+          "75541-f2",
+          "75542-f1",
+          "75542-f2",
+          "53401",
+          "53400",
+          "32087",
+          "3228bc01",
+          "3240bc01",
+          "3241ac01"
+        ],
+        "interlock": {
+          "ends": [
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"8","numerator":"-429"},
+                  "to": {"denominator":"8","numerator":"-379"}
+                },
+                {
+                  "from": {"denominator":"8","numerator":"379"},
+                  "to": {"denominator":"8","numerator":"429"}
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "60987997026916310343284375",
+                    "numerator": "-3270463787394040229426888704"
+                  },
+                  "to": {
+                    "denominator": "4814914846637465112846875",
+                    "numerator": "-228107812419565741364215808"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "4814914846637465112846875",
+                    "numerator": "228107812419565741364215808"
+                  },
+                  "to": {
+                    "denominator": "60987997026916310343284375",
+                    "numerator": "3270463787394040229426888704"
+                  }
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "914834672008006579174640625",
+                    "numerator": "-49058240036199824954897727488"
+                  },
+                  "to": {
+                    "denominator": "914820806550632862875109375",
+                    "numerator": "-43339373760125256856493883392"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "914820806550632862875109375",
+                    "numerator": "43339373760125256856493883392"
+                  },
+                  "to": {
+                    "denominator": "914834672008006579174640625",
+                    "numerator": "49058240036199824954897727488"
+                  }
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"8","numerator":"-429"},
+                  "to": {
+                    "denominator": "76297143051436633179179358428803685515625",
+                    "numerator": "-3614596531432092574993586912652108798885888"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "76297143051436633179179358428803685515625",
+                    "numerator": "3614596531432092574993586912652108798885888"
+                  },
+                  "to": {"denominator":"8","numerator":"429"}
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "457410024295419030297453125",
+                    "numerator": "-24528480804744695871357059072"
+                  },
+                  "to": {
+                    "denominator": "4012429101112440270671875",
+                    "numerator": "-190089846923897789231398912"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "4012429101112440270671875",
+                    "numerator": "190089846923897789231398912"
+                  },
+                  "to": {
+                    "denominator": "457410024295419030297453125",
+                    "numerator": "24528480804744695871357059072"
+                  }
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "1457014782191522763615360988485481313",
+                    "numerator": "-78132417695020408324126864678129238016"
+                  },
+                  "to": {"denominator":"8","numerator":"-379"}
+                },
+                {
+                  "from": {"denominator":"8","numerator":"379"},
+                  "to": {
+                    "denominator": "1457014782191522763615360988485481313",
+                    "numerator": "78132417695020408324126864678129238016"
+                  }
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "11435433064498214989065625",
+                    "numerator": "-613227984953762555401076736"
+                  },
+                  "to": {
+                    "denominator": "304940224938196403887921875",
+                    "numerator": "-14446456010772027809183301632"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "304940224938196403887921875",
+                    "numerator": "14446456010772027809183301632"
+                  },
+                  "to": {
+                    "denominator": "11435433064498214989065625",
+                    "numerator": "613227984953762555401076736"
+                  }
+                }
+              ],
+              "face": 0,
+              "system": "ldraw:74746"
+            },
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"10","numerator":"-531"},
+                  "to": {"denominator":"10","numerator":"-469"}
+                },
+                {
+                  "from": {"denominator":"10","numerator":"469"},
+                  "to": {"denominator":"10","numerator":"531"}
+                }
+              ],
+              "face": 1,
+              "system": "ldraw:53401"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "18764992107855832311453125",
+                    "numerator": "-996420744298680933037375488"
+                  },
+                  "to": {
+                    "denominator": "56294976323567496934359375",
+                    "numerator": "-2640233497604979421438017536"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "56294976323567496934359375",
+                    "numerator": "2640233497604979421438017536"
+                  },
+                  "to": {
+                    "denominator": "18764992107855832311453125",
+                    "numerator": "996420744298680933037375488"
+                  }
+                }
+              ],
+              "face": 1,
+              "system": "ldraw:53401"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "11258940051413196938759375",
+                    "numerator": "-597846582943074776751538176"
+                  },
+                  "to": {
+                    "denominator": "11258940051413196938759375",
+                    "numerator": "-528041520527875838599757824"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "11258940051413196938759375",
+                    "numerator": "528041520527875838599757824"
+                  },
+                  "to": {
+                    "denominator": "11258940051413196938759375",
+                    "numerator": "597846582943074776751538176"
+                  }
+                }
+              ],
+              "face": 1,
+              "system": "ldraw:53401"
+            },
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"4","numerator":"-215"},
+                  "to": {"denominator":"4","numerator":"-187"}
+                },
+                {
+                  "from": {"denominator":"4","numerator":"187"},
+                  "to": {"denominator":"4","numerator":"215"}
+                }
+              ],
+              "face": 2,
+              "system": "ldraw:32087"
+            },
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"1","numerator":"-52"},
+                  "to": {"denominator":"1","numerator":"-48"}
+                },
+                {
+                  "from": {"denominator":"1","numerator":"48"},
+                  "to": {"denominator":"1","numerator":"52"}
+                }
+              ],
+              "face": 3,
+              "system": "ldraw:3228bc01"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "-85566236980702714192058397492982226259102265012946152894127669248"
+                  },
+                  "to": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "-78984218751417890023438520762752824239171321550411833440733233152"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "78984218751417890023438520762752824239171321550411833440733233152"
+                  },
+                  "to": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "85566236980702714192058397492982226259102265012946152894127669248"
+                  }
+                }
+              ],
+              "face": 3,
+              "system": "ldraw:3228bc01"
+            },
+            {
+              "bands": [
+                {
+                  "from": {"denominator":"1","numerator":"-52"},
+                  "to": {"denominator":"1","numerator":"-48"}
+                },
+                {
+                  "from": {"denominator":"1","numerator":"48"},
+                  "to": {"denominator":"1","numerator":"52"}
+                }
+              ],
+              "face": 4,
+              "system": "ldraw:3240bc01"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "-85566236980702714192058397492982226259102265012946152894127669248"
+                  },
+                  "to": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "-78984218751417890023438520762752824239171321550411833440733233152"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "78984218751417890023438520762752824239171321550411833440733233152"
+                  },
+                  "to": {
+                    "denominator": "1645504557321206042154969182557375183598308437116447331011332145",
+                    "numerator": "85566236980702714192058397492982226259102265012946152894127669248"
+                  }
+                }
+              ],
+              "face": 4,
+              "system": "ldraw:3240bc01"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "4056481920730333857686689938043578125",
+                    "numerator": "-210939850565890360001856833911082975232"
+                  },
+                  "to": {
+                    "denominator": "4056481920730333857686689938043578125",
+                    "numerator": "-194713928364696793662600450674081660928"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "4056481920730333857686689938043578125",
+                    "numerator": "194713928364696793662600450674081660928"
+                  },
+                  "to": {
+                    "denominator": "4056481920730333857686689938043578125",
+                    "numerator": "210939850565890360001856833911082975232"
+                  }
+                }
+              ],
+              "face": 4,
+              "system": "ldraw:3241ac01"
+            },
+            {
+              "bands": [
+                {
+                  "from": {
+                    "denominator": "507060240091291800961375175236781640625",
+                    "numerator": "-26367587122466934077682936102793292808192"
+                  },
+                  "to": {
+                    "denominator": "507060240091291800961375175236781640625",
+                    "numerator": "-24339346847317741339841209562300197896192"
+                  }
+                },
+                {
+                  "from": {
+                    "denominator": "507060240091291800961375175236781640625",
+                    "numerator": "24339346847317741339841209562300197896192"
+                  },
+                  "to": {
+                    "denominator": "507060240091291800961375175236781640625",
+                    "numerator": "26367587122466934077682936102793292808192"
+                  }
+                }
+              ],
+              "face": 4,
+              "system": "ldraw:3241ac01"
+            }
+          ],
+          "faces": [
+            [
+              [
+                [{"denominator":"4","numerator":"-229"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"-229"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-58"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-229"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-58"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-58"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"4","numerator":"-175"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"4","numerator":"-175"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"4","numerator":"-175"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"-119"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"4","numerator":"-119"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"-119"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"4","numerator":"-119"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"41"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"-41"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"-41"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"41"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"-41"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"41"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"43"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"119"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"119"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"43"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"119"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"43"},{"denominator":"1","numerator":"3"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"43"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"4","numerator":"119"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"175"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"43"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"4","numerator":"175"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"4","numerator":"175"},{"denominator":"1","numerator":"3"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"229"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"4","numerator":"229"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"4","numerator":"229"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"229"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"111"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"229"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"2","numerator":"111"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"111"},{"denominator":"1","numerator":"3"}]
+              ]
+            ],
+            [
+              [
+                [{"denominator":"2","numerator":"-117"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"-117"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-57"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"-115"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"-117"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-57"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"-113"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"-115"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-57"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-30"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-40"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"500","numerator":"-21891"},{"denominator":"2","numerator":"7"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-30"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"500","numerator":"-21891"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"2","numerator":"-87"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-30"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-30"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-40"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-30"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-40"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-40"},{"denominator":"2","numerator":"7"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-10"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"10"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"10"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-10"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"10"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-10"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"83"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"30"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"30"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"83"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"30"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"42"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"56"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"55"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"56"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"55"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"55"},{"denominator":"2","numerator":"7"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"56"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"2","numerator":"113"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"56"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"-115"},{"denominator":"1","numerator":"-1"}],
+                [{"denominator":"2","numerator":"-117"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"-115"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"85"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"2","numerator":"85"},{"denominator":"1","numerator":"-1"}],
+                [{"denominator":"2","numerator":"83"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"2","numerator":"85"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"2","numerator":"83"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"42"},{"denominator":"1","numerator":"8"}]
+              ]
+            ],
+            [
+              [
+                [{"denominator":"1","numerator":"44"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"743"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"743"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"44"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"743"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"44"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"25","numerator":"257"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"-257"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"-257"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"25","numerator":"257"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"25","numerator":"-257"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"25","numerator":"257"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"56"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"1","numerator":"56"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"56"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"109"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"109"},{"denominator":"1","numerator":"3"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"2","numerator":"109"},{"denominator":"1","numerator":"3"}],
+                [{"denominator":"1","numerator":"56"},{"denominator":"1","numerator":"3"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"-44"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"-44"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-43"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"1","numerator":"-44"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"25","numerator":"-743"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"25","numerator":"-743"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-43"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-43"},{"denominator":"2","numerator":"7"}]
+              ],
+              [
+                [{"denominator":"25","numerator":"-743"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-43"},{"denominator":"2","numerator":"7"}],
+                [{"denominator":"25","numerator":"-743"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-56"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-56"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-56"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"80"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"8"}]
+              ]
+            ],
+            [
+              [
+                [{"denominator":"1","numerator":"-48"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-48"},{"denominator":"1","numerator":"1"}],
+                [{"denominator":"1","numerator":"-52"},{"denominator":"1","numerator":"1"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-48"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-52"},{"denominator":"1","numerator":"1"}],
+                [{"denominator":"1","numerator":"-52"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-40"},{"denominator":"1","numerator":"16"}],
+                [{"denominator":"1","numerator":"-40"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-40"},{"denominator":"1","numerator":"16"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-60"},{"denominator":"1","numerator":"16"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"52"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"52"},{"denominator":"1","numerator":"1"}],
+                [{"denominator":"1","numerator":"48"},{"denominator":"1","numerator":"1"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"52"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"48"},{"denominator":"1","numerator":"1"}],
+                [{"denominator":"1","numerator":"48"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"16"}],
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"40"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"60"},{"denominator":"1","numerator":"16"}],
+                [{"denominator":"1","numerator":"40"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"40"},{"denominator":"1","numerator":"16"}]
+              ]
+            ],
+            [
+              [
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"4","numerator":"-63"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"31"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"4","numerator":"-33"},{"denominator":"4","numerator":"1"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"-8"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"8"},{"denominator":"1","numerator":"8"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"0"}],
+                [{"denominator":"1","numerator":"8"},{"denominator":"1","numerator":"8"}],
+                [{"denominator":"1","numerator":"8"},{"denominator":"1","numerator":"0"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"4"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"1","numerator":"16"},{"denominator":"1","numerator":"4"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"4"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-16"},{"denominator":"1","numerator":"4"}],
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"4"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"16"}]
+              ],
+              [
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"9"}],
+                [{"denominator":"1","numerator":"-20"},{"denominator":"1","numerator":"16"}],
+                [{"denominator":"1","numerator":"20"},{"denominator":"1","numerator":"16"}]
+              ]
+            ]
+          ]
+        },
+        "op": "import-pieces",
+        "parts": ["my-straight","my-9v-straight","my-siding","my-tee","my-missing","FxTrackR56"],
+        "rails": [
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:74746"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:75541-f1"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:75541-f2"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:75542-f1"},
+          {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:75542-f2"},
+          {"heads":[["-53.1","-46.9"],["46.9","53.1"]],"part":"ldraw:53401"},
+          {"heads":[["-53.75","-46.75"],["46.75","53.75"]],"part":"ldraw:32087"},
+          {"heads":[["-52","-48"],["48","52"]],"part":"ldraw:3228bc01"},
+          {"heads":[["-52","-48"],["48","52"]],"part":"ldraw:3240bc01"}
+        ],
+        "wheelsets": [
+          {
+            "surfaces": [
+              {"at":[0,0],"axis":0,"from":-832,"radii":[336,336],"source":"measured","to":-736},
+              {"at":[0,0],"axis":0,"from":-736,"radii":[464,464],"source":"measured","to":-704},
+              {"at":[0,0],"axis":0,"from":-704,"radii":[40,40],"source":"measured","to":704},
+              {"at":[0,0],"axis":0,"from":704,"radii":[464,464],"source":"measured","to":736},
+              {"at":[0,0],"axis":0,"from":736,"radii":[336,336],"source":"measured","to":832}
+            ],
+            "wheelset": 0
+          }
+        ]
+      }
+    },
+    "segments": {}
+  }
+}

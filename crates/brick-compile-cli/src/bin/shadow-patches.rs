@@ -3,19 +3,27 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::affine::{Affine, Vec3};
-use brick_compile::bands::{end_faces, outward_round_bands, EndFace};
-use brick_compile::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
-use brick_compile::connect::{
-    mating_faces, parse_metas, Caps, Connector, Gender, IncludeRefusal, InferredFeatures, Meta,
-    Openness, SectionShape, ShadowPatches, ShadowSnaps, Shape, Source, Status,
+use brick_compile_cli::{
+    library_parts, patch_path, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
+    LazyLibrary,
 };
-use brick_compile::ends::{cylinder_ends, read_end, Reading};
-use brick_compile::flatten::{resolve_reference, Flattener, Library, Lod, Triangle};
-use brick_compile::identify::{identifies, sixteenth, IDENTIFY_LDU, SIXTEENTHS_PER_LDU};
-use brick_compile::ldraw::{parse, Line};
-use brick_compile::technic::is_circular_primitive;
-use brick_compile_cli::{patch_path, read_section_vocabulary, verified_patch_paths, LazyLibrary};
+use brick_connect::{
+    mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
+};
+use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
+use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
+use brick_extract::ends::{cylinder_ends, read_end, Reading};
+use brick_extract::technic::is_circular_primitive;
+use brick_extract::{
+    parse_metas, ConnectorExtractor, DrawnReceptor, IncludeRefusal, InferredFeatures, Meta,
+    Openness, PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+};
+use brick_ldraw::flatten::{Flattener, Triangle};
+use brick_ldraw::ldraw::{parse, Line};
+use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
+use brick_math::units::SIXTEENTHS_PER_LDU;
 use serde_json::{json, Value};
 
 const WIDEST_BAND_END_FACES: &str = "widestOutwardRoundBandEndFaces";
@@ -23,13 +31,19 @@ const MEASURED_SECTIONS: &str = "measuredSections";
 const UNGROUPED_TWIN: &str = "ungroupedTwin";
 const MEASURED_CAPS: &str = "measuredCaps";
 const MEASURED_GENDER: &str = "measuredGender";
+const MEASURED_POSITION: &str = "measuredPosition";
+const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const REFUSALS: &str = "refusals";
+const PART_FOLDER: &str = "parts";
+const PART_EXTENSION: &str = ".dat";
 const MALE_GENDER_KEY: &str = "[gender=M]";
 const FEMALE_GENDER_KEY: &str = "[gender=F]";
 const CAPS_KEY: &str = "[caps=";
 const GROUP_KEY: &str = " [group=";
 const SNAP_PREFIX: &str = "0 !LDCAD SNAP_";
 const SECS_KEY: &str = "[secs=";
+const POS_KEY: &str = "[pos=";
+const AXIS_NAMES: [&str; 3] = ["x", "y", "z"];
 const SECTION_GAP: &str = "   ";
 const LDRAW_LIBRARY: &str = "ldraw-library";
 const DECIMALS: usize = 4;
@@ -41,6 +55,16 @@ enum Feature {
     MeasuredSections { snap: usize, twin: bool },
     MeasuredCaps { snap: usize },
     MeasuredGender { snap: usize },
+    MeasuredPosition { snap: usize },
+    DrawnReceptors,
+}
+
+type Extractor<'a> = ConnectorExtractor<'a, LazyLibrary, LazyLibrary>;
+
+struct DrawnPatch {
+    title: String,
+    receptors: Vec<DrawnReceptor>,
+    text: String,
 }
 
 struct Entry {
@@ -63,6 +87,15 @@ struct CapsPatch {
     replaced: String,
     caps: Caps,
     ends: [Reading; 2],
+    text: String,
+}
+
+struct PositionPatch {
+    title: String,
+    replaced: String,
+    corrected: String,
+    position: Vec3,
+    walls: Vec<(usize, [f64; 2])>,
     text: String,
 }
 
@@ -150,6 +183,13 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                         .and_then(|i| usize::try_from(i).ok())
                         .ok_or(format!("a {MEASURED_GENDER} entry needs a snap index"))?,
                 },
+                MEASURED_POSITION => Feature::MeasuredPosition {
+                    snap: entry["snap"]
+                        .as_u64()
+                        .and_then(|i| usize::try_from(i).ok())
+                        .ok_or(format!("a {MEASURED_POSITION} entry needs a snap index"))?,
+                },
+                DRAWN_RECEPTORS => Feature::DrawnReceptors,
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -743,6 +783,211 @@ fn caps_round_trip(
     Ok(())
 }
 
+fn socket_walls(
+    triangles: &[Triangle],
+    origin: Vec3,
+    along: usize,
+    inward: f64,
+    depth: (f64, f64),
+    across: usize,
+    half: f64,
+) -> Option<[f64; 2]> {
+    let reach = half / 2.0;
+    let mut low: Option<f64> = None;
+    let mut high: Option<f64> = None;
+    for triangle in triangles {
+        let points = triangle.points;
+        let plane = points[0][across];
+        if !points.iter().all(|q| identifies(q[across] - plane)) {
+            continue;
+        }
+        let deep = |q: &Vec3| (q[along] - origin[along]) * inward;
+        let near = points.iter().map(deep).fold(f64::INFINITY, f64::min);
+        let far = points.iter().map(deep).fold(f64::NEG_INFINITY, f64::max);
+        if far <= depth.0 + IDENTIFY_LDU || near >= depth.1 - IDENTIFY_LDU {
+            continue;
+        }
+        let offset = plane - origin[across];
+        if (offset + half).abs() <= reach
+            && low.is_none_or(|w| (offset + half).abs() < (w + half).abs())
+        {
+            low = Some(offset);
+        }
+        if (offset - half).abs() <= reach
+            && high.is_none_or(|w| (offset - half).abs() < (w - half).abs())
+        {
+            high = Some(offset);
+        }
+    }
+    Some([low?, high?])
+}
+
+fn measure_position(
+    library: &LazyLibrary,
+    entry: &Entry,
+    snap: usize,
+    upstream: &[String],
+    source: &Value,
+) -> Result<PositionPatch, String> {
+    let path = patch_path(&entry.part);
+    let target = upstream
+        .get(snap)
+        .ok_or(format!("{path}: no upstream snap {snap}"))?;
+    let parsed = parse_metas(target)
+        .into_iter()
+        .next()
+        .ok_or(format!("{path}: snap {snap} doesn't parse"))?
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let Meta::Snap(connector) = parsed.meta else {
+        return Err(format!("{path}: snap {snap} isn't a snap"));
+    };
+    let Shape::Cylinder {
+        gender: Gender::Female,
+        sections,
+        center,
+        ..
+    } = &connector.shape
+    else {
+        return Err(format!("{path}: snap {snap} isn't a female SNAP_CYL"));
+    };
+    let half = sections.first().map_or(0.0, |s| s.radius);
+    if sections.is_empty()
+        || !sections
+            .iter()
+            .all(|s| s.shape == SectionShape::Square && identifies(s.radius - half))
+    {
+        return Err(format!(
+            "{path}: snap {snap} isn't a socket of one square section size"
+        ));
+    }
+    let total: f64 = sections.iter().map(|s| s.length).sum();
+    let m = &connector.placement.m;
+    let origin = [m[3], m[7], m[11]];
+    let local_y = [m[1], m[5], m[9]];
+    let scale = local_y.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let direction = local_y.map(|c| -c / scale + 0.0);
+    let along = (0..3)
+        .find(|&k| identifies(direction[k].abs() - 1.0))
+        .ok_or(format!("{path}: snap {snap}'s axis isn't axis-aligned"))?;
+    let from = if *center { -total / 2.0 } else { 0.0 };
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut position = origin;
+    let mut walls = Vec::new();
+    for across in (0..3).filter(|&k| k != along) {
+        let found = socket_walls(
+            &flattened.triangles,
+            origin,
+            along,
+            direction[along],
+            (from, from + total),
+            across,
+            half,
+        )
+        .ok_or(format!(
+            "{path}: snap {snap}'s socket has no walls facing each other along {}",
+            AXIS_NAMES[across]
+        ))?;
+        let width = found[1] - found[0];
+        if !identifies(width - 2.0 * half) {
+            return Err(format!(
+                "{path}: snap {snap}'s socket is {} LDU wide along {}, not {}",
+                number(width),
+                AXIS_NAMES[across],
+                number(2.0 * half)
+            ));
+        }
+        let centre = origin[across] + (found[0] + found[1]) / 2.0;
+        position[across] = sixteenth(centre).ok_or(format!(
+            "{path}: snap {snap}'s socket centre {} isn't on the 1/{SIXTEENTHS_PER_LDU} LDU grid",
+            number(centre)
+        ))?;
+        walls.push((across, found.map(|w| origin[across] + w)));
+    }
+    position[along] = sixteenth(origin[along]).ok_or(format!(
+        "{path}: snap {snap}'s position {} along {} isn't on the 1/{SIXTEENTHS_PER_LDU} LDU grid, and its walls measure it only across",
+        number(origin[along]),
+        AXIS_NAMES[along]
+    ))?;
+    if (0..3).all(|k| identifies(position[k] - origin[k]) && sixteenth(origin[k]).is_some()) {
+        return Err(format!(
+            "{path}: snap {snap}'s socket is centred where its position says"
+        ));
+    }
+    let replaced = target
+        .split(POS_KEY)
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .ok_or(format!("{path}: snap {snap} has no pos"))?
+        .to_string();
+    let corrected = target.replacen(
+        &format!("{POS_KEY}{replaced}]"),
+        &format!("{POS_KEY}{}]", position.map(number).join(" ")),
+        1,
+    );
+    let title = title(library, &path)?;
+    let mut lines = header(&title, &entry.added, source);
+    lines.push("0 !LDCAD SNAP_CLEAR".to_string());
+    for (index, line) in upstream.iter().enumerate() {
+        lines.push(if index == snap {
+            corrected.clone()
+        } else {
+            line.clone()
+        });
+    }
+    Ok(PositionPatch {
+        title,
+        replaced,
+        corrected,
+        position,
+        walls,
+        text: lines.join("\n") + "\n",
+    })
+}
+
+fn position_round_trip(
+    library: &LazyLibrary,
+    upstream: &[String],
+    patches: &MemoryLibrary,
+    verified: &HashSet<String>,
+    entry: &Entry,
+    snap: usize,
+    patch: &PositionPatch,
+) -> Result<(), String> {
+    let path = patch_path(&entry.part);
+    let status = if entry.status == VERIFIED {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+    let mut corrected = upstream.to_vec();
+    corrected[snap] = patch.corrected.clone();
+    let expected: Vec<Connector> = extracted(library, &path, &corrected)
+        .into_iter()
+        .map(|c| Connector {
+            source: Source::Patch,
+            status,
+            ..c
+        })
+        .collect();
+    let upstream_file = MemoryLibrary([(path.clone(), upstream.join("\n") + "\n")].into());
+    let patched = ShadowSnaps::new(library, &upstream_file)
+        .patched(ShadowPatches {
+            files: patches,
+            verified,
+        })
+        .snaps(&path)
+        .connectors;
+    if patched != expected {
+        return Err(format!(
+            "{path}: the patch doesn't read back as upstream with snap {snap} at {}",
+            patch.position.map(number).join(" ")
+        ));
+    }
+    Ok(())
+}
+
 fn measure_gender(
     library: &LazyLibrary,
     shadow: &LazyLibrary,
@@ -881,6 +1126,219 @@ fn gender_round_trip(
         ));
     }
     Ok(())
+}
+
+fn decimal(v: f64) -> Value {
+    json!(number(v).parse::<f64>().unwrap_or(v))
+}
+
+fn receptor_radius(receptor: &Connector) -> Result<f64, String> {
+    match &receptor.shape {
+        Shape::Cylinder {
+            gender: Gender::Female,
+            sections,
+            center: false,
+            ..
+        } if sections.len() == 1 && sections[0].shape == SectionShape::Round => {
+            Ok(sections[0].radius)
+        }
+        _ => Err("a drawn receptor is a female SNAP_CYL with one round section".to_string()),
+    }
+}
+
+fn drawn_snap_line(receptor: &Connector) -> Result<String, String> {
+    receptor_radius(receptor)?;
+    let Shape::Cylinder { sections, caps, .. } = &receptor.shape else {
+        return Err("a drawn receptor is a SNAP_CYL".to_string());
+    };
+    let m = &receptor.placement.m;
+    let pos: Vec<String> = [m[3], m[7], m[11]]
+        .iter()
+        .map(|&c| written(c).map(number))
+        .collect::<Result<_, _>>()?;
+    Ok(format!(
+        "0 !LDCAD SNAP_CYL [gender=F] [caps={}] [secs=R {} {}] [pos={}] [ori={}]",
+        caps_word(*caps),
+        number(sections[0].radius),
+        number(sections[0].length),
+        pos.join(" "),
+        ori([0, 1, 2].map(|c| [m[c], m[4 + c], m[8 + c]])),
+    ))
+}
+
+fn drawn_receptor_json(drawn: &DrawnReceptor) -> Result<Value, String> {
+    let walls: Vec<Value> = drawn
+        .walls
+        .iter()
+        .map(|wall| {
+            let m = &wall.placement.m;
+            let matrix = [
+                m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10],
+            ];
+            json!({ "primitive": wall.primitive, "matrix": matrix.map(decimal) })
+        })
+        .collect();
+    Ok(json!({
+        "snap": drawn_snap_line(&drawn.receptor)?,
+        "clearance": decimal(drawn.clearance),
+        "intrusion": decimal(receptor_radius(&drawn.receptor)? - drawn.clearance),
+        "walls": walls,
+    }))
+}
+
+fn measure_drawn_receptors(
+    library: &LazyLibrary,
+    extractor: &mut Extractor,
+    entry: &Entry,
+    source: &Value,
+) -> Result<DrawnPatch, String> {
+    let path = patch_path(&entry.part);
+    let extraction = extractor.extract(&path);
+    let receptors = extractor.missing_drawn_receptors(&path, &extraction);
+    if receptors.is_empty() {
+        return Err(format!(
+            "{path}: circle primitives draw no stud receptor that every tier leaves empty"
+        ));
+    }
+    let title = title(library, &path)?;
+    let mut lines = header(&title, &entry.added, source);
+    for drawn in &receptors {
+        lines.push(drawn_snap_line(&drawn.receptor)?);
+    }
+    Ok(DrawnPatch {
+        title,
+        receptors,
+        text: lines.join("\n") + "\n",
+    })
+}
+
+struct ExtractionInputs<'a> {
+    table: &'a PrimitiveTable,
+    vocabulary: &'a SectionVocabulary,
+    probe: &'a str,
+}
+
+fn drawn_round_trip(
+    library: &LazyLibrary,
+    shadow: &LazyLibrary,
+    patches: &MemoryLibrary,
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    entry: &Entry,
+    patch: &DrawnPatch,
+) -> Result<(), String> {
+    let path = patch_path(&entry.part);
+    let status = if entry.status == VERIFIED {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+    let upstream = ShadowFiles::Directory(shadow);
+    let generated = ShadowFiles::Generated(patches);
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(library, &upstream).patched(ShadowPatches {
+            files: &generated,
+            verified,
+        }),
+        PrimitiveConnectors::new(library, inputs.table.clone()),
+        InferredFeatures::new(library, inputs.vocabulary.clone(), inputs.probe)?,
+    );
+    let extraction = extractor.extract(&path);
+    let lines: Vec<String> = patch.text.lines().map(str::to_string).collect();
+    let own = extracted(library, &path, &lines);
+    let read_as_patches = own.iter().all(|connector| {
+        let patched = Connector {
+            source: Source::Patch,
+            status,
+            ..connector.clone()
+        };
+        extraction
+            .connectors
+            .iter()
+            .any(|kept| same_connector(kept, &patched))
+    });
+    let left = extractor.missing_drawn_receptors(&path, &extraction);
+    if own.len() != patch.receptors.len() || !read_as_patches || !left.is_empty() {
+        return Err(format!(
+            "{path}: the patch doesn't read back as exactly its {} measured receptors",
+            patch.receptors.len()
+        ));
+    }
+    Ok(())
+}
+
+fn survey_shard(
+    roots: [&Path; 3],
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    parts: &[String],
+    (shard, shards): (usize, usize),
+) -> Result<Vec<(usize, Value)>, String> {
+    let [ldraw, shadow, patches] = roots.map(|root| LazyLibrary::new(root.to_path_buf()));
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&ldraw, &shadow).patched(ShadowPatches {
+            files: &patches,
+            verified,
+        }),
+        PrimitiveConnectors::new(&ldraw, inputs.table.clone()),
+        InferredFeatures::new(&ldraw, inputs.vocabulary.clone(), inputs.probe)?,
+    );
+    let mut found = Vec::new();
+    for (index, name) in parts.iter().enumerate().skip(shard).step_by(shards) {
+        let path = format!("{PART_FOLDER}/{name}");
+        let extraction = extractor.extract(&path);
+        let receptors = extractor.missing_drawn_receptors(&path, &extraction);
+        if receptors.is_empty() {
+            continue;
+        }
+        let rows = receptors
+            .iter()
+            .map(drawn_receptor_json)
+            .collect::<Result<Vec<_>, _>>()?;
+        found.push((
+            index,
+            json!({
+                "part": name.trim_end_matches(PART_EXTENSION),
+                "title": title(&ldraw, &path)?,
+                "receptors": rows,
+            }),
+        ));
+    }
+    Ok(found)
+}
+
+fn survey(
+    roots: [&Path; 3],
+    verified: &HashSet<String>,
+    inputs: &ExtractionInputs,
+    out: &str,
+) -> Result<usize, String> {
+    let parts = library_parts(&DirectoryLibrary::new(roots[0])?);
+    let shards = std::thread::available_parallelism().map_or(1, usize::from);
+    let mut rows: Vec<(usize, Value)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..shards)
+            .map(|shard| {
+                let parts = &parts;
+                scope.spawn(move || survey_shard(roots, verified, inputs, parts, (shard, shards)))
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .map_err(|_| "a survey shard panicked".to_string())?
+            })
+            .collect::<Result<Vec<_>, String>>()
+    })?
+    .into_iter()
+    .flatten()
+    .collect();
+    rows.sort_by_key(|(index, _)| *index);
+    let listed: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
+    let pretty = serde_json::to_string_pretty(&listed).map_err(|e| e.to_string())? + "\n";
+    fs::write(out, pretty).map_err(|e| format!("{out}: {e}"))?;
+    Ok(listed.len())
 }
 
 fn y_up(v: Vec3) -> Vec3 {
@@ -1106,18 +1564,60 @@ fn run() -> Result<bool, String> {
     let mut sections_checks = Vec::new();
     let mut caps_checks = Vec::new();
     let mut gender_checks = Vec::new();
-    let mut features = match (values.get("--vocabulary"), values.get("--inferred")) {
-        (Some(vocabulary), Some(inferred)) => {
-            let probe = read_json(Path::new(inferred))?["cavityProbe"]
+    let mut position_checks = Vec::new();
+    let mut drawn_checks = Vec::new();
+    let vocabulary = values
+        .get("--vocabulary")
+        .map(|path| read_section_vocabulary(Path::new(path)))
+        .transpose()?;
+    let probe = values
+        .get("--inferred")
+        .map(|inferred| {
+            read_json(Path::new(inferred))?["cavityProbe"]
                 .as_str()
                 .map(str::to_string)
-                .ok_or(format!("{inferred}: cavityProbe must be a part path"))?;
-            Some(InferredFeatures::new(
-                &library,
-                read_section_vocabulary(Path::new(vocabulary))?,
-                &probe,
-            )?)
+                .ok_or(format!("{inferred}: cavityProbe must be a part path"))
+        })
+        .transpose()?;
+    let table = values
+        .get("--primitives")
+        .map(|path| PrimitiveTable::from_json(&read_json(Path::new(path))?))
+        .transpose()?;
+    let mut features = match (&vocabulary, &probe) {
+        (Some(vocabulary), Some(probe)) => {
+            Some(InferredFeatures::new(&library, vocabulary.clone(), probe)?)
         }
+        _ => None,
+    };
+    let inputs = match (&table, &vocabulary, &probe) {
+        (Some(table), Some(vocabulary), Some(probe)) => Some(ExtractionInputs {
+            table,
+            vocabulary,
+            probe,
+        }),
+        _ => None,
+    };
+    if let Some(out) = values.get("--survey") {
+        let (Some(inputs), Some(shadow_root)) = (inputs.as_ref(), values.get("--shadow")) else {
+            return Err(
+                "--survey needs --shadow, --primitives, --vocabulary and --inferred".to_string(),
+            );
+        };
+        let roots = [
+            ldraw_root.as_path(),
+            Path::new(shadow_root),
+            patches_root.as_path(),
+        ];
+        let count = survey(roots, &verified, inputs, out)?;
+        println!("shadow-patches: {count} parts have a drawn stud receptor that no tier holds; listed in {out}");
+        return Ok(true);
+    }
+    let mut drawn: Option<Extractor> = match (&inputs, shadow.as_ref()) {
+        (Some(inputs), Some(shadow)) => Some(ConnectorExtractor::new(
+            ShadowSnaps::new(&library, shadow),
+            PrimitiveConnectors::new(&library, inputs.table.clone()),
+            InferredFeatures::new(&library, inputs.vocabulary.clone(), inputs.probe)?,
+        )),
         _ => None,
     };
     for (entry, row) in list.iter().zip(&rows) {
@@ -1192,6 +1692,48 @@ fn run() -> Result<bool, String> {
                 ));
                 gender_checks.push((entry, upstream, *snap));
             }
+            Feature::MeasuredPosition { snap } => {
+                let upstream = upstream_snaps(&entry.part, row, shadow.as_ref())?;
+                let patch = measure_position(&library, entry, *snap, &upstream, &source)?;
+                texts.insert(patch_path(&entry.part), patch.text.clone());
+                let walls: serde_json::Map<String, Value> = patch
+                    .walls
+                    .iter()
+                    .map(|(axis, found)| {
+                        (
+                            AXIS_NAMES[*axis].to_string(),
+                            json!(found.map(|w| number(w).parse::<f64>().unwrap_or(w))),
+                        )
+                    })
+                    .collect();
+                measured_rows.push((
+                    json!({
+                        "title": patch.title,
+                        "replacedPos": patch.replaced,
+                        "pos": patch.position.map(number).join(" "),
+                        "walls": walls,
+                    }),
+                    Some(json!({ "source": shadow_source, "snaps": upstream })),
+                ));
+                position_checks.push((entry, upstream, *snap, patch));
+            }
+            Feature::DrawnReceptors => {
+                let extractor = drawn.as_mut().ok_or(format!(
+                    "a {DRAWN_RECEPTORS} entry needs --shadow, --primitives, --vocabulary and --inferred"
+                ))?;
+                let patch = measure_drawn_receptors(&library, extractor, entry, &source)?;
+                texts.insert(patch_path(&entry.part), patch.text.clone());
+                let receptors = patch
+                    .receptors
+                    .iter()
+                    .map(drawn_receptor_json)
+                    .collect::<Result<Vec<_>, _>>()?;
+                measured_rows.push((
+                    json!({ "title": patch.title, "receptors": receptors }),
+                    None,
+                ));
+                drawn_checks.push((entry, patch));
+            }
         }
     }
     let refusal_rows: Vec<Value> = manifest[REFUSALS].as_array().cloned().unwrap_or_default();
@@ -1256,6 +1798,30 @@ fn run() -> Result<bool, String> {
             *snap,
             patch,
         )?;
+    }
+    for (entry, upstream, snap, patch) in &position_checks {
+        position_round_trip(
+            &library,
+            upstream,
+            &patch_library,
+            &verified,
+            entry,
+            *snap,
+            patch,
+        )?;
+    }
+    if let (Some(shadow_files), Some(inputs)) = (shadow.as_ref(), inputs.as_ref()) {
+        for (entry, patch) in &drawn_checks {
+            drawn_round_trip(
+                &library,
+                shadow_files,
+                &patch_library,
+                &verified,
+                inputs,
+                entry,
+                patch,
+            )?;
+        }
     }
     if let Some(shadow_files) = shadow.as_ref() {
         for (entry, upstream, snap) in &gender_checks {

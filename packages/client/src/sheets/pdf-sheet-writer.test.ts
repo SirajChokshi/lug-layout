@@ -188,6 +188,7 @@ const SHEET: PlanSheet = {
   placements: [
     {
       number: 1,
+      name: "my-cottage.ldr at 1000, 1000",
       label: "my-cottage.ldr at 1000, 1000",
       parts: 13,
       segment: "model",
@@ -202,6 +203,7 @@ const SHEET: PlanSheet = {
       flagged: false,
     },
   ],
+  notes: [],
   partsList: { placements: 1, parts: 13, lines: 3, uncounted: 0 },
   verdict: {
     buildable: true,
@@ -209,6 +211,7 @@ const SHEET: PlanSheet = {
     unmeasured: 0,
     notChecked: [],
     unchecked: null,
+    problems: [],
   },
   disclaimer: "Not affiliated with any brick maker.",
 };

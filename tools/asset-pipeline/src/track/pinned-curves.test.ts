@@ -16,7 +16,7 @@ const PLASTIC_HELP_LINE = 7;
 
 const PINNED_TRACK = ["53401", "53400", "74746", "74747"];
 
-function pinnedPieces() {
+function catalogPieces() {
   const { pieces } = buildTrackCatalog(new LdrawLibrary([PINNED_LIBRARY]), PINNED_TRACK);
   const piece = (part: string) => {
     const found = pieces.find((candidate) => candidate.part === `ldraw:${part}`);
@@ -24,6 +24,13 @@ function pinnedPieces() {
     return found;
   };
   return { plastic: piece("53400"), nineVolt: piece("74747") };
+}
+
+let pinned: ReturnType<typeof catalogPieces> | undefined;
+
+function pinnedPieces(): ReturnType<typeof catalogPieces> {
+  pinned ??= catalogPieces();
+  return pinned;
 }
 
 it("takes the plastic curve's exit from its own file's !HELP rotation point, labelled with the file, line and pinned hash, though its printed ends sit off the R40 chord by more than the residual, while the 9V curve's exit certifies by the field test", () => {

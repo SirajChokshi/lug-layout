@@ -53,6 +53,7 @@ import {
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
+import type { BakeCache, CachedBake } from "./bake-cache.ts";
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
@@ -201,6 +202,8 @@ export interface ImportReport {
   readonly bakeIssue: string | null;
   readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
+  readonly bakeShards: number;
+  readonly bakeShardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly fetched: MirrorStats;
   readonly records: RecordReport | null;
@@ -236,6 +239,7 @@ export type PlacementBake = Omit<ModelBake, "studCover" | "glyph" | "glyphIssue"
 
 export interface PlacedImport extends Omit<ImportResult, "bake" | "report" | "studio" | "track"> {
   readonly sections: ReadonlyArray<LdrawHeader>;
+  readonly fileInstanceCount: number;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bake: PlacementBake;
 }
@@ -249,7 +253,7 @@ export interface IBakeHelper {
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
-  ): Promise<BakeOutcome>;
+  ): Promise<CachedBake>;
 }
 
 export interface ImportResult {
@@ -257,6 +261,7 @@ export interface ImportResult {
   readonly partIds: ReadonlyArray<string>;
   readonly instanceCount: number;
   readonly partIndex: Uint32Array;
+  readonly instanceReference: Uint32Array;
   readonly ldrawColor: Uint32Array;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
@@ -302,6 +307,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const MATRIX_TRANSLATION_X = 3;
+const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
 
 function bitCount(word: number): number {
@@ -319,6 +326,12 @@ function settledWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     };
     promise.then(settle, () => settle(null));
   });
+}
+
+function recordedMs(shard: CachedBake | null): number {
+  if (shard === null || !shard.cached || shard.outcome.status !== "baked") return 0;
+  const { decodeMs, compileMs, latticeMs, coverMs, vehiclesMs } = shard.outcome.phases;
+  return decodeMs + compileMs + latticeMs + coverMs + vehiclesMs;
 }
 
 function asksForHeldFiles(outcome: BakeOutcome, library: ImportLibrary): boolean {
@@ -396,6 +409,8 @@ interface Assembled {
       | "bakeIssue"
       | "vehicleIssue"
       | "bakeHelpersFailed"
+      | "bakeShards"
+      | "bakeShardsFromCache"
       | "glyphFromCache"
       | "fetched"
       | "records"
@@ -419,6 +434,8 @@ interface BakeRounds {
   readonly issue: string | null;
   readonly rounds: number;
   readonly helpersFailed: number;
+  readonly shards: number;
+  readonly shardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly recordedParts: number;
   readonly phases: BakePhases | null;
@@ -576,6 +593,7 @@ export class ModelImportEngine {
     private readonly helpers: ReadonlyArray<IBakeHelper>,
     private readonly shadowLibrary: IShadowLibrary | null,
     private readonly glyphs: PlanGlyphCache | null = null,
+    private readonly bakes: BakeCache | null = null,
   ) {}
 
   async importText(
@@ -633,8 +651,9 @@ export class ModelImportEngine {
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
-        ...shape,
+        ...seatedShape(shape, placement),
         sections: report.sections,
+        fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
         refusedConnectorRecords: refusedRecords(shape.partIds, loads),
         bake: placementBake(placement),
@@ -655,7 +674,7 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...assembled.result,
+      ...seatedShape(assembled.result, baked.bake),
       connectors,
       bake: baked.bake,
       track,
@@ -669,6 +688,8 @@ export class ModelImportEngine {
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
         bakeHelpersFailed: baked.helpersFailed,
+        bakeShards: baked.shards,
+        bakeShardsFromCache: baked.shardsFromCache,
         glyphFromCache: baked.glyphFromCache,
         fetched: this.mirror.stats(),
         records:
@@ -1007,6 +1028,8 @@ export class ModelImportEngine {
         issue: "nothing in the file is drawn",
         rounds: 0,
         helpersFailed: 0,
+        shards: 0,
+        shardsFromCache: 0,
         glyphFromCache: false,
         recordedParts: 0,
         phases: null,
@@ -1023,13 +1046,12 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
     };
-    const cached = (await this.glyphs?.entry(library.key, inputs)) ?? UNCACHED_GLYPH;
+    let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
     const visibility = (from: number, slices: number): VisibilityBakeRequest => ({
       ...inputs,
       shard: { from, to: from + slices, of, visibilityOnly: true },
     });
-    const primaryCoverRequest = { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null };
     const helped = this.helpers.map((helper, index) => ({
       helper,
       request: visibility(PRIMARY_SLICES + HELPER_SLICES * index, HELPER_SLICES),
@@ -1042,10 +1064,6 @@ export class ModelImportEngine {
         await this.fetchNeeded(library, new Set(needs.paths), spent);
         continue;
       }
-      const assisted = helped.map(({ helper, request }) => ({
-        request,
-        outcome: helper.bake(request, library, records),
-      }));
       const placementRequest: PlacementBakeRequest = {
         ...inputs,
         faces,
@@ -1053,30 +1071,51 @@ export class ModelImportEngine {
         keepParts: true,
       };
       const primaryStarted = this.now();
-      const placement = this.compiler.bake(placementRequest, library, records);
-      if (placement.status === "baked") await announce(placement);
+      const placement = await this.bake(placementRequest, library, records);
+      const placed = placement.outcome;
+      const seat = placed.status === "baked" ? seatOffsetOf(placed) : {};
+      const assisted = helped.map(({ helper, request }) => {
+        const seated = { ...request, ...seat };
+        return { request: seated, outcome: helper.bake(seated, library, records) };
+      });
+      if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
+      cached =
+        placed.status === "baked"
+          ? ((await this.glyphs?.entry(library.key, { ...inputs, ...seat })) ?? UNCACHED_GLYPH)
+          : UNCACHED_GLYPH;
       const primaryCover =
-        placement.status === "baked"
-          ? this.compiler.bake(primaryCoverRequest, library, records)
+        placed.status === "baked"
+          ? await this.bake(
+              {
+                ...visibility(0, PRIMARY_SLICES),
+                glyph: this.bakes !== null || cached.glyph === null,
+                ...seat,
+              },
+              library,
+              records,
+            )
           : null;
-      const deadlineMs =
-        HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
+      const primaryMs =
+        this.now() - primaryStarted + recordedMs(placement) + recordedMs(primaryCover);
+      const deadlineMs = HELPER_DEADLINE_PER_PRIMARY_MS * primaryMs + HELPER_DEADLINE_SLACK_MS;
       const answered = await Promise.all(
         assisted.map(async ({ request, outcome }) => ({
           request,
           outcome: await settledWithin(outcome, deadlineMs),
         })),
       );
-      const outcomes = primaryCover === null ? [placement] : [placement, primaryCover];
+      const shards = primaryCover === null ? [placement] : [placement, primaryCover];
       for (const { request, outcome } of answered) {
-        if (outcome !== null && !asksForHeldFiles(outcome, library)) {
-          outcomes.push(outcome);
+        if (outcome !== null && !asksForHeldFiles(outcome.outcome, library)) {
+          shards.push(outcome);
           continue;
         }
         helpersFailed++;
-        outcomes.push(this.compiler.bake(request, library, records));
+        shards.push(await this.bake(request, library, records));
       }
+      for (const { fresh } of shards) if (fresh !== null) await this.bakes?.keep(fresh);
+      const outcomes = shards.map((shard) => shard.outcome);
       const needed = new Set(
         outcomes.flatMap((outcome) => (outcome.status === "need" ? outcome.paths : [])),
       );
@@ -1096,6 +1135,8 @@ export class ModelImportEngine {
               issue: withoutReservedPaths(outcome.message),
               rounds,
               helpersFailed,
+              shards: shards.length,
+              shardsFromCache: shards.filter((shard) => shard.cached).length,
               glyphFromCache: false,
               recordedParts: 0,
               phases: null,
@@ -1112,7 +1153,7 @@ export class ModelImportEngine {
       }
       const [first, ...others] = baked;
       if (!first) throw new Error("the bake round returned no shard");
-      const cover = primaryCover?.status === "baked" ? primaryCover : null;
+      const cover = primaryCover?.outcome.status === "baked" ? primaryCover.outcome : null;
       if (cached.glyph === null && cover?.glyph) await cached.keep(cover.glyph);
       return {
         bake: {
@@ -1123,6 +1164,8 @@ export class ModelImportEngine {
         issue: null,
         rounds,
         helpersFailed,
+        shards: shards.length,
+        shardsFromCache: shards.filter((shard) => shard.cached).length,
         glyphFromCache: cached.glyph !== null,
         recordedParts: first.recordedParts,
         phases: first.phases,
@@ -1131,6 +1174,17 @@ export class ModelImportEngine {
       };
     }
     throw new Error(`bake closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async bake(
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null,
+  ): Promise<CachedBake> {
+    if (this.bakes === null) {
+      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
+    }
+    return this.bakes.bake(this.compiler, request, library, records);
   }
 
   private async fromRecords(
@@ -1423,6 +1477,7 @@ function assemble(
   const submodel = read.instanceSubmodel;
   const total = part.length;
   const partIndex = new Uint32Array(total);
+  const instanceReference = new Uint32Array(total);
   const ldrawColor = new Uint32Array(total);
   const matrices = new Float32Array(total * MATRIX_FLOATS);
   const partTransforms = new Float64Array(total * MATRIX_FLOATS);
@@ -1447,6 +1502,7 @@ function assemble(
       partIds.push(resolved.partId);
     }
     partIndex[drawn] = local;
+    instanceReference[drawn] = source;
     ldrawColor[drawn] = code;
     const row = transform.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
     partTransforms.set(row, drawn * MATRIX_FLOATS);
@@ -1504,6 +1560,7 @@ function assemble(
       partIds,
       instanceCount: drawn,
       partIndex: partIndex.slice(0, drawn),
+      instanceReference: instanceReference.slice(0, drawn),
       ldrawColor: ldrawColor.slice(0, drawn),
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
@@ -1511,6 +1568,37 @@ function assemble(
       compiled,
     },
   };
+}
+
+function translatedRows<Rows extends Float32Array | Float64Array>(
+  rows: Rows,
+  [x, z]: readonly [number, number],
+): Rows {
+  const moved = rows.slice() as Rows;
+  for (let o = 0; o < moved.length; o += MATRIX_FLOATS) {
+    moved[o + MATRIX_TRANSLATION_X] = (moved[o + MATRIX_TRANSLATION_X] ?? 0) + x;
+    moved[o + MATRIX_TRANSLATION_Z] = (moved[o + MATRIX_TRANSLATION_Z] ?? 0) + z;
+  }
+  return moved;
+}
+
+function seatedShape<Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">>(
+  shape: Shape,
+  bake: { readonly lattice: { readonly seatOffset: readonly [number, number] } | null } | null,
+): Shape {
+  const offset = bake?.lattice?.seatOffset;
+  if (offset === undefined || (offset[0] === 0 && offset[1] === 0)) return shape;
+  return {
+    ...shape,
+    matrices: translatedRows(shape.matrices, offset),
+    partTransforms: translatedRows(shape.partTransforms, offset),
+    submodels: { ...shape.submodels, matrices: translatedRows(shape.submodels.matrices, offset) },
+  };
+}
+
+function seatOffsetOf(baked: BakedModel): Pick<BakeInputs, "seatOffset"> {
+  const offset = baked.lattice?.seatOffset;
+  return offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset };
 }
 
 function compiledGlb(

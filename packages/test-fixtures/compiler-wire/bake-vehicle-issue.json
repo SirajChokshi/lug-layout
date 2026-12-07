@@ -1,0 +1,111 @@
+{
+  "reply": {
+    "blobs": {
+      "columnBottom": [1013,348],
+      "columnTop": [1361,348],
+      "flat": [1013,0],
+      "footingCell": [1709,0],
+      "footingInstance": [1709,0],
+      "footprint": [1013,0],
+      "partBoxes": [6109,13200],
+      "partCell": [1709,2200],
+      "partInstance": [3909,2200],
+      "visibleBits": [19309,28]
+    },
+    "cover": {
+      "cells": {"bottomY":-8.0,"origin":[-290.0,-60.0],"size":[29,6]},
+      "coveredStuds": 0,
+      "keptOpenBelow": 4,
+      "studs": 212
+    },
+    "glyph": [0,1013],
+    "instances": 6,
+    "lattice": {
+      "aabb": {"max":[280.0,81.0,60.0],"min":[-280.0,-8.0,-60.0]},
+      "phase": [0,10],
+      "phaseLayerAgreeing": 8,
+      "phaseLayerStuds": 8,
+      "phaseLayerY": 39.0
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked",
+    "vehicleIssue": "a vehicle in it rides on 1 bogie and 2 fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "8/1-4chrd.dat",
+        "8/4-4ndis.dat",
+        "p/8/8/1-4chrd.dat",
+        "p/8/8/1-4cyli.dat",
+        "p/8/8/1-4cylo.dat",
+        "p/8/8/1-4edge.dat",
+        "p/8/8/2-4cyli.dat",
+        "p/8/8/2-4cylo.dat",
+        "p/8/8/2-4edge.dat",
+        "p/8/8/3-4disc.dat",
+        "p/8/8/4-4cyli.dat",
+        "p/8/8/4-4cylo.dat",
+        "p/8/8/4-4disc.dat",
+        "p/8/8/4-4edge.dat",
+        "p/8/8/4-4ndis.dat",
+        "p/8/8/4-4ring2.dat",
+        "parts/8/1-4chrd.dat",
+        "parts/8/2-4cyli.dat",
+        "parts/8/2-4cylo.dat",
+        "parts/8/2-4edge.dat",
+        "parts/8/3-4disc.dat",
+        "parts/8/4-4cyli.dat",
+        "parts/8/4-4cylo.dat",
+        "parts/8/4-4disc.dat",
+        "parts/8/4-4edge.dat",
+        "parts/8/4-4ndis.dat",
+        "parts/8/4-4ring2.dat"
+      ],
+      "files": [
+        {"bytes":[16387,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[16720,598],"path":"p/8/4-4ndis.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": {
+        "railHeads": [
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01"},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01"}
+        ]
+      }
+    },
+    "segments": {
+      "drawn": [317,6],
+      "faceCaps": [5809,389],
+      "faceDirections": [5031,389],
+      "faceGenders": [5420,389],
+      "faceGroups": [6587,1168],
+      "faceParts": [323,24],
+      "faceSectionCodes": [9315,416],
+      "faceSectionLengths": [13059,3328],
+      "faceSectionSizes": [9731,3328],
+      "faceSectionStarts": [7755,1560],
+      "faceSixteenths": [363,4668],
+      "faceSlides": [6198,389],
+      "faceStarts": [347,16],
+      "source": [0,317]
+    }
+  }
+}

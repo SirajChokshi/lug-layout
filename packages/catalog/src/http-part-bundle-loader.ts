@@ -15,6 +15,7 @@ import {
   ConnectorPackFile,
   CreditTableFile,
   CrosswalkFile,
+  decodeCatalogPack,
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
@@ -39,6 +40,7 @@ import { inject, injectable } from "inversify";
 import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
+import { NO_SEAT_OFFSET } from "./part-bundle.ts";
 import { modelPartCells } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
@@ -114,6 +116,7 @@ function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
     aabbMin: lattice.aabb.min,
     aabbMax: lattice.aabb.max,
     framed: lattice.framed === true,
+    seatOffset: lattice.seatOffset ?? NO_SEAT_OFFSET,
   };
 }
 
@@ -158,6 +161,15 @@ function connectorIndexPaths(
 }
 
 const utf8 = new TextDecoder();
+
+async function gunzipped(bytes: ArrayBuffer, path: string): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  try {
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch (error) {
+    throw new Error(`${path} isn't a whole gzip-compressed catalog pack`, { cause: error });
+  }
+}
 
 function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer {
   const only = chunks.length === 1 ? chunks[0] : undefined;
@@ -228,6 +240,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
@@ -342,16 +355,44 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return this.studPrimitives(lod, await this.loadIndex(lod));
   }
 
-  async loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    const [index, shape, glyph] = await Promise.all([
-      this.loadIndex(lod),
-      this.json(PartShape, `${lod}/${part.shape.file}`),
-      this.glyph(lod, part.glyph),
-    ]);
-    return {
-      ...shapeRecord(shape, studPrimitiveNamesOf(index)),
-      ...glyph,
-      ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+  async loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    const index = await this.loadIndex(lod);
+    const read = await this.catalogFiles(lod, index.catalogPack);
+    const names = studPrimitiveNamesOf(index);
+    return Promise.all(
+      parts.map(async (part) => {
+        const [shapeBytes, glyph] = await Promise.all([
+          read(part.shape.file),
+          part.glyph && read(part.glyph.file),
+        ]);
+        const path = `${lod}/${part.shape.file}`;
+        const shape = decodedOrThrow(decode(PartShape, JSON.parse(utf8.decode(shapeBytes))), path);
+        return {
+          ...shapeRecord(shape, names),
+          ...(glyph ? { glyph } : {}),
+          ...(part.movedFrom ? { movedFrom: part.movedFrom } : {}),
+        };
+      }),
+    );
+  }
+
+  private async catalogFiles(
+    lod: BundleLod,
+    pack: BundleIndex["catalogPack"],
+  ): Promise<(file: string) => Promise<Uint8Array<ArrayBuffer>>> {
+    if (pack === undefined) {
+      return async (file) => new Uint8Array(await this.bytes(`${lod}/${file}`, "structural"));
+    }
+    const path = `${lod}/${pack.file}`;
+    const unpacked = await gunzipped(await this.bytes(path, "structural"), path);
+    const files = decodedOrThrow(decodeCatalogPack(unpacked), path);
+    return async (file) => {
+      const packed = files.get(file);
+      if (packed === undefined) throw new Error(`${path} doesn't hold ${file}`);
+      return packed.slice();
     };
   }
 
@@ -470,6 +511,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: manifest.credits,
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -632,6 +674,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       credits: [...manifest.credits, ...compiledCredits],
       models: manifest.models,
       trackCatalog: manifest.trackCatalog,
+      trackBrushes: manifest.trackBrushes,
       trackShapes: manifest.trackShapes,
       tablePlane: manifest.tablePlane,
     };
@@ -699,9 +742,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
-  async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
-    return crosswalkMaps(file, manifest.parts);
+  loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
+    const cached = this.crosswalkMaps.get(lod);
+    if (cached) return cached;
+    const loading = Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]).then(
+      ([file, manifest]) => crosswalkMaps(file, manifest.parts),
+    );
+    this.crosswalkMaps.set(lod, loading);
+    loading.catch(() => this.crosswalkMaps.delete(lod));
+    return loading;
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {

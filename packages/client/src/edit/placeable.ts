@@ -16,7 +16,13 @@ import {
   type RoadSurface,
   type SubmodelInstances,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+} from "@brr/math";
 import type { Vec3 } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS, type StudInstances } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
@@ -73,15 +79,28 @@ export interface Placeable {
   readonly partBoxes: Float32Array;
   readonly seatedTops: Uint8Array;
   readonly frameShift: Vec3;
+  readonly seatOffset: Vec3;
   readonly farModel: number | null;
   readonly credit: ModelCredit | null;
   readonly road: RoadSurface | null;
   readonly flatTopSixteenths: number | null;
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
+  readonly restTie: RestTie | null;
+  readonly restDipLdu: number;
+}
+
+export type RestVoters = "footing" | "uprightStuds";
+
+export interface RestTie {
+  readonly voters: RestVoters;
+  readonly offsets: number;
+  readonly studs: number;
 }
 
 const HALF_STUD_LDU = STUD_LDU / 2;
+const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
+export const NO_VARIANT_OFFSET: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
 };
@@ -118,8 +137,15 @@ function instanceBoxes(
   return boxes;
 }
 
+function identifiedLdu(value: number): number | null {
+  const sixteenth = Math.round(value * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU + 0;
+  return Math.abs(value - sixteenth) <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? sixteenth : null;
+}
+
 function latticeCell(centre: number): number | null {
-  const cell = (centre - HALF_STUD_LDU) / STUD_LDU;
+  const identified = identifiedLdu(centre);
+  if (identified === null) return null;
+  const cell = (identified - HALF_STUD_LDU) / STUD_LDU;
   return Number.isInteger(cell) ? cell : null;
 }
 
@@ -174,8 +200,10 @@ function studLattice(
         composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
       const x = latticeCell(composed(m, o, local, n, ROW_X, COLUMN_TRANSLATION));
       const z = latticeCell(composed(m, o, local, n, ROW_Z, COLUMN_TRANSLATION));
-      const base = composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION);
-      if (!upright || x === null || z === null || !Number.isInteger(base)) continue;
+      const base = identifiedLdu(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
+      if (!upright || x === null || z === null || base === null || !Number.isInteger(base)) {
+        continue;
+      }
       onLattice[at] = 1;
       cellX[at] = x;
       cellZ[at] = z;
@@ -337,10 +365,262 @@ export function pivotOnStudCorner(centre: number): number {
   return Math.round(centre / STUD_LDU) * STUD_LDU;
 }
 
+interface RestHeight {
+  readonly restingOn: number;
+  readonly dipLdu: number;
+  readonly tie: RestTie | null;
+}
+
+interface OffsetTie {
+  readonly offsets: number;
+  readonly votes: number;
+}
+
+interface OffsetVote {
+  readonly offset: number | null;
+  readonly tie: OffsetTie | null;
+}
+
+const IDENTIFIED_SIXTEENTHS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU * SIXTEENTHS_PER_LDU;
+const NO_DIP_LDU = 0;
+const ONE_SIXTEENTH = 1;
+
+function offsetFromGrid(ldu: number): number {
+  const sixteenths = ldu * SIXTEENTHS_PER_LDU;
+  return sixteenths - Math.round(sixteenths);
+}
+
+function apart(a: number, b: number): number {
+  const along = Math.abs(a - b);
+  return Math.min(along, ONE_SIXTEENTH - along);
+}
+
+function undersideLdu(transforms: PartInstances, part: PartShapeAsset, instance: number): number {
+  const m = transforms.matrices;
+  const o = instance * INSTANCE_MATRIX_FLOATS;
+  let lowest = m[o + ROW_Y * 4 + COLUMN_TRANSLATION] ?? 0;
+  for (let k = 0; k < 3; k++) {
+    const coefficient = m[o + ROW_Y * 4 + k] ?? 0;
+    lowest += Math.min(
+      coefficient * (part.boundsMin[k] ?? 0),
+      coefficient * (part.boundsMax[k] ?? 0),
+    );
+  }
+  return lowest;
+}
+
+function footingOffsets(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  footing: InstanceFooting,
+): Float64Array {
+  const offsets = new Float64Array(footing.instance.length);
+  let count = 0;
+  let instance = -1;
+  let offset = 0;
+  for (let f = 0; f < footing.instance.length; f++) {
+    const seated = footing.instance[f] ?? 0;
+    if (seated !== instance) {
+      const part = parts[transforms.partIndex[seated] ?? -1];
+      if (!part) continue;
+      instance = seated;
+      offset = offsetFromGrid(undersideLdu(transforms, part, seated));
+    }
+    offsets[count++] = offset;
+  }
+  return offsets.subarray(0, count).toSorted();
+}
+
+function footingUnderside(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  footing: InstanceFooting,
+  offset: number,
+): number | null {
+  for (let f = 0; f < footing.instance.length; f++) {
+    const seated = footing.instance[f] ?? 0;
+    const part = parts[transforms.partIndex[seated] ?? -1];
+    if (!part) continue;
+    const underside = undersideLdu(transforms, part, seated);
+    if (offsetFromGrid(underside) === offset) return underside;
+  }
+  return null;
+}
+
+function uprightStudOffsets(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+): Float64Array {
+  let total = 0;
+  for (let i = 0; i < transforms.count; i++) {
+    total += parts[transforms.partIndex[i] ?? 0]?.studPrimitiveIndex.length ?? 0;
+  }
+  const offsets = new Float64Array(total);
+  const m = transforms.matrices;
+  let count = 0;
+  for (let i = 0; i < transforms.count; i++) {
+    const part = parts[transforms.partIndex[i] ?? 0];
+    if (!part) continue;
+    const o = i * INSTANCE_MATRIX_FLOATS;
+    const local = part.studMatrices;
+    for (let s = 0; s < part.studPrimitiveIndex.length; s++) {
+      const n = s * INSTANCE_MATRIX_FLOATS;
+      const upright =
+        composed(m, o, local, n, ROW_X, COLUMN_Y) === 0 &&
+        composed(m, o, local, n, ROW_Z, COLUMN_Y) === 0 &&
+        composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
+      if (upright) {
+        offsets[count++] = offsetFromGrid(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
+      }
+    }
+  }
+  return offsets.subarray(0, count).toSorted();
+}
+
+interface DistinctOffsets {
+  readonly values: Float64Array;
+  readonly below: Uint32Array;
+}
+
+function distinctOffsets(sorted: Float64Array): DistinctOffsets {
+  const values = new Float64Array(sorted.length);
+  const below = new Uint32Array(sorted.length + 1);
+  let distinct = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const offset = sorted[i] ?? 0;
+    if (distinct > 0 && values[distinct - 1] === offset) continue;
+    values[distinct] = offset;
+    below[distinct] = i;
+    distinct++;
+  }
+  below[distinct] = sorted.length;
+  return { values: values.slice(0, distinct), below: below.slice(0, distinct + 1) };
+}
+
+function firstAtLeast(values: Float64Array, value: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((values[mid] ?? 0) < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function firstAbove(values: Float64Array, value: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if ((values[mid] ?? 0) <= value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function votesBetween({ values, below }: DistinctOffsets, from: number, to: number): number {
+  return (below[firstAbove(values, to)] ?? 0) - (below[firstAtLeast(values, from)] ?? 0);
+}
+
+function sharingOffset(offsets: DistinctOffsets, offset: number): number {
+  const from = offset - IDENTIFIED_SIXTEENTHS;
+  const to = offset + IDENTIFIED_SIXTEENTHS;
+  return (
+    votesBetween(offsets, from - ONE_SIXTEENTH, to - ONE_SIXTEENTH) +
+    votesBetween(offsets, from, to) +
+    votesBetween(offsets, from + ONE_SIXTEENTH, to + ONE_SIXTEENTH)
+  );
+}
+
+function offsetVote(sorted: Float64Array): OffsetVote {
+  const offsets = distinctOffsets(sorted);
+  const { values, below } = offsets;
+  const shared = Uint32Array.from(values, (offset) => sharingOffset(offsets, offset));
+  const most = shared.reduce((a, b) => Math.max(a, b), 0);
+  if (most === 0) return { offset: null, tie: null };
+  let winner: number | null = null;
+  let winnerVotes = 0;
+  let first: number | null = null;
+  let previous: number | null = null;
+  let groups = 0;
+  for (let k = 0; k < values.length; k++) {
+    if (shared[k] !== most) continue;
+    const offset = values[k] ?? 0;
+    if (previous === null || offset - previous > IDENTIFIED_SIXTEENTHS) groups++;
+    first ??= offset;
+    previous = offset;
+    const votes = (below[k + 1] ?? 0) - (below[k] ?? 0);
+    if (votes > winnerVotes) {
+      winner = offset;
+      winnerVotes = votes;
+    }
+  }
+  if (groups > 1 && first !== null && previous !== null) {
+    if (apart(first, previous) <= IDENTIFIED_SIXTEENTHS) groups--;
+  }
+  return groups > 1
+    ? { offset: null, tie: { offsets: groups, votes: most } }
+    : { offset: winner, tie: null };
+}
+
+function asRepresented(cells: ModelCells, restingOn: number): number {
+  return Math.abs(restingOn - cells.restY) <= IDENTIFICATION_REPRESENTATION_GUARD_LDU
+    ? cells.restY
+    : restingOn;
+}
+
+function asAuthored(cells: ModelCells, voters: RestVoters, tie: OffsetTie | null): RestHeight {
+  return {
+    restingOn: cells.restY,
+    dipLdu: 0,
+    tie: tie === null ? null : { voters, offsets: tie.offsets, studs: tie.votes },
+  };
+}
+
+function sixteenthsAtOrAbove(ldu: number): number {
+  const sixteenths = (ldu - IDENTIFICATION_REPRESENTATION_GUARD_LDU) * SIXTEENTHS_PER_LDU;
+  return Math.ceil(sixteenths) / SIXTEENTHS_PER_LDU;
+}
+
+function restOnFooting(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  cells: ModelCells,
+  sorted: Float64Array,
+): RestHeight {
+  const { offset, tie } = offsetVote(sorted);
+  const underside =
+    offset === null ? null : footingUnderside(transforms, parts, cells.footing, offset);
+  if (offset === null || underside === null) return asAuthored(cells, "footing", tie);
+  const restingOn = asRepresented(cells, underside + sixteenthsAtOrAbove(cells.restY - underside));
+  return { restingOn, dipLdu: Math.max(0, restingOn - cells.restY), tie: null };
+}
+
+function restOnUprightStuds(cells: ModelCells, sorted: Float64Array): RestHeight {
+  const { offset, tie } = offsetVote(sorted);
+  if (offset === null) return asAuthored(cells, "uprightStuds", tie);
+  const steps = Math.round(cells.restY * SIXTEENTHS_PER_LDU - offset);
+  const restingOn = asRepresented(cells, (steps + offset) / SIXTEENTHS_PER_LDU);
+  return { restingOn, dipLdu: Math.max(0, restingOn - cells.restY), tie: null };
+}
+
+function restHeight(
+  transforms: PartInstances,
+  parts: ReadonlyArray<PartShapeAsset>,
+  cells: ModelCells,
+): RestHeight {
+  const footing = footingOffsets(transforms, parts, cells.footing);
+  return footing.length > 0
+    ? restOnFooting(transforms, parts, cells, footing)
+    : restOnUprightStuds(cells, uprightStudOffsets(transforms, parts));
+}
+
 export function modelFrameShift(
   lattice: PartModelLattice,
   cells: ModelCells,
   restingOn: number,
+  variantOffset: Vec3,
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
@@ -350,8 +630,8 @@ export function modelFrameShift(
     minZ: lattice.aabbMin[2],
     maxZ: lattice.aabbMax[2],
   };
-  const centreX = (plan.minX + plan.maxX) / 2 + shiftX;
-  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ;
+  const centreX = (plan.minX + plan.maxX) / 2 + shiftX - variantOffset[0];
+  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ - variantOffset[2];
   return [shiftX - pivotOnStudCorner(centreX), -restingOn, shiftZ - pivotOnStudCorner(centreZ)];
 }
 
@@ -380,6 +660,14 @@ function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelIn
   return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
 }
 
+export function restPlaneSixteenths(dipLdu: number, ldu: number): number {
+  return Math.round((ldu + dipLdu / 2) * SIXTEENTHS_PER_LDU);
+}
+
+export function restPlaneLdu(dipLdu: number, ldu: number): number {
+  return restPlaneSixteenths(dipLdu, ldu) / SIXTEENTHS_PER_LDU;
+}
+
 function isAxisAligned(matrices: Float32Array, o: number): boolean {
   for (let row = 0; row < 3; row++) {
     for (let col = 0; col < 3; col++) {
@@ -390,12 +678,17 @@ function isAxisAligned(matrices: Float32Array, o: number): boolean {
   return true;
 }
 
-function belowRestPlane(instances: ChunkPartInstances, partBoxes: Float32Array): Float32Array {
+function belowRestPlane(
+  instances: ChunkPartInstances,
+  partBoxes: Float32Array,
+  dipLdu: number,
+): Float32Array {
   const slab: number[] = [];
   for (let i = 0; i < instances.count; i++) {
     const b = i * BOX_FLOATS;
     const bottom = partBoxes[b + 1] ?? 0;
-    if (bottom >= 0 || !isAxisAligned(instances.matrices, i * INSTANCE_MATRIX_FLOATS)) continue;
+    if (restPlaneSixteenths(dipLdu, bottom) >= 0) continue;
+    if (!isAxisAligned(instances.matrices, i * INSTANCE_MATRIX_FLOATS)) continue;
     slab.push(
       partBoxes[b] ?? 0,
       bottom,
@@ -424,12 +717,18 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  variantOffset: Vec3 = NO_VARIANT_OFFSET,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
     throw new Error(`model ${name} has no stud lattice from the bake, so it cannot be placed`);
   }
-  const shift = modelFrameShift(lattice, cells, cells.restY);
+  const rest = restHeight(
+    { count: model.instanceCount, partIndex: model.partIndex, matrices: model.partTransforms },
+    parts,
+    cells,
+  );
+  const shift = modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);
@@ -476,12 +775,15 @@ export function modelPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: [lattice.seatOffset[0], 0, lattice.seatOffset[1]],
     farModel,
     credit,
     road,
     flatTopSixteenths,
-    slabBoxes: belowRestPlane(local, partBoxes),
+    slabBoxes: belowRestPlane(local, partBoxes, rest.dipLdu),
     glyph: model.glyph ?? null,
+    restTie: rest.tie,
+    restDipLdu: rest.dipLdu,
   };
 }
 
@@ -569,11 +871,14 @@ export function partPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: NO_SEAT_OFFSET_3D,
     farModel: null,
     credit: null,
     road,
     flatTopSixteenths,
-    slabBoxes: belowRestPlane(local, partBoxes),
+    slabBoxes: belowRestPlane(local, partBoxes, NO_DIP_LDU),
     glyph: part.glyph ?? null,
+    restTie: null,
+    restDipLdu: NO_DIP_LDU,
   };
 }

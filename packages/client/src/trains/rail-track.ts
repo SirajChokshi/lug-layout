@@ -7,9 +7,11 @@ import {
   WORLD_TRACK_FRAME,
   sameCarrier,
   simTrackFromGraph,
+  trackPoint,
   type CarrierPose,
   type ConsistAnchor,
   type LaidPieceRef,
+  type SimTrack,
   type TrackGraph,
 } from "@brr/domain";
 import { PLATE_LDU, pose16 } from "@brr/math";
@@ -40,6 +42,21 @@ export interface SwitchSite {
   readonly z: number;
 }
 
+export interface SwitchLegSpan {
+  readonly switchIndex: number;
+  readonly leg: number;
+  readonly first: number;
+  readonly count: number;
+}
+
+export interface SwitchLegs {
+  readonly points: Float64Array;
+  readonly spans: ReadonlyArray<SwitchLegSpan>;
+}
+
+export const SWITCH_LEG_POINT_FLOATS = 3;
+const SWITCH_LEG_SAMPLES = 13;
+
 type PieceKey = Omit<LaidPieceRef, "kind">;
 
 function keyText(key: PieceKey): string {
@@ -65,6 +82,8 @@ export class RailTrack {
   private readonly switchOfEnd: Int32Array;
   private readonly legRailReach: Float64Array;
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly simTrack: SimTrack;
+  private legs: SwitchLegs | null = null;
 
   constructor(
     readonly play: PlayTrack,
@@ -120,7 +139,52 @@ export class RailTrack {
       routeSegments(graph, layout, pieces),
       routeLifts(graph, layout),
     );
+    this.simTrack = track;
     this.network = new RailNetwork(track, this.switchStates);
+  }
+
+  pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
+    out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
+    trackPoint(this.simTrack, edge, out, 0);
+  }
+
+  legCount(switchIndex: number): number {
+    const points = this.graph.switchEnd[switchIndex] ?? 0;
+    return (this.graph.outStart[points + 1] ?? 0) - (this.graph.outStart[points] ?? 0);
+  }
+
+  switchLegs(): SwitchLegs {
+    this.legs ??= this.sampleSwitchLegs();
+    return this.legs;
+  }
+
+  private sampleSwitchLegs(): SwitchLegs {
+    const { graph } = this;
+    const spans: SwitchLegSpan[] = [];
+    let total = 0;
+    for (let s = 0; s < graph.switchCount; s++) {
+      for (let leg = 0; leg < this.legCount(s); leg++) {
+        spans.push({ switchIndex: s, leg, first: total, count: SWITCH_LEG_SAMPLES });
+        total += SWITCH_LEG_SAMPLES;
+      }
+    }
+    const points = new Float64Array(total * SWITCH_LEG_POINT_FLOATS);
+    const at = new Float64Array(2);
+    for (const { switchIndex, leg, first } of spans) {
+      const end = graph.switchEnd[switchIndex] ?? 0;
+      const edge = graph.outEdges[(graph.outStart[end] ?? 0) + leg] ?? 0;
+      const length = this.simTrack.edgeLength[edge] ?? 0;
+      const y = this.sites[switchIndex]?.y ?? 0;
+      for (let k = 0; k < SWITCH_LEG_SAMPLES; k++) {
+        at[0] = (length * k) / (SWITCH_LEG_SAMPLES - 1);
+        trackPoint(this.simTrack, edge, at, 0);
+        const o = (first + k) * SWITCH_LEG_POINT_FLOATS;
+        points[o] = at[0] ?? 0;
+        points[o + 1] = y;
+        points[o + 2] = at[1] ?? 0;
+      }
+    }
+    return { points, spans };
   }
 
   get railTopY(): number {

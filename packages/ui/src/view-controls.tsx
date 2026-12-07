@@ -1,5 +1,12 @@
-import type { CameraSnapshot, EditorSnapshot, IEditorCamera } from "@brr/client";
-import { useSyncExternalStore } from "react";
+import type {
+  CameraSnapshot,
+  EditorSnapshot,
+  IEditor,
+  IEditorCamera,
+  ScrollChoice,
+  ShowcaseCommandId,
+} from "@brr/client";
+import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 
@@ -10,13 +17,86 @@ export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   );
 }
 
+const SCROLL_CHOICES: ReadonlyArray<ScrollChoice> = ["auto", "zoom", "pan"];
+
+const ORBIT_KEY_PX = 52;
+
+const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-ORBIT_KEY_PX, 0],
+  ArrowRight: [ORBIT_KEY_PX, 0],
+  ArrowUp: [0, ORBIT_KEY_PX],
+  ArrowDown: [0, -ORBIT_KEY_PX],
+};
+
+function OrbitHandle({
+  camera,
+  disabled,
+  compact,
+}: {
+  readonly camera: IEditorCamera;
+  readonly disabled: boolean;
+  readonly compact: boolean;
+}) {
+  const last = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const onPointerDown = (event: PointerEvent<HTMLButtonElement>): void => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    last.current = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerMove = (event: PointerEvent<HTMLButtonElement>): void => {
+    const from = last.current;
+    if (!from || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    camera.orbit(event.clientX - from.x, event.clientY - from.y);
+    last.current = { x: event.clientX, y: event.clientY };
+  };
+  const onPointerUp = (event: PointerEvent<HTMLButtonElement>): void => {
+    last.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    const step = ORBIT_KEYS[event.key];
+    if (!step) return;
+    event.preventDefault();
+    camera.orbit(step[0], step[1]);
+  };
+  return (
+    <button
+      type="button"
+      className="orbit-handle"
+      data-action="orbit"
+      disabled={disabled}
+      aria-label="Orbit the view: drag this, or use the arrow keys"
+      title="Drag to orbit. On the table: right-drag, or Alt and scroll."
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onKeyDown={onKeyDown}
+    >
+      <Icon name="rotate" />
+      {compact ? null : "Orbit"}
+    </button>
+  );
+}
+
 interface ViewControlsProps {
+  readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly snapshot: EditorSnapshot;
   readonly compact: boolean;
+  readonly showcaseOn: boolean;
+  readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
 
-export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
+export function ViewControls({
+  editor,
+  camera,
+  snapshot,
+  compact,
+  showcaseOn,
+  onShowcaseCommand,
+}: ViewControlsProps) {
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
@@ -44,6 +124,7 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           {compact ? "2D" : "2D plan"}
         </button>
       </div>
+      <OrbitHandle camera={camera} disabled={plan} compact={compact} />
       <button
         type="button"
         data-action="fit-all"
@@ -65,6 +146,28 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
         <Icon name="focus" />
         Frame
       </button>
+      <button
+        type="button"
+        data-action="toggle-shadows"
+        aria-pressed={snapshot.shadows}
+        disabled={plan}
+        title={snapshot.shadows ? "Hide shadows" : "Show shadows"}
+        onClick={() => editor.setShadows(!snapshot.shadows)}
+      >
+        <Icon name="shadows" />
+        <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
+      </button>
+      <button
+        type="button"
+        data-action="toggle-showcase"
+        aria-pressed={showcaseOn}
+        disabled={snapshot.status !== "ready"}
+        title={`Showcase view: hide the editor and its overlays (${shortcutText("toggle-showcase")})`}
+        onClick={() => onShowcaseCommand("toggle-showcase")}
+      >
+        <Icon name="showcase" />
+        <span className={compact ? "visually-hidden" : undefined}>Showcase</span>
+      </button>
       <div className="view-segment" role="group" aria-label="Zoom">
         <button
           type="button"
@@ -83,12 +186,19 @@ export function ViewControls({ camera, snapshot, compact }: ViewControlsProps) {
           <Icon name="zoom-in" />
         </button>
       </div>
-      <label className="view-scroll" title="Wheel and two-finger scroll">
+      <label
+        className="view-scroll"
+        title="Wheel and two-finger scroll. Auto zooms on a mouse wheel and pans on a trackpad"
+      >
         <span className={compact ? "visually-hidden" : undefined}>Scroll</span>
         <select
           value={view.scroll}
-          onChange={(event) => camera.setScroll(event.target.value === "pan" ? "pan" : "zoom")}
+          onChange={(event) => {
+            const choice = SCROLL_CHOICES.find((value) => value === event.target.value);
+            if (choice) camera.setScroll(choice);
+          }}
         >
+          <option value="auto">Auto</option>
           <option value="zoom">Zoom</option>
           <option value="pan">Pan</option>
         </select>
