@@ -20,6 +20,8 @@
     "bake baked reply.blobs.partCell[]: number",
     "bake baked reply.blobs.partInstance: array",
     "bake baked reply.blobs.partInstance[]: number",
+    "bake baked reply.blobs.unenclosed: array",
+    "bake baked reply.blobs.unenclosed[]: number",
     "bake baked reply.blobs.vehicleBody: array",
     "bake baked reply.blobs.vehicleBody[]: number",
     "bake baked reply.blobs.visibleBits: array",
@@ -947,5 +949,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 5
+  "protocol": 11
 }
