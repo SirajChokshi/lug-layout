@@ -35,10 +35,13 @@ it("orders a transparent batch back to front with no more young or old allocatio
     const z = (item - INSTANCES / 2) * SPACING_LDU;
     sourceMatrices.set(matrix.makeTranslation(0, 0, z).elements, item * MATRIX4_FLOATS);
   }
-  const order = new TransparentInstanceOrder(
+  const order = new TransparentInstanceOrder(INSTANCES, true);
+  order.bind(
     sourceMatrices,
     new Float32Array(INSTANCES * COLOR_CHANNELS).fill(0.5),
     new Uint32Array(INSTANCES),
+    0,
+    INSTANCES,
   );
   const geometry = new BoxGeometry(20, 24, 20);
   geometry.computeBoundingSphere();
