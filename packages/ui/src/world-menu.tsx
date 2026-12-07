@@ -5,10 +5,12 @@ import {
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
+  type IOutcomes,
   type IShowcase,
   type IStarterWorlds,
   type LeftOutLine,
   type ModelImportView,
+  type ReportedOutcome,
   type UnloadedView,
   type WorldFileView,
 } from "@brr/client";
@@ -17,6 +19,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { downloadBlob } from "./download.ts";
 import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { useLatestOutcome } from "./outcome-line.tsx";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -25,6 +28,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly outcomes: IOutcomes;
   readonly showcase: IShowcase;
 }
 
@@ -41,7 +45,7 @@ function saveText(world: WorldFileView): string {
     case "off":
       return "Not saved";
     case "saved":
-      return `Saved · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
+      return `Saved in this browser · ${plural(world.placements, "placement", "placements")}${world.track > 0 ? ` · ${plural(world.track, "track piece", "track pieces")}` : ""}`;
     default: {
       const unhandled: never = world.save;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -209,6 +213,16 @@ function ModelImportStatus({
   );
 }
 
+function DocumentOutcome({ reported }: { readonly reported: ReportedOutcome }) {
+  const { tone, headline, detail } = reported.text;
+  return (
+    <p className="world-outcome" data-tone={tone} data-status={reported.outcome.status}>
+      <strong>{headline}</strong>
+      {detail !== null && <span>{detail}</span>}
+    </p>
+  );
+}
+
 function useUnloadGuard(unsavedEdits: boolean): void {
   useEffect(() => {
     if (!unsavedEdits) return;
@@ -234,7 +248,7 @@ function useStoredWorldCheck(editor: IEditor): void {
   }, [editor]);
 }
 
-export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
+export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
@@ -243,12 +257,23 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
   const addInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
-  const { world, worlds, storageError, readOnly } = snapshot;
+  const { world, worlds, storageError, storageWarnings, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
-  const needsAttention = storageError !== null || readOnly || world?.save === "failed";
+  const opening = snapshot.opening;
+  const heldByAnotherTab = readOnly && opening === null;
+  const latest = useLatestOutcome(outcomes, "document");
+  const importOutcome = modelImport?.outcome;
+  const importCurrent =
+    modelImport !== null &&
+    (importOutcome === undefined || importOutcome.serial === latest?.serial);
+  const needsAttention =
+    storageError !== null ||
+    storageWarnings.length > 0 ||
+    heldByAnotherTab ||
+    world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
 
@@ -268,10 +293,15 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
 
   const onExport = (): void => {
     void editor.exportWorld().then((exported) => {
-      downloadBlob(
-        exported.fileName,
-        new Blob([exported.bytes.slice()], { type: "application/zip" }),
-      );
+      try {
+        downloadBlob(
+          exported.fileName,
+          new Blob([exported.bytes.slice()], { type: "application/zip" }),
+        );
+      } catch (error) {
+        exported.undelivered(error);
+        return;
+      }
       exported.delivered();
     });
   };
@@ -340,9 +370,15 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
         {world && (
           <span className="world-glance">
             <strong>{world.name}</strong>
-            <span className="world-status" data-save={world.save}>
-              {saveGlance(world.save)}
-            </span>
+            {opening === null ? (
+              <span className="world-status" data-save={world.save}>
+                {saveGlance(world.save)}
+              </span>
+            ) : (
+              <span className="world-status" data-opening="1">
+                {`Opening, ${opening.imported} of ${opening.models} models`}
+              </span>
+            )}
           </span>
         )}
       </summary>
@@ -372,6 +408,11 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           Storage unavailable
         </p>
       )}
+      {storageWarnings.map((warning) => (
+        <p key={warning} className="error" data-storage="unstored">
+          {warning}
+        </p>
+      ))}
       {stored && snapshot.storageKept === "best-effort" && snapshot.placements > 0 && (
         <p className="world-warning world-not-kept" data-storage="best-effort">
           <span>
@@ -383,7 +424,7 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           </button>
         </p>
       )}
-      {readOnly && (
+      {heldByAnotherTab && (
         <p className="world-warning" data-read-only="1">
           Read-only: open in another tab
         </p>
@@ -516,9 +557,10 @@ export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuPro
           {pictureStatus}
         </p>
       )}
-      {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
-      {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
-      {snapshot.fileNote !== null && <p className="world-note">{snapshot.fileNote}</p>}
+      {modelImport && importCurrent && (
+        <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />
+      )}
+      {latest !== null && !importCurrent && <DocumentOutcome reported={latest} />}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );

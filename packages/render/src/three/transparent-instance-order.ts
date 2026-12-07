@@ -14,6 +14,8 @@ const VIEW_KEY_FLOATS = 3 * MATRIX4_FLOATS;
 const PROJECTION_KEY_OFFSET = MATRIX4_FLOATS;
 const PARENT_KEY_OFFSET = 2 * MATRIX4_FLOATS;
 const NO_ITEM = -1;
+const NO_FLOATS = new Float32Array(0);
+const NO_INDICES = new Uint32Array(0);
 
 export class TransparentInstanceOrder {
   readonly matrices: InstancedBufferAttribute;
@@ -27,25 +29,54 @@ export class TransparentInstanceOrder {
   private readonly worlds: Float64Array;
   private readonly slotItems: Int32Array;
   private readonly viewKey = new Float64Array(VIEW_KEY_FLOATS);
+  private sourceMatrices: Float32Array = NO_FLOATS;
+  private sourceColors: Float32Array | undefined;
+  private sourceColorIndices: Uint32Array = NO_INDICES;
+  private sourceFrom = 0;
   private orderedGeometry: BufferGeometry | null = null;
   private orderedCount = -1;
   private changed = false;
 
   constructor(
-    private readonly sourceMatrices: Float32Array,
-    private readonly sourceColors: Float32Array | undefined,
-    private readonly sourceColorIndices: Uint32Array,
+    readonly capacity: number,
+    colored: boolean,
   ) {
-    this.matrices = new InstancedBufferAttribute(sourceMatrices.slice(), MATRIX4_FLOATS);
-    this.colors = sourceColors
-      ? new InstancedBufferAttribute(sourceColors.slice(), COLOR_CHANNELS)
+    this.matrices = new InstancedBufferAttribute(
+      new Float32Array(capacity * MATRIX4_FLOATS),
+      MATRIX4_FLOATS,
+    );
+    this.colors = colored
+      ? new InstancedBufferAttribute(new Float32Array(capacity * COLOR_CHANNELS), COLOR_CHANNELS)
       : undefined;
-    this.colorIndices = new InstancedBufferAttribute(sourceColorIndices.slice(), 1);
-    const capacity = sourceMatrices.length / MATRIX4_FLOATS;
+    this.colorIndices = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
     this.drawn = new Uint8Array(capacity);
     this.slotItems = new Int32Array(capacity).fill(NO_ITEM);
     this.worlds = new Float64Array(capacity * MATRIX4_FLOATS);
     this.projection.reserve(capacity);
+  }
+
+  bind(
+    sourceMatrices: Float32Array,
+    sourceColors: Float32Array | undefined,
+    sourceColorIndices: Uint32Array,
+    from: number,
+    count: number,
+  ): void {
+    if (count > this.capacity) {
+      throw new Error(`${count} transparent instances can't fit an order of ${this.capacity}`);
+    }
+    this.sourceMatrices = sourceMatrices;
+    this.sourceColors = sourceColors;
+    this.sourceColorIndices = sourceColorIndices;
+    this.sourceFrom = from;
+    this.orderedGeometry = null;
+    this.orderedCount = -1;
+    this.viewKey.fill(Number.NaN);
+    for (let item = 0; item < count; item++) this.copyInstance(item, item);
+    this.slotItems.fill(NO_ITEM);
+    this.matrices.needsUpdate = true;
+    if (this.colors) this.colors.needsUpdate = true;
+    this.colorIndices.needsUpdate = true;
   }
 
   order(camera: Camera, mesh: InstancedMesh): void {
@@ -115,7 +146,7 @@ export class TransparentInstanceOrder {
 
   private writeWorlds(mesh: InstancedMesh, count: number): void {
     for (let item = 0; item < count; item++) {
-      this.instanceMatrix.fromArray(this.sourceMatrices, item * MATRIX4_FLOATS);
+      this.instanceMatrix.fromArray(this.sourceMatrices, (this.sourceFrom + item) * MATRIX4_FLOATS);
       this.worldMatrix.multiplyMatrices(mesh.matrixWorld, this.instanceMatrix);
       const elements = this.worldMatrix.elements;
       for (let f = 0; f < MATRIX4_FLOATS; f++) {
@@ -124,7 +155,8 @@ export class TransparentInstanceOrder {
     }
   }
 
-  private copyInstance(from: number, to: number): void {
+  private copyInstance(item: number, to: number): void {
+    const from = this.sourceFrom + item;
     const matrices = this.matrices.array;
     const m = from * MATRIX4_FLOATS;
     const n = to * MATRIX4_FLOATS;

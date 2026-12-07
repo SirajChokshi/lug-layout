@@ -163,8 +163,8 @@ async function unpinnedClosure(
 }
 
 interface ServedLibrary {
-  readonly listed: ListedFiles;
-  readonly pinned: ReadonlySet<string>;
+  readonly served: ListedFiles;
+  readonly dropped: ReadonlySet<string>;
   readonly declared: ReadonlySet<string>;
 }
 
@@ -191,22 +191,23 @@ class PinnedLibraryListing implements ILibraryListing {
         this.scope === WHOLE_LIBRARY
           ? new Set([...listed.files].filter((path) => !pinned.has(path)))
           : await unpinnedClosure(this.declaredParts, listed.files, pinned, this.readLibrary);
-      return { listed, pinned, declared };
+      const servable = (path: string) => pinned.has(path) || declared.has(path);
+      const files = [...listed.files];
+      return {
+        served: { source: listed.source, files: new Set(files.filter(servable)) },
+        dropped: new Set(files.filter((path) => !servable(path))),
+        declared,
+      };
     })();
     return this.servedRead;
   }
 
   async read(): Promise<ListedFiles> {
-    const { listed, pinned, declared } = await this.served();
-    return {
-      source: listed.source,
-      files: new Set([...listed.files].filter((path) => pinned.has(path) || declared.has(path))),
-    };
+    return (await this.served()).served;
   }
 
   async dropped(): Promise<ReadonlySet<string>> {
-    const { listed, pinned, declared } = await this.served();
-    return new Set([...listed.files].filter((path) => !pinned.has(path) && !declared.has(path)));
+    return (await this.served()).dropped;
   }
 
   mirror(pinnedFiles: FetchFunction): FetchFunction {
