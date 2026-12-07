@@ -2,6 +2,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { STUD_LDU, ZETA16_ZERO, pose16, zeta16 } from "@brr/math";
 import { expect, it } from "vitest";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
+import { TrackNetwork } from "../track/track-network.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
 import { ConnectionSolver } from "./connection-solver.ts";
 import { SnapMating } from "./mating.ts";
@@ -21,6 +22,10 @@ const STUDDED_MODELS = MODEL_CACHE_MODELS + 1;
 const TURNS_PER_ROUND = STUDDED_MODELS + 1;
 const ROUNDS_PER_WINDOW = 10;
 const ROUND_WARM_WINDOWS = 7;
+const FRESH_COUNTS_PER_WINDOW = 100;
+const FRESH_WARM_WINDOWS = 40;
+const FRESH_CONFIRM_CALLS = 4_000;
+const FRESH_MODELS = 24_000;
 const mating = new SnapMating(new SnapShapes());
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const AROUND_THE_JOINT: SnapWindow = {
@@ -53,7 +58,7 @@ function end(coefficients: ReadonlyArray<number>, heading: number): TrackEnd {
 it(
   "ranks two held track models in turn, as a held group's hover does, allocating 0 young and 0 old bytes in every window of 100 rankings once warm, and every ranking finds the placed end it joins",
   () => {
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end([0, 0, 0, 40, -40, 0, 0, 0], 2)]),
       ORIGIN,
@@ -87,9 +92,9 @@ it(
 );
 
 it(
-  "keeps a track model's turned ends cached while it turns more studded models without track ends than the cache holds, allocating 0 young and 0 old bytes and no collection in every window once warm",
+  "counts a track model between more studded models without track ends than the model cache holds, allocating 0 young and 0 old bytes and no collection in every window once warm",
   () => {
-    const finder = new TrackEndFinder();
+    const finder = new TrackEndFinder(new TrackNetwork());
     const curve = trackModel([end([-10, 0, 0, 40, -40, 0, 0, 0], 10)]);
     const studded = Array.from({ length: STUDDED_MODELS }, () => studs(1));
     let turns = 0;
@@ -107,4 +112,31 @@ it(
     expect(windows).toEqual(Array.from({ length: WINDOWS }, () => QUIET));
   },
   TEST_TIMEOUT_MS,
+);
+
+it(
+  "counts studded models without track ends that it has never seen, each once, allocating 0 young and 0 old bytes and no collection in every window once warm, so a model without track ends takes no held-ends entry",
+  () => {
+    const finder = new TrackEndFinder(new TrackNetwork());
+    finder.count(trackModel([end([-10, 0, 0, 40, -40, 0, 0, 0], 10)]), ORIGIN);
+    const fresh = Array.from({ length: FRESH_MODELS }, () => studs(1));
+    let counted = 0;
+    const countFresh = () => {
+      const model = fresh[counted++];
+      if (model) finder.count(model, ORIGIN);
+    };
+
+    const windows = allocationWindows(countFresh, {
+      windowCalls: FRESH_COUNTS_PER_WINDOW,
+      warmWindows: FRESH_WARM_WINDOWS,
+      windows: WINDOWS,
+      confirmCalls: FRESH_CONFIRM_CALLS,
+    });
+
+    expect({ windows, eachModelOnce: counted <= FRESH_MODELS }).toEqual({
+      windows: Array.from({ length: WINDOWS }, () => QUIET),
+      eachModelOnce: true,
+    });
+  },
+  TEST_TIMEOUT_MS * 6,
 );

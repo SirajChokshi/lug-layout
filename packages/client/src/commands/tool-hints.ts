@@ -88,6 +88,7 @@ const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
 const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
+const OPENING_DETAIL = "look around while it opens; editing starts once every model is in";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -1065,6 +1066,15 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   }
   if (snapshot.status === "stopped") {
     return { tone: "warn", title: STOPPED_TITLE, detail: snapshot.error, hints: [] };
+  }
+  if (snapshot.opening !== null) {
+    const { imported, models } = snapshot.opening;
+    return {
+      tone: "idle",
+      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      detail: OPENING_DETAIL,
+      hints: [],
+    };
   }
   switch (snapshot.mode) {
     case "place": {

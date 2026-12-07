@@ -1,5 +1,5 @@
 import type { Change, Outcome, Subject } from "@brr/schema/outcome";
-import { SUBJECT } from "./outcome-codes.ts";
+import { CHANGE, SUBJECT } from "./outcome-codes.ts";
 import { reasonText } from "./reason-text.ts";
 
 export interface OutcomeAction {
@@ -24,6 +24,19 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.layer]: ["layer", "layers"],
   [SUBJECT.group]: ["group", "groups"],
   [SUBJECT.selection]: ["item", "items"],
+  [SUBJECT.catalogItem]: ["model", "models"],
+  [SUBJECT.colour]: ["part in an unknown colour", "parts in unknown colours"],
+  [SUBJECT.modelSection]: ["loose shape", "loose shapes"],
+  [SUBJECT.world]: ["world", "worlds"],
+  [SUBJECT.file]: ["file", "files"],
+  [SUBJECT.kit]: ["kit", "kits"],
+  [SUBJECT.eventDetails]: ["event details", "event details"],
+  [SUBJECT.tableType]: ["table type", "table types"],
+  [SUBJECT.table]: ["table", "tables"],
+};
+
+const CHANGE_PHRASES: Readonly<Record<string, string>> = {
+  [CHANGE.loopClosed]: "closed the loop",
 };
 
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];
@@ -89,16 +102,13 @@ function changedSubjects(changes: ReadonlyArray<Change>): ChangedSubjects {
 }
 
 function skippedText(changes: ReadonlyArray<Change>): string {
-  let count = 0;
-  const kinds = new Set<string>();
+  const byKind = new Map<string, number>();
   for (const change of changes) {
     if (change.kind !== "skipped") continue;
-    count += change.count;
-    if (change.subject) kinds.add(change.subject.kind);
+    const kind = change.subject?.kind ?? "";
+    byKind.set(kind, (byKind.get(kind) ?? 0) + change.count);
   }
-  const [kind] = kinds;
-  const noun = kinds.size === 1 && kind !== undefined ? (NOUNS[kind] ?? OTHER_NOUN) : OTHER_NOUN;
-  return `skipped ${counted(count, noun)}`;
+  return `skipped ${listed([...byKind].map(([kind, count]) => counted(count, NOUNS[kind] ?? OTHER_NOUN)))}`;
 }
 
 function objectText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
@@ -107,13 +117,24 @@ function objectText(action: OutcomeAction, changes: ReadonlyArray<Change>): stri
   return subjectsText(primary.length > 0 ? primary : removed);
 }
 
+function consequences(changes: ReadonlyArray<Change>): string[] {
+  const phrases: string[] = [];
+  for (const change of changes) {
+    if (change.kind !== "extension") continue;
+    const phrase = CHANGE_PHRASES[change.code];
+    if (phrase !== undefined && !phrases.includes(phrase)) phrases.push(phrase);
+  }
+  return phrases;
+}
+
 function doneText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
   const head = joined(action.done, objectText(action, changes));
-  if (action.object !== undefined) return head;
-  const { primary, removed } = changedSubjects(changes);
-  return primary.length > 0 && removed.length > 0
-    ? `${head}, removed ${subjectsText(removed)}`
-    : head;
+  const after = consequences(changes);
+  if (action.object === undefined) {
+    const { primary, removed } = changedSubjects(changes);
+    if (primary.length > 0 && removed.length > 0) after.unshift(`removed ${subjectsText(removed)}`);
+  }
+  return [head, ...after].join(", ");
 }
 
 function joined(head: string, tail: string): string {
