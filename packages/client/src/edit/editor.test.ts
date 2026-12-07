@@ -23663,7 +23663,6 @@ it("takes a set's locomotive out from the front of a user's wagons standing on a
 
 const MY_FLATBED_FILE = "my-flatbed-wagon.ldr";
 const MY_FLATBED = new URL(`../../../import/test-data/${MY_FLATBED_FILE}`, import.meta.url);
-const NINE_VOLT_CURVES_PAST_THE_WIDE_CURVE = 4;
 const MY_WAGONS_ON_THE_RUN_X = -300;
 const HALF_THE_TRAIN = 0.5;
 const SEAT_RETRIES = 4;
@@ -23756,12 +23755,6 @@ function headMoved(walker: RailWalker, head: RailHeadAt, distanceLdu: number): R
   return behind ? { edge: behind.edge, offsetLdu: behind.length - behind.at } : head;
 }
 
-function laidLineEnd(editor: IEditor): GroundSpot {
-  const end = editor.dump().trackEnds.find(({ xLdu }) => xLdu > -MY_LONG_RUN_EAST_END_X);
-  if (!end) throw new Error("the laid track has no open end past the run's west end");
-  return end;
-}
-
 interface PlanarAxis {
   readonly x: number;
   readonly z: number;
@@ -23770,12 +23763,19 @@ interface PlanarAxis {
 interface VehicleMoves {
   readonly vehicles: number;
   readonly leastForward: number;
+  readonly mostForward: number;
   readonly farthest: number;
+}
+
+interface PartMoves {
+  readonly seat: VehicleMoves;
+  readonly drawn: VehicleMoves;
 }
 
 const NO_MOVES: VehicleMoves = {
   vehicles: 0,
   leastForward: Number.POSITIVE_INFINITY,
+  mostForward: Number.NEGATIVE_INFINITY,
   farthest: Number.NEGATIVE_INFINITY,
 };
 
@@ -23786,19 +23786,26 @@ function bodyAt(poses: Float64Array, vehicle: number): PlanarAxis {
   };
 }
 
-function towardTheVehicleAhead(poses: Float64Array, vehicle: number): PlanarAxis {
-  const own = bodyAt(poses, vehicle);
-  const ahead = bodyAt(poses, vehicle - 1);
+function towardTheFront(poses: Float64Array, vehicle: number): PlanarAxis {
+  const own = bodyAt(poses, vehicle === 0 ? 1 : vehicle);
+  const ahead = bodyAt(poses, vehicle === 0 ? 0 : vehicle - 1);
   const apart = Math.hypot(ahead.x - own.x, ahead.z - own.z);
   return { x: (ahead.x - own.x) / apart, z: (ahead.z - own.z) / apart };
 }
 
-function withMove(moves: VehicleMoves, from: PlanarAxis, to: PlanarAxis, forward: PlanarAxis) {
+function withMove(
+  moves: VehicleMoves,
+  from: PlanarAxis,
+  to: PlanarAxis,
+  forward: PlanarAxis,
+): VehicleMoves {
   const x = to.x - from.x;
   const z = to.z - from.z;
+  const along = x * forward.x + z * forward.z;
   return {
     vehicles: moves.vehicles + 1,
-    leastForward: Math.min(moves.leastForward, x * forward.x + z * forward.z),
+    leastForward: Math.min(moves.leastForward, along),
+    mostForward: Math.max(moves.mostForward, along),
     farthest: Math.max(moves.farthest, Math.hypot(x, z)),
   };
 }
@@ -23814,60 +23821,91 @@ function nearestOf<T>(items: ReadonlyArray<T>, at: PlanarAxis, place: (item: T) 
   ).item;
 }
 
-function restMoves(before: RailSeat, after: RailSeat, takenOut: number): VehicleMoves {
-  let moves = NO_MOVES;
-  for (let vehicle = 0; vehicle < after.consist.vehicles.length; vehicle++) {
-    const stood = takenOut + vehicle;
-    moves = withMove(
-      moves,
-      bodyAt(before.poses, stood),
-      bodyAt(after.poses, vehicle),
-      towardTheVehicleAhead(before.poses, stood),
-    );
-  }
-  return moves;
-}
-
 function drawnPlanar(pose: ReadonlyArray<number>): PlanarAxis {
   return { x: pose[0] ?? Number.NaN, z: pose[2] ?? Number.NaN };
 }
 
-function drawnRestMoves(
+function movesOfMembers(
   before: RailSeat,
-  takenOut: number,
+  after: ReadonlyArray<RailSeat>,
   drawnBefore: ReadonlyArray<ReadonlyArray<number>>,
   drawnAfter: ReadonlyArray<ReadonlyArray<number>>,
-): VehicleMoves {
-  const stood = before.consist.vehicles.map((_, vehicle) => vehicle).slice(takenOut);
-  return drawnAfter.reduce((moves, pose) => {
+  members: (member: number) => boolean,
+): PartMoves {
+  const stood = before.consist.vehicles.map((_, vehicle) => vehicle);
+  const stoodAt = (vehicle: number) => bodyAt(before.poses, vehicle);
+  const measured = (vehicle: number | null) =>
+    vehicle !== null && members(before.vehicleMembers[vehicle] ?? -1);
+  let seat = NO_MOVES;
+  for (const part of after) {
+    for (let vehicle = 0; vehicle < part.consist.vehicles.length; vehicle++) {
+      const to = bodyAt(part.poses, vehicle);
+      const from = nearestOf(stood, to, stoodAt);
+      if (from === null || !measured(from)) continue;
+      seat = withMove(seat, stoodAt(from), to, towardTheFront(before.poses, from));
+    }
+  }
+  const drawn = drawnAfter.reduce((moves, pose) => {
     const to = drawnPlanar(pose);
     const from = nearestOf(drawnBefore, to, drawnPlanar);
-    const vehicle = from && nearestOf(stood, drawnPlanar(from), (v) => bodyAt(before.poses, v));
-    if (!from || vehicle === null) return moves;
-    return withMove(moves, drawnPlanar(from), to, towardTheVehicleAhead(before.poses, vehicle));
+    const vehicle = from && nearestOf(stood, drawnPlanar(from), stoodAt);
+    if (!from || vehicle === null || !measured(vehicle)) return moves;
+    return withMove(moves, drawnPlanar(from), to, towardTheFront(before.poses, vehicle));
   }, NO_MOVES);
+  return { seat, drawn };
 }
 
-interface FlatbedTakeOut {
+interface SplitScene {
+  readonly editor: IEditor;
+  readonly backend: HeadlessBackend;
+  readonly container: Container;
+  readonly coupled: ReadonlyArray<string>;
+}
+
+type JointSpot =
+  | { readonly kind: "carried"; readonly earlierLdu: number }
+  | { readonly kind: "mid-curve" };
+
+interface CurveSplitAction {
+  readonly joint: number;
+  readonly pick: number;
+  readonly spot: JointSpot;
+  readonly split: (editor: IEditor) => void;
+}
+
+interface CurveSplit {
+  readonly layoutModule: string;
   readonly coupled: ReadonlyArray<string>;
   readonly stoodAt: RailHeadAt;
   readonly target: RailHeadAt;
   readonly joint: { readonly edge: number; readonly forwardLdu: number; readonly length: number };
   readonly picked: unknown;
-  readonly takenOut: {
+  readonly done: {
     readonly labels: ReadonlyArray<string>;
     readonly refusal: string | null;
     readonly undo: string | null;
   };
-  readonly restAnchor: unknown;
+  readonly anchors: ReadonlyArray<unknown>;
   readonly anchorAt: (head: RailHeadAt) => unknown;
   readonly successor: (edge: number) => number;
-  readonly seatMoves: VehicleMoves;
-  readonly drawnMoves: VehicleMoves;
+  readonly moves: (members: (member: number) => boolean) => PartMoves;
 }
 
-async function takeFlatbedOutBefore(earlierLdu: number): Promise<FlatbedTakeOut> {
-  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+interface CarAhead {
+  readonly file: string;
+  readonly bytes: Uint8Array;
+  readonly x: number;
+}
+
+async function myRunWithAWideCurve(engine: ConsistEngine): Promise<SplitScene> {
+  return myRunWithAWideCurveUnder(engine, [await myFlatbedAhead()]);
+}
+
+async function myRunWithAWideCurveUnder(
+  engine: ConsistEngine,
+  ahead: ReadonlyArray<CarAhead>,
+): Promise<SplitScene> {
+  const { editor, backend, container } = await startEditorOn(engine);
   const run = await importUserFile(
     editor,
     "my-long-9v-run.ldr",
@@ -23879,21 +23917,84 @@ async function takeFlatbedOutBefore(earlierLdu: number): Promise<FlatbedTakeOut>
   await placer(editor, backend)(run, 0, 0);
   editor.setAllowThirdParty(true);
   holdAndClick(editor, backend, WIDE_CURVE, [MY_LONG_RUN_EAST_END_X, 0]);
-  for (let laid = 0; laid < NINE_VOLT_CURVES_PAST_THE_WIDE_CURVE; laid++) {
-    const end = laidLineEnd(editor);
-    holdAndClick(editor, backend, NINE_VOLT_CURVE, [end.xLdu, end.zLdu]);
+  const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > MY_LONG_RUN_EAST_END_X);
+  if (!curveEnd) throw new Error("the wide curve has no open end");
+  strokeNineVoltCurvesOnFrom(editor, backend, curveEnd);
+  editor.chooseItem(null);
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  const placed = [{ item: wagons, x: 0 }];
+  for (const { file, bytes, x } of ahead) {
+    placed.push({ item: await importUserFile(editor, file, bytes), x });
   }
-  const flatbed = await importUserFile(editor, MY_FLATBED_FILE, await readFile(MY_FLATBED));
-  for (const [item, x] of [
-    [wagons, MY_WAGONS_ON_THE_RUN_X],
-    [flatbed, MY_WAGONS_ON_THE_RUN_X + MY_WAGONS_HALF_LDU],
-  ] as const) {
+  for (const { item, x } of placed) {
     await chosen(editor, item);
     editor.rotate(0, 1);
     editor.rotate(0, 1);
-    placerNow(editor, backend)(item, x, 0);
+    placerNow(editor, backend)(item, MY_WAGONS_ON_THE_RUN_X + x, 0);
   }
-  const coupled = trainLabels(editor);
+  return { editor, backend, container, coupled: trainLabels(editor) };
+}
+
+type ConsistEngine = "layout module" | "TypeScript volumes";
+const CONSIST_ENGINES: ReadonlyArray<ConsistEngine> = ["layout module", "TypeScript volumes"];
+
+function layoutModuleOn(engine: ConsistEngine): string {
+  return engine === "layout module" ? "loaded" : "absent";
+}
+const MY_YARD_WAGONS_FROM_ITS_WEST_END = 700;
+
+async function startEditorOn(engine: ConsistEngine) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+    if (engine === "TypeScript volumes") {
+      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    }
+  });
+}
+
+async function myYard(engine: ConsistEngine) {
+  const started = await startEditorOn(engine);
+  const { editor, backend } = started;
+  const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
+  editor.setPlacementMode("precise");
+  await placer(editor, backend)(yard, 0, 0);
+  editor.setPlacementMode("assist");
+  return started;
+}
+
+async function myYardWith(
+  engine: ConsistEngine,
+  ahead: ReadonlyArray<CarAhead>,
+): Promise<SplitScene> {
+  const { editor, backend, container } = await myYard(engine);
+  const west = editor
+    .dump()
+    .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
+    .toSorted((a, b) => b.zLdu - a.zLdu)[0];
+  if (!west) throw new Error("the user's yard has no open end facing west");
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  const placed = [{ item: wagons, x: 0 }];
+  for (const { file, bytes, x } of ahead) {
+    placed.push({ item: await importUserFile(editor, file, bytes), x });
+  }
+  for (const { item, x } of placed) {
+    await chosen(editor, item);
+    editor.rotate(0, 1);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(item, west.xLdu + MY_YARD_WAGONS_FROM_ITS_WEST_END + x, west.zLdu);
+  }
+  return { editor, backend, container, coupled: trainLabels(editor) };
+}
+
+async function splitOnCurves(scene: SplitScene, action: CurveSplitAction): Promise<CurveSplit> {
+  const { editor, backend, container } = scene;
   const yard = container.get(RAIL_YARD);
   const walker = railWalker(container);
   const { network } = walker;
@@ -23902,24 +24003,7 @@ async function takeFlatbedOutBefore(earlierLdu: number): Promise<FlatbedTakeOut>
     const seat = train ? yard.seatOf(train.handle) : null;
     const offsets = train ? yard.memberOffsets(train.handle) : null;
     if (!train || !seat || !offsets) throw new Error("the user's train isn't standing");
-    return { train, seat, takeOutWalk: offsets[1] ?? 0 };
-  };
-  const nextEdgeHead = (takeOutWalk: number, near: RailHeadAt) => {
-    const seat = standing().seat;
-    let best: { head: RailHeadAt; apart: number } | null = null;
-    for (const edge of lineThrough(network, seat.head.edge)) {
-      for (let offsetLdu = 0; offsetLdu <= network.edgeLength(edge); offsetLdu++) {
-        if (network.reachBehind(edge, offsetLdu, seat.lengthLdu) < seat.lengthLdu) continue;
-        const joint = walkBehind(walker, edge, offsetLdu, takeOutWalk);
-        if (!joint || Math.ceil(joint.length - joint.at) <= joint.length) continue;
-        const head = { edge, offsetLdu };
-        const apart = Math.abs(routeAhead(network, near, head));
-        if (!best || apart < best.apart) best = { head, apart };
-      }
-    }
-    if (!best)
-      throw new Error("no whole-LDU head puts the take-out's joint in a curve's last fraction");
-    return best.head;
+    return { train, seat, offsets, walk: offsets[action.joint] ?? 0 };
   };
   const standAt = (target: RailHeadAt) => {
     let aim: RailHeadAt = { edge: target.edge, offsetLdu: target.offsetLdu + HALF_THE_TRAIN };
@@ -23940,92 +24024,203 @@ async function takeFlatbedOutBefore(earlierLdu: number): Promise<FlatbedTakeOut>
       aim = headMoved(walker, aim, routeAhead(network, landed, target));
     }
   };
-  let nextEdge = nextEdgeHead(standing().takeOutWalk, standing().seat.head);
-  for (let tries = 0; tries < SEAT_RETRIES; tries++) {
-    standAt(nextEdge);
-    const again = nextEdgeHead(standing().takeOutWalk, nextEdge);
-    if (again.edge === nextEdge.edge && again.offsetLdu === nextEdge.offsetLdu) break;
-    nextEdge = again;
-  }
-  const target = headMoved(walker, nextEdge, -earlierLdu);
+  const standingAt = (head: RailHeadAt) => {
+    standAt(head);
+    const stood = standing();
+    return stood.seat.head.edge === head.edge && stood.seat.head.offsetLdu === head.offsetLdu
+      ? stood
+      : null;
+  };
+  const carriedHead = () => {
+    let walk = standing().walk;
+    for (const edge of lineThrough(network, standing().seat.head.edge)) {
+      const length = network.edgeLength(edge);
+      const fraction = length - Math.floor(length);
+      if (fraction === 0) continue;
+      for (let tries = 0; tries < SEAT_RETRIES; tries++) {
+        if (network.advance(edge, length - fraction / 2, walk, walker.spot) < walk) break;
+        const ahead = walker.spot[SPOT_OFFSET] ?? 0;
+        const onEdge = walker.spot[SPOT_EDGE] ?? edge;
+        for (const offsetLdu of [Math.floor(ahead), Math.ceil(ahead)]) {
+          if (offsetLdu > network.edgeLength(onEdge)) continue;
+          const head = { edge: onEdge, offsetLdu };
+          const stood = standingAt(head);
+          if (!stood) continue;
+          walk = stood.walk;
+          const joint = walkBehind(walker, head.edge, head.offsetLdu, walk);
+          if (joint?.edge === edge && Math.ceil(joint.length - joint.at) > joint.length)
+            return head;
+        }
+      }
+    }
+    throw new Error("no whole-LDU head puts the split's joint in a curve's last fraction");
+  };
+  const midCurveHead = (walk: number) => {
+    const seat = standing().seat;
+    for (const edge of lineThrough(network, seat.head.edge)) {
+      const length = network.edgeLength(edge);
+      if (Number.isInteger(length)) continue;
+      if (network.advance(edge, length / 2, walk, walker.spot) < walk) continue;
+      const head = {
+        edge: walker.spot[SPOT_EDGE] ?? edge,
+        offsetLdu: Math.floor(walker.spot[SPOT_OFFSET] ?? 0),
+      };
+      if (network.reachBehind(head.edge, head.offsetLdu, seat.lengthLdu) >= seat.lengthLdu) {
+        return head;
+      }
+    }
+    throw new Error("no whole-LDU head puts the split's joint in the middle of a curve");
+  };
+  const midCurve = () => {
+    let settled = midCurveHead(standing().walk);
+    for (let tries = 0; tries < SEAT_RETRIES; tries++) {
+      standAt(settled);
+      const again = midCurveHead(standing().walk);
+      if (again.edge === settled.edge && again.offsetLdu === settled.offsetLdu) break;
+      settled = again;
+    }
+    return settled;
+  };
+  const target =
+    action.spot.kind === "carried"
+      ? headMoved(walker, carriedHead(), -action.spot.earlierLdu)
+      : midCurve();
   standAt(target);
-  const { seat: before, takeOutWalk } = standing();
+  const { seat: before, offsets, walk } = standing();
   const stoodAt = before.head;
-  const behind = walkBehind(walker, stoodAt.edge, stoodAt.offsetLdu, takeOutWalk);
-  if (!behind) throw new Error("the take-out's joint isn't on track");
+  const behind = walkBehind(walker, stoodAt.edge, stoodAt.offsetLdu, walk);
+  if (!behind) throw new Error("the split's joint isn't on track");
   const drawnBefore = standingPoses(backend);
-  const front = pointBehind(walker, stoodAt.edge, stoodAt.offsetLdu, takeOutWalk / 2);
-  if (!front) throw new Error("the user's flatbed has no rails under it");
-  selectAt(editor, backend, front.xLdu, front.zLdu);
+  const middle = ((offsets[action.pick] ?? 0) + (offsets[action.pick + 1] ?? 0)) / 2;
+  const picked = pointBehind(walker, stoodAt.edge, stoodAt.offsetLdu, middle);
+  if (!picked) throw new Error("the picked vehicle has no rails under it");
+  selectAt(editor, backend, picked.xLdu, picked.zLdu);
   editor.click(0, 0, 0);
-  const picked = editor.snapshot().selection?.primary;
-  editor.deleteSelection(0);
-  const takenOut = {
+  const selected = editor.snapshot().selection?.primary;
+  action.split(editor);
+  const done = {
     labels: trainLabels(editor),
     refusal: editor.snapshot().selectionRefusal,
     undo: editor.snapshot().history.undoLabel,
   };
   const rails = yard.rails();
-  const [rest] = yard.trains();
-  const after = rest ? yard.seatOf(rest.handle) : null;
-  const flatbedVehicles = before.vehicleMembers.filter((member) => member === 0).length;
+  const parts = yard.trains();
+  const after = parts.flatMap(({ handle }) => {
+    const seat = yard.seatOf(handle);
+    return seat ? [seat] : [];
+  });
+  const drawnAfter = standingPoses(backend);
   return {
-    coupled,
+    layoutModule: editor.snapshot().engine.layout.state,
+    coupled: scene.coupled,
     stoodAt,
     target,
     joint: { edge: behind.edge, forwardLdu: behind.length - behind.at, length: behind.length },
-    picked,
-    takenOut,
-    restAnchor: rest?.handle.pose.anchor,
+    picked: selected,
+    done,
+    anchors: parts.map(({ handle }) => handle.pose.anchor),
     anchorAt: (head) => rails?.anchorOf(head),
     successor: (edge) => network.successor(edge),
-    seatMoves: after ? restMoves(before, after, flatbedVehicles) : NO_MOVES,
-    drawnMoves: drawnRestMoves(before, flatbedVehicles, drawnBefore, standingPoses(backend)),
+    moves: (members) => movesOfMembers(before, after, drawnBefore, drawnAfter, members),
   };
 }
 
-function expectRestMovedForwardUnderAnLdu({ seatMoves, drawnMoves }: FlatbedTakeOut): void {
-  expect({ seatVehicles: seatMoves.vehicles, drawnBodies: drawnMoves.vehicles > 0 }).toEqual({
-    seatVehicles: 2,
-    drawnBodies: true,
-  });
-  expect(seatMoves.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
-  expect(seatMoves.farthest).toBeLessThan(1);
-  expect(drawnMoves.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
-  expect(drawnMoves.farthest).toBeLessThan(1);
+function takeOutSelected(editor: IEditor): void {
+  editor.deleteSelection(0);
 }
 
-it("takes a user's flatbed out from the front of the user's wagons where its joint lies in the last fraction of a third-party wide curve, on a user's 9V file with 9V curves past it, standing the wagons' head at the start of the next piece instead of refusing", async () => {
-  const takeOut = await takeFlatbedOutBefore(0);
-  const { joint } = takeOut;
+function expectMovedForwardUnderAnLdu({ seat, drawn }: PartMoves, vehicles: number): void {
+  expect({ seatVehicles: seat.vehicles, drawnBodies: drawn.vehicles > 0 }).toEqual({
+    seatVehicles: vehicles,
+    drawnBodies: true,
+  });
+  expect(seat.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+  expect(seat.farthest).toBeLessThan(1);
+  expect(drawn.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+  expect(drawn.farthest).toBeLessThan(1);
+}
 
-  expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
-  expect({
-    stoodAt: takeOut.stoodAt,
-    inLastFraction: joint.forwardLdu > Math.floor(joint.length),
-  }).toEqual({ stoodAt: takeOut.target, inLastFraction: true });
-  expect(takeOut.picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
-  expect(takeOut.takenOut).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
-  expect(takeOut.restAnchor).toEqual(
-    takeOut.anchorAt({ edge: takeOut.successor(joint.edge), offsetLdu: 0 }),
-  );
-  expectRestMovedForwardUnderAnLdu(takeOut);
-}, 120_000);
+const FRONT_TAKE_OUT: Omit<CurveSplitAction, "spot"> = {
+  joint: 1,
+  pick: 0,
+  split: takeOutSelected,
+};
+const WAGONS_ONLY = (member: number) => member >= 1;
 
-it("takes a user's flatbed out from the front of the user's wagons on a third-party wide curve with 9V curves past it, its joint inside the curve one LDU before its last fraction, moving the wagons forward by less than an LDU and never back", async () => {
-  const takeOut = await takeFlatbedOutBefore(1);
-  const { joint } = takeOut;
+it.each(CONSIST_ENGINES)(
+  "takes a user's flatbed out from the front of the user's wagons where its joint lies in the last fraction of a third-party wide curve, on a user's 9V file with 9V curves past it, standing the wagons' head at the start of the next piece instead of refusing, with the %s",
+  async (engine) => {
+    const takeOut = await splitOnCurves(await myRunWithAWideCurve(engine), {
+      ...FRONT_TAKE_OUT,
+      spot: { kind: "carried", earlierLdu: 0 },
+    });
+    const { joint } = takeOut;
 
-  expect({
-    stoodAt: takeOut.stoodAt,
-    insideTheCurve: joint.forwardLdu < Math.floor(joint.length),
-  }).toEqual({ stoodAt: takeOut.target, insideTheCurve: true });
-  expect(takeOut.takenOut).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
-  expect(takeOut.restAnchor).toEqual(
-    takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
-  );
-  expectRestMovedForwardUnderAnLdu(takeOut);
-}, 120_000);
+    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
+    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+    expect({
+      stoodAt: takeOut.stoodAt,
+      inLastFraction: joint.forwardLdu > Math.floor(joint.length),
+    }).toEqual({ stoodAt: takeOut.target, inLastFraction: true });
+    expect(takeOut.picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
+    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+    expect(takeOut.anchors).toEqual([
+      takeOut.anchorAt({ edge: takeOut.successor(joint.edge), offsetLdu: 0 }),
+    ]);
+    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+  },
+  120_000,
+);
+
+it.each(CONSIST_ENGINES)(
+  "takes a user's flatbed out from the front of the user's wagons on a third-party wide curve with 9V curves past it, its joint inside the curve one LDU before its last fraction, moving the wagons forward by less than an LDU and never back, with the %s",
+  async (engine) => {
+    const takeOut = await splitOnCurves(await myRunWithAWideCurve(engine), {
+      ...FRONT_TAKE_OUT,
+      spot: { kind: "carried", earlierLdu: 1 },
+    });
+    const { joint } = takeOut;
+
+    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
+    expect({
+      stoodAt: takeOut.stoodAt,
+      insideTheCurve: joint.forwardLdu < Math.floor(joint.length),
+    }).toEqual({ stoodAt: takeOut.target, insideTheCurve: true });
+    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+    expect(takeOut.anchors).toEqual([
+      takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
+    ]);
+    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+  },
+  120_000,
+);
+
+async function myFlatbedAhead(): Promise<CarAhead> {
+  return { file: MY_FLATBED_FILE, bytes: await readFile(MY_FLATBED), x: MY_WAGONS_HALF_LDU };
+}
+
+it.each(CONSIST_ENGINES)(
+  "takes a user's flatbed out from the front of the user's wagons with its joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, with the %s",
+  async (engine) => {
+    const scene = await myYardWith(engine, [await myFlatbedAhead()]);
+    const takeOut = await splitOnCurves(scene, { ...FRONT_TAKE_OUT, spot: { kind: "mid-curve" } });
+    const { joint } = takeOut;
+
+    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+    expect({
+      stoodAt: takeOut.stoodAt,
+      onACurve: !Number.isInteger(joint.length),
+      insideIt: joint.forwardLdu < Math.floor(joint.length),
+    }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
+    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+    expect(takeOut.anchors).toEqual([
+      takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
+    ]);
+    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+  },
+  120_000,
+);
 
 const NINE_VOLT_STRAIGHT_PART = "74746";
 
