@@ -3102,6 +3102,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: boolean;
     groupRefusal: string | null;
     groupPlan: ReadonlyArray<HeldPlanHint>;
+    groupPlacement: PlacementHover | null;
     filling: boolean;
     settled: boolean;
     placementMode: PlacementMode | null;
@@ -3116,6 +3117,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: false,
     groupRefusal: null,
     groupPlan: NO_HELD_PLAN_HINTS,
+    groupPlacement: null,
     filling: false,
     settled: false,
     placementMode: null,
@@ -3341,6 +3343,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly framePlaced: (PlacedModel | undefined)[] = [];
   private frameCount = 0;
   private readonly sight = sightRay();
+  private readonly boxHit = new Float64Array(2);
+  private readonly partUnderCursorEnd = new Float64Array(1);
   private readonly seatSight: SeatSight = {
     seen: (placed, x16, y16, z16) => this.seatSeen(placed, x16, y16, z16),
   };
@@ -3669,6 +3673,8 @@ export class Editor implements IEditor, IEditedWorld {
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const groupPlan =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.plan : NO_HELD_PLAN_HINTS;
+    const groupPlacement =
+      gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
     const filling = fillDraft !== null;
     const shown = this.verdictShownFor;
     if (
@@ -3680,6 +3686,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
       shown.groupPlan === groupPlan &&
+      shown.groupPlacement === groupPlacement &&
       shown.filling === filling &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
@@ -3696,6 +3703,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
     shown.groupPlan = groupPlan;
+    shown.groupPlacement = groupPlacement;
     shown.filling = filling;
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
@@ -5765,6 +5773,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private seatOnConnector(held: ModelConnectors, pegsAndHolesOnly: boolean): boolean {
     const count = this.connectorsNearRay(this.assistLdu);
+    this.measurePartUnderCursor(count);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
     const found = this.frameSnap.nearest(
       held,
@@ -5773,6 +5782,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.framePoses,
       count,
       this.ray,
+      this.partUnderCursorEnd,
       this.seatSight,
       this.assistLdu,
       RESTS_ON_TABLE_Y_PLATES,
@@ -5782,6 +5792,22 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.releaseNearRay(count);
     return found;
+  }
+
+  private measurePartUnderCursor(count: number): void {
+    let entry = Number.POSITIVE_INFINITY;
+    let end = Number.POSITIVE_INFINITY;
+    for (let k = 0; k < count; k++) {
+      const placed = this.framePlaced[k];
+      if (!placed) continue;
+      placed.rayHitRange(this.ray, this.boxHit);
+      const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
+      if (boxEntry < entry) {
+        entry = boxEntry;
+        end = this.boxHit[1] ?? Number.POSITIVE_INFINITY;
+      }
+    }
+    this.partUnderCursorEnd[0] = end;
   }
 
   private connectorsNearRay(reachLdu: number): number {
