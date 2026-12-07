@@ -517,6 +517,7 @@ import type { IEditorCamera } from "../camera/editor-camera.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import {
   FOOTPRINT_OUTLINE_FLOATS,
+  type BehindHead,
   type CoupledEnd,
   type FootprintOut,
   type IRailYard,
@@ -9249,7 +9250,7 @@ export class Editor implements IEditor, IEditedWorld {
       { from: 0, to: member },
       { from: member + 1, to: count },
     ].filter(({ from, to }) => to > from);
-    const edit = this.splitTrain(handle, parts, "remove", TAKE_OUT_REFUSED, eventTimeMs);
+    const edit = this.splitTrain(handle, parts, "remove", "vacated", TAKE_OUT_REFUSED, eventTimeMs);
     const kept = edit?.consists.flatMap(({ added }) => (added ? [added] : []));
     if (kept) this.select(kept.slice(0, 1).map((train) => ({ kind: "train", train })));
   }
@@ -9265,7 +9266,7 @@ export class Editor implements IEditor, IEditedWorld {
       { from: 0, to: joint },
       { from: joint, to: count },
     ];
-    const edit = this.splitTrain(handle, parts, "move", UNCOUPLE_REFUSED, eventTimeMs);
+    const edit = this.splitTrain(handle, parts, "move", "joint", UNCOUPLE_REFUSED, eventTimeMs);
     const own = edit?.consists[side === "front" ? 1 : 0]?.added;
     if (own) this.select([{ kind: "train", train: own }]);
   }
@@ -9274,6 +9275,7 @@ export class Editor implements IEditor, IEditedWorld {
     handle: ConsistHandle,
     parts: ReadonlyArray<MemberRange>,
     kind: EditKind,
+    joints: BehindHead,
     refused: string,
     eventTimeMs: number,
   ): AppliedEdit | null {
@@ -9282,7 +9284,8 @@ export class Editor implements IEditor, IEditedWorld {
     const members = consistMembers(handle.pose);
     const requests: ConsistRequest[] = [];
     for (const { from, to } of parts) {
-      const anchor = from === 0 ? handle.pose.anchor : this.jointAnchor(handle, members, from);
+      const anchor =
+        from === 0 ? handle.pose.anchor : this.jointAnchor(handle, members, from, joints);
       if (typeof anchor === "string") {
         this.update({ selectionRefusal: `${refused} ${anchor}` });
         return null;
@@ -9298,6 +9301,7 @@ export class Editor implements IEditor, IEditedWorld {
     handle: ConsistHandle,
     members: ReadonlyArray<CoupledVehicle>,
     joint: number,
+    head: BehindHead,
   ): ConsistAnchor | string {
     const ahead = consistOf(members.slice(0, joint), handle.pose.anchor);
     const label = this.trainLabelOf(ahead);
@@ -9306,8 +9310,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seat = this.railYard.trial(models, ahead.anchor, new Set([handle]));
     if (typeof seat === "string") return seat;
     return (
-      this.railYard.anchorBehind(handle, seat.lengthLdu, "joint") ??
-      `${label}'s rear isn't on track.`
+      this.railYard.anchorBehind(handle, seat.lengthLdu, head) ?? `${label}'s rear isn't on track.`
     );
   }
 
