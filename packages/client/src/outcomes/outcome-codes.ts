@@ -14,6 +14,7 @@ export const SUBJECT = {
   kit: "lug:kit",
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
+  table: "lug:table",
 } as const;
 
 export const CHANGE = {
@@ -28,6 +29,9 @@ export const CHANGE = {
   held: "lug:held",
   opened: "lug:opened",
   saved: "lug:saved",
+  loopClosed: "lug:loop-closed",
+  tableResized: "lug:table-resized",
+  tableTurned: "lug:table-turned",
 } as const;
 
 export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
@@ -43,6 +47,10 @@ export const REASON = {
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
+  leftOffTables: "lug:left-off-tables",
+  dragToLay: "lug:drag-to-lay",
+  alreadyThereMove: "lug:already-at-position",
+  outsideWorld: "lug:outside-world",
   historyPerWorld: "lug:history-per-world",
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
@@ -51,6 +59,7 @@ export const REASON = {
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",

@@ -21,7 +21,7 @@ import {
   type ConsistHandle,
 } from "@brr/domain";
 import type { PartVehicle } from "@brr/catalog";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import { consistLabel } from "../catalog/model-label.ts";
@@ -602,10 +602,12 @@ export class RailYard implements IRailYard {
     if (network.advance(head.edge, head.offsetLdu, distanceLdu, this.spot) < distanceLdu) {
       return null;
     }
-    return {
-      edge: this.spot[SPOT_EDGE] ?? head.edge,
-      offsetLdu: Math.floor(this.spot[SPOT_OFFSET] ?? 0),
-    };
+    const edge = this.spot[SPOT_EDGE] ?? head.edge;
+    const at = this.spot[SPOT_OFFSET] ?? 0;
+    const ahead = Math.ceil(at - UNROUNDED_TOLERANCE_LDU);
+    if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
+    const next = network.successor(edge);
+    return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
   }
 
   ghost(seat: RailSeat): RailGhost {

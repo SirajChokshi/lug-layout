@@ -94,7 +94,7 @@ import type {
 } from "./track-world.ts";
 import type { TallestTrain } from "../trains/tallest-train.ts";
 import type { TurnDirection } from "./turn.ts";
-import type { IWorldSession } from "./world-session.ts";
+import { worldReadOnly, type IWorldSession } from "./world-session.ts";
 
 export interface CatalogPartView {
   readonly id: string;
@@ -1217,7 +1217,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track || !trackMode || this.held || track.isDragging()) return null;
     const { extension } = track;
-    const readOnly = this.worldSession.view().readOnly;
+    const readOnly = worldReadOnly(this.worldSession.view());
     if (readOnly) extension.drop();
     const hovered = hovering ? track.endNear(hitX, hitZ, null) : null;
     extension.focusOn(readOnly ? null : hovered);
@@ -1375,7 +1375,7 @@ export class TrackEditSession implements ITrackEditSession {
   appendPiece(id: string): ExtensionAttempt {
     const track = this.trackWorld.drawing();
     if (!track || this.held || this.placingPiers || track.isDragging()) return NOTHING;
-    if (this.worldSession.view().readOnly) return NOTHING;
+    if (worldReadOnly(this.worldSession.view())) return NOTHING;
     const pieceIndex = this.trackPieceIndex(track, id);
     if (pieceIndex === null) return NOTHING;
     if (!track.extension.append(track.pieceByIndex(pieceIndex).def)) return NOTHING;
@@ -1393,7 +1393,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   armNear(xLdu: number, zLdu: number): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || track.isDragging() || this.worldSession.view().readOnly) {
+    if (!track || this.held || track.isDragging() || worldReadOnly(this.worldSession.view())) {
       return false;
     }
     return track.extension.armNear(xLdu, zLdu);
@@ -1423,7 +1423,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   scanLoops(deadlineMs: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    if (!track?.closer.scanning || track.isDragging() || this.worldSession.view().readOnly) {
+    if (!track?.closer.scanning || track.isDragging() || worldReadOnly(this.worldSession.view())) {
       return null;
     }
     this.trackWorld.ensureObstacles();
@@ -1439,7 +1439,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   closeLoop(key: string | null): TrackLayRequest | null {
     const track = this.trackWorld.drawing();
-    if (!track || this.held || this.worldSession.view().readOnly) return null;
+    if (!track || this.held || worldReadOnly(this.worldSession.view())) return null;
     const plan = track.loopPlan(key);
     if (!plan) return null;
     track.closer.preview(null);
@@ -1504,7 +1504,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   private throwSwitch(piece: number, hitX: number, hitZ: number): SwitchAttempt {
     const track = this.trackWorld.drawing();
-    if (!track || this.worldSession.view().readOnly) return NOTHING;
+    if (!track || worldReadOnly(this.worldSession.view())) return NOTHING;
     const refusal = this.switchRefusal(piece, hitX, hitZ);
     if (refusal) return { kind: "refused", refusal };
     const thrown = track.switchThrow(piece);
@@ -1680,7 +1680,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   raise(plates: number): number | null {
     const track = this.trackWorld.drawing();
-    if (!track || this.worldSession.view().readOnly) return null;
+    if (!track || worldReadOnly(this.worldSession.view())) return null;
     const height = Math.max(0, track.drawingPlates + plates);
     if (height === track.drawingPlates) return null;
     track.setDrawingPlates(height);
@@ -1689,7 +1689,7 @@ export class TrackEditSession implements ITrackEditSession {
 
   setRampPlates(plates: number): boolean {
     const track = this.trackWorld.drawing();
-    if (!track || this.worldSession.view().readOnly) return false;
+    if (!track || worldReadOnly(this.worldSession.view())) return false;
     track.setRampPlates(plates);
     return true;
   }

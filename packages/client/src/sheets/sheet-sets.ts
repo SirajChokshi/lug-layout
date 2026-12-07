@@ -59,6 +59,7 @@ export interface StoredSheetSets {
 export interface ISheetSets {
   showWorld(store: SheetSetStore | null): void;
   loading(): boolean;
+  reloading(): boolean;
   storeAgain(): void;
   sets(planId: string): ReadonlyArray<SheetSet>;
   add(planId: string): SheetSet;
@@ -359,6 +360,7 @@ export class SheetSets implements ISheetSets {
   private renamedWhileUnread: PlanRenames[] = [];
   private restoredWhileUnread = new Map<string, ReadonlyArray<SheetSet>>();
   private refused: UnreadableSheetSets | null = null;
+  private shownThroughReload = false;
   private serial = 0;
   private revision = 0;
 
@@ -367,7 +369,12 @@ export class SheetSets implements ISheetSets {
   }
 
   private follow(renames: PlanRenames): void {
+    if (renames.opened && renames.reloaded) {
+      this.keepShownThroughReload();
+      return;
+    }
     if (renames.opened) {
+      this.shownThroughReload = false;
       this.store = null;
       this.unread = null;
       this.renamedWhileUnread = [];
@@ -409,6 +416,15 @@ export class SheetSets implements ISheetSets {
     return { byPlan: moved, customised };
   }
 
+  private keepShownThroughReload(): void {
+    this.shownThroughReload = true;
+    this.store = null;
+    this.unread = null;
+    this.renamedWhileUnread = [];
+    this.restoredWhileUnread = new Map();
+    this.refused = null;
+  }
+
   showWorld(store: SheetSetStore | null): void {
     this.store = store;
     this.unread = store;
@@ -424,12 +440,25 @@ export class SheetSets implements ISheetSets {
   }
 
   loading(): boolean {
-    return this.unread !== null;
+    return this.unread !== null && !this.shownThroughReload;
+  }
+
+  reloading(): boolean {
+    return this.shownThroughReload;
   }
 
   private landed(store: SheetSetStore, record: unknown): void {
     if (this.unread !== store) return;
     this.unread = null;
+    const shown = this.shownThroughReload
+      ? { byPlan: this.byPlan, customised: this.customised }
+      : null;
+    if (shown) {
+      this.shownThroughReload = false;
+      this.byPlan = new Map();
+      this.customised = new Set();
+      this.ofDroppedPlan = new WeakMap();
+    }
     const renames = this.renamedWhileUnread;
     this.renamedWhileUnread = [];
     const restored = this.restoredWhileUnread;
@@ -442,12 +471,14 @@ export class SheetSets implements ISheetSets {
       }
       this.refused = unreadable;
       store.refused(unreadable);
+      this.keepIdsOf(shown);
       this.told();
       return;
     }
     const loaded = this.storedPlans(record);
     for (const [planId, sets] of restored) loaded.set(planId, sets);
     if (loaded.size === 0) {
+      this.keepIdsOf(shown);
       this.told();
       return;
     }
@@ -457,8 +488,32 @@ export class SheetSets implements ISheetSets {
     });
     this.byPlan = kept.byPlan;
     this.customised = kept.customised;
+    this.keepIdsOf(shown);
     if (renames.length > 0 || restored.size > 0) this.changed();
     else this.told();
+  }
+
+  private keepIdsOf(shown: KeptSets | null): void {
+    if (shown === null) return;
+    const byPlan = new Map(this.byPlan);
+    for (const [planId, sets] of shown.byPlan) {
+      const loaded = byPlan.get(planId);
+      if (loaded === undefined) {
+        if (!shown.customised.has(planId)) byPlan.set(planId, sets);
+        continue;
+      }
+      const unclaimed = [...sets];
+      byPlan.set(
+        planId,
+        loaded.map((set) => {
+          const at = unclaimed.findIndex((was) => was.name === set.name);
+          if (at < 0) return set;
+          const [was] = unclaimed.splice(at, 1);
+          return was === undefined ? set : { ...set, id: was.id };
+        }),
+      );
+    }
+    this.byPlan = byPlan;
   }
 
   private refuseWhileLoading(): void {
@@ -499,7 +554,7 @@ export class SheetSets implements ISheetSets {
   }
 
   sets(planId: string): ReadonlyArray<SheetSet> {
-    if (this.unread !== null) return NO_SETS;
+    if (this.loading()) return NO_SETS;
     const known = this.byPlan.get(planId);
     if (known) return known;
     const defaults = [

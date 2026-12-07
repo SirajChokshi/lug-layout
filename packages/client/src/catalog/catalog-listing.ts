@@ -1,4 +1,5 @@
 import { isCustomPartId } from "@brr/schema/bundle";
+import { FRAME_ORIGIN_META } from "../edit/frame-variant.ts";
 import { partItemId, partTitle } from "../edit/placeable.ts";
 import { colorDisplayName } from "./palette-index.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
@@ -64,10 +65,12 @@ function singlePart(facts: ImportFacts): ImportListing | null {
   };
 }
 
+function isFrameVariantLine(line: string): boolean {
+  return FRAME_VARIANT_HEADER.test(line) || line.trim() === FRAME_ORIGIN_META;
+}
+
 function hasOwnHeader(text: string): boolean {
-  return text
-    .split(/\r?\n/u)
-    .some((line) => HEADER_LINE.test(line) && !FRAME_VARIANT_HEADER.test(line));
+  return text.split(/\r?\n/u).some((line) => HEADER_LINE.test(line) && !isFrameVariantLine(line));
 }
 
 export function importListing(facts: ImportFacts): ImportListing {
