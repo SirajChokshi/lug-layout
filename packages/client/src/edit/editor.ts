@@ -3066,6 +3066,8 @@ export class Editor implements IEditor, IEditedWorld {
   private frameCopyBuilding = false;
   private readonly startRetry = new RetryWait();
   private readonly frameOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly restOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private restOffsetOf: Placeable | null = null;
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly frameModels: ModelConnectors[] = [];
   private readonly framePoses: PlacementHandle[] = [];
@@ -5136,6 +5138,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.showFrameRefusal(refusal);
   }
 
+  private restOffsetFor(placeable: Placeable): Int32Array {
+    if (this.restOffsetOf !== placeable) {
+      restFrameOffset(placeable.box.min[1], this.restOffset);
+      this.restOffsetOf = placeable;
+    }
+    return this.restOffset;
+  }
+
   private showFrameRefusal(refusal: FrameRefusal | null): void {
     if (refusal === this.shownFrameRefusal) return;
     this.shownFrameRefusal = refusal;
@@ -5160,7 +5170,7 @@ export class Editor implements IEditor, IEditedWorld {
       return null;
     }
     if (!seated) {
-      restFrameOffset(placeable.box.min[1], frameOffset);
+      frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
     }
     const lookup = this.frameVariants.variantFor(placeable.id, frameOffset);
