@@ -11919,6 +11919,129 @@ it("joins a user's track-container module to a user's module beside it at a tabl
   });
 }, 120_000);
 
+const BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT = 600;
+const OUTSIDE_THE_RAILS_Z = 80;
+
+it("seats a user's platform one plate up on the sleeper studs of a user's track-container module's own straight, outside its rails beside a table seam that a laid 9V straight bridges by joining that track exactly, and keeps the seam joined while the platform is placed and undone", async () => {
+  const { editor, backend, container, frame } = await startConnectingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  const planId = plans.createPlan({
+    name: "Two tables",
+    roomWidthMm: 1000,
+    roomDepthMm: 1000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  for (const [column, x] of [0, 256].entries()) {
+    plans.addTable(planId, {
+      name: `Table ${column + 1}`,
+      rect: { x, z: 0, width: 256 + column * 16, depth: 256 },
+      heightMm: 750,
+    });
+  }
+  const place = placer(editor, backend);
+  const [row] = SEAM_ROW_Z;
+  const settled = async () => {
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return {
+      seams: plans.seamTally(planId),
+      issues: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .toSorted(),
+    };
+  };
+
+  await place(carrying, 320, row);
+  await place(pinless, 960, row);
+  drawnAt(editor, 0);
+  dragTrack(editor, backend, [640, row], [960, row]);
+  await vi.waitFor(() => expect(editor.dump().laidTrack.length).toBe(1));
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  const bridged = await settled();
+  await chosen(editor, platform);
+  backend.aim(BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT, row + OUTSIDE_THE_RAILS_Z);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  const seated = await settled();
+  const poses = posesOf(editor);
+  editor.undo(0);
+  const platformUndone = await settled();
+
+  expect({
+    bridged: bridged.seams,
+    offered: hover?.placement && {
+      accepted: hover.placement.accepted,
+      pose: hover.placement.pose,
+      refusal: hover.refusal,
+    },
+    seated,
+    poses,
+    platformUndone,
+  }).toEqual({
+    bridged: { joined: 1, butted: 0 },
+    offered: {
+      accepted: true,
+      pose: {
+        x: BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT,
+        z: row + OUTSIDE_THE_RAILS_Z,
+        yPlates: 1,
+        rot: 0,
+      },
+      refusal: null,
+    },
+    seated: bridged,
+    poses: [
+      `${carrying} 320,${row} y0`,
+      `${pinless} 960,${row} y0`,
+      `${platform} ${BESIDE_THE_SEAM_ON_ITS_OWN_STRAIGHT},${row + OUTSIDE_THE_RAILS_Z} y1`,
+    ].toSorted(),
+    platformUndone: bridged,
+  });
+}, 120_000);
+
+const MY_SIDING_YARD_MODULE = moduleFile("my-siding-yard-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 0 -24 200 1 0 0 0 1 0 0 0 1 3004.dat",
+]);
+const MY_SIDING_YARD_AT = 320;
+const OVER_THE_OUTER_SLEEPERS: Ground = [MY_SIDING_YARD_AT + 80, MY_SIDING_YARD_AT + 70];
+const OVER_THE_BRICK: Ground = [MY_SIDING_YARD_AT, MY_SIDING_YARD_AT - 200];
+
+it("aims a user's held platform at the sleeper level over the outer sleepers of a user's module's own 9V straight, from the straight's exact layers, and at the top of the module's own 1 x 2 brick from that brick's part box", async () => {
+  const { editor, backend, frame } = await startConnectingEditor();
+  const yard = await importUserFile(editor, "my-siding-yard-module.ldr", MY_SIDING_YARD_MODULE);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  await placer(editor, backend)(yard, MY_SIDING_YARD_AT, MY_SIDING_YARD_AT);
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  const aimedLevel = async ([x, z]: Ground) =>
+    (await aimedHover(editor, backend, frame, "precise", x, z)).pose?.yPlates;
+
+  expect({
+    overTheOuterSleepers: await aimedLevel(OVER_THE_OUTER_SLEEPERS),
+    overTheBrick: await aimedLevel(OVER_THE_BRICK),
+  }).toEqual({ overTheOuterSleepers: 1, overTheBrick: 3 });
+}, 120_000);
+
 class HeldCrosswalkLoader extends ModelSubsetLoader {
   private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
 
@@ -28226,6 +28349,101 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+
+const MY_SIDING_RUN = [
+  "0 My siding, one 9V straight",
+  "0 Name: my-siding.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "",
+].join("\n");
+const MY_PLATFORM = [
+  "0 My platform",
+  "0 Name: my-platform.ldr",
+  "0 Author: Brick Railroad tests",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+
+it("offers and places a user's platform seated one plate up on the sleeper studs of a user's own 9V straight, outside its rails, where the track's height is its own sleepers, studs and rails", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const encoder = new TextEncoder();
+  const siding = await importUserFile(editor, "my-siding.ldr", encoder.encode(MY_SIDING_RUN));
+  const platform = await importUserFile(editor, "my-platform.ldr", encoder.encode(MY_PLATFORM));
+  await placer(editor, backend)(siding, 0, 0);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await chosen(editor, platform);
+  backend.aim(80, 80);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+
+  expect({
+    offered: hover?.placement && {
+      accepted: hover.placement.accepted,
+      pose: hover.placement.pose,
+      refusal: hover.refusal,
+    },
+    placed: posesOf(editor),
+  }).toEqual({
+    offered: { accepted: true, pose: { x: 80, z: 80, yPlates: 1, rot: 0 }, refusal: null },
+    placed: [`${platform} 80,80 y1`, `${siding} 0,0 y0`].toSorted(),
+  });
+}, 120_000);
+
+const MY_CURVE_POST = "my-curve-post.ldr";
+const JUST_INSIDE_THE_ARC: Ground = [400, 120];
+const IN_THE_HULL_INSIDE_THE_ARC: Ground = [480, 120];
+
+it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and inside the curve's convex hull where no part of the curve is, refused only where the curve's own outline is", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const post = await importUserFile(
+    editor,
+    MY_CURVE_POST,
+    userRoadFile(MY_CURVE_POST, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat"]),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
+  backend.aim(16 * STUD, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await supportChecked(editor);
+  editor.setPlacementModeOverride(true);
+  const refusalAt = async ([x, z]: Ground) => {
+    await chosen(editor, post);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().hover?.refusal ?? null;
+  };
+
+  expect({
+    justInside: await refusalAt(JUST_INSIDE_THE_ARC),
+    inTheHull: await refusalAt(IN_THE_HULL_INSIDE_THE_ARC),
+    onTheSleepers: await refusalAt([400, 40]),
+  }).toEqual({
+    justInside: null,
+    inTheHull: null,
+    onTheSleepers: `${MY_CURVE_POST} would cross the track laid there`,
+  });
+}, 120_000);
 
 const KERNEL_PARITY_BASEPLATES = [
   [320, 320],
