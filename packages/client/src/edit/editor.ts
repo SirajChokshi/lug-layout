@@ -478,6 +478,7 @@ import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit
 import { reportRefused, reportUnchanged, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
@@ -485,7 +486,7 @@ import type { SheetNote } from "../plan/plan-sheet.ts";
 import { GroupSelection } from "./group-selection.ts";
 import type { GroundView, ITableGround } from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
-import type { INoteEditSession, NoteEditView } from "../notes/note-edit-session.ts";
+import type { INoteEditSession, NoteEditView, NoteToolView } from "../notes/note-edit-session.ts";
 import {
   noteToolOf,
   type NoteModelView,
@@ -550,7 +551,7 @@ import type {
   WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
-import { worldReadOnly } from "./world-session.ts";
+import { readOnlyReason, worldReadOnly } from "./world-session.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -3264,12 +3265,24 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private noteToolChanged(): void {
-    this.update({ ...this.notes.view(), labels: this.labelsOf(this.state) });
+    this.update({ noteTool: this.shownNoteTool(), labels: this.labelsOf(this.state) });
+  }
+
+  private refusedWhy(): ReturnType<typeof readOnlyReason> | null {
+    return this.state.readOnly ? readOnlyReason(this.state) : null;
+  }
+
+  private shownNoteTool(): NoteToolView | null {
+    const { noteTool } = this.notes.view();
+    if (noteTool === null || !this.state.readOnly) return noteTool;
+    return { ...noteTool, refusal: reasonText(reasonFor(readOnlyReason(this.state))) };
   }
 
   private sessionChanged(): void {
     const view = this.session.view();
+    const refusedBefore = this.refusedWhy();
     this.update({ ...view, readOnly: worldReadOnly(view) });
+    if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItem(null);
@@ -11077,7 +11090,7 @@ export class Editor implements IEditor, IEditedWorld {
     empty: typeof REASON.nothingToUndo | typeof REASON.nothingToRedo,
   ): boolean {
     if (this.state.readOnly) {
-      reportRefused(this.outcomes, action, reasonFor(REASON.readOnly));
+      reportRefused(this.outcomes, action, reasonFor(readOnlyReason(this.state)));
       return true;
     }
     if (next === null) {

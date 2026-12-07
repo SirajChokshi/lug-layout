@@ -260,7 +260,7 @@ import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { EditorSnapshot, IEditor } from "./editor.ts";
+import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
@@ -4636,11 +4636,14 @@ function storingEditor(factory: IDBFactory) {
   });
 }
 
+const DRAWS_NOTHING = "0 a model this build reads as drawing nothing\n";
+
 class HeldImporter implements IModelImporter {
   constructor(
     private readonly inner: IModelImporter,
     private readonly held: Promise<void>,
     private readonly holds: (fileName: string) => boolean = () => true,
+    private readonly drawsNothing: (fileName: string) => boolean = () => false,
   ) {}
 
   async warmCompiler(): Promise<void> {}
@@ -4652,7 +4655,8 @@ class HeldImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     if (this.holds(fileName)) await this.held;
-    return this.inner.importText(fileName, text, lod, onPlaced);
+    const read = this.drawsNothing(fileName) ? DRAWS_NOTHING : text;
+    return this.inner.importText(fileName, read, lod, onPlaced);
   }
 
   async importStudio(
@@ -4693,6 +4697,7 @@ function heldEditor(
   factory: IDBFactory,
   imports: Promise<void>,
   holds: (fileName: string) => boolean = () => true,
+  drawsNothing: (fileName: string) => boolean = () => false,
 ) {
   return startEditor(
     [USER_BRICK],
@@ -4700,7 +4705,9 @@ function heldEditor(
     [USER_BRICK],
     (bound) => {
       const inThread = new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER));
-      bound.rebind(MODEL_IMPORTER).toConstantValue(new HeldImporter(inThread, imports, holds));
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new HeldImporter(inThread, imports, holds, drawsNothing));
       bound.rebind(INDEXED_DB).toConstantValue(factory);
       bound.get(NOTICES);
     },
@@ -4871,6 +4878,159 @@ describe("a reopened world whose own models are still importing", () => {
     expect(rampBefore).not.toBe(STEEP_RAMP_PLATES);
     expect(whileImporting).toEqual({ notes: 0, ramp: rampBefore, unsavedEdits: false });
     expect(editor.snapshot().track?.height.rampPlates).toBe(STEEP_RAMP_PLATES);
+  }, 240_000);
+
+  it("gives each edit it refuses while they import, by key or with the note tool, the reason that the world is still opening, not that another tab holds it", async () => {
+    const factory = new IDBFactory();
+    await authoredWorld(factory);
+    const imports = Promise.withResolvers<void>();
+    const { editor, backend, container } = await heldEditor(factory, imports.promise);
+    const outcomes = container.get(OUTCOMES);
+    const input = container.get(INPUT_CONTROLLER);
+    const press = (key: string, mod = false) => {
+      input.keyDown({
+        key,
+        ctrlKey: mod,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        repeat: false,
+        composing: false,
+        timeStampMs: 0,
+        focus: LAYOUT_FOCUS,
+      });
+      return saidLast(outcomes);
+    };
+    selectAt(editor, backend, 0, 1280);
+    const undo = press("z", true);
+    const deleted = press("Delete");
+    const drawTables = press("b");
+    const drawTrack = press("t");
+    press("z");
+    const noteTool = editor.snapshot().noteTool?.refusal;
+    imports.resolve();
+    await modelsIn(editor);
+    const noteToolOnceIn = editor.snapshot().noteTool?.refusal;
+
+    const stillOpening = "this world is still opening, so editing starts once every model is in";
+    expect({ undo, deleted, drawTables, drawTrack, noteTool, noteToolOnceIn }).toEqual({
+      undo: { status: "refused", headline: "Undo", detail: stillOpening },
+      deleted: { status: "refused", headline: "Delete the selection", detail: stillOpening },
+      drawTables: { status: "refused", headline: "Draw tables", detail: stillOpening },
+      drawTrack: { status: "refused", headline: "Draw track", detail: stillOpening },
+      noteTool: stillOpening,
+      noteToolOnceIn: null,
+    });
+  }, 240_000);
+
+  it("imports a file that's already importing once, joining the import in flight, and still shows the report to the call that announced it", async () => {
+    const imports = Promise.withResolvers<void>();
+    const asked: string[] = [];
+    const { editor } = await heldEditor(new IDBFactory(), imports.promise, (fileName) => {
+      asked.push(fileName);
+      return true;
+    });
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const bytes = userFileWithOwnPart("my-cottage.mpd", CC_BY_4);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const file = { name: "my-cottage.mpd", sha256, bytes, number: 1 };
+    const quiet = editor.addImportedModel(file, "quiet");
+    const announced = editor.addImportedModel(file, "announce");
+    imports.resolve();
+    const [quietly, announcing] = await Promise.all([quiet, announced]);
+
+    expect({
+      asked,
+      quietly,
+      announcing,
+      listed: editor.snapshot().catalog.filter((item) => item.id === `import:${sha256}`).length,
+      shown: editor.snapshot().modelImport?.status,
+    }).toEqual({
+      asked: ["my-cottage.mpd"],
+      quietly: { kind: "added", item: `import:${sha256}` },
+      announcing: { kind: "added", item: `import:${sha256}` },
+      listed: 1,
+      shown: "placeable",
+    });
+  }, 240_000);
+
+  it("keeps the open world's own models when opening another world fails once that world's models are in", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    const place = placer(authoring.editor, authoring.backend);
+    const cottage = await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const shed = await importUserFile(
+      authoring.editor,
+      "my-shed.mpd",
+      userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+    );
+    await place(cottage, -200, 1280);
+    await place(shed, 400, 1280);
+    authoring.editor.chooseItem(null);
+    const failing = authoring.editor.snapshot().world?.id;
+    expect(await authoring.editor.newWorld("Kept")).toBe(true);
+    await place(BASEPLATE, 0, 1280);
+    authoring.editor.chooseItem(null);
+    await vi.waitFor(() =>
+      expect(authoring.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { name: "Kept", save: "saved", placements: 1 },
+      }),
+    );
+    const { editor, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      () => false,
+      (fileName) => fileName === "my-shed.mpd",
+    );
+    const opened = await editor.openWorld(failing ?? "");
+    const archive = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+
+    expect({
+      opened,
+      world: editor.snapshot().world?.name,
+      cottageImported: editor.snapshot().catalog.some((item) => item.id === cottage),
+      kept: archive.value.manifest.models ?? [],
+      exported: archive.value.imports.length,
+    }).toEqual({ opened: false, world: "Kept", cottageImported: true, kept: [], exported: 0 });
+  }, 240_000);
+
+  it("exports a model refused while the world opens with the world, so the file isn't lost", async () => {
+    const factory = new IDBFactory();
+    const { cottage } = await authoredWorld(factory);
+    const imports = Promise.withResolvers<void>();
+    const { editor, container } = await heldEditor(
+      factory,
+      imports.promise,
+      () => true,
+      (fileName) => fileName === "my-cottage.mpd",
+    );
+    const atStart = editor.snapshot().opening;
+    imports.resolve();
+    await modelsIn(editor);
+    const archive = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+
+    expect({
+      atStart,
+      refused: editor.snapshot().fileError?.includes("my-cottage.mpd") ?? false,
+      exported: archive.value.imports.map((file) => `import:${file.sha256}`),
+      placed: archive.value.shards.flatMap((shard) => shard.placements).length,
+    }).toEqual({
+      atStart: { models: 1, imported: 0 },
+      refused: true,
+      exported: [cottage],
+      placed: 2,
+    });
   }, 240_000);
 
   it("keeps a selection made while they import once they land", async () => {

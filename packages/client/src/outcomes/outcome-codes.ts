@@ -25,6 +25,7 @@ export const REASON = {
   explained: "lug:explained",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",

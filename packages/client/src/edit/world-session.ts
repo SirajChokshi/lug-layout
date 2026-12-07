@@ -129,6 +129,7 @@ import { exportFileName } from "./export-file-name.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { PLAIN_NUMBER, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 
@@ -254,6 +255,12 @@ export interface WorldOpeningView {
 
 export function worldReadOnly(view: Pick<WorldSessionView, "readOnly" | "opening">): boolean {
   return view.readOnly || view.opening !== null;
+}
+
+export function readOnlyReason(
+  view: Pick<WorldSessionView, "opening">,
+): typeof REASON.readOnly | typeof REASON.stillOpening {
+  return view.opening === null ? REASON.readOnly : REASON.stillOpening;
 }
 
 export interface WorldSessionView {
@@ -2254,9 +2261,10 @@ export class WorldSession implements IWorldSession {
     consists: ReadonlyArray<ConsistRecordV1>,
     kept: ReadonlyArray<string> = [],
   ): LibraryImport[] {
-    return [...referencedImports(shards, consists, kept)].flatMap((sha256) => {
+    return [...referencedImports(shards, consists, kept)].map((sha256) => {
       const file = this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256);
-      return file ? [file] : [];
+      if (!file) throw new Error(`the imported file with sha256 ${sha256} isn't loaded`);
+      return file;
     });
   }
 
