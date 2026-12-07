@@ -71,7 +71,9 @@
             "railPart": "ldraw:53401",
             "tightestCurveLdu": 799.9999999999993
           },
-          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null}
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01","tightestCurveLdu":null}
         ]
       }
     },

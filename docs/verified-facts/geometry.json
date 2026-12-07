@@ -807,6 +807,201 @@
       ],
       "outwardPointsAwayFromCentre": true,
       "arc": null
+    },
+    {
+      "part": "3228bc01",
+      "ends": [
+        {
+          "marker": "end face in 3228bc01.dat",
+          "x": -160,
+          "z": 0,
+          "outward": -3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in 3228bc01.dat",
+          "x": 160,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in 3228bc01.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in 3228bc01.dat",
+          "xStuds": 16,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
+      "part": "3240bc01",
+      "ends": [
+        {
+          "marker": "end face in s/3240s01.dat",
+          "x": -160,
+          "z": 0,
+          "outward": -3.141592653589793,
+          "toleranceLdu": 0.000001
+        },
+        {
+          "marker": "end face in s/3240s01.dat",
+          "x": 160,
+          "z": 0,
+          "outward": 0,
+          "toleranceLdu": 0.000001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/3240s01.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "end face in s/3240s01.dat",
+          "xStuds": 16,
+          "zStuds": 0,
+          "headingSteps": 0,
+          "headingResidualDegrees": 0,
+          "toleranceLdu": 0.000001,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": null
+    },
+    {
+      "part": "3241ac01",
+      "ends": [
+        {
+          "marker": "end face in s/3241s01.dat",
+          "x": -156.0726,
+          "z": -15.3714,
+          "outward": -2.9452433738652415,
+          "toleranceLdu": 0.0026
+        },
+        {
+          "marker": "end face in s/3241s01.dat",
+          "x": 156.071986035,
+          "z": -15.37106513,
+          "outward": -0.19634922362088408,
+          "toleranceLdu": 0.003698252
+        }
+      ],
+      "relative": [
+        {
+          "marker": "end face in s/3241s01.dat",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": -0.000014961349579234453,
+          "toleranceLdu": 0.0026,
+          "fieldSearch": {
+            "bestResidualLdu": 0,
+            "solutionCount": 27737
+          },
+          "fieldCertified": false,
+          "coefficients": null
+        },
+        {
+          "marker": "end face in s/3241s01.dat",
+          "xStuds": 15.307344033529194,
+          "zStuds": -3.044802968479617,
+          "headingSteps": 15,
+          "headingResidualDegrees": 0.00001817585290275758,
+          "toleranceLdu": 0.003698252,
+          "fieldSearch": {
+            "bestResidualLdu": 0.0034749162628955332,
+            "solutionCount": 53058
+          },
+          "fieldCertified": false,
+          "coefficients": null
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": {
+        "chordLdu": 312.14458603517954,
+        "turnSteps": -1,
+        "radiusFromChordLdu": 800.0001814784393,
+        "helpRotationPoint": null,
+        "endDistancesToHelpRotationPointLdu": null
+      }
     }
   ],
   "ldcadTrackSnapCrossCheck": [
@@ -1088,6 +1283,58 @@
       "railHeadWidthLdu": "7",
       "trackWidthLdu": "160",
       "railTopAboveUndersideLdu": "24.05",
+      "tightestCurveLdu": null
+    },
+    {
+      "part": "3228bc01",
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "0.001",
+      "railHeads": [
+        {
+          "from": "-52",
+          "to": "-48"
+        },
+        {
+          "from": "48",
+          "to": "52"
+        }
+      ],
+      "railCentreSpacingLdu": "100",
+      "innerGaugeLdu": "96",
+      "innerGaugeMm": "38.4",
+      "railHeadWidthLdu": "4",
+      "trackWidthLdu": "120",
+      "railTopAboveUndersideLdu": "23.999",
+      "tightestCurveLdu": null
+    },
+    {
+      "part": "3240bc01",
+      "section": {
+        "x": "-140",
+        "z": "0",
+        "across": "z"
+      },
+      "railTopY": "0",
+      "railHeads": [
+        {
+          "from": "-52",
+          "to": "-48"
+        },
+        {
+          "from": "48",
+          "to": "52"
+        }
+      ],
+      "railCentreSpacingLdu": "100",
+      "innerGaugeLdu": "96",
+      "innerGaugeMm": "38.4",
+      "railHeadWidthLdu": "4",
+      "trackWidthLdu": "160",
+      "railTopAboveUndersideLdu": "24",
       "tightestCurveLdu": null
     }
   ],

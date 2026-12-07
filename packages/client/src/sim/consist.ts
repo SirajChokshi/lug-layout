@@ -11,11 +11,17 @@ export interface RigidBodyInstances {
   readonly transforms: Float64Array;
 }
 
+export interface VehicleCouplers {
+  readonly front: boolean;
+  readonly rear: boolean;
+}
+
 export interface ConsistVehicle {
   readonly model: string;
   readonly vehicle: number;
   readonly reversed: boolean;
   readonly spec: VehicleSpec;
+  readonly couplers: VehicleCouplers;
   readonly body: RigidBodyInstances;
   readonly frontBogie: RigidBodyInstances | null;
   readonly rearBogie: RigidBodyInstances | null;
@@ -34,13 +40,29 @@ function along(orientation: Orientation, x: number): number {
   return orientation.sign * x;
 }
 
-function couplerAt(orientation: Orientation, end: "front" | "rear"): VehicleCoupler {
+function couplerAt(orientation: Orientation, end: "front" | "rear"): VehicleCoupler | null {
   const { vehicle, sign } = orientation;
   const leading = sign > 0 ? vehicle.frontCoupler : vehicle.rearCoupler;
   const trailing = sign > 0 ? vehicle.rearCoupler : vehicle.frontCoupler;
-  const coupler = end === "front" ? leading : trailing;
-  if (!coupler) throw new Error(`the vehicle has no ${end} coupler, so it cannot join a train`);
-  return coupler;
+  return end === "front" ? leading : trailing;
+}
+
+function endAt(orientation: Orientation, end: "front" | "rear"): number {
+  const { vehicle, sign } = orientation;
+  if (!vehicle.ends) {
+    throw new Error(`the vehicle has no ${end} coupler, so it cannot join a train`);
+  }
+  const [front, rear] = vehicle.ends;
+  const leading = sign > 0 ? front : rear;
+  const trailing = sign > 0 ? rear : front;
+  return along(orientation, end === "front" ? leading : trailing);
+}
+
+function couplersOf(orientation: Orientation): VehicleCouplers {
+  return {
+    front: couplerAt(orientation, "front") !== null,
+    rear: couplerAt(orientation, "rear") !== null,
+  };
 }
 
 function guideAt(orientation: Orientation, end: "front" | "rear"): VehicleGuide {
@@ -111,6 +133,7 @@ function couplerGeometry(orientation: Orientation, end: "front" | "rear"): Coupl
   const joint = articulation(orientation, end);
   if (joint) return joint;
   const coupler = couplerAt(orientation, end);
+  if (!coupler) return { xLdu: endAt(orientation, end), zLdu: 0, mount: "body" };
   const ends = ["front", "rear"] as const;
   const guided = ends.find(
     (own) => coupler.bogie !== null && bogieAt(orientation, own) === coupler.bogie,
@@ -321,6 +344,7 @@ export function consistVehicles(
       vehicle: index,
       reversed,
       spec: vehicleSpec(vehicle, reversed),
+      couplers: couplersOf(orientation),
       body: rigidBody(model, bodyInstances(vehicle), vehicle, sign, 0, 0),
       frontBogie: bogieBody("front"),
       rearBogie: bogieBody("rear"),

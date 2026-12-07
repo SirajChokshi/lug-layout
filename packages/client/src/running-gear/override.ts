@@ -11,7 +11,13 @@ import {
 import { decode } from "@brr/schema/decode";
 import { runningGearSpanProblem } from "@brr/domain";
 import { vehicleSpec } from "../sim/consist.ts";
-import { distanceOutside, planBox, unionBox, type PlanBox } from "./instance-boxes.ts";
+import {
+  CORNER_FLOATS,
+  distanceOutside,
+  planBox,
+  unionBox,
+  type PlanBox,
+} from "./instance-boxes.ts";
 
 export interface EffectiveVehicle {
   readonly vehicle: PartVehicle | null;
@@ -133,6 +139,7 @@ export function effectiveVehicle(
   baked: PartVehicle,
   override: VehicleOverride | undefined,
   boxes: Float64Array,
+  corners: Float64Array,
 ): EffectiveVehicle {
   if (!override) return { vehicle: baked, issues: [] };
   const issues: string[] = [];
@@ -207,8 +214,10 @@ export function effectiveVehicle(
     pivot: toFrame(frame, modelPivots[b] ?? bogie.pivot),
     axles: (bogieAxles[b] ?? []).map((axle) => toFrame(frame, axle)),
   }));
+  const ends = baked.ends ? endsInFrame(frame, members, corners) : null;
   const vehicle: PartVehicle = {
     ...baked,
+    ...(ends ? { ends } : {}),
     origin: [frame.x, frame.z],
     yaw,
     guides: [guide(front, 0), guide(rear, 1)],
@@ -221,6 +230,26 @@ export function effectiveVehicle(
   };
   const problem = runningGearProblem(vehicle);
   return problem ? { vehicle: null, issues: [problem] } : { vehicle, issues: [] };
+}
+
+function endsInFrame(
+  f: PlanFrame,
+  members: Iterable<number>,
+  corners: Float64Array,
+): [number, number] | null {
+  let front = Number.NEGATIVE_INFINITY;
+  let rear = Number.POSITIVE_INFINITY;
+  for (const instance of members) {
+    for (let at = instance * CORNER_FLOATS; at < (instance + 1) * CORNER_FLOATS; at += 3) {
+      const x = corners[at] ?? Number.NaN;
+      const z = corners[at + 2] ?? Number.NaN;
+      if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      const ahead = (x - f.x) * f.cos + (z - f.z) * f.sin;
+      front = Math.max(front, ahead);
+      rear = Math.min(rear, ahead);
+    }
+  }
+  return front > rear ? [front, rear] : null;
 }
 
 function ldu(value: number): string {

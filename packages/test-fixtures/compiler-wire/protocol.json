@@ -87,6 +87,8 @@
     "bake baked reply.vehicles[].bogies[].pivot: array",
     "bake baked reply.vehicles[].bogies[].pivot[]: number",
     "bake baked reply.vehicles[].bogies[]: object",
+    "bake baked reply.vehicles[].ends: array",
+    "bake baked reply.vehicles[].ends[]: number",
     "bake baked reply.vehicles[].fixedAxles: array",
     "bake baked reply.vehicles[].frontCoupler.bogie: null",
     "bake baked reply.vehicles[].frontCoupler.face: array",
@@ -956,5 +958,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 5
+  "protocol": 12
 }

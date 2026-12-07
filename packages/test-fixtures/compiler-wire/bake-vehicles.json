@@ -40,6 +40,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -89,7 +90,9 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277881228,
             "spreadLdu": 2.4868995751603507e-14
-          }
+          },
+          {"railPart":"ldraw:3228bc01","railTopY":0.13583683619621922,"spreadLdu":0.0},
+          {"railPart":"ldraw:3240bc01","railTopY":0.13583683619621922,"spreadLdu":0.0}
         ],
         "rearCoupler": {
           "bogie": null,
@@ -117,6 +120,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -170,6 +174,16 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277898992,
             "spreadLdu": 2.131628207280301e-14
+          },
+          {
+            "railPart": "ldraw:3228bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
+          },
+          {
+            "railPart": "ldraw:3240bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
           }
         ],
         "rearCoupler": {
@@ -256,7 +270,9 @@
             "railPart": "ldraw:53401",
             "tightestCurveLdu": 799.9999999999993
           },
-          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null}
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01","tightestCurveLdu":null}
         ]
       }
     },

@@ -81,7 +81,9 @@ function showInputState(
   marquee: HTMLDivElement | null,
   input: IInputController,
 ): void {
-  const { drag, spaceHeld, marquee: box, tableCursor } = input.snapshot();
+  const { cursor, drag, spaceHeld, marquee: box, tableCursor } = input.snapshot();
+  if (cursor === null) delete canvas.dataset["cursor"];
+  else canvas.dataset["cursor"] = cursor;
   if (drag === null) delete canvas.dataset["drag"];
   else canvas.dataset["drag"] = drag;
   if (tableCursor === null) delete canvas.dataset["tableCursor"];

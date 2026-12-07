@@ -29,7 +29,6 @@ dependencies = [
  "brick-ldraw",
  "brick-math",
  "brick-solid",
- "miniz_oxide",
  "num-bigint",
  "quick-xml",
  "rustc-hash",
@@ -61,6 +60,7 @@ dependencies = [
  "brick-ldraw",
  "brick-math",
  "brick-solid",
+ "brick-studio",
  "brick-tablegen",
  "serde",
  "serde_json",
@@ -158,6 +158,15 @@ dependencies = [
  "brick-math",
  "num-bigint",
  "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "brick-studio"
+version = "0.1.0"
+dependencies = [
+ "brick-ldraw",
+ "miniz_oxide",
  "serde_json",
 ]
 
