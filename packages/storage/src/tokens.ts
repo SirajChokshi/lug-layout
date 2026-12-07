@@ -27,7 +27,11 @@ export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = 
 export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",
 );
+export const ASSET_CACHE_DATABASE: ServiceIdentifier<string> = Symbol.for(
+  "brr.storage.AssetCacheDatabase",
+);
 export const ASSET_CACHE: ServiceIdentifier<IAssetCache> = Symbol.for("brr.storage.AssetCache");
+export const BAKE_CACHE: ServiceIdentifier<IAssetCache> = Symbol.for("brr.storage.BakeCache");
 export const STORAGE_ESTIMATE: ServiceIdentifier<StorageEstimator | null> = Symbol.for(
   "brr.storage.StorageEstimate",
 );

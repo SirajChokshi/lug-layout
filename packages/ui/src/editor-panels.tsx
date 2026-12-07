@@ -549,7 +549,7 @@ export function SelectionPanel({
   return (
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
-      {primary.kind === "train" ? (
+      {primary.kind === "train" && single ? (
         <TrainFacts train={primary} />
       ) : (
         <>
