@@ -18,6 +18,7 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
+import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -71,6 +72,7 @@ export type EditorActionId =
   | "ungroup"
   | "undo"
   | "redo"
+  | "save"
   | NudgeId
   | CursorMoveId
   | "cursor-commit"
@@ -527,6 +529,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "save",
+    title: "Save in this browser",
+    group: "Edit",
+    keys: [{ key: "s", mod: true }],
+    keywords: "store keep autosave",
+  },
+  {
     id: "redo",
     title: "Redo",
     group: "Edit",
@@ -975,7 +984,8 @@ export function runsDuringPlay(id: CommandId): boolean {
     isPlayCommand(id) ||
     isShowcaseCommand(id) ||
     CAMERA_COMMANDS.has(id) ||
-    TOOL_COMMANDS.has(id)
+    TOOL_COMMANDS.has(id) ||
+    id === "save"
   );
 }
 
@@ -1349,11 +1359,14 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
-      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
+      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
       if (snapshot.readOnly) return refused(REASON.readOnly);
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
+      return editBlocker(snapshot);
+    case "save":
+      if (snapshot.storageError !== null) return refused(REASON.storageUnavailable);
       return editBlocker(snapshot);
     case "centre":
       return snapshot.hover !== null ? null : refused(REASON.noHover);
@@ -1633,6 +1646,9 @@ export function runEditorAction(
       return;
     case "redo":
       editor.redo(eventTimeMs);
+      return;
+    case "save":
+      void editor.saveWorld();
       return;
     case "focus": {
       const selection = editor.snapshot().selection;

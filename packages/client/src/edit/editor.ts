@@ -474,8 +474,21 @@ import {
 } from "../tokens.ts";
 import { PLACE_MORE, REDO, UNDO } from "../outcomes/actions.ts";
 import { editAction, editChanges, type EditSubjectNames } from "../outcomes/edit-outcome.ts";
-import { reportRefused, reportUnchanged, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import {
+  reportRefused,
+  reportUnchanged,
+  type IOutcomes,
+  type ReportedOutcome,
+} from "../outcomes/outcome-channel.ts";
+import {
+  importAction,
+  importedOutcome,
+  importSkips,
+  refusedImportOutcome,
+  type ImportSkips,
+} from "../outcomes/import-outcome.ts";
+import { CHANGE, REASON, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
+import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -517,7 +530,7 @@ import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
 import { boxLabel, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
-import type { NumberedName } from "./numbered-name.ts";
+import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
@@ -532,6 +545,7 @@ import type {
   HeldMemberFile,
   UnloadedItems,
   IEditedWorld,
+  WorldLoadReport,
   IWorldFiles,
   IWorldSession,
   KitContents,
@@ -543,10 +557,10 @@ import type {
   ModelImportNotice,
   PlanContents,
   PlanOpening,
+  ReportedWorldExport,
   StoredContents,
   StoredPlan,
   WorldContents,
-  WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
 import {
@@ -642,6 +656,7 @@ export interface HistoryView {
   readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
+  readonly began: HistoryBegan;
 }
 
 export interface RoadIssueView {
@@ -819,6 +834,7 @@ export interface ModelImportView {
   readonly replaces?: ReplaceOfferView;
   readonly replaced?: ReplacedCopiesView;
   readonly realElements?: RealElementsView;
+  readonly outcome?: ReportedOutcome;
 }
 
 export interface EngineView {
@@ -2386,6 +2402,38 @@ function counted(count: number, one: string, many: string): string {
 const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
 const REPLACE: OutcomeAction = { name: "Replace the placed copies", done: "Replaced" };
 
+function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBegan {
+  const held =
+    stored.shards.length +
+    stored.consists.length +
+    stored.notes.length +
+    stored.plans.regions.length;
+  if (held === 0) return "new";
+  return worldsLoaded === 1 ? "load" : "open";
+}
+
+function layoutAction(file: string): OutcomeAction {
+  return { name: `Import ${file} as a layout`, done: `Holding ${file} as a layout:` };
+}
+
+function heldLayoutOutcome(
+  placeables: ReadonlyArray<Placeable>,
+  omitted: ReadonlyArray<string>,
+): Outcome {
+  const subjects = placeables.map((placeable, index) => ({
+    kind: SUBJECT.catalogItem,
+    id: `${index}`,
+    name: placeable.label,
+  }));
+  const held: Change = { kind: "extension", code: CHANGE.held, subjects };
+  const skipped: Change[] = omitted.map((_, index) => ({
+    kind: "skipped",
+    count: 1,
+    reason: index,
+  }));
+  return settleOutcome([held, ...skipped], omitted.map(explained), "refused");
+}
+
 function explained(detail: string): Reason {
   return { code: REASON.explained, subjects: [], detail };
 }
@@ -2685,6 +2733,7 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
+      began: "new",
     },
     lastLatency: null,
     lastUse: null,
@@ -2725,6 +2774,7 @@ export class Editor implements IEditor, IEditedWorld {
     fileError: null,
     fileNote: null,
     storageError: null,
+    storageWarnings: [],
     readOnly: false,
     unsavedEdits: false,
     storageKept: "unknown",
@@ -2816,7 +2866,10 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
   private copied: Copied | null = null;
+  private readonly announcedImports = new Map<string, string>();
   private stepTitles = new Map<number, string>();
+  private historyBegan: HistoryBegan = "new";
+  private worldsLoaded = 0;
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
   private readonly subjectNames: EditSubjectNames = {
@@ -3620,8 +3673,8 @@ export class Editor implements IEditor, IEditedWorld {
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
       if (notice !== "offer") this.keepOffered(id);
-      const recorded = this.state.importReports.get(id);
-      if (announced && recorded) this.update({ modelImport: recorded });
+      if (announced && this.studsLanding.has(id)) this.rejoinCheckingImport(file, id);
+      else if (announced) this.reportAlreadyImported(file, id);
       return { kind: "added", item: id };
     }
     const importing = {
@@ -3643,6 +3696,53 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private rejoinCheckingImport(file: LibraryImport, item: string): void {
+    this.announcedImports.set(item, file.name);
+    const refId = this.catalog.itemRefId(item);
+    const pending = refId === null ? null : this.catalog.placeables()[refId];
+    const listed = this.state.catalog.find((entry) => entry.id === item);
+    this.update({
+      modelImport: {
+        file: file.name,
+        status: "checking",
+        item,
+        reason: null,
+        report: null,
+        studio: null,
+        offLattice: NO_OFF_LATTICE_PARTS,
+        restTie: pending?.restTie ?? null,
+        ...(listed ? listedAs(listed) : {}),
+        ...(pending ? this.replaceOffer(pending) : {}),
+      },
+    });
+  }
+
+  private reportAlreadyImported(file: LibraryImport, item: string): void {
+    const refId = this.catalog.itemRefId(item);
+    const imported = refId === null ? null : this.catalog.placeables()[refId];
+    const view = {
+      file: file.name,
+      item,
+      reason: null,
+      report: null,
+      studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: imported?.restTie ?? null,
+    } as const;
+    const told = reportUnchanged(
+      this.outcomes,
+      importAction(file.name, null),
+      reasonFor(REASON.alreadyImported, [{ kind: SUBJECT.catalogItem, id: item, name: file.name }]),
+      "document",
+    );
+    const recorded = this.state.importReports.get(item);
+    this.update({
+      modelImport: recorded
+        ? { ...recorded, file: file.name, outcome: told }
+        : { ...view, status: "placeable", outcome: told },
+    });
+  }
+
   private async adoptImport(
     file: LibraryImport,
     importing: ModelImportView,
@@ -3655,7 +3755,13 @@ export class Editor implements IEditor, IEditedWorld {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
         if (announced) {
-          this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
+          const told = this.reportImport(
+            reported,
+            refusedImportOutcome(outcome.refusal, importSkips(outcome.report)),
+          );
+          this.update({
+            modelImport: { ...reported, status: "refused", reason: outcome.refusal, outcome: told },
+          });
         }
         return {
           kind: "refused",
@@ -3680,11 +3786,17 @@ export class Editor implements IEditor, IEditedWorld {
           restTie: imported?.restTie ?? null,
         };
         this.recordReport(reported);
+        const told = announced
+          ? this.reportImport(
+              reported,
+              importedOutcome(outcome.item.id, file.name, importSkips(outcome.report)),
+            )
+          : undefined;
         this.registerImportedItem(
           outcome.item,
           outcome.credit,
           notice,
-          announced ? reported : null,
+          announced ? { ...reported, ...(told ? { outcome: told } : {}) } : null,
         );
         if (announced && imported) void this.reportRealElements(imported);
         return { kind: "added", item: outcome.item.id };
@@ -3708,7 +3820,10 @@ export class Editor implements IEditor, IEditedWorld {
           notice,
           announced ? checking : null,
         );
-        if (announced) void this.reportRealElements(outcome.pending);
+        if (announced) {
+          this.announcedImports.set(outcome.item.id, file.name);
+          void this.reportRealElements(outcome.pending);
+        }
         const landed = outcome.checked.then((checked) =>
           this.studsChecked(outcome.pending, checked),
         );
@@ -3899,7 +4014,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private recordReport(view: ModelImportView): void {
     if (view.item === null) return;
-    const { replaces: _offered, replaced: _done, ...report } = view;
+    const { replaces: _offered, replaced: _done, outcome: _told, ...report } = view;
     const reports = new Map(this.state.importReports);
     reports.set(view.item, report);
     this.update({ importReports: reports });
@@ -3946,6 +4061,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.studChecks.delete(pending);
     const current = this.state.modelImport;
     const ours = current !== null && current.item === pending.id;
+    const told = this.reportCheckedImport(pending.id, checked, current);
+    const outcome = told ? { outcome: told } : {};
     const recorded = this.state.importReports.get(pending.id);
     switch (checked.kind) {
       case "checked": {
@@ -3965,7 +4082,15 @@ export class Editor implements IEditor, IEditedWorld {
         }
         if (ours) {
           this.update({
-            modelImport: { ...current, status: "placeable", report, studio, offLattice, restTie },
+            modelImport: {
+              ...current,
+              status: "placeable",
+              report,
+              studio,
+              offLattice,
+              restTie,
+              ...outcome,
+            },
           });
         }
         break;
@@ -3999,6 +4124,7 @@ export class Editor implements IEditor, IEditedWorld {
               studio,
               offLattice,
               restTie,
+              ...outcome,
             },
           });
         }
@@ -4014,6 +4140,45 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       hover: this.hoverView(),
     });
+  }
+
+  private reportImport(
+    view: Pick<ModelImportView, "file" | "numbered">,
+    outcome: Outcome,
+  ): ReportedOutcome {
+    const { numbered } = view;
+    if (!numbered || !outcome.changes.some((change) => change.kind === "added")) {
+      return this.outcomes.report(importAction(view.file, null), outcome, "document");
+    }
+    const sameName = { code: REASON.numberedName, subjects: [], detail: numbered.name };
+    return this.outcomes.report(
+      importAction(view.file, numberedText(numbered)),
+      settleOutcome(outcome.changes, [...outcome.reasons, sameName], "refused"),
+      "document",
+    );
+  }
+
+  private reportCheckedImport(
+    item: string,
+    checked: CheckedStuds,
+    current: ModelImportView | null,
+  ): ReportedOutcome | undefined {
+    const file = this.announcedImports.get(item);
+    if (file === undefined) return undefined;
+    this.announcedImports.delete(item);
+    const skips = importSkips(checked.report);
+    const failed: ImportSkips =
+      checked.kind === "failed"
+        ? {
+            ...skips,
+            reasons: [...skips.reasons, explained(`stud check failed: ${checked.failure}`)],
+          }
+        : skips;
+    const numbered = current?.item === item ? current.numbered : undefined;
+    return this.reportImport(
+      { file, ...(numbered ? { numbered } : {}) },
+      importedOutcome(item, file, failed),
+    );
   }
 
   private offLatticeOf(
@@ -4403,8 +4568,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   async importModelFile(file: ModelFileInput): Promise<boolean> {
     const added = await this.session.addModelFile(file, "announce");
-    if (added.kind === "refused") return false;
-    if (!this.state.readOnly) this.chooseItem(added.item);
+    if (this.state.readOnly) return added.kind === "added";
+    if (added.kind === "refused") {
+      this.chooseItem(null);
+      return false;
+    }
+    this.chooseItem(added.item);
     return true;
   }
 
@@ -4432,7 +4601,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async importLayoutFile(file: ModelFileInput): Promise<boolean> {
-    if (this.state.readOnly) return false;
+    const action = layoutAction(file.name);
+    if (this.state.readOnly) {
+      reportRefused(this.outcomes, action, reasonFor(REASON.readOnly), "document");
+      return false;
+    }
     const layout = {
       file: file.name,
       item: null,
@@ -4444,7 +4617,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
     const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
     if (typeof parts === "string") {
-      this.update({ modelImport: { ...layout, status: "refused", reason: parts } });
+      const told = reportRefused(this.outcomes, action, explained(parts), "document");
+      this.update({ modelImport: { ...layout, status: "refused", reason: parts, outcome: told } });
       return false;
     }
     const pieces: LayoutPiece[] = [];
@@ -4457,7 +4631,8 @@ export class Editor implements IEditor, IEditedWorld {
     const { members, offLattice, leftOut } = layoutMembers(pieces, this.layers.activeLayer());
     const anchor = layoutAnchor(pieces);
     const omitted = [...unplaced.map((piece) => unplacedMember(piece, anchor)), ...leftOut];
-    const omittedText = omitted.map(leftOutText).join("; ");
+    const omittedTexts = omitted.map(leftOutText);
+    const omittedText = omittedTexts.join("; ");
     const reported =
       omitted.length === 0
         ? layout
@@ -4468,11 +4643,20 @@ export class Editor implements IEditor, IEditedWorld {
     const [frame] = members;
     if (!frame) {
       const reason = omittedText === "" ? NOTHING_DRAWN : omittedText;
-      this.update({ modelImport: { ...reported, status: "refused", reason } });
+      const told = reportRefused(this.outcomes, action, explained(reason), "document");
+      this.update({ modelImport: { ...reported, status: "refused", reason, outcome: told } });
       return false;
     }
     const reason = layoutHeldReason(offLattice, omittedText);
-    this.update({ modelImport: { ...reported, status: "held", reason } });
+    const told = this.outcomes.report(
+      action,
+      heldLayoutOutcome(
+        members.map(({ placeable }) => placeable),
+        omittedTexts,
+      ),
+      "document",
+    );
+    this.update({ modelImport: { ...reported, status: "held", reason, outcome: told } });
     this.chooseItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -7439,6 +7623,7 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
+      began: this.historyBegan,
     };
   }
 
@@ -11084,7 +11269,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
-    if (this.historyStepBlocked(UNDO, next, REASON.nothingToUndo)) return;
+    const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
+    if (this.historyStepBlocked(UNDO, next, empty)) return;
     this.replay(this.history.undo(), eventTimeMs, "undo");
   }
 
@@ -11097,7 +11283,7 @@ export class Editor implements IEditor, IEditedWorld {
   private historyStepBlocked(
     action: OutcomeAction,
     next: EditSummary | null,
-    empty: typeof REASON.nothingToUndo | typeof REASON.nothingToRedo,
+    empty: ReasonCode,
   ): boolean {
     if (this.state.readOnly) {
       reportRefused(this.outcomes, action, reasonFor(REASON.readOnly));
@@ -11197,6 +11383,10 @@ export class Editor implements IEditor, IEditedWorld {
     return trains.flatMap((train) =>
       vehicleRefs(train.pose).map((refId) => this.placeableAt(refId)),
     );
+  }
+
+  saveWorld(): Promise<boolean> {
+    return this.session.saveWorld();
   }
 
   private trainsInPlan(planId: string): ConsistHandle[] {
@@ -11674,6 +11864,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshTrains();
   }
 
+  loadReport(): WorldLoadReport {
+    const { loadNote, unloadedNote } = this.state;
+    return {
+      moved: loadNote,
+      unloaded:
+        unloadedNote === null
+          ? null
+          : {
+              counts: {
+                placements: this.unresolved.length,
+                trackPieces: this.unresolvedTrack.length,
+                trains: this.unresolvedConsists.length,
+              },
+              text: unloadedNote,
+            },
+    };
+  }
+
   validate(stored: StoredContents): ReadonlyArray<Issue> {
     const restored = this.restore(stored);
     return restored.ok ? [] : restored.issues;
@@ -11765,6 +11973,8 @@ export class Editor implements IEditor, IEditedWorld {
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
     if (!restored.ok) return restored.issues;
+    this.worldsLoaded += 1;
+    this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
@@ -12131,7 +12341,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.discardUnsavedEdits();
   }
 
-  exportWorld(): Promise<WorldExport> {
+  exportWorld(): Promise<ReportedWorldExport> {
     return this.session.exportWorld();
   }
 

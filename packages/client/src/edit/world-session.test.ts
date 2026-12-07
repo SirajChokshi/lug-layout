@@ -75,14 +75,17 @@ import {
   EDITOR_CAMERA,
   EVENT_DETAILS,
   LAYER_SERVICE,
+  OUTCOMES,
   SHEET_SETS,
   WORLD_SESSION,
 } from "../tokens.ts";
+import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
+import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type {
   HeldMemberFile,
   IEditedWorld,
@@ -95,6 +98,7 @@ import type {
   PlanOpening,
   StoredContents,
   WorldContents,
+  WorldLoadReport,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -199,6 +203,10 @@ class BaseplateWorld implements IEditedWorld {
     if (!applied) throw new Error("the group edit carried no group change");
     this.groups = applied.after;
     return applied;
+  }
+
+  loadReport(): WorldLoadReport {
+    return { moved: null, unloaded: null };
   }
 
   contents(): WorldContents {
@@ -583,8 +591,18 @@ async function sessionWithFullStorage(
   session.placementsEdited(edited.place(0));
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
-  return { session, repository, assets };
+  return { session, repository, assets, edited, outcomes: container.get(OUTCOMES) };
 }
+
+function latestSaid(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  if (!latest) return null;
+  const { headline, detail } = latest.text;
+  return { status: latest.outcome.status, headline, detail };
+}
+
+const SAVES_ITSELF =
+  "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share";
 
 describe("a save the browser refuses because the site's storage is full", () => {
   it("frees the cached part files, which download again, and saves the world on a second try", async () => {
@@ -598,15 +616,60 @@ describe("a save the browser refuses because the site's storage is full", () => 
     }).toEqual({ save: "saved", stored: 1, cleared: 1, fileError: null });
   });
 
-  it("tries only once more, and keeps the edits unsaved when the storage is still full", async () => {
-    const { session, repository, assets } = await sessionWithFullStorage(2);
+  it("says the world is saved once the next change stores the edits a full storage refused, in place of the refusal", async () => {
+    const { session, repository, edited, outcomes } = await sessionWithFullStorage(2);
+    const refused = latestSaid(outcomes);
+
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({
+      refused: refused?.status,
+      stored: repository.storedPlacements(),
+      unsavedEdits: session.view().unsavedEdits,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      stored: 2,
+      unsavedEdits: false,
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+    });
+  });
+
+  it("tries only once more, keeps the edits unsaved when the storage is still full, and reports the save refused with the full storage as its reason", async () => {
+    const { session, repository, assets, outcomes } = await sessionWithFullStorage(2);
+    const reported = outcomes.latest();
 
     expect({
       save: session.view().world?.save,
       stored: repository.storedPlacements(),
       cleared: assets.cleared,
       unsaved: session.view().unsavedEdits,
-    }).toEqual({ save: "failed", stored: 0, cleared: 1, unsaved: true });
+      reported: reported && {
+        surface: reported.surface,
+        status: reported.outcome.status,
+        reasons: reported.outcome.reasons.map((reason) => reason.code),
+        headline: reported.text.headline,
+        detail: reported.text.detail,
+      },
+    }).toEqual({
+      save: "failed",
+      stored: 0,
+      cleared: 1,
+      unsaved: true,
+      reported: {
+        surface: "document",
+        status: "refused",
+        reasons: ["lug:failed"],
+        headline: "Save",
+        detail:
+          "saving failed: this browser's storage for the site is full. The edits stay in this tab and are saved with the next change.",
+      },
+    });
   });
 
   it("still tries once more when clearing the cached part files fails, and reports the full storage rather than the failed clear", async () => {
@@ -979,7 +1042,33 @@ async function sessionWithHeldSheetSets() {
     edited,
     camera: container.get(EDITOR_CAMERA),
     sheetSets: container.get(SHEET_SETS),
+    outcomes: container.get(OUTCOMES),
   };
+}
+
+function savedSince(outcomes: IOutcomes, serial: number): number {
+  return outcomes
+    .recent()
+    .filter(
+      (reported) =>
+        reported.serial > serial &&
+        reported.action.name === "Save" &&
+        reported.outcome.status === "applied",
+    ).length;
+}
+
+async function refusePrintSheets(
+  session: IWorldSession,
+  repository: HeldSheetSetRepository,
+  sheetSets: ISheetSets,
+): Promise<void> {
+  repository.failSheetSets = true;
+  sheetSets.add("plan-0");
+  repository.settle();
+  await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+  repository.settle();
+  await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+  repository.failSheetSets = false;
 }
 
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
@@ -1142,7 +1231,6 @@ describe("print sheet sets", () => {
       toldAfterRetry: ["world-1"],
     });
   });
-
   it("are stored again with a world whose database and listing the browser cleared, after this tab's save has stored and listed it again, which tells other tabs once, so a reload with no sheet-set change still has them", async () => {
     const factory = new IDBFactory();
     const { session, edited, container } = await sessionOnIndexedDb({
@@ -1356,6 +1444,175 @@ describe("print sheet sets", () => {
           { name: "Yard sheet" },
         ],
       },
+    });
+  });
+
+  it("say a write the full storage refuses again after one retry as a refused Save, and Ctrl+S stores them before it says the world is saved", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    const said = () => latestSaid(outcomes);
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refused = said();
+    repository.failSheetSets = false;
+    const saving = session.saveWorld();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    const beforeStored = said();
+    repository.settle();
+
+    expect({
+      refused,
+      beforeStored,
+      saved: await saving,
+      said: said(),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({
+      refused: {
+        status: "refused",
+        headline: "Save",
+        detail:
+          "saving the print sheets failed: this browser's storage for the site is full. They stay in this tab and are saved with the next change.",
+      },
+      beforeStored: refused,
+      saved: true,
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+      unsavedEdits: false,
+    });
+  });
+
+  it("keep Ctrl+S from saying the world is saved until a write still in flight lands, and then it says so once", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    const before = outcomes.latest()?.serial ?? 0;
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    let answered = false;
+    const saving = session.saveWorld().then((saved) => {
+      answered = true;
+      return saved;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWriting = { answered, saved: savedSince(outcomes, before) };
+    repository.settle();
+
+    expect({
+      whileWriting,
+      saved: await saving,
+      reported: savedSince(outcomes, before),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({
+      whileWriting: { answered: false, saved: 0 },
+      saved: true,
+      reported: 1,
+      unsavedEdits: false,
+    });
+  });
+
+  it("say the world is saved once the next change stores print sheets a full storage refused, in place of the refusal", async () => {
+    const { session, repository, sheetSets, outcomes } = await sessionWithHeldSheetSets();
+    repository.failSheetSets = true;
+
+    sheetSets.add("plan-0");
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refused = latestSaid(outcomes);
+    repository.failSheetSets = false;
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      refused: refused?.status,
+      save: session.view().world?.save,
+      said: latestSaid(outcomes),
+    }).toEqual({
+      refused: "refused",
+      save: "saved",
+      said: {
+        status: "applied",
+        headline: `Saved "${session.view().world?.name}" in this browser`,
+        detail: SAVES_ITSELF,
+      },
+    });
+  });
+
+  it("say the world is saved only once a world save still running lands, when refused print sheets store before it", async () => {
+    const { session, repository, sheetSets, outcomes, edited } = await sessionWithHeldSheetSets();
+    await refusePrintSheets(session, repository, sheetSets);
+    const refusal = outcomes.latest()?.serial ?? 0;
+    repository.holdSaves = true;
+
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(repository.savesHeld()).toBe(1));
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    repository.settle();
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(0));
+    await vi.waitFor(async () =>
+      expect(await repository.sheetSets("world-1")).toMatchObject({
+        plans: { "plan-0": sheetSets.sets("plan-0").map(() => expect.any(Object)) },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileWorldSaving = {
+      saved: savedSince(outcomes, refusal),
+      stored: repository.storedPlacements(),
+    };
+    repository.holdSaves = false;
+    repository.finishSaves();
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
+
+    expect({
+      whileWorldSaving,
+      saved: savedSince(outcomes, refusal),
+      stored: repository.storedPlacements(),
+      save: session.view().world?.save,
+    }).toEqual({
+      whileWorldSaving: { saved: 0, stored: 0 },
+      saved: 1,
+      stored: 1,
+      save: "saved",
+    });
+  });
+
+  it("say the world is saved only once the print sheets still being written land, when the world save a full storage refused lands before them", async () => {
+    const { session, repository, sheetSets, outcomes, edited } = await sessionWithHeldSheetSets();
+    repository.storageFullSaves = 2;
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
+    const refusal = outcomes.latest()?.serial ?? 0;
+
+    sheetSets.add("plan-0");
+    await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
+    session.placementsEdited(edited.place(1));
+    await vi.waitFor(() => expect(repository.storedPlacements()).toBe(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    const whileSheetsWriting = {
+      saved: savedSince(outcomes, refusal),
+      unsavedEdits: session.view().unsavedEdits,
+    };
+    repository.settle();
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect({
+      refused: outcomes.recent().find((reported) => reported.serial === refusal)?.outcome.status,
+      whileSheetsWriting,
+      saved: savedSince(outcomes, refusal),
+    }).toEqual({
+      refused: "refused",
+      whileSheetsWriting: { saved: 0, unsavedEdits: true },
+      saved: 1,
     });
   });
 
@@ -2550,7 +2807,7 @@ describe("the watch on the open world's stored copy", () => {
     });
   });
 
-  it("stores no prepared offer and tells the builder nothing when it checks the stored copy of a world whose offers no lay has placed", async () => {
+  it("stores no prepared offer and tells the builder nothing, in an error or a result, when it checks the stored copy of a world whose offers no lay has placed", async () => {
     const tab = await sessionOnIndexedDb({ edited: new PlanOpeningWorld(() => 0) });
     tab.session.placementsEdited(tab.edited.place(0));
     await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
@@ -2565,12 +2822,17 @@ describe("the watch on the open world's stored copy", () => {
       storedWhenOffered,
       storedAfterCheck: (await tab.repository.importedFile(pier.sha256)) !== undefined,
       told: tab.session.view().fileError,
+      said: tab.container
+        .get(OUTCOMES)
+        .recent()
+        .map(({ text }) => text.headline),
       unsaved: tab.session.view().unsavedEdits,
     }).toEqual({
       offered: "added",
       storedWhenOffered: false,
       storedAfterCheck: false,
       told: null,
+      said: [],
       unsaved: false,
     });
   });
@@ -3803,22 +4065,38 @@ describe("opening an archive in place of the untouched World 1", () => {
     });
   });
 
-  it("reports the archive as opened when removing the empty World 1 afterwards fails, and lists both worlds", async () => {
-    const { session, repository } = await sessionOnIndexedDb({ storage: removalFails });
+  it("reports the archive as opened when removing the empty World 1 afterwards fails, says why World 1 stays in the open's outcome, and lists both worlds", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb({
+      storage: removalFails,
+    });
 
     expect(await session.importWorld(showArchive(repository, [PLATE]))).toBe(true);
+    const reported = container.get(OUTCOMES).latest();
 
     expect({
       open: session.view().world?.name,
       worlds: worldNames(session).toSorted(),
       listed: (await repository.list()).map(({ name }) => name).toSorted(),
       notice: session.view().fileError,
+      reported: reported && {
+        surface: reported.surface,
+        status: reported.outcome.status,
+        headline: reported.text.headline,
+        detail: reported.text.detail,
+      },
     }).toEqual({
       open: "Show",
       worlds: ["Show", "World 1"],
       listed: ["Show", "World 1"],
       notice:
         '"Show" opened as a world of its own. "World 1" couldn\'t be removed (UnknownError: the database couldn\'t be deleted), so it\'s still in the world list.',
+      reported: {
+        surface: "document",
+        status: "applied",
+        headline: 'Imported world "Show"',
+        detail:
+          "undo history starts again in each world you open; your changes there are saved; \"World 1\" couldn't be removed (UnknownError: the database couldn't be deleted), so it's still in the world list",
+      },
     });
   });
 });
