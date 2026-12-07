@@ -1719,6 +1719,7 @@ type ModelStranding =
   | { readonly kind: "stranded"; readonly rider: SupportRider };
 
 const NOT_STRANDED: ModelStranding = { kind: "none" };
+const NO_STAGED_RIDERS: ReadonlyMap<number, SupportRider> = new Map();
 
 const ACTION_VERBS: Readonly<Record<BlockAction, string>> = {
   turn: "turning",
@@ -11548,22 +11549,7 @@ export class Editor implements IEditor, IEditedWorld {
     const ids = this.searchIdsInto(removed, this.strandIds);
     for (const { owner } of laid) this.strandIds.add(owner);
     if (ids.size === 0) return NOT_STRANDED;
-    const riders = new Map<number, SupportRider>();
-    for (const { placeable, pose } of staged) {
-      const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
-      const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(placeable);
-      this.search.add(
-        rider.searchId,
-        connectors,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        rider.pose,
-        placeable.id,
-      );
-      riders.set(rider.searchId, rider);
-    }
+    const riders = this.stagedRiders(staged);
     try {
       const stranding = this.search.strandedByRemoval(ids, (other) => {
         if (swapping.has(other)) return true;
@@ -11586,8 +11572,29 @@ export class Editor implements IEditor, IEditedWorld {
         }
       }
     } finally {
-      for (const searchId of riders.keys()) this.search.remove(searchId);
+      if (riders.size > 0) for (const searchId of riders.keys()) this.search.remove(searchId);
     }
+  }
+
+  private stagedRiders(staged: ReadonlyArray<PlacedPiece>): ReadonlyMap<number, SupportRider> {
+    if (staged.length === 0) return NO_STAGED_RIDERS;
+    const riders = new Map<number, SupportRider>();
+    for (const { placeable, pose } of staged) {
+      const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
+      const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(placeable);
+      this.search.add(
+        rider.searchId,
+        connectors,
+        volumes,
+        boxes,
+        technic,
+        studs,
+        rider.pose,
+        placeable.id,
+      );
+      riders.set(rider.searchId, rider);
+    }
+    return riders;
   }
 
   private riderOf(searchId: number): SupportRider {

@@ -5499,6 +5499,14 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
 }, 240_000);
 
 const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
+const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "2150-1": ["ldraw:73435"],
+  "10264-1": ["ldraw:30041", "ldraw:64798"],
+};
+
+function declarePinnedSetParts(set: string): void {
+  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
+}
 const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
 const MY_GANTRY_YARD = "my-gantry-yard.mpd";
 const MY_FIGURE = "my-figure.ldr";
@@ -5734,6 +5742,7 @@ function differencesFromSet(
 }
 
 async function ownImportOfPinnedSet(set: string) {
+  declarePinnedSetParts(set);
   const { editor, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
   const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
   const own = await importUserFile(editor, `${set}.mpd`, bytes);
@@ -5797,6 +5806,7 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
   it.each(["2150-1", "10264-1"])(
     "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
     async (set) => {
+      declarePinnedSetParts(set);
       const pinned = servingPinnedOmrFiles();
       try {
         const repository = new MemoryRepository();
@@ -5868,9 +5878,10 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
   );
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
+    const set = "10264-1";
+    declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
-      const set = "10264-1";
       const { editor, backend, catalog } = await startEditor(
         [set],
         new BundleDirectoryFetcher(),

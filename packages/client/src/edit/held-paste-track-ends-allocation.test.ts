@@ -230,6 +230,7 @@ async function pasteHeldOnLaidRunsEnd() {
   editor.chooseItem(null);
   backend.aim(placed.x, placed.z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   editor.copySelection();
   editor.pasteClipboard();
   backend.aim(placed.x + runEndX - west.xLdu + STUD_LDU, placed.z + east.zLdu - west.zLdu);
