@@ -12,6 +12,7 @@ import {
   type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
+  type KeptAuthored,
   type CompilerBlobs,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
@@ -66,6 +67,7 @@ export interface ModelRead {
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
   readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
 }
 
 export interface LibraryFiles {
@@ -126,6 +128,7 @@ export interface BakeInputs {
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
   readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }
@@ -158,6 +161,7 @@ export interface BakedModel {
   readonly vehicleIssue: string | null;
   readonly glyph: Uint8Array | null;
   readonly glyphIssue: string | null;
+  readonly keptAuthored: KeptAuthored | null;
 }
 
 export interface BakeFailure {
@@ -364,6 +368,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
           },
     latticeIssue: header.latticeIssue ?? null,
     seatRefusals: header.seatRefusals ?? [],
+    keptAuthored: header.keptAuthored ?? null,
     studCover: {
       studs: cover.studs,
       covered: cover.coveredStuds,
@@ -508,6 +513,7 @@ export class BrickCompiler {
         op: "readModel",
         omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
         authoredPoseParts: options.authoredPoseParts ?? [],
+        ...(options.keptAuthored === undefined ? {} : { keptAuthored: options.keptAuthored }),
       },
       { [SEGMENT.source]: utf8.encode(source) },
     );

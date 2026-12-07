@@ -1829,6 +1829,32 @@ fn mates(male: &PartFace, root: SeenFace, female: &PartFace, mouth: SeenFace) ->
     })
 }
 
+pub fn parts_join(
+    a: &ModelInstance,
+    a_faces: &[PartFace],
+    b: &ModelInstance,
+    b_faces: &[PartFace],
+) -> bool {
+    let Some(inverse_a) = inverse(&a.matrix) else {
+        return false;
+    };
+    let pose = identified_pose(inverse_a.then(&b.matrix));
+    a_faces.iter().any(|x| {
+        let own = SeenFace::own(x);
+        b_faces.iter().any(|y| {
+            SeenFace::seen(&pose, y).is_some_and(|other| match (x.gender, y.gender) {
+                (Gender::Male, Gender::Female) => mates(x, own, y, other),
+                (Gender::Female, Gender::Male) => mates(y, other, x, own),
+                _ => false,
+            })
+        })
+    })
+}
+
+pub fn face_reach(face: &PartFace) -> f64 {
+    face.sections.iter().map(|section| section.length).sum()
+}
+
 fn face_lines<'f>(
     instances: &[ModelInstance],
     part: usize,

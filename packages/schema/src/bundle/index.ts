@@ -1898,6 +1898,22 @@ const CompilerAuthoredLines = v.pipe(
   v.check((lines) => authoredLinesAgree(lines), AUTHORED_LINES_DISAGREE),
 );
 
+const KEPT_AUTHORED_DISAGREE = "kept authored columns must have equal lengths";
+export const KeptAuthored = v.pipe(
+  v.strictObject({
+    ...authoredLinesEntries,
+    axis: v.array(v.picklist(AUTHORED_AXES)),
+  }),
+  v.check(
+    (kept) => kept.line.length === kept.lineKind.length && kept.line.length === kept.axis.length,
+    KEPT_AUTHORED_DISAGREE,
+  ),
+  v.description(
+    "coordinates the OMR authoring identification keeps as authored because moving them would break a joint that holds where the file puts its parts, or under the dust-only identification: each line (by kind and index, as in authoredIdentification) and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame",
+  ),
+);
+export type KeptAuthored = v.InferOutput<typeof KeptAuthored>;
+
 function authoredRowsEntries<TRational extends v.GenericSchema>(rational: TRational) {
   return {
     line: v.array(Count),
@@ -1993,6 +2009,7 @@ export const CompilerRequest = v.variant("op", [
     op: v.literal("readModel"),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     authoredPoseParts: v.exactOptional(StringList),
+    keptAuthored: v.exactOptional(KeptAuthored),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
@@ -2032,6 +2049,7 @@ export const CompilerRequest = v.variant("op", [
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     authoredPoseParts: v.exactOptional(StringList),
+    keptAuthored: v.exactOptional(KeptAuthored),
     glyph: v.exactOptional(v.boolean()),
     seatOffset: v.pipe(
       v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),
@@ -2220,6 +2238,7 @@ export const CompilerBaked = v.strictObject({
   vehicleIssue: v.exactOptional(v.string()),
   glyph: v.exactOptional(ByteRange),
   glyphIssue: v.exactOptional(v.string()),
+  keptAuthored: v.exactOptional(KeptAuthored),
   phases: CompilerBakePhases,
   blobs: CompilerBlobs,
 });

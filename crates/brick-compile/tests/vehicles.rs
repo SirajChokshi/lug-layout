@@ -5,7 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::VehiclesError;
-use brick_compile::vehicle::{Bogie, Vehicle, VehicleError};
+use brick_compile::vehicle::{parts_join, Bogie, Vehicle, VehicleError};
+use brick_ldraw::model::{bake_model, BakedModel};
 use running_gear::Pipeline;
 
 const MY_WAGONS: &str =
@@ -745,4 +746,107 @@ fn a_users_recoloured_copy_of_an_official_train_reads_the_running_gear_the_offic
         mine.iter().map(ends).collect::<Vec<_>>(),
         vec![[End::Axle, End::Axle]]
     );
+}
+
+fn joined(pipeline: &Pipeline, model: &BakedModel, a: usize, b: usize) -> bool {
+    let faces = pipeline.faces(&model.instances);
+    parts_join(
+        &model.instances[a],
+        &faces[a],
+        &model.instances[b],
+        &faces[b],
+    )
+}
+
+fn translation(model: &BakedModel, instance: usize) -> [f64; 3] {
+    let m = &model.instances[instance].matrix.m;
+    [m[3], m[7], m[11]]
+}
+
+fn keeps_the_joint(text: &str, a: usize, b: usize) -> BakedModel {
+    let pipeline = Pipeline::new();
+    let authored = bake_model(text).expect("the model reads");
+    assert!(
+        joined(&pipeline, &authored, a, b),
+        "the two join where the file puts them"
+    );
+    let identified = pipeline.identified_model(text);
+    assert!(
+        joined(&pipeline, &identified, a, b),
+        "the identification moved them apart: {:?} and {:?}",
+        translation(&identified, a),
+        translation(&identified, b)
+    );
+    identified
+}
+
+const MY_DOOR: &str = "0 FILE my-door.ldr
+0 !LDRAW_ORG Model
+1 47 -32 0 -5 1 0 0 0 1 0 0 0 1 60616a.dat
+1 0 25 70 -16.75 1 0 0 0 0 -1 0 1 0 6141.dat
+";
+
+#[test]
+fn a_round_plate_on_a_door_handle_s_quarter_ldu_stud_keeps_its_seat() {
+    let identified = keeps_the_joint(MY_DOOR, 1, 0);
+
+    assert_eq!(translation(&identified, 1)[2], 16.75);
+}
+
+const MY_BALL_JOINT: &str = "0 FILE my-ball-joint.ldr
+0 !LDRAW_ORG Model
+1 29 -70 -24 30 -1 0 0 0 1 0 0 0 -1 3005.dat
+1 29 -70 -48 30 -1 0 0 0 1 0 0 0 -1 3005.dat
+1 4 -70 -57.25 30 -1 0 0 0 1 0 0 0 -1 32474.dat
+";
+
+#[test]
+fn a_ball_joint_seated_9_25_ldu_above_its_brick_keeps_its_seat() {
+    keeps_the_joint(MY_BALL_JOINT, 2, 1);
+}
+
+const MY_WING: &str = "0 FILE my-wing.ldr
+0 !LDRAW_ORG Model
+1 6 -150 -232 50 -1 0 0 0 1 0 0 0 -1 6541.dat
+1 19 -274.9 -122 60 0 -1 0 -1 0 0 0 0 -1 my-fan.ldr
+0 FILE my-fan.ldr
+0 !LDRAW_ORG Model
+1 0 100 -124.9 0 0 -0.781 0.625 0 -0.625 -0.781 1 0 0 2780.dat
+";
+
+#[test]
+fn a_fan_placed_an_exact_tenth_off_keeps_its_turned_pin_in_the_brick_s_hole_and_moves_onto_whole_ldu_with_nothing_to_join(
+) {
+    keeps_the_joint(MY_WING, 1, 0);
+
+    let alone = MY_WING.replace("1 6 -150 -232 50 -1 0 0 0 1 0 0 0 -1 6541.dat\n", "");
+    let identified = Pipeline::new().identified_model(&alone);
+    assert_eq!(translation(&identified, 0)[0], -150.1);
+}
+
+const MY_CRANE: &str = "0 FILE my-crane.ldr
+0 !LDRAW_ORG Model
+1 0 25 48 -96 0 -1 0 -0.8 0 -0.6 0.6 0 -0.8 41677.dat
+1 71 15 48 -96 0 0 -1 -0.8 0.6 0 0.6 0.8 0 32123a.dat
+1 71 -25 32 -96 1 0 0 0 0.6 -0.8 0 0.8 0.6 my-boom.ldr
+0 FILE my-boom.ldr
+0 !LDRAW_ORG Model
+1 71 25 9.6 -12.8 1 0 0 0 0 -1 0 1 0 4519.dat
+";
+
+#[test]
+fn an_axle_in_a_3_4_5_frame_stays_in_the_liftarm_and_bush_its_frame_puts_it_through() {
+    keeps_the_joint(MY_CRANE, 2, 0);
+    keeps_the_joint(MY_CRANE, 2, 1);
+}
+
+const MY_CRANE_ARM: &str = "0 FILE my-crane-arm.ldr
+0 !LDRAW_ORG Model
+1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 2780.dat
+1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat
+";
+
+#[test]
+fn a_liftarm_printed_beside_its_turned_pin_keeps_the_pin_in_its_hole() {
+    keeps_the_joint(MY_CRANE_ARM, 1, 0);
 }

@@ -44,6 +44,7 @@ import {
   submodelTreeFits,
   type CompilerVehicles,
   type InferredConnectorRecords,
+  type KeptAuthored,
   type LibraryBakePart,
   type MalformedFinding,
   type PrimitiveConnectorTable,
@@ -234,7 +235,10 @@ export interface CompiledGlb {
   readonly source: CompiledSource;
 }
 
-export type ModelBake = Omit<BakedModel, "status" | "recordedParts" | "resumedParts" | "phases">;
+export type ModelBake = Omit<
+  BakedModel,
+  "status" | "recordedParts" | "resumedParts" | "phases" | "keptAuthored"
+>;
 
 export type PlacementBake = Omit<ModelBake, "studCover" | "glyph" | "glyphIssue">;
 
@@ -353,6 +357,7 @@ function joinedShards(
     phases: _phases,
     glyph: _glyph,
     glyphIssue: _glyphIssue,
+    keptAuthored: _keptAuthored,
     ...bake
   } = primary;
   const { studs } = primary.studCover;
@@ -452,6 +457,7 @@ interface BakeRounds {
   readonly phases: BakePhases | null;
   readonly coverPhases: BakePhases | null;
   readonly placedAt: number | null;
+  readonly keptAuthored: KeptAuthored | null;
 }
 
 interface CustomCandidate {
@@ -614,10 +620,11 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const read = this.compiler.readModel(job.text, {
+    const identification = {
       omrAuthoringIdentification: true,
       authoredPoseParts: trackPoseParts(job.track),
-    });
+    };
+    const read = this.compiler.readModel(job.text, identification);
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -660,12 +667,25 @@ export class ModelImportEngine {
     const recordFiles = await spent.during("recordFetchMs", () =>
       this.recordFiles(read, assembled.drawn, officialOf, pinned),
     );
+    const keptPositions = <
+      Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">,
+    >(
+      shape: Shape,
+      keptAuthored: KeptAuthored | null,
+    ): Shape =>
+      keptAuthored === null || keptAuthored.line.length === 0
+        ? shape
+        : repositioned(
+            shape,
+            this.compiler.readModel(job.text, { ...identification, keptAuthored }),
+            assembled.drawn,
+          );
     const announce = async (placement: BakedModel): Promise<void> => {
       const loads = await loading.catch(() => null);
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
-        ...seatedShape(shape, placement),
+        ...seatedShape(keptPositions(shape, placement.keptAuthored), placement),
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
@@ -688,7 +708,7 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...seatedShape(assembled.result, baked.bake),
+      ...seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
       connectors,
       bake: baked.bake,
       track,
@@ -1049,6 +1069,7 @@ export class ModelImportEngine {
         phases: null,
         coverPhases: null,
         placedAt: null,
+        keptAuthored: null,
       };
     }
     const inputs: BakeInputs = {
@@ -1089,7 +1110,7 @@ export class ModelImportEngine {
       const primaryStarted = this.now();
       const placement = await this.bake(placementRequest, library, records);
       const placed = placement.outcome;
-      const seat = placed.status === "baked" ? seatOffsetOf(placed) : {};
+      const seat = placed.status === "baked" ? placementCarry(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
         return { request: seated, outcome: helper.bake(seated, library, records) };
@@ -1158,6 +1179,7 @@ export class ModelImportEngine {
               phases: null,
               coverPhases: null,
               placedAt: null,
+              keptAuthored: null,
             };
           case "need":
             throw new Error("a bake shard asked for files after the round that fetched them");
@@ -1187,6 +1209,7 @@ export class ModelImportEngine {
         phases: first.phases,
         coverPhases: cover?.phases ?? null,
         placedAt,
+        keptAuthored: first.keptAuthored,
       };
     }
     throw new Error(`bake closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
@@ -1612,9 +1635,38 @@ function seatedShape<Shape extends Pick<ImportResult, "matrices" | "partTransfor
   };
 }
 
-function seatOffsetOf(baked: BakedModel): Pick<BakeInputs, "seatOffset"> {
+function placementCarry(baked: BakedModel): Pick<BakeInputs, "seatOffset" | "keptAuthored"> {
   const offset = baked.lattice?.seatOffset;
-  return offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset };
+  const kept = baked.keptAuthored;
+  return {
+    ...(offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset }),
+    ...(kept === null || kept.line.length === 0 ? {} : { keptAuthored: kept }),
+  };
+}
+
+function repositioned<
+  Shape extends Pick<ImportResult, "matrices" | "partTransforms" | "submodels">,
+>(
+  shape: Shape,
+  read: Pick<ModelRead, "instanceTransform" | "submodelMatrix">,
+  drawnMask: Uint8Array,
+): Shape {
+  const matrices = new Float32Array(shape.matrices.length);
+  const partTransforms = new Float64Array(shape.partTransforms.length);
+  let drawn = 0;
+  for (let i = 0; i < drawnMask.length; i++) {
+    if (drawnMask[i] !== 1) continue;
+    const row = read.instanceTransform.subarray(i * MATRIX_FLOATS, (i + 1) * MATRIX_FLOATS);
+    partTransforms.set(row, drawn * MATRIX_FLOATS);
+    matrices.set(row, drawn * MATRIX_FLOATS);
+    drawn++;
+  }
+  return {
+    ...shape,
+    matrices,
+    partTransforms,
+    submodels: { ...shape.submodels, matrices: read.submodelMatrix },
+  };
 }
 
 function compiledGlb(

@@ -19,7 +19,7 @@ use brick_solid::seat::{RefusedSeat, StudIntrusion};
 use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
-use crate::request::Range;
+use crate::request::{KeptAuthored, Range};
 
 pub type Blobs = BTreeMap<&'static str, Range>;
 
@@ -174,6 +174,8 @@ pub enum Reply {
         glyph: Option<Range>,
         #[serde(skip_serializing_if = "Option::is_none")]
         glyph_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept_authored: Option<KeptAuthored>,
         phases: BakePhases,
         blobs: Blobs,
     },

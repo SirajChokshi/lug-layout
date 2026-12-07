@@ -12,7 +12,7 @@
         "printed": ["-20.25"],
         "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 4
+      "ruleVersion": 5
     },
     "blobs": {
       "instanceColor": [16,16],
@@ -40,7 +40,12 @@
   },
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
-    "request": {"authoredPoseParts":["74746"],"omrAuthoringIdentification":true,"op":"readModel"},
+    "request": {
+      "authoredPoseParts": ["74746"],
+      "keptAuthored": {"axis":[2],"line":[1],"lineKind":["placement"]},
+      "omrAuthoringIdentification": true,
+      "op": "readModel"
+    },
     "segments": {"source":[0,492]}
   }
 }

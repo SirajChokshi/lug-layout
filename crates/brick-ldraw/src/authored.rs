@@ -2,9 +2,8 @@ use crate::ldraw::PrintedDecimal;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-pub const AUTHORED_RULE_VERSION: u32 = 4;
+pub const AUTHORED_RULE_VERSION: u32 = 5;
 
-const WHOLE_RESIDUAL_PER_LDU: i128 = 20;
 const DUST_RESIDUAL_TENTHS: i128 = 3;
 const TENTHS_PER_LDU: i128 = 10;
 const FINE_GRID_MIN_PRINTED_DECIMALS: u32 = 2;
@@ -83,12 +82,6 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExactPrints {
-    FollowDistance,
-    KeepAsPrinted,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Authored {
     SixteenthStep(Rational),
     Identified {
@@ -108,34 +101,28 @@ impl Authored {
     }
 }
 
-pub fn identify_authored(
-    printed: Option<PrintedDecimal>,
-    value: f64,
-    exact: ExactPrints,
-) -> Authored {
+pub fn identify_authored(printed: Option<PrintedDecimal>, value: f64) -> Authored {
     match printed {
-        Some(decimal) => authored_decimal(decimal, exact).unwrap_or(Authored::Unidentified),
-        None => authored_float(value, exact).unwrap_or(Authored::Unidentified),
+        Some(decimal) => authored_decimal(decimal).unwrap_or(Authored::Unidentified),
+        None => authored_float(value).unwrap_or(Authored::Unidentified),
     }
 }
 
-fn authored_decimal(decimal: PrintedDecimal, exact: ExactPrints) -> Option<Authored> {
+fn authored_decimal(decimal: PrintedDecimal) -> Option<Authored> {
     let printed = Rational {
         numerator: decimal.units,
         denominator: 10i128.checked_pow(decimal.scale)?,
     };
-    let follows_distance = exact == ExactPrints::FollowDistance;
     let dust = within_dust(printed)?;
     if let Some(steps) = decimal_sixteenths(decimal.units, decimal.scale).ok()? {
-        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some() && follows_distance) {
+        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some()) {
             return Some(step);
         }
     }
-    let one_decimal = decimal.scale < FINE_GRID_MIN_PRINTED_DECIMALS;
-    if let Some(whole) = dust.filter(|_| follows_distance || !one_decimal) {
+    if let Some(whole) = dust {
         return Some(whole);
     }
-    if one_decimal {
+    if decimal.scale < FINE_GRID_MIN_PRINTED_DECIMALS {
         return Some(Authored::Unidentified);
     }
     let bound = print_bound(decimal.scale)?;
@@ -160,30 +147,14 @@ fn authored_decimal(decimal: PrintedDecimal, exact: ExactPrints) -> Option<Autho
     Some(Authored::Unidentified)
 }
 
-fn authored_float(value: f64, exact: ExactPrints) -> Option<Authored> {
-    let exact_value = exact_float(value)?;
-    let follows_distance = exact == ExactPrints::FollowDistance;
-    let dust = within_dust(exact_value)?;
+fn authored_float(value: f64) -> Option<Authored> {
+    let dust = within_dust(exact_float(value)?)?;
     if let Some(steps) = sixteenths(value) {
-        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some() && follows_distance) {
+        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some()) {
             return Some(step);
         }
     }
-    let whole = if follows_distance {
-        dust
-    } else {
-        within_whole(exact_value)?
-    };
-    Some(whole.unwrap_or(Authored::Unidentified))
-}
-
-fn within_whole(printed: Rational) -> Option<Option<Authored>> {
-    let (steps, offset) = nearest(printed, AuthoredGrid::Whole)?;
-    if offset.checked_mul(WHOLE_RESIDUAL_PER_LDU)? <= printed.denominator {
-        Some(Some(identified(printed, AuthoredGrid::Whole, steps)?))
-    } else {
-        Some(None)
-    }
+    Some(dust.unwrap_or(Authored::Unidentified))
 }
 
 fn kept_sixteenth(steps: i128, within_dust: bool) -> Option<Authored> {

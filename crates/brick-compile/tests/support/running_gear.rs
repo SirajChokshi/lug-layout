@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use brick_compile::bake::ModelBaker;
 use brick_compile::bake::VehiclesError;
 use brick_compile::compile::stud_primitives_from_table;
+use brick_compile::kept_joints::keep_authored_joints;
 use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand, Vehicle};
 use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, ModelInstance};
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance};
 use brick_ldraw::Library;
 use serde_json::Value;
 
@@ -129,7 +130,7 @@ impl Pipeline {
         stud_primitives_from_table(&self.table).expect("stud primitives")
     }
 
-    fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
+    pub fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
         let mut extractor = ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
@@ -181,15 +182,27 @@ impl Pipeline {
     }
 
     pub fn identified_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
+        self.vehicles_of(&self.identified_model(text).instances)
+    }
+
+    pub fn identified_model(&self, text: &str) -> BakedModel {
         let identified = BakeOptions {
             omr_authoring_identification: true,
             ..BakeOptions::default()
         };
-        self.vehicles_of(
-            &bake_model_with(text, identified)
-                .expect("the model reads")
-                .instances,
+        let authored = bake_model(text).expect("the model reads");
+        let faces = self.faces(&authored.instances);
+        let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
+        let kept = keep_authored_joints(text, &identified, &vec![true; drawn.len()], &drawn)
+            .expect("the authored joints are kept");
+        bake_model_with(
+            text,
+            BakeOptions {
+                kept_authored: kept,
+                ..identified
+            },
         )
+        .expect("the model reads")
     }
 
     fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {

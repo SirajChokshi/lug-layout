@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::authored::{identify_authored, is_signed_permutation, Authored, ExactPrints, Rational};
+use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, Header, Line, PrintedDecimal};
 use brick_math::affine::Affine;
+use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 const MAX_SUBMODEL_DEPTH: usize = 32;
 pub const MODEL_ROOT: i64 = -1;
@@ -13,12 +14,21 @@ const PART_FILE_EXTENSION: &str = ".dat";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
+const EXACT_PRINT_DECIMALS: u32 = 2;
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions {
     pub omr_authoring_identification: bool,
     pub authored_pose_parts: BTreeSet<String>,
+    pub kept_authored: BTreeSet<AuthoredCoordinate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AuthoredCoordinate {
+    pub kind: AuthoredLineKind,
+    pub line: usize,
+    pub axis: u8,
 }
 
 pub fn pose_part_key(reference: &str) -> String {
@@ -30,7 +40,7 @@ pub fn pose_part_key(reference: &str) -> String {
         .to_owned()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AuthoredLineKind {
     Instance,
     Placement,
@@ -49,6 +59,19 @@ impl AuthoredLineKind {
 pub enum AuthoredPrinted {
     Decimal(PrintedDecimal),
     Float(f64),
+}
+
+impl AuthoredPrinted {
+    pub fn exact(&self) -> bool {
+        match *self {
+            AuthoredPrinted::Decimal(decimal) => {
+                decimal.scale < EXACT_PRINT_DECIMALS
+                    || decimal_sixteenths(decimal.units, decimal.scale)
+                        .is_ok_and(|steps| steps.is_some())
+            }
+            AuthoredPrinted::Float(value) => sixteenths(value).is_some(),
+        }
+    }
 }
 
 impl std::fmt::Display for AuthoredPrinted {
@@ -119,6 +142,24 @@ impl From<Rational> for RationalText {
 const UNIDENTIFIED_GRID: &str = "unidentified";
 
 impl AuthoredIdentification {
+    pub fn moved(&self) -> impl Iterator<Item = AuthoredCoordinate> + '_ {
+        self.moved_rows().map(|(coordinate, _)| coordinate)
+    }
+
+    pub fn moved_rows(&self) -> impl Iterator<Item = (AuthoredCoordinate, &AuthoredRow)> + '_ {
+        self.rows.iter().filter_map(|row| match row.outcome {
+            Authored::Identified { residual, .. } if residual.numerator != 0 => Some((
+                AuthoredCoordinate {
+                    kind: row.kind,
+                    line: row.line,
+                    axis: row.axis,
+                },
+                row,
+            )),
+            _ => None,
+        })
+    }
+
     pub fn columns(&self, drawn_instance: impl Fn(usize) -> Option<usize>) -> AuthoredColumns {
         let line_of = |kind: AuthoredLineKind, line: usize| match kind {
             AuthoredLineKind::Instance => drawn_instance(line),
@@ -401,16 +442,14 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             .iter()
             .map(|part| pose_part_key(part))
             .collect(),
+        kept_authored: options.kept_authored,
         ..WalkOutput::default()
     };
-    let (holds_turned, turned_within) = turned_frames(&sections, &index);
     walk(
         &Walk {
             sections: &sections,
             index: &index,
             names: &names,
-            holds_turned: &holds_turned,
-            turned_within: &turned_within,
         },
         0,
         &Affine::IDENTITY,
@@ -427,6 +466,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         loose,
         authored,
         authored_pose_parts: _,
+        kept_authored: _,
     } = out;
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
@@ -478,6 +518,7 @@ struct WalkOutput {
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
     authored_pose_parts: BTreeSet<String>,
+    kept_authored: BTreeSet<AuthoredCoordinate>,
 }
 
 impl WalkOutput {
@@ -488,7 +529,6 @@ impl WalkOutput {
         kind: AuthoredLineKind,
         line: usize,
         keeps_pose: bool,
-        exact: ExactPrints,
     ) -> Affine {
         let Some(authored) = self.authored.as_mut() else {
             return *line_matrix;
@@ -504,7 +544,15 @@ impl WalkOutput {
         let mut identified = *line_matrix;
         for (axis, (&entry, &decimal)) in TRANSLATION_ENTRIES.iter().zip(printed).enumerate() {
             let authored_value = line_matrix.m[entry];
-            let outcome = identify_authored(decimal, authored_value, exact);
+            let outcome = if self.kept_authored.contains(&AuthoredCoordinate {
+                kind,
+                line,
+                axis: axis as u8,
+            }) {
+                Authored::Unidentified
+            } else {
+                identify_authored(decimal, authored_value)
+            };
             if let Some(value) = outcome.value() {
                 identified.m[entry] = value.to_f64();
             }
@@ -529,46 +577,6 @@ struct Walk<'a> {
     sections: &'a [Section],
     index: &'a HashMap<&'a str, usize>,
     names: &'a [String],
-    holds_turned: &'a [bool],
-    turned_within: &'a [bool],
-}
-
-fn turned(matrix: &Affine) -> bool {
-    !is_signed_permutation(ROTATION_ENTRIES.map(|entry| matrix.m[entry]))
-}
-
-fn turned_frames(sections: &[Section], index: &HashMap<&str, usize>) -> (Vec<bool>, Vec<bool>) {
-    let holds_turned: Vec<bool> = sections
-        .iter()
-        .map(|section| {
-            !section.is_part()
-                && section
-                    .lines
-                    .iter()
-                    .any(|line| matches!(line, Line::Subfile { matrix, .. } if turned(matrix)))
-        })
-        .collect();
-    let mut turned_within = holds_turned.clone();
-    let mut spreading = true;
-    while spreading {
-        spreading = false;
-        for (at, section) in sections.iter().enumerate() {
-            if turned_within[at] || section.is_part() {
-                continue;
-            }
-            let places_turned = section.lines.iter().any(|line| match line {
-                Line::Subfile { reference, .. } => index
-                    .get(reference.as_str())
-                    .is_some_and(|&child| !sections[child].is_part() && turned_within[child]),
-                _ => false,
-            });
-            if places_turned {
-                turned_within[at] = true;
-                spreading = true;
-            }
-        }
-    }
-    (holds_turned, turned_within)
 }
 
 impl Walk<'_> {
@@ -612,7 +620,6 @@ fn walk(
     if current.has_geometry() {
         *out.loose.entry(section).or_default() += 1;
     }
-    let frame_turned = turned(matrix);
     model.open(open, section)?;
     for line in &current.lines {
         let Line::Subfile {
@@ -639,23 +646,12 @@ fn walk(
             (AuthoredLineKind::Instance, out.instances.len())
         };
         let keeps_pose = !placement && out.authored_pose_parts.contains(&pose_part_key(reference));
-        let places_turned = placement
-            && model
-                .index
-                .get(reference.as_str())
-                .is_some_and(|&child| model.turned_within[child]);
-        let exact = if frame_turned || model.holds_turned[section] || places_turned {
-            ExactPrints::KeepAsPrinted
-        } else {
-            ExactPrints::FollowDistance
-        };
         let line_matrix = out.identified_line(
             line_matrix,
             printed_translation,
             kind,
             line_index,
             keeps_pose,
-            exact,
         );
         let child_matrix = matrix.then(&line_matrix);
         match model.index.get(reference.as_str()) {
@@ -748,15 +744,12 @@ pub fn model_part_uses(source: &str) -> Result<Vec<PartUse>, ModelError> {
         return Err(ModelError::Empty);
     }
     let index = section_index(&names);
-    let (holds_turned, turned_within) = turned_frames(&sections, &index);
     let mut out = PartUses::default();
     walk_uses(
         &Walk {
             sections: &sections,
             index: &index,
             names: &names,
-            holds_turned: &holds_turned,
-            turned_within: &turned_within,
         },
         0,
         INHERIT_COLOR,
@@ -814,7 +807,6 @@ fn walk_uses(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 
     const CRITIC_GAP_PROBE: &str = "0 FILE critic-gap.ldr
 0 Critic gap probe
@@ -925,6 +917,7 @@ mod tests {
     const OMR: BakeOptions = BakeOptions {
         omr_authoring_identification: true,
         authored_pose_parts: BTreeSet::new(),
+        kept_authored: BTreeSet::new(),
     };
 
     fn part_line(x: &str, rotation: &str) -> String {
@@ -1101,64 +1094,44 @@ mod tests {
         );
     }
 
-    fn translation(instance: &ModelInstance) -> [f64; 3] {
-        [
-            instance.matrix.m[3],
-            instance.matrix.m[7],
-            instance.matrix.m[11],
-        ]
-    }
-
-    fn within_representation(actual: [f64; 3], expected: [f64; 3]) -> bool {
-        actual
-            .iter()
-            .zip(expected)
-            .all(|(a, e)| (a - e).abs() < 1e-9)
-    }
-
     #[test]
-    fn an_exact_print_that_places_a_frame_holding_turned_lines_keeps_its_pin_in_the_hole_it_was_authored_in(
+    fn a_kept_coordinate_stays_as_authored_and_is_recorded_unidentified_while_its_line_s_other_axes_are_identified(
     ) {
-        let wing = "0 FILE my-wing.ldr\n0 !LDRAW_ORG Model\n1 7 -150 -22 30 1 0 0 0 1 0 0 0 1 6541.dat\n1 19 -274.9 -122 60 0 -1 0 -1 0 0 0 0 -1 my-fan.ldr\n0 FILE my-fan.ldr\n0 !LDRAW_ORG Model\n1 0 0 0 0 0 0 1 0 1 0 -1 0 0 3737.dat\n1 0 -100 -124.9 30 0 0.781 0.625 0 -0.625 0.781 1 0 0 6558.dat\n";
-        let baked = bake_model_with(wing, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
-        let [brick, axle, pin] = [0, 1, 2].map(|i| translation(&baked.instances[i]));
+        let source =
+            "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 4 40.25 0 0.25 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let options = BakeOptions {
+            kept_authored: BTreeSet::from([AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 2,
+            }]),
+            ..OMR
+        };
+        let baked = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        let columns = authored.columns(Some);
 
-        assert!(within_representation(pin, brick), "{pin:?} {brick:?}");
-        assert_eq!(axle[0], -274.9);
-
-        let unturned = wing.replace(
-            "1 0 -100 -124.9 30 0 0.781 0.625 0 -0.625 0.781 1 0 0 6558.dat",
-            "1 0 -100 -124.9 30 0 0 1 0 1 0 -1 0 0 6558.dat",
+        assert_eq!(
+            [
+                baked.instances[0].matrix.m[3],
+                baked.instances[0].matrix.m[11]
+            ],
+            [40.0, -0.25]
         );
-        let baked = bake_model_with(&unturned, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
-        assert_eq!(translation(&baked.instances[1])[0], -275.0);
-    }
-
-    #[test]
-    fn exact_prints_in_a_turned_frame_keep_an_axle_on_the_whole_ldu_its_3_4_5_frame_puts_it_on() {
-        let crane = "0 FILE my-crane.ldr\n0 !LDRAW_ORG Model\n1 71 -25 32 -96 1 0 0 0 0.6 -0.8 0 0.8 0.6 my-boom.ldr\n0 FILE my-boom.ldr\n0 !LDRAW_ORG Model\n1 71 25 9.6 -12.8 1 0 0 0 0 -1 0 1 0 4519.dat\n1 71 25 -10.4 -12.8 1 0 0 0 0 -1 0 1 0 4519.dat\n";
-        let baked = bake_model_with(crane, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
-        let axles = [0, 1].map(|i| translation(&baked.instances[i]));
-
-        assert!(
-            within_representation(axles[0], [0.0, -48.0, 96.0])
-                && within_representation(axles[1], [0.0, -36.0, 112.0]),
-            "{axles:?}"
+        assert_eq!(
+            (columns.axis, columns.grid),
+            (vec![0, 2], vec!["whole", "unidentified"])
         );
-    }
-
-    #[test]
-    fn an_exact_print_beside_a_turned_line_keeps_the_hole_the_turned_pin_passes_through() {
-        let arm = "0 FILE my-crane-arm.ldr\n0 !LDRAW_ORG Model\n1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 6558.dat\n1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat\n";
-        let baked = bake_model_with(arm, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
-        let [pin, liftarm] = [0, 1].map(|i| translation(&baked.instances[i]));
-
-        assert_eq!([liftarm[0], liftarm[2]], [216.9375, -26.9375]);
-        assert!(
-            [0, 2]
-                .iter()
-                .all(|&axis| (liftarm[axis] - pin[axis]).abs() <= IDENTIFY_ACCEPTED_LDU),
-            "{pin:?} {liftarm:?}"
+        assert_eq!(
+            authored.moved().collect::<Vec<_>>(),
+            vec![AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }]
         );
     }
 

@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use brick_compile::vehicle::RailHeadBand;
+use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind};
 use brick_ldraw::Lod;
 use brick_solid::cover::CoverShard;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub type Range = (usize, usize);
 
@@ -61,6 +62,8 @@ pub enum Operation {
         omr_authoring_identification: bool,
         #[serde(default)]
         authored_pose_parts: Vec<String>,
+        #[serde(default)]
+        kept_authored: Option<KeptAuthored>,
     },
     ReadStudio {},
     ReadBlueBrick {},
@@ -101,6 +104,8 @@ pub enum Operation {
         omr_authoring_identification: bool,
         #[serde(default)]
         authored_pose_parts: Vec<String>,
+        #[serde(default)]
+        kept_authored: Option<KeptAuthored>,
         #[serde(default)]
         glyph: bool,
         #[serde(default)]
@@ -194,5 +199,46 @@ impl VehicleInputs {
                     .with_tightest_curve(rail.tightest_curve_ldu)
             })
             .collect()
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeptAuthored {
+    pub line: Vec<usize>,
+    pub line_kind: Vec<String>,
+    pub axis: Vec<u8>,
+}
+
+impl KeptAuthored {
+    pub fn coordinates(&self) -> Result<BTreeSet<AuthoredCoordinate>, String> {
+        if self.line_kind.len() != self.line.len() || self.axis.len() != self.line.len() {
+            return Err("keptAuthored's columns differ in length".to_string());
+        }
+        self.line
+            .iter()
+            .zip(&self.line_kind)
+            .zip(&self.axis)
+            .map(|((&line, kind), &axis)| {
+                let kind = [AuthoredLineKind::Instance, AuthoredLineKind::Placement]
+                    .into_iter()
+                    .find(|known| known.name() == kind)
+                    .ok_or_else(|| format!("keptAuthored names an unknown line kind {kind}"))?;
+                Ok(AuthoredCoordinate { kind, line, axis })
+            })
+            .collect()
+    }
+}
+
+impl From<&BTreeSet<AuthoredCoordinate>> for KeptAuthored {
+    fn from(kept: &BTreeSet<AuthoredCoordinate>) -> Self {
+        KeptAuthored {
+            line: kept.iter().map(|coordinate| coordinate.line).collect(),
+            line_kind: kept
+                .iter()
+                .map(|coordinate| coordinate.kind.name().to_string())
+                .collect(),
+            axis: kept.iter().map(|coordinate| coordinate.axis).collect(),
+        }
     }
 }

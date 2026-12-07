@@ -10,6 +10,7 @@ use brick_compile::compile::{
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
+use brick_compile::kept_joints::keep_authored_joints;
 use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
@@ -904,7 +905,7 @@ fn run(args: &Args) -> Result<(), String> {
         let (text, applied_errata) =
             apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
                 .map_err(|e| format!("{name}: {e}"))?;
-        let baked = bake_model_with(&text, options).map_err(|e| format!("{file}: {e}"))?;
+        let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         let mut not_drawn: Vec<Value> = Vec::new();
         let mut used: HashSet<String> = HashSet::new();
@@ -1048,6 +1049,27 @@ fn run(args: &Args) -> Result<(), String> {
         let drawn_shapes: Vec<&LatticeShape> = instance_global_parts
             .iter()
             .map(|&index| &shapes[index])
+            .collect();
+        let drawn_mask: Vec<bool> = baked.instances.iter().map(is_drawn).collect();
+        let kept = keep_authored_joints(&text, &options, &drawn_mask, &drawn_faces)
+            .map_err(|e| format!("{file}: {e}"))?;
+        let baked = if kept.is_empty() {
+            baked
+        } else {
+            bake_model_with(
+                &text,
+                BakeOptions {
+                    kept_authored: kept,
+                    ..options
+                },
+            )
+            .map_err(|e| format!("{file}: {e}"))?
+        };
+        let drawn: Vec<ModelInstance> = baked
+            .instances
+            .iter()
+            .filter(|instance| is_drawn(instance))
+            .cloned()
             .collect();
         let seated = baker
             .seated(&drawn, &drawn_shapes)

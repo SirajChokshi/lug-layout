@@ -610,6 +610,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
             "op": "readModel",
             "omrAuthoringIdentification": true,
             "authoredPoseParts": ["74746"],
+            "keptAuthored": { "line": [1], "lineKind": ["placement"], "axis": [2] },
         }),
         &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
         None,

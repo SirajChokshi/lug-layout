@@ -20,6 +20,7 @@
     },
     "glyph": [0,113],
     "instances": 3,
+    "keptAuthored": {"axis":[],"line":[],"lineKind":[]},
     "lattice": {
       "aabb": {"max":[40.0,56.0,20.0],"min":[-40.0,0.0,-20.0]},
       "phase": [10,10],
