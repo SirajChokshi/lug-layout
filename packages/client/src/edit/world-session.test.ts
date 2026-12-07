@@ -32,6 +32,7 @@ import {
   worldManifest,
   worldShards,
   worldShardsV1,
+  type ConsistRecordV1,
   type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
@@ -87,6 +88,7 @@ import type {
   IWorldSession,
   KitContents,
   WorldImportCredit,
+  ModelFileInput,
   ModelFileOutcome,
   PlanContents,
   PlanOpening,
@@ -118,6 +120,7 @@ class StubSceneBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
@@ -218,6 +221,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  placedImports(): ReadonlyArray<string> {
+    return [];
+  }
+
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;
@@ -262,12 +269,16 @@ class BaseplateWorld implements IEditedWorld {
 
   selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [], imported: [] } };
+    return { ok: true, value: { placements, track: [], placed: [], imported: [], trainsLeft: [] } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
+  }
+
+  trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {
+    return consists.map((consist) => consist.ref);
   }
 
   async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
@@ -292,6 +303,33 @@ class BaseplateWorld implements IEditedWorld {
 
   worldName(): string {
     throw new Error("this test names no plan sheet");
+  }
+}
+
+const MY_WAGONS_TRAIN = "my-container-and-tank-wagons.ldr";
+const LEFT_BEHIND = `Train left behind: ${MY_WAGONS_TRAIN} (a kit carries parts and track only)`;
+const MY_SIGNAL_HUT: ModelFileInput = {
+  name: "my-signal-hut.ldr",
+  bytes: new TextEncoder().encode(
+    [
+      "0 My signal hut, a user's own model",
+      "0 Name: my-signal-hut.ldr",
+      "0 Author: lug-layout test",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+    ].join("\n"),
+  ),
+};
+
+class YardWorld extends BaseplateWorld {
+  override selectionContents(): Decoded<KitContents> {
+    const read = super.selectionContents();
+    return read.ok ? { ok: true, value: { ...read.value, trainsLeft: [MY_WAGONS_TRAIN] } } : read;
+  }
+
+  override async addImportedModel(): Promise<ModelFileOutcome> {
+    return { kind: "added", item: "import:my-signal-hut" };
   }
 }
 
@@ -862,7 +900,24 @@ function worldWritesOnFullDisk(
 
 class HeldSheetSetRepository extends FailingSaveRepository {
   failSheetSets = false;
+  holdSaves = false;
   private readonly held: Array<() => void> = [];
+  private readonly heldSaves: Array<() => void> = [];
+
+  override save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (!this.holdSaves) return super.save(id, change);
+    return new Promise((resolve, reject) => {
+      this.heldSaves.push(() => void super.save(id, change).then(resolve, reject));
+    });
+  }
+
+  savesHeld(): number {
+    return this.heldSaves.length;
+  }
+
+  finishSaves(): void {
+    for (const save of this.heldSaves.splice(0)) save();
+  }
 
   override putSheetSets(id: string, sets: unknown): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -907,9 +962,18 @@ async function sessionWithHeldSheetSets() {
   const assets = new CountingAssetCache();
   container.rebind(ASSET_CACHE).toConstantValue(assets);
   const session = container.get(WORLD_SESSION);
-  await session.start(new BaseplateWorld(), "test");
+  const edited = new BaseplateWorld();
+  await session.start(edited, "test");
   expect(session.view().unsavedEdits).toBe(false);
-  return { session, repository, saves, assets, sheetSets: container.get(SHEET_SETS) };
+  return {
+    session,
+    repository,
+    saves,
+    assets,
+    edited,
+    camera: container.get(EDITOR_CAMERA),
+    sheetSets: container.get(SHEET_SETS),
+  };
 }
 
 function deleteDatabase(factory: IDBFactory, name: string): Promise<void> {
@@ -955,6 +1019,62 @@ describe("print sheet sets", () => {
     expect(session.view().world?.save).toBe("saved");
     expect(saves.announced).toEqual(["world-1"]);
   });
+
+  it.each<
+    readonly [
+      string,
+      (held: Awaited<ReturnType<typeof sessionWithHeldSheetSets>>) => Promise<void>,
+      boolean,
+      { readonly whileSaving: boolean; readonly afterSave: boolean; readonly save: string },
+    ]
+  >([
+    [
+      "a placement it stores",
+      async ({ session, edited }) => session.placementsEdited(edited.place(0)),
+      false,
+      { whileSaving: true, afterSave: false, save: "saved" },
+    ],
+    [
+      "a placement it fails to store",
+      async ({ session, edited }) => session.placementsEdited(edited.place(0)),
+      true,
+      { whileSaving: true, afterSave: true, save: "failed" },
+    ],
+    [
+      "only a moved camera",
+      async ({ session, camera }) => {
+        camera.orbit(5, 0);
+        session.pollCamera();
+        await vi.advanceTimersByTimeAsync(500);
+      },
+      false,
+      { whileSaving: false, afterSave: false, save: "saved" },
+    ],
+  ])(
+    "settling while a save carrying %s is in flight, keep the world unsaved exactly while that save holds edits it hasn't stored",
+    async (_carrying, startSave, fails, expected) => {
+      const held = await sessionWithHeldSheetSets();
+      const { session, repository, saves, sheetSets } = held;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      repository.holdSaves = true;
+      await startSave(held);
+      await vi.waitFor(() => expect(repository.savesHeld()).toBe(1));
+
+      sheetSets.add("plan-0");
+      repository.settle();
+      await vi.waitFor(() => expect(saves.announced).toEqual(["world-1"]));
+      const whileSaving = session.view().unsavedEdits;
+      repository.failSaves = fails;
+      repository.finishSaves();
+      await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+
+      expect({
+        whileSaving,
+        afterSave: session.view().unsavedEdits,
+        save: session.view().world?.save,
+      }).toEqual(expected);
+    },
+  );
 
   it("free the cached part files and are stored on a second try when the site's storage is full, telling other tabs once", async () => {
     const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
@@ -2852,7 +2972,10 @@ describe("plan files", () => {
     ]);
 
     const importOpensBefore = indexedDb.opens(IMPORT_DATABASE);
-    const opened = await session.openPlan(repository.packPlanArchive(planCarrying(files)));
+    const opened = await session.openPlan({
+      name: "my-plan.brrplan.zip",
+      bytes: repository.packPlanArchive(planCarrying(files)),
+    });
     const importOpensToLookUp = edited.importOpensWhenPlaced - importOpensBefore;
     const importOpensToStore = indexedDb.opens(IMPORT_DATABASE) - edited.importOpensWhenPlaced;
     const stored = await Promise.all(files.map((file) => repository.importedFile(file.sha256)));
@@ -3725,7 +3848,7 @@ describe("kits", () => {
     expect({ withNotes, notesError }).toEqual({
       withNotes: false,
       notesError:
-        "adding the kit failed: a kit holds parts and track only, and the file also holds trains or notes",
+        "adding the kit failed: a kit holds parts and track only, and the file also holds notes",
     });
     expect(added.map(({ name, library }) => [name, library])).toEqual([
       ["Show", "club"],
@@ -3734,5 +3857,58 @@ describe("kits", () => {
     ]);
     expect(session.view().kits.map(({ name }) => name)).toEqual(["Show", "Two plates"]);
     expect((await repository.kits()).map(({ name }) => name)).toEqual(["Show", "Two plates"]);
+  });
+
+  it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
+    edited.place(0);
+    const shards = worldShards([PLATE], []);
+    const plainKit = repository.packArchive({
+      manifest: worldManifest(SHOW, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      credits: "credits",
+      imports: [],
+    });
+    await session.saveKit("Yard", "personal");
+    const [kit] = session.view().kits;
+    if (!kit) throw new Error("the kit wasn't saved");
+    const notes: Array<readonly [string, string | null, string | null]> = [];
+    const afterSavingTheYard = async (action: string, next: () => Promise<unknown>) => {
+      await session.saveKit("Yard", "personal");
+      const noted = session.view().fileNote;
+      await next();
+      notes.push([action, noted, session.view().fileNote]);
+    };
+
+    await afterSavingTheYard("placing a kit", () => session.placeKit(kit.id));
+    await afterSavingTheYard("downloading a kit", () => session.exportKit(kit.id));
+    await afterSavingTheYard("adding a kit file", () => session.addKitFile(plainKit));
+    await afterSavingTheYard("importing a model", () =>
+      session.addModelFile(MY_SIGNAL_HUT, "announce"),
+    );
+
+    expect(notes).toEqual([
+      ["placing a kit", LEFT_BEHIND, null],
+      ["downloading a kit", LEFT_BEHIND, null],
+      ["adding a kit file", LEFT_BEHIND, null],
+      ["importing a model", LEFT_BEHIND, null],
+    ]);
+  });
+
+  it("keeps a saved kit's note about the trains it left behind while a model import started before the save stores its file", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
+    edited.place(0);
+
+    const importing = session.addModelFile(MY_SIGNAL_HUT, "announce");
+    const saving = session.saveKit("Yard", "personal");
+    await Promise.all([importing, saving]);
+    await vi.waitFor(async () =>
+      expect(
+        (await repository.importNumbers([MY_SIGNAL_HUT.name])).get(MY_SIGNAL_HUT.name),
+      ).toHaveLength(1),
+    );
+
+    expect(session.view().fileNote).toBe(LEFT_BEHIND);
   });
 });

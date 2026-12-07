@@ -118,8 +118,8 @@ const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
 export interface RailPick {
-  readonly handle: ConsistHandle;
-  readonly t: number;
+  handle: ConsistHandle | null;
+  t: number;
 }
 
 export interface RailGhost {
@@ -146,7 +146,7 @@ export interface IRailYard {
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
   clear(): void;
-  pick(ray: Float64Array): RailPick | null;
+  pick(ray: Float64Array, out: RailPick): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   standingFootprints(): ReadonlyArray<VehicleFootprint>;
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
@@ -480,6 +480,8 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: stood };
     }
     const held = { model, reversed };
+    const uncoupled = this.uncoupledJoint(held, holder, end, rails);
+    if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
     const members = end === "rear" ? [...holder.members, held] : [held, ...holder.members];
     const head = end === "rear" ? standing.head : this.headAhead(standing.head, stood.lengthLdu);
     const coupledLabel = trainLabel(members);
@@ -497,6 +499,30 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: coupled };
     }
     return { kind: "couple", seat: coupled, holder: holder.handle, end, reversed };
+  }
+
+  private uncoupledJoint(
+    held: TrainMember,
+    holder: Parked,
+    end: CoupledEnd,
+    rails: RailTrack,
+  ): string | null {
+    const standing = trainLabel(holder.members);
+    const ahead = this.prepare(end === "rear" ? holder.members : [held], rails);
+    const behind = this.prepare(end === "rear" ? [held] : holder.members, rails);
+    if (typeof ahead === "string") return ahead;
+    if (typeof behind === "string") return behind;
+    const leading = ahead.vehicles.at(-1)?.couplers.rear ?? false;
+    const trailing = behind.vehicles[0]?.couplers.front ?? false;
+    const side = end === "rear" ? "behind" : "in front of";
+    if (end === "rear" ? !leading : !trailing) {
+      return `${standing} has no coupler at its ${end}, so ${held.model.label} can't couple ${side} it.`;
+    }
+    if (end === "rear" ? !trailing : !leading) {
+      const own = end === "rear" ? "front" : "rear";
+      return `${held.model.label} has no coupler at its ${own}, so it can't couple ${side} ${standing}.`;
+    }
+    return null;
   }
 
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null {
@@ -583,15 +609,23 @@ export class RailYard implements IRailYard {
     this.registerGear();
   }
 
-  pick(ray: Float64Array): RailPick | null {
-    let best: RailPick | null = null;
-    for (const parked of this.parked) {
-      const seat = parked.seat;
-      if (!seat) continue;
+  pick(ray: Float64Array, out: RailPick): boolean {
+    let best: ConsistHandle | null = null;
+    let bestT = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.parked.length; i++) {
+      const parked = this.parked[i];
+      const seat = parked?.seat;
+      if (!parked || !seat) continue;
       const t = this.partsHit(seat.solids, ray);
-      if (t < (best?.t ?? Number.POSITIVE_INFINITY)) best = { handle: parked.handle, t };
+      if (t < bestT) {
+        best = parked.handle;
+        bestT = t;
+      }
     }
-    return best;
+    if (best === null) return false;
+    out.handle = best;
+    out.t = bestT;
+    return true;
   }
 
   private partsHit(parts: PosedParts, ray: Float64Array): number {

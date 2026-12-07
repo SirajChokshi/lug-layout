@@ -21,7 +21,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardNodeMaterial,
-  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   SRGBColorSpace,
@@ -31,6 +30,7 @@ import {
   WebGPUCoordinateSystem,
   BufferGeometry,
   type Camera,
+  type Object3D,
   type DirectionalLight,
   type LineSegments,
   type Node,
@@ -834,6 +834,23 @@ it.each<ViewKind>(["3D view", "2D plan"])(
   },
 );
 
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws the hover outline in the %s, and hides it with the other overlays",
+  (view) => {
+    const backend = laidOut(view);
+    const plain = drawnScene(backend);
+    backend.setHoverBoxes([worldBox(0, 0, 40)]);
+    const hovered = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+
+    expect({ drawsMore: hovered.length > plain.length, hidden }).toEqual({
+      drawsMore: true,
+      hidden: plain,
+    });
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -854,10 +871,10 @@ const OPAQUE = 255;
 const TRANSLUCENT = 128;
 const TWO_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200);
 
-function stud(): StudPrimitiveAsset {
+function stud(size = 4): StudPrimitiveAsset {
   return {
     mesh: {
-      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 0, 4, 0),
+      positions: Float32Array.of(0, 0, 0, size, 0, 0, 0, size, 0),
       normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
       indices: Uint32Array.of(0, 1, 2),
     },
@@ -968,9 +985,15 @@ const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
   [0.5, 0, 0, 200, 0, -2, 0, 0, 0, 0, 1, 0],
 ];
 
-function handedChunk(): ChunkInstances {
+const HANDED_REBUILD_SHIFT_LDU = 20;
+
+function handedChunk(shiftX = 0): ChunkInstances {
   const count = HANDED_TRANSFORMS.length;
-  const matrices = Float32Array.from(HANDED_TRANSFORMS.flat());
+  const matrices = Float32Array.from(
+    HANDED_TRANSFORMS.flatMap((transform) =>
+      transform.map((value, i) => (i === TRANSLATION_X ? value + shiftX : value)),
+    ),
+  );
   return {
     originX: 0,
     originZ: 0,
@@ -1008,13 +1031,15 @@ function frontFacesOutward(geometry: BufferGeometry, matrix: Matrix4): boolean {
 
 function studMatrixOf(backend: ThreeSceneBackend, mesh: StudMesh, i: number): Matrix4 {
   const bases: StudBasisTable = backend["studBases"];
-  const basis = studBasisIndexOf(mesh.studBasisAndColorIndex.getX(i)) * STUD_BASIS_FLOATS;
+  const drawnBases = mesh.geometry.getAttribute("studBasisAndColorIndex");
+  const drawnTranslations = mesh.geometry.getAttribute("studTranslations");
+  const basis = studBasisIndexOf(drawnBases.getX(i)) * STUD_BASIS_FLOATS;
   const elements = Array.from(bases.columns.subarray(basis, basis + STUD_BASIS_FLOATS));
   return new Matrix4().fromArray([
     ...elements,
-    mesh.studTranslations.getX(i),
-    mesh.studTranslations.getY(i),
-    mesh.studTranslations.getZ(i),
+    drawnTranslations.getX(i),
+    drawnTranslations.getY(i),
+    drawnTranslations.getZ(i),
     1,
   ]);
 }
@@ -1038,7 +1063,7 @@ function inwardInstances(backend: ThreeSceneBackend): string[] {
 }
 
 it.each<ChunkTier>(["near", "mid"])(
-  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks, vehicles and the ghost",
+  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks as built and as rebuilt, vehicles and the ghost",
   (tier) => {
     const backend = edgeBackend();
     backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 20) }]);
@@ -1047,9 +1072,11 @@ it.each<ChunkTier>(["near", "mid"])(
     backend.setGhost(handedChunk());
 
     backend.forceTier(tier);
+    const built = inwardInstances(backend);
+    backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU));
 
     expect(drawnMeshes(backend).length).toBeGreaterThan(0);
-    expect(inwardInstances(backend)).toEqual([]);
+    expect({ built, rebuilt: inwardInstances(backend) }).toEqual({ built: [], rebuilt: [] });
   },
 );
 
@@ -1610,6 +1637,8 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
+  backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -1621,6 +1650,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1631,6 +1661,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1897,6 +1928,7 @@ interface Rebuild {
   readonly how: string;
   readonly prepare: (backend: ThreeSceneBackend) => void;
   readonly rebuild: (backend: ThreeSceneBackend) => void;
+  readonly fresh: (backend: ThreeSceneBackend) => void;
 }
 
 interface ChunkChange {
@@ -1945,32 +1977,44 @@ function studsAndPartsAt({ voxelized, moved, turned, joined }: ChunkChange): Chu
   };
 }
 
+function placedAs(change: ChunkChange): (backend: ThreeSceneBackend) => void {
+  return (backend) => backend.setChunk(1, studsAndPartsAt(change));
+}
+
 const REBUILDS: ReadonlyArray<Rebuild> = [
   {
     how: "its part meshes arrived",
     prepare: () => undefined,
     rebuild: (backend) =>
       backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
   {
     how: "a far model changed one placeable's flags",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, voxelized: true })),
+    rebuild: placedAs({ ...AS_PLACED, voxelized: true }),
+    fresh: placedAs({ ...AS_PLACED, voxelized: true }),
   },
   {
     how: "a later part and the first stud moved",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, moved: true })),
+    rebuild: placedAs({ ...AS_PLACED, moved: true }),
+    fresh: placedAs({ ...AS_PLACED, moved: true }),
   },
   {
     how: "a far-drawn part joined the group's last run",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, joined: true })),
+    rebuild: placedAs({ ...AS_PLACED, joined: true }),
+    fresh: placedAs({ ...AS_PLACED, joined: true }),
   },
   {
     how: "a stud turned in place",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, turned: true })),
+    rebuild: placedAs({ ...AS_PLACED, turned: true }),
+    fresh: placedAs({ ...AS_PLACED, turned: true }),
   },
   {
     how: "the tier changed after a deferred rebuild",
@@ -1979,6 +2023,10 @@ const REBUILDS: ReadonlyArray<Rebuild> = [
       backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
     },
     rebuild: (backend) => backend.forceTier("mid"),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
 ];
 
@@ -2030,27 +2078,72 @@ function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
   });
 }
 
-describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) => {
-  it.each([false, true])(
-    "creates every object of the rebuilt chunk during the rebuild, its meshes in creation order, with shadows %s",
-    (shadows) => {
-      const backend = edgeBackend();
-      castShadows(backend, shadows);
-      backend.forceTier("mid");
-      backend.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(backend);
-      const sentinel = new Object3D();
+function instancesText(
+  attribute: BufferAttribute | InterleavedBufferAttribute | null,
+  count: number,
+): string {
+  if (!attribute) return "none";
+  return Array.from({ length: count * attribute.itemSize }, (_, k) =>
+    attribute.getComponent(Math.floor(k / attribute.itemSize), k % attribute.itemSize),
+  ).join(",");
+}
 
-      rebuild(backend);
+function verticesText(geometry: BufferGeometry): string {
+  const position = geometry.getAttribute("position");
+  return Array.from({ length: position.count }, (_, i) =>
+    [position.getX(i), position.getY(i), position.getZ(i)].join(" "),
+  ).join(",");
+}
 
-      const record = placedRecord(backend);
-      const created: number[] = [];
-      record.group.traverse((object) => created.push(object.id));
-      const meshIds = record.group.children.slice(0, record.meshCount).map((mesh) => mesh.id);
-      expect({
-        allNewer: created.every((id) => id > sentinel.id),
-        meshesInCreationOrder: meshIds.every((id, i) => i === 0 || id > (meshIds[i - 1] ?? 0)),
-      }).toEqual({ allNewer: true, meshesInCreationOrder: true });
+function chunkRowText(row: Object3D): string {
+  const shown = row.visible ? "shown" : "hidden";
+  const looks = `edge ${edgeIdOf(row)}, shadows ${String(row instanceof Mesh && row.castShadow)}/${String(row instanceof Mesh && row.receiveShadow)}`;
+  if (row instanceof StudMesh) {
+    const count = row.geometry.instanceCount;
+    return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.geometry.getAttribute("studTranslations"), count)} bases ${instancesText(row.geometry.getAttribute("studBasisAndColorIndex"), count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  if (row instanceof ColorIndexedMesh) {
+    return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} coloured ${instancesText(row.instanceColor, row.count)} indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  return `${shown} ${row.type}`;
+}
+
+function drawnChunkRows(backend: ThreeSceneBackend): ReadonlyArray<ReadonlyArray<string>> {
+  return (["near", "mid", "far"] as const).map((tier) => {
+    backend.forceTier(tier);
+    return placedRecord(backend).group.children.map(chunkRowText);
+  });
+}
+
+const COARSE_STUD_SIZE = 8;
+
+function coarseStudBackend(): ThreeSceneBackend {
+  const backend = edgeBackend();
+  backend.setFarStuds([stud(COARSE_STUD_SIZE)]);
+  return backend;
+}
+
+const TIERINGS = [
+  { tiering: "tiered", backendOf: coarseStudBackend },
+  { tiering: "untiered", backendOf: untieredBackend },
+] as const;
+
+describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fresh }) => {
+  it.each(TIERINGS.flatMap((tiering) => [false, true].map((shadows) => ({ ...tiering, shadows }))))(
+    "draws, row for row in every tier, what a backend that never held the chunk before draws for it, $tiering, with shadows $shadows",
+    ({ backendOf, shadows }) => {
+      const rebuilt = backendOf();
+      castShadows(rebuilt, shadows);
+      rebuilt.forceTier("mid");
+      rebuilt.setChunk(1, studsAndPartsAt(AS_PLACED));
+      prepare(rebuilt);
+      rebuild(rebuilt);
+      const built = backendOf();
+      castShadows(built, shadows);
+      built.forceTier("mid");
+      fresh(built);
+
+      expect(drawnChunkRows(rebuilt)).toEqual(drawnChunkRows(built));
     },
   );
 
@@ -2087,6 +2180,31 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) =
     },
   );
 });
+
+it.each([
+  { drawing: true, until: "until the frame that draws the rebuilt chunk is drawn" },
+  { drawing: false, until: "at once when nothing draws" },
+])(
+  "keeps the meshes a chunk rebuild drops, so the rows drawn next inherit what the renderer built for them, $until",
+  ({ drawing }) => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette(palette([part("a", 20), part("b", 20)]));
+    backend.setChunk(1, chunkOf(0));
+    if (drawing) drawnScene(backend);
+    const dropped = renderablesUnder(placedRecord(backend).group);
+    const watch = new DisposeWatch();
+    watch.watch(dropped);
+
+    backend.setChunk(1, chunkOf(1));
+    const disposedBeforeTheFrame = watch.disposedAmong(dropped);
+    if (drawing) drawnScene(backend);
+
+    expect({ disposedBeforeTheFrame, disposedAfter: watch.disposedAmong(dropped) }).toEqual({
+      disposedBeforeTheFrame: drawing ? [] : ["Mesh object"],
+      disposedAfter: ["Mesh object"],
+    });
+  },
+);
 
 function centred(id: string): PartAsset {
   return {
@@ -2495,6 +2613,43 @@ it("draws a chunk's transparent parts back to front from either side, each with 
     [80, 3],
     [40, 2],
     [0, 1],
+  ]);
+});
+
+const ROW_SHIFT_LDU = 20;
+
+it("draws a rebuilt chunk's transparent parts back to front from the instances it holds after the rebuild", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB, ROW_COLOURS_ALPHA),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  backend.setChunk(
+    1,
+    placedAlong([
+      { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+      ...ROW_Z_LDU.map((z, i) => ({
+        z: z + ROW_SHIFT_LDU,
+        color: ROW_COLOR_INDICES[i] ?? OPAQUE_INDEX,
+      })),
+    ]),
+  );
+  const translucent = backend["chunks"]
+    .get(1)
+    ?.group.children.find(
+      (child): child is ColorIndexedMesh =>
+        child instanceof ColorIndexedMesh &&
+        !Array.isArray(child.material) &&
+        child.material.transparent,
+    );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(drawnRow(backend, translucent, -EYE_DISTANCE_LDU)).toEqual([
+    [100, 3],
+    [60, 2],
+    [20, 1],
   ]);
 });
 
