@@ -1128,6 +1128,17 @@ function selectionBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
+function turnsRoundOnRails(snapshot: EditorSnapshot): boolean {
+  const selection = snapshot.selection;
+  const kind = selection?.primary.kind;
+  return (
+    selection?.members.length === 1 &&
+    (kind === "train" || kind === "vehicle") &&
+    snapshot.mode === "select" &&
+    snapshot.gesture === null
+  );
+}
+
 function editBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
 }
@@ -1145,6 +1156,7 @@ function rotateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
       (snapshot.armedTable !== null || snapshot.hoveredTable !== null)) ||
     snapshot.noteTool?.selected?.note.kind === "text" ||
     snapshot.selection?.movable === true ||
+    turnsRoundOnRails(snapshot) ||
     (snapshot.gesture !== null && snapshot.gesture.kind !== "box") ||
     snapshot.track?.held != null;
   if (turnable) return null;
