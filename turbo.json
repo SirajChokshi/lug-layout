@@ -146,7 +146,8 @@
         "@brr/asset-pipeline#build",
         "@brr/asset-pipeline#library-connectors:records",
         "@brr/asset-pipeline#starter-inputs:restore"
-      ]
+      ],
+      "env": ["TEST_SHARD"]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
@@ -167,7 +168,7 @@
     "@brr/e2e#e2e": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
       "cache": false,
-      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED"]
+      "passThroughEnv": ["CI", "CHROME", "HELD_OUT_SEED", "E2E_SHARD"]
     },
     "@brr/e2e#e2e:library-bake": {
       "dependsOn": ["@brr/web#build", "@brr/asset-pipeline#library-connectors:records"],
