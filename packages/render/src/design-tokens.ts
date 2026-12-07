@@ -1,4 +1,5 @@
 export const ACCENT_SRGB = 0x1d63c9;
+export const CUE_HOVER_SRGB = 0x7aa8ea;
 export const CUE_JOINED_SRGB = 0x1fbf4a;
 export const CUE_OPEN_SRGB = 0xffb000;
 export const CUE_MISMATCH_SRGB = 0xe0202a;

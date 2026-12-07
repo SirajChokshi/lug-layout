@@ -1020,7 +1020,8 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const degrees = `${shownRot * DEGREES_PER_QUARTER_TURN}°`;
   const title = `Placing ${name}`;
   const lines = feedback?.lines ?? [];
-  const said = lines.filter(shownInDetail).map(lineText);
+  const byPointer = snapshot.keyboardCursor === null;
+  const said = byPointer ? [] : lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
   const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
   const tone = hintTone(feedback?.tone, unsnapped ? "caution" : "place");
@@ -1032,7 +1033,7 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
     ),
     hints,
     busy: pending,
-    waiting: lines.find(showsLate)?.text ?? null,
+    waiting: byPointer ? null : (lines.find(showsLate)?.text ?? null),
     speech: {
       verdict: withCursor(
         snapshot,
@@ -1254,6 +1255,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             ? [
                 gesture("Click", "select"),
                 gesture("Drag", "box-select"),
+                gesture("Right-drag", "orbit"),
                 key("paste", "paste"),
                 key("open-palette", "find a part"),
                 key("draw-track", "draw track"),

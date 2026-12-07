@@ -13,5 +13,5 @@
       "imports": [{"kind":"func","module":"brr","name":"now","params":[],"results":["f64"]}]
     }
   },
-  "protocol": 4
+  "protocol": 5
 }
