@@ -1986,7 +1986,7 @@ it("draws every part of a train standing on the rails, the figures that ride non
   expect(onTheGround(stoodBack)).toEqual(onTheGround(standing));
 }, 120_000);
 
-it("couples a user's own caboose behind a set's locomotive and a user's two wagons turned round behind that, runs them as one train, undoes and redoes each coupling, and reopens the world with the train coupled", async () => {
+it("couples a user's own caboose behind a set's locomotive and a user's two wagons turned round behind that, runs them as one train, undoes and redoes each coupling, and reopens the world with the train coupled, drawn as it stood and drawn nowhere in the world opened in between", async () => {
   const sim = new InThreadSim();
   const repository = new MemoryRepository();
   const { editor, backend, container, catalog } = await startEditor(
@@ -2048,10 +2048,18 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
     }));
   await vi.waitFor(() => expect(saved()[0]?.coupled).toHaveLength(2));
   const first = editor.snapshot().world?.id ?? "";
+  const standingBeforeLeaving = standingPoses(backend);
   await editor.newWorld("Second");
+  const standingInSecond = standingPoses(backend);
   await editor.openWorld(first);
+  const standingReopened = standingPoses(backend);
 
   const whole = `${LOCOMOTIVE_NAME} + 2`;
+  expect(standingBeforeLeaving).not.toEqual([]);
+  expect({ standingInSecond, standingReopened }).toEqual({
+    standingInSecond: [],
+    standingReopened: standingBeforeLeaving,
+  });
   expect({ behindLoco, behindCaboose }).toEqual({
     behindLoco: { couples: { end: "rear", train: LOCOMOTIVE_NAME }, refused: null },
     behindCaboose: {
