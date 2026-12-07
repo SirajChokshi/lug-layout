@@ -1,6 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { MateReport, type PlacementPose } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
+import { Session } from "node:inspector/promises";
 import { expect, it } from "vitest";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -43,6 +44,11 @@ const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
 const ENGINES: ReadonlyArray<AimedEngine> = ["TypeScript volumes", "layout module"];
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
+const PROFILED_MOVES = 400;
+const ALLOCATION_SAMPLING_BYTES = 256;
+const ALLOCATING_STACKS = 8;
+const FRAMES_PER_STACK = 5;
+const NO_FRAMES: ReadonlyArray<string> = [];
 
 function displayBase(k: number): ReadonlyArray<string> {
   const lines: string[] = [];
@@ -111,6 +117,64 @@ async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
   return { editor, backend, bodies, held, frameModel: held.frameModel, grab };
 }
 
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly callFrame: {
+    readonly functionName: string;
+    readonly url: string;
+  };
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function isQuiet(window: HeapAllocation): boolean {
+  return (
+    window.young === QUIET_WINDOW.young &&
+    window.old === QUIET_WINDOW.old &&
+    window.collections === QUIET_WINDOW.collections
+  );
+}
+
+function frameName({ callFrame }: AllocationNode): string {
+  const file = callFrame.url.slice(callFrame.url.lastIndexOf("/") + 1);
+  return `${callFrame.functionName || "(anonymous)"} (${file})`;
+}
+
+function allocatingStacks(
+  node: AllocationNode,
+  callers: ReadonlyArray<string>,
+  out: Map<string, number>,
+): void {
+  const stack = [frameName(node), ...callers].slice(0, FRAMES_PER_STACK);
+  if (node.selfSize > 0) {
+    const key = stack.join(" < ");
+    out.set(key, (out.get(key) ?? 0) + node.selfSize);
+  }
+  for (const child of node.children) allocatingStacks(child, stack, out);
+}
+
+async function topAllocatingFrames(
+  move: () => void,
+  moves: number,
+): Promise<ReadonlyArray<string>> {
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+  for (let call = 0; call < moves; call++) move();
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+  const stacks = new Map<string, number>();
+  allocatingStacks(profile.head, [], stacks);
+  return [...stacks]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, ALLOCATING_STACKS)
+    .map(([stack, bytes]) => `${(bytes / moves).toFixed(1)} B a move: ${stack}`);
+}
+
 function targetsOf<P extends PlacementPose>(held: {
   readonly models: ReadonlyArray<{ readonly pose: P }>;
 }) {
@@ -149,19 +213,24 @@ it.each(ENGINES)(
     };
 
     const windows = allocationWindows(move, DRAG_WINDOWS);
-
-    expect({
+    const reading = {
       onKernel: bodies.onKernel,
       heldModels: held.models.length,
       framesMated: mated > 0,
       refused,
       windows,
-    }).toEqual({
+    };
+    const allocatingFrames = windows.every(isQuiet)
+      ? NO_FRAMES
+      : await topAllocatingFrames(move, PROFILED_MOVES);
+
+    expect({ ...reading, allocatingFrames }).toEqual({
       onKernel: engine === "layout module",
       heldModels: BASES,
       framesMated: true,
       refused: 0,
       windows: Array.from({ length: DRAG_WINDOWS.windows }, () => QUIET_WINDOW),
+      allocatingFrames: NO_FRAMES,
     });
   },
   CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS,
