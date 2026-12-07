@@ -39,7 +39,8 @@ const TIGHT_MARGIN_PX = 40;
 const MARKED_PX = 40;
 const DRAG_STEPS = 6;
 const TABLE_ZOOM_OUT = 400;
-const OVERLAY_HIDDEN = ".scene-labels, .placement-chip, .tool-hud { display: none !important; }";
+const OVERLAY_HIDDEN =
+  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const AWAY_PX = 300;
 const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 

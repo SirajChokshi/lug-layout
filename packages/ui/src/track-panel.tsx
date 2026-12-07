@@ -393,7 +393,7 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
 function brushMeta(choice: TrackBrushChoice): string {
   if (choice.pieces === 0) return "not in the catalog yet";
   const pieces = piecesText(choice.pieces);
-  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  if (choice.tool === null) return `${pieces}, no straight and curve to draw with`;
   return pieces;
 }
 

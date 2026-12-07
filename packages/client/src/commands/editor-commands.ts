@@ -810,10 +810,11 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
       "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
   },
   { gesture: "Drag a selected model or track piece", action: "Move the selection" },
-  { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
+  { gesture: "Right-drag, or drag the Orbit button", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
-  { gesture: "Wheel or pinch", action: "Zoom" },
-  { gesture: "Two-finger scroll", action: "Pan (Alt orbits)" },
+  { gesture: "Wheel, two-finger scroll or pinch", action: "Zoom toward what's under the pointer" },
+  { gesture: "Alt and scroll", action: "Orbit" },
+  { gesture: "Shift and scroll", action: "Pan (scroll pans instead when Scroll is set to Pan)" },
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
   { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
@@ -828,6 +829,7 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
 };
 
 const PAN_STEP_PX = 120;
+const POINTER_SURFACE = new Float64Array(3);
 const ORBIT_STEP_PX = 52;
 
 const SPECS = new Map(COMMANDS.map((spec) => [spec.id, spec]));
@@ -1644,6 +1646,10 @@ export function runEditorAction(
       camera.setMode(camera.snapshot().mode === "plan" ? "orbit" : "plan");
       return;
     case "centre": {
+      if (editor.surfaceAtPointer(POINTER_SURFACE)) {
+        camera.goTo(POINTER_SURFACE[0] ?? 0, POINTER_SURFACE[2] ?? 0, true);
+        return;
+      }
       const hover = editor.snapshot().hover;
       if (hover) camera.goTo(hover.x, hover.z, true);
       return;
