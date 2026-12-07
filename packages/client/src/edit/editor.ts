@@ -963,6 +963,7 @@ export interface EditorOptions {
 export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
+  dispose(): Promise<void>;
   subscribe(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
@@ -2402,6 +2403,7 @@ function labelsNeedUpdate(previous: EditorSnapshot, next: EditorSnapshot): boole
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
+  private disposed = false;
   private state: EditorSnapshot = {
     status: "loading",
     error: null,
@@ -3185,6 +3187,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.startRetry.now();
   }
 
+  dispose(): Promise<void> {
+    this.disposed = true;
+    return this.piers.stop();
+  }
+
   private async reachIndex(firstLoad: Promise<BundleIndex>): Promise<BundleIndex> {
     for (let attempt = 0; ; attempt++) {
       const stopWatching = watchSilence(this.link, () => {
@@ -3844,11 +3851,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private preparePiers(): void {
     const track = this.trackWorld.drawing();
-    if (!track || track.drawingPlates <= 0 || this.state.readOnly) return;
+    if (!track || track.drawingPlates <= 0 || this.state.readOnly || this.disposed) return;
     if (!this.tracks.buildsPiers()) return;
     void this.loadedSupport().then((support) => {
       const drawing = this.trackWorld.drawing();
-      if (!support || !drawing) return;
+      if (!support || !drawing || this.disposed) return;
       const bottomLdu = drawing.bandBottomLdu(drawing.drawingPlates);
       const active = drawing.systems().find(({ system }) => system === drawing.activeSystem);
       const wants = [active?.straight, active?.curve].flatMap((part) => {

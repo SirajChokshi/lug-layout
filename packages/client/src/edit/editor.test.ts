@@ -24777,6 +24777,7 @@ it("lays raised runs on generated brick piers of real parts without announcing t
   editor.undo(0);
   const undone = { laid: editor.dump().laidTrack.length, piers: placedImports(editor).length };
   editor.redo(0);
+  await editor.dispose();
 
   expect(closed).toBe("joined");
   expect(announced).toBeNull();
@@ -24892,6 +24893,7 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const overTrain = clearanceOutcome(editor, ground);
   const tooLow = `too low: ${TALLEST_TRAIN} needs ${BRIDGE_PLATES} plates, has ${BRIDGE_PLATES - 1}`;
+  await editor.dispose();
 
   expect(tallest?.model).toBe(TALLEST_TRAIN);
   expect(tallest?.heightLdu).toBeCloseTo(282.92, 2);
@@ -24939,6 +24941,29 @@ function studPier(plates: number): string {
 
 function flatPier(plates: number): string {
   return `track-pier-2x2-${plates}-plates-flat.ldr`;
+}
+
+class HeldImports extends InThreadModelImporter {
+  started = 0;
+  running = 0;
+  private readonly held = Promise.withResolvers<void>();
+
+  release(): void {
+    this.held.resolve();
+  }
+
+  override async importText(
+    ...args: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    this.started++;
+    this.running++;
+    try {
+      await this.held.promise;
+      return await super.importText(...args);
+    } finally {
+      this.running--;
+    }
+  }
 }
 
 async function storedPierNumbers(
@@ -25100,6 +25125,22 @@ it("prepares no pier in the background while the builder has turned Build piers 
   ]);
   expect(placedImports(editor)).toEqual([]);
   expect(preparedPiers(catalog)).toEqual([flatPierTitle(higher), studPierTitle(higher)].toSorted());
+}, 180_000);
+
+it("stops preparing piers when the editor is disposed before a raised run is laid: the pier already importing finishes before disposal ends, and no other pier starts importing", async () => {
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new HeldImports(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const held = container.get(MODEL_IMPORTER);
+  if (!(held instanceof HeldImports)) throw new Error("the held importer wasn't bound");
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  await vi.waitFor(() => expect(held.started).toBe(1), { timeout: 60_000 });
+  const disposing = editor.dispose();
+  held.release();
+  await disposing;
+
+  expect({ started: held.started, running: held.running }).toEqual({ started: 1, running: 0 });
 }, 180_000);
 
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
@@ -25326,12 +25367,14 @@ async function rampDownOntoMyRoadAndGrass(lowEndStuds: number) {
   const before = toolHints(editor.snapshot()).detail ?? "";
   editor.extendTrack("straight", 0);
   await piersPlaced(editor);
-  return {
+  const outcome = {
     placed: placed.refusedClicks,
     warned: before.match(/would lay (\d+) pieces? unsupported/u)?.[1] ?? null,
     ramp: laidHeights(editor).at(-1),
     laidUnsupported: editor.snapshot().track?.lastUnsupported?.pieces ?? 0,
   };
+  await editor.dispose();
+  return outcome;
 }
 
 it("warns before the click that a ramp whose low end lands on the roadway of a user's own road-and-grass file would be laid unsupported, as the lay then says, and gives no warning for one that lands on that file's grass baseplate", async () => {
@@ -25370,6 +25413,7 @@ it("says before the click how many raised pieces it will build piers under, says
   const offPreview = toolHints(editor.snapshot());
   editor.extendTrack("straight", 0);
   await piersPlaced(editor);
+  await editor.dispose();
 
   expect(previewed).toContain("builds piers under 2 pieces");
   expect(built).toEqual({ said: 2, placed: 2 });
@@ -25473,6 +25517,7 @@ it("stands a raised run's generated piers on the studs beside a road's roadway, 
   await layRaised(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
   const roadway = roadwayCellsOf(catalog, editor);
   const piers = placedImports(editor);
+  await editor.dispose();
 
   expect(roadway.size).toBeGreaterThan(0);
   expect(piers).toHaveLength(editor.dump().laidTrack.length);
@@ -25675,6 +25720,7 @@ it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its
   await layRaised(editor, backend, [-32 * STUD, 0], [16 * STUD, 0]);
   const piers = placedImports(editor);
   const color = trackColor(catalog, PLASTIC_STRAIGHT);
+  await editor.dispose();
 
   expect(laidHeights(editor)).toEqual([
     [PIER_PLATES, 0],
