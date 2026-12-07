@@ -9454,14 +9454,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
+  private unloadedPartName(ref: string): string {
     const sha256 = importedSha256(ref);
-    const what =
-      sha256 === null
-        ? partNumber(ref)
-        : (this.session.modelFileName(sha256) ??
+    return sha256 === null
+      ? partNumber(ref)
+      : (this.session.modelFileName(sha256) ??
           `imported model ${sha256.slice(0, IMPORT_LABEL_DIGITS)}`);
-    return `${what} in ${this.colorName(color)}`;
+  }
+
+  private unloadedWhat({ ref, color }: { readonly ref: string; readonly color: number }): string {
+    return `${this.unloadedPartName(ref)} in ${this.colorName(color)}`;
   }
 
   private setLeftOut(leftOut: ReadonlyArray<LeftOutPieceV2>): void {
@@ -12996,7 +12998,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (records === 0) return null;
     const subjects = [
       ...unresolved.flatMap(({ ref, color }) => [
-        partSubject(ref, partNumber(ref)),
+        partSubject(ref, this.unloadedPartName(ref)),
         colourSubject(color, this.colorName(color)),
       ]),
       ...unresolvedTrack.map(({ ref }, i): Subject => ({

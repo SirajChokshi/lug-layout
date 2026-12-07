@@ -5069,7 +5069,7 @@ describe("a reopened world whose own models are still importing", () => {
     const reopened = reopenedOf();
     const byHash = `imported model ${cottage.slice("import:".length, "import:".length + 8)}`;
     const namings = reopened
-      .flatMap((reported) => reported.outcome.reasons.map((reason) => reason.detail ?? ""))
+      .flatMap((reported) => reported.outcome.reasons.map((reason) => reasonText(reason)))
       .filter((detail) => detail.includes("my-cottage.mpd") || detail.includes(byHash))
       .map((detail) => ({
         byFile: detail.includes("my-cottage.mpd"),
@@ -5882,7 +5882,7 @@ describe("kits", () => {
 });
 
 const BASEPLATE_INTO_BASEPLATE =
-  "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green";
+  "3811 Baseplate 32 × 32, Green: overlaps another 3811 Baseplate 32 × 32, Green";
 const MEMBER_RUN_HALF_LDU = 2400;
 const AWAY_FROM_THE_SHOW: readonly [number, number] = [0, 6400];
 const WEST = ZETA16_ORDER / 2;
@@ -6213,7 +6213,7 @@ describe("adding a member's file to this world", () => {
     });
     expect({ baseplateInto, afterBaseplateClick }).toEqual({
       baseplateInto:
-        "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green at stud 0, 64",
+        "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 0, 64",
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
@@ -11095,7 +11095,8 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
-const SMART_OFF_REFUSAL = /(^|: )would cross the track laid there; Smart track is off \(S\)$/u;
+const SMART_OFF_REFUSAL =
+  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)$/u;
 
 function strokeHints(
   editor: IEditor,
@@ -11146,7 +11147,7 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
   expect(across).toEqual({
     during: expect.stringMatching(SMART_OFF_REFUSAL),
-    released: "would cross the track laid there; Smart track is off (S)",
+    released: "crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off (S)",
   });
   expect(pressed.during).toMatch(SMART_OFF_REFUSAL);
   expect(turnedOn).toEqual([
@@ -11228,7 +11229,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
     released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
   });
-  expect(off.released).toContain("would cross the track laid there");
+  expect(off.released).toContain("crosses the Train Track 9V Straight laid there");
 }, 240_000);
 
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
@@ -11386,7 +11387,7 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
 const RIGHT_SWITCH_IN_THE_WAY =
-  "Smart track: a right switch toward the stroke would cross the track laid there";
+  "Smart track: a right switch toward the stroke: crosses the Train Track 9V Straight laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -15513,7 +15514,7 @@ it("outlines the one plate a held 3811 would overlap among many placed plates by
       editor.pointerMove(0, 0);
       await settledHover(editor, frame);
       seen.push({
-        detail: toolHints(editor.snapshot()).detail,
+        detail: shownHint(editor.snapshot()).detail,
         outlined: backend.verdict?.blockers.length,
       });
     }
@@ -16227,6 +16228,9 @@ it.each([
   120_000,
 );
 
+const MODULE_STRANDS_THE_BRICK =
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
+
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
   await place(HELD_BRICK, 480, 320);
@@ -16247,8 +16251,8 @@ it("my own module dragged onto the plates while a brick stands only on one of th
     refusal: editor.snapshot().lastRefusal?.reason,
     after: layoutState(editor),
   }).toEqual({
-    held: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
-    refusal: expect.stringContaining(`${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`),
+    held: MODULE_STRANDS_THE_BRICK,
+    refusal: expect.stringContaining(MODULE_STRANDS_THE_BRICK),
     after: before,
   });
 }, 120_000);
@@ -24188,7 +24192,7 @@ it("warns while track is drawn on from a user's own track file, extended or held
     stopping: {
       title: "Laying 1 piece",
       detail:
-        "stops short: would cross the track laid there; Smart track is off (S); 1 piece would overhang the tables",
+        "stops short: crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece would overhang the tables",
     },
     stopTitle: "Stopped short",
     stopDetail:
@@ -24751,7 +24755,7 @@ it("names only what was laid as laid: '.' over a double oval just laid on a user
     },
     longerOverIt: {
       title: expect.stringMatching(/^Holding Double oval · inner 7 straights a side/u),
-      detail: "would cross the track laid there",
+      detail: "crosses the Train Track 9V Straight laid there",
       ghost: true,
     },
   });
@@ -29227,7 +29231,10 @@ it("lays a downhill curved ramp whose high end rests on a user's own tile-topped
     generated: true,
     placed: expect.objectContaining({ refusedClicks: 0 }),
     lastCommit: null,
-    lastBlock: { kind: "model", label: "my-tiled-pier.ldr", unseated: false },
+    lastBlock: {
+      code: TRACK_REASON.runsInto,
+      subjects: [expect.objectContaining({ kind: "core:placement", name: "my-tiled-pier.ldr" })],
+    },
     laid: [
       [CURVE_PLATES + 1, 0],
       [CURVE_PLATES + 1, 0],
@@ -32159,7 +32166,7 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
   }).toEqual({
     justInside: null,
     inTheHull: null,
-    onTheSleepers: `${MY_CURVE_POST} would cross the track laid there`,
+    onTheSleepers: "Crosses the Train Track 9V Curved laid there",
   });
 }, 120_000);
 
@@ -33173,7 +33180,7 @@ it("refuses a user's own torso with arms, seated by its hip sockets on studs at 
   expect(
     await torsoOnBaseplateStuds(LEGS_X - BASEPLATE_HALF_WIDTH, LEGS_Z - BASEPLATE_HALF_WIDTH),
   ).toEqual({
-    refusal: "my-minifig-torso.ldr would go below the table",
+    refusal: "Would go below the table",
     accepted: false,
     yPlates: BELOW_THE_BASEPLATE_TOP,
     joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
@@ -33183,7 +33190,7 @@ it("refuses a user's own torso with arms, seated by its hip sockets on studs at 
 
 it("refuses a user's own torso with arms, seated by its hip sockets on studs in the middle of a bare 3811 with its hands down in the 3811, as overlapping the 3811, by name", async () => {
   expect(await torsoOnBaseplateStuds(LEGS_X, LEGS_Z)).toEqual({
-    refusal: "my-minifig-torso.ldr overlaps 3811 Baseplate 32 x 32, Green",
+    refusal: "Overlaps 3811 Baseplate 32 × 32, Green",
     accepted: false,
     yPlates: BELOW_THE_BASEPLATE_TOP,
     joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
