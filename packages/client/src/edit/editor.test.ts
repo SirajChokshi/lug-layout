@@ -7674,6 +7674,74 @@ it("uncouples a train with a builder's own models in it where it stands, so both
   expect(middleOut).toEqual([LOCOMOTIVE_NAME, MY_WAGONS_LABEL]);
 }, 240_000);
 
+const CABOOSE_FILE = "my-blue-caboose.mpd";
+const CABOOSE_HALF_LDU = 195;
+const ONE_LDU_INTO = 1;
+const MY_RUN_WEST_END_X = -640;
+
+async function startOnMyNineVoltRun() {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+  });
+  const { editor, backend } = started;
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 16 -480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  await editor.importModelFile({ name: CABOOSE_FILE, bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  return { ...started, caboose, place: placer(editor, backend) };
+}
+
+it("uncouples a user's two cabooses where they stand against the end of a user's own 9V track file, leaving the rear one exactly its length of rails behind its head and nothing more", async () => {
+  const { editor, backend, container, caboose, place } = await startOnMyNineVoltRun();
+  await place(caboose, MY_RUN_WEST_END_X, 0);
+  await place(caboose, MY_RUN_WEST_END_X + 3 * CABOOSE_HALF_LDU - ONE_LDU_INTO, 0);
+  const coupled = trainLabels(editor);
+  selectAt(editor, backend, MY_RUN_WEST_END_X + CABOOSE_HALF_LDU, 0);
+  editor.click(0, 0, 0);
+  const picked = editor.snapshot().selection?.primary;
+  editor.uncoupleSelectedVehicle("front", 0);
+  const uncoupled = {
+    labels: trainLabels(editor),
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+  };
+  const yard = container.get(RAIL_YARD);
+  const [rear] = yard
+    .trains()
+    .toSorted((a, b) => (yard.box(a.handle)?.minX ?? 0) - (yard.box(b.handle)?.minX ?? 0));
+  const seat = rear ? yard.seatOf(rear.handle) : null;
+  if (!rear || !seat) throw new Error("the rear caboose isn't standing");
+  const behind = {
+    toItsTail: yard.anchorBehind(rear.handle, seat.lengthLdu, false) !== null,
+    pastTheEnd: yard.anchorBehind(rear.handle, seat.lengthLdu + HALF_AN_LDU, false),
+  };
+
+  expect(coupled).toEqual([`${CABOOSE_FILE} + 1`]);
+  expect(picked).toMatchObject({ kind: "vehicle", position: 2, count: 2 });
+  expect(uncoupled).toEqual({
+    labels: [CABOOSE_FILE, CABOOSE_FILE],
+    refusal: null,
+    undo: "move",
+  });
+  expect(behind).toEqual({ toItsTail: true, pastTheEnd: null });
+}, 120_000);
+
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
 const STRAIGHT_CLEAR_OF_THE_CRANE = 2;
