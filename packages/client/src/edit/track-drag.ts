@@ -95,7 +95,7 @@ const ALONG_TRACK = "the stroke follows the track laid there";
 function sideMissText({ hand, block }: SideMiss): string {
   if (hand === null) return "no switch toward the stroke fits here";
   const wanted = `a ${hand} switch toward the stroke`;
-  return block === null ? `${wanted} doesn't fit here` : `${wanted}: ${reasonText(block)}`;
+  return block === null ? `${wanted} doesn't fit here` : `${wanted} ${reasonText(block)}`;
 }
 
 export function noFitText(noFit: NoFit): string {

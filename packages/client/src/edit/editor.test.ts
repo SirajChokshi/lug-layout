@@ -11387,7 +11387,7 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
 const RIGHT_SWITCH_IN_THE_WAY =
-  "Smart track: a right switch toward the stroke: crosses the Train Track 9V Straight laid there";
+  "Smart track: a right switch toward the stroke crosses the Train Track 9V Straight laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
