@@ -2,9 +2,7 @@ import {
   AXIS_FREE,
   AXIS_NEG_Y,
   AXIS_POS_Y,
-  CELL_BOX_INTS,
   CandidatePoses,
-  HEIGHT_BOX_INTS,
   MateReport,
   NO_OVERLAP,
   NO_PARTNER,
@@ -13,16 +11,11 @@ import {
   NO_STUD_TOP,
   ProposalProgress,
   StudTopLift,
-  VolumeIndex,
   axisDimension,
-  firstOverlapFrom,
-  overlapsAt,
   ModelConnectors,
-  type CellParts,
   type CellVolumes,
   type ConnectionSolver,
   type ConnectorTable,
-  type FootprintGrid,
   type LatticePose,
   type OverlapHit,
   type PartInstances,
@@ -31,13 +24,28 @@ import {
   type TechnicSet,
   type ModelTrackPiece,
   type TrackEnd,
-  type VolumeHit,
   NearFootprints,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
 import type { ITrackNetwork } from "../layout/track-network.ts";
-import { CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE, TRACK_NETWORK } from "../tokens.ts";
+import {
+  BODY_INDEX,
+  CONNECTION_SOLVER,
+  SNAP_MATING,
+  STUD_CLEARANCE,
+  TRACK_NETWORK,
+} from "../tokens.ts";
+import {
+  HeldPartIndex,
+  LazyHeld,
+  LiveExemptions,
+  PartlyPosedHeld,
+  type BodyExemptions,
+  type HeldCells,
+  type IBodyIndex,
+  type TableCellCovered,
+} from "./body-index.ts";
 import { Candidates, ConnectorBoxes } from "./connector-boxes.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { MateZones, copyBlocker, type OwnerOrder, type PlacedParts } from "./mate-zones.ts";
@@ -46,14 +54,7 @@ import { BLOCKED, FREE, PoseMemo, UNKNOWN } from "./pose-memo.ts";
 import type { FrozenTechnic } from "./frozen-technic.ts";
 import type { PartBoxes } from "./part-boxes.ts";
 import { NO_CELL, type FrozenVolumes } from "./placeable-volumes.ts";
-import {
-  CellBounds,
-  PosedCells,
-  TurnedGrids,
-  placeCell,
-  posedCellX,
-  posedCellZ,
-} from "./posed-cells.ts";
+import { PosedCells, placeCell, posedCellX, posedCellZ } from "./posed-cells.ts";
 import type { IStudClearance } from "./stud-clearance.ts";
 import type { StudSolids } from "./stud-solids.ts";
 
@@ -199,7 +200,7 @@ export interface IPlacementSearch {
   standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean;
 }
 
-export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
+export type { TableCellCovered };
 
 export const BARE_TABLE: TableCellCovered = () => false;
 
@@ -209,8 +210,6 @@ interface Placed extends PlacedParts {
   readonly volumes: FrozenVolumes;
   readonly technic: FrozenTechnic;
   readonly studs: StudSolids;
-  readonly row: number;
-  readonly grid: FootprintGrid;
   readonly sequence: number;
 }
 
@@ -235,47 +234,6 @@ const COVER_TURNED = 1;
 const COVER_DONE = 0;
 const COVER_RUNNING = 1;
 const COVER_NO_ROOM = 2;
-
-const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
-const BOX_X1 = 2;
-const BOX_Z1 = 3;
-const BOTTOM = 0;
-const TOP = 1;
-
-class SlabUnder implements CellVolumes {
-  readonly count = 1;
-  readonly cellX = new Int32Array(1);
-  readonly cellZ = new Int32Array(1);
-  readonly bottomLdu = new Int32Array(1);
-  readonly topLdu = new Int32Array(1);
-  readonly partsAt = new Int32Array(1);
-  readonly turn = 0;
-  readonly sixteenthsUp = 0;
-  private readonly heightBox = new Int32Array(HEIGHT_BOX_INTS);
-  readonly parts: CellParts;
-
-  constructor() {
-    const cellBox = new Int16Array(CELL_BOX_INTS);
-    cellBox[BOX_X1] = CELL_SIXTEENTHS;
-    cellBox[BOX_Z1] = CELL_SIXTEENTHS;
-    this.parts = {
-      start: Int32Array.of(0, 1),
-      instance: Int32Array.of(NO_PART_INSTANCE),
-      cellBox,
-      heightBox: this.heightBox,
-    };
-  }
-
-  under(cellX: number, cellZ: number, bottomLdu: number): this {
-    this.cellX[0] = cellX;
-    this.cellZ[0] = cellZ;
-    this.bottomLdu[0] = bottomLdu - 1;
-    this.topLdu[0] = bottomLdu;
-    this.heightBox[BOTTOM] = (bottomLdu - 1) * SIXTEENTHS_PER_LDU;
-    this.heightBox[TOP] = bottomLdu * SIXTEENTHS_PER_LDU;
-    return this;
-  }
-}
 
 function copyHit(from: OverlapHit, to: OverlapHit): void {
   to.owner = from.owner;
@@ -415,7 +373,6 @@ const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
 @injectable()
 export class PlacementSearch implements IPlacementSearch {
-  private readonly volumes = new VolumeIndex();
   private readonly placed = new Map<number, Placed>();
   private readonly fixed = new Map<number, PosedConnectors>();
   private readonly records: Array<Placed | undefined> = [];
@@ -434,24 +391,14 @@ export class PlacementSearch implements IPlacementSearch {
   private memoMoving = NO_PLACEMENT;
   private edits = 0;
   private readonly countPose = new Pose();
-  private readonly oneCell = new PosedCells(1);
-  private readonly slab = new SlabUnder();
   private readonly hints = new Int32Array(HINTS).fill(NO_OVERLAP);
   private nextHint = 0;
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
   private readonly hit = placementChoice().overlap;
-  private readonly contact: VolumeHit = {
-    owner: NO_PLACEMENT,
-    instance: NO_PART_INSTANCE,
-    bottomLdu: 0,
-    topLdu: 0,
-  };
   private readonly zones = new MateZones();
-  private readonly bounds = new CellBounds();
   private readonly nearFootprints = new NearFootprints();
   private readonly extent = new Int32Array(EXTENT_INTS);
-  private readonly grids = new TurnedGrids<FrozenVolumes>();
   private moving = NO_PLACEMENT;
   private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
@@ -459,20 +406,33 @@ export class PlacementSearch implements IPlacementSearch {
   private withdrawingCount = 0;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = Number.POSITIVE_INFINITY;
-  private standing = NO_PLACEMENT;
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
+    @inject(BODY_INDEX) private readonly bodies: IBodyIndex,
     @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
   ) {
     trackNetwork.onLaidChange(() => {
       this.edits++;
     });
+    this.exemptions = new LiveExemptions(
+      () => this.moving,
+      () => this.withheld,
+      this.zones,
+    );
+    this.heldParts = new HeldPartIndex(this.bodies, this.heldCells);
   }
 
-  private readonly isStanding = (owner: number): boolean => owner === this.standing;
+  private readonly exemptions: BodyExemptions;
+  private readonly heldCells = new LazyHeld(this.scratch);
+  private readonly nearHeld = new PartlyPosedHeld(this.scratch);
+  private readonly heldParts: HeldPartIndex;
+
+  private held(local: CellVolumes, pose: LatticePose): HeldCells {
+    return this.heldCells.as(local, pose);
+  }
 
   private readonly studTops = new StudTopLift();
   private readonly placedConnectors = (owner: number): Placed | undefined => this.placed.get(owner);
@@ -564,11 +524,7 @@ export class PlacementSearch implements IPlacementSearch {
     if (this.placed.has(placement))
       throw new RangeError(`placement ${placement} is already placed`);
     const at: LatticePose = { x: pose.x, z: pose.z, yPlates: pose.yPlates, rot: pose.rot };
-    const world = this.scratch.place(volumes, at);
-    const bounds = this.bounds.measure(world);
-    const yLdu = at.yPlates * PLATE_LDU;
-    const grid = this.grids.take(volumes, at.rot, world, bounds, yLdu);
-    const row = this.volumes.add(placement, grid, bounds.cellX0, bounds.cellZ0, yLdu);
+    this.bodies.add(placement, volumes, at);
     this.edits++;
     this.solver.insert(model, at, placement);
     this.connectorBoxes.add(placement, model, at);
@@ -581,8 +537,6 @@ export class PlacementSearch implements IPlacementSearch {
       technic,
       studs,
       pose: at,
-      row,
-      grid,
       sequence: this.sequence++,
     };
     this.placed.set(placement, placed);
@@ -608,9 +562,8 @@ export class PlacementSearch implements IPlacementSearch {
   remove(placement: number): void {
     const placed = this.placed.get(placement);
     if (!placed) throw new RangeError(`placement ${placement} is not placed`);
-    this.volumes.remove(placed.row);
+    this.bodies.remove(placement);
     this.edits++;
-    this.grids.release(placed.volumes, placed.pose.rot, placed.grid);
     this.studClearance.remove(placement);
     this.solver.remove(placed.model, placed.pose, placement);
     this.connectorBoxes.remove(placement);
@@ -620,13 +573,12 @@ export class PlacementSearch implements IPlacementSearch {
 
   clear(): void {
     if (this.placed.size > 0 || this.fixed.size > 0) {
-      this.volumes.clear();
+      this.bodies.clear();
       this.solver.clear();
       this.studClearance.clear();
       this.connectorBoxes.clear();
       this.placed.clear();
       this.fixed.clear();
-      this.grids.clear();
       this.edits++;
     }
     this.records.length = 0;
@@ -677,8 +629,8 @@ export class PlacementSearch implements IPlacementSearch {
     const studTopPlates =
       this.cursorOverlaps && reachesBeyondCursor(window)
         ? this.studTops.lowestPlates(
-            this.scratch.place(volumes, window),
-            this.volumes,
+            this.held(volumes, window).posed,
+            this.heldParts,
             this.exempt,
             this.placedConnectors,
           )
@@ -1061,7 +1013,7 @@ export class PlacementSearch implements IPlacementSearch {
       studs,
       volumes,
       pose,
-      this.volumes,
+      this.bodies,
       this.placed,
       this.bystands,
       this.ahead,
@@ -1090,10 +1042,17 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private firstOverlappingCell(volumes: FrozenVolumes, pose: LatticePose): number {
+    const at = this.firstOverlapAmongNear(volumes, pose);
+    this.held(volumes, pose);
+    if (at !== NO_OVERLAP) this.remember(at);
+    return at;
+  }
+
+  private firstOverlapAmongNear(volumes: FrozenVolumes, pose: LatticePose): number {
     const near = this.nearFootprints;
     this.posedExtent(volumes, pose);
     const extent = this.extent;
-    this.volumes.footprintsMeeting(
+    this.bodies.footprintsMeeting(
       extent[EXTENT_X0] ?? 0,
       extent[EXTENT_Z0] ?? 0,
       extent[EXTENT_X1] ?? -1,
@@ -1102,9 +1061,7 @@ export class PlacementSearch implements IPlacementSearch {
       near,
     );
     if (near.count === 0) return NO_OVERLAP;
-    const at = this.firstOverlapNear(volumes, pose, near);
-    if (at !== NO_OVERLAP) this.remember(at);
-    return at;
+    return this.firstOverlapNear(volumes, pose, near);
   }
 
   private firstOverlapNear(
@@ -1113,6 +1070,7 @@ export class PlacementSearch implements IPlacementSearch {
     near: NearFootprints,
   ): number {
     const scratch = this.scratch.prepare(volumes, pose);
+    const held = this.nearHeld.as(volumes, pose);
     const extent = this.extent;
     let x0 = extent[EXTENT_X1] ?? 0;
     let z0 = extent[EXTENT_Z1] ?? 0;
@@ -1145,9 +1103,12 @@ export class PlacementSearch implements IPlacementSearch {
         const cellZ = originZ - sin * localX + cos * localZ;
         if (!near.contains(cellX, cellZ)) continue;
         placeCell(volumes, pose, cell, scratch, cell);
-        if (!overlapsAt(scratch, this.volumes, this.exempt, this.hit, cell, this.bystands))
-          continue;
-        scratch.place(volumes, pose);
+        if ((scratch.topLdu[cell] ?? 0) <= (scratch.bottomLdu[cell] ?? 0)) continue;
+        const x = scratch.cellX[cell] ?? 0;
+        const z = scratch.cellZ[cell] ?? 0;
+        if (!this.bodies.firstOverlapAt(held, x, z, cell, this.exempt, this.hit)) continue;
+        this.hit.cellX = x;
+        this.hit.cellZ = z;
         return cell;
       }
     }
@@ -1183,30 +1144,22 @@ export class PlacementSearch implements IPlacementSearch {
     exemptable: boolean,
   ): number {
     if (!exemptable || this.collectZones(model, boxes, technic, pose) === 0) return overlapping;
-    const placed = this.scratch;
-    const uncovered = firstOverlapFrom(
-      placed,
-      this.volumes,
-      this.exempt,
-      this.hit,
-      NO_OVERLAP,
-      this.bystands,
-    );
+    const uncovered = this.bodies.firstOverlapFrom(this.heldCells, this.exemptions, this.hit);
     if (uncovered !== NO_OVERLAP) return uncovered;
-    return this.zones.firstOverlap(this.volumes, placed, this.hit);
+    return this.zones.firstOverlap(this.bodies, this.heldCells, this.hit);
   }
 
   private nameBlocker(cell: number): void {
     const hit = this.hit;
     if (this.zones.covers(hit.owner, hit.cellX, hit.cellZ)) {
-      this.zones.leastOverlapAt(this.volumes, this.scratch, cell, this.ahead, hit);
+      this.zones.leastOverlapAt(this.bodies, this.heldCells, cell, this.ahead, hit);
       return;
     }
     this.leader = this.placedAt(hit.owner);
-    this.volumes.firstOverlap(
+    this.bodies.firstOverlapAt(
+      this.heldCells,
       hit.cellX,
       hit.cellZ,
-      this.scratch,
       cell,
       this.collectBlocker,
       this.rival,
@@ -1215,21 +1168,10 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   private hintBlocks(volumes: FrozenVolumes, pose: LatticePose): boolean {
-    const one = this.oneCell;
-    one.posedAs(volumes, pose);
-    for (let h = 0; h < HINTS; h++) {
-      const cell = this.hints[h] ?? NO_OVERLAP;
-      if (cell < 0 || cell >= volumes.count) continue;
-      placeCell(volumes, pose, cell, one, 0);
-      if ((one.topLdu[0] ?? 0) <= (one.bottomLdu[0] ?? 0)) continue;
-      const x = one.cellX[0] ?? 0;
-      const z = one.cellZ[0] ?? 0;
-      if (!this.volumes.firstOverlap(x, z, one, 0, this.exempt, this.hit, this.bystands)) continue;
-      this.hit.cellX = x;
-      this.hit.cellZ = z;
-      return true;
-    }
-    return false;
+    const held = this.held(volumes, pose);
+    return (
+      this.bodies.firstOverlapAtHints(held, this.hints, this.exemptions, this.hit) !== NO_OVERLAP
+    );
   }
 
   private hitPairJoins(model: ModelConnectors, pose: LatticePose): boolean {
@@ -1252,17 +1194,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {
-    const placed = this.scratch.place(volumes, pose);
-    const owners: number[] = [];
-    const passed = (owner: number): boolean => owner === moving || owners.includes(owner);
-    for (let c = 0; c < placed.count; c++) {
-      if ((placed.topLdu[c] ?? 0) <= (placed.bottomLdu[c] ?? 0)) continue;
-      const x = placed.cellX[c] ?? 0;
-      const z = placed.cellZ[c] ?? 0;
-      while (this.volumes.firstContactBelow(x, z, placed, c, passed, this.contact)) {
-        owners.push(this.contact.owner);
-      }
-    }
+    const owners = this.bodies.restingOn(this.held(volumes, pose), moving ?? NO_PLACEMENT);
     if (owners.length > 1) this.sortByPlacement(owners);
     return owners;
   }
@@ -1474,23 +1406,12 @@ export class PlacementSearch implements IPlacementSearch {
 
   standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
-    const world = this.scratch.place(placed.volumes, placed.pose);
-    const table = tableYPlates * PLATE_LDU;
-    this.standing = placement;
-    try {
-      for (let c = 0; c < world.count; c++) {
-        const bottom = world.bottomLdu[c] ?? 0;
-        if (bottom > table || (world.topLdu[c] ?? 0) <= bottom) continue;
-        const x = world.cellX[c] ?? 0;
-        const z = world.cellZ[c] ?? 0;
-        if (covered(x, z)) continue;
-        const slab = this.slab.under(x, z, bottom);
-        if (!this.volumes.firstOverlap(x, z, slab, 0, this.isStanding, this.hit)) return true;
-      }
-      return false;
-    } finally {
-      this.standing = NO_PLACEMENT;
-    }
+    return this.bodies.standsOnTable(
+      this.held(placed.volumes, placed.pose),
+      placement,
+      tableYPlates * PLATE_LDU,
+      covered,
+    );
   }
 
   private placedAt(placement: number): Placed {
