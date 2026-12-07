@@ -5232,7 +5232,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
     if (!choice.accepted) {
-      check.refusal = refusalText(placeable.label, this.refusalHit(choice.overlap));
+      check.refusal = refusalText(
+        placeable.label,
+        this.refusalHit(choice.overlap),
+        null,
+        pose.yPlates,
+      );
       return check;
     }
     check.trackBlock = this.modelTrackBlock(placeable, x, z, rot, check.yPlates, NO_TRACK_SKIP);
@@ -10840,7 +10845,7 @@ export class Editor implements IEditor, IEditedWorld {
       const base = members[index]?.placeable;
       const basePose = poses[index];
       if (components.supported(component) || !base || !basePose) continue;
-      return refusedAt(base.id, basePose, refusalText(base.label, null));
+      return refusedAt(base.id, basePose, refusalText(base.label, null, null, basePose.yPlates));
     }
     return null;
   }
