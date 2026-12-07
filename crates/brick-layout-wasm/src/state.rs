@@ -1,3 +1,4 @@
+use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
@@ -10,7 +11,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 9;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -50,6 +51,7 @@ pub struct State {
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
     pub(crate) tracks: Tracks,
+    pub(crate) network: Network,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
@@ -133,6 +135,7 @@ impl State {
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
             tracks: Tracks::default(),
+            network: Network::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
@@ -746,6 +749,7 @@ pub struct Aim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
@@ -1683,6 +1687,48 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;
+
+    fn piece_staged_in(words: usize) -> Insert {
+        Insert {
+            owner: 0,
+            piece: 0,
+            instance: 0,
+            frame: 0,
+            y_plates: 0,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_network_staging_counting_more_ends_than_it_holds_without_reserving_and_keeps_staging(
+    ) {
+        let mut state = State::new(None);
+        let staged = PIECE_POSES_WORDS + 1;
+        state.words(staged);
+        for ends in [0x0100_0000, u32::MAX] {
+            state.words[..PIECE_POSES_WORDS].fill(0);
+            state.words[PIECE_POSES_WORDS] = ends;
+            let (status, bytes) =
+                bytes_allocated_by(|| state.network_insert(piece_staged_in(staged)));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a piece counting {ends} ends"
+            );
+            state.words[0] = ends;
+            let (status, bytes) = bytes_allocated_by(|| state.network_hold(1));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a held part counting {ends} ends"
+            );
+        }
+        state.words[..staged].fill(0);
+        assert_eq!(state.network_insert(piece_staged_in(staged)), 0);
+        assert_eq!(state.network_hold(1), 0);
     }
 
     const KIT_FRAMES: usize = 1;

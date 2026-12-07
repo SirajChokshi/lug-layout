@@ -27,7 +27,14 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { BODY_INDEX, CONNECTION_SOLVER, SNAP_MATING, STUD_CLEARANCE } from "../tokens.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
+import {
+  BODY_INDEX,
+  CONNECTION_SOLVER,
+  SNAP_MATING,
+  STUD_CLEARANCE,
+  TRACK_NETWORK,
+} from "../tokens.ts";
 import {
   HeldPartIndex,
   LazyHeld,
@@ -424,7 +431,11 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
     @inject(BODY_INDEX) private readonly bodies: IBodyIndex,
+    @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
   ) {
+    trackNetwork.onLaidChange(() => {
+      this.edits++;
+    });
     this.exemptions = new LiveExemptions(
       () => this.moving,
       () => this.withheld,

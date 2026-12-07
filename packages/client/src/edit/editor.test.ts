@@ -19749,8 +19749,11 @@ describe("selection groups with laid track", () => {
     expect(editor.snapshot().track?.pieces).toBe(2);
   }, 120_000);
 
-  it("nudges a set off the laid track its own track is joined to, moves both together with the join kept, and won't drag them into the module beside them", async () => {
-    const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
+  it("nudges a set off the laid track its own track is joined to, moves and drags both together with the join kept, won't drag them into the module beside them, and drags a user's track-container module with the straight laid from its end the same way", async () => {
+    const { editor, backend, catalog } = await startConnectingEditor([
+      PLAIN_MODULE_MODEL,
+      PLACEABLE_SET,
+    ]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
     const place = placer(editor, backend);
@@ -19783,10 +19786,41 @@ describe("selection groups with laid track", () => {
     const pair = groupOutcome(editor);
     editor.moveSelectionBy(dx, dz, 0);
     const together = groupOutcome(editor);
+    dragGroup(editor, backend, [dx, dz], [2 * dx, 2 * dz]);
+    const draggedTogether = groupOutcome(editor);
+    editor.undo(0);
     const ontoModule = dragGroup(editor, backend, [0, 0], [0, 1600]).gesture;
     const left = groupOutcome(editor);
+    const userModule = await importUserFile(
+      editor,
+      "my-track-container-module.ldr",
+      MY_TRACK_CONTAINER_MODULE,
+    );
+    const moduleAt: Ground = [0, -1600];
+    await place(userModule, ...moduleAt);
+    const moduleEnd: Ground = [moduleAt[0] + reach, moduleAt[1]];
+    const laidFromModule: Ground = [moduleEnd[0] + reach / 2, moduleEnd[1]];
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, moduleEnd, [moduleEnd[0] + reach, moduleEnd[1]]);
+    editor.chooseItem(null);
+    selectAt(editor, backend, ...moduleAt);
+    toggleAt(editor, backend, laidFromModule);
+    const userPair = groupOutcome(editor);
+    dragGroup(editor, backend, moduleAt, [moduleAt[0], moduleAt[1] + STUD]);
+    const userDragged = groupOutcome(editor);
 
     expect(joined.joins).toBeGreaterThan(0);
+    expect(draggedTogether).toEqual({
+      ...together,
+      poses: together.poses.map((pose) =>
+        pose.startsWith(`${SET} `) ? shiftedLayoutPose(pose, dx, dz) : pose,
+      ),
+      undoDepth: together.undoDepth + 1,
+      pieces: together.pieces.map((at) => {
+        const [x, z] = centreOf(at);
+        return `${x + dx},${z + dz}`;
+      }),
+    });
     expect({ setAlone, together }).toEqual({
       setAlone: {
         ...joined,
@@ -19818,6 +19852,19 @@ describe("selection groups with laid track", () => {
       refusal: expect.stringContaining(OVERLAP),
     });
     expect({ ...left, refusal: null }).toEqual({ ...together, refusal: null });
+    expect(userPair.selected).toEqual([userModule, STRAIGHT_PIECE].toSorted());
+    expect(userDragged).toEqual({
+      ...userPair,
+      poses: userPair.poses.map((pose) =>
+        pose.startsWith(`${userModule} `) ? shiftedLayoutPose(pose, 0, STUD) : pose,
+      ),
+      undo: "move",
+      undoDepth: userPair.undoDepth + 1,
+      pieces: userPair.pieces.map((at) => {
+        const [x, z] = centreOf(at);
+        return x === laidFromModule[0] && z === laidFromModule[1] ? `${x},${z + STUD}` : at;
+      }),
+    });
   }, 120_000);
 
   it("won't drag laid track into a user's brick, names the brick, and leaves the track where it was", async () => {
@@ -21620,6 +21667,124 @@ it("lets a run start from or close onto the open end of a user's track model and
   );
   expect(crossing.lastBlock).toEqual({ kind: "track" });
 }, 120_000);
+
+describe.each([
+  ["without the layout module", NO_ENGINE_MODULES],
+  ["on the layout module's track network", null],
+])("laid track and a held model's own track in one track network, %s", (_, engine) => {
+  it("snaps a user's file of 9V straights beside a brick hut onto a laid run's open end exactly, joins it when placed, and offers no join turned off the end's heading", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const joined = groupOutcome(editor);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    const apart = groupOutcome(editor);
+    await chosen(editor, file);
+    const offered = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const placement = (await settledHover(editor, frame))?.placement;
+      return { pose: placement?.pose, accepted: placement?.accepted, joints: placement?.joints };
+    };
+
+    const nearby = [await offered(2 * STUD, STUD), await offered(-STUD, -2 * STUD)];
+    editor.click(0, 0, 0);
+    const placed = groupOutcome(editor);
+    editor.undo(0);
+    editor.rotate(0);
+    const turned = await offered(2 * STUD, STUD);
+
+    expect(editor.snapshot().engine.layout.state).toBe(engine ? "absent" : "loaded");
+    expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
+    const snapped = { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, accepted: true, joints: 1 };
+    expect(nearby).toEqual([snapped, snapped]);
+    expect({ ...placed, undo: null, undoDepth: 0 }).toEqual({
+      ...joined,
+      undo: null,
+      undoDepth: 0,
+    });
+    expect(turned).toMatchObject({ pose: { x: 2 * STUD, z: STUD }, joints: 0 });
+  }, 120_000);
+
+  it("constructs no typed array once warm while that file hovers along the run it joins", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    await chosen(editor, file);
+    let joined = 0;
+    const sweep = async () => {
+      for (let step = 0; step <= HOVER_SWEEP_STEPS; step++) {
+        backend.aim((step % 5) * STUD, (step % 3) * STUD - STUD);
+        editor.pointerMove(0, 0);
+        joined += (await settledHover(editor, frame))?.placement?.joints ?? 0;
+      }
+    };
+    await sweep();
+    joined = 0;
+    const constructed = await typedArraysConstructedDuring(sweep);
+
+    expect({ constructed, joinedSomewhere: joined > 0 }).toEqual({
+      constructed: 0,
+      joinedSomewhere: true,
+    });
+  }, 240_000);
+});
+
+const HOVER_SWEEP_STEPS = 24;
 
 it("snaps a held model's own track onto the open end of laid track, shows that end as its target and joins it exactly when placed, for a user's own file of 9V straights beside a brick hut, and offers no join once turned off the end's heading", async () => {
   const { editor, backend, frame } = await startImportingEditor();
