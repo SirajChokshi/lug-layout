@@ -469,6 +469,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/8/stud4.dat` | Stud Tube Open (Fast-Draw) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud4a.dat` | Stud Tube Open without Base Edges (Fast-Draw) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud4f1s.dat` | Stud Tube Open with 1 Fillet Standard (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/8/stud4f2s.dat` | Stud Tube Open with 2 Fillets Standard Opposite (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud4f2w.dat` | Stud Tube Open with 2 Fillets Wide Opposite (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud4h.dat` | Stud Tube Open with Extended Hole (Fast-Draw) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud4o.dat` | Stud Tube Open without Outer Cylinder (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -654,6 +655,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/stud4.dat` | Stud Tube Open | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud4a.dat` | Stud Tube Open without Base Edges | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud4f1s.dat` | Stud Tube Open with 1 Fillet Standard | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/stud4f2s.dat` | Stud Tube Open with 2 Fillets Standard Opposite | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud4f2w.dat` | Stud Tube Open with 2 Fillets Wide Opposite | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud4h.dat` | Stud Tube Open with Extended Hole | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud4o.dat` | Stud Tube Open without Outer Cylinder | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -802,6 +804,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/18759.dat` | Slope Brick 45 3 x 1 Inverted Double with Inner Stopper Rings | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/18920.dat` | Minifig Tool Scissors | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/18980.dat` | Plate 2 x 6 with Two Rounded Corners | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/195515a.dat` | Sticker 2.4 x 2.4 with Posthorn and Envelope | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/20309.dat` | Window 1 x 4 x 1.667 Half Round with 3 Radial Dividers | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2039.dat` | Support 2 x 2 x 7 Lamppost with 6 Base Flutes | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/20482.dat` | Tile 1 x 1 Round with Pin and Pin Hole | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -810,6 +813,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/23186.dat` | Minifig Hair Swept Left Tousled | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2335.dat` | Flag 2 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2343.dat` | Minifig Goblet | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2344.dat` | ~Train Wheels Pin | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/23443.dat` | Bar Tube with Handle | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2357.dat` | Brick 2 x 2 Corner | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2358.dat` | Baseplate 32 x 32 Road 7-Stud Straight | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -952,6 +956,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/30178.dat` | ~Door 1 x 4 x 6 with 3 Panes - Frame | Ildefonso Zanette [izanette] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/30178c02.dat` | Door 1 x 4 x 6 with 3 Panes with Trans Brown Glass | Robert Paciorek [bercik] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/30179.dat` | Door 1 x 4 x 6 Frame Type 1 | Ildefonso Zanette [izanette] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/30182.dat` | Slope Brick 45 4 x 4 | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/30194.dat` | Minifig Circular Blade Saw | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3020.dat` | Plate 2 x 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3021.dat` | Plate 2 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1027,6 +1032,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3069bp08.dat` | Tile 1 x 2 with Digital Clock Pattern | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3069bp0a.dat` | Tile 1 x 2 with Partial White Stripes Pattern | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3069bp0c.dat` | Tile 1 x 2 with Letter and Seal Pattern | Andy Westrate [westrate] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3069bp52.dat` | Tile 1 x 2 with Telemetry Computer Pattern | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3069bp68.dat` | Tile 1 x 2 with Red & Yellow Controls Pattern | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3069bp80.dat` | Tile 1 x 2 with 28-Key 'QERYUIOP' Keyboard Pattern | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3069bpw2.dat` | Tile 1 x 2 with "100" Money Pattern | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1042,6 +1048,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3188.dat` | Door 1 x 3 x 2 Right | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3189.dat` | Door 1 x 3 x 2 Left | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32000.dat` | Technic Brick 1 x 2 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32001.dat` | Technic Plate 2 x 6 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32002.dat` | Technic Pin 3/4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32028.dat` | Plate 1 x 2 with Door Rail | Remco Braak [remco1974] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/32039.dat` | Technic Connector (Axle/Bush) Type 1 | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1092,6 +1099,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3464.dat` | ~Moved to 3464b | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3464b.dat` | Wheel Centre with Stub Axles | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3470.dat` | Plant Tree Oval 4 x 4 x 6 | Christian M. Angele [cma_1971] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/3482.dat` | Wheel Rim 8 x 17.5 with Axlehole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3483.dat` | Tyre 7/ 56 x 17 Offset Tread | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3497.dat` | Baseplate 8 x 24 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35464.dat` | Slope Brick 45 1 x 1 Double | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35480.dat` | Plate 1 x 2 with Round Ends and 2 Open Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1144,10 +1153,14 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3702.dat` | Technic Brick 1 x 8 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3705.dat` | Technic Axle 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3706.dat` | Technic Axle 6 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3708.dat` | Technic Axle 12 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3709b.dat` | Technic Plate 2 x 4 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3710.dat` | Plate 1 x 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3713.dat` | Technic Bush with Two Flanges | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3730.dat` | Plate 2 x 2 with Towball Socket | Remco Braak [remco1974] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3731.dat` | Plate 2 x 2 with Towball | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/37352.dat` | Brick 1 x 2 with Curved Top | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3738.dat` | Technic Plate 2 x 8 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3741.dat` | ~Plant Flower Stem (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3741a.dat` | Plant Flower Stem | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3741ac01.dat` | Plant Flower Stem Green with Three Flowers with 6 Petals Centre Upwards | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1226,11 +1239,16 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3963.dat` | Brick 2 x 1 with Positioning Rockets | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4006.dat` | Minifig Tool Spanner/Screwdriver | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4022.dat` | Train Buffer Beam | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4022c01.dat` | Train Buffer Beam with Black Coupling Type 1 with Magnet in Coupled Position | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4023.dat` | Train Coupling Type 1 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/40232.dat` | Animal Owl | Andy Westrate [westrate] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/40234.dat` | Animal Rat | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4023c01.dat` | Train Coupling Type 1 with Magnet in Coupled Position | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4032a.dat` | Plate 2 x 2 Round with Axlehole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4032b.dat` | Plate 2 x 2 Round with Reduced Axlehole | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4033.dat` | Train Window 1 x 4 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4033c01.dat` | Train Window 1 x 4 x 3 with Trans-Clear Glass | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4034.dat` | Glass for Train Window 1 x 4 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4035.dat` | Train Window 1 x 2 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/40379.dat` | Animal Tail Section End | Bernd Broich [bbroich] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4070.dat` | Brick 1 x 1 with Headlight | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1245,6 +1263,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4095.dat` | Bar 6.6L with Stop | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/40996.dat` | Brick 1 x 4 with Sloped Ends and Two Top Studs | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4106.dat` | ~=Magnet Cylindrical Casing (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4116878a.dat` | Sticker 1 x 5.9 with White Arrow Right on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4116878b.dat` | Sticker 1 x 5.9 with White Arrow Left on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4141242a.dat` | Sticker Minifig Torso with White "1" | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4150.dat` | Tile 2 x 2 Round with Cross Underside Stud | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4150p03.dat` | Tile 2 x 2 Round with Clock Pattern | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1264,8 +1284,15 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/41750.dat` | Slope Brick Round 3 x 8 x 2 Left | Brent Jackson [bjackson] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/41770.dat` | ~Moved to 41770a | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41770a.dat` | Wing 2 x 4 Left without Chamfer | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4179.dat` | ~Brick 2 x 4 for Train Wheels Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4180a.dat` | ~Brick 2 x 4 for Train Wheels Base | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4180c02.dat` | Brick 2 x 4 Black with Train Wheels Small (Complete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4181.dat` | Train Door 1 x 4 x 5 Left | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4181p02.dat` | Train Door 1 x 4 x 5 Left with Red Bottom Half Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4181p02d02.dat` | Train Door 1 x 4 x 5 Left with Red Bottom Half Pattern and White Mail Logo Sticker | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4182.dat` | Train Door 1 x 4 x 5 Right | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4182p02.dat` | Train Door 1 x 4 x 5 Right with Red Bottom Half Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4182p02d02.dat` | Train Door 1 x 4 x 5 Right with Red Bottom Half Pattern and White Mail Logo Sticker | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4183.dat` | Glass for Train Door | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4186.dat` | Baseplate 48 x 48 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4187.dat` | Baseplate 8 x 32 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1292,6 +1319,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/42610.dat` | Wheel Rim 8 x 11.2 with Centre Groove | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4274.dat` | Technic Pin 1/2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4282.dat` | Plate 2 x 16 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4285b.dat` | Dish 6 x 6 Inverted Webbed Type 2 | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4286.dat` | Slope Brick 33 3 x 1 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4287.dat` | ~Moved to 4287a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4287a.dat` | Slope Brick 33 3 x 1 Inverted with Notch and Thick Front | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1345,6 +1373,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4490.dat` | Arch 1 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4509.dat` | Slope Brick 33 6 x 6 Double | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4510.dat` | Plate 1 x 8 with Door Rail | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4511.dat` | Door 6.5 x 5 Sliding with Corrugated Surface | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4515.dat` | Slope Brick 10 6 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4519.dat` | Technic Axle 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4521703u.dat` | Sticker 3.5 x 3.9 with "LEGO TOWN" Map | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1463,6 +1492,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/60803.dat` | =Glass for Window 1 x 4 x 6 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60806.dat` | Window 4 x 4 x 3 Roof with Bottom Panel | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6081.dat` | Brick 2 x 4 x 1.333 with Curved Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/6087.dat` | Bracket 5 x 2 x 2.333 with Inside Rib | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60897.dat` | Plate 1 x 1 with Clip Vertical (Thick C-Clip) | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/608p02.dat` | Baseplate 32 x 32 Road 9-Stud T-Junction w/ Green Octagon Patt. | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6091.dat` | Brick 2 x 1 x 1.333 with Curved Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1538,6 +1568,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/70720.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70720c01.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends with Two Train Wheels with Open Centres | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70880.dat` | Rock Rounded 1 x 4 with 2 Studs on Ends | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71137.dat` | Exhaust Pipe | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772p01.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs with Crosswalk Pattern | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71944k01.dat` | ~Technic Ribbed Hose End Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1620,6 +1651,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/973p1e.dat` | Minifig Torso with Red Horizontal Stripes Pattern | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p1j.dat` | Minifig Torso with Green Dungarees Pattern | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p1r.dat` | Minifig Torso with Blue Striped Dungarees Pattern | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/973p1s.dat` | Minifig Torso with Mail Horn Pattern | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p2a.dat` | Minifig Torso with Chef Pattern | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p2k.dat` | Minifig Torso with Palm Tree and Horse Pattern | Nils Schmidt [BlackBrick89] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/973p71.dat` | Minifig Torso with Red Necklace and Blue Undershirt Pattern | Heather Patey | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1649,6 +1681,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/98369.dat` | Minifig Cleaver | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98585.dat` | Technic Connector Circular with 2 Pin Holes and 3 Axle Holes | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99206.dat` | Plate 2 x 2 x 0.667 with Two Studs On Side and Two Raised with Closed Understud | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/996.dat` | ~Train Wheel Small with Pin Axle Hole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99774.dat` | Minifig Ski 4L without Hinge | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99780.dat` | Bracket 1 x 2 - 1 x 2 Up | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99781.dat` | Bracket 1 x 2 - 1 x 2 Down | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1897,6 +1930,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/4215bs01.dat` | ~Panel 1 x 4 x 3 with Hollow Studs without Front Face | Andrew Ananjev [woozle] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4218s01.dat` | ~Roller Door Side, Half | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/425s01.dat` | ~Baseplate 32 x 32 Road 9-Stud Layby without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/4285s01.dat` | ~Dish 6 x 6 Webbed - segment | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4286s01.dat` | ~Slope Brick 33 3 x 1 without Front and Side Faces | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4345s01.dat` | ~Container Box 2 x 2 x 2 without Front Face without Top Studs | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4346p03a.dat` | ~Pattern Mail with Border Red | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1917,6 +1951,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/44822s01.dat` | ~Click Lock Hinge Single Finger for Hinge Tile 1 x 4 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/44822s02.dat` | ~Click Lock Hinge Single Finger for Hinge Tile 1 x 4 - Common | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4490s01.dat` | ~Arch 1 x 3 without Four Sides | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/4511s01.dat` | ~Door 6.5 x 5 Sliding with Corrugated Surface - Without Patternable Area | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4515s01.dat` | ~Slope Brick 10 6 x 8 without Top Face | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4532s01.dat` | ~Container Cupboard 2 x 3 x 2 Half | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/4624s01.dat` | ~Wheel Rim 6.4 x 8 - 1/8 | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1975,6 +2010,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/60616s01.dat` | ~Door 1 x 4 x 6 Smooth Hinge | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/606s01.dat` | ~Baseplate 32 x 32 Road 9-Stud Straight without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6081s01.dat` | ~Brick 2 x 4 x 1.333 with Curved Top without Patternable Surface | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/6087s01.dat` | ~Bracket 5 x 2 x 2.333 Main | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/608s01.dat` | ~Baseplate 32 x 32 Road 9-Stud T-Junction without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/6099s01.dat` | ~Baseplate 32 x 32 Road 9-Stud Landing Pad without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/61068s01.dat` | ~Slope Brick Curved 2 x 4 without Top Patternable Surface | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2134,6 +2170,10 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 | terrain-module | 1 | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | a user's own module file written for tests (packages/import/test-data): a 3811 raised four plates on a ring of bricks with Technic bricks along its sides, built from official parts and placed by hand (retrieved 2026-11-28) |
 | jumper | 1 | Brick Railroad tools/asset-pipeline (cli.ts facts), one 3794b at the identity pose |  | generated by tools/asset-pipeline `cli.ts facts`: one 3794b at the identity pose, whose two anti-studs sit half a stud off its centre stud (retrieved 2026-11-20) |
 | switch-then-reversed-curve | 1 | Brick Railroad tools/asset-pipeline (cli.ts facts), placed from measured track-end poses |  | generated by tools/asset-pipeline `cli.ts facts`: a 9V switch, a reversed curve and straights placed from their measured track-end poses (retrieved 2026-11-20) |
+| 10170-1 | 8 | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/10170-1.mpd (retrieved 2026-12-07T02:00:00Z) |
+| 10183-1_Diesel-electric-American-locomotive | 7 | Bert Van Raemdonck [BEAVeR] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/10183-1_Diesel-electric-American-locomotive.mpd (retrieved 2026-12-07T02:00:00Z) |
+| 4533-1 | 3 | TotalyWicked [TotalyWicked] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/4533-1.mpd (retrieved 2026-12-07T02:00:00Z) |
+| 7819-1 | 7 | Robert Paciorek [bercik] | Redistributable under CCAL version 2.0 : see CAreadme.txt | https://raw.githubusercontent.com/anteloc/ldraw-lib/606be1421f6c353d9f23f6c467e0be1812280455/models/7819-1.mpd (retrieved 2026-12-07T02:00:00Z) |
 
 ### Modified from OMR
 

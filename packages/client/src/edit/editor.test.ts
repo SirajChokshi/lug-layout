@@ -12212,7 +12212,7 @@ const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   ]),
 ]);
 const THREE_BOGIES_REFUSED =
-  "a vehicle in it rides on 3 bogies and no fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies";
+  "on the tightest ldraw:74746 curve (radius 800 LDU) a wheelset in it 60.0 LDU from the middle of its guides would sit 23.1 LDU off the rails, but its flanges hold only 3.4 LDU";
 
 it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
   const { editor, backend, frame } = await startConnectingEditor();

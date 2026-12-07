@@ -14,6 +14,7 @@ export interface BakeFaces {
   readonly sectionCodes: Uint8Array;
   readonly sectionSizes: Float64Array;
   readonly sectionLengths: Float64Array;
+  readonly pieces: Uint16Array;
 }
 
 const COORDINATES = 3;
@@ -61,6 +62,7 @@ export function bakeFaces(
   const sectionCodes = new Uint8Array(sectionTotal);
   const sectionSizes = new Float64Array(sectionTotal);
   const sectionLengths = new Float64Array(sectionTotal);
+  const pieces = new Uint16Array(faces);
   let face = 0;
   let section = 0;
   for (const part of parts) {
@@ -75,6 +77,7 @@ export function bakeFaces(
       genders[face] = part.gender[k] ?? 0;
       caps[face] = part.caps[k] ?? 0;
       slides[face] = part.slide[k] ?? 0;
+      pieces[face] = part.piece[k] ?? 0;
       groups.push(part.group[k] ?? "");
       const from = part.sectionStart[k] ?? 0;
       const to = from + (part.sectionCount[k] ?? 0);
@@ -99,5 +102,6 @@ export function bakeFaces(
     sectionCodes,
     sectionSizes,
     sectionLengths,
+    pieces,
   };
 }

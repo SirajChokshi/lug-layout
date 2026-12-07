@@ -5,6 +5,7 @@ import {
   type BogieOverride,
   type Vec3,
   type VehicleCoupler,
+  type VehicleGuide,
   type VehicleOverride,
 } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
@@ -90,9 +91,14 @@ function along(f: PlanFrame, p: Vec3): number {
   return (p[0] - f.x) * f.cos + (p[2] - f.z) * f.sin;
 }
 
+interface GuideChoice {
+  readonly at: Vec3;
+  readonly bogie: number | null;
+}
+
 interface ModelGuides {
-  readonly front: Vec3;
-  readonly rear: Vec3;
+  readonly front: GuideChoice;
+  readonly rear: GuideChoice;
 }
 
 function chooseGuides(
@@ -100,17 +106,27 @@ function chooseGuides(
   pivots: ReadonlyArray<Vec3>,
   fixed: ReadonlyArray<Vec3>,
 ): ModelGuides | string {
-  const ordered = (a: Vec3, b: Vec3): ModelGuides =>
-    along(detected, a) >= along(detected, b) ? { front: a, rear: b } : { front: b, rear: a };
-  const [p0, p1] = pivots;
-  if (pivots.length === 2 && p0 && p1) return ordered(p0, p1);
-  if (pivots.length === 0 && fixed.length >= 2) {
-    const sorted = fixed.toSorted((a, b) => along(detected, b) - along(detected, a));
-    const front = sorted[0];
-    const rear = sorted.at(-1);
-    if (front && rear) return { front, rear };
-  }
-  return `running gear needs two bogies, or no bogies and at least two fixed axles; it has ${pivots.length} bogies and ${fixed.length} fixed axles`;
+  const points: GuideChoice[] = [
+    ...pivots.map((at, bogie) => ({ at, bogie })),
+    ...fixed.map((at) => ({ at, bogie: null })),
+  ];
+  let farthest: ModelGuides | null = null;
+  let most = 0;
+  points.forEach((a, i) => {
+    for (const b of points.slice(i + 1)) {
+      const apart = Math.hypot(a.at[0] - b.at[0], a.at[2] - b.at[2]);
+      if (apart <= most) continue;
+      most = apart;
+      farthest =
+        along(detected, a.at) >= along(detected, b.at)
+          ? { front: a, rear: b }
+          : { front: b, rear: a };
+    }
+  });
+  return (
+    farthest ??
+    `running gear needs two guides apart along the vehicle, bogie pivots or fixed axles; it has ${pivots.length} bogies and ${fixed.length} fixed axles`
+  );
 }
 
 export function effectiveVehicle(
@@ -135,13 +151,20 @@ export function effectiveVehicle(
     instance: w.instance,
     centre: toModelFrame(baked, w.centre),
   }));
-  const bogieAxles = bogies.map((_, b) =>
-    wheelsets.filter((w) => owner.get(w.instance) === b).map((w) => w.centre),
+  const sharedAxles = (b: number): Vec3[] | null => {
+    const detectedBogie = baked.bogies[b];
+    if (override.bogies !== undefined || !detectedBogie || detectedBogie.instances.length > 0)
+      return null;
+    return detectedBogie.axles.map((axle) => toModelFrame(baked, axle));
+  };
+  const own = wheelsets.filter((w) => members.has(w.instance));
+  const bogieAxles = bogies.map(
+    (_, b) => sharedAxles(b) ?? own.filter((w) => owner.get(w.instance) === b).map((w) => w.centre),
   );
   bogieAxles.forEach((axles, b) => {
     if (axles.length === 0) issues.push(`bogie ${b + 1} carries no wheelset`);
   });
-  const fixed = wheelsets.filter((w) => !owner.has(w.instance)).map((w) => w.centre);
+  const fixed = own.filter((w) => !owner.has(w.instance)).map((w) => w.centre);
   const detected = frameOf(baked);
   const modelPivots = bogies.map((bogie) => toModelFrame(baked, bogie.pivot));
   const guides = chooseGuides(detected, modelPivots, fixed);
@@ -149,14 +172,27 @@ export function effectiveVehicle(
   const faces = new Map((override.couplers ?? []).map((c) => [c.instance, c.face]));
   issues.push(...partBoundsIssues(baked, bogies, faces, boxes));
   if (issues.length > 0 || typeof guides === "string") return { vehicle: null, issues };
-  const yaw = Math.atan2(guides.front[2] - guides.rear[2], guides.front[0] - guides.rear[0]);
+  const { front, rear } = guides;
+  const yaw = Math.atan2(front.at[2] - rear.at[2], front.at[0] - rear.at[0]);
   const frame: PlanFrame = {
-    x: (guides.front[0] + guides.rear[0]) / 2,
-    z: (guides.front[2] + guides.rear[2]) / 2,
+    x: (front.at[0] + rear.at[0]) / 2,
+    z: (front.at[2] + rear.at[2]) / 2,
     cos: Math.cos(yaw),
     sin: Math.sin(yaw),
   };
-  const half = Math.hypot(guides.front[0] - guides.rear[0], guides.front[2] - guides.rear[2]) / 2;
+  const articulated = (choice: GuideChoice, end: 0 | 1): boolean => {
+    const detectedGuide = baked.guides[end];
+    return (
+      override.bogies === undefined &&
+      detectedGuide.articulated &&
+      detectedGuide.bogie === choice.bogie
+    );
+  };
+  const guide = (choice: GuideChoice, end: 0 | 1): VehicleGuide => ({
+    bogie: choice.bogie,
+    at: toFrame(frame, choice.at),
+    articulated: articulated(choice, end),
+  });
   const placed = (coupler: VehicleCoupler | null): VehicleCoupler | null =>
     coupler && {
       instance: coupler.instance,
@@ -175,8 +211,7 @@ export function effectiveVehicle(
     ...baked,
     origin: [frame.x, frame.z],
     yaw,
-    guideKind: bogies.length === 2 ? "bogiePivot" : "fixedAxle",
-    guides: [half, -half],
+    guides: [guide(front, 0), guide(rear, 1)],
     body: Uint32Array.from([...members].filter((i) => !owner.has(i))),
     bogies: effectiveBogies,
     fixedAxles: fixed.map((axle) => toFrame(frame, axle)),

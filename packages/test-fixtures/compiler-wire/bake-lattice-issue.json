@@ -28,12 +28,12 @@
         "parts/box5.dat"
       ],
       "files": [
-        {"bytes":[226,806],"path":"p/1-8cyli.dat"},
-        {"bytes":[1032,480],"path":"p/1-8edge.dat"},
-        {"bytes":[1512,1543],"path":"p/2-4cyli.dat"},
-        {"bytes":[3055,683],"path":"p/2-4edge.dat"},
-        {"bytes":[3738,963],"path":"p/box4t.dat"},
-        {"bytes":[4701,963],"path":"p/box5.dat"}
+        {"bytes":[230,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1036,480],"path":"p/1-8edge.dat"},
+        {"bytes":[1516,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3059,683],"path":"p/2-4edge.dat"},
+        {"bytes":[3742,963],"path":"p/box4t.dat"},
+        {"bytes":[4705,963],"path":"p/box5.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -53,6 +53,7 @@
       "faceGenders": [167,2],
       "faceGroups": [173,7],
       "faceParts": [125,8],
+      "facePieces": [226,4],
       "faceSectionCodes": [192,2],
       "faceSectionLengths": [210,16],
       "faceSectionSizes": [194,16],

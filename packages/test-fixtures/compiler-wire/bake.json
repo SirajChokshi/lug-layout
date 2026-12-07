@@ -49,19 +49,19 @@
         "parts/box5.dat"
       ],
       "files": [
-        {"bytes":[1070,806],"path":"p/1-8cyli.dat"},
-        {"bytes":[1876,480],"path":"p/1-8edge.dat"},
-        {"bytes":[2356,1543],"path":"p/2-4cyli.dat"},
-        {"bytes":[3899,683],"path":"p/2-4edge.dat"},
-        {"bytes":[4582,963],"path":"p/box4t.dat"},
-        {"bytes":[5545,963],"path":"p/box5.dat"}
+        {"bytes":[1112,806],"path":"p/1-8cyli.dat"},
+        {"bytes":[1918,480],"path":"p/1-8edge.dat"},
+        {"bytes":[2398,1543],"path":"p/2-4cyli.dat"},
+        {"bytes":[3941,683],"path":"p/2-4edge.dat"},
+        {"bytes":[4624,963],"path":"p/box4t.dat"},
+        {"bytes":[5587,963],"path":"p/box5.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
     "records": {
       "files": [
-        {"bytes":[6508,7978],"reference":"3001.dat"},
-        {"bytes":[14486,149],"reference":"corpus-wide.dat"}
+        {"bytes":[6550,7978],"reference":"3001.dat"},
+        {"bytes":[14528,149],"reference":"corpus-wide.dat"}
       ],
       "key": "compiler-wire-corpus-records",
       "references": ["3001.dat","corpus-wide.dat"]
@@ -84,6 +84,7 @@
       "faceGenders": [498,21],
       "faceGroups": [561,64],
       "faceParts": [201,12],
+      "facePieces": [1070,42],
       "faceSectionCodes": [713,21],
       "faceSectionLengths": [902,168],
       "faceSectionSizes": [734,168],

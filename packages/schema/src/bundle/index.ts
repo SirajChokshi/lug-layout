@@ -1094,7 +1094,12 @@ export const StudPrimitive = v.object({
 });
 export type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
-const railHeadEntries = { railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText };
+const railHeadEntries = {
+  railPart: v.string(),
+  inner: ExactDecimalText,
+  outer: ExactDecimalText,
+  tightestCurveLdu: v.nullable(v.pipe(Finite, v.gtValue(0))),
+};
 export const CompilerVehicles = v.object({ railHeads: v.array(v.object(railHeadEntries)) });
 export type CompilerVehicles = v.InferOutput<typeof CompilerVehicles>;
 const CompilerVehicleInputs = v.strictObject({
@@ -1656,8 +1661,10 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-export const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
-export type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;
+const vehicleGuideEntries = { bogie: v.nullable(Count), at: Vec3, articulated: v.boolean() };
+export const VehicleGuide = v.object(vehicleGuideEntries);
+export type VehicleGuide = v.InferOutput<typeof VehicleGuide>;
+const CompilerGuide = v.strictObject(vehicleGuideEntries);
 
 const vehicleCouplerEntries = {
   instance: Count,
@@ -1694,8 +1701,7 @@ export const ModelVehicle = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
     yaw: Finite,
-    guideKind: VehicleGuideKind,
-    guides: v.tuple([Finite, Finite]),
+    guides: v.tuple([VehicleGuide, VehicleGuide]),
     body: v.array(Count),
     bogies: v.array(VehicleBogie),
     fixedAxles: v.array(Vec3),
@@ -1710,6 +1716,21 @@ export const ModelVehicle = v.pipe(
         (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
       ),
     "a coupler names a bogie the vehicle does not have",
+  ),
+  v.check(
+    ({ bogies, guides }) =>
+      guides.every(
+        (guide) =>
+          (guide.bogie === null || guide.bogie < bogies.length) &&
+          (!guide.articulated || guide.bogie !== null),
+      ),
+    "a guide names a bogie the vehicle does not have, or is articulated without one",
+  ),
+  v.check(
+    ({ guides, frontCoupler, rearCoupler }) =>
+      !(guides[0].articulated && frontCoupler !== null) &&
+      !(guides[1].articulated && rearCoupler !== null),
+    "an articulated end also has a coupler",
   ),
 );
 export type ModelVehicle = v.InferOutput<typeof ModelVehicle>;
@@ -2074,8 +2095,7 @@ export type CompilerCompile = v.InferOutput<typeof CompilerCompile>;
 export const CompilerVehicle = v.strictObject({
   origin: v.tuple([Finite, Finite]),
   yaw: Finite,
-  guideKind: VehicleGuideKind,
-  guides: v.tuple([Finite, Finite]),
+  guides: v.tuple([CompilerGuide, CompilerGuide]),
   body: IndexRange,
   bogies: v.array(v.strictObject({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
   fixedAxles: v.array(Vec3),

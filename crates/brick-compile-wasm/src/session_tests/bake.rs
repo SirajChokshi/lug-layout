@@ -55,6 +55,7 @@ fn one_male_face() -> Vec<(&'static str, Vec<u8>)> {
                 slide: 0,
                 group: String::new(),
                 sections: Vec::new(),
+                piece: 0,
             }],
             Vec::new(),
         ],

@@ -75,6 +75,7 @@ fn measured_rails() -> Vec<RailHeadBand> {
                 head["from"].as_str().expect("a decimal"),
                 head["to"].as_str().expect("a decimal"),
             )
+            .and_then(|band| band.with_tightest_curve(rail["tightestCurveLdu"].as_f64()))
             .expect("the rail head reads")
         })
         .collect()

@@ -55,6 +55,19 @@ function turningEnd(report: TrackEndReport | undefined): TrackEnd {
   return end;
 }
 
+function tightestCurveLdu(pieces: ReadonlyArray<CatalogPiece>, railPart: string): number | null {
+  const radii = pieces
+    .filter(
+      (piece) =>
+        piece.status === CERTIFIED &&
+        piece.thirdParty === undefined &&
+        piece.connectors.some((connector) => connector.railPart === railPart),
+    )
+    .flatMap((piece) => piece.routes.flatMap((route) => route.segments))
+    .flatMap((segment) => (segment.kind === "arc" ? [segment.radiusLdu] : []));
+  return radii.length === 0 ? null : Math.min(...radii);
+}
+
 function certified(
   pieces: ReadonlyArray<CatalogPiece>,
   kind: CatalogPiece["kind"],
@@ -107,7 +120,13 @@ export function buildGeometryReport(
     switchThenReverseCurve: switchesWithTheirCurves(catalog.pieces).map(([switchPiece, curve]) =>
       composeSwitchWithCurve(byPiece.get(switchPiece), byPiece.get(curve)),
     ),
-    rails: trackParts.flatMap((part) => measureRailProfile(libraries.official, part) ?? []),
+    rails: trackParts.flatMap((part) => {
+      const profile = measureRailProfile(libraries.official, part);
+      if (profile === null) return [];
+      return [
+        { ...profile, tightestCurveLdu: tightestCurveLdu(catalog.pieces, libraryPartId(part)) },
+      ];
+    }),
     baseplates,
     tablePlane,
     roadStudZones: ROAD_STUD_ZONES.map((part) =>

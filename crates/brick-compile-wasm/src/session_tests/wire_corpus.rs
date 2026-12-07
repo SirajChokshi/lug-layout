@@ -154,6 +154,7 @@ impl Inputs {
                     "railPart": format!("ldraw:{}", rail["part"].as_str().expect("a rail part")),
                     "inner": head["from"],
                     "outer": head["to"],
+                    "tightestCurveLdu": rail["tightestCurveLdu"],
                 })
             })
             .collect();
@@ -309,6 +310,7 @@ fn face(published: &PartFace) -> Face {
             .iter()
             .map(|section| (section.code, section.size, section.length))
             .collect(),
+        piece: published.piece,
     }
 }
 

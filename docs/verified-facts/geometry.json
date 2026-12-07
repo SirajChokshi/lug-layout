@@ -931,7 +931,8 @@
       "innerGaugeMm": "37.9",
       "railHeadWidthLdu": "6.25",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": 799.9999999999993
     },
     {
       "part": "75541-f1",
@@ -956,7 +957,8 @@
       "innerGaugeMm": "37.9",
       "railHeadWidthLdu": "6.25",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": null
     },
     {
       "part": "75541-f2",
@@ -981,7 +983,8 @@
       "innerGaugeMm": "37.9",
       "railHeadWidthLdu": "6.25",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": null
     },
     {
       "part": "75542-f1",
@@ -1006,7 +1009,8 @@
       "innerGaugeMm": "37.9",
       "railHeadWidthLdu": "6.25",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": null
     },
     {
       "part": "75542-f2",
@@ -1031,7 +1035,8 @@
       "innerGaugeMm": "37.9",
       "railHeadWidthLdu": "6.25",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": null
     },
     {
       "part": "53401",
@@ -1056,7 +1061,8 @@
       "innerGaugeMm": "37.52",
       "railHeadWidthLdu": "6.2",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24"
+      "railTopAboveUndersideLdu": "24",
+      "tightestCurveLdu": 799.9999999999993
     },
     {
       "part": "32087",
@@ -1081,7 +1087,8 @@
       "innerGaugeMm": "37.4",
       "railHeadWidthLdu": "7",
       "trackWidthLdu": "160",
-      "railTopAboveUndersideLdu": "24.05"
+      "railTopAboveUndersideLdu": "24.05",
+      "tightestCurveLdu": null
     }
   ],
   "baseplates": [

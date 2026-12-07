@@ -53,8 +53,10 @@
             "parts/70023.dat"
           ]
         },
-        "guideKind": "bogiePivot",
-        "guides": [140.0,-140.0],
+        "guides": [
+          {"articulated":false,"at":[140.0,71.0,0.0],"bogie":0},
+          {"articulated":false,"at":[-140.0,71.0,0.0],"bogie":1}
+        ],
         "origin": [0.0,0.0],
         "railContacts": [
           {
@@ -128,8 +130,10 @@
             "parts/70023.dat"
           ]
         },
-        "guideKind": "bogiePivot",
-        "guides": [140.0,-140.0],
+        "guides": [
+          {"articulated":false,"at":[140.0,71.0,0.0],"bogie":0},
+          {"articulated":false,"at":[-140.0,71.0,0.0],"bogie":1}
+        ],
         "origin": [-640.0,0.0],
         "railContacts": [
           {
@@ -222,8 +226,8 @@
         "parts/8/4-4ring2.dat"
       ],
       "files": [
-        {"bytes":[23597,333],"path":"p/8/1-4chrd.dat"},
-        {"bytes":[23930,598],"path":"p/8/4-4ndis.dat"}
+        {"bytes":[24471,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[24804,598],"path":"p/8/4-4ndis.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -236,13 +240,23 @@
       "unofficialAllowlist": [],
       "vehicles": {
         "railHeads": [
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
-          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
-          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
-          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"}
+          {
+            "inner": "47.375",
+            "outer": "53.625",
+            "railPart": "ldraw:74746",
+            "tightestCurveLdu": 799.9999999999993
+          },
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2","tightestCurveLdu":null},
+          {
+            "inner": "46.9",
+            "outer": "53.1",
+            "railPart": "ldraw:53401",
+            "tightestCurveLdu": 799.9999999999993
+          },
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null}
         ]
       }
     },
@@ -253,6 +267,7 @@
       "faceGenders": [10939,437],
       "faceGroups": [12250,1384],
       "faceParts": [4810,412],
+      "facePieces": [23597,874],
       "faceSectionCodes": [15386,483],
       "faceSectionLengths": [19733,3864],
       "faceSectionSizes": [15869,3864],

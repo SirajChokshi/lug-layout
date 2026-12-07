@@ -176,13 +176,17 @@ struct RailHead {
     rail_part: String,
     inner: String,
     outer: String,
+    tightest_curve_ldu: Option<f64>,
 }
 
 impl VehicleInputs {
     pub fn rails(&self) -> Result<Vec<RailHeadBand>, String> {
         self.rail_heads
             .iter()
-            .map(|rail| RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer))
+            .map(|rail| {
+                RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer)?
+                    .with_tightest_curve(rail.tightest_curve_ldu)
+            })
             .collect()
     }
 }

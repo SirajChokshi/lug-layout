@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 4 },
+  "protocol": { "version": 5 },
   "frame": { "headerLengthBytes": 4 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
   "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
@@ -15,7 +15,8 @@
     "sectionStarts": "faceSectionStarts",
     "sectionCodes": "faceSectionCodes",
     "sectionSizes": "faceSectionSizes",
-    "sectionLengths": "faceSectionLengths"
+    "sectionLengths": "faceSectionLengths",
+    "pieces": "facePieces"
   },
   "blob": {
     "instancePart": "instancePart",

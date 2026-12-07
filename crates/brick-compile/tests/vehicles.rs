@@ -1,7 +1,11 @@
 #[path = "support/running_gear.rs"]
 mod running_gear;
 
-use brick_compile::vehicle::{GuideKind, Vehicle};
+use std::fs;
+use std::path::Path;
+
+use brick_compile::bake::VehiclesError;
+use brick_compile::vehicle::{Bogie, Vehicle, VehicleError};
 use running_gear::Pipeline;
 
 const MY_WAGONS: &str =
@@ -64,6 +68,103 @@ const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jump
 1 4 0 -87 0 1 0 0 0 1 0 0 0 1 3794b.dat
 ";
 
+const COUPLERS_AT_240: &str = "1 0 240 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 277 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -240 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -277 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+";
+
+const BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER: &str =
+    "0 A wagon on a bogie at one end and a fixed axle at the other
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const FIXED_AXLE_UNDER_THE_MIDDLE: &str = "1 0 0 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 0 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 0 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const FIXED_AXLES_UNDER_BOTH_ENDS: &str = "1 0 -220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 220 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 220 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 220 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+const THREE_BODIES_ON_TURNTABLE_TRUCKS: &str =
+    "0 Three bodies articulated on turntable trucks they share
+1 0 -600 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 600 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 -840 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
+1 0 -880 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -800 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 -840 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 -300 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
+1 0 -340 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -260 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 -340 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 300 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
+1 0 260 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 340 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 7 340 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 840 -63 0 1 0 0 0 1 0 0 0 1 3795.dat
+1 0 800 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 880 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 840 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 870 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 907 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat
+1 0 -870 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -907 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat
+";
+
+#[derive(Debug, PartialEq)]
+enum End {
+    Bogie,
+    SharedBogie,
+    Axle,
+}
+
+fn ends(vehicle: &Vehicle) -> [End; 2] {
+    vehicle
+        .guides
+        .each_ref()
+        .map(|guide| match (guide.bogie, guide.articulated) {
+            (None, _) => End::Axle,
+            (Some(_), false) => End::Bogie,
+            (Some(_), true) => End::SharedBogie,
+        })
+}
+
+fn couplings(vehicle: &Vehicle) -> [bool; 2] {
+    [&vehicle.front_coupler, &vehicle.rear_coupler].map(Option::is_some)
+}
+
+fn omr(file: &str) -> String {
+    fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.cache/omr")
+            .join(file),
+    )
+    .expect("the pinned OMR fixture models are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`")
+}
+
+fn refusal(text: &str) -> VehicleError {
+    match Pipeline::new().vehicles(text) {
+        Err(VehiclesError::Detection(error)) => error,
+        other => panic!("the running gear should be refused, but reads as {other:?}"),
+    }
+}
+
 fn part(name: &str, body: &str) -> String {
     format!("0 {name}\n0 Name: {name}\n{PART_HEADER}{body}")
 }
@@ -99,7 +200,7 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
         .iter()
         .map(|vehicle| {
             (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle
                     .bogies
                     .iter()
@@ -115,13 +216,15 @@ fn my_wagons_turn_on_their_bogie_pins_and_couple_at_the_magnets_on_their_floors(
             )
         })
         .collect();
-    let wagon = (
-        GuideKind::BogiePivot,
-        vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
-        vec![80.0, 200.0, -200.0, -80.0],
-        [Some((315.0, None)), Some((-315.0, None))],
-    );
-    assert_eq!(summary, vec![wagon.clone(), wagon]);
+    let wagon = || {
+        (
+            [End::Bogie, End::Bogie],
+            vec![(140.0, 71.0, 2), (-140.0, 71.0, 2)],
+            vec![80.0, 200.0, -200.0, -80.0],
+            [Some((315.0, None)), Some((-315.0, None))],
+        )
+    };
+    assert_eq!(summary, vec![wagon(), wagon()]);
 }
 
 #[test]
@@ -140,7 +243,7 @@ fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
         .iter()
         .map(|vehicle| {
             (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle
                     .bogies
                     .iter()
@@ -155,7 +258,7 @@ fn my_wagon_turned_to_any_heading_still_turns_on_its_bogie_pins_and_couples() {
     assert_eq!(
         shape,
         vec![(
-            GuideKind::BogiePivot,
+            [End::Bogie, End::Bogie],
             vec![2, 2],
             4,
             [Some(None), Some(None)]
@@ -210,10 +313,10 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
     assert_eq!(
         (
             flanged.len(),
-            flanged[0].guide_kind,
+            ends(&flanged[0]),
             flanged[0].fixed_axles.len()
         ),
-        (1, GuideKind::FixedAxle, 2)
+        (1, [End::Axle, End::Axle], 2)
     );
     assert!(flanged[0]
         .rail_contacts
@@ -231,12 +334,142 @@ fn a_jumper_on_the_floor_of_a_fixed_axle_wagon_is_no_bogie_pivot() {
     assert_eq!(
         vehicles
             .iter()
+            .map(|vehicle| (ends(vehicle), vehicle.bogies.len(), vehicle.wheelsets.len()))
+            .collect::<Vec<_>>(),
+        vec![([End::Axle, End::Axle], 0, 2)]
+    );
+}
+
+#[test]
+fn an_articulated_well_car_runs_as_two_halves_turning_on_the_truck_they_share() {
+    let vehicles = Pipeline::new()
+        .vehicles(&omr("10170-1.mpd"))
+        .expect("10170-1 is read");
+
+    let shape: Vec<_> = vehicles
+        .iter()
+        .map(|vehicle| (ends(vehicle), couplings(vehicle), vehicle.fixed_axles.len()))
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ([End::SharedBogie, End::Bogie], [false, true], 0),
+            ([End::Bogie, End::SharedBogie], [true, false], 0),
+        ]
+    );
+    let shared: Vec<&Bogie> = vehicles
+        .iter()
+        .flat_map(|vehicle| {
+            vehicle
+                .guides
+                .iter()
+                .filter(|guide| guide.articulated)
+                .filter_map(|guide| guide.bogie.map(|b| &vehicle.bogies[b]))
+        })
+        .collect();
+    assert_eq!(
+        shared
+            .iter()
+            .map(|bogie| (bogie.axles.len(), bogie.instances.is_empty()))
+            .collect::<Vec<_>>(),
+        vec![(2, false), (2, true)]
+    );
+}
+
+#[test]
+fn bodies_articulated_on_turntable_trucks_run_as_a_chain_joined_where_they_share_a_truck() {
+    let vehicles = Pipeline::new()
+        .vehicles(THREE_BODIES_ON_TURNTABLE_TRUCKS)
+        .expect("the articulated train is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), couplings(vehicle)))
+            .collect::<Vec<_>>(),
+        vec![
+            ([End::SharedBogie, End::Bogie], [false, true]),
+            ([End::SharedBogie, End::SharedBogie], [false, false]),
+            ([End::Bogie, End::SharedBogie], [true, false]),
+        ]
+    );
+    let drawn: Vec<usize> = vehicles.iter().flat_map(instances_of).collect();
+    let mut once = drawn.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(drawn.len(), once.len());
+}
+
+#[test]
+fn trucks_that_turn_on_turntables_are_bogies() {
+    let vehicles = Pipeline::new()
+        .vehicles(&omr("10183-1_Diesel-electric-American-locomotive.mpd"))
+        .expect("the Hobby Train diesel is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
             .map(|vehicle| (
-                vehicle.guide_kind,
+                ends(vehicle),
                 vehicle.bogies.len(),
-                vehicle.wheelsets.len()
+                vehicle.fixed_axles.len()
             ))
             .collect::<Vec<_>>(),
-        vec![(GuideKind::FixedAxle, 0, 2)]
+        vec![([End::Bogie, End::Bogie], 2, 0)]
     );
+}
+
+#[test]
+fn a_part_with_a_single_stud_up_is_no_pivot_where_its_group_is_clutched_to_the_body() {
+    let snow_remover = Pipeline::new()
+        .vehicles(&omr("4533-1.mpd"))
+        .expect("4533-1 is read");
+    let wagon = Pipeline::new()
+        .vehicles(&omr("7819-1.mpd"))
+        .expect("7819-1 is read");
+
+    assert_eq!(
+        [&snow_remover, &wagon].map(|vehicles| vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), vehicle.bogies.len()))
+            .collect::<Vec<_>>()),
+        [
+            vec![([End::Axle, End::Axle], 0)],
+            vec![([End::Bogie, End::Bogie], 2)],
+        ]
+    );
+}
+
+#[test]
+fn a_body_turns_on_a_bogie_at_one_end_and_rides_a_fixed_axle_at_the_other() {
+    let text = format!("{BOGIE_AT_ONE_END_FIXED_AXLE_AT_THE_OTHER}{COUPLERS_AT_240}");
+    let vehicles = Pipeline::new().vehicles(&text).expect("the wagon is read");
+
+    assert_eq!(
+        vehicles
+            .iter()
+            .map(|vehicle| (ends(vehicle), couplings(vehicle), vehicle.fixed_axles.len()))
+            .collect::<Vec<_>>(),
+        vec![([End::Bogie, End::Axle], [true, true], 1)]
+    );
+}
+
+#[test]
+fn running_gear_that_cannot_stay_on_the_rails_is_refused_with_why() {
+    let one_wheelset = format!("0 A body on one wheelset\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n{FIXED_AXLE_UNDER_THE_MIDDLE}{COUPLERS_AT_240}");
+    let long_and_rigid = format!("0 A long body on three fixed axles\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n{FIXED_AXLES_UNDER_BOTH_ENDS}{FIXED_AXLE_UNDER_THE_MIDDLE}{COUPLERS_AT_240}");
+
+    assert_eq!(
+        refusal(&one_wheelset),
+        VehicleError::TooFewGuides { guides: 1 }
+    );
+    match refusal(&long_and_rigid) {
+        VehicleError::OffTheRails(clearance) => {
+            assert_eq!(clearance.along, 0.0);
+            assert!(clearance.offset > clearance.reach);
+        }
+        other => {
+            panic!("the long rigid body should leave the rails on a curve, but reads {other:?}")
+        }
+    }
 }

@@ -182,7 +182,7 @@ type Range = readonly [number, number];
 
 type Segments = Readonly<Record<string, Uint8Array>>;
 
-function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array {
+function valueBytes(values: Uint16Array | Uint32Array | Int32Array | Float64Array): Uint8Array {
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
 }
 
@@ -201,6 +201,7 @@ function faceSegments(faces: BakeFaces): Segments {
     [segment.sectionCodes]: faces.sectionCodes,
     [segment.sectionSizes]: valueBytes(faces.sectionSizes),
     [segment.sectionLengths]: valueBytes(faces.sectionLengths),
+    [segment.pieces]: valueBytes(faces.pieces),
   };
 }
 

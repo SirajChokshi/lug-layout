@@ -11,6 +11,7 @@ pub struct RailHeadText {
     pub rail_part: String,
     pub inner: String,
     pub outer: String,
+    pub tightest_curve: Option<f64>,
 }
 
 pub fn rail_head_texts(geometry: &Value) -> Result<Vec<RailHeadText>, String> {
@@ -34,10 +35,17 @@ pub fn rail_head_texts(geometry: &Value) -> Result<Vec<RailHeadText>, String> {
                 .iter()
                 .find(|head| head["from"].as_str().is_some_and(is_positive_decimal))
                 .ok_or(format!("rail {part} has no rail head on the +z side"))?;
+            let tightest_curve = match &rail["tightestCurveLdu"] {
+                Value::Null => None,
+                radius => Some(radius.as_f64().ok_or(format!(
+                    "rail {part}: tightestCurveLdu must be a number or null"
+                ))?),
+            };
             Ok(RailHeadText {
                 rail_part: format!("ldraw:{}", stem(part)),
                 inner: text(outward, "from")?,
                 outer: text(outward, "to")?,
+                tightest_curve,
             })
         })
         .collect()
@@ -46,7 +54,10 @@ pub fn rail_head_texts(geometry: &Value) -> Result<Vec<RailHeadText>, String> {
 pub fn rail_heads(texts: &[RailHeadText]) -> Result<Vec<RailHeadBand>, String> {
     texts
         .iter()
-        .map(|rail| RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer))
+        .map(|rail| {
+            RailHeadBand::from_decimals(&rail.rail_part, &rail.inner, &rail.outer)?
+                .with_tightest_curve(rail.tightest_curve)
+        })
         .collect()
 }
 

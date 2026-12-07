@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
 use brick_compile::studio::{StudioArchive, StudioError};
-use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
+use brick_compile::vehicle::{Coupler, Guide, Vehicle};
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::flatten::FlattenError;
@@ -532,11 +532,28 @@ pub struct RailContactHeader {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GuideHeader {
+    bogie: Option<usize>,
+    at: Vec3,
+    articulated: bool,
+}
+
+impl From<&Guide> for GuideHeader {
+    fn from(guide: &Guide) -> Self {
+        GuideHeader {
+            bogie: guide.bogie,
+            at: guide.at,
+            articulated: guide.articulated,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VehicleHeader {
     origin: [f64; 2],
     yaw: f64,
-    guide_kind: &'static str,
-    guides: [f64; 2],
+    guides: [GuideHeader; 2],
     body: Range,
     bogies: Vec<BogieHeader>,
     fixed_axles: Vec<Vec3>,
@@ -551,11 +568,7 @@ impl VehicleHeader {
         VehicleHeader {
             origin: vehicle.origin,
             yaw: vehicle.yaw,
-            guide_kind: match vehicle.guide_kind {
-                GuideKind::BogiePivot => "bogiePivot",
-                GuideKind::FixedAxle => "fixedAxle",
-            },
-            guides: vehicle.guides,
+            guides: vehicle.guides.each_ref().map(GuideHeader::from),
             body,
             bogies,
             fixed_axles: vehicle.fixed_axles.clone(),

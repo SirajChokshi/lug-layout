@@ -10,7 +10,7 @@ use brick_compile::compile::{
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
-use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
+use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
@@ -341,8 +341,7 @@ fn vehicle_json(vehicle: &Vehicle) -> Value {
     json!({
         "origin": vehicle.origin,
         "yaw": vehicle.yaw,
-        "guideKind": match vehicle.guide_kind { GuideKind::BogiePivot => "bogiePivot", GuideKind::FixedAxle => "fixedAxle" },
-        "guides": vehicle.guides,
+        "guides": vehicle.guides.iter().map(|g| json!({ "bogie": g.bogie, "at": g.at, "articulated": g.articulated })).collect::<Vec<_>>(),
         "body": vehicle.body,
         "bogies": vehicle.bogies.iter().map(|b| json!({ "instances": b.instances, "pivot": b.pivot, "axles": b.axles })).collect::<Vec<_>>(),
         "fixedAxles": vehicle.fixed_axles,
@@ -779,7 +778,7 @@ fn run(args: &Args) -> Result<(), String> {
             json!({
                 "railHeads": rail_texts
                     .iter()
-                    .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer }))
+                    .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer, "tightestCurveLdu": rail.tightest_curve }))
                     .collect::<Vec<_>>(),
             }),
         );

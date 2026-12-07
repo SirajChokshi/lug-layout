@@ -1,5 +1,5 @@
 import type { PartModel, PartVehicle } from "@brr/catalog";
-import type { VehicleCoupler } from "@brr/schema/bundle";
+import type { VehicleCoupler, VehicleGuide } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { CouplerGeometry, CouplerMount, GuideGeometry, VehicleGeometry } from "@brr/domain";
 import type { VehicleSpec } from "@brr/sim";
@@ -23,6 +23,8 @@ export interface ConsistVehicle {
   readonly wheelsets: number;
 }
 
+type PartBogie = PartVehicle["bogies"][number];
+
 interface Orientation {
   readonly vehicle: PartVehicle;
   readonly sign: number;
@@ -41,21 +43,26 @@ function couplerAt(orientation: Orientation, end: "front" | "rear"): VehicleCoup
   return coupler;
 }
 
+function guideAt(orientation: Orientation, end: "front" | "rear"): VehicleGuide {
+  const [front, rear] = orientation.vehicle.guides;
+  return (end === "front") === orientation.sign > 0 ? front : rear;
+}
+
 function bogieAt(orientation: Orientation, end: "front" | "rear"): number | null {
-  const { vehicle } = orientation;
-  if (vehicle.guideKind !== "bogiePivot") return null;
-  const index = vehicle.bogies.findIndex((bogie) => {
-    const x = along(orientation, bogie.pivot[0]);
-    return end === "front" ? x > 0 : x < 0;
-  });
-  if (index < 0) throw new Error(`the vehicle has no ${end} bogie`);
-  return index;
+  return guideAt(orientation, end).bogie;
+}
+
+function guideBogie(orientation: Orientation, end: "front" | "rear"): PartBogie | null {
+  const b = bogieAt(orientation, end);
+  if (b === null) return null;
+  const bogie = orientation.vehicle.bogies[b];
+  if (!bogie)
+    throw new Error(`the vehicle's ${end} guide names bogie ${b}, which it does not have`);
+  return bogie;
 }
 
 function guideGeometry(orientation: Orientation, end: "front" | "rear"): GuideGeometry {
-  const { vehicle } = orientation;
-  const b = bogieAt(orientation, end);
-  const bogie = b === null ? undefined : vehicle.bogies[b];
+  const bogie = guideBogie(orientation, end);
   if (bogie) {
     const xs = bogie.axles.map((axle) => along(orientation, axle[0]));
     const zs = bogie.axles.map((axle) => along(orientation, axle[2]));
@@ -68,39 +75,50 @@ function guideGeometry(orientation: Orientation, end: "front" | "rear"): GuideGe
       pivots: true,
     };
   }
-  const axles = vehicle.fixedAxles.map((axle) => ({
-    x: along(orientation, axle[0]),
-    z: along(orientation, axle[2]),
-  }));
-  const outermost = axles.reduce<{ x: number; z: number } | undefined>(
-    (best, axle) =>
-      best === undefined || (end === "front" ? axle.x > best.x : axle.x < best.x) ? axle : best,
-    undefined,
-  );
-  if (!outermost) throw new Error(`the vehicle has no ${end} guide`);
+  const { at } = guideAt(orientation, end);
+  const x = along(orientation, at[0]);
+  const z = along(orientation, at[2]);
   return {
-    pivotXLdu: outermost.x,
-    pivotZLdu: outermost.z,
-    leadAxleXLdu: outermost.x,
-    trailAxleXLdu: outermost.x,
-    axleZLdu: outermost.z,
+    pivotXLdu: x,
+    pivotZLdu: z,
+    leadAxleXLdu: x,
+    trailAxleXLdu: x,
+    axleZLdu: z,
     pivots: false,
   };
 }
 
+function guideMount(end: "front" | "rear"): CouplerMount {
+  return end === "front" ? "frontBogie" : "rearBogie";
+}
+
+function mean(values: ReadonlyArray<number>): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function articulation(orientation: Orientation, end: "front" | "rear"): CouplerGeometry | null {
+  if (!guideAt(orientation, end).articulated) return null;
+  const bogie = guideBogie(orientation, end);
+  if (!bogie) throw new Error(`the vehicle's ${end} end turns on a shared bogie it does not name`);
+  return {
+    xLdu: mean(bogie.axles.map((axle) => along(orientation, axle[0]))),
+    zLdu: mean(bogie.axles.map((axle) => along(orientation, axle[2]))),
+    mount: guideMount(end),
+  };
+}
+
 function couplerGeometry(orientation: Orientation, end: "front" | "rear"): CouplerGeometry {
+  const joint = articulation(orientation, end);
+  if (joint) return joint;
   const coupler = couplerAt(orientation, end);
-  const bogie = coupler.bogie === null ? undefined : orientation.vehicle.bogies[coupler.bogie];
-  const mount: CouplerMount =
-    bogie === undefined
-      ? "body"
-      : along(orientation, bogie.pivot[0]) > 0
-        ? "frontBogie"
-        : "rearBogie";
+  const ends = ["front", "rear"] as const;
+  const guided = ends.find(
+    (own) => coupler.bogie !== null && bogieAt(orientation, own) === coupler.bogie,
+  );
   return {
     xLdu: along(orientation, coupler.face[0]),
     zLdu: along(orientation, coupler.face[2]),
-    mount,
+    mount: guided === undefined ? "body" : guideMount(guided),
   };
 }
 
@@ -170,6 +188,14 @@ export interface StandingRemainder {
 }
 
 const BOX_MIN_Y = 1;
+
+function bodyInstances(vehicle: PartVehicle): Uint32Array {
+  const guides = new Set(vehicle.guides.map((guide) => guide.bogie));
+  const followers = vehicle.bogies.filter((_, b) => !guides.has(b));
+  if (followers.length === 0) return vehicle.body;
+  const instances = [...vehicle.body, ...followers.flatMap((bogie) => [...bogie.instances])];
+  return Uint32Array.from(instances.toSorted((a, b) => a - b));
+}
 
 function ridingInstances(vehicles: ReadonlyArray<PartVehicle>, count: number): Uint8Array {
   const riding = new Uint8Array(count);
@@ -286,13 +312,16 @@ export function consistVehicles(
     };
     const wheelsets =
       vehicle.fixedAxles.length +
-      vehicle.bogies.reduce((sum, bogie) => sum + bogie.axles.length, 0);
+      vehicle.bogies.reduce(
+        (sum, bogie) => sum + (bogie.instances.length > 0 ? bogie.axles.length : 0),
+        0,
+      );
     return {
       model: name,
       vehicle: index,
       reversed,
       spec: vehicleSpec(vehicle, reversed),
-      body: rigidBody(model, vehicle.body, vehicle, sign, 0, 0),
+      body: rigidBody(model, bodyInstances(vehicle), vehicle, sign, 0, 0),
       frontBogie: bogieBody("front"),
       rearBogie: bogieBody("rear"),
       railTopY: railTopFor(vehicle, railPart),
