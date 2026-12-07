@@ -1,6 +1,6 @@
 import type { LatticePose } from "@brr/domain";
 
-export type ConnectorGender = "male" | "female";
+type ConnectorGender = "male" | "female";
 
 export type SectionProfile = "round" | "axle" | "square" | "flare" | "finger";
 

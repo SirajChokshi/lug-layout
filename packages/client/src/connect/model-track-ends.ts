@@ -70,14 +70,14 @@ export interface FramedTrackPiece extends HeldTrackPiece {
   readonly frame: TrackFrame;
 }
 
-export interface TrackRun {
+interface TrackRun {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
   readonly originStuds: PlaneStuds;
 }
 
-export type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
+type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
 
-export interface UncertifiedPiece {
+interface UncertifiedPiece {
   readonly partId: string;
   readonly reason: UncertifiedReason;
 }

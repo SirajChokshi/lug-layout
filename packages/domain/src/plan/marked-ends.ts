@@ -16,7 +16,7 @@ export function markedEnds(region: PlanRegion): ReadonlyArray<MarkedEnd> {
   return region.footprint.markedEnds ?? NO_ENDS;
 }
 
-export function markCode(kind: EndMark): number {
+function markCode(kind: EndMark): number {
   switch (kind) {
     case "continues":
       return MARK_CONTINUES;

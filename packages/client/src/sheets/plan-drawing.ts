@@ -66,7 +66,7 @@ export const PLAN_LAYERS: ReadonlySet<SheetLayerId> = new Set(
   SHEET_LAYER_IDS.filter((id) => id !== "table-numbers"),
 );
 
-export interface SheetLayer {
+interface SheetLayer {
   readonly id: SheetLayerId;
   readonly items: ReadonlyArray<DrawItem>;
 }
@@ -107,7 +107,7 @@ export interface DrawingOptions {
   readonly crop: LduRect | null;
 }
 
-export const ACTUAL_DRAWING: DrawingOptions = {
+const ACTUAL_DRAWING: DrawingOptions = {
   type: SheetType.ACTUAL,
   heights: null,
   crop: null,
@@ -261,7 +261,7 @@ function mergedCells(cells: ReadonlyArray<LduRect>): LduRect[] {
   return merged;
 }
 
-export function sheetBounds(sheet: PlanSheet): LduRect {
+function sheetBounds(sheet: PlanSheet): LduRect {
   return unionOf([
     sheet.room,
     ...sheet.tables.map((table) => table.surface),
@@ -284,10 +284,6 @@ function rectInside(outer: LduRect, inner: LduRect): boolean {
     inner.maxX <= outer.maxX &&
     inner.maxZ <= outer.maxZ
   );
-}
-
-export function rectsMeet(a: LduRect, b: LduRect): boolean {
-  return a.minX <= b.maxX && b.minX <= a.maxX && a.minZ <= b.maxZ && b.minZ <= a.maxZ;
 }
 
 function pointInBox([x, y]: Point, box: Box): boolean {

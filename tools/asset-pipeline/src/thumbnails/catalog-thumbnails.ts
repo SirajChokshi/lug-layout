@@ -22,8 +22,8 @@ import { join } from "node:path";
 import { constants, deflateSync } from "node:zlib";
 import * as v from "valibot";
 
-export const THUMBNAIL_DIRECTORY = "thumb";
-export const THUMBNAIL_LOD: BundleLod = "standard";
+const THUMBNAIL_DIRECTORY = "thumb";
+const THUMBNAIL_LOD: BundleLod = "standard";
 const MANIFEST_FILE = "manifest.json";
 const THUMBNAIL_ROLES: ReadonlySet<string> = new Set(["ground", "road"]);
 const BITS_PER_WORD = 32;
@@ -35,7 +35,7 @@ const EMPTY_MESH: PartMesh = {
 };
 const IDENTITY = Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
 
-export interface CatalogThumbnail {
+interface CatalogThumbnail {
   readonly item: string;
   readonly file: string;
 }
@@ -57,7 +57,7 @@ async function bestDeflate(bytes: Uint8Array): Promise<Uint8Array> {
   return deflateSync(bytes, { level: constants.Z_BEST_COMPRESSION });
 }
 
-export function thumbnailFile(item: string): string {
+function thumbnailFile(item: string): string {
   return `${THUMBNAIL_DIRECTORY}/${item.replace(UNSAFE_FILE_CHARACTERS, "-")}.png`;
 }
 
@@ -205,7 +205,7 @@ class CompiledBundle {
   }
 }
 
-export async function renderCatalogThumbnails(
+async function renderCatalogThumbnails(
   directory: string,
   manifestJson: unknown,
   clock: () => number,

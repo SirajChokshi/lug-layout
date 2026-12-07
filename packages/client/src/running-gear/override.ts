@@ -48,7 +48,7 @@ function toFrame(f: PlanFrame, model: Vec3): Vec3 {
   return [dx * f.cos + dz * f.sin, model[1], -dx * f.sin + dz * f.cos];
 }
 
-export function vehicleInstances(vehicle: PartVehicle): ReadonlyArray<number> {
+function vehicleInstances(vehicle: PartVehicle): ReadonlyArray<number> {
   const all = [...vehicle.body];
   for (const bogie of vehicle.bogies) all.push(...bogie.instances);
   return all.toSorted((a, b) => a - b);

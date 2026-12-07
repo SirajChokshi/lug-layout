@@ -295,15 +295,15 @@ export const PROJECTED_NDC_Y = 1;
 export const PROJECTED_IN_VIEW = 2;
 export const PROJECTION_FLOATS = 3;
 
-export interface PlanTableOverlay extends WorldBox {
+interface PlanTableOverlay extends WorldBox {
   readonly srgb: number | null;
 }
 
-export interface PlanAisleOverlay extends WorldBox {
+interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
 }
 
-export interface PlanReachOverlay {
+interface PlanReachOverlay {
   readonly y: number;
   readonly within: Float64Array;
   readonly beyond: Float64Array;

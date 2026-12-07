@@ -37,7 +37,7 @@ export interface SceneSummary {
   readonly farModel: FarModelSummary | null;
 }
 
-export interface FarModelSummary {
+interface FarModelSummary {
   readonly voxels: number;
   readonly triangles: number;
 }

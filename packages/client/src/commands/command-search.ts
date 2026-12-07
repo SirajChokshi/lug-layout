@@ -14,11 +14,11 @@ import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
 
-export interface PaletteCommandSpec extends CommandSpec {
+interface PaletteCommandSpec extends CommandSpec {
   readonly id: Exclude<CommandId, "pick-slot">;
 }
 
-export interface CommandResult {
+interface CommandResult {
   readonly kind: "command";
   readonly spec: PaletteCommandSpec;
   readonly enabled: boolean;
@@ -31,7 +31,7 @@ export interface ItemResult {
   readonly recent: boolean;
 }
 
-export interface PartResult {
+interface PartResult {
   readonly kind: "part";
   readonly hit: LibraryPartHit;
   readonly recent: boolean;

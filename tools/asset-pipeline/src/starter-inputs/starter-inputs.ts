@@ -64,7 +64,7 @@ export async function starterImports(startersRoot: string): Promise<ReadonlyArra
   return found.toSorted((a, b) => byCodePoints(a.path, b.path));
 }
 
-export function starterReferences(imports: ReadonlyArray<StarterImport>): ReadonlyArray<string> {
+function starterReferences(imports: ReadonlyArray<StarterImport>): ReadonlyArray<string> {
   const references = new Set<string>();
   for (const { text } of imports) {
     const structure = modelStructure(text);

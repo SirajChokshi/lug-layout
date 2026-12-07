@@ -18,7 +18,7 @@ export const NO_OWNER = -1;
 export const STACKED_OWNERS = -2;
 export const MOST_STACKED_OWNERS = MAX_STACKED;
 
-export function popcount32(value: number): number {
+function popcount32(value: number): number {
   let v = value - ((value >>> 1) & 0x55555555);
   v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
   return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;

@@ -4,7 +4,7 @@ export interface ViewPreferences {
   readonly shadows: boolean | null;
 }
 
-export const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null };
+const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null };
 
 export interface IViewPreferencesStore {
   load(): ViewPreferences;
@@ -13,7 +13,7 @@ export interface IViewPreferencesStore {
 
 const STORAGE_KEY = "brr.view";
 
-export function readViewPreferences(raw: string | null): ViewPreferences {
+function readViewPreferences(raw: string | null): ViewPreferences {
   if (raw === null) return NO_VIEW_PREFERENCES;
   let parsed: unknown;
   try {

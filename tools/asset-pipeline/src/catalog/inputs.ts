@@ -73,7 +73,7 @@ export function crosswalkSources(lock: CatalogLock): Record<string, CrosswalkSou
   return catalogSources(lock, ["crosswalk", "categories", "inventory-check"]);
 }
 
-export function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
+function inventoryPartsPath(lock: CatalogLock, catalogRoot: string): string {
   return sourceFile(lock, catalogRoot, INVENTORY_SOURCE, INVENTORY_PARTS_FILE);
 }
 

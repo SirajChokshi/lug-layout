@@ -164,7 +164,7 @@ export interface BillOfMaterials {
   readonly names: PartNames;
 }
 
-export interface ToBuyCounts {
+interface ToBuyCounts {
   readonly rebrickable: number;
   readonly bricklink: number;
 }
@@ -174,12 +174,12 @@ export interface LeftOutOfFile {
   readonly thirdParty: number;
 }
 
-export interface ToBuyLeftOut {
+interface ToBuyLeftOut {
   readonly rebrickable: LeftOutOfFile;
   readonly bricklink: LeftOutOfFile;
 }
 
-export interface ToBuyFolds {
+interface ToBuyFolds {
   readonly rebrickable: StickerFold;
   readonly bricklink: StickerFold;
 }

@@ -19,9 +19,9 @@ import {
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 
-export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
+type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
-export type CursorMoveId =
+type CursorMoveId =
   | "cursor-left"
   | "cursor-right"
   | "cursor-forward"
@@ -97,7 +97,7 @@ export type EditorActionId =
   | "cycle-tier"
   | "measure-frames";
 
-export type ShellModeCommandId = `${ShellMode}-mode`;
+type ShellModeCommandId = `${ShellMode}-mode`;
 
 export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" | ShellModeCommandId;
 
@@ -1006,7 +1006,7 @@ export function closesOverlay(id: CommandId): boolean {
   return CLOSES_OVERLAY.has(id);
 }
 
-export function runsDuringShowcase(id: CommandId): boolean {
+function runsDuringShowcase(id: CommandId): boolean {
   return (
     isShowcaseCommand(id) ||
     isShellCommand(id) ||

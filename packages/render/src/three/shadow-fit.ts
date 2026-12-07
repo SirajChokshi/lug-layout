@@ -1,5 +1,5 @@
-export const SHADOW_FIT_MARGIN = 0.25;
-export const SHADOW_REFIT_SHRINK = 2;
+const SHADOW_FIT_MARGIN = 0.25;
+const SHADOW_REFIT_SHRINK = 2;
 export const FIT_SCENE_MIN_X = 0;
 export const FIT_SCENE_MAX_X = 1;
 export const FIT_SCENE_MIN_Z = 2;

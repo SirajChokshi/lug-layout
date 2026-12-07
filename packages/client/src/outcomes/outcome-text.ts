@@ -8,7 +8,7 @@ export interface OutcomeAction {
   readonly object?: string;
 }
 
-export type OutcomeTone = "done" | "partial" | "refused" | "unchanged";
+type OutcomeTone = "done" | "partial" | "refused" | "unchanged";
 
 export interface OutcomeText {
   readonly tone: OutcomeTone;
@@ -37,7 +37,7 @@ function listed(phrases: ReadonlyArray<string>): string {
   return `${phrases.slice(0, -1).join(", ")} and ${phrases.at(-1) ?? ""}`;
 }
 
-export function subjectsText(subjects: ReadonlyArray<Subject>): string {
+function subjectsText(subjects: ReadonlyArray<Subject>): string {
   const only = subjects.length === 1 ? subjects[0] : undefined;
   if (only?.name !== undefined) return only.name;
   const byKind = new Map<string, number>();
@@ -146,8 +146,4 @@ export function outcomeText(action: OutcomeAction, outcome: Outcome): OutcomeTex
       throw new Error(`unhandled status ${String(unhandled)}`);
     }
   }
-}
-
-export function spokenText({ headline, detail }: OutcomeText): string {
-  return detail === null ? headline : `${headline}: ${detail}`;
 }

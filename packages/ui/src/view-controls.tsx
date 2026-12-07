@@ -10,7 +10,7 @@ import { useSyncExternalStore } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 
-export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
+function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
     (listener) => camera.subscribe(listener),
     () => camera.snapshot(),

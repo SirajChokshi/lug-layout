@@ -24,8 +24,8 @@ import { join } from "node:path";
 import * as v from "valibot";
 import { MANIFEST_FILE } from "./publish.ts";
 
-export const PART_TABLE_FILE = "parts.json";
-export const CREDIT_TABLE_FILE = "credits.json";
+const PART_TABLE_FILE = "parts.json";
+const CREDIT_TABLE_FILE = "credits.json";
 
 const CATALOG_PART_ROLES: ReadonlySet<PartRole> = new Set(["ground", "road", "track"]);
 const TABLE_KEYS: ReadonlySet<string> = new Set(["parts", "credits"]);
@@ -44,7 +44,7 @@ const CompiledTables = v.object({
 
 const RawModelFile = v.object({ parts: v.array(v.string()) });
 
-export function shapeFileName(partId: string): string {
+function shapeFileName(partId: string): string {
   return `shape-${partId.replace(UNSAFE_FILE_CHARACTERS, "_")}.json`;
 }
 

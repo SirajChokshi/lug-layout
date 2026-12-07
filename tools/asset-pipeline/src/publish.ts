@@ -41,13 +41,13 @@ import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
 
 export const MANIFEST_FILE = "manifest.json";
-export const CROSSWALK_FILE = "crosswalk.json";
-export const LIBRARY_PARTS_FILE = "library-parts.json";
-export const OMR_SETS_FILE = "omr-sets.json";
+const CROSSWALK_FILE = "crosswalk.json";
+const LIBRARY_PARTS_FILE = "library-parts.json";
+const OMR_SETS_FILE = "omr-sets.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
-export const LIBRARY_FILES_FILE = "library-files.json";
-export const ELEMENT_EXISTENCE_FILE = "element-existence.json";
+const LIBRARY_FILES_FILE = "library-files.json";
+const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
 const CATALOG_PACK_FILE = "catalog-pack.bin";
 const GLB_MAGIC = 0x46546c67;
@@ -268,7 +268,7 @@ async function stampedJson(path: string, sectionVocabulary: string): Promise<unk
   return { ...raw, sectionVocabulary };
 }
 
-export async function stampSectionVocabulary(
+async function stampSectionVocabulary(
   directory: string,
   indexFile: string,
   sectionVocabulary: string,

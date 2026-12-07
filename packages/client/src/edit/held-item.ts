@@ -1,6 +1,6 @@
 import type { EditorSnapshot, QueuedPlacement } from "./editor.ts";
 
-export type HeldTables = "loading" | "ready";
+type HeldTables = "loading" | "ready";
 
 export interface HeldItemView {
   readonly item: string;

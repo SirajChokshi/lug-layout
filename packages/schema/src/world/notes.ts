@@ -19,11 +19,9 @@ import { ContributorId, Label, LayerId, LongText, Rgb } from "./document.ts";
 import { PlacementRecordV1 } from "./v1.ts";
 
 export const ZONE_VERTEX_MIN = 3;
-export const ZONE_VERTEX_MAX = 4096;
-export const TEXT_HEIGHT_STUDS_MAX = 256;
-export const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
-export type NoteKind = (typeof NOTE_KINDS)[number];
-
+const ZONE_VERTEX_MAX = 4096;
+const TEXT_HEIGHT_STUDS_MAX = 256;
+const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
 const NoteFields = {
   index: Count,
   layer: LayerId,
@@ -90,8 +88,8 @@ export const TextNoteV2 = v.strictObject(
 );
 export type TextNoteV2 = v.InferOutput<typeof TextNoteV2>;
 
-export const PointEndV2 = v.strictObject({ on: v.literal("point"), x: Ldu, z: Ldu }, strictMessage);
-export type PointEndV2 = v.InferOutput<typeof PointEndV2>;
+const PointEndV2 = v.strictObject({ on: v.literal("point"), x: Ldu, z: Ldu }, strictMessage);
+type PointEndV2 = v.InferOutput<typeof PointEndV2>;
 
 export const ModelEndV2 = v.strictObject(
   { on: v.literal("model"), ...PlacementRecordV1.entries, offsetX: Ldu, offsetZ: Ldu },
@@ -137,9 +135,9 @@ export const RulerNoteV2 = v.pipe(
 );
 export type RulerNoteV2 = v.InferOutput<typeof RulerNoteV2>;
 
-export const LegendEntryV2 = v.strictObject({ color: Rgb, label: Label }, strictMessage);
+const LegendEntryV2 = v.strictObject({ color: Rgb, label: Label }, strictMessage);
 
-export const LegendNoteV2 = v.strictObject(
+const LegendNoteV2 = v.strictObject(
   {
     kind: v.literal("legend"),
     ...NoteFields,
@@ -150,7 +148,7 @@ export const LegendNoteV2 = v.strictObject(
   },
   strictMessage,
 );
-export type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
+type LegendNoteV2 = v.InferOutput<typeof LegendNoteV2>;
 
 export const NoteRecordV2 = v.variant(
   "kind",
@@ -162,7 +160,7 @@ export const NoteRecordV2 = v.variant(
 );
 export type NoteRecordV2 = v.InferOutput<typeof NoteRecordV2>;
 
-export interface NoteAnchor {
+interface NoteAnchor {
   readonly x: number;
   readonly z: number;
 }
@@ -177,7 +175,7 @@ function outlineCorner(outline: ReadonlyArray<Readonly<StudPoint>>): NoteAnchor 
   return { x, z };
 }
 
-export function noteAnchor(note: NoteRecordV2): NoteAnchor {
+function noteAnchor(note: NoteRecordV2): NoteAnchor {
   switch (note.kind) {
     case "zone":
       return outlineCorner(note.outline);
@@ -267,7 +265,7 @@ function canonicalNote(note: NoteRecordV2): NoteRecordV2 {
   return note.kind === "zone" ? { ...note, outline: canonicalOutline(note.outline) } : note;
 }
 
-export function noteShard(superChunk: SuperChunk, notes: ReadonlyArray<NoteRecordV2>): NoteShardV2 {
+function noteShard(superChunk: SuperChunk, notes: ReadonlyArray<NoteRecordV2>): NoteShardV2 {
   return {
     format: NOTE_SHARD_FORMAT,
     schemaVersion: 2,

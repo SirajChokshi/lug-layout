@@ -1,7 +1,7 @@
 import * as v from "valibot";
 
 export const PALETTE_MEMORY_VERSION = 2;
-export const LEGACY_PALETTE_MEMORY_VERSION = 1;
+const LEGACY_PALETTE_MEMORY_VERSION = 1;
 
 export const PaletteMemory = v.strictObject({
   version: v.literal(PALETTE_MEMORY_VERSION),
@@ -26,7 +26,7 @@ export const StoredPaletteMemory = v.variant("version", [PaletteMemory, PaletteM
 export type StoredPaletteMemory = v.InferOutput<typeof StoredPaletteMemory>;
 
 export const LIBRARY_FILTERS_VERSION = 1;
-export const LIBRARY_FILTER_SCOPES = ["shared", "per-tab"] as const;
+const LIBRARY_FILTER_SCOPES = ["shared", "per-tab"] as const;
 
 export const LibraryFilterScope = v.picklist(LIBRARY_FILTER_SCOPES);
 export type LibraryFilterScope = v.InferOutput<typeof LibraryFilterScope>;

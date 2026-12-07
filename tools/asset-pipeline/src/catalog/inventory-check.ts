@@ -34,7 +34,7 @@ export interface SetInventory {
   readonly spares: number;
 }
 
-export interface Pairing {
+interface Pairing {
   readonly kind: DifferenceKind;
   readonly exported: string;
   readonly inventory: string;

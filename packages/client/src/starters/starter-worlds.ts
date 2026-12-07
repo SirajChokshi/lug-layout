@@ -23,9 +23,9 @@ export interface StarterWorldView {
   readonly track: number;
 }
 
-export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
+type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
 
-export interface UnsavedBlock {
+interface UnsavedBlock {
   readonly starter: string;
   readonly world: string;
 }

@@ -104,17 +104,17 @@ const PoseHeight = v.config(
   { abortPipeEarly: true },
 );
 
-export const PoseRecordV3 = v.strictObject(
+const PoseRecordV3 = v.strictObject(
   { heading: PoseHeading, position: PosePosition, height: PoseHeight },
   strictMessage,
 );
-export type PoseRecordV3 = v.InferOutput<typeof PoseRecordV3>;
+type PoseRecordV3 = v.InferOutput<typeof PoseRecordV3>;
 
-export function poseOfRecord(record: PoseRecordV3): ExactPose {
+function poseOfRecord(record: PoseRecordV3): ExactPose {
   return exactPose(decodeZeta16(record.position), record.heading, record.height);
 }
 
-export function recordOfPose(pose: ExactPose): PoseRecordV3 {
+function recordOfPose(pose: ExactPose): PoseRecordV3 {
   return { heading: pose.heading, position: encodeZeta16(pose.position), height: pose.height };
 }
 
@@ -126,7 +126,7 @@ function readablePose(record: PoseRecordV3): boolean {
   );
 }
 
-export const ModelPoseV3 = v.pipe(
+const ModelPoseV3 = v.pipe(
   PoseRecordV3,
   v.check(
     (record) => !readablePose(record) || admitsPlacementPose(poseOfRecord(record)),
@@ -134,7 +134,7 @@ export const ModelPoseV3 = v.pipe(
   ),
 );
 
-export const TrackPoseV3 = v.pipe(
+const TrackPoseV3 = v.pipe(
   PoseRecordV3,
   v.check(
     (record) => !readablePose(record) || exactPoseLaid(poseOfRecord(record)) !== null,
@@ -154,22 +154,22 @@ export const TrackRecordV3 = v.strictObject(
 );
 export type TrackRecordV3 = v.InferOutput<typeof TrackRecordV3>;
 
-export const LaidPieceV3 = v.strictObject(
+const LaidPieceV3 = v.strictObject(
   { ...v.omit(LaidPieceV1, LAID_FIELDS).entries, pose: TrackPoseV3 },
   strictMessage,
 );
-export type LaidPieceV3 = v.InferOutput<typeof LaidPieceV3>;
+type LaidPieceV3 = v.InferOutput<typeof LaidPieceV3>;
 
-export const CarriedPieceV3 = v.strictObject(
+const CarriedPieceV3 = v.strictObject(
   { ...v.omit(CarriedPieceV1, LATTICE_FIELDS).entries, pose: ModelPoseV3 },
   strictMessage,
 );
-export type CarriedPieceV3 = v.InferOutput<typeof CarriedPieceV3>;
+type CarriedPieceV3 = v.InferOutput<typeof CarriedPieceV3>;
 
-export const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (issue) =>
+const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (issue) =>
   issue.received === "undefined" ? "is missing" : `must be "track" or "model"`,
 );
-export type ConsistPieceV3 = v.InferOutput<typeof ConsistPieceV3>;
+type ConsistPieceV3 = v.InferOutput<typeof ConsistPieceV3>;
 
 export const ConsistRecordV3 = v.strictObject(
   { ...ConsistRecordV1.entries, track: ConsistPieceV3 },
@@ -177,7 +177,7 @@ export const ConsistRecordV3 = v.strictObject(
 );
 export type ConsistRecordV3 = v.InferOutput<typeof ConsistRecordV3>;
 
-export const ConsistListV3 = v.exactOptional(
+const ConsistListV3 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV3), v.minLength(1, "is empty: leave it out instead")),
 );
 
@@ -283,22 +283,22 @@ function laidOf(record: PoseRecordV3): {
   };
 }
 
-export function placementToV3(placement: PlacementRecordV2): PlacementRecordV3 {
+function placementToV3(placement: PlacementRecordV2): PlacementRecordV3 {
   const { x, z, yPlates, rot, ...rest } = placement;
   return { ...rest, pose: modelPose({ x, z, yPlates, rot }) };
 }
 
-export function placementFromV3(placement: PlacementRecordV3): PlacementRecordV2 {
+function placementFromV3(placement: PlacementRecordV3): PlacementRecordV2 {
   const { pose, ...rest } = placement;
   return { ...rest, ...latticeOf(pose) };
 }
 
-export function trackToV3(piece: TrackRecordV2): TrackRecordV3 {
+function trackToV3(piece: TrackRecordV2): TrackRecordV3 {
   const { heading, position, yPlates, ...rest } = piece;
   return { ...rest, pose: trackPose({ heading, position, yPlates }) };
 }
 
-export function trackFromV3(piece: TrackRecordV3): TrackRecordV2 {
+function trackFromV3(piece: TrackRecordV3): TrackRecordV2 {
   const { pose, ...rest } = piece;
   return { ...rest, ...laidOf(pose) };
 }
@@ -339,7 +339,7 @@ export function shardToV3(shard: WorldShardV2): WorldShardV3 {
   };
 }
 
-export function shardFromV3(shard: WorldShardV3): WorldShardV2 {
+function shardFromV3(shard: WorldShardV3): WorldShardV2 {
   return worldShard(
     shard.superChunk,
     shard.placements.map(placementFromV3),
@@ -356,7 +356,7 @@ export function manifestToV3(manifest: WorldManifestV2): WorldManifestV3 {
   };
 }
 
-export function manifestFromV3(manifest: WorldManifestV3): WorldManifestV2 {
+function manifestFromV3(manifest: WorldManifestV3): WorldManifestV2 {
   const { consists, ...rest } = manifest;
   return {
     ...rest,

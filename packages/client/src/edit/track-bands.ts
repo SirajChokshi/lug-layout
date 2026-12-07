@@ -31,7 +31,7 @@ export interface BandPieces {
 
 export const EXACT_NONE = 0;
 export const EXACT_BODY = 1;
-export const EXACT_RAISED = 2;
+const EXACT_RAISED = 2;
 
 export interface SolidLayer {
   readonly field: DragField;

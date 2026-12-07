@@ -38,7 +38,7 @@ const ARIA_ROLES: Readonly<Record<string, ControlRole>> = {
 
 const DIALOG = '[role="dialog"], [role="alertdialog"], dialog';
 
-export function isTyping(target: EventTarget | null): boolean {
+function isTyping(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return INPUT_ROLES[target.type] === undefined;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLElement && target.isContentEditable;
@@ -53,7 +53,7 @@ function controlRole(element: Element): ControlRole | null {
   return null;
 }
 
-export function keyFocus(target: EventTarget | null, origin: FocusOrigin): KeyFocus {
+function keyFocus(target: EventTarget | null, origin: FocusOrigin): KeyFocus {
   if (!(target instanceof Element) || target.id === LAYOUT_ID) return LAYOUT_FOCUS;
   const inDialog = target.closest(DIALOG) !== null;
   if (isTyping(target)) {

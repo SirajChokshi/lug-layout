@@ -7,7 +7,7 @@ import {
 } from "@brr/schema/world";
 import { injectable } from "inversify";
 
-export const CONTRIBUTOR_COLORS: ReadonlyArray<string> = [
+const CONTRIBUTOR_COLORS: ReadonlyArray<string> = [
   "#1f77b4",
   "#d62728",
   "#2ca02c",

@@ -24,14 +24,14 @@ import { studsText } from "./size-labels.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
-export type ConnectorBadge = "inferred";
+type ConnectorBadge = "inferred";
 
 export interface BadgeCount {
   readonly badge: ConnectorBadge;
   readonly connectors: number;
 }
 
-export type PlacementLineKind =
+type PlacementLineKind =
   | "pending"
   | "waiting"
   | "loading"
@@ -63,7 +63,7 @@ export interface PlacementFeedback {
   readonly lines: ReadonlyArray<PlacementLine>;
 }
 
-export interface PlacementHoverInput {
+interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
@@ -71,7 +71,7 @@ export interface PlacementHoverInput {
   readonly pastStage?: boolean;
 }
 
-export type PlacementGestureView =
+type PlacementGestureView =
   | { readonly kind: "box" }
   | {
       readonly kind: "move" | "paste";
@@ -98,7 +98,7 @@ export interface LabelledItem {
   readonly shortLabel?: string;
 }
 
-export interface RoadPartnerInput {
+interface RoadPartnerInput {
   readonly item: string | null;
   readonly continues: number;
   readonly level: number;
@@ -108,7 +108,7 @@ export interface RoadPartnerInput {
   readonly stepPlates: number | null;
 }
 
-export interface RoadMeetingInput {
+interface RoadMeetingInput {
   readonly partners: ReadonlyArray<RoadPartnerInput>;
 }
 
@@ -209,7 +209,7 @@ export function leftJoins(leaves: ReadonlyArray<LeftJoinView>): LeftJoins | null
   return { names, joints };
 }
 
-export function jointCount(joints: number): string {
+function jointCount(joints: number): string {
   return `${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
 

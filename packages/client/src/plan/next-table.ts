@@ -14,7 +14,7 @@ import { GUIDE_GRID_STUDS } from "@brr/render";
 
 const GUIDE_GRID_LDU = GUIDE_GRID_STUDS * STUD_LDU;
 
-export const FIRST_TABLE_MM: Pick<MmRect, "width" | "depth"> = { width: 2400, depth: 1200 };
+const FIRST_TABLE_MM: Pick<MmRect, "width" | "depth"> = { width: 2400, depth: 1200 };
 
 interface TableSize {
   readonly width: number;

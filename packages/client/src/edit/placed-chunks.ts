@@ -1292,13 +1292,6 @@ function addTo(index: Map<number, Set<PlacedEntry>>, key: number, entry: PlacedE
   set.add(entry);
 }
 
-export interface RestProbe {
-  readonly placeable: Placeable;
-  readonly x: number;
-  readonly z: number;
-  readonly rot: number;
-}
-
 export interface PlacementSource {
   readonly placement: PlacementRef;
   readonly handle: PlacementHandle;

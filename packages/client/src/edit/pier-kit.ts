@@ -56,7 +56,7 @@ export interface PierCourse {
   readonly holeShapes: ReadonlyArray<number>;
 }
 
-export interface PierFootprint {
+interface PierFootprint {
   readonly narrow: number;
   readonly wide: number;
 }
@@ -531,7 +531,7 @@ function courseLine(
   return `1 ${color} ${x} ${y} ${z} ${rotation} ${file}`;
 }
 
-export function flatTopped(stack: ReadonlyArray<PierCourse>): boolean {
+function flatTopped(stack: ReadonlyArray<PierCourse>): boolean {
   return stack.at(-1)?.studShapes.length === 0;
 }
 

@@ -12,7 +12,7 @@ export interface Ruler {
 const TICK_HALF_LDU = STUD_LDU / 2;
 const DRAFT_ID = "draft";
 
-export function rulerLength(ruler: Ruler): number {
+function rulerLength(ruler: Ruler): number {
   return planeHypot(ruler.bx - ruler.ax, ruler.bz - ruler.az);
 }
 

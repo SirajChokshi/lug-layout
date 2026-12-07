@@ -9,7 +9,7 @@ const STORAGE_KEY = "brr.smart-track";
 const ON = "on";
 const OFF = "off";
 
-export function readSmartTrack(raw: string | null): boolean {
+function readSmartTrack(raw: string | null): boolean {
   return raw !== OFF;
 }
 

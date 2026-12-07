@@ -29,7 +29,7 @@ const MEASURED_SPACES: ReadonlyArray<string> = [
   ...COMPILED_CODE_SPACES,
 ];
 
-export type Inlining = "off" | "on";
+type Inlining = "off" | "on";
 
 export interface HeapAllocation {
   readonly young: number;

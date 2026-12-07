@@ -24,7 +24,7 @@ import {
 } from "./produced-colors.ts";
 import { SET_EXPORT, csvRecords, themePath, themeTable } from "./rebrickable-sets.ts";
 
-export const INVENTORY_EXPORT = {
+const INVENTORY_EXPORT = {
   inventories: {
     file: "inventories.csv.gz",
     sha256: "7f8aa66dbc6197faed3ec5886c34431a99a99cd98b054583dd63e3d7f27e4ad1",

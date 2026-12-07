@@ -1,49 +1,22 @@
-export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
+export { bakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
-  type BakedModel,
   type BakeOutcome,
-  type BakeInputs,
   type BakePhases,
   type BakeRequest,
-  type CompileLod,
-  type CompileOutput,
   type CompileRequest,
-  type InlinePart,
-  type LdrawHeader,
   type LibraryFiles,
-  type ModelRead,
   type PartOutcome,
-  type PlacementBakeRequest,
   type RecordFiles,
-  type VisibilityBakeRequest,
 } from "./brick-compiler.ts";
-export {
-  BricklinkPartsCrosswalk,
-  mapStudioParts,
-  type BricklinkIdSource,
-  type BricklinkToLdraw,
-  type LdrawPartExists,
-  type StudioColor,
-  type StudioMapping,
-  type StudioPart,
-  type StudioPartOutcome,
-} from "./studio-mapping.ts";
+export { type StudioPart } from "./studio-mapping.ts";
 export {
   importStudioFile,
-  MirrorPartExists,
-  prepareStudioImport,
   studioSource,
-  type StudioPrepared,
   type StudioReport,
   type StudioSource,
 } from "./studio-import.ts";
-export {
-  LdrawMirror,
-  type FetchFunction,
-  type MirrorSource,
-  type MirrorStats,
-} from "./ldraw-mirror.ts";
+export { LdrawMirror, type FetchFunction, type MirrorSource } from "./ldraw-mirror.ts";
 export { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 export {
   LibraryListing,
@@ -61,8 +34,6 @@ export {
   bundlePartId,
   ModelImportEngine,
   type IBakeHelper,
-  type ColorIssue,
-  type CompiledGlb,
   type CompiledSource,
   type ImportResult,
   type ImportJob,
@@ -75,30 +46,12 @@ export {
   IGNORE_PLACEMENT,
   type PartConnectorSource,
   type PartResolution,
-  type RecordReport,
   type RefusedConnectorRecord,
 } from "./model-import.ts";
-export {
-  LibraryBakeStore,
-  type IPartRecords,
-  type PinnedRecords,
-  type RecordOptions,
-} from "./library-bake-store.ts";
-export {
-  BundleThenLibraryConnectors,
-  LibraryConnectorStore,
-  type LibraryConnectorOptions,
-} from "./library-connector-store.ts";
-export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
-export {
-  NO_IMPORTED_TRACK,
-  type ImportedTrack,
-  type ImportedTrackRow,
-  type ImportTrackInputs,
-  type PlacedTrackPart,
-  type TrackPartOutcome,
-  type TrackPartReport,
-} from "./import-track.ts";
+export { LibraryBakeStore, type IPartRecords } from "./library-bake-store.ts";
+export { BundleThenLibraryConnectors, LibraryConnectorStore } from "./library-connector-store.ts";
+export { NO_BYTE_CACHE } from "./verified-files.ts";
+export { type ImportedTrack } from "./import-track.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
@@ -112,13 +65,8 @@ export {
   type PostedCompiler,
   type ThumbnailRequest,
   type UseCompilerRequest,
-  type LdrawTextInput,
   type LibraryBakeSource,
-  type LibraryConnectorsSource,
-  type PartLibraryFailure,
   type ShadowLibrarySource,
   type RollingDiagnosticsRequest,
   type RollingDiagnosticsRows,
-  type StudioFileInput,
 } from "./worker-protocol.ts";
-export type { LooseGeometry } from "./brick-compiler.ts";

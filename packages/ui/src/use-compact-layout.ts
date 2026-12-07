@@ -29,7 +29,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-export function editorLayout(): EditorLayout {
+function editorLayout(): EditorLayout {
   if (narrowQuery().matches) return "narrow";
   return compactQuery().matches ? "compact" : "wide";
 }

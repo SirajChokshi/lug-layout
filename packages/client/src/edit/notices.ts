@@ -12,7 +12,7 @@ import type {
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { smartTrackTurnedText } from "./smart-track-text.ts";
 
-export type NoticeTone = "progress" | "note" | "warn" | "error";
+type NoticeTone = "progress" | "note" | "warn" | "error";
 
 export interface Notice {
   readonly id: number;

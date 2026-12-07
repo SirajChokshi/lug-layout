@@ -44,7 +44,7 @@ export interface GearBox {
 
 export type CouplerEnd = "front" | "rear";
 
-export interface GearCoupler {
+interface GearCoupler {
   readonly end: CouplerEnd;
   readonly instance: number;
   readonly face: Vec3;
@@ -70,7 +70,7 @@ export interface GearView {
   readonly issues: ReadonlyArray<string>;
 }
 
-export interface GearModelView {
+interface GearModelView {
   readonly name: string;
   readonly sha256: string;
   readonly vehicles: number;

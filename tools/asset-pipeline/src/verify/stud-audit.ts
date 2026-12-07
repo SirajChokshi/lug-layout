@@ -7,11 +7,7 @@ const REPRESENTATION_LDU = 1e-9;
 const MESH_WELD_LDU = 0.05;
 const POSE_KEY_DECIMALS = 3;
 
-export type StudAuditIssueKind =
-  | "unextracted-stud"
-  | "unmatched-stud"
-  | "body-bounds"
-  | "stud-primitives";
+type StudAuditIssueKind = "unextracted-stud" | "unmatched-stud" | "body-bounds" | "stud-primitives";
 
 type Bounds = PartShape["bounds"];
 
@@ -21,7 +17,7 @@ export interface StudAuditIssue {
   readonly detail: string;
 }
 
-export interface LdrawStud {
+interface LdrawStud {
   readonly primitive: string;
   readonly matrix: ReadonlyArray<number>;
 }

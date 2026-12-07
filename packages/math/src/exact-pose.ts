@@ -43,7 +43,7 @@ export function exactPose(position: Zeta16, heading: number, height: number): Ex
   return { position, heading: normalizeHeading16(heading), height: height + 0 };
 }
 
-export function headingOfQuarterTurns(rot: number): number {
+function headingOfQuarterTurns(rot: number): number {
   return normalizeHeading16(-QUARTER_TURN_16 * rot);
 }
 

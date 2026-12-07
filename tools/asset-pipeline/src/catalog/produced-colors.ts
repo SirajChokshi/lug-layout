@@ -21,7 +21,7 @@ export const REBRICKABLE_EXPORT = {
   },
 } as const satisfies Record<string, RebrickableExportFile>;
 
-export interface ExcludedColor {
+interface ExcludedColor {
   readonly part: string;
   readonly rebrickableColor: number;
   readonly reason: string;
@@ -59,7 +59,7 @@ function csvRows(text: string): ReadonlyArray<ReadonlyArray<string>> {
     .map((line) => line.split(","));
 }
 
-export function comparableColorName(name: string): string {
+function comparableColorName(name: string): string {
   return name
     .toLowerCase()
     .replaceAll("grey", "gray")

@@ -1,10 +1,5 @@
 import { parseExactRational, type ExactRational } from "@brr/math";
 
-export interface PlanPoint {
-  readonly x: number;
-  readonly z: number;
-}
-
 export interface ExactPlanPoint {
   readonly x: ExactRational;
   readonly z: ExactRational;

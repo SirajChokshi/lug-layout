@@ -1,4 +1,4 @@
-export const NAMED_PARTNERS = 8;
+const NAMED_PARTNERS = 8;
 export const UNNAMED_PARTNER = -1;
 export const NOTHING_BESIDE = -1;
 

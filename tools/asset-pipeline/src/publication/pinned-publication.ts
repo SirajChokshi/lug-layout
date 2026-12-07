@@ -16,7 +16,7 @@ import {
 } from "../r2.ts";
 import { isContentAddressed, type UploadResult } from "../remote-bundle.ts";
 
-export { decodeJsonFile, pinText, writeOrCheckPin, type PinCheck } from "../pin-file.ts";
+export { decodeJsonFile, writeOrCheckPin } from "../pin-file.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const CONCURRENCY = 16;
@@ -28,7 +28,7 @@ export interface PinnedIndex {
   readonly sha256: string;
 }
 
-export interface ListedIndex {
+interface ListedIndex {
   readonly file: string;
   readonly leaves?: number;
 }
@@ -405,7 +405,7 @@ export interface PointerAdapter<TManifest> {
   retained(): Promise<ReadonlyArray<TManifest>>;
 }
 
-export function nextPointer<TManifest>(
+function nextPointer<TManifest>(
   adapter: PointerAdapter<TManifest>,
   existing: PublicationPointer<TManifest> | null,
   manifest: TManifest,
@@ -470,7 +470,7 @@ function digestProblem(file: ReferencedFile, bytes: Uint8Array): string | undefi
   return sha256Hex(bytes).startsWith(prefix) ? undefined : `${file.key} differs from its SHA-256`;
 }
 
-export function pinnedIndexReferences<TPin>(
+function pinnedIndexReferences<TPin>(
   publication: Publication<TPin>,
   list: (file: string, bytes: Uint8Array) => IndexListing,
 ): (manifest: PinnedIndex, read: ObjectReader) => Promise<ManifestReferences> {

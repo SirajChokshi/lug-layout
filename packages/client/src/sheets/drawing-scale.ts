@@ -19,10 +19,6 @@ export const TILED_SCALE_DENOMINATORS: ReadonlyArray<number> = ISO_SCALE_DENOMIN
   (denominator) => denominator <= 100,
 );
 
-export function isIsoScale(denominator: number): boolean {
-  return ISO_SCALE_DENOMINATORS.includes(denominator);
-}
-
 export function largestFittingScale(fits: (denominator: number) => boolean): number {
   for (const denominator of ISO_SCALE_DENOMINATORS) {
     if (fits(denominator)) return denominator;

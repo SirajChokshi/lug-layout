@@ -22,13 +22,11 @@ export type { IWorldSaves } from "./world-saves.ts";
 export {
   contentSha256,
   IMPORT_DATABASE,
-  WORLD_DATABASE_PREFIX,
   WORLD_INDEX_DATABASE,
   worldDatabaseName,
   WorldNotStored,
   type IWorldRepository,
   type LibraryImport,
-  type ShardFile,
   type StoredImport,
   type StoredWorld,
   type StoredWorldCheck,

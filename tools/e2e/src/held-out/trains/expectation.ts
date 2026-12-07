@@ -6,23 +6,23 @@ const FRAME =
   "y-up LDU in the generated file's model space (LDraw x, -y, -z); instance i is the file's i-th part line; axis lines run along +z; pivot parts are contracted out of the partition and credited to no asserted sub-assembly";
 const LATERAL_DIRECTION: Vec3 = [0, 0, 1];
 
-export interface AxisLineExpectation {
+interface AxisLineExpectation {
   readonly point: Vec3;
   readonly direction: Vec3;
 }
 
-export interface WheelsetExpectation {
+interface WheelsetExpectation {
   readonly axisLine: AxisLineExpectation;
   readonly rail: string;
   readonly instances: ReadonlyArray<number>;
   readonly rollingSurfaces: ReadonlyArray<RollingSurfaceContact>;
 }
 
-export type Guide =
+type Guide =
   | { readonly kind: "bogiePivot"; readonly bogie: number; readonly x: number }
   | { readonly kind: "fixedAxle"; readonly wheelset: number; readonly x: number };
 
-export interface EndExpectation {
+interface EndExpectation {
   readonly candidates: ReadonlyArray<{ readonly instance: number; readonly tip: Vec3 }>;
   readonly nonCandidates: ReadonlyArray<{
     readonly instance: number;
@@ -31,7 +31,7 @@ export interface EndExpectation {
   }>;
 }
 
-export interface VehicleExpectation {
+interface VehicleExpectation {
   readonly body: ReadonlyArray<number>;
   readonly bogies: ReadonlyArray<{
     readonly instances: ReadonlyArray<number>;

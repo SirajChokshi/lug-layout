@@ -45,7 +45,7 @@ export interface RoadPlacement {
 }
 
 export type RoadSide = "minX" | "maxX" | "minZ" | "maxZ";
-export type RoadCellStatus = "joined" | "open" | "flush" | "mismatch";
+type RoadCellStatus = "joined" | "open" | "flush" | "mismatch";
 
 export interface RoadEdgeSegment {
   readonly placement: number;

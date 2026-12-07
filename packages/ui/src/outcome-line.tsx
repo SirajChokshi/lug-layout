@@ -1,10 +1,10 @@
 import type { IOutcomes, ReportedOutcome } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-export const OUTCOME_SHOWN_MS = 8000;
+const OUTCOME_SHOWN_MS = 8000;
 const RESERVED_ROW = "\u00a0";
 
-export function useShownOutcome(outcomes: IOutcomes): ReportedOutcome | null {
+function useShownOutcome(outcomes: IOutcomes): ReportedOutcome | null {
   const shown = useSyncExternalStore(
     (listener) => outcomes.subscribe(listener),
     () => outcomes.shown(),

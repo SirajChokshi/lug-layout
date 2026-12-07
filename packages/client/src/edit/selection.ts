@@ -49,7 +49,7 @@ export interface SelectionGrouping {
   readonly loose: number;
 }
 
-export type LabelTarget = "model" | "models" | "group";
+type LabelTarget = "model" | "models" | "group";
 
 export interface SelectionLabels {
   readonly target: LabelTarget;

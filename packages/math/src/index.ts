@@ -20,7 +20,7 @@ export {
   isStudLatticeLdu,
   offStudLatticeLdu,
 } from "./lattice.ts";
-export { zeta16FloorStuds, type FloorStuds } from "./zeta16-floor.ts";
+export { zeta16FloorStuds } from "./zeta16-floor.ts";
 export { zeta16ImaginarySign, zeta16RealSign, type Sign } from "./zeta16-sign.ts";
 export { assertChunkInRange, chunkKey, chunkOf, chunkOfAt } from "./chunk-key.ts";
 export { planeHypot, planeHypotInto } from "./plane-hypot.ts";
@@ -59,46 +59,32 @@ export {
 } from "./pose16.ts";
 export {
   admitsPlacementPose,
-  composeExactPose,
   exactPose,
-  exactPoseEquals,
   exactPoseLaid,
   exactPoseLattice,
-  headingOfQuarterTurns,
   laidExactPose,
   latticeExactPose,
   type ExactPose,
-  type LaidPose,
   type LatticePlacementPose,
 } from "./exact-pose.ts";
 export {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
-  COEFFICIENT_BOUND,
   certifiedZeta16,
-  findZeta16Representation,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   UNROUNDED_TOLERANCE_LDU,
   ZETA16_STEP_RADIANS,
-  type FieldRepresentation,
 } from "./cyclotomic.ts";
 export {
-  addExactDecimal,
   compareExactDecimal,
   EXACT_DECIMAL_ZERO,
-  exactDecimalEquals,
-  exactDecimal,
   formatExactDecimal,
   isCanonicalExactDecimalText,
-  multiplyExactDecimal,
   parseExactDecimal,
   subtractExactDecimal,
-  type ExactDecimal,
-  type ExactDecimalText,
 } from "./exact-decimal.ts";
 export {
   addExactRational,
-  ceilExactRational,
   compareExactRational,
   divideExactRational,
   exactRational,
@@ -107,8 +93,6 @@ export {
   meanExactRational,
   multiplyExactRational,
   parseExactRational,
-  exactRationalEquals,
-  floorExactRational,
   exactRationalFromDecimal,
   exactRationalFromFloat64,
   exactRationalFromSixteenths,

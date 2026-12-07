@@ -2,7 +2,7 @@ import { chunkOf } from "@brr/math";
 import type { Node, Object3D } from "three/webgpu";
 import { floor, vec4 } from "three/tsl";
 
-export const ID_MODULUS = 2048;
+const ID_MODULUS = 2048;
 export const NOT_A_PART = 0;
 export const GHOST_EDGE_SLOT = 9;
 

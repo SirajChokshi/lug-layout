@@ -216,7 +216,7 @@ function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
 
-export type SaveState = "saved" | "saving" | "failed" | "off";
+type SaveState = "saved" | "saving" | "failed" | "off";
 
 export interface WorldFileView {
   readonly id: string | null;
@@ -234,8 +234,8 @@ export interface ExportedWorld {
   readonly bytes: Uint8Array;
 }
 
-export type StorageKept = "persisted" | "best-effort" | "unknown";
-export type ImportCompactionView =
+type StorageKept = "persisted" | "best-effort" | "unknown";
+type ImportCompactionView =
   | { readonly status: "waiting" | "running" }
   | ({ readonly status: "done"; readonly ms: number; readonly workMs: number } & ImportCompaction)
   | { readonly status: "failed"; readonly reason: string };

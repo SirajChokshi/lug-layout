@@ -10,9 +10,9 @@ export interface PoolWheelset {
   readonly wheelset: number;
 }
 
-export type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
+type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
 
-export interface PlacedTrackPart {
+interface PlacedTrackPart {
   readonly partId: string;
   readonly catalogPart: string;
   readonly matrix: Float64Array;
@@ -26,7 +26,7 @@ export interface ImportedTrack {
 
 export const NO_IMPORTED_TRACK: ImportedTrack = { parts: [], pieces: [], placed: [] };
 
-export type TrackPartOutcome = "derived" | "placed" | "none";
+type TrackPartOutcome = "derived" | "placed" | "none";
 
 export interface TrackPartReport {
   readonly partId: string;
@@ -42,10 +42,6 @@ export interface TrackPartReport {
 const LDRAW_NAMESPACE = "ldraw:";
 const PART_EXTENSION = ".dat";
 const JOIN_CLASS = "lego-train";
-
-export function libraryReference(partId: string): string {
-  return partId.startsWith(LDRAW_NAMESPACE) ? partId.slice(LDRAW_NAMESPACE.length) : partId;
-}
 
 export function withoutExtension(reference: string): string {
   return reference.toLowerCase().endsWith(PART_EXTENSION)

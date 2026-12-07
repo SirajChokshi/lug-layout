@@ -89,7 +89,7 @@ export function isCustomPartId(partId: string): boolean {
 export const PartRole = v.picklist(["ground", "road", "track", "wall", "roof", "detail", "model"]);
 export type PartRole = v.InferOutput<typeof PartRole>;
 
-export const DisplayColor = v.object({ ldraw: Integer, source: v.string() });
+const DisplayColor = v.object({ ldraw: Integer, source: v.string() });
 export type DisplayColor = v.InferOutput<typeof DisplayColor>;
 
 export const ProducedColors = v.object({
@@ -140,7 +140,7 @@ export type NamedTrackSystem = v.InferOutput<typeof NamedTrackSystem>;
 
 const CUSTOM_TRACK_SYSTEM = /^custom:\S+$/u;
 
-export const CustomTrackSystem = v.pipe(
+const CustomTrackSystem = v.pipe(
   v.custom<`custom:${string}`>(
     (input) => typeof input === "string" && CUSTOM_TRACK_SYSTEM.test(input),
     'must be a custom part id, "custom:" and the part',
@@ -150,7 +150,7 @@ export const CustomTrackSystem = v.pipe(
   ),
 );
 
-export const TrackSystem = v.union([NamedTrackSystem, ThirdPartySourceId, CustomTrackSystem]);
+const TrackSystem = v.union([NamedTrackSystem, ThirdPartySourceId, CustomTrackSystem]);
 export type TrackSystem = v.InferOutput<typeof TrackSystem>;
 
 export const ThirdPartyProvenance = v.object({
@@ -159,7 +159,7 @@ export const ThirdPartyProvenance = v.object({
 });
 export type ThirdPartyProvenance = v.InferOutput<typeof ThirdPartyProvenance>;
 
-export const TrackEndFace = v.pipe(
+const TrackEndFace = v.pipe(
   v.object({
     from: ExactRationalText,
     to: ExactRationalText,
@@ -179,7 +179,7 @@ export const TrackEndFace = v.pipe(
 );
 export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
 
-export const TrackConnector = v.pipe(
+const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
     heading: Integer,
@@ -204,7 +204,7 @@ export const TrackPathSegment = v.variant("kind", [
 ]);
 export type TrackPathSegment = v.InferOutput<typeof TrackPathSegment>;
 
-export const TrackRoute = v.object({
+const TrackRoute = v.object({
   from: Count,
   to: Count,
   lengthLdu: Finite,
@@ -328,7 +328,7 @@ export function rebrickableThemeBrushId(theme: number): TrackBrushId {
   return `rebrickable-theme:${theme}`;
 }
 
-export const TrackBrushColor = v.object({
+const TrackBrushColor = v.object({
   ldraw: Integer,
   pieces: v.array(v.string()),
 });
@@ -354,7 +354,7 @@ export const TrackBrush = v.pipe(
 );
 export type TrackBrush = v.InferOutput<typeof TrackBrush>;
 
-export const TrackBrushes = v.pipe(
+const TrackBrushes = v.pipe(
   v.array(TrackBrush),
   v.check(
     (brushes) => new Set(brushes.map((brush) => brush.id)).size === brushes.length,
@@ -367,7 +367,7 @@ export const TrackBrushes = v.pipe(
 );
 export type TrackBrushes = v.InferOutput<typeof TrackBrushes>;
 
-export const TrackGate = v.pipe(
+const TrackGate = v.pipe(
   v.object({
     railwayWheelsets: v.array(v.object({ part: v.string(), wheelset: Count })),
     endFaceParts: v.optional(v.array(v.string())),
@@ -426,7 +426,7 @@ function modelLatticeEntries<TBounds extends v.GenericSchema>(aabb: TBounds) {
     framed: v.exactOptional(v.literal(true)),
   };
 }
-export const ModelLattice = v.object(modelLatticeEntries(Bounds));
+const ModelLattice = v.object(modelLatticeEntries(Bounds));
 export type ModelLattice = v.InferOutput<typeof ModelLattice>;
 const CompilerLattice = v.strictObject(modelLatticeEntries(v.strictObject(boundsEntries)));
 
@@ -486,7 +486,7 @@ const InstanceFooting = v.pipe(
 
 export const PART_CELL_BOX_INTS = 6;
 
-export const ModelFilePartCells = v.pipe(
+const ModelFilePartCells = v.pipe(
   v.object({
     cell: v.array(Count),
     instance: v.array(Count),
@@ -547,7 +547,7 @@ export const ModelFileCells = v.pipe(
 );
 export type ModelFileCells = v.InferOutput<typeof ModelFileCells>;
 
-export const ModelFileCover = v.pipe(
+const ModelFileCover = v.pipe(
   v.object({
     studs: Count,
     coveredStuds: Count,
@@ -562,7 +562,7 @@ export const ModelFileCover = v.pipe(
 );
 export type ModelFileCover = v.InferOutput<typeof ModelFileCover>;
 
-export const BundleModelCover = v.object({
+const BundleModelCover = v.object({
   studs: Count,
   coveredStuds: Count,
   keptOpenBelow: Count,
@@ -578,7 +578,7 @@ export const BundleModelCover = v.object({
 });
 export type BundleModelCover = v.InferOutput<typeof BundleModelCover>;
 
-export const ModelOrigin = v.picklist(["omr", "generated"]);
+const ModelOrigin = v.picklist(["omr", "generated"]);
 export type ModelOrigin = v.InferOutput<typeof ModelOrigin>;
 
 export const ModelSet = v.object({
@@ -592,7 +592,7 @@ export type ModelSet = v.InferOutput<typeof ModelSet>;
 const LineNumber = v.pipe(Integer, v.minValue(1));
 const OmrLine = v.strictObject({ line: LineNumber, text: v.string() });
 
-export const ErratumEvidence = v.variant("kind", [
+const ErratumEvidence = v.variant("kind", [
   v.strictObject({ kind: v.literal("mirror-twin"), twin: OmrLine, summary: v.string() }),
   v.strictObject({
     kind: v.literal("wall-course"),
@@ -656,7 +656,7 @@ export type ModelErratum = v.InferOutput<typeof ModelErratum>;
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
 
-export const BundleFarMesh = v.object({
+const BundleFarMesh = v.object({
   file: v.string(),
   voxels: Count,
   triangles: Count,
@@ -751,22 +751,22 @@ export const ManifestPart = v.object({
 });
 export type ManifestPart = v.InferOutput<typeof ManifestPart>;
 
-export const TECHNIC_STEPS_PER_LDU = 16;
+const TECHNIC_STEPS_PER_LDU = 16;
 
 const TechnicAxis = v.picklist([0, 1, 2]);
 const TechnicLine = { axis: TechnicAxis, at: v.tuple([Integer, Integer]) };
 const TechnicProfile = { from: Integer, radii: v.pipe(v.array(Count), v.minLength(1)) };
 
-export const TechnicHole = v.object({ ...TechnicLine, ...TechnicProfile });
+const TechnicHole = v.object({ ...TechnicLine, ...TechnicProfile });
 export type TechnicHole = v.InferOutput<typeof TechnicHole>;
 
-export const TechnicShaftComponent = v.object({
+const TechnicShaftComponent = v.object({
   ...TechnicProfile,
   pin: v.nullable(v.object({ origin: Integer, direction: v.picklist([-1, 1]) })),
 });
 export type TechnicShaftComponent = v.InferOutput<typeof TechnicShaftComponent>;
 
-export const TechnicShaft = v.object({
+const TechnicShaft = v.object({
   ...TechnicLine,
   components: v.pipe(v.array(TechnicShaftComponent), v.minLength(1)),
 });
@@ -957,7 +957,7 @@ const WheelFlange = v.pipe(
   ),
 );
 const RollingWheel = v.strictObject({ tread: WheelTread, flange: WheelFlange });
-export const RollingWheelset = v.pipe(
+const RollingWheelset = v.pipe(
   v.strictObject({
     axis: RollingAxis,
     at: RollingAt,
@@ -1061,7 +1061,7 @@ export type PartShape = v.InferOutput<typeof PartShape>;
 export const CatalogPart = v.object({ ...ManifestPart.entries, shape: FileRef });
 export type CatalogPart = v.InferOutput<typeof CatalogPart>;
 
-export const PART_FOOTPRINT_FLOATS = 4;
+const PART_FOOTPRINT_FLOATS = 4;
 
 const TRACK_HULL_MIN_FLOATS = 6;
 
@@ -1086,7 +1086,7 @@ export const TrackShape = v.object({
 });
 export type TrackShape = v.InferOutput<typeof TrackShape>;
 
-export const StudPrimitive = v.object({
+const StudPrimitive = v.object({
   ...CompiledMesh.entries,
   name: v.string(),
   path: v.string(),
@@ -1100,7 +1100,7 @@ export type CompilerVehicles = v.InferOutput<typeof CompilerVehicles>;
 const CompilerVehicleInputs = v.strictObject({
   railHeads: v.array(v.strictObject(railHeadEntries)),
 });
-export const TECHNIC_ROLES = ["hole", "pin", "axleEnd"] as const;
+const TECHNIC_ROLES = ["hole", "pin", "axleEnd"] as const;
 
 export const PrimitiveConnectorTable = v.strictObject({
   source: BundleSource,
@@ -1125,7 +1125,7 @@ export const PrimitiveConnectorTable = v.strictObject({
 });
 export type PrimitiveConnectorTable = v.InferOutput<typeof PrimitiveConnectorTable>;
 
-export const SECTION_SHAPE_CODES = ["R", "A", "S", "_L", "L_"] as const;
+const SECTION_SHAPE_CODES = ["R", "A", "S", "_L", "L_"] as const;
 
 export const SectionVocabulary = v.strictObject({
   sizes: v.array(
@@ -1190,7 +1190,7 @@ export const StudioArchive = v.strictObject({
 });
 export type StudioArchive = v.InferOutput<typeof StudioArchive>;
 
-export const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
+const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
 export type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
 
 export const StudioRejection = v.strictObject({
@@ -1226,7 +1226,7 @@ const ColorGrains = {
   maxSize: v.optional(GrainSize),
 };
 
-export const ColorMaterial = v.variant("kind", [
+const ColorMaterial = v.variant("kind", [
   v.object({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
   v.object({ kind: v.literal("speckle"), ...ColorGrains }),
   v.object({ kind: v.literal("fabric"), fabric: v.string() }),
@@ -1454,7 +1454,7 @@ export const BrickLinkVia = v.union([
 ]);
 export type BrickLinkVia = v.InferOutput<typeof BrickLinkVia>;
 
-export const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
+const CrosswalkComponent = v.object({ part: v.string(), color: Integer });
 export type CrosswalkComponent = v.InferOutput<typeof CrosswalkComponent>;
 
 export const RejectedAssemblyIds = v.object({
@@ -1517,7 +1517,7 @@ export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
 export const LIBRARY_PARTS_FORMAT = 3;
 
-export const LibraryPartColumns = v.strictObject({
+const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
   title: v.array(v.string()),
   category: v.array(Count),
@@ -1564,7 +1564,7 @@ export type LibraryPartsFile = v.InferOutput<typeof LibraryPartsFile>;
 
 export const ELEMENT_EXISTENCE_FORMAT = 1;
 
-export const ElementExistenceParts = v.strictObject({
+const ElementExistenceParts = v.strictObject({
   rebrickable: v.array(v.string()),
   colorCount: v.array(Count),
   colors: v.array(Integer),
@@ -1572,7 +1572,7 @@ export const ElementExistenceParts = v.strictObject({
 });
 export type ElementExistenceParts = v.InferOutput<typeof ElementExistenceParts>;
 
-export const ElementFamilies = v.strictObject({
+const ElementFamilies = v.strictObject({
   colorCount: v.array(Count),
   colors: v.array(Integer),
 });
@@ -1656,7 +1656,7 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-export const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
+const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
 export type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;
 
 const vehicleCouplerEntries = {
@@ -1669,7 +1669,7 @@ export const VehicleCoupler = v.object(vehicleCouplerEntries);
 export type VehicleCoupler = v.InferOutput<typeof VehicleCoupler>;
 const CompilerCoupler = v.strictObject(vehicleCouplerEntries);
 
-export const VehicleBogie = v.object({
+const VehicleBogie = v.object({
   instances: v.array(Count),
   pivot: Vec3,
   axles: v.array(Vec3),
@@ -1677,7 +1677,7 @@ export const VehicleBogie = v.object({
 export type VehicleBogie = v.InferOutput<typeof VehicleBogie>;
 
 const vehicleWheelsetEntries = { instance: Count, centre: Vec3 };
-export const VehicleWheelset = v.object(vehicleWheelsetEntries);
+const VehicleWheelset = v.object(vehicleWheelsetEntries);
 export type VehicleWheelset = v.InferOutput<typeof VehicleWheelset>;
 const CompilerWheelset = v.strictObject(vehicleWheelsetEntries);
 
@@ -1686,7 +1686,7 @@ const vehicleRailContactEntries = {
   railTopY: Finite,
   spreadLdu: Finite,
 };
-export const VehicleRailContact = v.object(vehicleRailContactEntries);
+const VehicleRailContact = v.object(vehicleRailContactEntries);
 export type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
 const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
 
@@ -1783,15 +1783,8 @@ export const BakeShard = v.pipe(
 );
 export type BakeShard = v.InferOutput<typeof BakeShard>;
 
-export const AUTHORED_LINE_KINDS = ["instance", "placement"] as const;
-export const AUTHORED_GRIDS = [
-  "whole",
-  "half",
-  "quarter",
-  "eighth",
-  "sixteenth",
-  "unidentified",
-] as const;
+const AUTHORED_LINE_KINDS = ["instance", "placement"] as const;
+const AUTHORED_GRIDS = ["whole", "half", "quarter", "eighth", "sixteenth", "unidentified"] as const;
 const AUTHORED_AXES = [0, 1, 2] as const;
 const AuthoredLineKind = v.picklist(AUTHORED_LINE_KINDS);
 
@@ -1856,7 +1849,7 @@ function authoredRowsPaired({ grid, identified, residual }: AuthoredRowColumns):
   );
 }
 
-export const AuthoredRows = v.pipe(
+const AuthoredRows = v.pipe(
   v.object(authoredRowsEntries(ExactRationalText)),
   v.check((rows) => authoredRowsAgree(rows), AUTHORED_ROWS_DISAGREE),
   v.check((rows) => authoredRowsPaired(rows), AUTHORED_ROWS_UNPAIRED),
@@ -2161,7 +2154,7 @@ export const CompilerTrackGeometry = v.variant("status", [
 ]);
 export type CompilerTrackGeometry = v.InferOutput<typeof CompilerTrackGeometry>;
 
-export const ImportedTrackPiece = v.strictObject({
+const ImportedTrackPiece = v.strictObject({
   title: v.string(),
   kind: PieceKind,
   status: v.literal("unverified"),
@@ -2292,7 +2285,7 @@ export function submodelTreeFits(tree: SubmodelTreeArrays, instanceCount: number
   return true;
 }
 
-export const SubmodelTree = v.object({
+const SubmodelTree = v.object({
   parent: v.array(Integer),
   matrices: v.array(Finite),
   ofPart: v.array(Integer),
@@ -2391,7 +2384,7 @@ export type PartExtras = v.InferOutput<typeof PartExtras>;
 
 const GltfIndex = Count;
 
-export const GltfPrimitive = v.object({
+const GltfPrimitive = v.object({
   attributes: v.object({ POSITION: GltfIndex, NORMAL: GltfIndex }),
   indices: GltfIndex,
   mode: Integer,
@@ -2430,7 +2423,7 @@ export const GltfDocument = v.object({
 });
 export type GltfDocument = v.InferOutput<typeof GltfDocument>;
 
-export const FarMeshExtras = v.object({
+const FarMeshExtras = v.object({
   unit: v.literal("LDU"),
   upAxis: v.literal("+Y"),
   model: v.string(),
@@ -2461,7 +2454,7 @@ export const FarMeshGltfDocument = v.object({ ...GltfDocument.entries, extras: F
 export type FarMeshGltfDocument = v.InferOutput<typeof FarMeshGltfDocument>;
 
 export const RUNNING_GEAR_OVERRIDE_VERSION = 2;
-export const MODEL_FRAME_OVERRIDE_VERSION = 1;
+const MODEL_FRAME_OVERRIDE_VERSION = 1;
 
 export const BogieOverride = v.strictObject({ instances: v.array(Count), pivot: Vec3 });
 export type BogieOverride = v.InferOutput<typeof BogieOverride>;
@@ -2597,7 +2590,7 @@ export type LibraryBakePart = v.InferOutput<typeof LibraryBakePart>;
 
 export const LIBRARY_BAKE_BUCKETS = 256;
 export const LIBRARY_BAKE_INDEX_FILE = "library-bake.json";
-export const CONTENT_DIGEST_HEX_DIGITS = 16;
+const CONTENT_DIGEST_HEX_DIGITS = 16;
 const ADDRESSED_NAME = /\.(?<digest>[0-9a-f]{16})(?<extension>\.[^./]+)$/u;
 
 export function contentAddressedFile(file: string, sha256: string): string {
@@ -2737,16 +2730,9 @@ export {
   PlanBox,
   PlanOutline,
   PlanPoint,
-  PlanRing,
-  RampRise,
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
-export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
+export { decodeCatalogPack, encodeCatalogPack } from "./catalog-pack.ts";
 
-export {
-  ElementExistence,
-  NO_ELEMENT_FAMILY,
-  REBRICKABLE_ANY_COLOR,
-  type ElementStatus,
-} from "./element-existence.ts";
+export { ElementExistence, NO_ELEMENT_FAMILY, REBRICKABLE_ANY_COLOR } from "./element-existence.ts";

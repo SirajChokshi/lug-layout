@@ -133,7 +133,7 @@ function bigMin(a: bigint, b: bigint): bigint {
   return a < b ? a : b;
 }
 
-export function exactSubtract(from: ExactRect, cut: ExactRect): ExactRect[] {
+function exactSubtract(from: ExactRect, cut: ExactRect): ExactRect[] {
   if (!exactOverlap(from, cut)) return [from];
   const pieces: ExactRect[] = [];
   if (from.minX < cut.minX) pieces.push({ ...from, maxX: cut.minX });

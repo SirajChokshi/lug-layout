@@ -4,7 +4,7 @@ import type { ImportReport } from "@brr/import";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { Placeable } from "./placeable.ts";
 
-export type FileCoordinates = readonly [x: number, y: number, z: number];
+type FileCoordinates = readonly [x: number, y: number, z: number];
 
 export interface OffLatticePart {
   readonly part: string;

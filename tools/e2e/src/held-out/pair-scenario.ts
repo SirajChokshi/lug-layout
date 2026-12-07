@@ -63,7 +63,7 @@ export function shiftedOutcomes(pair: ModulePair, sign: number): ReadonlyArray<P
   return pinOutcomes(pair.subject.assembly, partner);
 }
 
-export type SeamFit = "mated" | "free" | "out";
+type SeamFit = "mated" | "free" | "out";
 
 export interface SeamPrediction {
   readonly along: number;

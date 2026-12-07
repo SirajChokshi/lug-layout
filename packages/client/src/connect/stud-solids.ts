@@ -34,7 +34,7 @@ const NO_ENTRY = -1;
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
-export type StuddedPart = Pick<PartShapeAsset, "studPrimitiveIndex" | "studMatrices">;
+type StuddedPart = Pick<PartShapeAsset, "studPrimitiveIndex" | "studMatrices">;
 
 export interface StudSources {
   readonly instances: PartInstances;
