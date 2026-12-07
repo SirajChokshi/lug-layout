@@ -48,6 +48,7 @@ export interface MovedGroup {
   readonly connected: Connected;
   readonly mode: PlacementMode;
   readonly withheld: ReadonlySet<number>;
+  readonly movingPieces: ReadonlySet<number>;
 }
 
 export type PlacementSubject = HeldItem | MovedGroup;
@@ -71,7 +72,7 @@ export interface KeptJoints {
 }
 
 export interface PlacementHost<Group> {
-  mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
@@ -91,6 +92,7 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -332,8 +334,11 @@ export class PlacementQuery<Group> {
   }
 
   private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
-    const withheld = withheldOf(subject);
-    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+    if (subject.kind !== "group") return during();
+    const { withheld, movingPieces } = subject;
+    return this.host.withoutLaid(movingPieces, () =>
+      withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
+    );
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
@@ -448,7 +453,10 @@ export class PlacementQuery<Group> {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates, connected.model),
+      turnJoints: this.mates.jointCount,
+    };
   }
 
   private publish(subject: PlacementSubject, stage: HeldStage): void {
@@ -519,7 +527,7 @@ export class PlacementQuery<Group> {
     const pose = joining ?? offered;
     if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
     const shapesWait = joining === null && offeredWaits;
@@ -571,7 +579,7 @@ export class PlacementQuery<Group> {
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
     this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const settled = stage !== "provisional";
@@ -609,6 +617,8 @@ export class PlacementQuery<Group> {
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted
+      ? blocked
+      : refusalText(placeable.label, hit, liftWithheld, choice.yPlates);
   }
 }

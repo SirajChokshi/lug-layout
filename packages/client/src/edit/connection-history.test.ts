@@ -9,6 +9,7 @@ import {
 } from "@brr/domain";
 import { expect, it } from "vitest";
 import { solverFinders } from "../connect/finders.ts";
+import { TsBodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -147,14 +148,21 @@ function keptSearchOf(editor: Editor): PlacementSearch {
 
 function freshSearchOf(editor: Editor): PlacementSearch {
   const mating = keptSearchOf(editor)["mating"];
+  const network = editor["trackNetwork"];
   const solver = new ConnectionSolver(
     solverFinders(
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
-      new TrackEndFinder(),
+      new TrackEndFinder(network),
     ),
   );
-  const fresh = new PlacementSearch(solver, mating, new StudClearance(mating));
+  const fresh = new PlacementSearch(
+    solver,
+    mating,
+    new StudClearance(mating),
+    new TsBodyIndex(),
+    network,
+  );
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);
     return id === undefined ? [] : [{ id, model }];

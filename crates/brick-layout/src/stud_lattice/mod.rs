@@ -4,19 +4,22 @@ mod phases;
 
 use std::cell::RefCell;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub use classes::{ClassTableError, MateClassTable};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
+use phases::{centred_cell, partner_phase};
 
 use crate::ids::{PartKey, PlacementId};
+use crate::model_cache::{Counted, ModelCache};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::stud_plane::{CellOwner, PlaneError, StudPlane};
 use crate::turn::QuarterTurn;
 use crate::units::{
     sixteenths_within_reach, stud_cell, stud_phase, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU,
+    STUD_SIXTEENTHS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,8 +39,6 @@ pub struct StudMate {
 
 const KEPT_ENGAGEMENT_LISTS: usize = 256;
 const KEPT_ENGAGEMENTS: usize = 1 << 16;
-const KEPT_PHASES_MODELS: usize = 64;
-const KEPT_PHASES_CONNECTORS: usize = 1 << 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudLatticeError {
@@ -118,71 +119,9 @@ impl EngagementLists {
     }
 }
 
-trait Counted {
-    fn connectors(&self) -> usize;
-}
-
 impl Counted for StudPhases {
     fn connectors(&self) -> usize {
         StudPhases::connectors(self)
-    }
-}
-
-struct PhasesCache<T = StudPhases> {
-    built: FxHashMap<PartKey, T>,
-    order: Vec<PartKey>,
-    connectors: usize,
-    pinned: FxHashSet<PartKey>,
-}
-
-impl<T> Default for PhasesCache<T> {
-    fn default() -> Self {
-        Self {
-            built: FxHashMap::default(),
-            order: Vec::new(),
-            connectors: 0,
-            pinned: FxHashSet::default(),
-        }
-    }
-}
-
-impl<T: Counted> PhasesCache<T> {
-    fn touch(&mut self, part: PartKey) {
-        if let Some(at) = self.order.iter().position(|&kept| kept == part) {
-            self.order.remove(at);
-            self.order.push(part);
-        }
-    }
-
-    fn keep(&mut self, part: PartKey, phases: T) {
-        self.connectors += phases.connectors();
-        self.built.insert(part, phases);
-        self.order.push(part);
-        let mut at = 0;
-        while (self.connectors > KEPT_PHASES_CONNECTORS || self.order.len() > KEPT_PHASES_MODELS)
-            && at < self.order.len()
-        {
-            let oldest = self.order[at];
-            if oldest == part || self.pinned.contains(&oldest) {
-                at += 1;
-                continue;
-            }
-            self.order.remove(at);
-            if let Some(dropped) = self.built.remove(&oldest) {
-                self.connectors -= dropped.connectors();
-            }
-        }
-    }
-
-    fn pin(&mut self, parts: &[PartKey]) {
-        self.pinned = parts.iter().copied().collect();
-    }
-
-    fn forget(&mut self, part: PartKey) {
-        if let Some(dropped) = self.built.remove(&part) {
-            self.connectors -= dropped.connectors();
-            self.order.retain(|&kept| kept != part);
-        }
     }
 }
 
@@ -202,7 +141,7 @@ pub struct StudLatticeFinder {
     uses: Vec<u32>,
     present: Vec<u8>,
     epoch: u64,
-    phases: RefCell<PhasesCache>,
+    phases: RefCell<ModelCache<StudPhases>>,
     transient: Option<PartKey>,
     transient_phases: RefCell<Option<(PartKey, StudPhases)>>,
     lists: RefCell<EngagementLists>,
@@ -472,19 +411,10 @@ impl StudLatticeFinder {
             return Ok(query(self, phases));
         }
         let mut cache = self.phases.borrow_mut();
-        if cache.built.contains_key(&part) {
-            cache.touch(part);
-        } else {
-            let loaded = self
-                .parts
-                .get(&part)
-                .ok_or(StudLatticeError::UnknownPart(part))?;
+        if !cache.touch(part) {
             cache.keep(part, StudPhases::build(&loaded.connectors, &loaded.classes));
         }
-        let phases = cache
-            .built
-            .get(&part)
-            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phases = cache.get(part).ok_or(StudLatticeError::UnknownPart(part))?;
         Ok(query(self, phases))
     }
 
@@ -551,25 +481,35 @@ impl StudLatticeFinder {
         let p = u32::from(self.provenances);
         let mut stamps = std::mem::take(&mut self.stamps);
         stamps.clear();
-        let listed = self.with_phases(part, |_, phases| {
-            let Some(at) = locate(phases, pose.turn, reached) else {
-                return;
+        let loaded = self
+            .parts
+            .get(&part)
+            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phase = partner_phase(stud_phase(reached.x)) * STUD_SIXTEENTHS
+            + partner_phase(stud_phase(reached.z));
+        for ((origin, axis, provenance), &class) in loaded.connectors.iter().zip(&loaded.classes) {
+            let Some(axis) = axis else {
+                continue;
             };
-            for g in phases.groups_of(at.phase) {
-                let group = phases.group(g);
-                for member in phases.members_of(group) {
-                    stamps.push(Stamp {
-                        bucket: (group.class * 2 + u32::from(group.axis_sign > 0)) * p
-                            + u32::from(member.provenance),
-                        y: group.y + at.base_y,
-                        cell_x: at.cell_x + member.cell_x,
-                        cell_z: at.cell_z + member.cell_z,
-                        provenance: member.provenance,
-                    });
-                }
+            let axis_sign = axis.vertical_sign();
+            if axis_sign == 0 {
+                continue;
             }
-        });
-        let applied = listed.and_then(|()| self.apply(&stamps, placement.0 as i32, adding));
+            let [x, y, z] = origin;
+            let (tx, tz) = pose.turn.rotate(x, z);
+            if stud_phase(tx) * STUD_SIXTEENTHS + stud_phase(tz) != phase {
+                continue;
+            }
+            stamps.push(Stamp {
+                bucket: (class * 2 + u32::from(axis_sign > 0)) * p + u32::from(provenance),
+                y: y + reached.y,
+                cell_x: stud_cell(reached.x) + centred_cell(tx),
+                cell_z: stud_cell(reached.z) + centred_cell(tz),
+                provenance,
+            });
+        }
+        stamps.sort_by_key(|stamp| (stamp.bucket - u32::from(stamp.provenance), stamp.y));
+        let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied
     }
@@ -807,50 +747,56 @@ mod tests {
         (finder, held)
     }
 
-    struct Weighs(usize);
-
-    impl Counted for Weighs {
-        fn connectors(&self) -> usize {
-            self.0
+    #[test]
+    fn a_stamp_refused_partway_leaves_none_of_its_part_behind() {
+        let mut finder = StudLatticeFinder::new(1);
+        finder.set_classes(classes());
+        let half = STUD_SIXTEENTHS / 2;
+        let load = |finder: &mut StudLatticeFinder, part, connectors: &StudConnectors, classes| {
+            finder
+                .load(
+                    part,
+                    &StudFacts {
+                        connectors,
+                        classes,
+                        transient: false,
+                    },
+                )
+                .unwrap();
+        };
+        let mut filler = StudConnectors::with_capacity(1);
+        filler.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut refused = StudConnectors::with_capacity(2);
+        refused.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
+        refused.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut held = StudConnectors::with_capacity(1);
+        held.push(
+            [half + STUD_SIXTEENTHS, PLATE_SIXTEENTHS, half],
+            Some(Axis::PosY),
+            0,
+        );
+        load(&mut finder, PLATE_PART, &filler, &[STUD]);
+        load(&mut finder, PartKey(3), &refused, &[SOCKET, STUD]);
+        load(&mut finder, HELD, &held, &[STUD]);
+        let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
+        for owner in 0..255 {
+            finder.insert(PlacementId(owner), PLATE_PART, at).unwrap();
         }
-    }
-
-    fn kept(cache: &PhasesCache<Weighs>) -> Vec<u64> {
-        cache.order.iter().map(|part| part.0).collect()
-    }
-
-    #[test]
-    fn a_pinned_group_past_the_bounds_stays_whole_and_the_part_kept_beside_it_too() {
-        let mut cache = PhasesCache::<Weighs>::default();
-        let share = KEPT_PHASES_CONNECTORS / 4;
-        let group: Vec<PartKey> = (1..=6).map(PartKey).collect();
-        cache.pin(&group);
-        for &part in &group {
-            cache.keep(part, Weighs(share));
-        }
-        assert_eq!(kept(&cache), vec![1, 2, 3, 4, 5, 6]);
-        cache.keep(PartKey(7), Weighs(share));
-        assert_eq!(kept(&cache), vec![1, 2, 3, 4, 5, 6, 7]);
-        cache.pin(&[]);
-        cache.keep(PartKey(8), Weighs(share));
-        assert_eq!(kept(&cache), vec![5, 6, 7, 8]);
-        assert!(cache.connectors <= KEPT_PHASES_CONNECTORS);
+        assert!(finder.insert(PlacementId(999), PartKey(3), at).is_err());
+        let mut mates = Vec::new();
+        finder
+            .mates(
+                HELD,
+                LatticePose::new(0, 0, -1, QuarterTurn::R0),
+                &mut mates,
+                &mut Probes::default(),
+            )
+            .unwrap();
+        assert!(mates.is_empty());
     }
 
     #[test]
-    fn without_pins_the_oldest_part_goes_first_and_the_part_just_kept_never_does() {
-        let mut cache = PhasesCache::<Weighs>::default();
-        cache.keep(PartKey(1), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        cache.keep(PartKey(2), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        cache.touch(PartKey(1));
-        cache.keep(PartKey(3), Weighs(KEPT_PHASES_CONNECTORS / 2));
-        assert_eq!(kept(&cache), vec![1, 3]);
-        cache.keep(PartKey(4), Weighs(KEPT_PHASES_CONNECTORS * 2));
-        assert_eq!(kept(&cache), vec![4]);
-    }
-
-    #[test]
-    fn counts_transient_parts_from_one_reused_slot_and_keeps_the_placed_parts_phases() {
+    fn counts_transient_parts_from_one_reused_slot_and_keeps_phases_only_for_the_held_part() {
         let mut finder = finder();
         finder
             .insert(
@@ -877,15 +823,10 @@ mod tests {
                 Ok(expected)
             );
         }
-        let mut kept: Vec<u64> = finder
-            .phases
-            .borrow()
-            .order
-            .iter()
-            .map(|part| part.0)
-            .collect();
-        kept.sort_unstable();
-        assert_eq!(kept, vec![PLATE_PART.0, HELD.0]);
+        let cache = finder.phases.borrow();
+        assert!(cache.get(PLATE_PART).is_none() && cache.get(HELD).is_some());
+        assert!((0..subsets).all(|k| cache.get(PartKey(1_000 + k)).is_none()));
+        drop(cache);
         assert_eq!(finder.parts.len(), 3);
         let last = PartKey(1_000 + subsets - 1);
         assert!(finder

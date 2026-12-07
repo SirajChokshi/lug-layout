@@ -299,6 +299,7 @@ export class ImportScene implements IImportScene {
       uncounted,
       lsynth,
       unloaded: [],
+      leftOut: [],
       shopping: null,
       tables: null,
       names: NO_PART_NAMES,

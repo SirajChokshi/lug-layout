@@ -178,6 +178,55 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
   });
 });
 
+it("keeps a world's sheets in view, each with its own id, while another tab's save reloads that world, and then shows the sheets it saved", async () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const planId = plans.createPlan({ name: "Hall", ...NEW_PLAN });
+  const saved: StoredSheetSets[] = [];
+  sets.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(sets.loading()).toBe(false));
+  sets.update(planId, sets.add(planId).id, { name: "Yard sheet" });
+  const stored = saved.at(-1);
+  const yard = stored?.plans[planId]?.at(-1);
+  if (!stored || !yard) throw new Error("the yard sheet was stored");
+  const shown = () => sets.sets(planId).map(({ id, name }) => ({ id, name }));
+  const before = shown();
+  const reloaded = Promise.withResolvers<StoredSheetSets>();
+
+  plans.reload({ regions: plans.plans(), activePlanId: planId, tableTypes: [] });
+  const reopened = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
+  sets.showWorld({ load: () => reloaded.promise, save: () => undefined, refused: () => undefined });
+  const loadingSaved = { loading: sets.loading(), reloading: sets.reloading(), shown: shown() };
+  reloaded.resolve({
+    ...stored,
+    plans: { [planId]: [...(stored.plans[planId] ?? []), { ...yard, name: "Crew sheet" }] },
+  });
+  await vi.waitFor(() => expect(sets.sets(planId)).toHaveLength(before.length + 1));
+
+  const landed = { reloading: sets.reloading(), shown: shown() };
+
+  expect({ reopened, loadingSaved, landed }).toEqual({
+    reopened: { loading: false, reloading: true, shown: before },
+    loadingSaved: { loading: false, reloading: true, shown: before },
+    landed: {
+      reloading: false,
+      shown: [...before, { id: expect.any(String), name: "Crew sheet" }],
+    },
+  });
+  expect({
+    names: before.map(({ name }) => name),
+    distinctIds: new Set(landed.shown.map(({ id }) => id)).size,
+  }).toEqual({
+    names: ["Main plan", "Table setup sheets", "Table plan", "Yard sheet"],
+    distinctIds: landed.shown.length,
+  });
+});
+
 it("keeps each plan's sheets with it when an earlier plan is deleted, the delete undone and redone, and opens a world's plans with fresh sheets", () => {
   const services = container();
   const plans = services.get(PLAN_SERVICE);
@@ -218,4 +267,108 @@ it("keeps each plan's sheets with it when an earlier plan is deleted, the delete
     afterRedo: [yard, { name: "Harbour", id: "plan-1", own: [harbour] }],
   });
   expect(shown().flatMap((plan) => plan.own)).toEqual([]);
+});
+
+it("saves a plan's changed sheets with it when an earlier plan is deleted, when it is deleted itself, and when each delete is undone, and saves none once a world's plans are opened", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const changes: Array<PlanChange> = [];
+  plans.onEdit((change) => changes.push(change));
+  const ids = ["Yard", "Station", "Harbour"].map((name) => plans.createPlan({ name, ...NEW_PLAN }));
+  sets.add(ids[2] ?? "");
+  const saved = () =>
+    plans.plans().map((plan) => [plan.name, sets.records(plan.id)?.length ?? 0] as const);
+  const undoLast = () => {
+    const last = changes.at(-1);
+    if (last) plans.restore(last.before);
+  };
+
+  plans.removePlan(ids[1] ?? "");
+  const earlierDeleted = saved();
+  undoLast();
+  const earlierBack = saved();
+  plans.removePlan(ids[2] ?? "");
+  const itselfDeleted = saved();
+  undoLast();
+  const itselfBack = saved();
+  plans.open({ regions: plans.plans(), activePlanId: null, tableTypes: [] });
+
+  expect({ earlierDeleted, earlierBack, itselfDeleted, itselfBack, opened: saved() }).toEqual({
+    earlierDeleted: [
+      ["Yard", 0],
+      ["Harbour", 4],
+    ],
+    earlierBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 4],
+    ],
+    itselfDeleted: [
+      ["Yard", 0],
+      ["Station", 0],
+    ],
+    itselfBack: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 4],
+    ],
+    opened: [
+      ["Yard", 0],
+      ["Station", 0],
+      ["Harbour", 0],
+    ],
+  });
+});
+
+it("writes each sheet's area into its plan's record, the room left out and one table by its place in the plan's list, and gives a plan restored from the record the same areas on its own tables", () => {
+  const services = container();
+  const plans = services.get(PLAN_SERVICE);
+  const sets = services.get(SHEET_SETS);
+  const threeTables = (name: string) => {
+    const planId = plans.createPlan({ name, ...NEW_PLAN });
+    const tables = [0, 1, 2].map((i) =>
+      plans.addTable(planId, {
+        name: `Table ${i + 1}`,
+        rect: { x: i * 300, z: 0, width: 300, depth: 300 },
+        heightMm: 750,
+      }),
+    );
+    return { planId, tables };
+  };
+  const hall = threeTables("Hall");
+  const reopened = threeTables("Reopened hall");
+  const [room, tables, each, second] = [0, 1, 2, 3].map(() => sets.add(hall.planId));
+  if (!room || !tables || !each || !second) throw new Error("the sheets were added");
+  sets.update(hall.planId, room.id, { name: "Room", area: { kind: "room" } });
+  sets.update(hall.planId, tables.id, { name: "Tables", area: { kind: "tables" } });
+  sets.update(hall.planId, each.id, { name: "Each table", area: { kind: "each-table" } });
+  sets.update(hall.planId, second.id, {
+    name: "Second table",
+    area: { kind: "table", tableId: hall.tables[1] ?? "" },
+  });
+
+  const records = (sets.records(hall.planId) ?? []).slice(-4);
+  sets.restore(reopened.planId, records);
+
+  expect({
+    written: records.map((record) => [record.name, record.area]),
+    restored: sets
+      .sets(reopened.planId)
+      .map(({ name, area }) => [name, area])
+      .slice(-4),
+  }).toEqual({
+    written: [
+      ["Room", undefined],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", table: 2 }],
+    ],
+    restored: [
+      ["Room", { kind: "room" }],
+      ["Tables", { kind: "tables" }],
+      ["Each table", { kind: "each-table" }],
+      ["Second table", { kind: "table", tableId: reopened.tables[1] }],
+    ],
+  });
 });

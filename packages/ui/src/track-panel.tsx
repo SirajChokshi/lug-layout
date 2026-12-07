@@ -393,7 +393,7 @@ function ExtendStrip({ editor, extend }: ExtendStripProps) {
 function brushMeta(choice: TrackBrushChoice): string {
   if (choice.pieces === 0) return "not in the catalog yet";
   const pieces = piecesText(choice.pieces);
-  if (choice.tool === null) return `${pieces}, no straight to draw with`;
+  if (choice.tool === null) return `${pieces}, no straight and curve to draw with`;
   return pieces;
 }
 
@@ -483,6 +483,7 @@ function TrackHeightRows({
 }) {
   const { drawingPlates, rampPlates } = height;
   const smart = snapshot.track?.smart === true;
+  const piersStatus = piersStatusText(snapshot.track);
   const { title, keys } = commandSpec("toggle-smart-track");
   const smartNoteId = useId();
   return (
@@ -533,6 +534,11 @@ function TrackHeightRows({
             </button>
           ))}
         </div>
+        {drawingPlates > 0 && (
+          <p className="property-note">
+            {rampPlanText(drawingPlates, rampPlates, height.straightStuds)}
+          </p>
+        )}
       </div>
       <div className="property-row">
         <span className="property-label">Smart track</span>
@@ -554,23 +560,23 @@ function TrackHeightRows({
           {SMART_TRACK_DOES}
         </p>
       </div>
-      <label>
-        <input
-          type="checkbox"
-          checked={height.buildPiers}
-          disabled={snapshot.readOnly}
-          onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
-        />
-        Build piers under raised track
-      </label>
-      {drawingPlates > 0 && <p>{rampPlanText(drawingPlates, rampPlates, height.straightStuds)}</p>}
-      {snapshot.track?.placingPiers ? (
-        <p role="status">Building piers…</p>
-      ) : (
-        (snapshot.track?.lastPiers ?? 0) > 0 && (
-          <p role="status">{builtPiersText(snapshot.track?.lastPiers ?? 0)}</p>
-        )
-      )}
+      <div className="property-row">
+        <span className="property-label">Piers</span>
+        <label className="property-check">
+          <input
+            type="checkbox"
+            checked={height.buildPiers}
+            disabled={snapshot.readOnly}
+            onChange={(event) => editor.setTrackBuildPiers(event.currentTarget.checked)}
+          />
+          Build piers under raised track
+        </label>
+        {piersStatus !== null && (
+          <p className="property-note" role="status">
+            {piersStatus}
+          </p>
+        )}
+      </div>
     </>
   );
 }
@@ -581,8 +587,12 @@ function rampPlanText(drawingPlates: number, rampPlates: number, straightStuds: 
   return `A new run starts at ${plates}. Climbing to it from the table takes ${piecesText(pieceCount)} (${integer.format(pieceCount * straightStuds)} studs of straights) at this ramp.`;
 }
 
-function builtPiersText(count: number): string {
-  return `Built ${integer.format(count)} ${count === 1 ? "pier" : "piers"} under the last run.`;
+function piersStatusText(track: TrackView | null): string | null {
+  if (track === null) return null;
+  if (track.placingPiers) return "Building piers…";
+  const built = track.lastPiers;
+  if (built === 0) return null;
+  return `Built ${integer.format(built)} ${built === 1 ? "pier" : "piers"} under the last run.`;
 }
 
 function piecesText(count: number): string {

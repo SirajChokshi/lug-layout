@@ -21,7 +21,6 @@ import {
   Matrix4,
   Mesh,
   MeshStandardNodeMaterial,
-  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   SRGBColorSpace,
@@ -31,6 +30,7 @@ import {
   WebGPUCoordinateSystem,
   BufferGeometry,
   type Camera,
+  type Object3D,
   type DirectionalLight,
   type LineSegments,
   type Node,
@@ -46,6 +46,7 @@ import type {
   EdgeMarker,
   FarModelPlacement,
   FrameStats,
+  GhostVerdict,
   GuideSegment,
   LookSettings,
   NeededMeshListener,
@@ -67,7 +68,14 @@ import {
   writePerspectiveView,
 } from "../scene-backend.ts";
 import { DisposeWatch, drawState, renderablesUnder } from "./dispose-watch.test-support.ts";
-import { CUE_OPEN_SRGB, CUE_SELECTION_HALO_SRGB, CUE_SELECTION_SRGB } from "../design-tokens.ts";
+import {
+  CUE_FITS_SRGB,
+  CUE_OPEN_SRGB,
+  CUE_REFUSED_SRGB,
+  CUE_SELECTION_HALO_SRGB,
+  CUE_SELECTION_SRGB,
+  CUE_WARNS_SRGB,
+} from "../design-tokens.ts";
 import {
   GHOST_PART_PLAIN,
   GHOST_PART_REFUSED,
@@ -78,6 +86,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
+import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
@@ -826,6 +835,23 @@ it.each<ViewKind>(["3D view", "2D plan"])(
   },
 );
 
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "draws the hover outline in the %s, and hides it with the other overlays",
+  (view) => {
+    const backend = laidOut(view);
+    const plain = drawnScene(backend);
+    backend.setHoverBoxes([worldBox(0, 0, 40)]);
+    const hovered = drawnScene(backend);
+    backend.setOverlaysShown(false);
+    const hidden = drawnScene(backend);
+
+    expect({ drawsMore: hovered.length > plain.length, hidden }).toEqual({
+      drawsMore: true,
+      hidden: plain,
+    });
+  },
+);
+
 it("leaves a placed ghost where it is, asking for no frame, when placed at the same pose, and moves it for another", () => {
   const { backend } = tieredBackend();
   backend.setGhost(chunkOf(0));
@@ -846,10 +872,10 @@ const OPAQUE = 255;
 const TRANSLUCENT = 128;
 const TWO_COLOURS_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200);
 
-function stud(): StudPrimitiveAsset {
+function stud(size = 4): StudPrimitiveAsset {
   return {
     mesh: {
-      positions: Float32Array.of(0, 0, 0, 4, 0, 0, 0, 4, 0),
+      positions: Float32Array.of(0, 0, 0, size, 0, 0, 0, size, 0),
       normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
       indices: Uint32Array.of(0, 1, 2),
     },
@@ -960,9 +986,15 @@ const HANDED_TRANSFORMS: ReadonlyArray<ReadonlyArray<number>> = [
   [0.5, 0, 0, 200, 0, -2, 0, 0, 0, 0, 1, 0],
 ];
 
-function handedChunk(): ChunkInstances {
+const HANDED_REBUILD_SHIFT_LDU = 20;
+
+function handedChunk(shiftX = 0): ChunkInstances {
   const count = HANDED_TRANSFORMS.length;
-  const matrices = Float32Array.from(HANDED_TRANSFORMS.flat());
+  const matrices = Float32Array.from(
+    HANDED_TRANSFORMS.flatMap((transform) =>
+      transform.map((value, i) => (i === TRANSLATION_X ? value + shiftX : value)),
+    ),
+  );
   return {
     originX: 0,
     originZ: 0,
@@ -1000,13 +1032,15 @@ function frontFacesOutward(geometry: BufferGeometry, matrix: Matrix4): boolean {
 
 function studMatrixOf(backend: ThreeSceneBackend, mesh: StudMesh, i: number): Matrix4 {
   const bases: StudBasisTable = backend["studBases"];
-  const basis = studBasisIndexOf(mesh.studBasisAndColorIndex.getX(i)) * STUD_BASIS_FLOATS;
+  const drawnBases = mesh.geometry.getAttribute("studBasisAndColorIndex");
+  const drawnTranslations = mesh.geometry.getAttribute("studTranslations");
+  const basis = studBasisIndexOf(drawnBases.getX(i)) * STUD_BASIS_FLOATS;
   const elements = Array.from(bases.columns.subarray(basis, basis + STUD_BASIS_FLOATS));
   return new Matrix4().fromArray([
     ...elements,
-    mesh.studTranslations.getX(i),
-    mesh.studTranslations.getY(i),
-    mesh.studTranslations.getZ(i),
+    drawnTranslations.getX(i),
+    drawnTranslations.getY(i),
+    drawnTranslations.getZ(i),
     1,
   ]);
 }
@@ -1030,7 +1064,7 @@ function inwardInstances(backend: ThreeSceneBackend): string[] {
 }
 
 it.each<ChunkTier>(["near", "mid"])(
-  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks, vehicles and the ghost",
+  "draws every part and stud at the %s tier with its outer faces in front, mirrored or not, in chunks as built and as rebuilt, vehicles and the ghost",
   (tier) => {
     const backend = edgeBackend();
     backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 20) }]);
@@ -1039,9 +1073,11 @@ it.each<ChunkTier>(["near", "mid"])(
     backend.setGhost(handedChunk());
 
     backend.forceTier(tier);
+    const built = inwardInstances(backend);
+    backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU));
 
     expect(drawnMeshes(backend).length).toBeGreaterThan(0);
-    expect(inwardInstances(backend)).toEqual([]);
+    expect({ built, rebuilt: inwardInstances(backend) }).toEqual({ built: [], rebuilt: [] });
   },
 );
 
@@ -1216,19 +1252,24 @@ function ghostEmissiveTerms(backend: ThreeSceneBackend): string[] {
   const glowTexture = backend["studLookups"].linearGlowTexture.value;
   const stageShown = backend["ground"]["tableShown"];
   const terms = new Set<string>();
-  ghost?.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      const nodes: Node[] = [];
-      material.emissiveNode?.traverse((node) => nodes.push(node));
-      const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
-      const tints = nodes.includes(stageShown);
-      terms.add(
-        `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
-      );
-    }
-  });
+  const parts = (ghost?.children ?? []).filter(
+    (child) => child !== backend["ghostOutline"] && child !== backend["ghostFootprint"],
+  );
+  for (const child of parts) {
+    child.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
+      for (const material of materials) {
+        const nodes: Node[] = [];
+        material.emissiveNode?.traverse((node) => nodes.push(node));
+        const glows = nodes.some((node) => "value" in node && node.value === glowTexture);
+        const tints = nodes.includes(stageShown);
+        terms.add(
+          `${glows ? "glows" : "no glow"}, ${tints ? "amber past the stage" : "no stage tint"}`,
+        );
+      }
+    });
+  }
   return [...terms].toSorted();
 }
 
@@ -1597,6 +1638,8 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
+  backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
   backend.setPalette(palette([part("a", 20)]));
 
@@ -1608,6 +1651,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["ghost"],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1618,6 +1662,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       ["at x 210", "at x 10"],
       ["at x 410", "at x 510"],
+      ["at x 710"],
       ["at x 1280", "at x 0"],
       ["floor", "table", "extent"],
     ],
@@ -1721,17 +1766,30 @@ describe("the render origin", () => {
   });
 });
 
-function ghostLooks(backend: ThreeSceneBackend): string[] {
+interface GhostLooks {
+  readonly body: ReadonlyArray<string>;
+  readonly hatched: boolean;
+  readonly footprint: string | null;
+}
+
+function ghostLooks(backend: ThreeSceneBackend): GhostLooks {
   const ghost: Object3D | undefined = backend["ghost"];
-  const looks = new Set<string>();
+  const body = new Set<string>();
   ghost?.traverse((object) => {
     if (!(object instanceof Mesh)) return;
-    const materials: ReadonlyArray<MeshStandardNodeMaterial> = [object.material].flat();
-    for (const material of materials) {
-      looks.add(`${material.color.getHexString()} ${material.emissive.getHexString()}`);
+    for (const material of [object.material].flat()) {
+      if (material instanceof Line2NodeMaterial || !("emissive" in material)) continue;
+      const lit = material as MeshStandardNodeMaterial;
+      body.add(`${lit.color.getHexString()} ${lit.emissive.getHexString()}`);
     }
   });
-  return [...looks];
+  const footprint: Object3D | null = backend["ghostFootprint"];
+  const strokes: { readonly coreSrgb: number } = backend["ghostStrokes"];
+  return {
+    body: [...body],
+    hatched: backend["ghostHatch"].value === 1,
+    footprint: footprint?.visible ? strokes.coreSrgb.toString(16) : null,
+  };
 }
 
 function ghostHitShown(backend: ThreeSceneBackend) {
@@ -1753,14 +1811,14 @@ function ghostBackend(): ThreeSceneBackend {
   return backend;
 }
 
-function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): string[] {
+function ghostLooksAfter(steps: (backend: ThreeSceneBackend) => void): GhostLooks {
   const backend = ghostBackend();
   steps(backend);
   return ghostLooks(backend);
 }
 
-it("tints the ghost by its verdict, whether the verdict or the ghost came first, and untints it when the verdict clears", () => {
-  const untinted = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
+it("shows the ghost in its own colours with its footprint outlined in the verdict's ink, glows amber without a hatch when placeable with a warning, washes red and hatches it when refused, whichever came first, and clears it all when the verdict clears", () => {
+  const plain = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
   const fits = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
     backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
@@ -1768,6 +1826,10 @@ it("tints the ghost by its verdict, whether the verdict or the ghost came first,
   const mates = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
     backend.setGhostVerdict({ tone: "mates", hit: null, precise: false });
+  });
+  const warns = ghostLooksAfter((backend) => {
+    backend.setGhost(chunkOf(0));
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
@@ -1782,12 +1844,30 @@ it("tints the ghost by its verdict, whether the verdict or the ghost came first,
     backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
     backend.setGhostVerdict(null);
   });
+  const ownColours = ["ffffff 000000"];
+  const amberGlow = "b87a00";
 
-  expect(refusedBefore).toEqual(refusedAfter);
-  expect(cleared).toEqual(untinted);
-  expect(
-    new Set([untinted, fits, mates, refusedAfter].map((looks) => looks.join())),
-  ).toHaveProperty("size", 4);
+  expect({ plain, fits, mates, warns, refusedAfter, refusedBefore, cleared }).toEqual({
+    plain: { body: ownColours, hatched: false, footprint: null },
+    fits: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    mates: { body: ownColours, hatched: false, footprint: CUE_FITS_SRGB.toString(16) },
+    warns: {
+      body: [`ffffff ${amberGlow}`],
+      hatched: false,
+      footprint: CUE_WARNS_SRGB.toString(16),
+    },
+    refusedAfter: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    refusedBefore: {
+      body: [`ffffff ${CUE_REFUSED_SRGB.toString(16)}`],
+      hatched: true,
+      footprint: CUE_REFUSED_SRGB.toString(16),
+    },
+    cleared: { body: ownColours, hatched: false, footprint: null },
+  });
 });
 
 it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
@@ -1849,6 +1929,7 @@ interface Rebuild {
   readonly how: string;
   readonly prepare: (backend: ThreeSceneBackend) => void;
   readonly rebuild: (backend: ThreeSceneBackend) => void;
+  readonly fresh: (backend: ThreeSceneBackend) => void;
 }
 
 interface ChunkChange {
@@ -1897,32 +1978,44 @@ function studsAndPartsAt({ voxelized, moved, turned, joined }: ChunkChange): Chu
   };
 }
 
+function placedAs(change: ChunkChange): (backend: ThreeSceneBackend) => void {
+  return (backend) => backend.setChunk(1, studsAndPartsAt(change));
+}
+
 const REBUILDS: ReadonlyArray<Rebuild> = [
   {
     how: "its part meshes arrived",
     prepare: () => undefined,
     rebuild: (backend) =>
       backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
   {
     how: "a far model changed one placeable's flags",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, voxelized: true })),
+    rebuild: placedAs({ ...AS_PLACED, voxelized: true }),
+    fresh: placedAs({ ...AS_PLACED, voxelized: true }),
   },
   {
     how: "a later part and the first stud moved",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, moved: true })),
+    rebuild: placedAs({ ...AS_PLACED, moved: true }),
+    fresh: placedAs({ ...AS_PLACED, moved: true }),
   },
   {
     how: "a far-drawn part joined the group's last run",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, joined: true })),
+    rebuild: placedAs({ ...AS_PLACED, joined: true }),
+    fresh: placedAs({ ...AS_PLACED, joined: true }),
   },
   {
     how: "a stud turned in place",
     prepare: () => undefined,
-    rebuild: (backend) => backend.setChunk(1, studsAndPartsAt({ ...AS_PLACED, turned: true })),
+    rebuild: placedAs({ ...AS_PLACED, turned: true }),
+    fresh: placedAs({ ...AS_PLACED, turned: true }),
   },
   {
     how: "the tier changed after a deferred rebuild",
@@ -1931,6 +2024,10 @@ const REBUILDS: ReadonlyArray<Rebuild> = [
       backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
     },
     rebuild: (backend) => backend.forceTier("mid"),
+    fresh: (backend) => {
+      backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+      placedAs(AS_PLACED)(backend);
+    },
   },
 ];
 
@@ -1963,51 +2060,107 @@ function castShadows(backend: ThreeSceneBackend, shadows: boolean): void {
   backend["look"] = { ...backend["look"], shadows };
 }
 
-function sphereBits(mesh: InstancedMesh | StudMesh): ReadonlyArray<number> {
-  const sphere = mesh.boundingSphere;
-  if (!sphere) throw new Error("the mesh has no bounding sphere");
-  return [sphere.center.x, sphere.center.y, sphere.center.z, sphere.radius];
+const SPHERE_SLACK_LDU = 1e-6;
+
+function drawnInstanceMatrix(
+  backend: ThreeSceneBackend,
+  mesh: InstancedMesh | StudMesh,
+  i: number,
+): Matrix4 {
+  if (mesh instanceof StudMesh) return studMatrixOf(backend, mesh, i);
+  const matrix = new Matrix4();
+  mesh.getMatrixAt(i, matrix);
+  return matrix;
 }
 
-function sameBits(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
-}
-
-function spheresMatchRecomputation(backend: ThreeSceneBackend): boolean {
+function spheresHoldEveryInstance(backend: ThreeSceneBackend): boolean {
   return instancedDescendants(backend).every((mesh) => {
     if (!mesh.visible) return true;
-    const kept = sphereBits(mesh);
-    mesh.computeBoundingSphere();
-    return sameBits(kept, sphereBits(mesh));
+    const sphere = mesh.boundingSphere;
+    const local = mesh.geometry.boundingSphere;
+    if (!sphere || !local) return false;
+    const count = mesh instanceof StudMesh ? mesh.geometry.instanceCount : mesh.count;
+    return Array.from({ length: count }, (_, i) =>
+      local.clone().applyMatrix4(drawnInstanceMatrix(backend, mesh, i)),
+    ).every(
+      (instance) =>
+        instance.center.distanceTo(sphere.center) + instance.radius <=
+        sphere.radius + SPHERE_SLACK_LDU,
+    );
   });
 }
 
-describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) => {
-  it.each([false, true])(
-    "creates every object of the rebuilt chunk during the rebuild, its meshes in creation order, with shadows %s",
-    (shadows) => {
-      const backend = edgeBackend();
-      castShadows(backend, shadows);
-      backend.forceTier("mid");
-      backend.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(backend);
-      const sentinel = new Object3D();
+function instancesText(
+  attribute: BufferAttribute | InterleavedBufferAttribute | null,
+  count: number,
+): string {
+  if (!attribute) return "none";
+  return Array.from({ length: count * attribute.itemSize }, (_, k) =>
+    attribute.getComponent(Math.floor(k / attribute.itemSize), k % attribute.itemSize),
+  ).join(",");
+}
 
-      rebuild(backend);
+function verticesText(geometry: BufferGeometry): string {
+  const position = geometry.getAttribute("position");
+  return Array.from({ length: position.count }, (_, i) =>
+    [position.getX(i), position.getY(i), position.getZ(i)].join(" "),
+  ).join(",");
+}
 
-      const record = placedRecord(backend);
-      const created: number[] = [];
-      record.group.traverse((object) => created.push(object.id));
-      const meshIds = record.group.children.slice(0, record.meshCount).map((mesh) => mesh.id);
-      expect({
-        allNewer: created.every((id) => id > sentinel.id),
-        meshesInCreationOrder: meshIds.every((id, i) => i === 0 || id > (meshIds[i - 1] ?? 0)),
-      }).toEqual({ allNewer: true, meshesInCreationOrder: true });
+function chunkRowText(row: Object3D): string {
+  const shown = row.visible ? "shown" : "hidden";
+  const looks = `edge ${edgeIdOf(row)}, shadows ${String(row instanceof Mesh && row.castShadow)}/${String(row instanceof Mesh && row.receiveShadow)}`;
+  if (row instanceof StudMesh) {
+    const count = row.geometry.instanceCount;
+    return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.geometry.getAttribute("studTranslations"), count)} bases ${instancesText(row.geometry.getAttribute("studBasisAndColorIndex"), count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  if (row instanceof ColorIndexedMesh) {
+    return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} coloured ${instancesText(row.instanceColor, row.count)} indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+  }
+  return `${shown} ${row.type}`;
+}
+
+function drawnChunkRows(backend: ThreeSceneBackend): ReadonlyArray<ReadonlyArray<string>> {
+  return (["near", "mid", "far"] as const).map((tier) => {
+    backend.forceTier(tier);
+    return placedRecord(backend).group.children.map(chunkRowText);
+  });
+}
+
+const COARSE_STUD_SIZE = 8;
+
+function coarseStudBackend(): ThreeSceneBackend {
+  const backend = edgeBackend();
+  backend.setFarStuds([stud(COARSE_STUD_SIZE)]);
+  return backend;
+}
+
+const TIERINGS = [
+  { tiering: "tiered", backendOf: coarseStudBackend },
+  { tiering: "untiered", backendOf: untieredBackend },
+] as const;
+
+describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fresh }) => {
+  it.each(TIERINGS.flatMap((tiering) => [false, true].map((shadows) => ({ ...tiering, shadows }))))(
+    "draws, row for row in every tier, what a backend that never held the chunk before draws for it, $tiering, with shadows $shadows",
+    ({ backendOf, shadows }) => {
+      const rebuilt = backendOf();
+      castShadows(rebuilt, shadows);
+      rebuilt.forceTier("mid");
+      rebuilt.setChunk(1, studsAndPartsAt(AS_PLACED));
+      prepare(rebuilt);
+      rebuild(rebuilt);
+      const built = backendOf();
+      castShadows(built, shadows);
+      built.forceTier("mid");
+      fresh(built);
+
+      expect(drawnChunkRows(rebuilt)).toEqual(drawnChunkRows(built));
     },
   );
 
   it.each([false, true])(
-    "gives every instanced mesh and drawn state of the rebuilt chunk the bounding sphere a fresh computation gives, bit for bit, tiered or not, with shadows %s",
+    "gives every instanced mesh and drawn state of the rebuilt chunk a bounding sphere that holds every instance it draws, tiered or not, with shadows %s",
     (shadows) => {
       const tiered = edgeBackend();
       castShadows(tiered, shadows);
@@ -2021,16 +2174,16 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) =
       prepare(untiered);
       rebuild(untiered);
 
-      const asRebuilt = spheresMatchRecomputation(tiered);
+      const asRebuilt = spheresHoldEveryInstance(tiered);
       const matches = (["near", "mid", "far"] as const).map((tier) => {
         tiered.forceTier(tier);
-        return spheresMatchRecomputation(tiered);
+        return spheresHoldEveryInstance(tiered);
       });
 
       expect({
         asRebuilt,
         tiered: matches,
-        untiered: spheresMatchRecomputation(untiered),
+        untiered: spheresHoldEveryInstance(untiered),
       }).toEqual({
         asRebuilt: true,
         tiered: [true, true, true],
@@ -2040,49 +2193,46 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild }) =
   );
 });
 
-function centred(id: string): PartAsset {
-  return {
-    ...part(id, 20),
-    boundsMin: [-10, -10, 0],
-    boundsMax: [10, 10, 0],
-    mesh: {
-      positions: Float32Array.of(-10, -10, 0, 10, -10, 0, 0, 10, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-  };
-}
+it.each([
+  { drawing: true, settles: "after the frame that draws each rebuild" },
+  { drawing: false, settles: "after each rebuild when nothing draws" },
+])(
+  `keeps the meshes a chunk rebuild drops while the next ${String(KEPT_GENERATIONS)} rebuilds settle without them, so a rebuild that wants them back draws them again, and disposes them when one more settles without them, settling $settles`,
+  ({ drawing }) => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette(palette([part("a", 20), part("b", 20)]));
+    const rebuild = (chunk: ChunkInstances): void => {
+      backend.setChunk(1, chunk);
+      if (drawing) drawnScene(backend);
+    };
+    rebuild(chunkOf(0));
+    const first = renderablesUnder(placedRecord(backend).group);
+    const watch = new DisposeWatch();
+    watch.watch(first);
+    const droppedThenKept = (): void => {
+      for (let settle = 0; settle <= KEPT_GENERATIONS; settle++) rebuild(chunkOf(1));
+    };
+    droppedThenKept();
+    const disposedWhileKept = watch.disposedAmong(first);
+    rebuild(chunkOf(0));
+    const drawnAgain = renderablesUnder(placedRecord(backend).group);
+    droppedThenKept();
+    const disposedWhileKeptAgain = watch.disposedAmong(first);
+    rebuild(chunkOf(1));
 
-function signedZeroChunk(translationX: number): ChunkInstances {
-  return {
-    originX: 0,
-    originZ: 0,
-    count: 1,
-    partIndex: Uint16Array.of(0),
-    colorIndex: Uint16Array.of(0),
-    matrices: Float32Array.of(-1, -0, -0, translationX, 0, 1, 0, 0, 0, 0, 1, 0),
-    studs: NO_STUDS,
-  };
-}
-
-function signedZeroCentreX(backend: ThreeSceneBackend): ReadonlyArray<unknown> {
-  const [mesh] = instancedDescendants(backend);
-  return [Object.is(mesh?.boundingSphere?.center.x, -0), spheresMatchRecomputation(backend)];
-}
-
-it("keeps the sign of a zero in a rebuilt chunk's bounding sphere, whether the sphere is computed or reused", () => {
-  const backend = new ThreeSceneBackend();
-  backend.setPalette(palette([centred("a")]));
-  backend.setChunk(1, signedZeroChunk(0));
-  backend.setChunk(1, signedZeroChunk(-0));
-  const computed = signedZeroCentreX(backend);
-  backend.setChunk(1, signedZeroChunk(-0));
-
-  expect({ computed, reused: signedZeroCentreX(backend) }).toEqual({
-    computed: [true, true],
-    reused: [true, true],
-  });
-});
+    expect({
+      disposedWhileKept,
+      drawsTheKeptMeshesAgain: drawnAgain.length > 0 && drawnAgain.every((r) => first.includes(r)),
+      disposedWhileKeptAgain,
+      disposedAfterOneMore: watch.disposedAmong(first),
+    }).toEqual({
+      disposedWhileKept: [],
+      drawsTheKeptMeshesAgain: true,
+      disposedWhileKeptAgain: [],
+      disposedAfterOneMore: ["Mesh object"],
+    });
+  },
+);
 
 const SHADOWS_ONLY = {
   plastic: false,
@@ -2447,6 +2597,43 @@ it("draws a chunk's transparent parts back to front from either side, each with 
     [80, 3],
     [40, 2],
     [0, 1],
+  ]);
+});
+
+const ROW_SHIFT_LDU = 20;
+
+it("draws a rebuilt chunk's transparent parts back to front from the instances it holds after the rebuild", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts: [brickWithStud()], studPrimitives: [stud()] },
+    colors: plasticColors(ROW_COLOURS_SRGB, ROW_COLOURS_ALPHA),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setChunk(1, oneOpaqueAndARow());
+  backend.setChunk(
+    1,
+    placedAlong([
+      { z: OPAQUE_Z_LDU, color: OPAQUE_INDEX },
+      ...ROW_Z_LDU.map((z, i) => ({
+        z: z + ROW_SHIFT_LDU,
+        color: ROW_COLOR_INDICES[i] ?? OPAQUE_INDEX,
+      })),
+    ]),
+  );
+  const translucent = backend["chunks"]
+    .get(1)
+    ?.group.children.find(
+      (child): child is ColorIndexedMesh =>
+        child instanceof ColorIndexedMesh &&
+        !Array.isArray(child.material) &&
+        child.material.transparent,
+    );
+  if (!translucent) throw new Error("the chunk draws no translucent part");
+
+  expect(drawnRow(backend, translucent, -EYE_DISTANCE_LDU)).toEqual([
+    [100, 3],
+    [60, 2],
+    [20, 1],
   ]);
 });
 
@@ -2949,6 +3136,16 @@ function drawnGhost(
       );
     }
   }
+  const ghost: Object3D | undefined = backend["ghost"];
+  const marks: ReadonlyArray<readonly [string, Object3D]> = [
+    ["outline", backend["ghostOutline"]],
+    ["footprint", backend["ghostFootprint"]],
+  ];
+  for (const [name, mark] of marks) {
+    if (mark.visible && ghost && mark.parent === ghost) {
+      drawn.push(`${name} at ${mark.matrix.elements.join(",")}`);
+    }
+  }
   return drawn;
 }
 
@@ -2996,7 +3193,7 @@ function studsAlong(xs: ReadonlyArray<number>): ChunkInstances {
   };
 }
 
-it("draws a ghost rebuilt through models of more and fewer rows exactly as a fresh ghost of each model draws, its rows in the same order", () => {
+it("draws a ghost rebuilt through models of more and fewer rows under a precise warning exactly as a fresh ghost of each model draws, its rows in the same order and its outline and footprint on its own box", () => {
   const models = [
     partsAlong([4]),
     partsAlong([0, 4]),
@@ -3005,16 +3202,29 @@ it("draws a ghost rebuilt through models of more and fewer rows exactly as a fre
     chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
     chunkWith([{ part: 2, voxelized: true }]),
   ];
+  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true };
   const { backend } = tieredBackend();
+  backend.setGhostVerdict(preciseWarning);
 
   const rebuilt = rebuiltThrough(backend, models);
   const fresh = models.map((model) => {
     const { backend: other } = tieredBackend();
+    other.setGhostVerdict(preciseWarning);
     other.setGhost(model);
     return drawnGhost(other);
   });
+  const boxesOf = (name: string) =>
+    new Set(fresh.map((drawn) => drawn.find((line) => line.startsWith(`${name} at `)))).size;
 
-  expect(rebuilt).toEqual(fresh);
+  expect({
+    rebuilt,
+    outlineBoxes: boxesOf("outline"),
+    footprintBoxes: boxesOf("footprint"),
+  }).toEqual({
+    rebuilt: fresh,
+    outlineBoxes: 4,
+    footprintBoxes: 3,
+  });
 });
 
 it("draws a studded ghost rebuilt through models of more and fewer studs exactly as a fresh ghost of each model draws", () => {

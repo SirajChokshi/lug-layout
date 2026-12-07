@@ -1,18 +1,18 @@
 {
   "reply": {
     "blobs": {
-      "bogieInstances": [46355,48],
+      "bogieInstances": [72723,48],
       "columnBottom": [4707,780],
       "columnTop": [5487,780],
       "flat": [4707,0],
       "footingCell": [6267,0],
       "footingInstance": [6267,0],
       "footprint": [4707,0],
-      "partBoxes": [16171,29712],
-      "partCell": [6267,4952],
-      "partInstance": [11219,4952],
-      "vehicleBody": [45991,364],
-      "visibleBits": [45883,108]
+      "partBoxes": [22763,49488],
+      "partCell": [6267,8248],
+      "partInstance": [14515,8248],
+      "vehicleBody": [72359,364],
+      "visibleBits": [72251,108]
     },
     "cover": {
       "cells": {"bottomY":-8.0,"origin":[-970.0,-60.0],"size":[65,6]},
@@ -40,6 +40,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -87,7 +88,9 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277881228,
             "spreadLdu": 2.4868995751603507e-14
-          }
+          },
+          {"railPart":"ldraw:3228bc01","railTopY":0.13583683619621922,"spreadLdu":0.0},
+          {"railPart":"ldraw:3240bc01","railTopY":0.13583683619621922,"spreadLdu":0.0}
         ],
         "rearCoupler": {
           "bogie": null,
@@ -115,6 +118,7 @@
           {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[6,3],"pivot":[140.0,71.0,0.0]},
           {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[9,3],"pivot":[-140.0,71.0,0.0]}
         ],
+        "ends": [315.0,-315.0],
         "fixedAxles": [],
         "frontCoupler": {
           "bogie": null,
@@ -166,6 +170,16 @@
             "railPart": "ldraw:32087",
             "railTopY": 0.022197603277898992,
             "spreadLdu": 2.131628207280301e-14
+          },
+          {
+            "railPart": "ldraw:3228bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
+          },
+          {
+            "railPart": "ldraw:3240bc01",
+            "railTopY": 0.1358368361961908,
+            "spreadLdu": 2.4868995751603507e-14
           }
         ],
         "rearCoupler": {
@@ -242,7 +256,9 @@
           {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1"},
           {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2"},
           {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401"},
-          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"}
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087"},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01"},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01"}
         ]
       }
     },

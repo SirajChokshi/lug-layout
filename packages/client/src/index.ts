@@ -140,6 +140,8 @@ export {
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
+  type ReportedWorldExport,
+  type WorldExport,
   type WorldFileView,
 } from "./edit/world-session.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
@@ -435,6 +437,7 @@ export { tableCursor, type TableCursor, type TablePress } from "./edit/table-too
 export {
   badgeText,
   placementFeedback,
+  placementVerdict,
   showsLate,
   type BadgeCount,
   type ConnectorBadge,
@@ -442,6 +445,7 @@ export {
   type PlacementLine,
   type PlacementLineKind,
   type PlacementTone,
+  type PlacementVerdict,
 } from "./edit/placement-feedback.ts";
 export {
   meshesSettled,
@@ -494,6 +498,7 @@ export {
 } from "./commands/shell-mode.ts";
 export { PINNED_SLOTS, type Hotbar, type IHotbar } from "./commands/hotbar.ts";
 export {
+  type CanvasCursor,
   type CanvasDrag,
   type DragKind,
   type IInputController,
@@ -550,6 +555,7 @@ export {
 } from "./commands/hotbar-view.ts";
 export {
   canvasKey,
+  heldModelJoin,
   type CanvasCue,
   type CanvasKeyEntry,
   type CanvasKeyGroup,
@@ -673,6 +679,7 @@ export type {
   BomTotals,
   IBomService,
   IBomSource,
+  LeftOutLine,
   LsynthInput,
   LsynthLine,
   OwnVsBuyReport,

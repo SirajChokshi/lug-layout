@@ -82,8 +82,9 @@ import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
-import { ToolHud } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
+import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
@@ -205,7 +206,13 @@ function NoteState({ annotations }: { readonly annotations: IAnnotationService }
   );
 }
 
-function CameraState({ camera }: { readonly camera: IEditorCamera }) {
+function CameraState({
+  camera,
+  editor,
+}: {
+  readonly camera: IEditorCamera;
+  readonly editor: IEditor;
+}) {
   const dump = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const element = dump.current;
@@ -214,6 +221,10 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     element.textContent = JSON.stringify(view);
     let glideSettled = camera.glideSettled();
     element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    let renderedFrames = editor.renderedFrames();
+    element.dataset["renderedFrames"] = String(renderedFrames);
+    let frameOwed = editor.frameOwed();
+    element.dataset["frameOwed"] = frameOwed ? "true" : "false";
     camera.onGlideStart(() => {
       if (!glideSettled) return;
       glideSettled = false;
@@ -229,6 +240,14 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
         glideSettled = !glideSettled;
         element.dataset["glideSettled"] = glideSettled ? "true" : "false";
       }
+      if (editor.renderedFrames() !== renderedFrames) {
+        renderedFrames = editor.renderedFrames();
+        element.dataset["renderedFrames"] = String(renderedFrames);
+      }
+      if (editor.frameOwed() !== frameOwed) {
+        frameOwed = !frameOwed;
+        element.dataset["frameOwed"] = frameOwed ? "true" : "false";
+      }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
@@ -236,7 +255,7 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
       cancelAnimationFrame(frame);
       camera.onGlideStart(null);
     };
-  }, [camera]);
+  }, [camera, editor]);
   return <pre id="camera-state" ref={dump} />;
 }
 
@@ -388,6 +407,7 @@ export function EditorApp({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useToastReach(root);
   useStatusbarReach(root);
   useEffect(() => {
     let held = editor.snapshot().activeItem;
@@ -427,6 +447,9 @@ export function EditorApp({
       data-road-mismatch={snapshot.roads.mismatchedCells}
       data-world={snapshot.world?.id ?? ""}
       data-save={snapshot.world?.save ?? ""}
+      data-opening={
+        snapshot.opening === null ? "" : `${snapshot.opening.imported}/${snapshot.opening.models}`
+      }
       data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
       data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
@@ -452,14 +475,7 @@ export function EditorApp({
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        outcomes={outcomes}
-        shellMode={mode}
-        onTryAgain={() => editor.retryStart()}
-      />
+      <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
@@ -509,10 +525,17 @@ export function EditorApp({
         drawerOpen={narrow ? shownDrawer === "side" : null}
       >
         <ShellSection mode={mode} modes={EDITING}>
-          <WorldMenu editor={editor} snapshot={snapshot} starters={starters} showcase={showcase} />
+          <WorldMenu
+            editor={editor}
+            snapshot={snapshot}
+            starters={starters}
+            outcomes={outcomes}
+            showcase={showcase}
+          />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
+            opening={snapshot.opening !== null}
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
@@ -620,9 +643,16 @@ export function EditorApp({
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
-      {showState && <CameraState camera={camera} />}
+      {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
-      <EditorFooter disclaimer={disclaimer} />
+      <EditorFooter disclaimer={disclaimer}>
+        <ToolStatus
+          snapshot={snapshot}
+          play={playSnapshot}
+          shellMode={mode}
+          onTryAgain={() => editor.retryStart()}
+        />
+      </EditorFooter>
       {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (

@@ -7,11 +7,10 @@ publish.workspace = true
 [dependencies]
 brick-connect.workspace = true
 brick-extract.workspace = true
-brick-geom.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
+brick-solid.workspace = true
 num-bigint.workspace = true
-miniz_oxide.workspace = true
 rustc-hash.workspace = true
 quick-xml.workspace = true
 serde.workspace = true

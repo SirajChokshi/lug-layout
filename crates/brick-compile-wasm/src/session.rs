@@ -3,15 +3,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bake::{
+    known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
+};
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
-use brick_compile::cover::{CoverShard, ModelCover};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
-use brick_compile::mesh::WELD_EPSILON_LDU;
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::studio::read_io;
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
@@ -22,9 +21,16 @@ use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_ldraw::Lod;
+use brick_solid::cover::{CoverShard, ModelCover};
+use brick_solid::mesh::WELD_EPSILON_LDU;
+#[cfg(feature = "studio")]
+use brick_studio::read_io;
 
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
+#[cfg(not(feature = "studio"))]
+const WITHOUT_STUDIO: &str =
+    "this compiler module was built without the Studio reader (the studio feature)";
 const PIPELINE_ONLY_SOURCES: &str =
     "third-party curve sources are measured only by the asset pipeline";
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
@@ -84,6 +90,8 @@ struct BakeInputs<'a> {
     shard: CoverShard,
     faces: Option<DrawnFaces>,
     glyph: bool,
+    seat_offset: Option<[f64; 2]>,
+    framed_by_origin: bool,
 }
 
 struct PartGlyphs {
@@ -146,9 +154,14 @@ impl Session {
                 },
                 body,
             ),
+            #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
+            }),
+            #[cfg(not(feature = "studio"))]
+            Operation::ReadStudio {} => Ok(Reply::Error {
+                message: WITHOUT_STUDIO.to_string(),
             }),
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
@@ -252,7 +265,8 @@ impl Session {
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
-                )?;
+                )?
+                .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
                 let closure = BakeClosure {
                     stud_primitives,
@@ -278,8 +292,12 @@ impl Session {
                 keep_parts,
                 omr_authoring_identification,
                 glyph,
+                seat_offset,
             } => {
-                let drawn = drawn_instances(
+                let Drawn {
+                    instances: drawn,
+                    framed_by_origin,
+                } = drawn_instances(
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
@@ -301,6 +319,8 @@ impl Session {
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
                     faces,
                     glyph: *glyph,
+                    seat_offset: *seat_offset,
+                    framed_by_origin,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -596,11 +616,12 @@ fn compile(
     })
 }
 
-fn drawn_instances(
-    source: &str,
-    mask: &[u8],
-    options: BakeOptions,
-) -> Result<Vec<ModelInstance>, String> {
+struct Drawn {
+    instances: Vec<ModelInstance>,
+    framed_by_origin: bool,
+}
+
+fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
     let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
     if mask.len() != model.instances.len() {
         return Err(format!(
@@ -609,13 +630,16 @@ fn drawn_instances(
             model.instances.len()
         ));
     }
-    Ok(model
-        .instances
-        .into_iter()
-        .zip(mask)
-        .filter(|(_, &drawn)| drawn != 0)
-        .map(|(instance, _)| instance)
-        .collect())
+    Ok(Drawn {
+        framed_by_origin: model.framed_by_origin,
+        instances: model
+            .instances
+            .into_iter()
+            .zip(mask)
+            .filter(|(_, &drawn)| drawn != 0)
+            .map(|(instance, _)| instance)
+            .collect(),
+    })
 }
 
 struct BakeClosure<'a> {
@@ -779,6 +803,25 @@ fn bake_drawn(
         .iter()
         .map(|instance| &shapes[instance.part.as_str()].1)
         .collect();
+    let latticing = Stopwatch::start();
+    let seated = inputs.faces.as_ref().map(|_| {
+        if inputs.framed_by_origin {
+            baker.framed_by_origin(drawn, &drawn_shapes)
+        } else {
+            baker.seated(drawn, &drawn_shapes)
+        }
+        .map_err(|error| error.to_string())
+    });
+    let seated_lattice_ms = latticing.elapsed_ms();
+    let moved_for_visibility = match (&seated, inputs.seat_offset) {
+        (None, Some(offset)) => Some(translated(drawn, offset)),
+        _ => None,
+    };
+    let drawn: &[ModelInstance] = match (&seated, &moved_for_visibility) {
+        (Some(Ok(seated)), _) => &seated.instances,
+        (_, Some(moved)) => moved,
+        _ => drawn,
+    };
     let (glyph, glyph_issue) = placed_glyph(
         body,
         inputs.glyph.then(|| {
@@ -812,16 +855,21 @@ fn bake_drawn(
         };
         return Ok((reply, baker.keep()));
     };
-    let latticing = Stopwatch::start();
-    let (lattice, lattice_issue, seat_refusals) = match baker.seating(drawn, &drawn_shapes) {
-        Ok(seating) => (
-            seating.lattice.as_ref().ok().cloned(),
-            seating.issue(),
-            seating.refused.iter().map(SeatRefusal::from).collect(),
+    let (lattice, lattice_issue, seat_refusals) = match &seated {
+        Some(Ok(seated)) => (
+            seated.seating.lattice.as_ref().ok().cloned(),
+            seated.seating.issue(),
+            seated
+                .seating
+                .refused
+                .iter()
+                .map(SeatRefusal::from)
+                .collect(),
         ),
-        Err(error) => (None, Some(error.to_string()), Vec::new()),
+        Some(Err(error)) => (None, Some(error.clone()), Vec::new()),
+        None => (None, None, Vec::new()),
     };
-    phases.lattice_ms = latticing.elapsed_ms();
+    phases.lattice_ms = seated_lattice_ms;
     let covering = Stopwatch::start();
     let cover = baker
         .cover(drawn, lattice.as_ref(), inputs.shard)

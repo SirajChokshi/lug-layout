@@ -34,6 +34,12 @@ import {
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
 import {
+  PlanSheetsListV2,
+  SHEETS_OF_UNLISTED_TABLES,
+  tableAreasListed,
+  type SheetSetRecordV2,
+} from "./sheets.ts";
+import {
   ConsistRecordV1,
   PlacementRecordV1,
   SavedViewV1,
@@ -170,12 +176,38 @@ const WorldManifestFieldsV2 = v.strictObject(
     disclaimer: v.pipe(v.string(), v.minLength(1, "is empty")),
     consists: ConsistListV2,
     models: KeptModelListV2,
+    sheets: PlanSheetsListV2,
     ...WorldDocumentEntries,
   },
   strictMessage,
 );
 
 const PLANS_OFF_PLAN_LAYERS = "must each lie on a plan layer the manifest lists";
+const SHEETS_OF_UNLISTED_PLANS = "must each belong to a plan the manifest lists";
+
+function sheetsOfListedPlans(manifest: {
+  readonly sheets?: ReadonlyArray<{ readonly plan: number }>;
+  readonly plans?: ReadonlyArray<unknown>;
+}): boolean {
+  const plans = manifest.plans?.length ?? 0;
+  return (manifest.sheets ?? []).every((entry) => entry.plan < plans);
+}
+
+function sheetsNameListedTables(manifest: {
+  readonly sheets?: ReadonlyArray<{
+    readonly plan: number;
+    readonly sets: ReadonlyArray<SheetSetRecordV2>;
+  }>;
+  readonly plans?: ReadonlyArray<{
+    readonly footprint: { readonly tables: ReadonlyArray<unknown> };
+  }>;
+}): boolean {
+  return (manifest.sheets ?? []).every((entry) => {
+    const plan = manifest.plans?.[entry.plan];
+    return plan === undefined || tableAreasListed(entry.sets, plan.footprint.tables);
+  });
+}
+
 const OWNERS_UNLISTED =
   "must list every contributor its groups, tables, aisles and trains name as their owner";
 
@@ -237,6 +269,14 @@ export const WorldManifestV2 = v.pipe(
     ),
     ["contributors"],
   ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
+    ["sheets"],
+  ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
+    ["sheets"],
+  ),
 );
 export type WorldManifestV2 = v.InferOutput<typeof WorldManifestV2>;
 
@@ -248,6 +288,7 @@ export const WorldHeader = v.pipe(
     "disclaimer",
     "consists",
     "models",
+    "sheets",
     "layers",
     "groups",
     "contributors",
@@ -256,6 +297,7 @@ export const WorldHeader = v.pipe(
     "tableTypes",
     "event",
     "allowThirdParty",
+    "leftOut",
   ]),
   v.forward(v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS), [
     "plans",
@@ -273,6 +315,14 @@ export const WorldHeader = v.pipe(
       OWNERS_UNLISTED,
     ),
     ["contributors"],
+  ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
+    ["sheets"],
+  ),
+  v.forward(
+    v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
+    ["sheets"],
   ),
 );
 export type WorldHeader = v.InferOutput<typeof WorldHeader>;
@@ -363,6 +413,7 @@ export function worldHeader(manifest: WorldManifestV2): WorldHeader {
     disclaimer: manifest.disclaimer,
     ...(manifest.consists ? { consists: manifest.consists } : {}),
     ...(manifest.models ? { models: manifest.models } : {}),
+    ...(manifest.sheets ? { sheets: manifest.sheets } : {}),
     ...worldDocument(manifest),
   };
 }
@@ -392,6 +443,7 @@ export function worldManifest(
     disclaimer: header.disclaimer,
     ...(header.consists ? { consists: header.consists } : {}),
     ...(header.models ? { models: header.models } : {}),
+    ...(header.sheets ? { sheets: header.sheets } : {}),
     ...worldDocument(header),
   };
 }

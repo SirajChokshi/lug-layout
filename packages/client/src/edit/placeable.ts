@@ -79,6 +79,7 @@ export interface Placeable {
   readonly partBoxes: Float32Array;
   readonly seatedTops: Uint8Array;
   readonly frameShift: Vec3;
+  readonly seatOffset: Vec3;
   readonly farModel: number | null;
   readonly credit: ModelCredit | null;
   readonly road: RoadSurface | null;
@@ -98,6 +99,8 @@ export interface RestTie {
 }
 
 const HALF_STUD_LDU = STUD_LDU / 2;
+const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
+export const NO_VARIANT_OFFSET: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
 };
@@ -134,8 +137,15 @@ function instanceBoxes(
   return boxes;
 }
 
+function identifiedLdu(value: number): number | null {
+  const sixteenth = Math.round(value * SIXTEENTHS_PER_LDU) / SIXTEENTHS_PER_LDU + 0;
+  return Math.abs(value - sixteenth) <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? sixteenth : null;
+}
+
 function latticeCell(centre: number): number | null {
-  const cell = (centre - HALF_STUD_LDU) / STUD_LDU;
+  const identified = identifiedLdu(centre);
+  if (identified === null) return null;
+  const cell = (identified - HALF_STUD_LDU) / STUD_LDU;
   return Number.isInteger(cell) ? cell : null;
 }
 
@@ -190,8 +200,10 @@ function studLattice(
         composed(m, o, local, n, ROW_Y, COLUMN_Y) > 0;
       const x = latticeCell(composed(m, o, local, n, ROW_X, COLUMN_TRANSLATION));
       const z = latticeCell(composed(m, o, local, n, ROW_Z, COLUMN_TRANSLATION));
-      const base = composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION);
-      if (!upright || x === null || z === null || !Number.isInteger(base)) continue;
+      const base = identifiedLdu(composed(m, o, local, n, ROW_Y, COLUMN_TRANSLATION));
+      if (!upright || x === null || z === null || base === null || !Number.isInteger(base)) {
+        continue;
+      }
       onLattice[at] = 1;
       cellX[at] = x;
       cellZ[at] = z;
@@ -608,6 +620,7 @@ export function modelFrameShift(
   lattice: PartModelLattice,
   cells: ModelCells,
   restingOn: number,
+  variantOffset: Vec3,
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
@@ -617,8 +630,8 @@ export function modelFrameShift(
     minZ: lattice.aabbMin[2],
     maxZ: lattice.aabbMax[2],
   };
-  const centreX = (plan.minX + plan.maxX) / 2 + shiftX;
-  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ;
+  const centreX = (plan.minX + plan.maxX) / 2 + shiftX - variantOffset[0];
+  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ - variantOffset[2];
   return [shiftX - pivotOnStudCorner(centreX), -restingOn, shiftZ - pivotOnStudCorner(centreZ)];
 }
 
@@ -704,6 +717,7 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  variantOffset: Vec3 = NO_VARIANT_OFFSET,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
@@ -714,7 +728,7 @@ export function modelPlaceable(
     parts,
     cells,
   );
-  const shift = modelFrameShift(lattice, cells, rest.restingOn);
+  const shift = modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);
@@ -761,6 +775,7 @@ export function modelPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: [lattice.seatOffset[0], 0, lattice.seatOffset[1]],
     farModel,
     credit,
     road,
@@ -856,6 +871,7 @@ export function partPlaceable(
     partBoxes,
     seatedTops: offeredStuds.seats.seatedTops(partBoxes),
     frameShift: shift,
+    seatOffset: NO_SEAT_OFFSET_3D,
     farModel: null,
     credit: null,
     road,

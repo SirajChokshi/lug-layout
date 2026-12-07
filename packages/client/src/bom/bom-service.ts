@@ -106,6 +106,12 @@ export interface UnloadedLine {
   readonly quantity: number;
 }
 
+export interface LeftOutLine {
+  readonly layout: string;
+  readonly name: string;
+  readonly reason: string;
+}
+
 export interface BomInput {
   readonly name: string;
   readonly lod: BundleLod;
@@ -115,6 +121,7 @@ export interface BomInput {
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly shopping: ShoppingList | null;
   readonly tables: TableNeeds | null;
   readonly names: PartNames;
@@ -132,6 +139,19 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
     quantity: line.quantity,
     why: "notLoaded" as const,
     reason: UNLOADED_REASON,
+  }));
+}
+
+const LEFT_OUT_QUANTITY = 1;
+
+function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<UncountedItem> {
+  return leftOut.map((line) => ({
+    source: line.layout,
+    item: line.name,
+    ldrawColor: null,
+    quantity: LEFT_OUT_QUANTITY,
+    why: "leftOut" as const,
+    reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
   }));
 }
 
@@ -216,6 +236,7 @@ export interface BillOfMaterials {
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly notCounted: ReadonlyArray<UncountedItem>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
+  readonly leftOut: ReadonlyArray<LeftOutLine>;
   readonly rebrickable: CatalogBom;
   readonly bricklink: CatalogBom;
   readonly files: BomFiles;
@@ -451,6 +472,7 @@ export class BomService implements IBomService {
       ...input.uncounted,
       ...lsynth.map(lsynthUncounted),
       ...unloadedItems(input.unloaded),
+      ...leftOutItems(input.leftOut),
     ];
     const listed = totalsOf(ldraw);
     const resolved = resolveLines(ldraw, crosswalk);
@@ -468,6 +490,7 @@ export class BomService implements IBomService {
       uncounted: input.uncounted,
       notCounted,
       unloaded: input.unloaded,
+      leftOut: input.leftOut,
       lsynth,
       shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
       tables: input.tables,

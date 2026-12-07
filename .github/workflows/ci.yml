@@ -81,9 +81,11 @@ jobs:
     needs: bundle
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -110,6 +112,8 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         name: The compiler wire corpus is what the compiler says
         run: pnpm wire-corpus:check
+      - name: The compiler protocol moves on whenever the wire changes
+        run: pnpm wire-protocol:check --base HEAD^1
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
@@ -133,17 +137,49 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: cargo build --release -p brick-compile-cli --bin library-connectors
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
-        run: pnpm turbo run test --concurrency=1
+        uses: ./.github/actions/library-connector-records
+      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+        name: Test every package but the client, whose suite the client-tests shards run
+        run: pnpm turbo run test --concurrency=1 --filter='!@brr/client'
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/import test:bundle-models
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/client bench:plan-sync probe
 
+  client-tests:
+    needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/part-bundle
+        with:
+          key: ${{ needs.bundle.outputs.key }}
+      - uses: ./.github/actions/ldraw-inputs
+      - uses: ./.github/actions/library-connector-records
+      - name: Test this shard of the client suite, which splits every test file's top-level tests and blocks over the shards
+        run: pnpm turbo run test --filter=@brr/client
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+
   e2e:
     needs: bundle
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.held-out && 60 || 45 }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -151,7 +187,6 @@ jobs:
         include:
           - shard: 2
             library-bake-e2e: true
-            held-out: true
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/pnpm-install
@@ -172,7 +207,10 @@ jobs:
       - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
       - id: e2e
-        run: pnpm turbo run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        name: Run this shard's spec files, dealt to the shards by their measured seconds in tools/e2e/spec-seconds.json
+        run: pnpm turbo run e2e
+        env:
+          E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
@@ -181,6 +219,12 @@ jobs:
             tools/e2e/playwright-report
             tools/e2e/test-results
           retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.e2e.outcome == 'success' || steps.e2e.outcome == 'failure') }}
+        with:
+          name: e2e-timings-${{ matrix.shard }}
+          path: tools/e2e/test-results/report.json
+          retention-days: 14
       - if: ${{ !cancelled() && matrix.library-bake-e2e && (steps.e2e.outcome == 'success' || steps.e2e.outcome == 'failure') }}
         id: library-bake-e2e
         name: Drive the editor against the whole library bake
@@ -193,8 +237,29 @@ jobs:
             tools/e2e/playwright-report
             tools/e2e/test-results
           retention-days: 7
-      - if: ${{ !cancelled() && matrix.held-out && (steps.e2e.outcome == 'success' || steps.e2e.outcome == 'failure') }}
-        id: held-out-cache
+
+  held-out:
+    needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/part-bundle
+        with:
+          key: ${{ needs.bundle.outputs.key }}
+      - uses: ./.github/actions/ldraw-inputs
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - uses: ./.github/actions/library-bake
+      - uses: ./.github/actions/library-connector-records
+      - id: held-out-cache
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -202,10 +267,8 @@ jobs:
             .cache/held-out/ldraw
           key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: held-out-inputs-
-      - if: ${{ !cancelled() && steps.held-out-cache.outcome == 'success' }}
-        run: pnpm --filter @brr/engine-wasm build
-      - if: ${{ !cancelled() && steps.held-out-cache.outcome == 'success' }}
-        id: held-out
+      - run: pnpm --filter @brr/engine-wasm build
+      - id: held-out
         name: Run the held-out models through the import worker path and place generated module pairs through the editor
         run: pnpm --filter @brr/e2e held-out
         env:
@@ -388,18 +451,20 @@ jobs:
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
-    needs: [bundle, verify, e2e, library-connectors, library-bake]
+    needs: [bundle, verify, client-tests, e2e, held-out, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
           VERIFY: ${{ needs.verify.result }}
+          CLIENT_TESTS: ${{ needs.client-tests.result }}
           E2E: ${{ needs.e2e.result }}
+          HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e and held-out: $E2E, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $VERIFY $E2E $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
+          case " $BUNDLE $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac

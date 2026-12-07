@@ -30,7 +30,14 @@ import { PLATFORM, shortcutText } from "./keys.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
-import { useId, useRef, useState, type ComponentProps, type FormEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const DEGREES_PER_QUARTER_TURN = 90;
@@ -542,7 +549,7 @@ export function SelectionPanel({
   return (
     <section className="inspector selection-panel" aria-label="Selection">
       <h2>Selection</h2>
-      {primary.kind === "train" ? (
+      {primary.kind === "train" && single ? (
         <TrainFacts train={primary} />
       ) : (
         <>
@@ -659,11 +666,19 @@ export function SelectionPanel({
   );
 }
 
-export function EditorFooter({ disclaimer }: { readonly disclaimer: string }) {
+export function EditorFooter({
+  disclaimer,
+  children,
+}: {
+  readonly disclaimer: string;
+  readonly children: ReactNode;
+}) {
   return (
     <footer className="editor-footer">
+      {children}
       <p className="status-legal">
-        {disclaimer} <CreditLinks />
+        {`${disclaimer} `}
+        <CreditLinks />
       </p>
     </footer>
   );

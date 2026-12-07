@@ -172,6 +172,7 @@ pub struct BakedModel {
     pub loose_geometry: Vec<LooseGeometry>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
+    pub framed_by_origin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +238,7 @@ struct Section {
     first_line: usize,
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
+    frames_by_origin: bool,
 }
 
 impl Section {
@@ -285,6 +287,21 @@ pub fn official_reference(inline_name: &str) -> String {
         Some((prefix, part)) if is_omr_set_number(prefix) => format!("{directory}{part}"),
         _ => inline_name.to_string(),
     }
+}
+
+const FRAME_META: [&str; 3] = ["!BRR", "FRAME", "ORIGIN"];
+
+fn frames_by_origin(body: &str) -> bool {
+    body.lines().any(|line| {
+        let mut tokens = line.split_whitespace();
+        tokens.next() == Some("0")
+            && FRAME_META.iter().all(|word| {
+                tokens
+                    .next()
+                    .is_some_and(|token| token.eq_ignore_ascii_case(word))
+            })
+            && tokens.next().is_none()
+    })
 }
 
 fn file_meta_name(line: &str) -> Option<String> {
@@ -355,6 +372,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 first_line,
                 synth: file.synth,
                 lsynth: file.lsynth,
+                frames_by_origin: frames_by_origin(body),
             }
         })
         .collect();
@@ -450,6 +468,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             .collect(),
         authored_identification: authored,
         lsynth,
+        framed_by_origin: sections.first().is_some_and(|main| main.frames_by_origin),
     })
 }
 
@@ -1086,5 +1105,18 @@ mod tests {
         assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
         assert!(baked.inline_parts.is_empty());
         assert!(baked.loose_geometry.is_empty());
+    }
+
+    #[test]
+    fn a_model_is_framed_by_its_origin_only_when_its_main_file_carries_the_frame_meta() {
+        let framed = |text: &str| bake_model(text).expect("bakes").framed_by_origin;
+        let wrapper = "0 FILE head-at-1.ldr\n0 !BRR FRAME ORIGIN\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let in_a_submodel = "0 FILE outer.ldr\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n0 !BRR FRAME ORIGIN\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let longer = "0 !BRR FRAME ORIGIN NOW\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let plain = "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        assert_eq!(
+            [wrapper, in_a_submodel, longer, plain].map(framed),
+            [true, false, false, false]
+        );
     }
 }

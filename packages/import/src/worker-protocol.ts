@@ -82,6 +82,10 @@ export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
 
+export interface FlushBakesRequest {
+  readonly kind: "flushBakes";
+}
+
 export interface ThumbnailRequest {
   readonly kind: "thumbnail";
   readonly scene: ThumbnailScene;

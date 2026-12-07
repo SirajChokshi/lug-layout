@@ -78,7 +78,8 @@ const rows: string[] = [];
 for (const count of INSTANCE_COUNTS) {
   const source = scattered(count);
   const colors = new Float32Array(count * COLOR_CHANNELS).fill(0.5);
-  const order = new TransparentInstanceOrder(source, colors, new Uint32Array(count));
+  const order = new TransparentInstanceOrder(count, true);
+  order.bind(source, colors, new Uint32Array(count), 0, count);
   const mesh = new InstancedMesh(geometry, material, count);
   mesh.instanceMatrix = order.matrices;
   if (order.colors) mesh.instanceColor = order.colors;

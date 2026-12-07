@@ -25,6 +25,7 @@ import {
   mat4,
   materialColor,
   materialEmissive,
+  materialOpacity,
   mix,
   modelViewMatrix,
   mrt,
@@ -37,8 +38,10 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
+import type { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 import { PALETTE_FINISHES, finishIndexOf } from "../scene-backend.ts";
 import { FINISH_LOOKS, finishLookAt, type FinishLook } from "./finish-looks.ts";
+import { hatchKept } from "./hatch.ts";
 import { STUD_BASIS_INDEX_MASK, STUD_COLOR_INDEX_SHIFT } from "./instance-page.ts";
 import { STUD_BASIS_TEXELS } from "./stud-basis-table.ts";
 import { studDetailAt } from "./stud-detail.ts";
@@ -84,7 +87,8 @@ export const EDGE_OUTPUT = "edge";
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
 export class ColorIndexedMesh extends InstancedMesh {
-  readonly [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
+  [INSTANCE_COLOR_INDEX]: InstancedBufferAttribute;
+  transparentOrder: TransparentInstanceOrder | null = null;
 
   constructor(
     geometry: BufferGeometry,
@@ -94,6 +98,11 @@ export class ColorIndexedMesh extends InstancedMesh {
   ) {
     super(geometry, material, count);
     this[INSTANCE_COLOR_INDEX] = colorIndices;
+  }
+
+  override dispose(): void {
+    super.dispose();
+    this[INSTANCE_COLOR_INDEX].dispose();
   }
 }
 
@@ -335,6 +344,7 @@ export class PlasticMaterials {
     private readonly plastic: boolean,
     private readonly opacityScale: number,
     private readonly lookups: StudLookups,
+    private readonly hatch: Node<"float"> | null = null,
     private readonly emissiveOver: EmissiveOver | null = null,
   ) {}
 
@@ -397,6 +407,10 @@ export class PlasticMaterials {
   }
 
   instanceColored(look: MaterialLook): MeshStandardNodeMaterial {
+    return this.instanced.get(look.key) ?? this.createInstanceColored(look);
+  }
+
+  private createInstanceColored(look: MaterialLook): MeshStandardNodeMaterial {
     return this.cached(this.instanced, look.key, () =>
       this.scaledByFinish(
         withLookOutputs(
@@ -417,6 +431,10 @@ export class PlasticMaterials {
   }
 
   vertexColored(alpha: number): MeshStandardNodeMaterial {
+    return this.fixed.get(alpha) ?? this.createVertexColored(alpha);
+  }
+
+  private createVertexColored(alpha: number): MeshStandardNodeMaterial {
     return this.cached(this.fixed, alpha, () => {
       const material = plasticMaterial(
         this.plastic,
@@ -430,6 +448,10 @@ export class PlasticMaterials {
   }
 
   basisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
+    return this.basis.get(look.key) ?? this.createBasisInstanced(look);
+  }
+
+  private createBasisInstanced(look: MaterialLook): MeshStandardNodeMaterial {
     return this.cached(this.basis, look.key, () =>
       this.scaledByFinish(
         withLookOutputs(
@@ -461,6 +483,7 @@ export class PlasticMaterials {
     let material = cache.get(key);
     if (!material) {
       material = create();
+      if (this.hatch) material.opacityNode = materialOpacity.mul(hatchKept(this.hatch));
       this.applyTint(material);
       this.applyPass(material);
       this.tinted.push(material);

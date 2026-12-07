@@ -3,11 +3,7 @@
 use std::collections::BTreeMap;
 
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
-use brick_compile::cover::{CellsCause, ModelCover};
 use brick_compile::inline::InlineComparison;
-use brick_compile::lattice::ModelLattice;
-use brick_compile::seat::{RefusedSeat, StudIntrusion};
-use brick_compile::studio::{StudioArchive, StudioError};
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
@@ -16,6 +12,11 @@ use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::model::{AuthoredColumns, RationalText};
 use brick_math::affine::Vec3;
+use brick_solid::cover::{CellsCause, ModelCover};
+use brick_solid::lattice::ModelLattice;
+use brick_solid::seat::{RefusedSeat, StudIntrusion};
+#[cfg(feature = "studio")]
+use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
 use crate::request::Range;
@@ -121,6 +122,7 @@ pub enum Reply {
         authored_identification: Option<AuthoredIdentification>,
         blobs: Blobs,
     },
+    #[cfg(feature = "studio")]
     #[serde(rename = "read")]
     StudioRead {
         entry: String,
@@ -132,6 +134,7 @@ pub enum Reply {
         custom_parts: Vec<String>,
         custom_files: Vec<CustomFileReply>,
     },
+    #[cfg(feature = "studio")]
     #[serde(rename = "rejected")]
     StudioRejected { kind: &'static str, message: String },
     #[serde(rename = "read")]
@@ -208,6 +211,7 @@ impl From<&Header> for Section {
     }
 }
 
+#[cfg(feature = "studio")]
 #[derive(Serialize)]
 pub struct CustomFileReply {
     name: String,
@@ -444,6 +448,12 @@ pub struct Lattice {
     aabb: Aabb,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     framed: bool,
+    #[serde(skip_serializing_if = "unmoved")]
+    seat_offset: [f64; 2],
+}
+
+fn unmoved(offset: &[f64; 2]) -> bool {
+    *offset == [0.0, 0.0]
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -458,6 +468,7 @@ impl From<&ModelLattice> for Lattice {
                 max: lattice.aabb_max,
             },
             framed: lattice.framed,
+            seat_offset: lattice.seat_offset,
         }
     }
 }
@@ -551,6 +562,7 @@ pub struct VehicleHeader {
     front_coupler: Option<CouplerHeader>,
     rear_coupler: Option<CouplerHeader>,
     rail_contacts: Vec<RailContactHeader>,
+    ends: [f64; 2],
 }
 
 impl VehicleHeader {
@@ -585,10 +597,12 @@ impl VehicleHeader {
                     spread_ldu: contact.spread,
                 })
                 .collect(),
+            ends: vehicle.ends,
         }
     }
 }
 
+#[cfg(feature = "studio")]
 impl From<StudioArchive> for Reply {
     fn from(archive: StudioArchive) -> Self {
         Reply::StudioRead {
@@ -620,6 +634,7 @@ impl From<BlueBrickError> for Reply {
     }
 }
 
+#[cfg(feature = "studio")]
 impl From<StudioError> for Reply {
     fn from(error: StudioError) -> Self {
         Reply::StudioRejected {

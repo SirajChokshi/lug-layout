@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WASM_PARITY_INPUTS, wasmParityInputFiles, wasmParityKey } from "./parity-key.ts";
 
@@ -11,6 +11,7 @@ const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 const E2E_PACKAGE = "tools/e2e";
 const E2E_FILTER_COMMAND = "pnpm --filter @brr/e2e ";
 const CARGO_BUILD_COMMAND = "cargo build ";
+const CARGO_PROGRAM = "cargo";
 const ENGINE_BUILD_COMMAND = "pnpm --filter @brr/engine-wasm build";
 const PASS_OUTPUTS = "steps.wasm-parity-pass.outputs.";
 const PARITY_GATE =
@@ -21,6 +22,9 @@ const RECORD_CONDITION =
   "${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}";
 const CHECK_COMMANDS = ["pnpm ", "cargo "];
 const UNKNOWN_OPTION = "--only-load-modules";
+const OPTIONS_REACHED = "options reached ";
+const ENTRIES_VARIABLE = "WASM_PARITY_ENTRIES";
+const LOADING_TIMEOUT_MS = 30_000;
 const BUILT_OR_PINNED_OUTPUTS = [".cache/", "target/", "packages/engine-wasm/dist/"];
 const UNLISTED_FILE = "README.md";
 const CACHE_PATH_LINE = /^ +(?:path: )?\.cache\//mu;
@@ -43,6 +47,17 @@ registerHooks({
     return nextLoad(url, context);
   },
 });
+`;
+
+const LOAD_EACH_ENTRY = `
+for (const entry of JSON.parse(process.env.${ENTRIES_VARIABLE})) {
+  try {
+    await import(entry);
+  } catch (error) {
+    if (error?.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION") throw error;
+    process.stdout.write("${OPTIONS_REACHED}" + entry + "\\n");
+  }
+}
 `;
 
 function repoPath(path: string): string {
@@ -259,17 +274,23 @@ const ENGINE_PACKAGE = "packages/engine-wasm";
 function engineBuildInputs(commands: ReadonlyArray<string>): ReadonlyArray<string> {
   if (!commands.includes(ENGINE_BUILD_COMMAND)) return [];
   const manifest = JSON.parse(readRepoFile(`${ENGINE_PACKAGE}/package.json`));
-  const crates = String(manifest.scripts.build)
+  const builds = String(manifest.scripts.build)
     .split("&&")
     .map((command) => command.trim())
-    .filter((command) => command.startsWith(CARGO_BUILD_COMMAND))
-    .flatMap((command) =>
-      [...command.matchAll(/ -p (?<crate>\S+)/gu)].map(
-        (match) => match.groups?.["crate"] ?? command,
-      ),
-    );
+    .flatMap((command) => {
+      const program = /^(?<program>\S+) build /u.exec(command)?.groups?.["program"];
+      return program === undefined ? [] : [{ program, command }];
+    });
+  const crates = builds.flatMap(({ command }) =>
+    [...command.matchAll(/ -p (?<crate>\S+)/gu)].map((match) => match.groups?.["crate"] ?? command),
+  );
+  if (crates.length === 0) throw new Error(`${ENGINE_PACKAGE}'s build script runs no cargo build`);
+  const wrappers = builds
+    .filter(({ program }) => program !== CARGO_PROGRAM)
+    .map(({ program }) => repoPath(resolve(repoRoot, ENGINE_PACKAGE, program)));
   return [
     ENGINE_PACKAGE,
+    ...wrappers,
     ...cargoBuildInputs(crates.map((crate) => `${CARGO_BUILD_COMMAND}-p ${crate}`)),
   ];
 }
@@ -297,24 +318,65 @@ function e2eScript(name: string): ScriptRun {
   return { nodeFlags: words.slice(1, -1), entry: join(repoRoot, E2E_PACKAGE, entry) };
 }
 
-function filesLoadedBy({ nodeFlags, entry }: ScriptRun): { files: string[]; stderr: string } {
+function repoPathsOutsideNodeModules(urls: ReadonlyArray<string>): ReadonlyArray<string> {
+  return urls
+    .map((url) => repoPath(fileURLToPath(url)))
+    .filter((path) => !path.split("/").includes("node_modules"));
+}
+
+interface LoadedFiles {
+  readonly files: ReadonlySet<string>;
+  readonly optionsReached: ReadonlySet<string>;
+  readonly stderr: string;
+}
+
+function filesLoadedBySameFlags(nodeFlags: ReadonlyArray<string>, entries: ReadonlyArray<string>) {
   const run = spawnSync(
     process.execPath,
     [
       "--import",
       `data:text/javascript,${encodeURIComponent(RECORD_LOADED_FILES)}`,
       ...nodeFlags,
-      entry,
+      "--input-type=module",
+      "--eval",
+      LOAD_EACH_ENTRY,
+      "--",
       UNKNOWN_OPTION,
     ],
-    { cwd: join(repoRoot, E2E_PACKAGE), encoding: "utf8" },
+    {
+      cwd: join(repoRoot, E2E_PACKAGE),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [ENTRIES_VARIABLE]: JSON.stringify(entries.map((entry) => pathToFileURL(entry).href)),
+      },
+    },
   );
-  const files = run.stdout
-    .split("\n")
-    .filter((line) => line !== "")
-    .map((url) => repoPath(fileURLToPath(url)))
-    .filter((path) => !path.split("/").includes("node_modules"));
-  return { files, stderr: run.stderr };
+  const lines = run.stdout.split("\n").filter((line) => line !== "");
+  return {
+    files: repoPathsOutsideNodeModules(lines.filter((line) => !line.startsWith(OPTIONS_REACHED))),
+    optionsReached: repoPathsOutsideNodeModules(
+      lines
+        .filter((line) => line.startsWith(OPTIONS_REACHED))
+        .map((line) => line.slice(OPTIONS_REACHED.length)),
+    ),
+    stderr: run.stderr,
+  };
+}
+
+function filesLoadedBy(runs: ReadonlyArray<ScriptRun>): LoadedFiles {
+  const byFlags = Map.groupBy(runs, ({ nodeFlags }) => nodeFlags.join(" "));
+  const loaded = [...byFlags.values()].map((sameFlags) =>
+    filesLoadedBySameFlags(
+      sameFlags[0]?.nodeFlags ?? [],
+      sameFlags.map(({ entry }) => entry),
+    ),
+  );
+  return {
+    files: new Set(loaded.flatMap(({ files }) => files)),
+    optionsReached: new Set(loaded.flatMap(({ optionsReached }) => optionsReached)),
+    stderr: loaded.map(({ stderr }) => stderr).join(""),
+  };
 }
 
 function defaultPathsOf(entry: string): ReadonlyArray<string> {
@@ -397,35 +459,41 @@ describe("the WASM parity key", () => {
     ).toEqual([]);
   });
 
-  it("hashes every repository module and data file each gated CI step loads or reads", () => {
-    const commands = gatedCommands();
-    const scripts = commands
-      .filter((command) => command.startsWith(E2E_FILTER_COMMAND))
-      .map((command) => command.slice(E2E_FILTER_COMMAND.length));
-    expect(scripts.length, "ci.yml gates its parity steps on the key").toBeGreaterThan(0);
-    expect(
-      commands.filter(
-        (command) =>
-          !command.startsWith(E2E_FILTER_COMMAND) &&
-          !command.startsWith(CARGO_BUILD_COMMAND) &&
-          command !== ENGINE_BUILD_COMMAND,
-      ),
-    ).toEqual([]);
+  it(
+    "hashes every repository module and data file each gated CI step loads or reads",
+    () => {
+      const commands = gatedCommands();
+      const scripts = commands
+        .filter((command) => command.startsWith(E2E_FILTER_COMMAND))
+        .map((command) => command.slice(E2E_FILTER_COMMAND.length));
+      expect(scripts.length, "ci.yml gates its parity steps on the key").toBeGreaterThan(0);
+      expect(
+        commands.filter(
+          (command) =>
+            !command.startsWith(E2E_FILTER_COMMAND) &&
+            !command.startsWith(CARGO_BUILD_COMMAND) &&
+            command !== ENGINE_BUILD_COMMAND,
+        ),
+      ).toEqual([]);
 
-    const inputs = new Set(wasmParityInputFiles(repoRoot));
-    for (const script of scripts) {
-      const run = e2eScript(script);
-      const { files, stderr } = filesLoadedBy(run);
-      expect(stderr, `${script} loaded all its modules and reached its options`).toContain(
-        "ERR_PARSE_ARGS_UNKNOWN_OPTION",
-      );
-      expect(files).toContain(repoPath(run.entry));
-      expect(files.filter((file) => !inputs.has(file))).toEqual([]);
-      const read = defaultPathsOf(run.entry);
-      expect(read.length, `${script} reads repository data`).toBeGreaterThan(0);
-      expect(read.filter((file) => !inputs.has(file))).toEqual([]);
-    }
-  });
+      const inputs = new Set(wasmParityInputFiles(repoRoot));
+      const runs = scripts.map(e2eScript);
+      const entries = runs.map(({ entry }) => repoPath(entry));
+      const { files, optionsReached, stderr } = filesLoadedBy(runs);
+      expect(
+        entries.filter((entry) => !optionsReached.has(entry)),
+        `every gated script loaded all its modules and reached its options\n${stderr}`,
+      ).toEqual([]);
+      expect(entries.filter((entry) => !files.has(entry))).toEqual([]);
+      expect([...files].filter((file) => !inputs.has(file))).toEqual([]);
+      for (const [index, run] of runs.entries()) {
+        const read = defaultPathsOf(run.entry);
+        expect(read.length, `${scripts[index]} reads repository data`).toBeGreaterThan(0);
+        expect(read.filter((file) => !inputs.has(file))).toEqual([]);
+      }
+    },
+    LOADING_TIMEOUT_MS,
+  );
 
   it("hashes every file the gated cargo builds depend on and every file the gated job's .cache restores are keyed on", () => {
     const cargo = [...cargoBuildInputs(gatedCommands()), ...engineBuildInputs(gatedCommands())];

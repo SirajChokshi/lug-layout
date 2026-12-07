@@ -1,3 +1,4 @@
+use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
@@ -10,7 +11,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 9;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -48,7 +49,10 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) lattices: crate::lattice::Lattices,
+    pub(crate) sparse: crate::sparse::Sparse,
     pub(crate) tracks: Tracks,
+    pub(crate) network: Network,
+    pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
     proposals: Proposals,
@@ -129,7 +133,10 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             lattices: crate::lattice::Lattices::default(),
+            sparse: crate::sparse::Sparse::default(),
             tracks: Tracks::default(),
+            network: Network::default(),
+            volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
             proposals: Proposals::default(),
@@ -742,6 +749,7 @@ pub struct Aim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
@@ -1244,6 +1252,220 @@ mod tests {
         assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
     }
 
+    const SPARSE_PIN: u32 = 0;
+    const SPARSE_HOLE: u32 = 1;
+    const SPARSE_OTHER_HOLE: u32 = 2;
+    const SPARSE_POS_X: u32 = 0;
+    const SPARSE_NEG_X: u32 = 1;
+    const PIN_AND_HOLE_CLASSES: [u32; 12] =
+        [0, 1, 2, SPARSE_HOLE, SPARSE_PIN, 0, 1, 2, 0, 0, 160, 160];
+    const PIN_AND_TWO_HOLE_CLASSES: [u32; 21] = [
+        0,
+        2,
+        3,
+        4,
+        SPARSE_HOLE,
+        SPARSE_OTHER_HOLE,
+        SPARSE_PIN,
+        SPARSE_PIN,
+        0,
+        1,
+        2,
+        3,
+        4,
+        0,
+        0,
+        0,
+        0,
+        160,
+        160,
+        160,
+        160,
+    ];
+    const WARM_COUNTS: usize = 8;
+    const REPEATED_COUNTS: usize = 100;
+
+    fn staged(state: &mut State, words: &[u32]) {
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(words);
+    }
+
+    fn sparse_connector(x: u32, z: u32, axis: u32, class: u32, instance: u32) -> [u32; 8] {
+        [x, 64, z, axis, class, 0, instance, 0]
+    }
+
+    fn load_sparse(
+        state: &mut State,
+        finder: u32,
+        part: PartKey,
+        connectors: &[[u32; 8]],
+        instance_start: &[u32],
+        transient: bool,
+    ) {
+        let words: Vec<u32> = connectors
+            .iter()
+            .flatten()
+            .chain(instance_start)
+            .copied()
+            .collect();
+        staged(state, &words);
+        let load = crate::sparse::Load {
+            part,
+            count: connectors.len(),
+            instances: instance_start.len() - 1,
+            transient,
+        };
+        assert_eq!(state.sparse_load(finder, load), 0);
+    }
+
+    #[test]
+    fn counts_a_transient_held_model_again_and_again_without_allocating_and_rebuilds_it_once_when_the_class_table_grows(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        staged(&mut state, &PIN_AND_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 2, 2, 2), 0);
+        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        let pin_connectors = [
+            sparse_connector(0, 0, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(0, 320, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(160, 640, SPARSE_POS_X, SPARSE_PIN, 1),
+        ];
+        let hole_connectors = [
+            sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_HOLE, 0),
+            sparse_connector(0, 320, SPARSE_NEG_X, SPARSE_HOLE, 0),
+        ];
+        load_sparse(&mut state, finder, holes, &hole_connectors, &[0, 2], false);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let holes_at = crate::sparse::sparse_pose(10, 0, 0, 0);
+        assert_eq!(state.sparse_place(finder, holes, holes_at, 7, true), 0);
+        let pins_at = crate::sparse::sparse_pose(5, 0, 0, 0);
+        let counted = |state: &mut State, times: usize| {
+            bytes_allocated_by(|| {
+                let mut seen = (i32::MAX, i32::MIN);
+                for _ in 0..times {
+                    let count = state.sparse_count(finder, pins, pins_at);
+                    seen = (seen.0.min(count), seen.1.max(count));
+                }
+                seen
+            })
+        };
+
+        counted(&mut state, WARM_COUNTS);
+        let repeated = counted(&mut state, REPEATED_COUNTS);
+        staged(&mut state, &PIN_AND_TWO_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 3, 4, 4), 0);
+        let after_growing = counted(&mut state, 1);
+        let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let (_, one_build) = counted(&mut state, 1);
+
+        assert!(one_build > 0);
+        assert_eq!(
+            (repeated, after_growing, repeated_after_growing),
+            (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
+        );
+    }
+
+    #[test]
+    fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |count, instances| crate::sparse::Load {
+            part: part_key(3, 0),
+            count,
+            instances,
+            transient: false,
+        };
+        for (count, instances) in [
+            (usize::MAX / 2 + 1, 0),
+            (0, usize::MAX),
+            (1, usize::MAX - 1),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.sparse_load(finder, load(count, instances)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{count} connectors, {instances} instances"
+            );
+        }
+        assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |cells, groups, entries| crate::volumes::LoadVolumes {
+            key: 3,
+            cells,
+            groups,
+            entries,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        for (cells, groups, entries) in [
+            (usize::MAX / 2 + 1, 0, 0),
+            (0, usize::MAX, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (1, usize::MAX - 5, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.volumes_load(world, load(cells, groups, entries)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{cells} cells, {groups} groups, {entries} entries"
+            );
+        }
+        for (withheld, zones) in [(usize::MAX, 1), (0, usize::MAX / 2 + 1)] {
+            let (status, bytes) = bytes_allocated_by(|| state.volumes_exemptions(withheld, zones));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{withheld} withheld, {zones} zones"
+            );
+        }
+        assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
+        assert_eq!(state.volumes_exemptions(1, 0), 0);
+    }
+
+    #[test]
+    fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let floor_and_plate_up = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor_and_plate_up.len());
+        state.words[..floor_and_plate_up.len()].copy_from_slice(&floor_and_plate_up);
+        let load = crate::volumes::LoadVolumes {
+            key: 3,
+            cells: 2,
+            groups: 1,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(state.volumes_load(world, load), 0);
+        let mut standing_cell = |table_ldu: i32, from: usize| {
+            let held = crate::volumes::volume_pose(0, 0, 0, 0)
+                .map(|pose| crate::volumes::Held { key: 3, pose });
+            state.volumes_standing_cell(world, held, -1, table_ldu, from)
+        };
+        assert_eq!(standing_cell(0, 0), 0);
+        assert_eq!(standing_cell(0, 1), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(standing_cell(8, 1), 1);
+        assert_eq!(standing_cell(8, 2), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(
+            standing_cell(8, usize::MAX),
+            brick_layout::volume::NO_OVERLAP
+        );
+    }
+
     #[test]
     fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
     {
@@ -1465,6 +1687,48 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;
+
+    fn piece_staged_in(words: usize) -> Insert {
+        Insert {
+            owner: 0,
+            piece: 0,
+            instance: 0,
+            frame: 0,
+            y_plates: 0,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_network_staging_counting_more_ends_than_it_holds_without_reserving_and_keeps_staging(
+    ) {
+        let mut state = State::new(None);
+        let staged = PIECE_POSES_WORDS + 1;
+        state.words(staged);
+        for ends in [0x0100_0000, u32::MAX] {
+            state.words[..PIECE_POSES_WORDS].fill(0);
+            state.words[PIECE_POSES_WORDS] = ends;
+            let (status, bytes) =
+                bytes_allocated_by(|| state.network_insert(piece_staged_in(staged)));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a piece counting {ends} ends"
+            );
+            state.words[0] = ends;
+            let (status, bytes) = bytes_allocated_by(|| state.network_hold(1));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a held part counting {ends} ends"
+            );
+        }
+        state.words[..staged].fill(0);
+        assert_eq!(state.network_insert(piece_staged_in(staged)), 0);
+        assert_eq!(state.network_hold(1), 0);
     }
 
     const KIT_FRAMES: usize = 1;

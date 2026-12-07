@@ -374,6 +374,7 @@ export class EditorPage {
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
   private mappedView = "";
+  private mappedPlane = "";
 
   private constructor(
     readonly page: Page,
@@ -412,7 +413,12 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
+    await editor.worldOpened();
     return editor;
+  }
+
+  async worldOpened(): Promise<void> {
+    await expect(this.root).toHaveAttribute("data-opening", "", { timeout: READY_TIMEOUT_MS });
   }
 
   private async settle(): Promise<void> {
@@ -435,6 +441,7 @@ export class EditorPage {
       timeout: READY_TIMEOUT_MS,
     });
     expect(await this.root.getAttribute("data-status")).toBe("ready");
+    await this.worldOpened();
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
@@ -547,9 +554,20 @@ export class EditorPage {
     if (hover) this.samples.push({ ...point, ...hover });
   }
 
+  private async readoutPlane(): Promise<string> {
+    return this.root.evaluate((root) => {
+      if (root.getAttribute("data-mode") !== "track") return "ground";
+      const plates = document
+        .querySelector("[data-drawing-plates]")
+        ?.getAttribute("data-drawing-plates");
+      return `track drawn ${plates ?? "unknown"} plates up`;
+    });
+  }
+
   private async groundMap(): Promise<GroundMap> {
     const view = await this.viewAtRest();
-    if (this.map && view === this.mappedView) return this.map;
+    const plane = await this.readoutPlane();
+    if (this.map && view === this.mappedView && plane === this.mappedPlane) return this.map;
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
@@ -566,6 +584,7 @@ export class EditorPage {
     const map = fitGroundMap(this.samples);
     this.map = map;
     this.mappedView = view;
+    this.mappedPlane = plane;
     return map;
   }
 
@@ -588,6 +607,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
+    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
     let resting = "";
     await expect
       .poll(
@@ -699,7 +719,11 @@ export class EditorPage {
   }
 
   async toolHud(): Promise<string> {
-    return (await this.page.locator(".tool-hud").textContent()) ?? "";
+    return this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector(selector)?.textContent ?? "")
+        .join(" "),
+    );
   }
 
   async holdModelRecords(): Promise<() => void> {
@@ -831,7 +855,12 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
-    return (await this.page.locator(".tool-hud").innerText()).replaceAll("\n", " ");
+    const said = await this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
+        .join(" "),
+    );
+    return said.replaceAll("\n", " ");
   }
 
   async dragFrom(from: LatticePoint, ...through: ReadonlyArray<LatticePoint>): Promise<void> {
@@ -979,6 +1008,12 @@ export class EditorPage {
   }
 
   async layoutModule(): Promise<LayoutModuleState> {
+    await expect
+      .poll(async () => (await this.editState()).engine.layout.state, {
+        message: "the layout module finishes loading",
+        timeout: READY_TIMEOUT_MS,
+      })
+      .not.toBe("loading");
     return (await this.editState()).engine.layout;
   }
 

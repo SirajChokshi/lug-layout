@@ -21,7 +21,7 @@ import {
   type ConsistHandle,
 } from "@brr/domain";
 import type { PartVehicle } from "@brr/catalog";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU, STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
 import { consistLabel } from "../catalog/model-label.ts";
@@ -97,6 +97,13 @@ export type RailAim =
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
 const OFF_THE_RAILS = { kind: "off" } as const;
+const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
+const RIGID_BODIES = 3;
+const RIGID_POSE_FLOATS = 3;
+const SOLID_ROTATION_COLUMNS = 3;
+const SOLID_ROW_Z = 8;
+const SOLID_TRANSLATION_X = 3;
+const SOLID_TRANSLATION_Z = 11;
 
 export interface RailTrain {
   readonly handle: ConsistHandle;
@@ -104,6 +111,16 @@ export interface RailTrain {
   readonly head: RailHead;
   readonly consist: StandingConsist;
 }
+
+export interface FootprintOut {
+  readonly outline: Float64Array;
+  railTopLdu: number;
+  topLdu: number;
+}
+
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
+export const FOOTPRINT_OUTLINE_FLOATS = 8;
 
 export interface VehicleFootprint {
   readonly outline: Float64Array;
@@ -118,14 +135,22 @@ const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
 export interface RailPick {
-  readonly handle: ConsistHandle;
-  readonly t: number;
+  handle: ConsistHandle | null;
+  t: number;
 }
 
 export interface RailGhost {
   readonly instances: ChunkInstances;
   readonly x: number;
   readonly z: number;
+}
+
+export interface PlanarMove {
+  readonly turn: number;
+  readonly fromX: number;
+  readonly fromZ: number;
+  readonly toX: number;
+  readonly toZ: number;
 }
 
 export interface ObstacleModels {
@@ -146,16 +171,19 @@ export interface IRailYard {
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   remove(handle: ConsistHandle): void;
   clear(): void;
-  pick(ray: Float64Array): RailPick | null;
+  pick(ray: Float64Array, out: RailPick): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   standingFootprints(): ReadonlyArray<VehicleFootprint>;
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
+  footprintInto(seat: RailSeat, vehicle: number, out: FootprintOut): void;
   standingClash(
     parts: PosedParts,
     skip: ReadonlySet<number>,
     clash: PartClash,
     out: ClashOut,
+    except?: ReadonlySet<ConsistHandle>,
   ): string | null;
+  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat;
   standingOn(placement: number): ConsistHandle | null;
   trains(): ReadonlyArray<RailTrain>;
   park(hidden: boolean): void;
@@ -332,6 +360,13 @@ export class RailYard implements IRailYard {
   private otherRun: RailRun | null = null;
   private readonly poser = new RunningGearPoser();
   private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private movedPoses = new Float64Array(0);
+  private movedMatrices = new Float64Array(0);
+  private movedBoxes = new Float64Array(0);
+  private readonly movedBounds = new Float64Array(SOLID_BOX_FLOATS);
+  private movedSolids: Writable<PosedParts> | null = null;
+  private movedSeatOut: Writable<RailSeat> | null = null;
+  private movedSeatOf: RailSeat | null = null;
   private readonly lengths = new Float64Array(1);
   private readonly vehicleFrame = new Float64Array(SOLID_MATRIX_FLOATS);
   private readonly partRay = new Float64Array(RAY_FLOATS);
@@ -480,6 +515,8 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: stood };
     }
     const held = { model, reversed };
+    const uncoupled = this.uncoupledJoint(held, holder, end, rails);
+    if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
     const members = end === "rear" ? [...holder.members, held] : [held, ...holder.members];
     const head = end === "rear" ? standing.head : this.headAhead(standing.head, stood.lengthLdu);
     const coupledLabel = trainLabel(members);
@@ -497,6 +534,30 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason, seat: coupled };
     }
     return { kind: "couple", seat: coupled, holder: holder.handle, end, reversed };
+  }
+
+  private uncoupledJoint(
+    held: TrainMember,
+    holder: Parked,
+    end: CoupledEnd,
+    rails: RailTrack,
+  ): string | null {
+    const standing = trainLabel(holder.members);
+    const ahead = this.prepare(end === "rear" ? holder.members : [held], rails);
+    const behind = this.prepare(end === "rear" ? [held] : holder.members, rails);
+    if (typeof ahead === "string") return ahead;
+    if (typeof behind === "string") return behind;
+    const leading = ahead.vehicles.at(-1)?.couplers.rear ?? false;
+    const trailing = behind.vehicles[0]?.couplers.front ?? false;
+    const side = end === "rear" ? "behind" : "in front of";
+    if (end === "rear" ? !leading : !trailing) {
+      return `${standing} has no coupler at its ${end}, so ${held.model.label} can't couple ${side} it.`;
+    }
+    if (end === "rear" ? !trailing : !leading) {
+      const own = end === "rear" ? "front" : "rear";
+      return `${held.model.label} has no coupler at its ${own}, so it can't couple ${side} ${standing}.`;
+    }
+    return null;
   }
 
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null {
@@ -541,10 +602,12 @@ export class RailYard implements IRailYard {
     if (network.advance(head.edge, head.offsetLdu, distanceLdu, this.spot) < distanceLdu) {
       return null;
     }
-    return {
-      edge: this.spot[SPOT_EDGE] ?? head.edge,
-      offsetLdu: Math.floor(this.spot[SPOT_OFFSET] ?? 0),
-    };
+    const edge = this.spot[SPOT_EDGE] ?? head.edge;
+    const at = this.spot[SPOT_OFFSET] ?? 0;
+    const ahead = Math.ceil(at - UNROUNDED_TOLERANCE_LDU);
+    if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
+    const next = network.successor(edge);
+    return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
   }
 
   ghost(seat: RailSeat): RailGhost {
@@ -583,15 +646,23 @@ export class RailYard implements IRailYard {
     this.registerGear();
   }
 
-  pick(ray: Float64Array): RailPick | null {
-    let best: RailPick | null = null;
-    for (const parked of this.parked) {
-      const seat = parked.seat;
-      if (!seat) continue;
+  pick(ray: Float64Array, out: RailPick): boolean {
+    let best: ConsistHandle | null = null;
+    let bestT = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < this.parked.length; i++) {
+      const parked = this.parked[i];
+      const seat = parked?.seat;
+      if (!parked || !seat) continue;
       const t = this.partsHit(seat.solids, ray);
-      if (t < (best?.t ?? Number.POSITIVE_INFINITY)) best = { handle: parked.handle, t };
+      if (t < bestT) {
+        best = parked.handle;
+        bestT = t;
+      }
     }
-    return best;
+    if (best === null) return false;
+    out.handle = best;
+    out.t = bestT;
+    return true;
   }
 
   private partsHit(parts: PosedParts, ray: Float64Array): number {
@@ -646,47 +717,51 @@ export class RailYard implements IRailYard {
   }
 
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint> {
+    return seat.consist.vehicles.map((_, v) => {
+      const out = { outline: new Float64Array(FOOTPRINT_OUTLINE_FLOATS), railTopLdu: 0, topLdu: 0 };
+      this.footprintInto(seat, v, out);
+      return { ...out, label };
+    });
+  }
+
+  footprintInto(seat: RailSeat, v: number, out: FootprintOut): void {
     const { boxes, tops } = seat;
     const railTopY = this.track?.railTopY ?? 0;
-    return seat.consist.vehicles.map((_, v) => {
-      const o = v * BOX_FLOATS;
-      const at = v * VEHICLE_POSE_FLOATS;
-      const x = seat.poses[at] ?? 0;
-      const z = seat.poses[at + 1] ?? 0;
-      const c = Math.cos(seat.poses[at + 2] ?? 0);
-      const s = Math.sin(seat.poses[at + 2] ?? 0);
-      const pitch = rigidPitch(seat.poses, at, BODY);
-      const cosPitch = Math.cos(pitch);
-      const sinPitch = Math.sin(pitch);
-      const y = this.vehicleY(seat, v) + rigidLift(seat.poses, at, BODY);
-      const top = tops[v] ?? Number.NEGATIVE_INFINITY;
-      let rear = Number.POSITIVE_INFINITY;
-      let front = Number.NEGATIVE_INFINITY;
-      let highest = Number.NEGATIVE_INFINITY;
-      for (const along of [boxes[o] ?? 0, boxes[o + 3] ?? 0]) {
-        for (const up of [boxes[o + 1] ?? 0, boxes[o + 4] ?? 0]) {
-          const ahead = along * cosPitch - up * sinPitch;
-          rear = Math.min(rear, ahead);
-          front = Math.max(front, ahead);
-        }
-        highest = Math.max(highest, along * sinPitch + top * cosPitch);
+    const o = v * BOX_FLOATS;
+    const at = v * VEHICLE_POSE_FLOATS;
+    const x = seat.poses[at] ?? 0;
+    const z = seat.poses[at + 1] ?? 0;
+    const c = Math.cos(seat.poses[at + 2] ?? 0);
+    const s = Math.sin(seat.poses[at + 2] ?? 0);
+    const pitch = rigidPitch(seat.poses, at, BODY);
+    const cosPitch = Math.cos(pitch);
+    const sinPitch = Math.sin(pitch);
+    const y = this.vehicleY(seat, v) + rigidLift(seat.poses, at, BODY);
+    const top = tops[v] ?? Number.NEGATIVE_INFINITY;
+    let rear = Number.POSITIVE_INFINITY;
+    let front = Number.NEGATIVE_INFINITY;
+    let highest = Number.NEGATIVE_INFINITY;
+    for (let end = 0; end < 2; end++) {
+      const along = boxes[o + end * 3] ?? 0;
+      for (let side = 0; side < 2; side++) {
+        const up = boxes[o + 1 + side * 3] ?? 0;
+        const ahead = along * cosPitch - up * sinPitch;
+        rear = Math.min(rear, ahead);
+        front = Math.max(front, ahead);
       }
-      const outline = new Float64Array(FOOTPRINT_CORNERS.length * 2);
-      FOOTPRINT_CORNERS.forEach((corner, k) => {
-        const u = corner & 1 ? front : rear;
-        const w = boxes[o + (corner & 2 ? 5 : 2)] ?? 0;
-        outline[2 * k] = x + c * u - s * w;
-        outline[2 * k + 1] = z + s * u + c * w;
-      });
-      const underFront = rigidLift(seat.poses, at, FRONT_BOGIE);
-      const underRear = rigidLift(seat.poses, at, REAR_BOGIE);
-      return {
-        outline,
-        railTopLdu: railTopY + Math.min(underFront, underRear),
-        topLdu: y + highest,
-        label,
-      };
-    });
+      highest = Math.max(highest, along * sinPitch + top * cosPitch);
+    }
+    for (let k = 0; k < FOOTPRINT_CORNERS.length; k++) {
+      const corner = FOOTPRINT_CORNERS[k] ?? 0;
+      const u = corner & 1 ? front : rear;
+      const w = boxes[o + (corner & 2 ? 5 : 2)] ?? 0;
+      out.outline[2 * k] = x + c * u - s * w;
+      out.outline[2 * k + 1] = z + s * u + c * w;
+    }
+    const underFront = rigidLift(seat.poses, at, FRONT_BOGIE);
+    const underRear = rigidLift(seat.poses, at, REAR_BOGIE);
+    out.railTopLdu = railTopY + Math.min(underFront, underRear);
+    out.topLdu = y + highest;
   }
 
   standingClash(
@@ -694,6 +769,7 @@ export class RailYard implements IRailYard {
     skip: ReadonlySet<number>,
     clash: PartClash,
     out: ClashOut,
+    except: ReadonlySet<ConsistHandle> = NO_TRAINS,
   ): string | null {
     out.kind = "clear";
     out.part = NO_CLASH_PART;
@@ -701,7 +777,7 @@ export class RailYard implements IRailYard {
     for (let p = 0; p < this.parked.length; p++) {
       const parked = this.parked[p];
       const seat = parked?.seat;
-      if (!parked || !seat) continue;
+      if (!parked || !seat || except.has(parked.handle)) continue;
       clash.first(seat.solids, NO_SKIP, parts, skip, this.trainClash);
       const { kind } = this.trainClash;
       if (CLASH_RANK[kind] <= CLASH_RANK[out.kind]) continue;
@@ -711,6 +787,68 @@ export class RailYard implements IRailYard {
       if (kind === "clash") return label;
     }
     return label;
+  }
+
+  movedSeat(seat: RailSeat, move: PlanarMove): RailSeat {
+    const cos = Math.cos(move.turn);
+    const sin = Math.sin(move.turn);
+    if (this.movedPoses.length < seat.poses.length) {
+      this.movedPoses = new Float64Array(seat.poses.length);
+    }
+    const poses = this.movedPoses;
+    poses.set(seat.poses);
+    const poseFloats = seat.poses.length;
+    for (let at = 0; at < poseFloats; at += VEHICLE_POSE_FLOATS) {
+      for (let rigid = 0; rigid < RIGID_BODIES; rigid++) {
+        const o = at + rigid * RIGID_POSE_FLOATS;
+        const x = (poses[o] ?? 0) - move.fromX;
+        const z = (poses[o + 1] ?? 0) - move.fromZ;
+        poses[o] = move.toX + x * cos - z * sin;
+        poses[o + 1] = move.toZ + x * sin + z * cos;
+        poses[o + 2] = (poses[o + 2] ?? 0) + move.turn;
+      }
+    }
+    const { count, partIndex } = seat.solids;
+    if (this.movedMatrices.length < seat.solids.matrices.length) {
+      this.movedMatrices = new Float64Array(seat.solids.matrices.length);
+    }
+    if (this.movedBoxes.length < count * SOLID_BOX_FLOATS) {
+      this.movedBoxes = new Float64Array(count * SOLID_BOX_FLOATS);
+    }
+    const matrices = this.movedMatrices;
+    matrices.set(seat.solids.matrices);
+    const boxes = this.movedBoxes;
+    const bounds = this.movedBounds;
+    emptyBounds(bounds);
+    const solids = this.catalog.partSolids();
+    for (let e = 0; e < count; e++) {
+      const m = e * SOLID_MATRIX_FLOATS;
+      for (let column = 0; column < SOLID_ROTATION_COLUMNS; column++) {
+        const x = matrices[m + column] ?? 0;
+        const z = matrices[m + SOLID_ROW_Z + column] ?? 0;
+        matrices[m + column] = x * cos - z * sin;
+        matrices[m + SOLID_ROW_Z + column] = x * sin + z * cos;
+      }
+      const x = (matrices[m + SOLID_TRANSLATION_X] ?? 0) - move.fromX;
+      const z = (matrices[m + SOLID_TRANSLATION_Z] ?? 0) - move.fromZ;
+      matrices[m + SOLID_TRANSLATION_X] = move.toX + x * cos - z * sin;
+      matrices[m + SOLID_TRANSLATION_Z] = move.toZ + x * sin + z * cos;
+      posedBoxBounds(matrices, m, solids.box(partIndex[e] ?? 0), 0, boxes, e * SOLID_BOX_FLOATS);
+      growBounds(bounds, boxes, e * SOLID_BOX_FLOATS);
+    }
+    const moved = (this.movedSolids ??= { count, partIndex, matrices, boxes, bounds });
+    moved.count = count;
+    moved.partIndex = partIndex;
+    moved.matrices = matrices;
+    moved.boxes = boxes;
+    const out = (this.movedSeatOut ??= { ...seat });
+    if (this.movedSeatOf !== seat) {
+      Object.assign(out, seat);
+      this.movedSeatOf = seat;
+    }
+    out.poses = poses;
+    out.solids = moved;
+    return out;
   }
 
   standingOn(placement: number): ConsistHandle | null {

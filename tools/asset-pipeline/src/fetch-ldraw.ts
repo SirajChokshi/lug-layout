@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import {
   libraryReferences,
   modelStructure,
@@ -10,6 +10,7 @@ import {
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
+import { beingWritten, writeFileAtomically } from "./write-file-atomically.ts";
 import {
   auditClosure,
   bundleClosure,
@@ -346,13 +347,14 @@ export async function restoreFiles(
       if (!bytes)
         throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
       if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, bytes);
+      await writeFileAtomically(target, bytes);
       downloaded += 1;
     }
   };
   await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
-  const unpinned = (await listFiles(directory)).filter((path) => !(path in files));
+  const unpinned = (await listFiles(directory)).filter(
+    (path) => !(path in files) && !beingWritten(basename(path)),
+  );
   await Promise.all(unpinned.map((path) => rm(join(directory, path))));
   return { present, downloaded, pruned: unpinned.length };
 }

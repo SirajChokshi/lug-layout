@@ -21,6 +21,7 @@ import {
   ZETA16_ZERO,
   zeta16Direction,
   zeta16Equals,
+  zeta16StudsInto,
   zeta16ToStuds,
   type Zeta16,
 } from "./zeta16.ts";
@@ -57,6 +58,39 @@ describe("ℤ[ζ₁₆] ring", () => {
         subtractZeta16(ZETA16_ZERO, a.position),
       );
       expect(rotateZeta16(rotateZeta16(a.position, steps), -steps)).toEqual(a.position);
+    }
+  });
+
+  it("places a value, shifted or not, at exactly the studs zeta16ToStuds gives, to the bit, through number coefficients within ±2^52 and exactly past them", () => {
+    const scratch = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+    const studs = new Float64Array(2);
+    const shift = Float64Array.from([3, -1, 4, -1, 5, -9, 2, -6]);
+    const shiftValue = zeta16(Array.from(shift, (coefficient) => BigInt(coefficient)));
+    const at55 = 2n ** 55n;
+    const at59 = 2n ** 59n;
+    const pastTheBound = [
+      zeta16([at55 + 1n, at55 - 2n, 0n, 0n, 0n, 0n, 0n, 3n - at55]),
+      zeta16([
+        at59 - 893n,
+        at59 + 1417n,
+        880n,
+        at59 - 3124n,
+        1659n,
+        -at59 - 2987n,
+        -4064n,
+        -at59 - 3882n,
+      ]),
+    ].flatMap((value) => [value, subtractZeta16(ZETA16_ZERO, value)]);
+    const values = [
+      ...samples.map(([a, b]) => addZeta16(a.position, rotateZeta16(b.position, a.heading))),
+      ...pastTheBound,
+    ];
+    for (const value of values) {
+      for (const by of [null, shift]) {
+        zeta16StudsInto(value, by, scratch, studs);
+        const plane = zeta16ToStuds(by === null ? value : addZeta16(value, shiftValue));
+        expect([Object.is(studs[0], plane.x), Object.is(studs[1], plane.z)]).toEqual([true, true]);
+      }
     }
   });
 
