@@ -1002,6 +1002,12 @@ export class EditorPage {
   }
 
   async layoutModule(): Promise<LayoutModuleState> {
+    await expect
+      .poll(async () => (await this.editState()).engine.layout.state, {
+        message: "the layout module finishes loading",
+        timeout: READY_TIMEOUT_MS,
+      })
+      .not.toBe("loading");
     return (await this.editState()).engine.layout;
   }
 
