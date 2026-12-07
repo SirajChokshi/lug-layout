@@ -449,6 +449,10 @@ export class SparseConnectorFinder implements PartNamingFinder {
     this.freeSlot = slot;
   }
 
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    this.remove(model, pose, owner);
+  }
+
   clear(): void {
     this.cells.setAll(NO_SLOT);
     this.regions.setAll(NO_SLOT);
