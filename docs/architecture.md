@@ -8,7 +8,7 @@ It serves two jobs on one engine:
 
 Since D6 (2026-11-27) the planner leads. Brick Railroad is becoming a modern BlueBrick: the planner a LUG uses to lay out a real show, whose main surface is a fast top-down 2D plan, with 3D and Play as views of the same document (§13).
 
-Sources: [part-data.md](research/part-data.md), [engine-stack.md](research/engine-stack.md), [connection-rules.md](research/connection-rules.md), [product-scope.md](research/product-scope.md). Facts the reports could not confirm are collected in §11 and must be checked before anyone relies on them.
+Sources: the four research reports (part data, engine stack, connection rules, product scope) that this plan superseded, in git history before 2026-12-06. Facts the reports could not confirm are collected in §11 and must be checked before anyone relies on them.
 
 ## 0. Owner decisions already made
 
