@@ -380,6 +380,7 @@ export class RailYard implements IRailYard {
   private readonly movedBounds = new Float64Array(SOLID_BOX_FLOATS);
   private movedSolids: Writable<PosedParts> | null = null;
   private movedSeatOut: Writable<RailSeat> | null = null;
+  private movedSeatOf: RailSeat | null = null;
   private readonly lengths = new Float64Array(1);
   private readonly vehicleFrame = new Float64Array(SOLID_MATRIX_FLOATS);
   private readonly partRay = new Float64Array(RAY_FLOATS);
@@ -954,7 +955,10 @@ export class RailYard implements IRailYard {
     moved.matrices = matrices;
     moved.boxes = boxes;
     const out = (this.movedSeatOut ??= { ...seat });
-    Object.assign(out, seat);
+    if (this.movedSeatOf !== seat) {
+      Object.assign(out, seat);
+      this.movedSeatOf = seat;
+    }
     out.poses = poses;
     out.solids = moved;
     return out;

@@ -136,10 +136,13 @@ import {
   zeta16FloorStuds,
   subtractZeta16,
   zeta16ToStuds,
+  ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER as HEADINGS_PER_TURN,
   type Pose16,
   planeHypot,
   planeHypotInto,
+  writeZeta16NumberStuds,
+  writeZeta16Numbers,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -262,6 +265,7 @@ import {
   heldOpenEnds,
   latticeFrame,
   latticeFrameHeading,
+  onStudLattice,
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
 import {
@@ -2999,6 +3003,9 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly trainNeighbours: PlacedModel[] = [];
   private readonly ridingPieces = new Set<number>();
+  private ridingPiecesOf: ReadonlyArray<PieceMember> | null = null;
+  private readonly ridingCoefficients = new Float64Array(2 * ZETA16_COEFFICIENT_COUNT);
+  private readonly ridingStuds = new Float64Array(2);
   private readonly ridingPlanarMove: Writable<PlanarMove> = {
     turn: 0,
     fromX: 0,
@@ -10470,19 +10477,44 @@ export class Editor implements IEditor, IEditedWorld {
       const from = edit.pieces[train.piece]?.pose;
       const to = targets.piecePoses[train.piece];
       if (!from || !to) return false;
-      writePlanarMove(from, to, out);
+      if (!this.writePieceMove(from, to, out)) writePlanarMove(from, to, out);
       return true;
     }
     if (train.carrier !== null) {
       const from = edit.models[train.carrier]?.pose;
       const to = targets.modelPoses[train.carrier];
-      const fromFrame = from ? latticeFrame(from.x, from.z, from.rot) : null;
-      const toFrame = to ? latticeFrame(to.x, to.z, to.rot) : null;
-      if (!fromFrame || !toFrame) return false;
-      writePlanarMove(fromFrame, toFrame, out);
+      if (!from || !to || !onStudLattice(from.x, from.z) || !onStudLattice(to.x, to.z)) {
+        return false;
+      }
+      out.turn =
+        ((latticeFrameHeading(to.rot) - latticeFrameHeading(from.rot)) * 2 * HALF_TURN_RADIANS) /
+        HEADINGS_PER_TURN;
+      out.fromX = from.x;
+      out.fromZ = from.z;
+      out.toX = to.x;
+      out.toZ = to.z;
       return true;
     }
     return false;
+  }
+
+  private writePieceMove(from: Pose16, to: Pose16, out: Writable<PlanarMove>): boolean {
+    const coefficients = this.ridingCoefficients;
+    const studs = this.ridingStuds;
+    if (
+      !writeZeta16Numbers(from.position, coefficients, 0) ||
+      !writeZeta16Numbers(to.position, coefficients, ZETA16_COEFFICIENT_COUNT)
+    ) {
+      return false;
+    }
+    out.turn = ((to.heading - from.heading) * 2 * HALF_TURN_RADIANS) / HEADINGS_PER_TURN;
+    writeZeta16NumberStuds(coefficients, 0, 0, 0, studs);
+    out.fromX = (studs[0] ?? 0) * STUD_LDU;
+    out.fromZ = (studs[1] ?? 0) * STUD_LDU;
+    writeZeta16NumberStuds(coefficients, ZETA16_COEFFICIENT_COUNT, 0, 0, studs);
+    out.toX = (studs[0] ?? 0) * STUD_LDU;
+    out.toZ = (studs[1] ?? 0) * STUD_LDU;
+    return true;
   }
 
   private movedAnchor(
@@ -10528,15 +10560,22 @@ export class Editor implements IEditor, IEditedWorld {
     }));
   }
 
+  private movingPiecesOf(pieces: ReadonlyArray<PieceMember>): ReadonlySet<number> {
+    const moving = this.ridingPieces;
+    if (this.ridingPiecesOf === pieces) return moving;
+    this.ridingPiecesOf = pieces;
+    moving.clear();
+    for (let p = 0; p < pieces.length; p++) {
+      const index = pieces[p]?.index ?? null;
+      if (index !== null) moving.add(index);
+    }
+    return moving;
+  }
+
   private ridingRefusal(edit: GroupEdit, targets: GroupTargets): RefusedClick | null {
     if (edit.action === "delete" || edit.trains.length === 0) return null;
     const track = this.trackWorld.drawing();
-    const moving = this.ridingPieces;
-    moving.clear();
-    for (let p = 0; p < edit.pieces.length; p++) {
-      const index = edit.pieces[p]?.index ?? null;
-      if (index !== null) moving.add(index);
-    }
+    const moving = this.movingPiecesOf(edit.pieces);
     const move = this.ridingPlanarMove;
     for (let t = 0; t < edit.trains.length; t++) {
       const train = edit.trains[t];
