@@ -56,7 +56,12 @@ function curvedRun(): RailRun {
   return new RailRun(new RailNetwork(track, new Uint8Array(0)));
 }
 
-function truckCentre(poses: Float64Array, vehicle: number, rigid: number, guide: GuideGeometry): TruckPose {
+function truckCentre(
+  poses: Float64Array,
+  vehicle: number,
+  rigid: number,
+  guide: GuideGeometry,
+): TruckPose {
   const at = vehicle * VEHICLE_POSE_FLOATS + rigid;
   const yaw = poses[at + 2] ?? 0;
   const ahead = (guide.leadAxleXLdu + guide.trailAxleXLdu) / 2 - guide.pivotXLdu;
@@ -104,9 +109,9 @@ describe("an articulated car on a curve", () => {
       const ahead = truckCentre(poses, 0, REAR_BOGIE, leading.rear);
       const behind = truckCentre(poses, 1, FRONT_BOGIE, trailing.front);
       expect(halves.length).toBe(2);
-      expect([ahead.x - behind.x, ahead.z - behind.z, ahead.yaw - behind.yaw].map(Math.abs)).toEqual(
-        [0, 0, 0].map(() => expect.closeTo(0, -Math.log10(POSE_LDU))),
-      );
+      expect(
+        [ahead.x - behind.x, ahead.z - behind.z, ahead.yaw - behind.yaw].map(Math.abs),
+      ).toEqual([0, 0, 0].map(() => expect.closeTo(0, -Math.log10(POSE_LDU))));
     },
     60_000,
   );
