@@ -8,6 +8,7 @@ const MAX_BASES = 65_536;
 export class StudBasisTable {
   private store = new Float32Array(INITIAL_CAPACITY * STUD_BASIS_FLOATS);
   private used = 0;
+  private lastFound = 0;
 
   get columns(): Float32Array {
     return this.store;
@@ -19,9 +20,14 @@ export class StudBasisTable {
 
   indexOf(source: Float32Array, row: number): number {
     const s = row * INSTANCE_MATRIX_FLOATS;
+    if (this.lastFound < this.used && this.holds(this.lastFound, source, s)) return this.lastFound;
     for (let index = 0; index < this.used; index++) {
-      if (this.holds(index, source, s)) return index;
+      if (this.holds(index, source, s)) {
+        this.lastFound = index;
+        return index;
+      }
     }
+    this.lastFound = this.used;
     return this.append(source, s);
   }
 
