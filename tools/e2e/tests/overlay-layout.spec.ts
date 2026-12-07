@@ -46,7 +46,7 @@ const CLICK_SAMPLE_STEP_PX = 8;
 const CONTROL_SAMPLE_STEP_PX = 3;
 const MIN_LIBRARY_LIST_SHARE = 0.5;
 
-const OPENED_NOTICE = 'Imported world "Station stop"';
+const OPENED_NOTICE = 'Imported world "Station Street"';
 
 interface NoticeOverDrawer {
   readonly painted: boolean;
@@ -473,7 +473,7 @@ for (const viewport of PHONE_VIEWPORTS) {
     test("a notice shown while a drawer is open stays painted whole above the drawer's top edge and keeps announcing in the Notices region", async ({
       page,
     }) => {
-      await openEditor(page, "station-stop");
+      await openEditor(page, "station-street");
       const notice = page.getByRole("region", { name: "Notices" }).getByRole("status");
       await expect(notice).toContainText(OPENED_NOTICE);
       for (const [toggle, drawer] of [
