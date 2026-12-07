@@ -10,6 +10,7 @@ import {
   importUsersBricks,
   startAimedEditor,
   type AimedBackend,
+  type AimedEngine,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
@@ -40,6 +41,7 @@ const DRAG_WINDOWS = { windowCalls: 50, warmWindows: 80, windows: 7, confirmCall
 const AIM_WINDOWS = { windowCalls: 1000, warmWindows: 20, windows: 7 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
+const ENGINES: ReadonlyArray<AimedEngine> = ["TypeScript volumes", "layout module"];
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
 
 function displayBase(k: number): ReadonlyArray<string> {
@@ -73,8 +75,8 @@ async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: n
   editor.click(0, 0, 0);
 }
 
-async function holdingMyNineBases() {
-  const { editor, backend } = await startAimedEditor();
+async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
+  const { editor, backend, bodies } = await startAimedEditor(engine);
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   for (let k = 0; k < BASES; k++) {
     const base = await importUsersBricks(editor, `my-display-base-${k}.ldr`, displayBase(k));
@@ -106,7 +108,7 @@ async function holdingMyNineBases() {
   if (held?.kind !== "move" || held.frameModel === null) {
     throw new Error("my nine display bases aren't held");
   }
-  return { editor, backend, held, frameModel: held.frameModel, grab };
+  return { editor, backend, bodies, held, frameModel: held.frameModel, grab };
 }
 
 function targetsOf<P extends PlacementPose>(held: {
@@ -118,10 +120,10 @@ function targetsOf<P extends PlacementPose>(held: {
   }));
 }
 
-it(
-  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm",
-  async () => {
-    const { editor, held, frameModel } = await holdingMyNineBases();
+it.each(ENGINES)(
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, with its bodies in the %s",
+  async (engine) => {
+    const { editor, bodies, held, frameModel } = await holdingMyNineBases(engine);
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -148,7 +150,14 @@ it(
 
     const windows = allocationWindows(move, DRAG_WINDOWS);
 
-    expect({ heldModels: held.models.length, framesMated: mated > 0, refused, windows }).toEqual({
+    expect({
+      onKernel: bodies.onKernel,
+      heldModels: held.models.length,
+      framesMated: mated > 0,
+      refused,
+      windows,
+    }).toEqual({
+      onKernel: engine === "layout module",
       heldModels: BASES,
       framesMated: true,
       refused: 0,

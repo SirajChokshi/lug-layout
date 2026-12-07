@@ -1068,7 +1068,7 @@ export class LayoutKernel {
   }
 
   volumesExemptions(staged: Uint32Array, withheld: number, zones: number): void {
-    this.stageWords(staged);
+    this.stageLeadingWords(staged, withheld + zones * VOLUME_ZONE_WORDS);
     this.volumes(this.exports.brr_layout_volumes_exemptions(withheld, zones));
   }
 
@@ -1478,6 +1478,13 @@ export class LayoutKernel {
   private stageWords(words: Uint32Array): void {
     const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
     this.memoryWords().set(words, at);
+  }
+
+  private stageLeadingWords(words: Uint32Array, length: number): void {
+    if (length > words.length) throw new RangeError(`${length} words staged from ${words.length}`);
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    for (let w = 0; w < length; w++) memory[at + w] = words[w] ?? 0;
   }
 
   candidates(): Int32Array {

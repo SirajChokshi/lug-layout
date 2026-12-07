@@ -221,6 +221,7 @@ export function exemptFilter(exempt: BodyExemptions): OwnerFilter {
 
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const NOT_STANDING = -1;
+const NOTHING_EXEMPT: OwnerFilter = () => false;
 const BOX_X1 = 2;
 const BOX_Z1 = 3;
 const BOTTOM = 0;
@@ -279,6 +280,8 @@ export class TsBodyIndex implements IBodyIndex {
   private readonly contact: VolumeHit = { owner: 0, instance: 0, bottomLdu: 0, topLdu: 0 };
   private standing = NOT_STANDING;
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
+  private filtered: BodyExemptions | null = null;
+  private filter: OwnerFilter = NOTHING_EXEMPT;
   private readonly standingHit: OverlapHit = {
     owner: 0,
     instance: 0,
@@ -317,7 +320,15 @@ export class TsBodyIndex implements IBodyIndex {
   }
 
   firstOverlapFrom(held: HeldCells, exempt: BodyExemptions, out: OverlapHit): number {
-    return firstOverlapFrom(held.posed, this.volumes, exemptFilter(exempt), out, NO_OVERLAP);
+    return firstOverlapFrom(held.posed, this.volumes, this.filterOf(exempt), out, NO_OVERLAP);
+  }
+
+  private filterOf(exempt: BodyExemptions): OwnerFilter {
+    if (exempt !== this.filtered) {
+      this.filtered = exempt;
+      this.filter = exemptFilter(exempt);
+    }
+    return this.filter;
   }
 
   firstOverlapAtHints(
@@ -328,7 +339,7 @@ export class TsBodyIndex implements IBodyIndex {
   ): number {
     const one = this.oneCell;
     one.posedAs(held.local, held.pose);
-    const ignore = exemptFilter(exempt);
+    const ignore = this.filterOf(exempt);
     for (let h = 0; h < hints.length; h++) {
       const cell = hints[h] ?? NO_OVERLAP;
       if (cell < 0 || cell >= held.local.count) continue;

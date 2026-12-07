@@ -321,7 +321,8 @@ export class KernelBodyIndex implements IBodyIndex {
     );
     const words = count * VOLUME_PAIR_WORDS;
     if (this.pairs.length < words) this.pairs = new Int32Array(words);
-    this.pairs.set(this.kernel.rows(words).subarray(0, words));
+    const rows = this.kernel.rows(words);
+    for (let w = 0; w < words; w++) this.pairs[w] = rows[w] ?? 0;
     return count;
   }
 
@@ -358,7 +359,7 @@ export class KernelBodyIndex implements IBodyIndex {
     for (const owner of exempt.withheld) this.exemptionWords[at++] = owner;
     this.exemptionWords.set(covers, at);
     this.kernel.volumesExemptions(
-      this.exemptionWords.subarray(0, words),
+      this.exemptionWords,
       exempt.withheld.size,
       covers.length / ZONE_WORDS,
     );

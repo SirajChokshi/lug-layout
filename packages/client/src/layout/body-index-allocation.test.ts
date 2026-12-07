@@ -1,9 +1,15 @@
-import type { CellVolumes, LatticePose } from "@brr/domain";
+import { NO_OVERLAP, type CellVolumes, type LatticePose, type OverlapHit } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { GCProfiler, getHeapSpaceStatistics } from "node:v8";
 import { expect, it } from "vitest";
-import { TsBodyIndex, type HeldCells, type IBodyIndex } from "../connect/body-index.ts";
+import {
+  TsBodyIndex,
+  type BodyExemptions,
+  type HeldCells,
+  type IBodyIndex,
+  type ZoneCovers,
+} from "../connect/body-index.ts";
 import { KernelBodyIndex } from "../connect/kernel-body-index.ts";
 import { PosedCells } from "../connect/posed-cells.ts";
 import { cellVolumes } from "./boxed-volumes.test-support.ts";
@@ -22,6 +28,9 @@ const MEASURED_WINDOWS = 12;
 const EMPTY_WINDOWS = 3;
 const STANDING = 1;
 const BENEATH = 2;
+const OVERLAPPED = 3;
+const WITHHELD = 4;
+const FIRST_CELL = 0;
 const TABLE_LDU = 0;
 const BRICK_STUDS_LONG = 4;
 const BRICK_STUDS_WIDE = 2;
@@ -81,21 +90,29 @@ function coveredOnOddColumns(cellX: number): boolean {
   return (cellX & 1) === 1;
 }
 
-function standingQueries(index: IBodyIndex) {
-  const { brick, plate } = brickOnAHalfPlate();
-  index.add(STANDING, brick, ORIGIN);
-  index.add(BENEATH, plate, ORIGIN);
-  const held: HeldCells = {
-    local: brick,
-    pose: ORIGIN,
-    posed: new PosedCells(0).place(brick, ORIGIN),
-  };
-  let stood = 0;
-  const queries = (): void => {
-    for (let q = 0; q < QUERIES_PER_WINDOW; q++) {
-      if (index.standsOnTable(held, STANDING, TABLE_LDU, coveredOnOddColumns)) stood++;
-    }
-  };
+class NoCovers implements ZoneCovers {
+  private readonly rects = new Int32Array(0);
+
+  covers(): boolean {
+    return false;
+  }
+
+  exempts(): boolean {
+    return false;
+  }
+
+  coverRects(): Int32Array {
+    return this.rects;
+  }
+
+  defer(): void {}
+}
+
+function heldAtOrigin(local: CellVolumes): HeldCells {
+  return { local, pose: ORIGIN, posed: new PosedCells(0).place(local, ORIGIN) };
+}
+
+function quietWindows(queries: () => void) {
   const collect = minorCollector();
   for (let w = 0; w < WARM_WINDOWS; w++) queries();
   const empty = Array.from({ length: EMPTY_WINDOWS }, () => windowBytes(collect, nothing));
@@ -105,7 +122,66 @@ function standingQueries(index: IBodyIndex) {
     young: measured.map((window) => window.young - readOverhead),
     old: measured.map((window) => window.old),
     collections: measured.map((window) => window.collections),
-    stoodEveryQuery: stood === (WARM_WINDOWS + MEASURED_WINDOWS) * QUERIES_PER_WINDOW,
+  };
+}
+
+const QUERIES_RUN = (WARM_WINDOWS + MEASURED_WINDOWS) * QUERIES_PER_WINDOW;
+
+function standingQueries(index: IBodyIndex) {
+  const { brick, plate } = brickOnAHalfPlate();
+  index.add(STANDING, brick, ORIGIN);
+  index.add(BENEATH, plate, ORIGIN);
+  const held = heldAtOrigin(brick);
+  let stood = 0;
+  const queries = (): void => {
+    for (let q = 0; q < QUERIES_PER_WINDOW; q++) {
+      if (index.standsOnTable(held, STANDING, TABLE_LDU, coveredOnOddColumns)) stood++;
+    }
+  };
+  return { ...quietWindows(queries), stoodEveryQuery: stood === QUERIES_RUN };
+}
+
+function overlapQueries(index: IBodyIndex) {
+  const { brick } = brickOnAHalfPlate();
+  index.add(WITHHELD, brick, ORIGIN);
+  index.add(OVERLAPPED, brick, ORIGIN);
+  const held = heldAtOrigin(brick);
+  const exempt: BodyExemptions = {
+    moving: STANDING,
+    withheld: new Set([WITHHELD]),
+    zones: new NoCovers(),
+  };
+  const hints = Int32Array.of(NO_OVERLAP, FIRST_CELL);
+  const hit: OverlapHit = {
+    owner: 0,
+    instance: 0,
+    bottomLdu: 0,
+    topLdu: 0,
+    cellX: 0,
+    cellZ: 0,
+    candidateInstance: 0,
+    candidateBottomLdu: 0,
+    candidateTopLdu: 0,
+  };
+  let fromCells = 0;
+  let fromHints = 0;
+  const queries = (): void => {
+    for (let q = 0; q < QUERIES_PER_WINDOW; q++) {
+      if (index.firstOverlapFrom(held, exempt, hit) !== NO_OVERLAP && hit.owner === OVERLAPPED) {
+        fromCells++;
+      }
+      if (
+        index.firstOverlapAtHints(held, hints, exempt, hit) === FIRST_CELL &&
+        hit.owner === OVERLAPPED
+      ) {
+        fromHints++;
+      }
+    }
+  };
+  return {
+    ...quietWindows(queries),
+    blockedFromCellsEveryQuery: fromCells === QUERIES_RUN,
+    blockedFromHintsEveryQuery: fromHints === QUERIES_RUN,
   };
 }
 
@@ -120,4 +196,21 @@ it("asks whether a placement stands on the table without allocating once warm, p
     typescript: { young: none, old: none, collections: none, stoodEveryQuery: true },
     module: { young: none, old: none, collections: none, stoodEveryQuery: true },
   });
+});
+
+it("finds what blocks a held brick, from its own cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm, in the TypeScript volumes and the layout module alike", async () => {
+  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  const none = Array.from({ length: MEASURED_WINDOWS }, () => 0);
+  const quietAndBlocked = {
+    young: none,
+    old: none,
+    collections: none,
+    blockedFromCellsEveryQuery: true,
+    blockedFromHintsEveryQuery: true,
+  };
+
+  expect({
+    typescript: overlapQueries(new TsBodyIndex()),
+    module: overlapQueries(new KernelBodyIndex(kernel)),
+  }).toEqual({ typescript: quietAndBlocked, module: quietAndBlocked });
 });
