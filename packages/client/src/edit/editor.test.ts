@@ -7513,7 +7513,7 @@ it("keeps a vehicle of a builder's own train picked in a read-only tab selected 
   );
   await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
   const caboose = editor.snapshot().modelImport?.item ?? "";
-  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await readFile(MY_WAGONS));
+  const wagons = await importUserFile(editor, MY_WAGONS_LABEL, await myWagons());
   for (const [item, x, turned] of [
     [caboose, 0, false],
     [wagons, -500, true],
@@ -7561,7 +7561,11 @@ it("refuses to take a vehicle out of the middle of a train, and to turn a vehicl
   const middle = editor.snapshot().selectionRefusal;
   const kept = trainLabels(editor);
   await editor.importModelFile({
-    name: "my-bare-nosed-coach.mpd",
+    name: declareOutsideParts("my-bare-nosed-coach.mpd", [
+      "ldraw:2878",
+      "ldraw:70720c01",
+      ...BARE_NOSED_COACH_MAGNETS,
+    ]),
     bytes: await myBareNosedCoach(),
   });
   const coach = editor.snapshot().modelImport?.item ?? "";
