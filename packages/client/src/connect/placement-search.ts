@@ -840,10 +840,10 @@ export class PlacementSearch implements IPlacementSearch {
     if (flight.restsAtCursor) return;
     const window = this.countPose;
     for (let turn = flight.firstTurn; turn < flight.turns; turn++) {
-      window.x = flight.x;
-      window.z = flight.z;
-      window.yPlates = flight.yPlates;
-      window.rot = (flight.rot + turn) % TURNS;
+      window.x = asWhole(flight.x);
+      window.z = asWhole(flight.z);
+      window.yPlates = asWhole(flight.yPlates);
+      window.rot = asWhole((flight.rot + turn) % TURNS);
       this.rests.levels(
         volumes,
         window,
