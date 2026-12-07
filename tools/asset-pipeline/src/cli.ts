@@ -9,6 +9,7 @@ import {
   TablePlane,
   TrackCatalog,
   type PlanOutline,
+  type TrackStudSurface,
   type CatalogSourceUse,
   type CrosswalkFile,
   ElementExistence,
@@ -76,6 +77,7 @@ import {
   type LdrawCategories,
 } from "./catalog/part-categories.ts";
 import { levelCrossingData, planOutlines } from "./crossing/level-crossing.ts";
+import { studSurfaces } from "./crossing/stud-surface.ts";
 import {
   derivePartRoles,
   readPartRoles,
@@ -164,7 +166,7 @@ import {
   MANIFEST_FILE,
   publishBundle,
 } from "./publish.ts";
-import { attachRecords } from "./records.ts";
+import { attachRecords, type CatalogOutlines } from "./records.ts";
 import { attachModelTrackPieces } from "./track/model-track.ts";
 import {
   extractShadowArchive,
@@ -1116,7 +1118,7 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
   return { part: entry.slice(0, at), wheelset };
 }
 
-async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> {
+async function catalogPlanOutlines(): Promise<CatalogOutlines> {
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
   const catalog = decodedOrThrow(
@@ -1143,7 +1145,30 @@ async function catalogPlanOutlines(): Promise<ReadonlyMap<string, PlanOutline>> 
     );
     outlines.set(part, rings);
   }
-  return outlines;
+  const studs = studPrimitives(await readPrimitiveTable(primitiveTablePath));
+  const surfaces = new Map<string, TrackStudSurface>();
+  const trackParts = [...new Set(catalog.pieces.map((piece) => piece.part))];
+  const byLibrary = Map.groupBy(trackParts, (part) => libraries.library(part));
+  const measured = new Map(
+    [...byLibrary].flatMap(([library, grouped]) => {
+      const found = studSurfaces(
+        library,
+        grouped.map((part) => libraries.file(part)),
+        studs,
+      );
+      return grouped.map((part) => [part, found.get(libraries.file(part)) ?? null] as const);
+    }),
+  );
+  for (const part of trackParts) {
+    const surface = measured.get(part) ?? null;
+    process.stdout.write(
+      surface
+        ? `stud surface ${part}: y ${surface.yLdu} LDU, ${surface.above.rings.length} rings above, largest rounding ${surface.above.roundedLdu} LDU\n`
+        : `stud surface ${part}: no upward stud\n`,
+    );
+    if (surface) surfaces.set(part, { y: surface.yLdu, above: surface.above.rings });
+  }
+  return { plan: outlines, studSurfaces: surfaces };
 }
 
 const BYTES_PER_KB = 1024;
@@ -1201,7 +1226,7 @@ interface SharedBuild {
   readonly elementExistence: DerivedElementExistence;
   readonly realSets: RealSets;
   readonly omrSets: DerivedOmrSets;
-  readonly outlines: ReadonlyMap<string, PlanOutline>;
+  readonly outlines: CatalogOutlines;
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
