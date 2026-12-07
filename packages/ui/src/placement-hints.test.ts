@@ -285,12 +285,9 @@ it("shows a refusal once, by the pointer, and in the status only while the keybo
 
   expect({ byPointer: byPointer.detail, byCursor: byCursor.detail }).toEqual({
     byPointer: "Magnetic · 0°",
-    byCursor:
-      "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+    byCursor: "Magnetic · 0° · Overlaps custom-modular-pinned",
   });
-  expect(byPointer.chip).toBe(
-    "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-  );
+  expect(byPointer.chip).toBe("RefusedOverlaps custom-modular-pinned");
 });
 
 it("speaks nothing while the pointer sweeps across models and the verdict where it comes to rest, once", () => {
