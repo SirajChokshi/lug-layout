@@ -64,6 +64,7 @@ import {
   type PartPalette,
   type RebaseEvent,
   type TrackEndMarker,
+  type WorldBox,
 } from "@brr/render";
 import {
   CandidatePoses,
@@ -334,6 +335,9 @@ const RAY_HEIGHT_LDU = 10_000;
 const NO_LATTICE_REASON = "off the stud grid";
 const NDC_SPAN_LDU = 4_000;
 const STUD = 20;
+const HOVER_STEPS_ON_ONE_PIECE = 24;
+const GLIDE_FRAME_MS = 16;
+const GLIDE_FRAMES = 120;
 const STUDLESS_SET = "10016-1";
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -664,6 +668,12 @@ class HeadlessBackend implements ISceneBackend {
   selectionBoxes = 0;
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
     this.selectionBoxes = boxes.length;
+  }
+  hoverBoxes = 0;
+  hoverOutline: ReadonlyArray<WorldBox> = [];
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.hoverBoxes = boxes.length;
+    this.hoverOutline = boxes.map((box) => ({ ...box }));
   }
   verdict: GhostVerdict | null = null;
   setGhostVerdict(verdict: GhostVerdict | null): void {
@@ -3875,6 +3885,231 @@ describe("groups", () => {
       selected: brick,
       next: baseplate,
       back: brick,
+    });
+  }, 240_000);
+
+  it("zooms toward the surface under the pointer: over a user's own tower of bricks, a Ctrl+wheel notch through the input controller moves the orbit target toward the tower's top by the zoom's own factor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const [topX = 0, topY = 0, topZ = 0] = top;
+    const before = camera.savedView();
+    input.wheel({
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      ctrlKey: true,
+      altKey: false,
+      eventTimeMs: 0,
+      ndcX: 0,
+      ndcY: 0,
+    });
+    const after = camera.savedView();
+    const scale = after.distance / before.distance;
+
+    expect({ found, raised: topY > 3 * PLATE_LDU, zoomedIn: scale < 1 }).toEqual({
+      found: true,
+      raised: true,
+      zoomedIn: true,
+    });
+    expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+    expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
+  }, 240_000);
+
+  it("zooms toward the surface under the pointer on a plain wheel notch: over a user's own tower of bricks, the notch's glide, stepped through camera.frame until it settles, moves the orbit target toward the tower's top by the zoom's own factor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const [topX = 0, topY = 0, topZ = 0] = top;
+    camera.frame(0);
+    const before = camera.savedView();
+    input.wheel({
+      deltaX: 0,
+      deltaY: -100,
+      deltaMode: 0,
+      ctrlKey: false,
+      altKey: false,
+      eventTimeMs: 0,
+      ndcX: 0,
+      ndcY: 0,
+    });
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const after = camera.savedView();
+    camera.frame((GLIDE_FRAMES + 1) * GLIDE_FRAME_MS);
+    const scale = after.distance / before.distance;
+
+    expect({
+      found,
+      raised: topY > 3 * PLATE_LDU,
+      zoomedIn: scale < 1,
+      settled: camera.matchesView(after),
+    }).toEqual({ found: true, raised: true, zoomedIn: true, settled: true });
+    expect(after.targetX).toBeCloseTo(topX + (before.targetX - topX) * scale, 6);
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+    expect(after.targetZ).toBeCloseTo(topZ + (before.targetZ - topZ) * scale, 6);
+  }, 240_000);
+
+  it("centres on the surface under the pointer with C, as a framing the user asked for: over a user's own tower of bricks, the view's target moves to the tower's top under the pointer and Follow is told the user took the view", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    editor.pointerMove(0, 0);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    let framings = 0;
+    camera.subscribeFraming(() => framings++);
+    camera.frame(0);
+    input.run("centre", 0);
+    for (let frame = 1; frame <= GLIDE_FRAMES; frame++) camera.frame(frame * GLIDE_FRAME_MS);
+    const target = camera.target();
+
+    expect({
+      found,
+      raised: (top[1] ?? 0) > 3 * PLATE_LDU,
+      framings,
+      targetX: target.x,
+      targetZ: target.z,
+    }).toEqual({
+      found: true,
+      raised: true,
+      framings: 1,
+      targetX: top[0],
+      targetZ: top[2],
+    });
+  }, 240_000);
+
+  it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const layers = container.get(LAYER_SERVICE);
+    const created = layers.create("Scenery", "parts");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const scenery = created.value;
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    expect(layers.setActiveLayer(BASE_LAYER_ID)).toEqual([]);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const surface = new Float64Array(3);
+    const hovered = (at: Ground) => {
+      backend.aim(...at);
+      editor.pointerMove(0, 0);
+      return {
+        pick: editor.snapshot().hoverPick,
+        outlines: backend.hoverBoxes,
+        surface: editor.surfaceAt(0, 0, surface) ? Math.round(surface[1] ?? 0) : null,
+      };
+    };
+    const onPlate = hovered(onBaseplate);
+    const onTrack = hovered([0, 0]);
+    const bare = hovered([3000, 3000]);
+    layers.setLocked(scenery, true);
+    const locked = hovered(onBaseplate);
+    layers.setLocked(scenery, false);
+    hovered(onBaseplate);
+    editor.chooseItem(baseplate);
+    const held = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    editor.chooseItem(null);
+    backend.aim(...onBaseplate);
+    editor.pointerMove(0, 0);
+    editor.pointerLeave();
+    const left = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect({
+      onPlate: { pick: onPlate.pick, outlines: onPlate.outlines, found: onPlate.surface !== null },
+      onTrack: {
+        isTrack: onTrack.pick?.startsWith("track") ?? false,
+        outlines: onTrack.outlines,
+        onTop: (onTrack.surface ?? 0) > 0,
+      },
+      bare,
+      locked: { pick: locked.pick, outlines: locked.outlines },
+      held,
+      left,
+    }).toEqual({
+      onPlate: { pick: baseplate, outlines: 1, found: true },
+      onTrack: { isTrack: true, outlines: 1, onTop: true },
+      bare: { pick: null, outlines: 0, surface: null },
+      locked: { pick: null, outlines: 0 },
+      held: { pick: null, outlines: 0 },
+      left: { pick: null, outlines: 0 },
+    });
+  }, 240_000);
+
+  it("keeps the hover outline without building anything while the pointer stays on one member in Select: no Set and no typed array per move, and a move onto another member outlines that one", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    const onBaseplate: Ground = [0, 1280];
+    await placer(editor, backend)(baseplate, ...onBaseplate);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 0], [24 * STUD, 0]);
+    editor.chooseItem(null);
+    const hoverAt = ([x, z]: Ground) => {
+      backend.aim(x, z);
+      input.hover(0, 0);
+    };
+    hoverAt([0, 0]);
+    const onTrack = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    const built = await constructedDuring(["Set", ...TYPED_ARRAYS], () => {
+      for (let step = 1; step <= HOVER_STEPS_ON_ONE_PIECE; step++) hoverAt([step, step]);
+    });
+    const stayed = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+    hoverAt(onBaseplate);
+    const moved = { pick: editor.snapshot().hoverPick, outlines: backend.hoverBoxes };
+
+    expect(onTrack.pick?.startsWith("track") ?? false).toBe(true);
+    expect({ built, stayed, moved }).toEqual({
+      built: 0,
+      stayed: onTrack,
+      moved: { pick: baseplate, outlines: 1 },
     });
   }, 240_000);
 
@@ -18089,6 +18324,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   setSelectionBoxes(...args: Parameters<ISceneBackend["setSelectionBoxes"]>): void {
     this.three.setSelectionBoxes(...args);
   }
+  setHoverBoxes(...args: Parameters<ISceneBackend["setHoverBoxes"]>): void {
+    this.three.setHoverBoxes(...args);
+  }
   setMarkers(...args: Parameters<ISceneBackend["setMarkers"]>): void {
     this.three.setMarkers(...args);
   }
@@ -24111,7 +24349,7 @@ class SharedWorldLocks implements IWorldLocks {
 }
 
 async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
-  const { editor, container } = await startEditor(
+  const { editor, backend, container } = await startEditor(
     [USER_BRICK],
     new BundleDirectoryFetcher(),
     [USER_BRICK],
@@ -24125,6 +24363,7 @@ async function anotherTab(origin: IDBFactory, locks: IWorldLocks) {
   );
   return {
     editor,
+    backend,
     plans: container.get(PLAN_SERVICE),
     saves: container.get(WORLD_SAVES),
     sheetSets: container.get(SHEET_SETS),
@@ -24545,6 +24784,60 @@ it("follows the saves of another tab that holds the world a tab opens as it star
   await vi.waitFor(() => expect(plans.plans().map((plan) => plan.id)).toEqual([holderPlan]), {
     timeout: 10_000,
   });
+}, 120_000);
+
+const LAID_STRAIGHT = `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`;
+const LAID_CROSSING = `${TRACK_PIECE_PREFIX}${NINE_VOLT_CROSSING}`;
+
+it("outlines, under a read-only tab's still pointer, the piece the holding tab laid in place of the one it pointed at, once that tab's save reloads the world", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  const holderSaved = () =>
+    vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+  const layAtOrigin = (item: string) => {
+    holder.editor.chooseItem(item);
+    holder.backend.aim(0, 0);
+    holder.editor.pointerMove(0, 0);
+    holder.editor.click(0, 0, 0);
+    holder.editor.chooseItem(null);
+  };
+  const hoveredAtOrigin = (tab: Awaited<ReturnType<typeof anotherTab>>) => {
+    tab.backend.aim(0, 0);
+    tab.editor.pointerMove(0, 0);
+    return { pick: tab.editor.snapshot().hoverPick, outline: tab.backend.hoverOutline };
+  };
+  layAtOrigin(LAID_STRAIGHT);
+  await holderSaved();
+  const reader = await anotherTab(origin, locks);
+  const opened = await reader.editor.openWorld(held);
+  const readOnly = reader.session.view().readOnly;
+  const beforeSave = hoveredAtOrigin(reader);
+
+  holder.backend.aim(0, 0);
+  holder.editor.click(0, 0, 0);
+  holder.editor.deleteSelection(0);
+  layAtOrigin(LAID_CROSSING);
+  const holderSees = hoveredAtOrigin(holder);
+  await holderSaved();
+  await vi.waitFor(() =>
+    expect(reader.editor.dump().laidTrack.map(({ ref }) => ref)).toEqual([NINE_VOLT_CROSSING]),
+  );
+  reader.editor.pointerMove(0, 0);
+  const afterSave = {
+    pick: reader.editor.snapshot().hoverPick,
+    outline: reader.backend.hoverOutline,
+  };
+
+  expect({ opened, readOnly, before: beforeSave.pick, holder: holderSees.pick }).toEqual({
+    opened: true,
+    readOnly: true,
+    before: LAID_STRAIGHT,
+    holder: LAID_CROSSING,
+  });
+  expect(holderSees.outline).not.toEqual(beforeSave.outline);
+  expect(afterSave).toEqual(holderSees);
 }, 120_000);
 
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
@@ -30462,6 +30755,36 @@ describe("the showcase view, through the input controller", () => {
       mode: "select",
       cursor: null,
       tables: drawn,
+    });
+  }, 240_000);
+
+  it("offers a pick cursor over a placement while editing, none in the showcase view, where a click picks nothing, and leaves the table tool's press to its own resize cursor", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const baseplate = await importUserFile(
+      editor,
+      "my-baseplate.ldr",
+      userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+    );
+    await placer(editor, backend)(baseplate, 0, 1280);
+    editor.chooseItem(null);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 1280);
+    input.hover(0, 0);
+    const editing = input.snapshot().cursor;
+
+    pressKey(input, "h");
+    const showcase = input.snapshot().cursor;
+    pressKey(input, "Escape");
+    const left = input.snapshot().cursor;
+    editor.setTableTool(true);
+    input.hover(0, 0);
+    const tableTool = { cursor: input.snapshot().cursor, table: input.snapshot().tableCursor };
+
+    expect({ editing, showcase, left, tableTool }).toEqual({
+      editing: "pick",
+      showcase: null,
+      left: "pick",
+      tableTool: { cursor: null, table: "crosshair" },
     });
   }, 240_000);
 
