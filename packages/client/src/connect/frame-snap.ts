@@ -8,7 +8,16 @@ import {
   type ModelConnectors,
   type SnapMating,
 } from "@brr/domain";
-import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
+import {
+  IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
+  IDENTIFICATION_REPRESENTATION_GUARD_LDU,
+  PLATE_LDU,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+  rot90Cos,
+  rot90Sin,
+  type Rot90,
+} from "@brr/math";
 
 export const FRAME_OFFSET_INTS = 3;
 
@@ -74,6 +83,16 @@ function seatedOffset(ranges: Int32Array): number {
     if (Number.isNaN(best) || Math.abs(nearest) < Math.abs(best)) best = nearest;
   }
   return best;
+}
+
+export function restFrameOffset(undersideLdu: number, out: Int32Array): void {
+  out.fill(0);
+  const steps = Math.round(undersideLdu * SIXTEENTHS_PER_LDU);
+  const residual = Math.abs(undersideLdu - steps / SIXTEENTHS_PER_LDU);
+  if (residual > IDENTIFICATION_ACCEPTED_DEVIATION_LDU + IDENTIFICATION_REPRESENTATION_GUARD_LDU) {
+    return;
+  }
+  out[Y] = lattice(-steps, PLATE_SIXTEENTHS);
 }
 
 export function frameOffsetKey(offset: ArrayLike<number>): string {
