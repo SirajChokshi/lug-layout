@@ -286,8 +286,11 @@ export function levelCrossingReports(
               "every palette part whose highest tilted top face rises one way along a plan axis and reaches the part's downhill side; edge heights above the underside, run along the rise",
             antiStuds:
               "stud-lattice points under the underside where a cylinder of the measured stud's radius and height is free of the part's solid and touched by it",
+            withoutCrossing:
+              "systems whose certified straight's rail top isn't a whole LDU above its underside, so no ramp's edge height meets it exactly; road ramps over them have no measured rail top",
           },
           systems: data.systems,
+          withoutCrossing: data.withoutCrossing,
           ramps: data.ramps,
         }),
     },
