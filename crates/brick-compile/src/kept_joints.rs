@@ -135,7 +135,7 @@ pub fn keep_authored_joints(
                     {
                         continue;
                     }
-                    for coordinate in nearest_moved(&identified, &moved, i, j) {
+                    for coordinate in nearest_exact_moves(&identified, &moved, i, j) {
                         added |= kept.insert(coordinate);
                     }
                 }
@@ -214,7 +214,7 @@ fn line_chain(model: &BakedModel, instance: usize) -> Vec<(AuthoredLineKind, usi
     chain
 }
 
-fn nearest_moved(
+fn nearest_exact_moves(
     model: &BakedModel,
     moved: &BTreeMap<(AuthoredLineKind, usize), Vec<(AuthoredCoordinate, bool)>>,
     i: usize,
@@ -222,20 +222,17 @@ fn nearest_moved(
 ) -> Vec<AuthoredCoordinate> {
     let chains = [line_chain(model, i), line_chain(model, j)];
     let deepest = chains.iter().map(Vec::len).max().unwrap_or_default();
-    let candidates = |level: usize, exact_only: bool| -> Vec<AuthoredCoordinate> {
-        chains
-            .iter()
-            .filter_map(|chain| chain.get(level))
-            .filter_map(|line| moved.get(line))
-            .flatten()
-            .filter(|(_, exact)| *exact || !exact_only)
-            .map(|(coordinate, _)| *coordinate)
-            .collect()
-    };
-    [true, false]
-        .into_iter()
-        .flat_map(|exact_only| (0..deepest).map(move |level| (level, exact_only)))
-        .map(|(level, exact_only)| candidates(level, exact_only))
+    (0..deepest)
+        .map(|level| {
+            chains
+                .iter()
+                .filter_map(|chain| chain.get(level))
+                .filter_map(|line| moved.get(line))
+                .flatten()
+                .filter(|(_, exact_print)| *exact_print)
+                .map(|(coordinate, _)| *coordinate)
+                .collect::<Vec<_>>()
+        })
         .find(|coordinates| !coordinates.is_empty())
         .unwrap_or_default()
 }

@@ -850,3 +850,22 @@ const MY_CRANE_ARM: &str = "0 FILE my-crane-arm.ldr
 fn a_liftarm_printed_beside_its_turned_pin_keeps_the_pin_in_its_hole() {
     keeps_the_joint(MY_CRANE_ARM, 1, 0);
 }
+
+const MY_HINGED_ROOF: &str = "0 FILE my-hinged-roof.ldr
+0 !LDRAW_ORG Model
+1 15 739.99 -712 -289.996 -1 0 0 0 1 0 0 0 -1 2430.dat
+1 15 739.99 -712 -289.996 -0.69 0 0.724 0 1 0 -0.724 0 -0.69 2429.dat
+1 71 710 -720 -290 0 0 1 0 1 0 -1 0 0 2540.dat
+1 71 730 -720 -290 0 0 -1 0 1 0 1 0 0 3023.dat
+";
+
+#[test]
+fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_even_though_its_turned_partner_stays_as_authored(
+) {
+    let pipeline = Pipeline::new();
+    let identified = pipeline.identified_model(MY_HINGED_ROOF);
+
+    assert_eq!(translation(&identified, 0), [740.0, 712.0, 290.0]);
+    assert!(joined(&pipeline, &identified, 0, 2));
+    assert!(joined(&pipeline, &identified, 0, 3));
+}

@@ -1909,7 +1909,7 @@ export const KeptAuthored = v.pipe(
     KEPT_AUTHORED_DISAGREE,
   ),
   v.description(
-    "coordinates the OMR authoring identification keeps as authored because moving them would break a joint that holds where the file puts its parts, or under the dust-only identification: each line (by kind and index, as in authoredIdentification) and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame",
+    "exact prints (exact sixteenths and one-decimal prints) the OMR authoring identification keeps as authored because moving them would break a joint that holds where the file puts its parts, or under the dust-only identification: each line (by kind and index, as in authoredIdentification) and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame",
   ),
 );
 export type KeptAuthored = v.InferOutput<typeof KeptAuthored>;
