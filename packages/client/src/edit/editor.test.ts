@@ -34742,6 +34742,132 @@ it("seats the user's own bare torso, framed by its origin, on both hip pegs of t
     partners: [legs],
   });
 }, 120_000);
+
+const HIPS_TOP_LDU = 40;
+const DEFAULT_CAMERA_SLOPE_AT_THE_HIPS = 1.232054;
+const DEFAULT_CAMERA_CROSSES_THE_HIPS_TOP_Z = -2.2503;
+const FOUR_TILTS_SLOPE_AT_THE_HIPS = 0.075507;
+const FOUR_TILTS_CROSS_THE_HIPS_TOP_Z = -0.7328;
+const ASSIST_FLOOR_LDU_PER_32_PX = 5;
+const ASSIST_CAP_LDU_PER_32_PX_FOR_THE_TABLE = 100;
+const OPEN_STUD_RIGHT_OF_THE_RIGHT_FOOT_X = FIGURE_X + 1.5 * STUD;
+const OPEN_STUD_RIGHT_OF_THE_RIGHT_FOOT_Z = FIGURE_Z - STUD / 2;
+
+const A_3811_BEHIND_THE_LEGS_Z = FIGURE_Z - 17 * STUD;
+
+type SettledPlacer = ReturnType<typeof settledPlacer>;
+
+async function a3811ThenTheLegsOnIt(place: SettledPlacer, legs: string): Promise<void> {
+  expect((await place(BASEPLATE, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+}
+
+async function theLegsThenA3811BehindThem(place: SettledPlacer, legs: string): Promise<void> {
+  expect((await place(legs, FIGURE_X, FIGURE_Z)).reason).toBeNull();
+  expect((await place(BASEPLATE, FIGURE_X, A_3811_BEHIND_THE_LEGS_Z)).reason).toBeNull();
+}
+
+async function bareTorsoOverTheUsersLegs(
+  placeTheFigure: (place: SettledPlacer, legs: string) => Promise<void> = a3811ThenTheLegsOnIt,
+) {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const legs = await importUserFile(
+    editor,
+    "my-minifig-legs.ldr",
+    userRoadFile("my-minifig-legs.ldr", MINIFIG_LEGS_ALONE),
+  );
+  const torso = await importUserFile(
+    editor,
+    "my-bare-torso.ldr",
+    userRoadFile("my-bare-torso.ldr", MINIFIG_BARE_TORSO),
+  );
+  await placeTheFigure(settledPlacer(editor, backend), legs);
+  await chosen(editor, torso);
+  const heldSeat = async () => {
+    const taken = (await steadyHover(editor, frame))?.placement;
+    return {
+      accepted: taken?.accepted,
+      pose: taken?.pose,
+      joints: taken?.joints,
+      partners: [...new Set(taken?.mates.flatMap((mate) => mate.partners.map((p) => p.item)))],
+    };
+  };
+  return { backend, legs, heldSeat };
+}
+
+it.each([
+  [
+    "at the default camera's slant",
+    DEFAULT_CAMERA_SLOPE_AT_THE_HIPS,
+    DEFAULT_CAMERA_CROSSES_THE_HIPS_TOP_Z,
+  ],
+  [
+    "tilted four steps toward top-down",
+    FOUR_TILTS_SLOPE_AT_THE_HIPS,
+    FOUR_TILTS_CROSS_THE_HIPS_TOP_Z,
+  ],
+])(
+  "seats the user's own bare torso on the hip pegs of the user's own legs on a 3811 when the cursor ray crosses the hips' top near its edge %s, though a 3811 stud behind the legs lies nearer that ray than the pegs do",
+  async (_camera, slope, crossesTheHipsTopZ) => {
+    const { backend, legs, heldSeat } = await bareTorsoOverTheUsersLegs();
+    backend.viewHalfWidthLdu = viewHalfWidthForLduPer32Px(ASSIST_FLOOR_LDU_PER_32_PX);
+    backend.aim(FIGURE_X, FIGURE_Z + crossesTheHipsTopZ - slope * HIPS_TOP_LDU, slope);
+
+    expect(await heldSeat()).toEqual({
+      accepted: true,
+      pose: { x: FIGURE_X, z: FIGURE_Z, yPlates: BARE_TORSO_SEAT_PLATES, rot: 0 },
+      joints: HIP_PEGS_OF_A_FIGURE,
+      partners: [legs],
+    });
+  },
+  120_000,
+);
+
+it("keeps the user's own bare torso on the hip pegs of the user's own legs standing on the bare table when a 3811 placed after them lies behind them, at the default camera's slant: the 3811 stud nearer the ray, found after the pegs, lies behind the legs and never replaces them", async () => {
+  const { backend, legs, heldSeat } = await bareTorsoOverTheUsersLegs(theLegsThenA3811BehindThem);
+  backend.viewHalfWidthLdu = viewHalfWidthForLduPer32Px(ASSIST_FLOOR_LDU_PER_32_PX);
+  backend.aim(
+    FIGURE_X,
+    FIGURE_Z +
+      DEFAULT_CAMERA_CROSSES_THE_HIPS_TOP_Z -
+      DEFAULT_CAMERA_SLOPE_AT_THE_HIPS * HIPS_TOP_LDU,
+    DEFAULT_CAMERA_SLOPE_AT_THE_HIPS,
+  );
+
+  expect(await heldSeat()).toEqual({
+    accepted: true,
+    pose: { x: FIGURE_X, z: FIGURE_Z, yPlates: BARE_TORSO_SEAT_PLATES, rot: 0 },
+    joints: HIP_PEGS_OF_A_FIGURE,
+    partners: [legs],
+  });
+}, 120_000);
+
+it("seats the user's own bare torso on the 3811 stud under a straight-down cursor ray beside the feet of the user's own legs, though a hip peg is in reach: the 3811 is the part under the cursor, and the peg lies no nearer the ray", async () => {
+  const { backend, heldSeat } = await bareTorsoOverTheUsersLegs();
+  backend.viewHalfWidthLdu = viewHalfWidthForLduPer32Px(ASSIST_CAP_LDU_PER_32_PX_FOR_THE_TABLE);
+  backend.aim(
+    OPEN_STUD_RIGHT_OF_THE_RIGHT_FOOT_X,
+    OPEN_STUD_RIGHT_OF_THE_RIGHT_FOOT_Z,
+    STRAIGHT_DOWN,
+  );
+
+  expect(await heldSeat()).toEqual({
+    accepted: true,
+    pose: { x: FIGURE_X + STUD, z: FIGURE_Z - STUD, yPlates: 0, rot: 0 },
+    joints: HIP_PEGS_OF_A_FIGURE,
+    partners: [BASEPLATE],
+  });
+}, 120_000);
 const FIRST_TOUCH = 31;
 const SECOND_TOUCH = 32;
 
