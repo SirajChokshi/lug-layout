@@ -146,7 +146,8 @@
         "@brr/asset-pipeline#build",
         "@brr/asset-pipeline#library-connectors:records",
         "@brr/asset-pipeline#starter-inputs:restore"
-      ]
+      ],
+      "env": ["TEST_SHARD"]
     },
     "@brr/web#build": {
       "dependsOn": ["^build", "@brr/asset-pipeline#build"],
