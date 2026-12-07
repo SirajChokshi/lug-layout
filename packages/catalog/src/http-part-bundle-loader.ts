@@ -238,6 +238,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
@@ -739,9 +740,15 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
-  async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
-    return crosswalkMaps(file, manifest.parts);
+  loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
+    const cached = this.crosswalkMaps.get(lod);
+    if (cached) return cached;
+    const loading = Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]).then(
+      ([file, manifest]) => crosswalkMaps(file, manifest.parts),
+    );
+    this.crosswalkMaps.set(lod, loading);
+    loading.catch(() => this.crosswalkMaps.delete(lod));
+    return loading;
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {

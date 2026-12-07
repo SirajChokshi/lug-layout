@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 pub use classes::{ClassTableError, MateClassTable};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
+use phases::{centred_cell, partner_phase};
 
 use crate::ids::{PartKey, PlacementId};
 use crate::model_cache::{Counted, ModelCache};
@@ -18,6 +19,7 @@ use crate::stud_plane::{CellOwner, PlaneError, StudPlane};
 use crate::turn::QuarterTurn;
 use crate::units::{
     sixteenths_within_reach, stud_cell, stud_phase, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU,
+    STUD_SIXTEENTHS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -479,25 +481,34 @@ impl StudLatticeFinder {
         let p = u32::from(self.provenances);
         let mut stamps = std::mem::take(&mut self.stamps);
         stamps.clear();
-        let listed = self.with_phases(part, |_, phases| {
-            let Some(at) = locate(phases, pose.turn, reached) else {
-                return;
+        let loaded = self
+            .parts
+            .get(&part)
+            .ok_or(StudLatticeError::UnknownPart(part))?;
+        let phase = partner_phase(stud_phase(reached.x)) * STUD_SIXTEENTHS
+            + partner_phase(stud_phase(reached.z));
+        for ((origin, axis, provenance), &class) in loaded.connectors.iter().zip(&loaded.classes) {
+            let Some(axis) = axis else {
+                continue;
             };
-            for g in phases.groups_of(at.phase) {
-                let group = phases.group(g);
-                for member in phases.members_of(group) {
-                    stamps.push(Stamp {
-                        bucket: (group.class * 2 + u32::from(group.axis_sign > 0)) * p
-                            + u32::from(member.provenance),
-                        y: group.y + at.base_y,
-                        cell_x: at.cell_x + member.cell_x,
-                        cell_z: at.cell_z + member.cell_z,
-                        provenance: member.provenance,
-                    });
-                }
+            let axis_sign = axis.vertical_sign();
+            if axis_sign == 0 {
+                continue;
             }
-        });
-        let applied = listed.and_then(|()| self.apply(&stamps, placement.0 as i32, adding));
+            let [x, y, z] = origin;
+            let (tx, tz) = pose.turn.rotate(x, z);
+            if stud_phase(tx) * STUD_SIXTEENTHS + stud_phase(tz) != phase {
+                continue;
+            }
+            stamps.push(Stamp {
+                bucket: (class * 2 + u32::from(axis_sign > 0)) * p + u32::from(provenance),
+                y: y + reached.y,
+                cell_x: stud_cell(reached.x) + centred_cell(tx),
+                cell_z: stud_cell(reached.z) + centred_cell(tz),
+                provenance,
+            });
+        }
+        let applied = self.apply(&stamps, placement.0 as i32, adding);
         self.stamps = stamps;
         applied
     }
@@ -736,7 +747,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_transient_parts_from_one_reused_slot_and_keeps_the_placed_parts_phases() {
+    fn counts_transient_parts_from_one_reused_slot_and_keeps_phases_only_for_the_held_part() {
         let mut finder = finder();
         finder
             .insert(
@@ -764,7 +775,7 @@ mod tests {
             );
         }
         let cache = finder.phases.borrow();
-        assert!(cache.get(PLATE_PART).is_some() && cache.get(HELD).is_some());
+        assert!(cache.get(PLATE_PART).is_none() && cache.get(HELD).is_some());
         assert!((0..subsets).all(|k| cache.get(PartKey(1_000 + k)).is_none()));
         drop(cache);
         assert_eq!(finder.parts.len(), 3);

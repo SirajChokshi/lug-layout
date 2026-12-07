@@ -125,6 +125,7 @@ fn bad_instance_start(instance_start: &[u32], count: usize) -> Option<u32> {
 struct Part {
     connectors: Vec<SparseConnector>,
     instance_start: Vec<u32>,
+    line_shared: Vec<u8>,
     transient: bool,
 }
 
@@ -433,7 +434,7 @@ impl Turned {
         groups_of_turn[QUARTER_TURNS] = group_key.len() as u32;
         let exact = LineIndex::build(&position, &axis, n, 1);
         let column = LineIndex::build(&position, &axis, n, CELL);
-        let line_shared = shared_lines(part);
+        let line_shared = part.line_shared.clone();
         let instance = part.connectors.iter().map(|c| c.instance).collect();
         Self {
             count: n,
@@ -562,7 +563,7 @@ impl Turned {
     }
 }
 
-fn shared_lines(part: &Part) -> Vec<u8> {
+fn shared_lines(connectors: &[SparseConnector]) -> Vec<u8> {
     let key = |c: &SparseConnector| {
         let along = dimension(c.axis);
         [
@@ -573,10 +574,10 @@ fn shared_lines(part: &Part) -> Vec<u8> {
         ]
     };
     let mut counts: FxHashMap<[i32; 4], u32> = FxHashMap::default();
-    for c in &part.connectors {
+    for c in connectors {
         *counts.entry(key(c)).or_insert(0) += 1;
     }
-    part.connectors
+    connectors
         .iter()
         .map(|c| u8::from(counts.get(&key(c)).copied().unwrap_or(0) > 1))
         .collect()
@@ -587,6 +588,14 @@ struct Walk {
     window: SparseWindow,
     travel: i32,
     lattice_only: bool,
+}
+
+struct PlacedConnector {
+    index: u32,
+    at: [i32; 3],
+    axis: u8,
+    connector: SparseConnector,
+    line_shared: u8,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -706,11 +715,13 @@ impl SparseFinder {
         if let Some(at) = bad_instance_start(&instance_start, connectors.len()) {
             return Err(SparseError::BadInstanceStart(at));
         }
+        let line_shared = shared_lines(&connectors);
         self.parts.insert(
             part,
             Part {
                 connectors,
                 instance_start,
+                line_shared,
                 transient,
             },
         );
@@ -826,26 +837,51 @@ impl SparseFinder {
         ]
     }
 
+    fn placed(&self, part: PartKey, pose: SparsePose) -> Result<Vec<PlacedConnector>, SparseError> {
+        let loaded = self
+            .parts
+            .get(&part)
+            .ok_or(SparseError::UnknownPart(part))?;
+        let rot = usize::from(pose.rot);
+        let (cos, sin) = (turn_cos(rot), turn_sin(rot));
+        Ok(loaded
+            .connectors
+            .iter()
+            .zip(&loaded.line_shared)
+            .enumerate()
+            .filter_map(|(i, (&connector, &line_shared))| {
+                let [mx, my, mz] = connector.origin;
+                let at = [
+                    cos * mx + sin * mz + pose.x * SIXTEENTHS_PER_LDU,
+                    my + pose.y_plates * PLATE_SIXTEENTHS,
+                    -sin * mx + cos * mz + pose.z * SIXTEENTHS_PER_LDU,
+                ];
+                let axis = turned_axis(connector.axis, rot);
+                (!is_lattice_stud(axis, at[0], at[2])).then_some(PlacedConnector {
+                    index: i as u32,
+                    at,
+                    axis,
+                    connector,
+                    line_shared,
+                })
+            })
+            .collect())
+    }
+
     pub fn insert(
         &mut self,
         part: PartKey,
         pose: SparsePose,
         owner: i32,
     ) -> Result<(), SparseError> {
-        let turned = self.take_turned(part)?;
-        let rot = usize::from(pose.rot);
-        let loaded = self
-            .parts
-            .get(&part)
-            .ok_or(SparseError::UnknownPart(part))?;
-        let placements: Vec<(usize, [i32; 3], u8, SparseConnector)> = (0..turned.count)
-            .filter_map(|i| {
-                let at = Self::placed_at(&turned, rot, i, pose);
-                let axis = turned.axis[rot * turned.count + i];
-                (!is_lattice_stud(axis, at[0], at[2])).then(|| (i, at, axis, loaded.connectors[i]))
-            })
-            .collect();
-        for (i, at, axis, connector) in placements {
+        for placed in self.placed(part, pose)? {
+            let PlacedConnector {
+                index,
+                at,
+                axis,
+                connector,
+                line_shared,
+            } = placed;
             let slot = self.allocate();
             let cell = [
                 cell_of(at[0], CELL),
@@ -867,22 +903,21 @@ impl SparseFinder {
             self.slots[slot] = Slot {
                 at,
                 axis,
-                class: turned.connector_class[i],
+                class: connector.class,
                 source: connector.source,
                 status: connector.status,
                 next,
                 region_next: head,
                 region_prev: NO_SLOT,
                 owner,
-                connector: i as u32,
+                connector: index,
                 instance: connector.instance,
                 shape: connector.shape,
-                line_shared: turned.line_shared[i],
+                line_shared,
             };
             self.count_chunk(at, 1);
         }
         self.revision = self.revision.wrapping_add(1);
-        self.turned = Some((part, turned));
         Ok(())
     }
 
@@ -892,33 +927,17 @@ impl SparseFinder {
         pose: SparsePose,
         owner: i32,
     ) -> Result<(), SparseError> {
-        let turned = self.take_turned(part)?;
-        let rot = usize::from(pose.rot);
-        let mut result = Ok(());
-        for i in 0..turned.count {
-            let at = Self::placed_at(&turned, rot, i, pose);
-            let axis = turned.axis[rot * turned.count + i];
-            if is_lattice_stud(axis, at[0], at[2]) {
-                continue;
-            }
-            match self.unlink_cell(at, owner, i as u32) {
-                Some(slot) => {
-                    self.unlink_region(slot);
-                    self.count_chunk(at, -1);
-                    self.slots[slot].next = self.free;
-                    self.free = slot as i32;
-                }
-                None => {
-                    result = Err(SparseError::NothingToRemove(at));
-                    break;
-                }
-            }
+        for PlacedConnector { index, at, .. } in self.placed(part, pose)? {
+            let Some(slot) = self.unlink_cell(at, owner, index) else {
+                return Err(SparseError::NothingToRemove(at));
+            };
+            self.unlink_region(slot);
+            self.count_chunk(at, -1);
+            self.slots[slot].next = self.free;
+            self.free = slot as i32;
         }
-        if result.is_ok() {
-            self.revision = self.revision.wrapping_add(1);
-        }
-        self.turned = Some((part, turned));
-        result
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
     }
 
     fn unlink_cell(&mut self, at: [i32; 3], owner: i32, connector: u32) -> Option<usize> {
@@ -1873,6 +1892,16 @@ mod tests {
         assert!(joins(&mut finder, EVERY, EVERY));
         assert!(!joins(&mut finder, 8, EVERY));
         assert!(!joins(&mut finder, EVERY, 1));
+    }
+
+    #[test]
+    fn placing_and_removing_parts_builds_no_held_index_for_them() {
+        let mut finder = finder();
+        finder.insert(PINS, pose(0, 0), 1).unwrap();
+        finder.insert(HOLES, pose(320, 0), 2).unwrap();
+        finder.remove(HOLES, pose(320, 0), 2).unwrap();
+        assert!(finder.turned.is_none());
+        assert!(finder.cache.get(PINS).is_none() && finder.cache.get(HOLES).is_none());
     }
 
     #[test]
