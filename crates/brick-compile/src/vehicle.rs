@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 use num_bigint::BigInt;
@@ -1607,29 +1607,33 @@ fn engages(a: &FaceLine, b: &FaceLine) -> bool {
             .is_some_and(|bore| planar_length(a.at[0] - b.at[0], a.at[1] - b.at[1]) < bore)
 }
 
+fn on_one_spinning_line(engaged: &[(&FaceLine, &FaceLine)]) -> bool {
+    let Some(&(first, _)) = engaged.first() else {
+        return false;
+    };
+    engaged.iter().all(|&(a, b)| {
+        let hole = if a.face.gender == Gender::Female {
+            a
+        } else {
+            b
+        };
+        a.axis == first.axis
+            && planar_length(a.at[0] - first.at[0], a.at[1] - first.at[1])
+                < bore(hole.face).unwrap_or_default()
+            && (a.face.spins_freely() || b.face.spins_freely())
+    })
+}
+
 fn rigidly_joined(a: &[FaceLine], b: &[FaceLine]) -> bool {
     let engaged: Vec<(&FaceLine, &FaceLine)> = a
         .iter()
         .flat_map(|line| b.iter().map(move |other| (line, other)))
         .filter(|(line, other)| engages(line, other))
         .collect();
-    let Some(&(first, _)) = engaged.first() else {
-        return false;
-    };
-    let turns_about_first = |(line, other): &(&FaceLine, &FaceLine)| {
-        let bore = [line.face, other.face]
-            .into_iter()
-            .filter_map(bore)
-            .reduce(f64::min)
-            .unwrap_or_default();
-        line.axis == first.axis
-            && planar_length(line.at[0] - first.at[0], line.at[1] - first.at[1]) < bore
-            && (line.face.spins_freely() || other.face.spins_freely())
-    };
-    !engaged.iter().all(turns_about_first)
+    !engaged.is_empty() && !on_one_spinning_line(&engaged)
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Joint {
     pivot: Vec3,
     cut: f64,
@@ -1687,13 +1691,7 @@ fn internal_joint(lines: &[FaceLine]) -> Option<(Joint, u16)> {
         })
         .collect();
     let &(pin, hole) = inside.first()?;
-    let turns = inside.iter().all(|(other, around)| {
-        other.axis == UP
-            && planar_length(other.at[0] - pin.at[0], other.at[1] - pin.at[1])
-                < bore(around.face).unwrap_or_default()
-            && (other.face.spins_freely() || around.face.spins_freely())
-    });
-    if !turns {
+    if pin.axis != UP || !on_one_spinning_line(&inside) {
         return None;
     }
     let (upper, cut) = if pin.upward {
@@ -2237,11 +2235,7 @@ fn trucks<L: Library>(
         let joint = match joint_of(geometry, instances, i, own, &vertical)? {
             Some(joint) => joint,
             None => match joins.turning.get(&i) {
-                Some(turning) => Joint {
-                    pivot: turning.pivot,
-                    cut: turning.cut,
-                    receivers: turning.receivers.clone(),
-                },
+                Some(turning) => turning.clone(),
                 None => continue,
             },
         };
@@ -2372,23 +2366,22 @@ struct Layout {
 }
 
 fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, VehicleError> {
-    let body_of = |part: usize, bodies: &[Vec<usize>]| {
+    let body_of = |part: usize| {
         bodies
             .iter()
             .position(|body| body.binary_search(&part).is_ok())
+            .ok_or(VehicleError::BodyOnBody)
     };
     let mut parent: Vec<usize> = (0..bodies.len()).collect();
     let mut resting: Vec<Vec<(usize, Vec3)>> = Vec::with_capacity(trucks.len());
     for truck in &trucks {
         let mut joints = Vec::new();
         for joint in &truck.joints {
-            let mut on: Vec<usize> = Vec::new();
-            for &receiver in &joint.receivers {
-                match body_of(receiver, &bodies) {
-                    Some(body) => on.push(body),
-                    None => return Err(VehicleError::BodyOnBody),
-                }
-            }
+            let on = joint
+                .receivers
+                .iter()
+                .map(|&receiver| body_of(receiver))
+                .collect::<Result<Vec<usize>, _>>()?;
             let Some((&first, others)) = on.split_first() else {
                 continue;
             };
@@ -2402,47 +2395,37 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
     }
     let mut merged: Vec<Vec<usize>> = vec![Vec::new(); bodies.len()];
     for (b, body) in bodies.into_iter().enumerate() {
-        let r = root(&mut parent, b);
-        merged[r].extend(body);
+        merged[root(&mut parent, b)].extend(body);
     }
-    let mut kept: Vec<Truck> = Vec::new();
-    let mut kept_joints: Vec<Vec<(usize, Vec3)>> = Vec::new();
+    let mut kept: Vec<(Truck, Vec<(usize, Vec3)>)> = Vec::new();
     for (truck, joints) in trucks.into_iter().zip(resting) {
         let joints: Vec<(usize, Vec3)> = joints
             .into_iter()
             .map(|(body, pivot)| (root(&mut parent, body), pivot))
             .collect();
-        let mut on: Vec<usize> = joints.iter().map(|(body, _)| *body).collect();
-        on.sort_unstable();
-        let distinct = {
-            let mut once = on.clone();
-            once.dedup();
-            once
-        };
-        if distinct.len() < on.len() {
-            if distinct.len() > 1 {
+        let on: BTreeSet<usize> = joints.iter().map(|(body, _)| *body).collect();
+        if on.len() < joints.len() {
+            let [body] = on.into_iter().collect::<Vec<_>>()[..] else {
                 return Err(VehicleError::BodyOnBody);
-            }
-            merged[distinct[0]].extend(truck.members);
-            continue;
+            };
+            merged[body].extend(truck.members);
+        } else if on.len() > 2 {
+            return Err(VehicleError::BogieUnderManyBodies { bodies: on.len() });
+        } else {
+            kept.push((truck, joints));
         }
-        if distinct.len() > 2 {
-            return Err(VehicleError::BogieUnderManyBodies {
-                bodies: distinct.len(),
-            });
-        }
-        kept.push(truck);
-        kept_joints.push(joints);
     }
     let roots: Vec<usize> = (0..merged.len())
         .filter(|&b| !merged[b].is_empty())
         .collect();
     let mut under: Vec<Vec<(usize, Vec3)>> = vec![Vec::new(); roots.len()];
-    for (t, joints) in kept_joints.into_iter().enumerate() {
+    let mut trucks = Vec::with_capacity(kept.len());
+    for (t, (truck, joints)) in kept.into_iter().enumerate() {
         for (body, pivot) in joints {
             let at = roots.iter().position(|&r| r == body).unwrap_or_default();
             under[at].push((t, pivot));
         }
+        trucks.push(truck);
     }
     let bodies = roots
         .into_iter()
@@ -2454,7 +2437,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
         .collect();
     Ok(Layout {
         bodies,
-        trucks: kept,
+        trucks,
         under,
     })
 }
