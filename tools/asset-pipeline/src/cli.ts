@@ -66,7 +66,6 @@ import {
 } from "./catalog/native-omr-errata.ts";
 import { attachRealSets, realSets, type RealSets } from "./catalog/real-sets.ts";
 import { deriveLibraryParts, type DerivedLibraryParts } from "./catalog/library-parts.ts";
-import { bomCheck } from "./catalog/bom-check.ts";
 import { attachMovedFrom, readLibraryMoves } from "./catalog/moved-parts.ts";
 import {
   attachPartCategories,
@@ -175,12 +174,7 @@ import {
 import { R2ObjectStore, sha256Hex } from "./r2.ts";
 import { writeOrCheckPin } from "./pin-file.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
-import {
-  isPartBundlePublished,
-  unservedManifests,
-  uploadPartBundle,
-  waitUntilServed,
-} from "./remote-bundle.ts";
+import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
   derivedTrackCatalog,
@@ -1494,10 +1488,6 @@ async function studAuditCommand(out: string | undefined): Promise<boolean> {
 }
 
 const partBundleStorePath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const DEFAULT_WAIT_MINUTES = 20;
-const WAIT_INTERVAL_MS = 15_000;
-const MS_PER_MINUTE = 60_000;
-
 function requiredEnv(name: string): string {
   const value = process.env[name];
   if (value === undefined || value === "") throw new Error(`${name} is not set`);
@@ -1589,21 +1579,6 @@ async function servedCommand(): Promise<void> {
   await writeStepOutput("served", String(missing.length === 0));
 }
 
-async function awaitServedCommand(): Promise<void> {
-  const baseUrl = requiredEnv("VITE_BUNDLE_BASE_URL");
-  const manifestFile = currentManifestFile();
-  const minutes = Number(process.env["PART_BUNDLE_WAIT_MINUTES"] ?? DEFAULT_WAIT_MINUTES);
-  await waitUntilServed(baseUrl, BundleLod.options, manifestFile, {
-    timeoutMs: minutes * MS_PER_MINUTE,
-    intervalMs: WAIT_INTERVAL_MS,
-    onWait: (missing) =>
-      process.stderr.write(
-        `waiting for CI to publish ${missing.length} manifests ${manifestFile}\n`,
-      ),
-  });
-  process.stdout.write(`${manifestFile}\n`);
-}
-
 const command = process.argv[2];
 switch (command) {
   case "fetch":
@@ -1621,29 +1596,6 @@ switch (command) {
   case "bundle":
     await bundleCommand();
     break;
-  case "bom-check": {
-    const exportDirectory = process.argv[3];
-    const outIndex = process.argv.indexOf("--out");
-    const out = outIndex > 0 ? process.argv[outIndex + 1] : undefined;
-    if (exportDirectory === undefined || out === undefined) {
-      process.stderr.write("usage: cli.ts bom-check <export-directory> --out <report.json>\n");
-      process.exitCode = 2;
-      break;
-    }
-    const lock = await readLock();
-    await restoreCatalog(lock, "inventory-check");
-    const problems = await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check");
-    if (problems.length > 0) throw new Error(problems.join("\n"));
-    process.stdout.write(
-      await bomCheck({
-        exportDirectory,
-        out,
-        inventoryDirectory: catalogSourceDirectory(catalogRoot, "rebrickable-inventories"),
-        partsCsv: join(catalogSourceDirectory(catalogRoot, "rebrickable-dump"), "parts.csv.gz"),
-      }),
-    );
-    break;
-  }
   case "facts":
     await factsCommand(process.argv.includes("--check"));
     break;
@@ -1692,12 +1644,9 @@ switch (command) {
   case "served":
     await servedCommand();
     break;
-  case "await-served":
-    await awaitServedCommand();
-    break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload|await-served|bom-check <dir> --out <file>\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload\n",
     );
     process.exitCode = 2;
 }
