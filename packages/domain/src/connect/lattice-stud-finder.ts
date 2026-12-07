@@ -13,7 +13,7 @@ import {
 } from "./lattice-frame.ts";
 import type { PlacementNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
-import { MateClasses } from "./mate-classes.ts";
+import { MateClasses, NO_CLASS } from "./mate-classes.ts";
 import { MODEL_CACHE_CONNECTORS, MODEL_CACHE_MODELS, ModelCache } from "./model-cache.ts";
 import type { MateReport } from "./mate-report.ts";
 import type { SnapMating } from "./mating.ts";
@@ -27,7 +27,7 @@ const INITIAL_LEVELS = 4;
 const INITIAL_MATCHES = 256;
 const MATCHED_ENTRIES = 256;
 const KEPT_MATCHES = 2 ** 16;
-const MATCHED_KEY_INTS = 2;
+const MATCHED_KEY_INTS = 3;
 const PROVENANCES = SOURCES.length * STATUSES.length;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
@@ -40,7 +40,6 @@ function centredCell(turned16: number): number {
 }
 
 class PhaseGroups {
-  readonly phaseStart = new Int32Array(QUARTER_TURNS + 1);
   phaseKey = new Int32Array(0);
   phaseGroupStart = new Int32Array(1);
   phaseMemberStart = new Int32Array(1);
@@ -60,16 +59,15 @@ class PhaseGroups {
   groupOffset = new Int32Array(0);
   raster = new Uint32Array(0);
 
-  static of(model: ModelConnectors, classes: MateClasses): PhaseGroups {
+  static of(model: ModelConnectors, classes: MateClasses, rot: number): PhaseGroups {
+    if (!isRot90(rot)) throw new RangeError(`rotation ${rot} is not a quarter turn 0-3`);
     const prepared = new PhaseGroups();
     const n = model.count;
     const ownClass = classes.classesOf(model);
-    let vertical = 0;
+    let total = 0;
     for (let i = 0; i < n; i++) {
-      if (verticalSign(model.axis[i] ?? 0) !== 0) vertical++;
+      if (verticalSign(model.axis[i] ?? 0) !== 0) total++;
     }
-    const total = vertical * QUARTER_TURNS;
-    const entryTurn = new Int32Array(total);
     const entryKey = new Int32Array(total);
     const entryClass = new Int32Array(total);
     const entryAxis = new Int32Array(total);
@@ -78,32 +76,27 @@ class PhaseGroups {
     const entryCellZ = new Int32Array(total);
     const entryConnector = new Int32Array(total);
     let e = 0;
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      if (!isRot90(rot)) throw new RangeError(`rotation ${rot} is not a quarter turn 0-3`);
-      const cos = rot90Cos(rot);
-      const sin = rot90Sin(rot);
-      for (let i = 0; i < n; i++) {
-        const axis = verticalSign(model.axis[i] ?? 0);
-        if (axis === 0) continue;
-        const o = i * VECTOR_FLOATS;
-        const mx = model.origin[o] ?? 0;
-        const mz = model.origin[o + 2] ?? 0;
-        const tx = cos * mx + sin * mz;
-        const tz = -sin * mx + cos * mz;
-        entryTurn[e] = rot;
-        entryKey[e] = phaseOf(tx) * STUD_SIXTEENTHS + phaseOf(tz);
-        entryClass[e] = ownClass[i] ?? 0;
-        entryAxis[e] = axis;
-        entryY[e] = model.origin[o + 1] ?? 0;
-        entryCellX[e] = centredCell(tx);
-        entryCellZ[e] = centredCell(tz);
-        entryConnector[e] = i;
-        e++;
-      }
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    for (let i = 0; i < n; i++) {
+      const axis = verticalSign(model.axis[i] ?? 0);
+      if (axis === 0) continue;
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o] ?? 0;
+      const mz = model.origin[o + 2] ?? 0;
+      const tx = cos * mx + sin * mz;
+      const tz = -sin * mx + cos * mz;
+      entryKey[e] = phaseOf(tx) * STUD_SIXTEENTHS + phaseOf(tz);
+      entryClass[e] = ownClass[i] ?? 0;
+      entryAxis[e] = axis;
+      entryY[e] = model.origin[o + 1] ?? 0;
+      entryCellX[e] = centredCell(tx);
+      entryCellZ[e] = centredCell(tz);
+      entryConnector[e] = i;
+      e++;
     }
     const order = Int32Array.from({ length: total }, (_, k) => k).toSorted(
       (a, b) =>
-        (entryTurn[a] ?? 0) - (entryTurn[b] ?? 0) ||
         (entryKey[a] ?? 0) - (entryKey[b] ?? 0) ||
         (entryClass[a] ?? 0) - (entryClass[b] ?? 0) ||
         (entryAxis[a] ?? 0) - (entryAxis[b] ?? 0) ||
@@ -114,7 +107,7 @@ class PhaseGroups {
       if (k === 0) return true;
       const a = order[k - 1] ?? 0;
       const b = order[k] ?? 0;
-      return entryTurn[a] !== entryTurn[b] || entryKey[a] !== entryKey[b];
+      return entryKey[a] !== entryKey[b];
     };
     const startsGroup = (k: number): boolean => {
       if (startsPhase(k)) return true;
@@ -156,9 +149,6 @@ class PhaseGroups {
         prepared.phaseKey[phase] = entryKey[entry] ?? 0;
         prepared.phaseGroupStart[phase] = g + 1;
         prepared.phaseMemberStart[phase] = k;
-        for (let r = (entryTurn[entry] ?? 0) + 1; r <= QUARTER_TURNS; r++) {
-          prepared.phaseStart[r] = phase + 1;
-        }
       }
       if (startsGroup(k)) {
         g++;
@@ -210,6 +200,11 @@ class PhaseGroups {
   }
 }
 
+class PreparedModel {
+  readonly turns: Array<PhaseGroups | null> = [null, null, null, null];
+  builtTurns = 0;
+}
+
 export class LatticeStudFinder implements PlacementNamingFinder {
   readonly namesPartnerParts = false;
   readonly proposesEveryPose = true;
@@ -229,11 +224,13 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   private matchBucket = new Int32Array(INITIAL_MATCHES);
   private matchLevel = new Int32Array(INITIAL_MATCHES);
   private preparedModel: ModelConnectors | null = null;
+  private prepared = new PreparedModel();
   private phases = new PhaseGroups();
-  private readonly preparedPhases = new ModelCache<PhaseGroups>(
-    MODEL_CACHE_CONNECTORS,
+  private readonly preparedPhases = new ModelCache<PreparedModel>(
+    QUARTER_TURNS * MODEL_CACHE_CONNECTORS,
     MODEL_CACHE_MODELS,
   );
+  private classScratch = new Int32Array(0);
   private readonly provenanceUses = new Int32Array(PROVENANCES);
   private readonly present = new Int32Array(PROVENANCES);
   private presentCount = 0;
@@ -243,11 +240,75 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   }
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.stamp(model, pose, owner, true);
+    checkPose(pose);
+    if (this.classScratch.length < model.count) this.classScratch = new Int32Array(model.count);
+    this.classes.classesInto(model, this.classScratch);
+    this.stampDirect(model, pose, owner, true);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.stamp(model, pose, owner, false);
+    checkPose(pose);
+    const prepared = this.preparedModel === model ? this.prepared : this.preparedPhases.get(model);
+    const phases = prepared?.turns[pose.rot] ?? null;
+    if (phases !== null) this.stampWith(phases, model, pose, owner, false);
+    else if (this.classesKnown(model)) this.stampDirect(model, pose, owner, false);
+    else this.stamp(model, pose, owner, false);
+  }
+
+  reach(): number {
+    return this.classes.reach();
+  }
+
+  private classesKnown(model: ModelConnectors): boolean {
+    for (let i = 0; i < model.count; i++) {
+      if (verticalSign(model.axis[i] ?? 0) === 0) continue;
+      const known = this.classes.knownClassOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
+      if (known === NO_CLASS) return false;
+    }
+    return true;
+  }
+
+  private stampDirect(
+    model: ModelConnectors,
+    pose: LatticePose,
+    owner: number,
+    adding: boolean,
+  ): void {
+    const rot = isRot90(pose.rot) ? pose.rot : 0;
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const x16 = sixteenths(pose.x);
+    const z16 = sixteenths(pose.z);
+    const baseY = pose.yPlates * PLATE_SIXTEENTHS;
+    for (let i = 0; i < model.count; i++) {
+      const axis = verticalSign(model.axis[i] ?? 0);
+      if (axis === 0) continue;
+      const o = i * VECTOR_FLOATS;
+      const mx = model.origin[o] ?? 0;
+      const mz = model.origin[o + 2] ?? 0;
+      const wx = x16 + cos * mx + sin * mz;
+      const wz = z16 - sin * mx + cos * mz;
+      if (phaseOf(wx) !== STUD_CENTRE_SIXTEENTHS || phaseOf(wz) !== STUD_CENTRE_SIXTEENTHS)
+        continue;
+      const x = (wx - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
+      const z = (wz - STUD_CENTRE_SIXTEENTHS) / STUD_SIXTEENTHS;
+      const mateClass = this.classes.knownClassOf(model.shape[i] ?? 0, model.gender[i] ?? 0);
+      const provenance = provenanceOf(model.source[i] ?? 0, model.status[i] ?? 0);
+      const bucket = levelBucket(mateClass, axis, provenance);
+      const y = (model.origin[o + 1] ?? 0) + baseY;
+      const l = this.firstLevelFrom(bucket, y);
+      const found = l < (this.levelCount[bucket] ?? 0) && this.levelYs[bucket]?.[l] === y;
+      const level = found ? this.levelsOf[bucket]?.[l] : undefined;
+      if (adding) {
+        (level ?? this.addLevel(bucket, l, y)).add(x, z, owner);
+        this.use(provenance, 1);
+      } else {
+        if (!level) throw new RangeError(`no placed connector to remove at cell ${x}, ${z}`);
+        level.remove(x, z, owner);
+        this.use(provenance, -1);
+      }
+    }
+    this.revision++;
   }
 
   clear(): void {
@@ -282,12 +343,12 @@ export class LatticeStudFinder implements PlacementNamingFinder {
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     checkPose(window);
-    this.prepare(model);
     const phaseX = phaseOf(sixteenths(window.x));
     const phaseZ = phaseOf(sixteenths(window.z));
     for (let turn = 0; turn < window.turns; turn++) {
       const rot = (window.rot + turn) % QUARTER_TURNS;
-      const phase = this.phaseAt(rot, phaseX, phaseZ);
+      this.phasesFor(model, rot);
+      const phase = this.phaseAt(phaseX, phaseZ);
       if (phase === NO_PHASE) continue;
       for (let y = window.yPlates - window.plates; y <= window.yPlates + window.plates; y++) {
         if (!this.reachesLevel(phase, y)) continue;
@@ -302,22 +363,22 @@ export class LatticeStudFinder implements PlacementNamingFinder {
 
   count(model: ModelConnectors, pose: LatticePose): number {
     checkPose(pose);
-    this.prepare(model);
-    const phases = this.phases;
+    const phases = this.phasesFor(model, pose.rot);
     const x16 = sixteenths(pose.x);
     const z16 = sixteenths(pose.z);
     const phaseX = phaseOf(x16);
     const phaseZ = phaseOf(z16);
-    const phase = this.phaseAt(pose.rot, phaseX, phaseZ);
+    const phase = this.phaseAt(phaseX, phaseZ);
     if (phase === NO_PHASE) return 0;
     const cellX = (x16 - phaseX) / STUD_SIXTEENTHS;
     const cellZ = (z16 - phaseZ) / STUD_SIXTEENTHS;
     const baseY = pose.yPlates * PLATE_SIXTEENTHS;
     if (this.matchedRevision !== this.revision) this.clearMatches();
-    this.matchedKey[0] = phase;
-    this.matchedKey[1] = baseY;
+    this.matchedKey[0] = pose.rot;
+    this.matchedKey[1] = phase;
+    this.matchedKey[2] = baseY;
     let entry = this.matchedEntries.get(this.matchedKey);
-    if (entry === MISSING) entry = this.match(phase, baseY);
+    if (entry === MISSING) entry = this.match(pose.rot, phase, baseY);
     const { raster, groupOffset, groupWords, groupMinX, groupMinZ, groupMaxZ } = phases;
     const end = this.matchedStart[entry + 1] ?? 0;
     let n = 0;
@@ -340,13 +401,12 @@ export class LatticeStudFinder implements PlacementNamingFinder {
 
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     checkPose(pose);
-    this.prepare(model);
-    const phases = this.phases;
+    const phases = this.phasesFor(model, pose.rot);
     const x16 = sixteenths(pose.x);
     const z16 = sixteenths(pose.z);
     const phaseX = phaseOf(x16);
     const phaseZ = phaseOf(z16);
-    const phase = this.phaseAt(pose.rot, phaseX, phaseZ);
+    const phase = this.phaseAt(phaseX, phaseZ);
     if (phase === NO_PHASE) return;
     const cellX = (x16 - phaseX) / STUD_SIXTEENTHS;
     const cellZ = (z16 - phaseZ) / STUD_SIXTEENTHS;
@@ -455,13 +515,21 @@ export class LatticeStudFinder implements PlacementNamingFinder {
 
   private stamp(model: ModelConnectors, pose: LatticePose, owner: number, adding: boolean): void {
     checkPose(pose);
-    this.prepare(model);
-    const phases = this.phases;
+    this.stampWith(this.phasesFor(model, pose.rot), model, pose, owner, adding);
+  }
+
+  private stampWith(
+    phases: PhaseGroups,
+    model: ModelConnectors,
+    pose: LatticePose,
+    owner: number,
+    adding: boolean,
+  ): void {
     const x16 = sixteenths(pose.x);
     const z16 = sixteenths(pose.z);
     const phaseX = phaseOf(x16);
     const phaseZ = phaseOf(z16);
-    const phase = this.phaseAt(pose.rot, phaseX, phaseZ);
+    const phase = this.phaseIn(phases, phaseX, phaseZ);
     if (phase === NO_PHASE) return;
     const cellX = (x16 - phaseX) / STUD_SIXTEENTHS;
     const cellZ = (z16 - phaseZ) / STUD_SIXTEENTHS;
@@ -544,11 +612,14 @@ export class LatticeStudFinder implements PlacementNamingFinder {
     return false;
   }
 
-  private phaseAt(rot: number, phaseX: number, phaseZ: number): number {
-    const phases = this.phases;
+  private phaseAt(phaseX: number, phaseZ: number): number {
+    return this.phaseIn(this.phases, phaseX, phaseZ);
+  }
+
+  private phaseIn(phases: PhaseGroups, phaseX: number, phaseZ: number): number {
     const key = partnerPhase(phaseX) * STUD_SIXTEENTHS + partnerPhase(phaseZ);
-    let low = phases.phaseStart[rot] ?? 0;
-    let high = (phases.phaseStart[rot + 1] ?? 0) - 1;
+    let low = 0;
+    let high = phases.phaseKey.length - 1;
     while (low <= high) {
       const middle = (low + high) >> 1;
       const at = phases.phaseKey[middle] ?? 0;
@@ -564,17 +635,31 @@ export class LatticeStudFinder implements PlacementNamingFinder {
   }
 
   private switchPhases(model: ModelConnectors): void {
-    let phases = this.preparedPhases.get(model);
-    if (phases === undefined) {
-      phases = PhaseGroups.of(model, this.classes);
-      this.preparedPhases.set(model, phases);
+    let prepared = this.preparedPhases.get(model);
+    if (prepared === undefined) {
+      prepared = new PreparedModel();
+      this.preparedPhases.set(model, prepared);
     }
-    this.phases = phases;
+    this.prepared = prepared;
     this.preparedModel = model;
     this.revision++;
   }
 
-  private match(phase: number, baseY: number): number {
+  private phasesFor(model: ModelConnectors, rot: number): PhaseGroups {
+    this.prepare(model);
+    const prepared = this.prepared;
+    let phases = prepared.turns[rot];
+    if (!phases) {
+      phases = PhaseGroups.of(model, this.classes, rot);
+      prepared.turns[rot] = phases;
+      prepared.builtTurns++;
+      this.preparedPhases.recharge(model, model.count * prepared.builtTurns);
+    }
+    this.phases = phases;
+    return phases;
+  }
+
+  private match(rot: number, phase: number, baseY: number): number {
     if (this.matchedEntryCount === MATCHED_ENTRIES || this.matches >= KEPT_MATCHES)
       this.clearMatches();
     const phases = this.phases;
@@ -611,8 +696,9 @@ export class LatticeStudFinder implements PlacementNamingFinder {
     }
     const entry = this.matchedEntryCount++;
     this.matchedStart[entry + 1] = this.matches;
-    this.matchedKey[0] = phase;
-    this.matchedKey[1] = baseY;
+    this.matchedKey[0] = rot;
+    this.matchedKey[1] = phase;
+    this.matchedKey[2] = baseY;
     this.matchedEntries.set(this.matchedKey, entry);
     return entry;
   }

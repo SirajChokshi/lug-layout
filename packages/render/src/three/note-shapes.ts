@@ -64,7 +64,7 @@ export class NoteShapeLayer {
     );
     this.lines = new LineSegments(
       new BufferGeometry(),
-      new LineBasicNodeMaterial({ vertexColors: true, depthTest: false }),
+      new LineBasicNodeMaterial({ vertexColors: true, depthTest: false, transparent: true }),
     );
     for (const object of [this.fills, this.lines]) {
       object.matrixAutoUpdate = false;

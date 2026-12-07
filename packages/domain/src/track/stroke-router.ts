@@ -70,7 +70,16 @@ export type StrokeJoin =
   | { readonly kind: "exact"; readonly moves: ReadonlyArray<TrackMove> }
   | { readonly kind: "impossible" }
   | { readonly kind: "blocked"; readonly blocker: number }
-  | { readonly kind: "limit" };
+  | { readonly kind: "limit" }
+  | { readonly kind: "searching" };
+
+export type WholeClosure = (site: ClosureSite) => ClosureResult | null;
+
+export type SettledWholeClosure = (site: ClosureSite) => ClosureResult;
+
+export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching" }>;
+
+const SEARCHING: StrokeJoin = { kind: "searching" };
 
 const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const LOOKAHEAD_PIECES = 3;
@@ -250,7 +259,23 @@ export class StrokeRouter {
     followed: FollowedRun,
     goal: StrokeGoal,
     site: StrokeSite,
-    closeWhole: (site: ClosureSite) => ClosureResult,
+    closeWhole: SettledWholeClosure,
+  ): SettledStrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
+  ): StrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
   ): StrokeJoin {
     if (followed.joined) return { kind: "exact", moves: followed.moves };
     const { supportedPieces } = this.studlessScan(start, followed.moves, site, NO_OBSTACLE);
@@ -269,6 +294,10 @@ export class StrokeRouter {
       return last;
     }
     const joined = this.searchJoin(start, followed, goal, site, closeWhole, backoffFrom, backoffTo);
+    if (joined.kind === "searching") {
+      this.lastJoin = null;
+      return joined;
+    }
     this.lastJoin = joined;
     this.lastJoinStart = start;
     this.lastJoinMoves = followed.moves;
@@ -307,7 +336,7 @@ export class StrokeRouter {
     followed: FollowedRun,
     goal: StrokeGoal,
     site: StrokeSite,
-    closeWhole: (site: ClosureSite) => ClosureResult,
+    closeWhole: WholeClosure,
     backoffFrom: number,
     backoffTo: number,
   ): StrokeJoin {
@@ -355,6 +384,7 @@ export class StrokeRouter {
         startOwner: site.startOwner,
         goalOwner: goal.owner,
       });
+      if (whole === null) return SEARCHING;
       switch (whole.kind) {
         case "exact":
           return { kind: "exact", moves: runMoves(kit, whole.run) };

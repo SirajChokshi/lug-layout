@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-use brick_compile::lattice::{AxisPose, LatticeReceptor};
 use brick_compile::vehicle::PartFace;
-use brick_compile::wire;
+use brick_solid::lattice::{AxisPose, LatticeReceptor};
 
 use crate::frame::Request;
+use crate::wire;
 use brick_connect::{constants, FaceSection, Gender, SnapShape};
 
 const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;

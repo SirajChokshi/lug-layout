@@ -79,6 +79,27 @@ async function catalogOutlines(lod: string): Promise<ReadonlyMap<string, PlanOut
   return outlines;
 }
 
+const STUD_UP = { x: 1, y: 5, z: 9, base: 7 } as const;
+
+async function catalogUpwardStudBases(lod: string): Promise<ReadonlyMap<string, number[]>> {
+  const bases = new Map<string, number[]>();
+  for (const part of manifestOf(lod).catalogParts) {
+    const shape = decodedOrThrow(
+      decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
+      part.shape.file,
+    );
+    bases.set(
+      part.id,
+      shape.studs.flatMap(({ matrix }) =>
+        matrix[STUD_UP.x] === 0 && matrix[STUD_UP.z] === 0 && (matrix[STUD_UP.y] ?? 0) > 0
+          ? [matrix[STUD_UP.base] ?? 0]
+          : [],
+      ),
+    );
+  }
+  return bases;
+}
+
 function cross(a: PlanPoint, b: PlanPoint, c: PlanPoint): bigint {
   return (
     (BigInt(b[0]) - BigInt(a[0])) * (BigInt(c[1]) - BigInt(a[1])) -
@@ -395,10 +416,11 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     }
   });
 
-  it("hold each track piece's footprints at all 16 headings, its plan hull, its height range and its outline turned into its own frame, keeping each ring's exact area and dropping only rings that lie on one line and points that enclose nothing", async () => {
+  it("hold each track piece's footprints at all 16 headings, its plan hull, its height range, its outline turned into its own frame, keeping each ring's exact area and dropping only rings that lie on one line and points that enclose nothing, and, when its part has upward studs, the height its lowest ones stand at", async () => {
     const manifest = manifestOf(lod);
     const parts = new Map(manifest.parts.map((part) => [part.id, part]));
     const outlines = await catalogOutlines(lod);
+    const studBases = await catalogUpwardStudBases(lod);
     expect(manifest.trackShapes.map((shape) => shape.piece)).toEqual(
       manifest.trackCatalog.pieces.map((piece) => piece.id),
     );
@@ -411,7 +433,15 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
       if (!outline) throw new Error(`track part ${piece.part} has no plan outline`);
       const shape = manifest.trackShapes.find((entry) => entry.piece === piece.id);
       if (!shape) throw new Error(`track piece ${piece.id} has no track shape`);
-      const { outline: shipped, ...measured } = shape;
+      const { outline: shipped, studSurface, ...measured } = shape;
+      const bases = studBases.get(piece.part) ?? [];
+      expect({
+        surface: studSurface?.y ?? null,
+        flatRaisedRings: (studSurface?.above ?? []).filter(isOnOneLine).length,
+      }).toEqual({
+        surface: bases.length > 0 ? Math.min(...bases) : null,
+        flatRaisedRings: 0,
+      });
       expect(measured).toEqual({
         piece: piece.id,
         footprints: Array.from(headingFootprints(positions, piece.partFrame.headingHalfSteps)),
@@ -434,8 +464,8 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     async () => {
       const manifest = manifestOf(lod);
       const loaded = new Map<string, boolean | string>();
-      for (const part of manifest.catalogParts) {
-        loaded.set(part.id, decodedGlyph((await loader.loadPartShape(lod, part)).glyph));
+      for (const shape of await loader.loadPartShapes(lod, manifest.catalogParts)) {
+        loaded.set(shape.id, decodedGlyph(shape.glyph));
       }
       for (const entry of manifest.models) {
         loaded.set(

@@ -1,6 +1,78 @@
 {
   "format": "brr.shard",
   "placements": [
+    {
+      "color": 0,
+      "ref": "import:08b93fb662dd8197e0565744ff42b7091e5da8cf15ef8c98c7bc6e6e3798adc7",
+      "rot": 0,
+      "x": -860,
+      "yPlates": 0,
+      "z": 540
+    },
+    {
+      "color": 0,
+      "ref": "import:416e0bd0e6f25a090b676bae3688818758d810ed7b0f4ef7e02c2e6859215747",
+      "rot": 0,
+      "x": -100,
+      "yPlates": 0,
+      "z": 260
+    },
+    {
+      "color": 0,
+      "ref": "import:8f0721b51d7ed888b9c9a4a02d5a6420cca1d94fa0a487956be10cd40d96f178",
+      "rot": 0,
+      "x": -1340,
+      "yPlates": 0,
+      "z": 160
+    },
+    {
+      "color": 0,
+      "ref": "import:8f0721b51d7ed888b9c9a4a02d5a6420cca1d94fa0a487956be10cd40d96f178",
+      "rot": 0,
+      "x": -700,
+      "yPlates": 0,
+      "z": 300
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": -2100,
+      "yPlates": 0,
+      "z": 840
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": -1180,
+      "yPlates": 0,
+      "z": 380
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": -480,
+      "yPlates": 0,
+      "z": 460
+    },
+    {
+      "color": 0,
+      "ref": "import:b9b13f44e079218b75ab3458376d26cc9117c2051e11e9d27aa617de9397a7ed",
+      "rot": 0,
+      "x": -400,
+      "yPlates": 0,
+      "z": 640
+    },
+    {
+      "color": 0,
+      "ref": "import:b9b13f44e079218b75ab3458376d26cc9117c2051e11e9d27aa617de9397a7ed",
+      "rot": 0,
+      "x": -220,
+      "yPlates": 0,
+      "z": 520
+    },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -1920, "yPlates": 0, "z": 0 },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -1920, "yPlates": 0, "z": 640 },
     { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": -1280, "yPlates": 0, "z": 0 },

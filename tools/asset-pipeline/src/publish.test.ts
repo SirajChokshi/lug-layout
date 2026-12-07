@@ -1,10 +1,15 @@
 import { encodePng, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
-import { CONNECTIVITY_LICENSE, CONNECTOR_SOURCE, LIBRARY_PARTS_FORMAT } from "@brr/schema/bundle";
+import {
+  CONNECTIVITY_LICENSE,
+  CONNECTOR_SOURCE,
+  decodeCatalogPack,
+  LIBRARY_PARTS_FORMAT,
+} from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { deflateSync } from "node:zlib";
+import { deflateSync, gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   attachRollingDiagnostics,
@@ -387,6 +392,37 @@ function withModelGlyph(bytes: Buffer) {
   };
 }
 
+function withCatalogPart({ manifest, parts, files }: CompiledBundle): void {
+  const part = {
+    id: BRICK,
+    path: "parts/3001.dat",
+    role: "ground",
+    file: "3001.glb",
+    title: "Brick 2 x 4",
+    ldrawCategory: "Brick",
+    keywords: [],
+    author: "James Jessiman",
+    license: null,
+    bounds: origin,
+    colors: [16],
+    studs: 0,
+    triangles: 0,
+    vertices: 0,
+    glyph: { file: "3001.glyph" },
+  };
+  parts.push(part);
+  Object.assign(manifest, {
+    catalogParts: [{ ...part, shape: { file: "shape-ldraw_3001.json" } }],
+  });
+  const shape = { id: part.id, title: part.title, role: part.role, file: part.file };
+  files.set(part.file, glb(studGltf()));
+  files.set(part.glyph.file, emptyGlyph());
+  files.set(
+    "shape-ldraw_3001.json",
+    Buffer.from(JSON.stringify({ ...shape, bounds: origin, studs: [] })),
+  );
+}
+
 function withLibraryParts(colors: ReadonlyArray<number>) {
   return ({ manifest, files }: CompiledBundle) => {
     Object.assign(manifest, { libraryParts: { file: LIBRARY_PARTS } });
@@ -396,11 +432,19 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
       category: [0],
       keywords: [[]],
       rebrickable: ["3001"],
+      group: [0],
+      uses: [12],
       colorCount: [2],
       colors,
       inventoryCount: [3],
     };
-    const file = { format: LIBRARY_PARTS_FORMAT, sources: {}, categories: ["Brick"], parts };
+    const file = {
+      format: LIBRARY_PARTS_FORMAT,
+      sources: {},
+      categories: ["Brick"],
+      groups: ["Bricks"],
+      parts,
+    };
     files.set(LIBRARY_PARTS, Buffer.from(JSON.stringify(file)));
   };
 }
@@ -433,7 +477,7 @@ afterEach(async () => {
 
 describe("publishBundle", () => {
   it("publishes a bundle whose every key is declared", async () => {
-    await expect(publish(() => undefined)).resolves.toMatchObject({ published: { files: 12 } });
+    await expect(publish(() => undefined)).resolves.toMatchObject({ published: { files: 13 } });
   });
 
   it("points each connector index at the content-addressed record of its part", async () => {
@@ -457,7 +501,7 @@ describe("publishBundle", () => {
         index.licenses = [otherLicense];
         record.license = otherLicense;
       }),
-    ).resolves.toMatchObject({ published: { files: 12 } });
+    ).resolves.toMatchObject({ published: { files: 13 } });
   });
 
   it.each([
@@ -517,6 +561,24 @@ describe("publishBundle", () => {
         files: { [indexFile]: index, [recordFile]: await read(recordFile) },
       });
     }
+  });
+
+  it("packs every catalog part's shape and plan glyph, as published, into one gzipped content-addressed file the manifest names", async () => {
+    const { directory } = await publish(withCatalogPart);
+    const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
+    const [{ shape, glyph }] = manifest.catalogParts;
+    const packFile: string = manifest.catalogPack.file;
+    const pack = decodeCatalogPack(
+      new Uint8Array(gunzipSync(await readFile(join(directory, packFile)))),
+    );
+    const published = async (file: string) => new Uint8Array(await readFile(join(directory, file)));
+
+    expect(packFile).toMatch(/^catalog-pack\.[0-9a-f]{16}\.bin$/u);
+    expect(shape.file).toMatch(/^shape-ldraw_3001\.[0-9a-f]{16}\.json$/u);
+    expect(pack.ok && [...pack.value]).toEqual([
+      [shape.file, await published(shape.file)],
+      [glyph.file, await published(glyph.file)],
+    ]);
   });
 
   it("points every record at the content-addressed GLB of its parts", async () => {
@@ -626,7 +688,7 @@ describe("publishBundle", () => {
 
   it("publishes the section vocabulary byte for byte as its own content-addressed asset, which the manifest references with its SHA-256", async () => {
     const { directory, published } = await publish(withCompiler);
-    expect(published.files).toBe(13);
+    expect(published.files).toBe(14);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const { file, sha256 } = manifest.compiler.sectionVocabulary;
     expect(file).toMatch(/^section-vocabulary\.[0-9a-f]{16}\.json$/u);
@@ -746,7 +808,7 @@ describe("publishBundle", () => {
 
   it("publishes each thumbnail in thumb/ under its content address", async () => {
     const { directory, published } = await publish(withThumbnail(THUMBNAIL_PNG));
-    expect(published.files).toBe(13);
+    expect(published.files).toBe(14);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const [thumbnail] = manifest.thumbnails;
     expect(thumbnail.item).toBe("ldraw:3811@2");
@@ -756,7 +818,7 @@ describe("publishBundle", () => {
 
   it("publishes each model's plan glyph under its content address, which the manifest names", async () => {
     const { directory, published } = await publish(withModelGlyph(emptyGlyph()));
-    expect(published.files).toBe(13);
+    expect(published.files).toBe(14);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     const [model] = manifest.models;
     expect(model.glyph.file).toMatch(/^model-scene\.[0-9a-f]{16}\.glyph$/u);
@@ -765,7 +827,7 @@ describe("publishBundle", () => {
 
   it("publishes the library part index under its content address", async () => {
     const { directory, published } = await publish(withLibraryParts([4, 1]));
-    expect(published.files).toBe(13);
+    expect(published.files).toBe(14);
     const manifest = JSON.parse(await readFile(join(directory, MANIFEST_FILE), "utf8"));
     expect(manifest.libraryParts.file).toMatch(/^library-parts\.[0-9a-f]{16}\.json$/u);
     const index = JSON.parse(await readFile(join(directory, manifest.libraryParts.file), "utf8"));
