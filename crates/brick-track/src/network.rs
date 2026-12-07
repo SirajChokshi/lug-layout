@@ -1,0 +1,947 @@
+use brick_layout::units::STUD_LDU;
+use brick_layout::{LatticePose, QuarterTurn};
+use brick_math::zeta16::{
+    compose_pose16, connector_pose, normalize_heading, Pose16, Zeta16, COEFFICIENTS, HALF_TURN,
+    ORDER, ZERO,
+};
+use rustc_hash::FxHashMap;
+
+pub const WORLD_FRAME: u32 = 0;
+pub const NO_INSTANCE: u32 = u32::MAX;
+
+const NONE: u32 = u32::MAX;
+const HEADINGS: usize = ORDER as usize;
+const REAL_AXIS: usize = 0;
+const QUARTER_AXIS: usize = COEFFICIENTS / 2;
+const STEPS_PER_QUARTER_TURN: i64 = ORDER / 4;
+const STUD: i64 = STUD_LDU as i64;
+const NEAR_MISS_STUDS: i64 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Member {
+    pub owner: u32,
+    pub piece: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndPose {
+    pub pose: Pose16,
+    pub y_plates: i32,
+    pub frame: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PieceEnd {
+    pub pose: Pose16,
+    pub rise_plates: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldEnd {
+    pub pose: Pose16,
+    pub y_plates: i32,
+    pub instance: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndRef {
+    pub member: Member,
+    pub end: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mate {
+    pub held_end: u32,
+    pub owner: u32,
+    pub held_instance: u32,
+    pub instance: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub pose: LatticePose,
+    pub turns: u8,
+    pub cells: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkError {
+    MemberTwice(Member),
+    UnknownMember(Member),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkProbes {
+    pub slots_scanned: u32,
+    pub joins_proposed: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    position: Zeta16,
+    heading: u8,
+    y_plates: i32,
+    frame: u32,
+}
+
+impl Key {
+    fn of(end: &EndPose) -> Key {
+        Key {
+            position: end.pose.position,
+            heading: heading_index(end.pose.heading),
+            y_plates: end.y_plates,
+            frame: end.frame,
+        }
+    }
+
+    fn facing(self) -> Key {
+        Key {
+            heading: heading_index(i64::from(self.heading) + HALF_TURN),
+            ..self
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Holder {
+    member: Member,
+    end: u32,
+    instance: u32,
+    next: u32,
+}
+
+#[derive(Default)]
+pub struct HeldTrack {
+    ends: Vec<HeldEnd>,
+    turned: [Vec<Pose16>; 4],
+}
+
+impl HeldTrack {
+    pub fn new(ends: &[HeldEnd]) -> HeldTrack {
+        let mut held = HeldTrack::default();
+        held.hold(ends);
+        held
+    }
+
+    pub fn hold(&mut self, ends: &[HeldEnd]) {
+        self.ends.clear();
+        self.ends.extend_from_slice(ends);
+        for (turn, turned) in QuarterTurn::ALL.into_iter().zip(self.turned.iter_mut()) {
+            let frame = Pose16::new(ZERO, heading_of_turn(turn));
+            turned.clear();
+            turned.extend(ends.iter().map(|end| compose_pose16(&frame, &end.pose)));
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    fn placed(&self, end: usize, pose: LatticePose) -> Option<Key> {
+        let frame = lattice_frame(pose)?;
+        let held = self.ends[end];
+        let at = compose_pose16(&frame, &held.pose);
+        Some(Key::of(&EndPose {
+            pose: at,
+            y_plates: held.y_plates + pose.y_plates,
+            frame: WORLD_FRAME,
+        }))
+    }
+}
+
+pub fn heading_of_turn(turn: QuarterTurn) -> i64 {
+    normalize_heading(-i64::from(turn.index()) * STEPS_PER_QUARTER_TURN)
+}
+
+pub fn lattice_frame(pose: LatticePose) -> Option<Pose16> {
+    if pose.x % STUD_LDU != 0 || pose.z % STUD_LDU != 0 {
+        return None;
+    }
+    let mut position = ZERO;
+    position[REAL_AXIS] = i64::from(pose.x / STUD_LDU);
+    position[QUARTER_AXIS] = i64::from(pose.z / STUD_LDU);
+    Some(Pose16::new(position, heading_of_turn(pose.turn)))
+}
+
+pub fn piece_end(
+    owner_frame: &Pose16,
+    piece: &Pose16,
+    end: &PieceEnd,
+    y_plates: i32,
+    frame: u32,
+) -> EndPose {
+    EndPose {
+        pose: connector_pose(&compose_pose16(owner_frame, piece), &end.pose),
+        y_plates: y_plates + end.rise_plates,
+        frame,
+    }
+}
+
+fn heading_index(heading: i64) -> u8 {
+    u8::try_from(normalize_heading(heading)).unwrap_or(0)
+}
+
+#[derive(Default)]
+pub struct TrackNetwork {
+    index: FxHashMap<Key, u32>,
+    slot_key: Vec<Key>,
+    slot_count: Vec<u32>,
+    slot_head: Vec<u32>,
+    by_heading: [Vec<u32>; HEADINGS],
+    holders: Vec<Holder>,
+    free: u32,
+    members: FxHashMap<Member, Box<[u32]>>,
+    owners: FxHashMap<u32, Vec<u32>>,
+}
+
+impl TrackNetwork {
+    pub fn new() -> TrackNetwork {
+        TrackNetwork {
+            free: NONE,
+            ..TrackNetwork::default()
+        }
+    }
+
+    pub fn insert(
+        &mut self,
+        member: Member,
+        instance: u32,
+        ends: &[EndPose],
+    ) -> Result<(), NetworkError> {
+        if self.members.contains_key(&member) {
+            return Err(NetworkError::MemberTwice(member));
+        }
+        let mut slots = Vec::with_capacity(ends.len());
+        for (end, at) in ends.iter().enumerate() {
+            let slot = self.slot(Key::of(at));
+            let holder = self.allocate(Holder {
+                member,
+                end: u32::try_from(end).unwrap_or(NONE),
+                instance,
+                next: self.slot_head[slot as usize],
+            });
+            self.slot_head[slot as usize] = holder;
+            self.slot_count[slot as usize] += 1;
+            slots.push(slot);
+        }
+        self.members.insert(member, slots.into());
+        self.owners
+            .entry(member.owner)
+            .or_default()
+            .push(member.piece);
+        Ok(())
+    }
+
+    pub fn remove(&mut self, member: Member) -> Result<(), NetworkError> {
+        let slots = self
+            .members
+            .remove(&member)
+            .ok_or(NetworkError::UnknownMember(member))?;
+        for (end, &slot) in slots.iter().enumerate() {
+            self.unlink(slot, member, u32::try_from(end).unwrap_or(NONE));
+            self.slot_count[slot as usize] -= 1;
+        }
+        if let Some(pieces) = self.owners.get_mut(&member.owner) {
+            pieces.retain(|&piece| piece != member.piece);
+            if pieces.is_empty() {
+                self.owners.remove(&member.owner);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_owner(&mut self, owner: u32) -> usize {
+        let pieces = self.owners.get(&owner).cloned().unwrap_or_default();
+        for &piece in &pieces {
+            let _ = self.remove(Member { owner, piece });
+        }
+        pieces.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.index.clear();
+        self.slot_key.clear();
+        self.slot_count.clear();
+        self.slot_head.clear();
+        for bucket in &mut self.by_heading {
+            bucket.clear();
+        }
+        self.holders.clear();
+        self.free = NONE;
+        self.members.clear();
+        self.owners.clear();
+    }
+
+    pub fn member_count(&self) -> usize {
+        self.members.len()
+    }
+
+    pub fn contains(&self, member: Member) -> bool {
+        self.members.contains_key(&member)
+    }
+
+    pub fn partners(&self, member: Member, end: u32, out: &mut Vec<EndRef>) {
+        out.clear();
+        let Some(slots) = self.members.get(&member) else {
+            return;
+        };
+        let Some(&slot) = slots.get(end as usize) else {
+            return;
+        };
+        let facing = self.slot_key[slot as usize].facing();
+        let Some(&across) = self.index.get(&facing) else {
+            return;
+        };
+        self.each_holder(across, |holder| {
+            out.push(EndRef {
+                member: holder.member,
+                end: holder.end,
+            });
+        });
+    }
+
+    pub fn open_ends(&self, out: &mut Vec<EndRef>) {
+        out.clear();
+        let mut members: Vec<(&Member, &Box<[u32]>)> = self.members.iter().collect();
+        members.sort_unstable_by_key(|(member, _)| **member);
+        for (member, slots) in members {
+            for (end, &slot) in slots.iter().enumerate() {
+                if self.is_open(slot, None) {
+                    out.push(EndRef {
+                        member: *member,
+                        end: u32::try_from(end).unwrap_or(NONE),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn joins(&self) -> usize {
+        let mut pairs = 0;
+        for (slot, key) in self.slot_key.iter().enumerate() {
+            let here = self.slot_count[slot] as usize;
+            if here == 0 || key.heading >= u8::try_from(HALF_TURN).unwrap_or(0) {
+                continue;
+            }
+            if let Some(&across) = self.index.get(&key.facing()) {
+                pairs += here * self.slot_count[across as usize] as usize;
+            }
+        }
+        pairs
+    }
+
+    pub fn propose(
+        &self,
+        held: &HeldTrack,
+        window: Window,
+        except: Option<u32>,
+        out: &mut Vec<LatticePose>,
+        probes: &mut NetworkProbes,
+    ) {
+        let reach = i64::from(window.cells) * STUD + NEAR_MISS_STUDS * STUD;
+        let reach_squared = reach * reach;
+        let wx = i64::from(window.pose.x);
+        let wz = i64::from(window.pose.z);
+        for t in 0..window.turns {
+            let turn = window.pose.turn.then(QuarterTurn::ALL[usize::from(t % 4)]);
+            let turned = &held.turned[usize::from(turn.index())];
+            for (end, at) in turned.iter().enumerate() {
+                let facing = heading_index(at.heading + HALF_TURN);
+                for &slot in &self.by_heading[usize::from(facing)] {
+                    probes.slots_scanned += 1;
+                    if self.live_except(slot, except) == 0 {
+                        continue;
+                    }
+                    let key = self.slot_key[slot as usize];
+                    let Some((x, z)) = studs_between(&key.position, &at.position) else {
+                        continue;
+                    };
+                    let dx = x * STUD - wx;
+                    let dz = z * STUD - wz;
+                    if dx * dx + dz * dz > reach_squared || !self.is_open(slot, except) {
+                        continue;
+                    }
+                    let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
+                        continue;
+                    };
+                    probes.joins_proposed += 1;
+                    out.push(LatticePose::new(
+                        x,
+                        z,
+                        key.y_plates - held.ends[end].y_plates,
+                        turn,
+                    ));
+                }
+            }
+        }
+    }
+
+    pub fn count(&self, held: &HeldTrack, pose: LatticePose, except: Option<u32>) -> u32 {
+        let mut n = 0;
+        for end in 0..held.len() {
+            if let Some(across) = self.joinable(held, end, pose, except) {
+                n += self.live_except(across, except);
+            }
+        }
+        n
+    }
+
+    pub fn mates(
+        &self,
+        held: &HeldTrack,
+        pose: LatticePose,
+        except: Option<u32>,
+        out: &mut Vec<Mate>,
+    ) {
+        out.clear();
+        for end in 0..held.len() {
+            let Some(across) = self.joinable(held, end, pose, except) else {
+                continue;
+            };
+            let held_instance = held.ends[end].instance;
+            self.each_holder(across, |holder| {
+                if Some(holder.member.owner) == except {
+                    return;
+                }
+                out.push(Mate {
+                    held_end: u32::try_from(end).unwrap_or(NONE),
+                    owner: holder.member.owner,
+                    held_instance,
+                    instance: holder.instance,
+                });
+            });
+        }
+    }
+
+    pub fn joins_part(
+        &self,
+        held: &HeldTrack,
+        pose: LatticePose,
+        except: Option<u32>,
+        instance: u32,
+        partner: u32,
+        partner_instance: u32,
+    ) -> bool {
+        (0..held.len()).any(|end| {
+            if held.ends[end].instance != instance || Some(partner) == except {
+                return false;
+            }
+            let Some(across) = self.joinable(held, end, pose, except) else {
+                return false;
+            };
+            let mut found = false;
+            self.each_holder(across, |holder| {
+                found |= holder.member.owner == partner && holder.instance == partner_instance;
+            });
+            found
+        })
+    }
+
+    fn joinable(
+        &self,
+        held: &HeldTrack,
+        end: usize,
+        pose: LatticePose,
+        except: Option<u32>,
+    ) -> Option<u32> {
+        let key = held.placed(end, pose)?;
+        if self.live_at(&key, except) > 0 {
+            return None;
+        }
+        let across = *self.index.get(&key.facing())?;
+        (self.live_except(across, except) > 0).then_some(across)
+    }
+
+    fn live_except(&self, slot: u32, except: Option<u32>) -> u32 {
+        let mut live = self.slot_count[slot as usize];
+        if let Some(owner) = except {
+            self.each_holder(slot, |holder| {
+                if holder.member.owner == owner {
+                    live -= 1;
+                }
+            });
+        }
+        live
+    }
+
+    fn live_at(&self, key: &Key, except: Option<u32>) -> u32 {
+        self.index
+            .get(key)
+            .map_or(0, |&slot| self.live_except(slot, except))
+    }
+
+    fn is_open(&self, slot: u32, except: Option<u32>) -> bool {
+        self.live_at(&self.slot_key[slot as usize].facing(), except) == 0
+    }
+
+    fn each_holder(&self, slot: u32, mut visit: impl FnMut(&Holder)) {
+        let mut at = self.slot_head[slot as usize];
+        while at != NONE {
+            let holder = &self.holders[at as usize];
+            visit(holder);
+            at = holder.next;
+        }
+    }
+
+    fn slot(&mut self, key: Key) -> u32 {
+        if let Some(&slot) = self.index.get(&key) {
+            return slot;
+        }
+        let slot = u32::try_from(self.slot_key.len()).unwrap_or(NONE);
+        self.slot_key.push(key);
+        self.slot_count.push(0);
+        self.slot_head.push(NONE);
+        if key.frame == WORLD_FRAME {
+            self.by_heading[usize::from(key.heading)].push(slot);
+        }
+        self.index.insert(key, slot);
+        slot
+    }
+
+    fn allocate(&mut self, holder: Holder) -> u32 {
+        if self.free != NONE {
+            let at = self.free;
+            self.free = self.holders[at as usize].next;
+            self.holders[at as usize] = holder;
+            return at;
+        }
+        self.holders.push(holder);
+        u32::try_from(self.holders.len() - 1).unwrap_or(NONE)
+    }
+
+    fn unlink(&mut self, slot: u32, member: Member, end: u32) {
+        let mut previous = NONE;
+        let mut at = self.slot_head[slot as usize];
+        while at != NONE {
+            let holder = self.holders[at as usize];
+            if holder.member == member && holder.end == end {
+                if previous == NONE {
+                    self.slot_head[slot as usize] = holder.next;
+                } else {
+                    self.holders[previous as usize].next = holder.next;
+                }
+                self.holders[at as usize].next = self.free;
+                self.free = at;
+                return;
+            }
+            previous = at;
+            at = holder.next;
+        }
+    }
+}
+
+fn studs_between(to: &Zeta16, from: &Zeta16) -> Option<(i64, i64)> {
+    for k in 0..COEFFICIENTS {
+        if k != REAL_AXIS && k != QUARTER_AXIS && to[k] != from[k] {
+            return None;
+        }
+    }
+    Some((
+        to[REAL_AXIS] - from[REAL_AXIS],
+        to[QUARTER_AXIS] - from[QUARTER_AXIS],
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brick_math::zeta16::{attach_pose16, inverse_pose16, poses_join16};
+
+    const STRAIGHT: [PieceEnd; 2] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [-8, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [8, 0, 0, 0, 0, 0, 0, 0],
+                heading: 0,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    const CURVE: [PieceEnd; 2] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 40, -40, 0, 0, 0],
+                heading: 15,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    fn laid(placement: Pose16, ends: &[PieceEnd]) -> Vec<EndPose> {
+        ends.iter()
+            .map(|end| piece_end(&Pose16::IDENTITY, &placement, end, 0, WORLD_FRAME))
+            .collect()
+    }
+
+    fn after(previous: &[EndPose], ends: &[PieceEnd]) -> Pose16 {
+        let target = previous[1].pose;
+        attach_pose16(&ends[0].pose, &target)
+    }
+
+    fn held_from(ends: &[EndPose]) -> HeldTrack {
+        HeldTrack::new(
+            &ends
+                .iter()
+                .enumerate()
+                .map(|(k, end)| HeldEnd {
+                    pose: end.pose,
+                    y_plates: end.y_plates,
+                    instance: u32::try_from(k).unwrap_or(0),
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn a_straight_attached_to_another_joins_it_and_leaves_two_open_ends() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 1, piece: 1 }, 0, &second)
+            .unwrap();
+        let mut open = Vec::new();
+        network.open_ends(&mut open);
+        let mut partners = Vec::new();
+        network.partners(Member { owner: 1, piece: 0 }, 1, &mut partners);
+
+        assert!(poses_join16(&first[1].pose, &second[0].pose));
+        assert_eq!(network.joins(), 1);
+        assert_eq!(
+            open,
+            [
+                EndRef {
+                    member: Member { owner: 1, piece: 0 },
+                    end: 0
+                },
+                EndRef {
+                    member: Member { owner: 1, piece: 1 },
+                    end: 1
+                },
+            ]
+        );
+        assert_eq!(
+            partners,
+            [EndRef {
+                member: Member { owner: 1, piece: 1 },
+                end: 0
+            }]
+        );
+    }
+
+    #[test]
+    fn sixteen_curves_close_a_circle_with_no_open_end_whoever_owns_each_piece() {
+        let mut network = TrackNetwork::new();
+        let mut placement = Pose16::IDENTITY;
+        for k in 0..16u32 {
+            let ends = laid(placement, &CURVE);
+            network
+                .insert(
+                    Member {
+                        owner: k % 3,
+                        piece: k,
+                    },
+                    k,
+                    &ends,
+                )
+                .unwrap();
+            placement = after(&ends, &CURVE);
+        }
+        let mut open = Vec::new();
+        network.open_ends(&mut open);
+
+        assert_eq!(placement, Pose16::IDENTITY);
+        assert_eq!(network.joins(), 16);
+        assert!(open.is_empty());
+    }
+
+    #[test]
+    fn ends_at_the_same_place_but_another_height_or_frame_never_join() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let mut raised = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        for end in &mut raised {
+            end.y_plates = 1;
+        }
+        let mut framed = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        for end in &mut framed {
+            end.frame = 7;
+        }
+        network
+            .insert(Member { owner: 0, piece: 0 }, 0, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 0, piece: 1 }, 0, &raised)
+            .unwrap();
+        network
+            .insert(Member { owner: 0, piece: 2 }, 0, &framed)
+            .unwrap();
+
+        assert_eq!(network.joins(), 0);
+    }
+
+    #[test]
+    fn removing_a_member_or_an_owner_takes_exactly_its_ends_out() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        let third = laid(after(&second, &STRAIGHT), &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &second)
+            .unwrap();
+        network
+            .insert(Member { owner: 2, piece: 1 }, 0, &third)
+            .unwrap();
+
+        assert_eq!(
+            network.insert(Member { owner: 2, piece: 1 }, 0, &third),
+            Err(NetworkError::MemberTwice(Member { owner: 2, piece: 1 }))
+        );
+        assert_eq!(network.joins(), 2);
+        network.remove(Member { owner: 2, piece: 0 }).unwrap();
+        assert_eq!(network.joins(), 0);
+        assert_eq!(
+            network.remove(Member { owner: 2, piece: 0 }),
+            Err(NetworkError::UnknownMember(Member { owner: 2, piece: 0 }))
+        );
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &second)
+            .unwrap();
+        assert_eq!(network.remove_owner(2), 2);
+        assert_eq!(network.member_count(), 1);
+        assert_eq!(network.joins(), 0);
+    }
+
+    #[test]
+    fn a_held_straight_is_proposed_exactly_where_its_end_meets_an_open_end_and_counts_one_joint() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 9, piece: 0 }, 4, &first)
+            .unwrap();
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let mut out = Vec::new();
+        let mut probes = NetworkProbes::default();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(300, 20, 0, QuarterTurn::R0),
+                turns: 1,
+                cells: 2,
+            },
+            None,
+            &mut out,
+            &mut probes,
+        );
+        let mut mates = Vec::new();
+        network.mates(
+            &held,
+            LatticePose::new(320, 0, 0, QuarterTurn::R0),
+            None,
+            &mut mates,
+        );
+
+        assert_eq!(out, [LatticePose::new(320, 0, 0, QuarterTurn::R0)]);
+        assert_eq!(network.count(&held, out[0], None), 1);
+        assert_eq!(
+            network.count(&held, LatticePose::new(300, 0, 0, QuarterTurn::R0), None),
+            0
+        );
+        assert_eq!(
+            mates,
+            [Mate {
+                held_end: 0,
+                owner: 9,
+                held_instance: 0,
+                instance: 4
+            }]
+        );
+        assert!(network.joins_part(&held, out[0], None, 0, 9, 4));
+        assert!(!network.joins_part(&held, out[0], None, 1, 9, 4));
+    }
+
+    #[test]
+    fn a_held_end_never_joins_an_end_another_piece_already_joins() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 1, piece: 1 }, 0, &second)
+            .unwrap();
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let mut out = Vec::new();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(320, 0, 0, QuarterTurn::R0),
+                turns: 1,
+                cells: 1,
+            },
+            None,
+            &mut out,
+            &mut NetworkProbes::default(),
+        );
+
+        assert!(out.is_empty());
+        assert_eq!(
+            network.count(&held, LatticePose::new(320, 0, 0, QuarterTurn::R0), None),
+            0
+        );
+    }
+
+    #[test]
+    fn a_placed_model_asked_about_in_place_sees_its_partners_past_its_own_ends() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        let second = laid(after(&first, &STRAIGHT), &STRAIGHT);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 3, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &second)
+            .unwrap();
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let at = LatticePose::new(320, 0, 0, QuarterTurn::R0);
+        let mut mates = Vec::new();
+        network.mates(&held, at, Some(2), &mut mates);
+
+        assert_eq!(network.count(&held, at, None), 0);
+        assert_eq!(network.count(&held, at, Some(2)), 1);
+        assert_eq!(
+            mates,
+            [Mate {
+                held_end: 0,
+                owner: 1,
+                held_instance: 0,
+                instance: 3
+            }]
+        );
+        assert!(network.joins_part(&held, at, Some(2), 0, 1, 3));
+        assert!(!network.joins_part(&held, at, Some(1), 0, 1, 3));
+    }
+
+    #[test]
+    fn a_held_end_is_proposed_only_within_the_window_and_only_on_whole_studs() {
+        let mut network = TrackNetwork::new();
+        let curve = laid(Pose16::IDENTITY, &CURVE);
+        network
+            .insert(Member { owner: 3, piece: 0 }, 0, &curve)
+            .unwrap();
+        let held = held_from(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let mut out = Vec::new();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+                turns: 4,
+                cells: 64,
+            },
+            None,
+            &mut out,
+            &mut NetworkProbes::default(),
+        );
+
+        assert_eq!(
+            out,
+            [
+                LatticePose::new(-160, 0, 0, QuarterTurn::R0),
+                LatticePose::new(-160, 0, 0, QuarterTurn::R180),
+            ]
+        );
+        let mut far = Vec::new();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(2000, 0, 0, QuarterTurn::R0),
+                turns: 4,
+                cells: 2,
+            },
+            None,
+            &mut far,
+            &mut NetworkProbes::default(),
+        );
+        assert!(far.is_empty());
+    }
+
+    #[test]
+    fn a_model_piece_is_placed_through_its_lattice_frame_as_the_pose_ops_compose_it() {
+        let pose = LatticePose::new(40, -60, 2, QuarterTurn::R90);
+        let frame = lattice_frame(pose).unwrap();
+        let piece = Pose16::new([3, 0, 0, 0, 1, 0, 0, 0], 4);
+        let end = piece_end(&frame, &piece, &STRAIGHT[1], pose.y_plates, WORLD_FRAME);
+
+        assert_eq!(frame, Pose16::new([2, 0, 0, 0, -3, 0, 0, 0], 12));
+        assert_eq!(
+            end.pose,
+            compose_pose16(&compose_pose16(&frame, &piece), &STRAIGHT[1].pose)
+        );
+        assert_eq!(
+            compose_pose16(&inverse_pose16(&frame), &end.pose),
+            compose_pose16(&piece, &STRAIGHT[1].pose)
+        );
+        assert_eq!(end.y_plates, 2);
+        assert_eq!(
+            lattice_frame(LatticePose::new(10, 0, 0, QuarterTurn::R0)),
+            None
+        );
+    }
+
+    fn held_ends(ends: &[EndPose]) -> Vec<HeldEnd> {
+        ends.iter()
+            .enumerate()
+            .map(|(k, end)| HeldEnd {
+                pose: end.pose,
+                y_plates: end.y_plates,
+                instance: u32::try_from(k).unwrap_or(0),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn holding_another_model_and_back_refills_the_held_buffers_in_place() {
+        let straight = held_ends(&laid(Pose16::IDENTITY, &STRAIGHT));
+        let curve = held_ends(&laid(Pose16::IDENTITY, &CURVE));
+        let buffers = |held: &HeldTrack| {
+            (
+                held.ends.as_ptr(),
+                held.turned.each_ref().map(|turned| turned.as_ptr()),
+            )
+        };
+        let mut held = HeldTrack::new(&straight);
+        let first = buffers(&held);
+        held.hold(&curve);
+        held.hold(&straight);
+        let fresh = HeldTrack::new(&straight);
+
+        assert_eq!(buffers(&held), first);
+        assert_eq!(held.ends, fresh.ends);
+        assert_eq!(held.turned, fresh.turned);
+    }
+}

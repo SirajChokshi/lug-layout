@@ -52,6 +52,7 @@ import type { ILayerService } from "./layers/layer-service.ts";
 import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
 import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import type { ITrackNetwork } from "./layout/track-network.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -167,6 +168,8 @@ export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symb
 export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
   "brr.client.LayoutKernelInstaller",
 );
+export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
+  Symbol.for("brr.client.TrackNetwork");
 export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
   "brr.client.ConnectorSnap",
 );

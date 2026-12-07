@@ -3,6 +3,7 @@ import type {
   ILayoutKernelInstaller,
   LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
+import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -218,6 +219,7 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
+  TRACK_NETWORK,
   PLACEMENT_SEARCH,
   RAIL_YARD,
   TALLEST_TRAIN,
@@ -334,7 +336,7 @@ import {
   END_PICK_FLOOR_LDU,
   NO_SEAT_PIECES,
   thirdPartyRefusal,
-  type LaidConnectorSet,
+  type LatticeStudSet,
   type RaisedPiece,
   type SeatPiece,
   type SolidRects,
@@ -1466,7 +1468,7 @@ function markerBox(segment: RoadEdgeSegment): EdgeMarker["box"] {
 }
 const REFUSED_SEAT_LIFT_LDU = BRICK_LDU;
 const NO_LAID_ENDS: ReadonlyArray<TrackEnd> = [];
-const NO_LAID_SETS: ReadonlyArray<LaidConnectorSet> = [];
+const NO_LAID_SETS: ReadonlyArray<LatticeStudSet> = [];
 const NO_END_TARGETS: ReadonlyArray<number> = [];
 
 function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
@@ -1475,16 +1477,10 @@ function sameNumbers(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolea
 
 const HIGHEST_LAID_OWNER = (1 << 30) - 1;
 const NO_TRACK_ENDS: ReadonlyArray<never> = [];
-const NO_PARTS: ReadonlyArray<never> = [];
 const ONE_PART: PartInstances = {
   count: 1,
   partIndex: [0],
   matrices: Float64Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0),
-};
-const NO_PART_INSTANCES: PartInstances = {
-  count: 0,
-  partIndex: new Int32Array(0),
-  matrices: new Float64Array(0),
 };
 
 interface FixedLaidSet {
@@ -1502,7 +1498,7 @@ const NO_LAID_SUPPORTS: ReadonlyArray<LaidSupport> = [];
 
 interface CarriedLaid {
   readonly exempt: ReadonlySet<PlacedModel>;
-  readonly sets: ReadonlyArray<LaidConnectorSet> | null;
+  readonly sets: ReadonlyArray<LatticeStudSet> | null;
   readonly supports: ReadonlyArray<LaidSupport>;
   readonly tables: Map<string, ModelConnectors | null>;
 }
@@ -3188,7 +3184,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly laidSets = new Map<string, FixedLaidSet>();
-  private syncedLaidSets: ReadonlyArray<LaidConnectorSet> | null = null;
+  private syncedLaidSets: ReadonlyArray<LatticeStudSet> | null = null;
   private nextLaidOwner = HIGHEST_LAID_OWNER;
   private readonly freeLaidOwners: number[] = [];
   private readonly carriedLaid = new WeakMap<ReadonlyArray<PieceMember>, CarriedLaid>();
@@ -3369,6 +3365,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(HOLE_PINS) private readonly holePins: IHolePins,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
@@ -3761,7 +3758,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async installLayoutModule(): Promise<void> {
-    this.update({ engine: { layout: await this.layoutKernel.install() } });
+    const layout = await this.layoutKernel.install();
+    const kernel = this.layoutKernel.kernel;
+    if (kernel) this.trackNetwork.useKernel(kernel);
+    else this.trackNetwork.withoutKernel();
+    this.update({ engine: { layout } });
     if (this.tracks.holding()) {
       this.showHeldPiece();
       return;
@@ -4404,8 +4405,8 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private syncLaidTrack(moving: ReadonlySet<number> = NO_TRACK_SKIP.moving): void {
-    const sets = this.trackWorld.drawing()?.laidConnectorSets(moving) ?? NO_LAID_SETS;
+  private syncLaidTrack(): void {
+    const sets = this.trackWorld.drawing()?.laidConnectorSets() ?? NO_LAID_SETS;
     if (sets === this.syncedLaidSets) return;
     this.syncedLaidSets = sets;
     const wanted = new Set(sets.map((set) => set.key));
@@ -4423,8 +4424,8 @@ export class Editor implements IEditor, IEditedWorld {
     for (const set of sets) {
       if (this.laidSets.has(set.key)) continue;
       const owner = this.takeLaidOwner();
-      this.search.insertFixed(owner, this.laidSetModel(set));
-      const supports = set.kind === "studs" ? set.box : null;
+      this.search.insertFixed(owner, this.studSetModel(set.table));
+      const supports = set.box;
       this.laidSets.set(set.key, { owner, supports });
       if (supports) {
         this.facts.noteSupportChanged(supports);
@@ -4444,19 +4445,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   private studSetModel(table: ConnectorTable): ModelConnectors {
     return this.search.model([table], ONE_PART, NO_TRACK_ENDS);
-  }
-
-  private laidSetModel(set: LaidConnectorSet): ModelConnectors {
-    switch (set.kind) {
-      case "studs":
-        return this.studSetModel(set.table);
-      case "ends":
-        return this.search.model(NO_PARTS, NO_PART_INSTANCES, set.ends);
-      default: {
-        const unhandled: never = set;
-        throw new Error(`unhandled laid connector set ${String(unhandled)}`);
-      }
-    }
   }
 
   private syncTrackBridges(): void {
@@ -5797,6 +5785,7 @@ export class Editor implements IEditor, IEditedWorld {
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
+      withoutLaid: (pieces, during) => this.trackWorld.withoutLaid(pieces, during),
       neighbourhood: () => ({
         ldu: this.assistLdu,
         cells: cellsWithin(this.assistLdu),
@@ -10611,6 +10600,7 @@ export class Editor implements IEditor, IEditedWorld {
       connected: this.connectedOf(frame.placeable),
       mode: this.placementMode(),
       withheld: this.heldSearchIds(held.exempt),
+      movingPieces: held.trackSkip.moving,
     };
   }
 
@@ -10719,9 +10709,11 @@ export class Editor implements IEditor, IEditedWorld {
       turns: 1,
     };
     const poses = this.groupJoinPoses;
-    this.syncLaidTrack(held.trackSkip.moving);
-    this.search.withdrawn(this.heldSearchIds(held.exempt), () =>
-      this.search.rankTrackJoins(track, window, poses),
+    this.syncLaidTrack();
+    this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
+      this.search.withdrawn(this.heldSearchIds(held.exempt), () =>
+        this.search.rankTrackJoins(track, window, poses),
+      ),
     );
     let tried = 0;
     for (let i = 0; i < poses.count && tried < GROUP_JOIN_TRIES; i++) {
@@ -10750,12 +10742,14 @@ export class Editor implements IEditor, IEditedWorld {
       }));
       this.showJoinTargets(drawing.openEndsJoining(ends, held.trackSkip.moving));
     }
-    this.syncLaidTrack(held.trackSkip.moving);
+    this.syncLaidTrack();
     const pose = { x: shift.dx, z: shift.dz, yPlates: rise, rot: 0 };
-    return this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
-      this.search.evaluate(track, pose, this.groupJoinMates);
-      return this.groupJoinMates.count;
-    });
+    return this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
+      this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
+        this.search.evaluate(track, pose, this.groupJoinMates);
+        return this.groupJoinMates.count;
+      }),
+    );
   }
 
   private withSelectionPinned(during: () => void): void {
@@ -11495,16 +11489,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private groupRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
-    this.syncLaidTrack(edit.trackSkip.moving);
+    this.syncLaidTrack();
     this.refusalEdit = edit;
     this.refusalTargets = placed;
     try {
-      return this.withLaidSupportsMoved(edit, placed.piecePoses, this.refusalWithdrawn);
+      return this.trackWorld.withoutLaid(edit.trackSkip.moving, this.refusalWithoutLaid);
     } finally {
       this.refusalEdit = null;
       this.refusalTargets = null;
     }
   }
+
+  private readonly refusalWithoutLaid = (): RefusedClick | null => {
+    const edit = this.refusalEdit;
+    const placed = this.refusalTargets;
+    if (edit === null || placed === null) return null;
+    return this.withLaidSupportsMoved(edit, placed.piecePoses, this.refusalWithdrawn);
+  };
 
   private withLaidSupportsMoved<T>(
     edit: GroupEdit,

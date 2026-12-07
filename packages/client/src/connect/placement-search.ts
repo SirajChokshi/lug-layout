@@ -27,12 +27,14 @@ import {
 } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import { inject, injectable } from "inversify";
+import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   HOLE_PINS,
   SNAP_MATING,
   STUD_CLEARANCE,
+  TRACK_NETWORK,
 } from "../tokens.ts";
 import type { IHoleWorld } from "../edit/hole-pins.ts";
 import {
@@ -441,7 +443,11 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
     @inject(HOLE_PINS) private readonly holes: IHoleWorld,
     @inject(BODY_INDEX) private readonly bodies: IBodyIndex,
+    @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
   ) {
+    trackNetwork.onLaidChange(() => {
+      this.edits++;
+    });
     this.exemptions = new LiveExemptions(
       () => this.moving,
       () => this.withheld,

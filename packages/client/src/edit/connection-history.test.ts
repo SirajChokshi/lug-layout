@@ -163,11 +163,12 @@ function unstartedHolesOf(editor: Editor): HolePins {
 
 function freshSearchOf(editor: Editor): PlacementSearch {
   const mating = keptSearchOf(editor)["mating"];
+  const network = editor["trackNetwork"];
   const solver = new ConnectionSolver(
     solverFinders(
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
-      new TrackEndFinder(),
+      new TrackEndFinder(network),
     ),
   );
   const fresh = new PlacementSearch(
@@ -176,6 +177,7 @@ function freshSearchOf(editor: Editor): PlacementSearch {
     new StudClearance(mating),
     unstartedHolesOf(editor),
     new TsBodyIndex(),
+    network,
   );
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);
