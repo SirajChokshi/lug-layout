@@ -72,7 +72,11 @@ import {
   modelEnd,
   ProposalProgress,
   NOTHING_BESIDE,
+  NO_EDGE,
+  RAIL_SPOT_FLOATS,
   RoadNetwork,
+  SPOT_EDGE,
+  SPOT_OFFSET,
   levelCrossings,
   type CrossingTrack,
   type RoadSurroundings,
@@ -103,6 +107,7 @@ import {
   rot90Sin,
   subtractExactRational,
   zeta16,
+  UNROUNDED_TOLERANCE_LDU,
   zeta16ToStuds,
   ZETA16_ZERO,
 } from "@brr/math";
@@ -176,6 +181,7 @@ import {
 import { canvasKey } from "../commands/canvas-key.ts";
 import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
+import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
@@ -242,6 +248,7 @@ import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
+import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
   importerWithArchivedFiles,
   InThreadModelImporter,
@@ -281,7 +288,7 @@ import {
 } from "../plan/plan-verdict.ts";
 import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { onePixelGlyph } from "./plan-scene.test-support.ts";
-import type { TrackEndView, TrackRouteView } from "./track-drawing.ts";
+import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
 import { posedBox } from "./placed-chunks.ts";
@@ -8213,6 +8220,166 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
     },
     run: { status: "refused", headline: "Run Play", detail: "no track is laid" },
   });
+}, 120_000);
+
+it("says what a gesture did or why it didn't: a table moved out from under a model, a typed move to where the selection is or off the world, a refused click, a click with Draw track, and the piece that closes a loop", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 320, 320);
+  const label = selectAt(editor, backend, 320, 320)?.label ?? "";
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  const table = plans.plans().find((plan) => plan.id === planId)?.footprint.tables[0]?.name ?? "";
+  plans.placeTable(planId, tableId, { minX: 2560, minZ: 0, maxX: 3840, maxZ: 640 });
+  const tableMoved = saidLast(outcomes);
+
+  selectAt(editor, backend, 320, 320);
+  const here = editor.snapshot().selection?.pivotStuds ?? { x: 0, z: 0 };
+  editor.moveSelectionTo(here.x, here.z, 0);
+  const typedHere = saidLast(outcomes);
+  editor.moveSelectionTo(2 ** 40, here.z, 0);
+  const typedOffWorld = saidLast(outcomes);
+  const refusedClick = await place(BASEPLATE, 320, 320);
+  const clickRefused = saidLast(outcomes);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(-3200, -3200);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  editor.dragEnd(0, 0, 0);
+  const trackClick = saidLast(outcomes);
+  editor.chooseItem(null);
+  drawOval(editor, backend);
+  const closed = saidLast(outcomes);
+
+  expect(label).not.toBe("");
+  expect(refusedClick.placements).toBe(1);
+  expect({ tableMoved, typedHere, typedOffWorld, clickRefused, trackClick, closed }).toEqual({
+    tableMoved: {
+      status: "applied",
+      headline: `Moved ${table}`,
+      detail: `${label} no longer stands on a table`,
+    },
+    typedHere: {
+      status: "no-change",
+      headline: "Move to",
+      detail: "the selection is already there",
+    },
+    typedOffWorld: {
+      status: "refused",
+      headline: "Move to",
+      detail: "that's outside the world's range",
+    },
+    clickRefused: {
+      status: "refused",
+      headline: `Place ${label}`,
+      detail: refusedClick.reason,
+    },
+    trackClick: {
+      status: "no-change",
+      headline: "Draw track",
+      detail: "drag across the table to lay track, or click an open end's arrow to extend it",
+    },
+    closed: {
+      status: "applied",
+      headline: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+      detail: null,
+    },
+  });
+}, 120_000);
+
+function appliedSaying(headline: string) {
+  return { status: "applied", headline, detail: null };
+}
+
+it("says what each table tool gesture did to its own table: a move from inside it moved it, an edge or corner drag resized it, an edge dragged past the opposite edge resized it on the other side even where the plan grows to hold it, and a turn turned it", async () => {
+  const { container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const wide = 48 * STUD_LDU;
+  const deep = 32 * STUD_LDU;
+  const step = 16 * STUD_LDU;
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: wide, maxZ: deep });
+  plans.drawTable({ minX: wide, minZ: 0, maxX: 2 * wide, maxZ: deep });
+  const [first, second] = plans.plans().find((plan) => plan.id === planId)?.footprint.tables ?? [];
+  const tool = new TableTool(plans, 0);
+  const near = STUD_LDU;
+  const surfaces = () => plans.regionView(planId).tables.map(({ surface }) => surface);
+  const outcome = () => ({ said: saidLast(outcomes), surfaces: surfaces() });
+  const drag = (from: readonly [number, number], to: readonly [number, number]) => {
+    tool.hoverAt(...from, near);
+    tool.begin(...from, near);
+    tool.move(...to);
+    tool.end();
+    return outcome();
+  };
+
+  const moved = drag([1.5 * wide, deep / 2], [1.5 * wide + step, deep / 2]);
+  const edgeResized = drag([2 * wide + step - 1, deep / 2], [2 * wide + 2 * step, deep / 2]);
+  const cornerResized = drag([2 * wide + 2 * step, deep], [2 * wide + 2 * step, deep + step]);
+  const flipped = drag([wide - 1, deep / 2], [-step - 1, deep / 2]);
+  tool.hoverAt(-step / 2, deep / 2, near);
+  tool.turn();
+  const turned = outcome();
+
+  const secondAfterResizes = {
+    minX: wide + step,
+    minZ: 0,
+    maxX: 2 * wide + 2 * step,
+    maxZ: deep + step,
+  };
+  expect({ moved, edgeResized, cornerResized, flipped, turned }).toEqual({
+    moved: {
+      said: appliedSaying(`Moved ${second?.name}`),
+      surfaces: [
+        { minX: 0, minZ: 0, maxX: wide, maxZ: deep },
+        { minX: wide + step, minZ: 0, maxX: 2 * wide + step, maxZ: deep },
+      ],
+    },
+    edgeResized: {
+      said: appliedSaying(`Resized ${second?.name}`),
+      surfaces: [
+        { minX: 0, minZ: 0, maxX: wide, maxZ: deep },
+        { minX: wide + step, minZ: 0, maxX: 2 * wide + 2 * step, maxZ: deep },
+      ],
+    },
+    cornerResized: {
+      said: appliedSaying(`Resized ${second?.name}`),
+      surfaces: [{ minX: 0, minZ: 0, maxX: wide, maxZ: deep }, secondAfterResizes],
+    },
+    flipped: {
+      said: appliedSaying(`Resized ${first?.name}`),
+      surfaces: [{ minX: -step, minZ: 0, maxX: 0, maxZ: deep }, secondAfterResizes],
+    },
+    turned: {
+      said: appliedSaying(`Turned ${first?.name}`),
+      surfaces: [{ minX: -step, minZ: 0, maxX: deep - step, maxZ: step }, secondAfterResizes],
+    },
+  });
+}, 120_000);
+
+const LONE_STRAIGHT_Z = 4_800;
+
+it("says it closed the loop only for the edit that closes one, never for deleting a lone straight beside a closed oval", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  drawOval(editor, backend);
+  const closing = saidLast(outcomes)?.headline;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-160, LONE_STRAIGHT_Z], [160, LONE_STRAIGHT_Z]);
+  editor.chooseItem(null);
+  const lone = saidLast(outcomes)?.headline;
+  selectAt(editor, backend, 0, LONE_STRAIGHT_Z);
+  editor.deleteSelection(0);
+  const deleted = saidLast(outcomes);
+
+  expect({ closing, lone, deleted }).toEqual({
+    closing: expect.stringMatching(/^Laid \d+ track pieces, closed the loop$/u),
+    lone: "Laid 1 track piece",
+    deleted: { status: "applied", headline: "Deleted 1 track piece", detail: null },
+  });
+  expect(editor.dump().trackEnds).toEqual([]);
 }, 120_000);
 
 it("drops the refusals made in the showcase view from the outcome line when Esc leaves the view, and keeps them in the outcome history", async () => {
@@ -23153,6 +23320,204 @@ it("gives the open end of a third-party wide curve, laid on a user's own 9V trac
   }).toEqual({ file: [nineVoltWidth], curve: [curveWidth] });
 }, 120_000);
 
+const MY_LONG_9V_RUN = [-1120, -800, -480, -160, 160].map(
+  (x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+);
+const LONG_RUN_CENTRE_X = -480;
+const AHEAD_OF_THE_CABOOSE_X = -200;
+const COUPLING_ENGINES = ["layout module", "TypeScript volumes"] as const;
+type CouplingEngine = (typeof COUPLING_ENGINES)[number];
+const WAGONS_HELD_X = 100;
+const CABOOSE_FIRST_X = -700;
+const NINE_VOLT_CURVES_STROKE_RADIANS = Math.PI / 2;
+
+async function startCouplingEditor(engine: CouplingEngine) {
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ).declaringOutsideParts([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]),
+      );
+    if (engine === "TypeScript volumes") {
+      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    }
+  });
+  const { editor, backend } = started;
+  const run = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", MY_LONG_9V_RUN),
+  );
+  await placer(editor, backend)(run, LONG_RUN_CENTRE_X, 0);
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [ONE_STRAIGHT_LDU, 0]);
+  await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+  const caboose = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+  const wagons = editor.snapshot().modelImport?.item ?? "";
+  return { ...started, caboose, wagons, yard: started.container.get(RAIL_YARD) };
+}
+
+function standingSeat(yard: IRailYard): RailSeat | null {
+  const train = yard.trains()[0];
+  return train ? yard.seatOf(train.handle) : null;
+}
+
+function cornerShift(before: Float64Array, after: Float64Array | undefined): number {
+  let shift = 0;
+  for (let i = 0; i < before.length; i += 2) {
+    const dx = (after?.[i] ?? Number.POSITIVE_INFINITY) - (before[i] ?? 0);
+    const dz = (after?.[i + 1] ?? Number.POSITIVE_INFINITY) - (before[i + 1] ?? 0);
+    shift = Math.max(shift, Math.hypot(dx, dz));
+  }
+  return shift;
+}
+
+function strokeNineVoltCurvesOnFrom(
+  editor: IEditor,
+  backend: AimedBackend,
+  end: { readonly xLdu: number; readonly zLdu: number; readonly headingRadians: number },
+): void {
+  const heading = end.headingRadians;
+  const centreX = end.xLdu - LOOP_RADIUS_LDU * Math.sin(heading);
+  const centreZ = end.zLdu + LOOP_RADIUS_LDU * Math.cos(heading);
+  const points = Array.from({ length: ARC_POINTS + 1 }, (_, k): readonly [number, number] => {
+    const angle = heading + (NINE_VOLT_CURVES_STROKE_RADIANS * k) / ARC_POINTS;
+    return [
+      centreX + LOOP_RADIUS_LDU * Math.sin(angle),
+      centreZ - LOOP_RADIUS_LDU * Math.cos(angle),
+    ];
+  });
+  editor.dropTrackEnd();
+  editor.chooseItem(TRACK_ITEM_ID);
+  strokeTrack(editor, backend, points);
+}
+
+async function coupleAheadPastTheCurvesEnd(engine: CouplingEngine, curvesFollow: boolean) {
+  const { editor, backend, caboose, wagons, yard } = await startCouplingEditor(engine);
+  if (curvesFollow) {
+    const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > ONE_STRAIGHT_LDU);
+    if (!curveEnd) throw new Error("the wide curve has no open end");
+    strokeNineVoltCurvesOnFrom(editor, backend, curveEnd);
+  }
+  editor.chooseItem(null);
+  const network = yard.rails()?.network;
+  if (!network) throw new Error("my-9v-run.ldr and its curves give no rails");
+  placerNow(editor, backend)(wagons, WAGONS_HELD_X, 0);
+  const heldLength = standingSeat(yard)?.lengthLdu ?? 0;
+  editor.undo(0);
+  const spot = new Float64Array(RAIL_SPOT_FLOATS);
+  let reached: { readonly edge: number; readonly at: number } | null = null;
+  for (let step = 0; step < ONE_STRAIGHT_LDU && reached === null; step++) {
+    placerNow(editor, backend)(caboose, CABOOSE_FIRST_X + step, 0);
+    const head = standingSeat(yard)?.head;
+    if (!head) throw new Error(`my-blue-caboose.mpd doesn't stand at step ${step}`);
+    const advanced = network.advance(head.edge, head.offsetLdu, heldLength, spot);
+    const edge = spot[SPOT_EDGE] ?? NO_EDGE;
+    const at = spot[SPOT_OFFSET] ?? 0;
+    const pastTheEdge = Math.ceil(at - UNROUNDED_TOLERANCE_LDU) > network.edgeLength(edge);
+    if (advanced === heldLength && pastTheEdge) reached = { edge, at };
+    else editor.undo(0);
+  }
+  if (!reached) throw new Error("no whole-LDU step puts the wagons' head past its edge's end");
+  const standing = Float64Array.from(yard.standingFootprints()[0]?.outline ?? []);
+  await chosen(editor, wagons);
+  backend.aim(WAGONS_HELD_X, 0);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  return {
+    reached,
+    laid: editor.dump().laidTrack.map((piece) => piece.ref),
+    successor: network.successor(reached.edge),
+    couples: hover?.couples ?? null,
+    refusal: hover?.refusal ?? null,
+    trains: editor.snapshot().trains.map((train) => train.label),
+    head: standingSeat(yard)?.head ?? null,
+    cabooseShift: cornerShift(standing, yard.standingFootprints().at(-1)?.outline),
+  };
+}
+
+it.each(COUPLING_ENGINES)(
+  "couples a user's own wagons in front of a user's own caboose whose tail stands at the very end of a third-party wide curve on a user's own 9V run, the coupled train's head on a whole LDU, with the %s",
+  async (engine) => {
+    const { editor, backend, caboose, wagons, yard } = await startCouplingEditor(engine);
+    const [curveEndX, curveEndZ] = eastmostEnd(editor);
+    await chosen(editor, caboose);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(caboose, curveEndX, curveEndZ);
+    const seat = standingSeat(yard);
+    if (!seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
+    await chosen(editor, wagons);
+    editor.rotate(0, 1);
+    backend.aim(AHEAD_OF_THE_CABOOSE_X, 0);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+
+    expect({
+      tailAtTheCurveEnd: seat.head.offsetLdu - seat.lengthLdu,
+      couples: hover?.couples ?? null,
+      refusal: hover?.refusal ?? null,
+      trains: editor.snapshot().trains.map((train) => train.label),
+      wholeHead: Number.isInteger(standingSeat(yard)?.head.offsetLdu),
+    }).toEqual({
+      tailAtTheCurveEnd: 0,
+      couples: { end: "front", train: "my-blue-caboose.mpd" },
+      refusal: null,
+      trains: [`${MY_WAGONS_FILE} + 1`],
+      wholeHead: true,
+    });
+  },
+  240_000,
+);
+
+it.each(COUPLING_ENGINES)(
+  "couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that ends the user's line, flooring the head onto the curve and moving the caboose less than an LDU, with the %s",
+  async (engine) => {
+    const { reached, cabooseShift, ...coupled } = await coupleAheadPastTheCurvesEnd(engine, false);
+
+    expect(coupled).toEqual({
+      laid: [WIDE_CURVE],
+      successor: NO_EDGE,
+      couples: { end: "front", train: "my-blue-caboose.mpd" },
+      refusal: null,
+      trains: [`${MY_WAGONS_FILE} + 1`],
+      head: { edge: reached.edge, offsetLdu: Math.floor(reached.at) },
+    });
+    expect(cabooseShift).toBeLessThan(1);
+  },
+  240_000,
+);
+
+it.each(COUPLING_ENGINES)(
+  "couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that 9V curves follow, carrying the head to the start of the next curve and moving the caboose less than an LDU, with the %s",
+  async (engine) => {
+    const {
+      reached: _reached,
+      successor,
+      cabooseShift,
+      ...coupled
+    } = await coupleAheadPastTheCurvesEnd(engine, true);
+
+    expect(successor).not.toBe(NO_EDGE);
+    expect(coupled).toEqual({
+      laid: [WIDE_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE],
+      couples: { end: "front", train: "my-blue-caboose.mpd" },
+      refusal: null,
+      trains: [`${MY_WAGONS_FILE} + 1`],
+      head: { edge: successor, offsetLdu: 0 },
+    });
+    expect(cabooseShift).toBeLessThan(1);
+  },
+  240_000,
+);
+
 const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
@@ -31706,6 +32071,7 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
 }, 120_000);
 
 const PLATFORM_ON_THE_OUTER_STUDS: Ground = [80, 80];
+const UNCHANGED_LAID_MOVES = 8;
 const UTF8 = new TextDecoder();
 
 async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Array> {
@@ -31844,6 +32210,64 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
     before: 2,
     during: 0,
     after: 2,
+  });
+}, 240_000);
+
+it("syncs the stud sets of a user's own saved world's laid 9V straights with the placement search once, not on each move while nothing laid changes, and again once a straight is deleted and once the delete is undone: a user's platform aimed onto the outer sleeper studs is held by 2 mates, by none, then by 2 again", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        ),
+  );
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  const myWorld = (await editor.exportWorld()).bytes;
+  expect(await editor.importWorld(myWorld)).toBe(true);
+  await supportChecked(editor);
+  const laidSets = vi.spyOn(TrackDrawing.prototype, "laidConnectorSets");
+  const [studX, studZ] = PLATFORM_ON_THE_OUTER_STUDS;
+  const holding = async (): Promise<number | undefined> => {
+    await chosen(editor, platform);
+    backend.aim(studX, studZ);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return hover?.placement?.mates.reduce((sum, mate) => sum + mate.connectors, 0);
+  };
+  const before = await holding();
+  laidSets.mockClear();
+  for (let move = 0; move < UNCHANGED_LAID_MOVES; move++) {
+    backend.aim(studX + (move % 2) * STUD, studZ);
+    editor.pointerMove(0, 0);
+  }
+  const unchangedMoveCalls = laidSets.mock.calls.length;
+  editor.chooseItem(null);
+  selectAt(editor, backend, 8 * STUD, 0);
+  editor.deleteSelection(0);
+  const deleted = await holding();
+  editor.chooseItem(null);
+  editor.undo(0);
+  const undone = await holding();
+
+  expect({ before, unchangedMoveCalls, deleted, undone }).toEqual({
+    before: 2,
+    unchangedMoveCalls: 0,
+    deleted: 0,
+    undone: 2,
   });
 }, 240_000);
 
