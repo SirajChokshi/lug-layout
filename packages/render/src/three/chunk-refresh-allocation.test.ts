@@ -231,7 +231,7 @@ function applied(target: ThreeSceneBackend, steps: ReadonlyArray<ChunkStep>): vo
 function windowsCycling(
   tiered: boolean,
   cycle: ReadonlyArray<ReadonlyArray<ChunkStep>>,
-): HeapAllocation[] {
+): ReadonlyArray<HeapAllocation> {
   const rebuilt = backend(tiered);
   let next = 0;
   return allocationWindows(
