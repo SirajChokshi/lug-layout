@@ -122,11 +122,12 @@ export function coefficientStudsInto(
 
 export const ZETA16_EXACT_NUMBER_BOUND = 2 ** 52;
 const EXACT_NUMBER_BOUND = BigInt(ZETA16_EXACT_NUMBER_BOUND);
+const NEGATIVE_EXACT_NUMBER_BOUND = -EXACT_NUMBER_BOUND;
 
 export function writeZeta16Numbers(value: Zeta16, out: Float64Array, at: number): boolean {
   for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
     const coefficient = coefficientAt(value, power);
-    if (coefficient > EXACT_NUMBER_BOUND || coefficient < -EXACT_NUMBER_BOUND) return false;
+    if (coefficient > EXACT_NUMBER_BOUND || coefficient < NEGATIVE_EXACT_NUMBER_BOUND) return false;
   }
   for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
     out[at + power] = Number(coefficientAt(value, power));
