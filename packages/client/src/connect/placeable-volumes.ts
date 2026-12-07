@@ -32,16 +32,23 @@ function slabBottoms(cells: ColumnCells, slabBoxes: Float32Array): Float64Array 
   return bottoms;
 }
 
+export const NO_CELL = -1;
+
 export class FrozenVolumes implements CellVolumes {
   readonly #cellX: Int32Array;
   readonly #cellZ: Int32Array;
   readonly #bottomLdu: Int32Array;
   readonly #topLdu: Int32Array;
   readonly #partsAt: Int32Array;
+  #cellAt: Int32Array | null = null;
   readonly turn = 0;
   readonly sixteenthsUp = 0;
 
   private constructor(
+    readonly minCellX: number,
+    readonly minCellZ: number,
+    readonly maxCellX: number,
+    readonly maxCellZ: number,
     readonly count: number,
     cellX: Int32Array,
     cellZ: Int32Array,
@@ -77,6 +84,21 @@ export class FrozenVolumes implements CellVolumes {
     return this.#partsAt;
   }
 
+  cellAt(cellX: number, cellZ: number): number {
+    const width = this.maxCellX - this.minCellX + 1;
+    const i = cellX - this.minCellX;
+    const j = cellZ - this.minCellZ;
+    if (i < 0 || j < 0 || i >= width || cellZ > this.maxCellZ) return NO_CELL;
+    this.#cellAt ??= this.cellGrid(width);
+    return this.#cellAt[j * width + i] ?? NO_CELL;
+  }
+
+  private cellGrid(width: number): Int32Array {
+    const grid = new Int32Array(width * (this.maxCellZ - this.minCellZ + 1)).fill(NO_CELL);
+    for (let n = 0; n < this.count; n++) grid[this.#partsAt[n] ?? 0] = n;
+    return grid;
+  }
+
   static ofPlaceable(placeable: PlaceableColumns): FrozenVolumes {
     const { cells, slabBoxes } = placeable;
     const slab = slabBottoms(cells, slabBoxes);
@@ -104,6 +126,18 @@ export class FrozenVolumes implements CellVolumes {
         n++;
       }
     }
-    return new FrozenVolumes(count, cellX, cellZ, bottomLdu, topLdu, partsAt, cells.parts);
+    return new FrozenVolumes(
+      cells.cellX0,
+      cells.cellZ0,
+      cells.cellX0 + cells.width - 1,
+      cells.cellZ0 + cells.depth - 1,
+      count,
+      cellX,
+      cellZ,
+      bottomLdu,
+      topLdu,
+      partsAt,
+      cells.parts,
+    );
   }
 }

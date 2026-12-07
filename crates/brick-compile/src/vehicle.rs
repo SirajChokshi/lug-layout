@@ -6,22 +6,25 @@ use num_bigint::BigInt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::bake::BakeError;
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
-use crate::connect::{
-    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
-};
-use crate::cover::PartSolid;
-use crate::flatten::{FlattenError, Flattened, Flattener, Library, Lod, Triangle};
-use crate::lattice::{describe_malformed, MalformedGeometry};
-use crate::model::ModelInstance;
-use crate::pieces::PieceNumbering;
+
 use crate::rolling::{across, read_rolling, RollingSurface, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_connect::{
+    FaceSection, Gender, Mate, MatingFace, SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND,
+};
+use brick_ldraw::authored::is_signed_permutation;
+use brick_ldraw::flatten::{FlattenError, Flattened, Flattener, Triangle};
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
+use brick_ldraw::model::ModelInstance;
+use brick_ldraw::pieces::PieceNumbering;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::ExactRational;
-use brick_math::identify::SIXTEENTHS_PER_LDU;
+use brick_math::identify::{identified, identifies};
 use brick_math::trig::{atan2, planar_length};
+use brick_math::units::SIXTEENTHS_PER_LDU;
+use brick_solid::cover::PartSolid;
 
 pub const CONTACT_OVERLAP_LDU: f64 = 2.0;
 const PIN_CLEARANCE_LDU: f64 = 20.0;
@@ -202,8 +205,8 @@ pub enum VehicleError {
     UnseparatedWheels { part: String },
     WheelsNotMirrored { part: String },
     UnsupportedRunningGear { bogies: usize, fixed_axles: usize },
+    RunningGearCannotCarry { guide_kind: GuideKind },
     DuplicateCoupler { part: String },
-    Surfaces(Box<BakeError>),
 }
 
 fn counted(count: usize, one: &str, many: &str) -> String {
@@ -243,18 +246,19 @@ impl std::fmt::Display for VehicleError {
                 counted(*bogies, "bogie", "bogies"),
                 counted(*fixed_axles, "fixed axle", "fixed axles")
             ),
+            VehicleError::RunningGearCannotCarry { guide_kind } => write!(
+                f,
+                "a vehicle in it can't be carried by its running gear as read: its {} stand to one side of the middle of its length",
+                match guide_kind {
+                    GuideKind::BogiePivot => "bogie pivots",
+                    GuideKind::FixedAxle => "outermost axles",
+                }
+            ),
             VehicleError::DuplicateCoupler { part } => write!(
                 f,
                 "a vehicle in it has two couplers at the same end, and the second is {part}"
             ),
-            VehicleError::Surfaces(error) => write!(f, "vehicle surfaces: {error}"),
         }
-    }
-}
-
-impl From<BakeError> for VehicleError {
-    fn from(error: BakeError) -> Self {
-        VehicleError::Surfaces(Box::new(error))
     }
 }
 
@@ -1150,13 +1154,95 @@ fn stands_on(running_surface: Option<f64>, under: &Bounds) -> bool {
     wholly_below(running_surface, under)
 }
 
-fn contact_graph(bounds: &[Bounds], axles: &[Option<f64>]) -> Vec<Vec<usize>> {
+const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
+const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
+
+fn inverse(matrix: &Affine) -> Option<Affine> {
+    let m = &matrix.m;
+    let det = matrix.determinant();
+    if det == 0.0 {
+        return None;
+    }
+    let r = [
+        (m[5] * m[10] - m[6] * m[9]) / det,
+        (m[2] * m[9] - m[1] * m[10]) / det,
+        (m[1] * m[6] - m[2] * m[5]) / det,
+        (m[6] * m[8] - m[4] * m[10]) / det,
+        (m[0] * m[10] - m[2] * m[8]) / det,
+        (m[2] * m[4] - m[0] * m[6]) / det,
+        (m[4] * m[9] - m[5] * m[8]) / det,
+        (m[1] * m[8] - m[0] * m[9]) / det,
+        (m[0] * m[5] - m[1] * m[4]) / det,
+    ];
+    let t = [m[3], m[7], m[11]];
+    let moved =
+        [0, 1, 2].map(|row| -(r[row * 3] * t[0] + r[row * 3 + 1] * t[1] + r[row * 3 + 2] * t[2]));
+    Some(Affine {
+        m: [
+            r[0], r[1], r[2], moved[0], r[3], r[4], r[5], moved[1], r[6], r[7], r[8], moved[2],
+        ],
+    })
+}
+
+fn identified_pose(pose: Affine) -> Affine {
+    let mut m = pose.m;
+    let rotation = ROTATION_ENTRIES.map(|entry| {
+        let unit = m[entry].round();
+        if identifies(m[entry] - unit) {
+            unit + 0.0
+        } else {
+            m[entry]
+        }
+    });
+    if is_signed_permutation(rotation) {
+        for (entry, value) in ROTATION_ENTRIES.into_iter().zip(rotation) {
+            m[entry] = value;
+        }
+    }
+    for entry in TRANSLATION_ENTRIES {
+        m[entry] = identified(m[entry]);
+    }
+    Affine { m }
+}
+
+struct PartBoxes<'a> {
+    instances: &'a [ModelInstance],
+    local: &'a [Bounds],
+    model: &'a [Bounds],
+    inverses: &'a [Option<Affine>],
+}
+
+impl PartBoxes<'_> {
+    fn seen_from(&self, frame: usize, instance: usize) -> Option<Bounds> {
+        let inverse = self.inverses[frame]?;
+        let relative = identified_pose(inverse.then(&self.instances[instance].matrix));
+        Some(world_bounds(&relative, self.local[instance]))
+    }
+
+    fn touch(&self, a: usize, b: usize) -> bool {
+        in_contact(&self.model[a], &self.model[b])
+            && [(a, b), (b, a)].into_iter().all(|(frame, other)| {
+                self.seen_from(frame, other)
+                    .is_none_or(|seen| in_contact(&self.local[frame], &seen))
+            })
+    }
+
+    fn lies_within(&self, inner: usize, outer: usize) -> bool {
+        match self.seen_from(outer, inner) {
+            Some(seen) => lies_within(&seen, &self.local[outer]),
+            None => lies_within(&self.model[inner], &self.model[outer]),
+        }
+    }
+}
+
+fn contact_graph(boxes: &PartBoxes, axles: &[Option<f64>]) -> Vec<Vec<usize>> {
+    let bounds = boxes.model;
     let mut neighbours = vec![Vec::new(); bounds.len()];
     for i in 0..bounds.len() {
         for j in (i + 1)..bounds.len() {
             let rolled_over =
                 wholly_below(axles[i], &bounds[j]) || wholly_below(axles[j], &bounds[i]);
-            if !rolled_over && in_contact(&bounds[i], &bounds[j]) {
+            if !rolled_over && boxes.touch(i, j) {
                 neighbours[i].push(j);
                 neighbours[j].push(i);
             }
@@ -1171,8 +1257,8 @@ fn volume(bounds: &Bounds) -> f64 {
         .product()
 }
 
-fn coupler_assemblies(couplers: &[usize], bounds: &[Bounds]) -> Vec<Option<usize>> {
-    let mut assembly = vec![None; bounds.len()];
+fn coupler_assemblies(couplers: &[usize], boxes: &PartBoxes) -> Vec<Option<usize>> {
+    let mut assembly = vec![None; boxes.model.len()];
     for &coupler in couplers {
         assembly[coupler] = Some(coupler);
     }
@@ -1183,17 +1269,17 @@ fn coupler_assemblies(couplers: &[usize], bounds: &[Bounds]) -> Vec<Option<usize
         *slot = couplers
             .iter()
             .copied()
-            .filter(|&coupler| lies_within(&bounds[instance], &bounds[coupler]))
-            .min_by(|&a, &b| volume(&bounds[a]).total_cmp(&volume(&bounds[b])));
+            .filter(|&coupler| boxes.lies_within(instance, coupler))
+            .min_by(|&a, &b| volume(&boxes.local[a]).total_cmp(&volume(&boxes.local[b])));
     }
     assembly
 }
 
-fn uncouple(neighbours: &mut [Vec<usize>], couplers: &[usize], bounds: &[Bounds]) {
+fn uncouple(neighbours: &mut [Vec<usize>], couplers: &[usize], boxes: &PartBoxes) {
     if couplers.len() < 2 {
         return;
     }
-    let assembly = coupler_assemblies(couplers, bounds);
+    let assembly = coupler_assemblies(couplers, boxes);
     for (instance, adjacent) in neighbours.iter_mut().enumerate() {
         adjacent.retain(|&other| match (assembly[instance], assembly[other]) {
             (Some(a), Some(b)) => a == b,
@@ -1708,10 +1794,12 @@ fn running<L: Library>(
     faces: &[&[PartFace]],
     standing_groups: StandingGroups,
 ) -> Result<Running, VehicleError> {
+    let mut local_bounds = Vec::with_capacity(instances.len());
     let mut bounds = Vec::with_capacity(instances.len());
     let mut lines = Vec::with_capacity(instances.len());
     for placed in instances {
         let local = geometry.bounds(&placed.part)?;
+        local_bounds.push(local);
         bounds.push(world_bounds(&placed.matrix, local));
         lines.push(geometry.axle_lines(placed, &local)?);
     }
@@ -1732,11 +1820,21 @@ fn running<L: Library>(
         .zip(&lines)
         .map(|(placed, lines)| lowest_axle(placed, lines))
         .collect();
-    let mut neighbours = contact_graph(&bounds, &axles);
+    let inverses: Vec<Option<Affine>> = instances
+        .iter()
+        .map(|placed| inverse(&placed.matrix))
+        .collect();
+    let boxes = PartBoxes {
+        instances,
+        local: &local_bounds,
+        model: &bounds,
+        inverses: &inverses,
+    };
+    let mut neighbours = contact_graph(&boxes, &axles);
     uncouple(
         &mut neighbours,
         &coupler_instances(instances, faces),
-        &bounds,
+        &boxes,
     );
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
@@ -1885,6 +1983,22 @@ fn analyse<L: Library>(
         cos: forward[0] / plan_length,
         sin: forward[2] / plan_length,
     };
+    let ends = members
+        .iter()
+        .zip(&local)
+        .flat_map(|(&i, &own)| corners(&instances[i].matrix, own))
+        .map(|corner| frame.local(corner)[0])
+        .fold(
+            [f64::NEG_INFINITY, f64::INFINITY],
+            |[front, rear], along| [front.max(along), rear.min(along)],
+        );
+    let half = norm([forward[0], 0.0, forward[2]]) / 2.0;
+    let length_centre = (ends[0] + ends[1]) / 2.0;
+    if length_centre.abs() > half {
+        return Err(VehicleError::RunningGearCannotCarry {
+            guide_kind: guides.kind,
+        });
+    }
     let bogies = bogie_members
         .iter()
         .map(|(pivot, group)| Bogie {
@@ -1947,17 +2061,7 @@ fn analyse<L: Library>(
             }
         })
         .collect();
-    let ends = members
-        .iter()
-        .zip(&local)
-        .flat_map(|(&i, &own)| corners(&instances[i].matrix, own))
-        .map(|corner| frame.local(corner)[0])
-        .fold(
-            [f64::NEG_INFINITY, f64::INFINITY],
-            |[front, rear], along| [front.max(along), rear.min(along)],
-        );
     let body = members.iter().copied().filter(|&i| !on_bogie(i)).collect();
-    let half = norm([forward[0], 0.0, forward[2]]) / 2.0;
     Ok(Vehicle {
         origin: frame.origin,
         yaw,
@@ -1985,7 +2089,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::lattice::Malformation;
+    use brick_ldraw::malformed::Malformation;
     use brick_math::trig::{cos, sin};
 
     struct Files(HashMap<String, String>);

@@ -121,6 +121,7 @@ function piecesLaidIn(
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
   drawing.applyTrack(change);
@@ -151,10 +152,12 @@ const EAST_TABLE: LduTable = { name: "B", minX: SEAM_LDU, minZ: 0, maxX: 4000, m
 const ABUTTING = [WEST_TABLE, EAST_TABLE];
 const ACROSS_THE_SEAM = 'between tables "A" and "B"; a seam must fall between placements.';
 const EIGHT_EITHER_WAY = 'Move 8 studs toward "A" or 8 toward "B".';
-const NO_END_FACES_ACROSS = "No move · no end faces across the seam.";
+const NO_END_FACES_ACROSS =
+  "No move puts a joint on the seam: none of its ends faces straight across it.";
+const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 
 function acrossTables(label: string, tables: string, move: string): string {
-  return `trackSeam: ${label} stands across the seam between tables ${tables}; a seam must fall between placements. ${move}`;
+  return `trackSeam: ${label} stands across the seam between tables ${tables}; a seam must fall between placements. ${move} ${ONE_TOP}`;
 }
 
 function across(label: string, move: string): string {
@@ -238,12 +241,18 @@ describe("how far track across a seam must move to put a joint on it, from its e
       turn([CURVE, CURVE, STRAIGHT, CURVE, CURVE, ...straights]),
     ]).toEqual([
       [across("Train Track 9V Straight #6", 'Move 6 studs toward "B" or 10 toward "A".')],
-      [across("Train Track 9V Straight #6", "No move · ends off the stud grid.")],
+      [
+        across(
+          "Train Track 9V Straight #6",
+          "No move of whole studs puts a joint on the seam: its ends across it are off the stud grid.",
+        ),
+      ],
     ]);
   });
 
   it("one run across two seams 150 studs apart, or across one with a joint already on the other: no single move puts its 16-stud joints on both, so no row offers a move", () => {
-    const apart = "No single move · seams 150 studs apart, joints every 16.";
+    const apart =
+      "No single move puts joints on both seams: they're 150 studs apart, and its joints are every 16.";
     expect([threeTablesFrom(3000, 141n), threeTablesFrom(3000, 134n)]).toEqual([
       [
         acrossTables("Train Track 9V Straight #1", '"A" and "B"', apart),
@@ -328,7 +337,10 @@ describe("how far track across a seam must move to put a joint on it, from its e
       [STRAIGHT],
     );
     expect(outlineRows(plan)).toEqual([
-      across("Train Track 9V Straight #1", "No move · seam off the stud grid."),
+      across(
+        "Train Track 9V Straight #1",
+        "No move of whole studs puts a joint on the seam: the seam is off the stud grid.",
+      ),
     ]);
   });
 });
@@ -416,7 +428,7 @@ function carriedIn(
   const source: PlanModelSource = {
     id: 1,
     order: 1,
-    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
+    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0, name: null },
     placeable: { id: `user:${model.label}`, label: model.label },
     box: {
       minX: Math.min(...rects.map((rect) => rect.minX)),
@@ -540,7 +552,12 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     expect([
       outlineRows(carriedIn(ABUTTING, { ...run, body: astride, footing: astride })),
       outlineRows(besideTheJoiner),
-    ]).toEqual([[`seam: my-run.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM}`], []]);
+    ]).toEqual([
+      [
+        `seam: my-run.ldr at stud 0, 0 stands across the seam ${ACROSS_THE_SEAM} Move it 1 stud toward "A" or 1 stud toward "B". ${ONE_TOP}`,
+      ],
+      [],
+    ]);
   });
 
   it("a user's run of two 9V straights, like my-9v-run.ldr, whose end sits on the table's outer edge stands on it; a stud further out it overhangs", () => {

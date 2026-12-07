@@ -2,19 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use brick_compile::authored::AUTHORED_RULE_VERSION;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
-use brick_compile::cover::{CellsCause, ModelCover};
-use brick_compile::flatten::FlattenError;
 use brick_compile::inline::InlineComparison;
-use brick_compile::lattice::{Malformation, MalformedGeometry, ModelLattice};
-use brick_compile::ldraw::Header;
-use brick_compile::model::{AuthoredColumns, RationalText};
-use brick_compile::seat::{RefusedSeat, StudIntrusion};
 use brick_compile::studio::{StudioArchive, StudioError};
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
 use brick_compile::CompileError;
+use brick_ldraw::authored::AUTHORED_RULE_VERSION;
+use brick_ldraw::flatten::FlattenError;
+use brick_ldraw::ldraw::Header;
+use brick_ldraw::malformed::{Malformation, MalformedGeometry};
+use brick_ldraw::model::{AuthoredColumns, RationalText};
 use brick_math::affine::Vec3;
+use brick_solid::cover::{CellsCause, ModelCover};
+use brick_solid::lattice::ModelLattice;
+use brick_solid::seat::{RefusedSeat, StudIntrusion};
 use serde::Serialize;
 
 use crate::request::Range;

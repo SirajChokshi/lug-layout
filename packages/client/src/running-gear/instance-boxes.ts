@@ -1,6 +1,7 @@
 import type { PartModel, PartShapeAsset, PartVehicle, StudPrimitiveAsset } from "@brr/catalog";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import { BOX_FLOATS } from "../edit/local-box.ts";
+import { BOX_FLOATS, type LocalBox } from "../edit/local-box.ts";
+import type { ChunkPartInstances } from "../scene/placements.ts";
 
 const POSITION_FLOATS = 3;
 const MATRIX_ROW_FLOATS = 4;
@@ -70,6 +71,21 @@ export function studPrimitiveBoxes(
     }
     return box;
   });
+}
+
+export function boxOfInstances(
+  { count, partIndex, matrices }: Pick<ChunkPartInstances, "count" | "partIndex" | "matrices">,
+  parts: ReadonlyArray<PartShapeAsset>,
+): LocalBox {
+  const box = new Float64Array(BOX_FLOATS);
+  emptyBox(box, 0);
+  for (let i = 0; i < count; i++) {
+    const part = parts[partIndex[i] ?? 0];
+    if (part)
+      growByCorners(box, 0, partBox(part, NO_STUD_BOXES), matrices, i * INSTANCE_MATRIX_FLOATS);
+  }
+  const [minX = 0, minY = 0, minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = box;
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
 }
 
 export function instanceBoxes(

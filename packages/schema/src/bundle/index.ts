@@ -159,6 +159,26 @@ export const ThirdPartyProvenance = v.object({
 });
 export type ThirdPartyProvenance = v.InferOutput<typeof ThirdPartyProvenance>;
 
+export const TrackEndFace = v.pipe(
+  v.object({
+    from: ExactRationalText,
+    to: ExactRationalText,
+    status: PoseStatus,
+    provenance: v.optional(
+      v.pipe(
+        v.string(),
+        v.description(
+          "where the face was measured, when not by the pipeline: an import names the user's own part it measured, by its custom: id",
+        ),
+      ),
+    ),
+  }),
+  v.description(
+    "the end face this connector shows, across the end in LDU from the track centreline at the end, inner side (toward the curve's centre) first: measured from the part's own end-face polygons and identified to sixteenths within 0.0005 LDU per coordinate; unverified until verify-ldraw-facts records it",
+  ),
+);
+export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
+
 export const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -166,6 +186,7 @@ export const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
     ...connector,
@@ -174,9 +195,12 @@ export const TrackConnector = v.pipe(
 );
 export type TrackConnector = v.InferOutput<typeof TrackConnector>;
 
+const straightSegmentEntries = { kind: v.literal("straight"), lengthLdu: Finite };
+const arcSegmentEntries = { kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite };
+
 export const TrackPathSegment = v.variant("kind", [
-  v.object({ kind: v.literal("straight"), lengthLdu: Finite }),
-  v.object({ kind: v.literal("arc"), radiusLdu: Finite, sweepRadians: Finite }),
+  v.object(straightSegmentEntries),
+  v.object(arcSegmentEntries),
 ]);
 export type TrackPathSegment = v.InferOutput<typeof TrackPathSegment>;
 
@@ -288,6 +312,60 @@ export const TrackCatalog = v.pipe(
   ),
 );
 export type TrackCatalog = v.InferOutput<typeof TrackCatalog>;
+
+const REBRICKABLE_THEME_BRUSH = /^rebrickable-theme:\d+$/u;
+
+export const TrackBrushId = v.union([
+  v.custom<`rebrickable-theme:${number}`>(
+    (input) => typeof input === "string" && REBRICKABLE_THEME_BRUSH.test(input),
+    'must be "rebrickable-theme:" and a Rebrickable theme id, or a third-party source id',
+  ),
+  ThirdPartySourceId,
+]);
+export type TrackBrushId = v.InferOutput<typeof TrackBrushId>;
+
+export function rebrickableThemeBrushId(theme: number): TrackBrushId {
+  return `rebrickable-theme:${theme}`;
+}
+
+export const TrackBrushColor = v.object({
+  ldraw: Integer,
+  pieces: v.array(v.string()),
+});
+export type TrackBrushColor = v.InferOutput<typeof TrackBrushColor>;
+
+export const TrackBrush = v.pipe(
+  v.object({
+    id: TrackBrushId,
+    name: v.pipe(v.string(), v.minLength(1)),
+    aliases: v.array(v.string()),
+    systems: v.array(TrackSystem),
+    colors: v.array(TrackBrushColor),
+    thirdParty: v.optional(ThirdPartyProvenance),
+    source: v.string(),
+  }),
+  v.check(
+    (brush) => new Set(brush.colors.map((color) => color.ldraw)).size === brush.colors.length,
+    "a brush lists each colour once",
+  ),
+  v.description(
+    "a track category the track tool draws with and the library filters by: a product line named in pipeline data, the catalog systems its sets hold, and each colour its pieces were made in with the pieces made in it, the straight's display colour first; it never changes how track joins",
+  ),
+);
+export type TrackBrush = v.InferOutput<typeof TrackBrush>;
+
+export const TrackBrushes = v.pipe(
+  v.array(TrackBrush),
+  v.check(
+    (brushes) => new Set(brushes.map((brush) => brush.id)).size === brushes.length,
+    "every brush has its own id",
+  ),
+  v.check((brushes) => {
+    const systems = brushes.flatMap((brush) => brush.systems);
+    return new Set(systems).size === systems.length;
+  }, "a track system belongs to one brush"),
+);
+export type TrackBrushes = v.InferOutput<typeof TrackBrushes>;
 
 export const TrackGate = v.pipe(
   v.object({
@@ -589,6 +667,32 @@ export type BundleFarMesh = v.InferOutput<typeof BundleFarMesh>;
 
 const FileRef = v.object({ file: v.string() });
 
+const SetMatchLine = v.strictObject({
+  part: v.string(),
+  color: Integer,
+  quantity: v.pipe(Integer, v.minValue(1)),
+});
+
+export const RealSetMatch = v.strictObject({
+  set: v.string(),
+  inventory: v.nullable(
+    v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
+  ),
+  verdict: v.picklist(["exact", "buildable", "fails", "no-inventory"]),
+  matched: Count,
+  missing: v.array(SetMatchLine),
+  surplus: v.array(v.strictObject({ ...SetMatchLine.entries, ldraw: v.nullable(v.string()) })),
+  unmapped: v.array(
+    v.strictObject({
+      part: v.string(),
+      ldrawColor: Integer,
+      quantity: v.pipe(Integer, v.minValue(1)),
+      reason: v.picklist(["custom", "third-party", "part", "color", "part-and-color"]),
+    }),
+  ),
+});
+export type RealSetMatch = v.InferOutput<typeof RealSetMatch>;
+
 export const BundleModelEntry = v.object({
   name: v.string(),
   file: v.string(),
@@ -609,6 +713,7 @@ export const BundleModelEntry = v.object({
   errata: v.optional(v.array(ModelErratum)),
   farMesh: v.optional(v.nullable(BundleFarMesh)),
   glyph: v.optional(FileRef),
+  realSet: v.optional(RealSetMatch),
 });
 export type BundleModelEntry = v.InferOutput<typeof BundleModelEntry>;
 
@@ -1052,7 +1157,7 @@ export const LibraryFilesFile = v.strictObject({
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
 export const BundleCompiler = v.object({
-  file: v.string(),
+  file: v.optional(v.string()),
   unofficialAllowlist: v.array(v.string()),
   vehicles: v.optional(CompilerVehicles),
   primitives: v.optional(PrimitiveConnectorTable),
@@ -1289,6 +1394,7 @@ export const BundleIndex = v.object({
     paletteSha256: Sha256Hex,
   }),
   trackCatalog: TrackCatalog,
+  trackBrushes: v.optional(TrackBrushes),
   trackGate: v.optional(TrackGate),
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
@@ -1298,6 +1404,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  catalogPack: v.optional(FileRef),
   partTable: FileRef,
   creditTable: FileRef,
   thumbnails: v.array(BundleThumbnail),
@@ -1362,6 +1469,7 @@ export const CrosswalkPart = v.object({
   rejectedAssemblyIds: v.optional(RejectedAssemblyIds),
   components: v.optional(v.array(CrosswalkComponent)),
   stickerSheet: v.optional(v.literal(true)),
+  notSoldAlone: v.optional(v.literal(true)),
 });
 export type CrosswalkPart = v.InferOutput<typeof CrosswalkPart>;
 
@@ -1400,7 +1508,7 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 2;
+export const LIBRARY_PARTS_FORMAT = 3;
 
 export const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
@@ -1408,6 +1516,8 @@ export const LibraryPartColumns = v.strictObject({
   category: v.array(Count),
   keywords: v.array(v.array(v.string())),
   rebrickable: v.array(v.string()),
+  group: v.array(v.nullable(Count)),
+  uses: v.array(Count),
   colorCount: v.array(v.pipe(Count, v.minValue(1))),
   colors: v.array(Integer),
   inventoryCount: v.array(v.pipe(Count, v.minValue(1))),
@@ -1419,15 +1529,18 @@ export const LibraryPartsFile = v.pipe(
     format: v.literal(LIBRARY_PARTS_FORMAT),
     sources: v.record(v.string(), CrosswalkSourcePin),
     categories: v.array(v.string()),
+    groups: v.array(v.string()),
     parts: LibraryPartColumns,
   }),
-  v.check(({ categories, parts }) => {
+  v.check(({ categories, groups, parts }) => {
     const count = parts.id.length;
     const perPart = [
       parts.title,
       parts.category,
       parts.keywords,
       parts.rebrickable,
+      parts.group,
+      parts.uses,
       parts.colorCount,
       parts.inventoryCount,
     ];
@@ -1435,7 +1548,8 @@ export const LibraryPartsFile = v.pipe(
     return (
       perPart.every((column) => column.length === count) &&
       parts.colors.length === colors &&
-      parts.category.every((category) => category < categories.length)
+      parts.category.every((category) => category < categories.length) &&
+      parts.group.every((group) => group === null || group < groups.length)
     );
   }, "library part columns are inconsistent"),
 );
@@ -2049,40 +2163,70 @@ export const CompilerTrackGeometry = v.variant("status", [
 ]);
 export type CompilerTrackGeometry = v.InferOutput<typeof CompilerTrackGeometry>;
 
-export const ImportedTrackPiece = v.object({
+export const ImportedTrackPiece = v.strictObject({
   title: v.string(),
   kind: PieceKind,
   status: v.literal("unverified"),
   connectors: v.array(
-    v.object({
+    v.strictObject({
       coefficients: v.array(v.string()),
       heading: Integer,
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      endFace: v.optional(
+        v.strictObject({
+          from: CompilerExactRational,
+          to: CompilerExactRational,
+          status: v.literal("unverified"),
+        }),
+      ),
     }),
   ),
   routes: v.array(
-    v.object({ from: Count, to: Count, lengthLdu: Finite, segments: v.array(TrackPathSegment) }),
+    v.strictObject({
+      from: Count,
+      to: Count,
+      lengthLdu: Finite,
+      segments: v.array(
+        v.variant("kind", [
+          v.strictObject(straightSegmentEntries),
+          v.strictObject(arcSegmentEntries),
+        ]),
+      ),
+    }),
   ),
-  partFrame: TrackPartFrame,
+  partFrame: v.strictObject(TrackPartFrame.entries),
 });
 export type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 
 export const ImportedTrackPart = v.pipe(
-  v.object({
+  v.strictObject({
     part: v.string(),
     unreadable: v.optional(v.string()),
     faceEnds: v.optional(Count),
-    gate: v.optional(v.array(v.object({ riders: v.array(Count), reason: v.nullable(v.string()) }))),
+    measuredEnds: v.optional(
+      v.pipe(
+        Count,
+        v.description(
+          "end faces measured from the part's own mesh as a curve's, by the pipeline's measured-curve path, when the face rule finds none",
+        ),
+      ),
+    ),
+    gate: v.optional(
+      v.array(v.strictObject({ riders: v.array(Count), reason: v.nullable(v.string()) })),
+    ),
     refusal: v.optional(v.string()),
     piece: v.optional(ImportedTrackPiece),
     system: v.optional(
-      v.union([v.object({ catalog: v.string() }), v.object({ own: v.nullable(v.string()) })]),
+      v.union([
+        v.strictObject({ catalog: v.string() }),
+        v.strictObject({ own: v.nullable(v.string()) }),
+      ]),
     ),
     placed: v.optional(
       v.array(
-        v.object({
+        v.strictObject({
           part: v.string(),
           matrix: v.pipe(v.array(v.string()), v.length(12)),
         }),
@@ -2522,6 +2666,40 @@ export const CatalogSource = v.strictObject({
 });
 export type CatalogSource = v.InferOutput<typeof CatalogSource>;
 
+export const PaletteTrackBrushSystem = v.strictObject({
+  system: NamedTrackSystem,
+  evidence: v.array(
+    v.strictObject({
+      piece: v.string(),
+      rebrickable: v.string(),
+      sets: v.pipe(Count, v.minValue(1)),
+    }),
+  ),
+});
+export type PaletteTrackBrushSystem = v.InferOutput<typeof PaletteTrackBrushSystem>;
+
+export const PaletteTrackBrushColor = v.strictObject({
+  ldraw: Integer,
+  pieces: v.array(v.strictObject({ piece: v.string(), elements: v.array(v.string()) })),
+});
+export type PaletteTrackBrushColor = v.InferOutput<typeof PaletteTrackBrushColor>;
+
+export const PaletteTrackBrush = v.pipe(
+  v.strictObject({
+    name: v.pipe(v.string(), v.minLength(1)),
+    theme: Count,
+    aliases: v.optional(v.array(v.string())),
+    themePath: v.optional(v.array(v.string())),
+    sets: v.optional(Count),
+    systems: v.optional(v.array(PaletteTrackBrushSystem)),
+    colors: v.optional(v.array(PaletteTrackBrushColor)),
+  }),
+  v.description(
+    "a track brush: its name and the Rebrickable theme whose sets define it are written by hand; cli.ts track-brushes derives the rest from the S13 export and the track catalog: the theme's path and set count, the catalog systems whose pieces those sets hold (with the pieces and set counts as evidence), and the colours the brush's straight was produced in, each with the brush's pieces produced in it and their elements",
+  ),
+);
+export type PaletteTrackBrush = v.InferOutput<typeof PaletteTrackBrush>;
+
 export const Palette = v.strictObject({
   source: BundleSource,
   config: v.array(v.string()),
@@ -2544,6 +2722,8 @@ export const Palette = v.strictObject({
   connectivitySource: BundleSource,
   producedColorSource: v.optional(v.string()),
   catalogSources: v.array(CatalogSource),
+  trackBrushSource: v.optional(v.string()),
+  trackBrushes: v.optional(v.array(PaletteTrackBrush)),
 });
 export type Palette = v.InferOutput<typeof Palette>;
 
@@ -2564,6 +2744,7 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
 
 export {
   ElementExistence,
