@@ -23,8 +23,8 @@ export type WorldSchemaVersion = (typeof WORLD_SCHEMA_VERSIONS)[number];
 export const SUPER_CHUNK_CHUNKS = 8;
 export const MANIFEST_FILE = "manifest.json";
 export const CREDITS_FILE = "CREDITS.txt";
-const SHARD_DIRECTORY = "shards/";
-const NOTE_SHARD_DIRECTORY = "notes/";
+export const SHARD_DIRECTORY = "shards/";
+export const NOTE_SHARD_DIRECTORY = "notes/";
 export const IMPORT_DIRECTORY = "imports/";
 export const IMPORT_REF_PREFIX = "import:";
 

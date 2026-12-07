@@ -184,7 +184,7 @@ function itemViewsOf(
 }
 
 function isMovable(members: ReadonlyArray<SelectionMember>): boolean {
-  return members.length > 0 && members.every((member) => member.kind !== "train");
+  return members.some((member) => member.kind !== "train");
 }
 
 function isLive(member: SelectionMember): boolean {
@@ -229,8 +229,7 @@ export class Selection {
     const unique = members.filter(
       (member, index) => members.findIndex((other) => sameMember(other, member)) === index,
     );
-    const train = unique.findLast((member) => member.kind === "train");
-    this.picked = train ? [train] : unique;
+    this.picked = unique;
     this.pivot = pivot;
   }
 
@@ -238,7 +237,7 @@ export class Selection {
     this.replace(
       this.has(member)
         ? this.picked.filter((picked) => !together.some((other) => sameMember(other, picked)))
-        : [...this.picked.filter((picked) => picked.kind !== "train"), ...together],
+        : [...this.picked, ...together],
       null,
     );
   }

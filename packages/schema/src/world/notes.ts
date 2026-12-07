@@ -20,8 +20,8 @@ import { PlacementRecordV1 } from "./v1.ts";
 
 export const ZONE_VERTEX_MIN = 3;
 export const ZONE_VERTEX_MAX = 4096;
-const TEXT_HEIGHT_STUDS_MAX = 256;
-const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
+export const TEXT_HEIGHT_STUDS_MAX = 256;
+export const NOTE_KINDS = ["zone", "text", "ruler", "legend"] as const;
 const NoteFields = {
   index: Count,
   layer: LayerId,
@@ -135,9 +135,9 @@ export const RulerNoteV2 = v.pipe(
 );
 export type RulerNoteV2 = v.InferOutput<typeof RulerNoteV2>;
 
-const LegendEntryV2 = v.strictObject({ color: Rgb, label: Label }, strictMessage);
+export const LegendEntryV2 = v.strictObject({ color: Rgb, label: Label }, strictMessage);
 
-const LegendNoteV2 = v.strictObject(
+export const LegendNoteV2 = v.strictObject(
   {
     kind: v.literal("legend"),
     ...NoteFields,
@@ -160,7 +160,7 @@ export const NoteRecordV2 = v.variant(
 );
 export type NoteRecordV2 = v.InferOutput<typeof NoteRecordV2>;
 
-interface NoteAnchor {
+export interface NoteAnchor {
   readonly x: number;
   readonly z: number;
 }
@@ -175,7 +175,7 @@ function outlineCorner(outline: ReadonlyArray<Readonly<StudPoint>>): NoteAnchor 
   return { x, z };
 }
 
-function noteAnchor(note: NoteRecordV2): NoteAnchor {
+export function noteAnchor(note: NoteRecordV2): NoteAnchor {
   switch (note.kind) {
     case "zone":
       return outlineCorner(note.outline);

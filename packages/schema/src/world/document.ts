@@ -13,7 +13,7 @@ export const LAYER_ID_MAX = 0xffff;
 export const CONTRIBUTOR_ID_MAX = 0xffff;
 export const GROUP_ID_MAX = 0xffff_ffff;
 export const TABLE_TYPE_ID_MAX = 0xffff;
-const TABLE_NUMBER_MAX = 0xffff;
+export const TABLE_NUMBER_MAX = 0xffff;
 export const OPACITY_PERCENT_MAX = 100;
 export const LABEL_MAX_LENGTH = 200;
 export const LONG_TEXT_MAX_LENGTH = 4000;
@@ -43,7 +43,7 @@ function idUpTo(max: number, what: string) {
 export const LayerId = idUpTo(LAYER_ID_MAX, "a layer");
 export const ContributorId = idUpTo(CONTRIBUTOR_ID_MAX, "a contributor");
 export const GroupId = idUpTo(GROUP_ID_MAX, "a group");
-const TableTypeId = idUpTo(TABLE_TYPE_ID_MAX, "a table type");
+export const TableTypeId = idUpTo(TABLE_TYPE_ID_MAX, "a table type");
 
 const TableNumber = v.config(
   v.pipe(
@@ -252,7 +252,7 @@ export const TableTypeRecordV2 = v.strictObject(
 );
 export type TableTypeRecordV2 = v.InferOutput<typeof TableTypeRecordV2>;
 
-const TableTypeTableV2 = v.pipe(
+export const TableTypeTableV2 = v.pipe(
   v.array(TableTypeRecordV2),
   v.minLength(1, "is empty: leave it out instead"),
   v.check((types) => ascendingIds(types), "must list table type ids in strictly ascending order"),
@@ -331,7 +331,7 @@ const TablePair = v.config(
   ),
   { abortPipeEarly: true },
 );
-type TablePairV2 = v.InferOutput<typeof TablePair>;
+export type TablePairV2 = v.InferOutput<typeof TablePair>;
 
 const EndLdu = v.pipe(v.number(), v.finite("must be a finite number of LDU"));
 
@@ -465,7 +465,7 @@ function tablePositions(count: number): ReadonlySet<number> {
   return new Set(Array.from({ length: count }, (_, i) => i + 1));
 }
 
-const PlanFootprintV2 = v.pipe(
+export const PlanFootprintV2 = v.pipe(
   v.strictObject(
     {
       ...PlanFootprintV1.entries,
@@ -518,7 +518,7 @@ export const PlanRegionRecordV2 = v.strictObject(
 );
 export type PlanRegionRecordV2 = v.InferOutput<typeof PlanRegionRecordV2>;
 
-const PlanListV2 = v.pipe(
+export const PlanListV2 = v.pipe(
   v.array(PlanRegionRecordV2),
   v.minLength(1, "is empty: leave it out instead"),
 );
@@ -529,7 +529,7 @@ export const LeftOutPieceV2 = v.strictObject(
 );
 export type LeftOutPieceV2 = v.InferOutput<typeof LeftOutPieceV2>;
 
-const LeftOutListV2 = v.pipe(
+export const LeftOutListV2 = v.pipe(
   v.array(LeftOutPieceV2),
   v.minLength(1, "is empty: leave it out instead"),
 );

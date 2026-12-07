@@ -12,7 +12,7 @@ export interface PoolWheelset {
 
 type ImportedTrackRow = ImportedTrackPart & { readonly partId: string };
 
-interface PlacedTrackPart {
+export interface PlacedTrackPart {
   readonly partId: string;
   readonly catalogPart: string;
   readonly matrix: Float64Array;
@@ -26,7 +26,7 @@ export interface ImportedTrack {
 
 export const NO_IMPORTED_TRACK: ImportedTrack = { parts: [], pieces: [], placed: [] };
 
-type TrackPartOutcome = "derived" | "placed" | "none";
+export type TrackPartOutcome = "derived" | "placed" | "none";
 
 export interface TrackPartReport {
   readonly partId: string;

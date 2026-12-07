@@ -124,7 +124,7 @@ export const WorldShardV2 = v.pipe(
 );
 export type WorldShardV2 = v.InferOutput<typeof WorldShardV2>;
 
-const ConsistRecordV2 = v.strictObject(
+export const ConsistRecordV2 = v.strictObject(
   {
     ...ConsistRecordV1.entries,
     name: v.exactOptional(Label),
@@ -134,7 +134,7 @@ const ConsistRecordV2 = v.strictObject(
 );
 type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
 
-const ConsistListV2 = v.exactOptional(
+export const ConsistListV2 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV2), v.minLength(1, "is empty: leave it out instead")),
 );
 
@@ -149,7 +149,7 @@ function ascendingStrings(values: ReadonlyArray<string>): boolean {
   return true;
 }
 
-const KeptModelListV2 = v.exactOptional(
+export const KeptModelListV2 = v.exactOptional(
   v.pipe(
     v.array(v.pipe(v.string(), v.regex(SHA256_HEX, "must be a SHA-256 in lowercase hex"))),
     v.minLength(1, "is empty: leave it out instead"),

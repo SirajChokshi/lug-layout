@@ -13,7 +13,7 @@ export interface LdrawPartResolver {
   resolve(part: string): Promise<ResolvedPart | null>;
 }
 
-type BlueBrickPartVia = "ldraw" | "bricklink";
+export type BlueBrickPartVia = "ldraw" | "bricklink";
 
 export type BlueBrickOutcome =
   | {

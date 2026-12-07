@@ -9,7 +9,7 @@ import type { StudioSource } from "./studio-import.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
 
-interface LdrawTextInput {
+export interface LdrawTextInput {
   readonly kind: "ldraw";
   readonly job: ImportJob;
 }
@@ -28,7 +28,7 @@ export interface LibraryBakeSource {
   readonly pin: PinnedRecords;
 }
 
-interface LibraryConnectorsSource {
+export interface LibraryConnectorsSource {
   readonly url: string;
   readonly pin: LibraryConnectorsIndexRef;
 }
@@ -82,6 +82,10 @@ export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
 
+export interface FlushBakesRequest {
+  readonly kind: "flushBakes";
+}
+
 export interface ThumbnailRequest {
   readonly kind: "thumbnail";
   readonly scene: ThumbnailScene;
@@ -100,7 +104,7 @@ export type ImportWorkerResponse =
       readonly libraryFailure?: PartLibraryFailure;
     };
 
-interface PartLibraryFailure {
+export interface PartLibraryFailure {
   readonly kind: "unanswered" | "unserved";
   readonly part: string;
 }

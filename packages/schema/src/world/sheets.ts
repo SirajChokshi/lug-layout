@@ -2,12 +2,12 @@ import * as v from "valibot";
 import { Label } from "./document.ts";
 import { Count, SafeInteger, strictMessage } from "./fields.ts";
 
-const SHEET_CONTENTS = ["placements", "tables"] as const;
-const SHEET_FORMATS = ["svg", "pdf", "png"] as const;
-const SHEET_PAPERS = ["a4", "letter", "a3"] as const;
-const SHEET_ORIENTATIONS = ["portrait", "landscape", "auto"] as const;
-const SHEET_PIXELS_PER_STUD_MAX = 32;
-const SHEET_DENOMINATOR_MAX = 100;
+export const SHEET_CONTENTS = ["placements", "tables"] as const;
+export const SHEET_FORMATS = ["svg", "pdf", "png"] as const;
+export const SHEET_PAPERS = ["a4", "letter", "a3"] as const;
+export const SHEET_ORIENTATIONS = ["portrait", "landscape", "auto"] as const;
+export const SHEET_PIXELS_PER_STUD_MAX = 32;
+export const SHEET_DENOMINATOR_MAX = 100;
 
 function quoted(values: ReadonlyArray<string>): string {
   return values.map((value) => `"${value}"`).join(", ");
@@ -23,7 +23,7 @@ function wholeUpTo(max: number, what: string) {
 const Paper = v.picklist(SHEET_PAPERS, `must be ${quoted(SHEET_PAPERS)}`);
 const Orientation = v.picklist(SHEET_ORIENTATIONS, `must be ${quoted(SHEET_ORIENTATIONS)}`);
 
-const SheetLayoutV2 = v.variant(
+export const SheetLayoutV2 = v.variant(
   "kind",
   [
     v.strictObject({ kind: v.literal("whole") }, strictMessage),

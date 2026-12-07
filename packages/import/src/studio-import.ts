@@ -34,7 +34,7 @@ export interface StudioReport {
   readonly unknownColors: ReadonlyArray<StudioColor>;
 }
 
-type StudioPrepared =
+export type StudioPrepared =
   | { readonly kind: "rejected"; readonly file: string; readonly rejection: StudioRejection }
   | {
       readonly kind: "ready";
@@ -46,7 +46,7 @@ type StudioPrepared =
 
 const LIBRARY_PART_DIRECTORY = "parts/";
 
-class MirrorPartExists implements LdrawPartExists {
+export class MirrorPartExists implements LdrawPartExists {
   constructor(
     private readonly mirror: LdrawMirror,
     private readonly bundlePartIds: ReadonlySet<string>,
@@ -58,7 +58,7 @@ class MirrorPartExists implements LdrawPartExists {
   }
 }
 
-async function prepareStudioImport(
+export async function prepareStudioImport(
   compiler: BrickCompiler,
   file: string,
   bytes: Uint8Array,

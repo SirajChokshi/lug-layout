@@ -104,17 +104,17 @@ const PoseHeight = v.config(
   { abortPipeEarly: true },
 );
 
-const PoseRecordV3 = v.strictObject(
+export const PoseRecordV3 = v.strictObject(
   { heading: PoseHeading, position: PosePosition, height: PoseHeight },
   strictMessage,
 );
 type PoseRecordV3 = v.InferOutput<typeof PoseRecordV3>;
 
-function poseOfRecord(record: PoseRecordV3): ExactPose {
+export function poseOfRecord(record: PoseRecordV3): ExactPose {
   return exactPose(decodeZeta16(record.position), record.heading, record.height);
 }
 
-function recordOfPose(pose: ExactPose): PoseRecordV3 {
+export function recordOfPose(pose: ExactPose): PoseRecordV3 {
   return { heading: pose.heading, position: encodeZeta16(pose.position), height: pose.height };
 }
 
@@ -126,7 +126,7 @@ function readablePose(record: PoseRecordV3): boolean {
   );
 }
 
-const ModelPoseV3 = v.pipe(
+export const ModelPoseV3 = v.pipe(
   PoseRecordV3,
   v.check(
     (record) => !readablePose(record) || admitsPlacementPose(poseOfRecord(record)),
@@ -134,7 +134,7 @@ const ModelPoseV3 = v.pipe(
   ),
 );
 
-const TrackPoseV3 = v.pipe(
+export const TrackPoseV3 = v.pipe(
   PoseRecordV3,
   v.check(
     (record) => !readablePose(record) || exactPoseLaid(poseOfRecord(record)) !== null,
@@ -154,19 +154,19 @@ export const TrackRecordV3 = v.strictObject(
 );
 export type TrackRecordV3 = v.InferOutput<typeof TrackRecordV3>;
 
-const LaidPieceV3 = v.strictObject(
+export const LaidPieceV3 = v.strictObject(
   { ...v.omit(LaidPieceV1, LAID_FIELDS).entries, pose: TrackPoseV3 },
   strictMessage,
 );
 type LaidPieceV3 = v.InferOutput<typeof LaidPieceV3>;
 
-const CarriedPieceV3 = v.strictObject(
+export const CarriedPieceV3 = v.strictObject(
   { ...v.omit(CarriedPieceV1, LATTICE_FIELDS).entries, pose: ModelPoseV3 },
   strictMessage,
 );
 type CarriedPieceV3 = v.InferOutput<typeof CarriedPieceV3>;
 
-const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (issue) =>
+export const ConsistPieceV3 = v.variant("on", [LaidPieceV3, CarriedPieceV3], (issue) =>
   issue.received === "undefined" ? "is missing" : `must be "track" or "model"`,
 );
 type ConsistPieceV3 = v.InferOutput<typeof ConsistPieceV3>;
@@ -283,7 +283,7 @@ function laidOf(record: PoseRecordV3): {
   };
 }
 
-function placementToV3(placement: PlacementRecordV2): PlacementRecordV3 {
+export function placementToV3(placement: PlacementRecordV2): PlacementRecordV3 {
   const { x, z, yPlates, rot, ...rest } = placement;
   return { ...rest, pose: modelPose({ x, z, yPlates, rot }) };
 }
@@ -293,12 +293,12 @@ function placementFromV3(placement: PlacementRecordV3): PlacementRecordV2 {
   return { ...rest, ...latticeOf(pose) };
 }
 
-function trackToV3(piece: TrackRecordV2): TrackRecordV3 {
+export function trackToV3(piece: TrackRecordV2): TrackRecordV3 {
   const { heading, position, yPlates, ...rest } = piece;
   return { ...rest, pose: trackPose({ heading, position, yPlates }) };
 }
 
-function trackFromV3(piece: TrackRecordV3): TrackRecordV2 {
+export function trackFromV3(piece: TrackRecordV3): TrackRecordV2 {
   const { pose, ...rest } = piece;
   return { ...rest, ...laidOf(pose) };
 }

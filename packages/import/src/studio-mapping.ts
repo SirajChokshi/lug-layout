@@ -9,14 +9,14 @@ export interface LdrawPartExists {
   isLdrawPart(reference: string): Promise<boolean>;
 }
 
-type StudioPartOutcome =
+export type StudioPartOutcome =
   | { readonly kind: "kept" }
   | { readonly kind: "bricklinkCrosswalk"; readonly ldraw: string }
   | { readonly kind: "crosswalkTargetMissing"; readonly ldraw: string }
   | { readonly kind: "ambiguous"; readonly candidates: ReadonlyArray<string> }
   | { readonly kind: "custom" };
 
-type BricklinkIdSource = "studioMetadata" | "fileName";
+export type BricklinkIdSource = "studioMetadata" | "fileName";
 
 export interface StudioPart {
   readonly studio: string;

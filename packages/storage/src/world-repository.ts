@@ -21,6 +21,7 @@ import {
   readWorldArchive,
   readWorldFiles,
   referencedImports,
+  rollingStockCount,
   shardEntry,
   shardName,
   shardReferenceIssues,
@@ -500,7 +501,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const unstamped = {
       id,
       name: manifest.name,
-      placements: manifest.placements,
+      placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
       shards: manifest.shards.length,
     };
