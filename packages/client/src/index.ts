@@ -554,6 +554,7 @@ export {
 } from "./commands/hotbar-view.ts";
 export {
   canvasKey,
+  heldModelJoin,
   type CanvasCue,
   type CanvasKeyEntry,
   type CanvasKeyGroup,
