@@ -292,10 +292,7 @@ describe("run scope", () => {
     expect({
       records: scopeOf([".github/actions/library-connector-records/action.yml"]),
       ldrawInputs: scopeOf([".github/actions/ldraw-inputs/action.yml"]),
-    }).toEqual({
-      records: { ...CODE_ONLY, e2e: true, verifyPipeline: true, verifyRust: true },
-      ldrawInputs: EVERY_JOB,
-    });
+    }).toEqual({ records: { ...CODE_ONLY, e2e: true }, ldrawInputs: EVERY_JOB });
   });
 
   it("sets only the verify flags a guarded verify step names for a local action it alone uses, and every verify flag for an unguarded use", () => {
