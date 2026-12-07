@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
@@ -9,13 +10,14 @@ const REPLACED_SUFFIX = ".replaced";
 const DIRECTORY_MODE = 0o755;
 const MOVE_ATTEMPTS = 8;
 const OCCUPIED_CODES: ReadonlySet<string> = new Set(["ENOTEMPTY", "EEXIST", "EPERM"]);
+const MOVED_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
 
 export function ownerPid(text: string): number | null {
   const pid = LEADING_PID.exec(text)?.[1];
   return pid === undefined ? null : Number(pid);
 }
 
-function running(pid: number): boolean {
+export function running(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -62,13 +64,35 @@ export async function withRunDirectory<T>(
   }
 }
 
-function occupiedBy(error: unknown): boolean {
+function hasCode(error: unknown, codes: ReadonlySet<string>): boolean {
   return (
     error instanceof Error &&
     "code" in error &&
     typeof error.code === "string" &&
-    OCCUPIED_CODES.has(error.code)
+    codes.has(error.code)
   );
+}
+
+function sameTree(left: string, right: string): boolean {
+  const [a, b] = [lstatSync(left), lstatSync(right)];
+  if (a.isFile() && b.isFile()) {
+    return a.size === b.size && readFileSync(left).equals(readFileSync(right));
+  }
+  if (!a.isDirectory() || !b.isDirectory()) return false;
+  const names = readdirSync(left).toSorted();
+  if (names.join("\0") !== readdirSync(right).toSorted().join("\0")) return false;
+  return names.every((name) => sameTree(join(left, name), join(right, name)));
+}
+
+type Occupant = "the same tree" | "another tree" | "moved away";
+
+function occupantOf(out: string, staging: string): Occupant {
+  try {
+    return sameTree(staging, out) ? "the same tree" : "another tree";
+  } catch (error) {
+    if (hasCode(error, MOVED_CODES)) return "moved away";
+    throw error;
+  }
 }
 
 async function moveInto(staging: string, out: string): Promise<void> {
@@ -77,8 +101,12 @@ async function moveInto(staging: string, out: string): Promise<void> {
       await rename(staging, out);
       return;
     } catch (error) {
-      if (!occupiedBy(error) || attempt === MOVE_ATTEMPTS) throw error;
-      await rename(out, `${out}.${randomUUID()}${REPLACED_SUFFIX}`).catch(() => undefined);
+      if (!hasCode(error, OCCUPIED_CODES) || attempt === MOVE_ATTEMPTS) throw error;
+      const occupant = occupantOf(out, staging);
+      if (occupant === "the same tree") return;
+      if (occupant === "another tree") {
+        await rename(out, `${out}.${randomUUID()}${REPLACED_SUFFIX}`).catch(() => undefined);
+      }
     }
   }
 }
