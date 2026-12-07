@@ -1,3 +1,7 @@
+#![doc = include_str!("../README.md")]
+
+pub mod zip;
+
 use std::collections::BTreeMap;
 
 use serde_json::Value;
