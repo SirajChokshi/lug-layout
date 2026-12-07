@@ -12065,6 +12065,13 @@ it("marks the held model's plan outline where its own exposed level connectors r
 
 const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
+]);
+const MY_PINLESS_MODULE_HOLES_ALONG_SEAM = moduleFile("my-pinless-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
   "1 0 300 -24 120 1 0 0 0 1 0 0 0 1 3700.dat",
   "1 0 -300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
@@ -12112,6 +12119,7 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
     editor.pointerMove(0, 0);
     const atClick = heldMates((await settledHover(editor, frame))?.placement);
     editor.click(0, 0, 0);
+    await pinImportsSettled(editor);
     return { pinless, atClick, poses: posesOf(editor) };
   };
 
@@ -12154,7 +12162,11 @@ const SEAM_ROW_Z = [320, 1600] as const;
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
   const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
   const planId = plans.createPlan({
@@ -12243,7 +12255,11 @@ const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
 it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, keeps them joined when one module is deleted and the delete undone under the track left alone, and counts them butted again on undo", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
   const planId = plans.createPlan({
     name: "Two rows of two tables",
@@ -12584,7 +12600,11 @@ const OFF_THE_TABLES_Z = 1600;
 it("joins a user's own modules at a table seam through a 9V straight laid across it in the same plan-facts flush as the part crosswalk arrives, after their meetings were measured butted", async () => {
   const { editor, backend, container, loader } = await heldCrosswalkEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const planId = plans.createPlan({
     name: "Two tables",
     roomWidthMm: 1000,
