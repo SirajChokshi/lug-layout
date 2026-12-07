@@ -4542,7 +4542,7 @@ function trackEndsOf(editor: IEditor) {
     .toSorted((a, b) => a.x - b.x || a.z - b.z);
 }
 
-async function startTrainImportingEditor() {
+async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   const started = await startEditor(
     [LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -4551,7 +4551,11 @@ async function startTrainImportingEditor() {
       const loader = bound.get(PART_BUNDLE_LOADER);
       bound
         .rebind(MODEL_IMPORTER)
-        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+        .toConstantValue(
+          new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+            outsideParts,
+          ),
+        );
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
     },
   );
@@ -4561,12 +4565,10 @@ async function startTrainImportingEditor() {
 
 describe("adding a member's file to this world", () => {
   it("holds a member's world under the cursor like a kit, turns it with R, places its parts and track at their relative poses as one new group in one undo step with its run joining the show's end to end, names the train, room and table it leaves behind, and holds the member's plan file the same way", async () => {
-    const member = await startTrainImportingEditor();
-    const wagons = await importUserFile(
-      member.editor,
-      "my-container-and-tank-wagons.ldr",
-      await readFile(MY_WAGONS),
-    );
+    const member = await startTrainImportingEditor([
+      { part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE },
+    ]);
+    const wagons = await importUserFile(member.editor, MY_WAGONS_FILE, await readFile(MY_WAGONS));
     const cottage = await importUserFile(
       member.editor,
       COTTAGE_FILE,
