@@ -5327,6 +5327,336 @@ describe("kits", () => {
   }, 240_000);
 });
 
+const BASEPLATE_INTO_BASEPLATE =
+  "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green";
+const MEMBER_RUN_HALF_LDU = 2400;
+const AWAY_FROM_THE_SHOW: readonly [number, number] = [0, 6400];
+const WEST = ZETA16_ORDER / 2;
+
+function turnedPoses(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map(
+      (ref, i) =>
+        `${refs[ref]} ${placements.x[i]},${placements.z[i]} y${placements.yPlates[i]} r${placements.rot[i]}`,
+    )
+    .toSorted();
+}
+
+function trackEndsOf(editor: IEditor) {
+  return editor
+    .dump()
+    .trackEnds.map(({ xLdu, zLdu, heading }) => ({ x: xLdu, z: zLdu, heading }))
+    .toSorted((a, b) => a.x - b.x || a.z - b.z);
+}
+
+async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
+  const started = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(loader, servedConnectors(loader)).declaringOutsideParts(
+            outsideParts,
+          ),
+        );
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  await loadCatalogItem(started.catalog, LOCOMOTIVE);
+  return started;
+}
+
+describe("adding a member's file to this world", () => {
+  it("holds a member's world under the cursor like a kit, turns it with R, places its parts and track at their relative poses as one new group in one undo step with its run joining the show's end to end, names the train, room and table it leaves behind, and holds the member's plan file the same way", async () => {
+    const member = await startTrainImportingEditor([
+      { part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE },
+    ]);
+    const wagons = await importUserFile(member.editor, MY_WAGONS_FILE, await readFile(MY_WAGONS));
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(member.editor, member.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
+    const memberPlace = placer(member.editor, member.backend);
+    await memberPlace(LOCOMOTIVE, 0, 0);
+    await memberPlace(wagons, -500, 0);
+    await memberPlace(cottage, 0, 640);
+    member.editor.chooseItem(null);
+    const memberPlans = member.container.get(PLAN_SERVICE);
+    const { planId } = memberPlans.drawTable({ minX: -2560, minZ: -640, maxX: 2560, maxZ: 1280 });
+    await vi.waitFor(() => expect(memberPlans.unmeasuredCount(planId)).toBe(0), {
+      timeout: 60_000,
+    });
+    const planFile = await member.editor.exportPlan(planId);
+    if (!planFile) throw new Error(`the plan wasn't saved: ${member.editor.snapshot().fileError}`);
+    const worldFile = await member.editor.exportWorld();
+    const memberEast = trackEndsOf(member.editor).find((end) => end.heading === 0);
+    const memberTrack = member.editor.dump().laidTrack.length;
+    if (!memberEast) throw new Error("the member's run has no east end");
+
+    const show = await startTrainImportingEditor();
+    show.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(show.editor, show.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
+    show.editor.chooseItem(null);
+    const showEnds = trackEndsOf(show.editor);
+    const showEast = showEnds.find((end) => end.heading === 0);
+    if (!showEast) throw new Error("the show's run has no east end");
+    const start = {
+      poses: turnedPoses(show.editor),
+      track: show.editor.dump().laidTrack,
+      depth: show.editor.snapshot().history.undoDepth,
+    };
+    const holdTurned = async (at: readonly [number, number]) => {
+      const added = await show.editor.addToWorld({
+        name: worldFile.fileName,
+        bytes: worldFile.bytes,
+      });
+      expect({ added, fileError: show.editor.snapshot().fileError }).toEqual({
+        added: true,
+        fileError: null,
+      });
+      show.editor.rotate(0);
+      show.editor.rotate(0);
+      clickGround(show.editor, show.backend, ...at);
+    };
+    await holdTurned(AWAY_FROM_THE_SHOW);
+    const probe = trackEndsOf(show.editor).find(
+      (end) => end.heading === WEST && !showEnds.some((own) => own.x === end.x && own.z === end.z),
+    );
+    if (!probe) throw new Error("the member's turned run has no west-facing end");
+    show.editor.undo(0);
+    await holdTurned([
+      AWAY_FROM_THE_SHOW[0] + showEast.x - probe.x,
+      AWAY_FROM_THE_SHOW[1] + showEast.z - probe.z,
+    ]);
+    const placed = {
+      label: show.editor.snapshot().history.undoLabel,
+      depth: show.editor.snapshot().history.undoDepth,
+      added: turnedPoses(show.editor).filter((pose) => !start.poses.includes(pose)),
+      track: show.editor.dump().laidTrack.length,
+      ends: trackEndsOf(show.editor).length,
+      groups: show.editor.dump().groups,
+      trains: show.editor.snapshot().trains.length,
+      note: show.editor.snapshot().fileNote,
+      fileError: show.editor.snapshot().fileError,
+    };
+    show.editor.undo(0);
+    const undone = { poses: turnedPoses(show.editor), track: show.editor.dump().laidTrack };
+    show.editor.redo(0);
+    const redone = turnedPoses(show.editor).filter((pose) => !start.poses.includes(pose));
+
+    expect(await show.editor.addToWorld({ name: planFile.fileName, bytes: planFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const plan = {
+      added: turnedPoses(show.editor).length - start.poses.length - placed.added.length,
+      track: show.editor.dump().laidTrack.length - placed.track,
+      groups: show.editor.dump().groups.map((group) => group.name),
+      note: show.editor.snapshot().fileNote,
+    };
+
+    expect(placed).toEqual({
+      label: "place",
+      depth: start.depth + 1,
+      added: [`${cottage} ${showEast.x + memberEast.x},-640 y0 r2`],
+      track: start.track.length + memberTrack,
+      ends: 2,
+      groups: [{ id: 0, name: "World 1" }],
+      trains: 0,
+      note: `World 1 is held without its train ${LOCOMOTIVE_NAME} + 1 and the room and 1 table of Plan 1. Set the train on the rails again once it's placed.`,
+      fileError: null,
+    });
+    expect(undone).toEqual({ poses: start.poses, track: start.track });
+    expect(redone).toEqual(placed.added);
+    expect(plan).toEqual({
+      added: 1,
+      track: memberTrack,
+      groups: ["World 1", "World-1.plan-1"],
+      note: "World-1.plan-1 is held without the room and 1 table of Plan 1.",
+    });
+  }, 240_000);
+
+  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind, as opening the world does", async () => {
+    const { editor, backend, container } = await startTrainImportingEditor();
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(BASEPLATE, 640, 0);
+    await place(cottage, 1280, 0);
+    const exported = await editor.exportWorld();
+    const archive = await repository.readArchive(exported.bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const shards = archive.value.shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((placement) =>
+        placement.x === 640 ? { ...placement, ref: "ldraw:3811m" } : placement,
+      ),
+    }));
+    const start = posesOf(editor);
+
+    const added = await editor.addToWorld({
+      name: exported.fileName,
+      bytes: repository.packArchive({ ...archive.value, shards }),
+    });
+    const held = editor.snapshot().gesture?.kind;
+    clickGround(editor, backend, 640, 6400);
+
+    expect({
+      added,
+      held,
+      fileError: editor.snapshot().fileError,
+      note: editor.snapshot().fileNote,
+      placed: posesOf(editor).filter((pose) => !start.includes(pose)),
+    }).toEqual({
+      added: true,
+      held: "paste",
+      fileError: null,
+      note: `${archive.value.manifest.name} is held without 1 placement this app can't load (3811m in Green).`,
+      placed: [`${cottage} 1420,6400 y0`, `${BASEPLATE} 140,6400 y0`],
+    });
+  }, 120_000);
+
+  it("holds the rest of a member's world with a track piece this app can't lay, lays its other 31 pieces at the cursor, and names the piece it left behind, as opening the world does", async () => {
+    const { editor, backend } = await trainLoopEditor(new IDBFactory());
+    const added = await editor.addToWorld({
+      name: "club-unknown-track.brr.zip",
+      bytes: await handEditedWorld("club-unknown-track.brr.zip"),
+    });
+    const held = editor.snapshot().gesture?.kind;
+    clickGround(editor, backend, 0, 0);
+
+    expect({
+      added,
+      held,
+      fileError: editor.snapshot().fileError,
+      note: editor.snapshot().fileNote,
+      laid: editor.dump().laidTrack.length,
+      trains: editor.snapshot().trains.length,
+    }).toEqual({
+      added: true,
+      held: "paste",
+      fileError: null,
+      note: `Club loop (one unknown track) is held without 1 track piece this app can't load (2859c01x) and its train ${LOCOMOTIVE_NAME}. Set the train on the rails again once it's placed.`,
+      laid: 31,
+      trains: 0,
+    });
+  }, 240_000);
+
+  it("snaps a member's file whose own cottage overhangs its baseplate onto a placed 3811 only by mating the cottage: one to three studs in, magnetic placement lands it flush with the cottage on the placed baseplate's studs and precise placement refuses it, and each stud is looked at afresh, so a stud where nothing mates stays refused before and after one that snaps", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const placeMember = placer(member.editor, member.backend);
+    await placeMember(BASEPLATE, 0, 0);
+    await placeMember(cottage, -320, 0);
+    const exported = await member.editor.exportWorld();
+    const show = await startTrainImportingEditor();
+    await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
+    const start = posesOf(show.editor);
+    const added = await show.editor.addToWorld({ name: exported.fileName, bytes: exported.bytes });
+    const heldAt = (x: number) => {
+      show.backend.aim(x, 0);
+      show.editor.pointerMove(0, 0);
+      const gesture = show.editor.snapshot().gesture;
+      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
+    };
+    show.editor.setPlacementMode("precise");
+    const precise = heldAt(600);
+    show.editor.setPlacementMode("assist");
+    const nothingToMate = heldAt(460);
+    const snapped = heldAt(600);
+    const farAway = heldAt(-600);
+    const snappedAgain = heldAt(600);
+    show.editor.click(0, 0, 0);
+
+    expect({
+      added,
+      precise,
+      nothingToMate,
+      snapped,
+      farAway,
+      snappedAgain,
+      placed: posesOf(show.editor).filter((pose) => !start.includes(pose)),
+    }).toEqual({
+      added: true,
+      precise: BASEPLATE_INTO_BASEPLATE,
+      nothingToMate: BASEPLATE_INTO_BASEPLATE,
+      snapped: null,
+      farAway: BASEPLATE_INTO_BASEPLATE,
+      snappedAgain: null,
+      placed: [`${cottage} 320,0 y0`, `${BASEPLATE} 640,0 y0`],
+    });
+  }, 240_000);
+
+  it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
+    const { editor, backend } = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    await place(BASEPLATE, 1280, 1280);
+    await place(BASEPLATE, 0, 1280);
+    const heldAt = (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
+    };
+    const poses = () => groupedPoses(editor);
+    const start = poses();
+
+    selectAt(editor, backend, 0, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const cottageInto = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("precise");
+    const cottagePrecise = heldAt(3 * STUD, 0);
+    editor.setPlacementMode("assist");
+    heldAt(3 * STUD, 0);
+    editor.click(0, 0, 0);
+    const cottageLanded = poses().filter((pose) => !start.includes(pose));
+    editor.cancelGesture();
+
+    selectAt(editor, backend, 1280 - 240, 1280 - 240);
+    editor.copySelection();
+    editor.pasteClipboard();
+    const baseplateInto = heldAt(640 - STUD, 1280);
+    editor.click(0, 0, 0);
+    const afterBaseplateClick = poses().filter((pose) => !start.includes(pose));
+
+    expect({ cottageInto, cottagePrecise, cottageLanded }).toEqual({
+      cottageInto: null,
+      cottagePrecise: expect.stringContaining(`overlaps`),
+      cottageLanded: [`${cottage} ${4 * STUD},0 in none`],
+    });
+    expect({ baseplateInto, afterBaseplateClick }).toEqual({
+      baseplateInto:
+        "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green at stud 0, 64",
+      afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
+    });
+  }, 120_000);
+});
+
 const MODULE_FILE = "my-module.ldr";
 const SHED_FILE = "my-shed.ldr";
 const PIN_FILE = "my-pin.ldr";
