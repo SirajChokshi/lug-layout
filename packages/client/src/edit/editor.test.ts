@@ -12647,6 +12647,201 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   });
 }, 180_000);
 
+it.each([
+  { name: "my-suitcase.ldr", line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n" },
+  {
+    name: "my-luggage.ldr",
+    line: "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n1 4 30 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n",
+  },
+])(
+  "holds $name, which no stud or anti-stud seats, by the copy whose floor is its own underside, and places it there",
+  async ({ name, line }) => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      },
+    );
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const undersideOf = (item: string | null) =>
+      catalog.placeables()[catalog.itemRefId(item ?? "") ?? -1]?.box.min[1] ?? null;
+    const own = await importUserFile(editor, name, new TextEncoder().encode(line));
+    await chosen(editor, own);
+    backend.aim(OPEN_TABLE_X, 0);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(own), {
+      timeout: 60_000,
+    });
+    await settledChoice(editor);
+    const rest = editor.snapshot().activeItem;
+    const placed = placerNow(editor, backend)(rest ?? "", OPEN_TABLE_X, 0);
+
+    expect(undersideOf(own)).toBeGreaterThan(0);
+    expect(undersideOf(rest)).toBe(0);
+    expect(placed).toEqual({ placements: 1, refusedClicks: 0, reason: null });
+  },
+  180_000,
+);
+
+it("judges a held suitcase by its rest copy on the move that switches to it, so over a user's plate it rests on the plate, and keeps holding that copy when the suitcase is picked while hovering", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const encoder = new TextEncoder();
+  const plate = await importUserFile(
+    editor,
+    "my-plate.ldr",
+    encoder.encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat\n"),
+  );
+  await placer(editor, backend)(plate, OPEN_TABLE_X, 0);
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    encoder.encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n"),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase), {
+    timeout: 60_000,
+  });
+  await settledChoice(editor);
+  const rest = editor.snapshot().activeItem;
+  editor.pointerLeave();
+  await chosen(editor, suitcase);
+  const heldBeforeTheMove = editor.snapshot().activeItem;
+
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  const switched = (await settledHover(editor, frame))?.placement;
+  const onTheSwitchingMove = {
+    held: editor.snapshot().activeItem,
+    restsOn: switched?.restsOn.map((model) => model.item),
+  };
+  await chosen(editor, suitcase);
+  const pickedWhileHovering = editor.snapshot().activeItem;
+
+  expect(heldBeforeTheMove).toBe(suitcase);
+  expect({ onTheSwitchingMove, pickedWhileHovering }).toEqual({
+    onTheSwitchingMove: { held: rest, restsOn: [plate] },
+    pickedWhileHovering: rest,
+  });
+}, 180_000);
+
+function startServedConnectorsEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+}
+
+const MY_SUITCASE_LINE = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 4449.dat\n";
+
+it("commits a suitcase clicked before its rest copy is built as that rest copy, resting on the table, never as the floating original", async () => {
+  const { editor, backend, container } = await startServedConnectorsEditor();
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const committedAtTheClick = editor.snapshot().placements;
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 60_000 });
+  const { refs, placements } = editor.dump();
+  const committed = refs[placements.refId[0] ?? -1] ?? "";
+  const underside = catalog.placeables()[catalog.itemRefId(committed) ?? -1]?.box.min[1];
+
+  expect({
+    committedAtTheClick,
+    underside,
+    refusedClicks: editor.snapshot().refusedClicks,
+  }).toEqual({ committedAtTheClick: 0, underside: 0, refusedClicks: 0 });
+}, 180_000);
+
+it("keeps the turn given to a suitcase's rest copy when the suitcase is picked again", async () => {
+  const { editor, backend } = await startServedConnectorsEditor();
+  const suitcase = await importUserFile(
+    editor,
+    "my-suitcase.ldr",
+    new TextEncoder().encode(MY_SUITCASE_LINE),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(suitcase), {
+    timeout: 60_000,
+  });
+  await settledChoice(editor);
+  editor.rotate(0, 1);
+  const turned = editor.snapshot().ghostRot;
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 60_000 });
+  editor.chooseItem(null);
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X + 200, 0);
+  editor.pointerMove(0, 0);
+  await settledChoice(editor);
+  const { activeItem, ghostRot } = editor.snapshot();
+
+  expect(turned).not.toBe(0);
+  expect({ holdsTheRestCopy: activeItem !== suitcase, ghostRot }).toEqual({
+    holdsTheRestCopy: true,
+    ghostRot: turned,
+  });
+}, 180_000);
+
+const MY_LUGGAGE_YARD = new URL("../../../import/test-data/my-luggage-yard.mpd", import.meta.url);
+
+it("keeps a layout's suitcase, which no stud or anti-stud seats, at the height its file gives it beside the platform, never swapping in its rest copy", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const catalog = container.get(PLACEABLE_CATALOG);
+
+  const held = await editor.importLayoutFile({
+    name: "my-luggage-yard.mpd",
+    bytes: await readFile(MY_LUGGAGE_YARD),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+
+  expect(held).toBe(true);
+  expect(editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0, activeItem: null });
+  expect(placedPartFrames(editor, catalog)).toEqual([
+    "1 0 0 0 1 0 0 0 1 at 0 0 0",
+    "1 0 0 0 1 0 0 0 1 at 40 0 0",
+  ]);
+}, 180_000);
+
 it("picks each item up at the turn it was last held at, or at 0° if it never was, whatever was held before it, and holds the copy that seats a builder's own pin at the pin's turn", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
