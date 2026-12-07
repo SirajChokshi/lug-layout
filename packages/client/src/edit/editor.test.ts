@@ -23741,9 +23741,8 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
 
   expect(eastStraight?.blocked).toBeNull();
   expect(westStraight?.blocked).toEqual({
-    kind: "model",
-    label: "my-gantry-siding.ldr",
-    unseated: false,
+    code: TRACK_REASON.runsInto,
+    subjects: [expect.objectContaining({ kind: "core:placement", name: "my-gantry-siding.ldr" })],
   });
   expect(clicked).toBe(1);
   expect(dragged).toBe(3);
