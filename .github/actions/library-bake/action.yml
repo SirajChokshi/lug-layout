@@ -1,5 +1,5 @@
 name: Library bake
-description: Restores the pinned library's whole .cache/library-bake for library-bake.json's pin from the Actions cache, which runs on main save once library-bake --check has matched it to the pin, or else from the artifact of the same name that this run's bundle job builds, checks and uploads on that cache miss. It never computes it, and fails at once when neither holds it.
+description: Restores the pinned library's whole .cache/library-bake for library-bake.json's pin from the Actions cache, which runs on main save once library-bake --check has matched it to the pin, or else unpacks it from the artifact of the same name that this run's bundle job builds, checks and uploads on that cache miss. It never computes it, and fails at once when neither holds it.
 runs:
   using: composite
   steps:
@@ -8,15 +8,21 @@ runs:
       with:
         path: .cache/library-bake
         key: library-bake-pinned-forced-miss-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
-    - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+    - id: download
+      if: ${{ steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/download-artifact@v4
       with:
         name: ${{ steps.restore.outputs.cache-primary-key }}
-        path: .cache/library-bake
-    - if: ${{ failure() && steps.restore.outputs.cache-hit != 'true' }}
+        path: ${{ runner.temp }}/library-bake
+    - if: ${{ failure() && steps.download.outcome == 'failure' }}
       shell: bash
       env:
         KEY: ${{ steps.restore.outputs.cache-primary-key }}
       run: |
         echo "::error title=No library bake::Neither the Actions cache nor this run's artifacts hold ${KEY}. This run's bundle job builds it on a cache miss through .github/actions/library-prebuild, so its log says why it didn't."
         exit 1
+    - if: ${{ steps.download.outcome == 'success' }}
+      shell: bash
+      run: |
+        mkdir -p .cache
+        zstd -dc "$RUNNER_TEMP/library-bake/library-bake.tar.zst" | tar -C .cache -xf -
