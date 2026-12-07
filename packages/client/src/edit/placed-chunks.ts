@@ -667,18 +667,6 @@ function closedAround(
   return true;
 }
 
-function cellIndex(
-  cells: Placeable["cells"],
-  pose: LatticePose,
-  worldCellX: number,
-  worldCellZ: number,
-): number {
-  const i = pose.localCellX(worldCellX, worldCellZ) - cells.cellX0;
-  const j = pose.localCellZ(worldCellX, worldCellZ) - cells.cellZ0;
-  if (i < 0 || j < 0 || i >= cells.width || j >= cells.depth) return -1;
-  return j * cells.width + i;
-}
-
 class PlacedEntry implements PlacedModel {
   readonly chunks = new TouchedChunks();
   columnsIndexedIn = -1;
@@ -786,10 +774,6 @@ class PlacedEntry implements PlacedModel {
         if (neighbour !== key) this.chunks.markBorder(neighbour);
       }
     }
-  }
-
-  private cellAt(worldCellX: number, worldCellZ: number): number {
-    return cellIndex(this.placeable.cells, this.pose, worldCellX, worldCellZ);
   }
 
   private localCellsIn(index: CellWindowIndex): boolean {

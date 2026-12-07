@@ -112,9 +112,7 @@ export class MateZones implements PairExcuse {
   private readonly theirBox = new Float64Array(PART_BOX_FLOATS);
   private readonly region = new Float64Array(PART_BOX_FLOATS);
   private readonly cylinder = new Float64Array(PART_BOX_FLOATS);
-  private boxes: PartBoxes | null = null;
   private technic: TechnicSet | null = null;
-  private pose: LatticePose | null = null;
   private placed: ReadonlyMap<number, PlacedParts> | null = null;
   private posedTechnic: PosedTechnic | null = null;
   private posedTechnicOf: TechnicSet | null = null;
@@ -144,9 +142,7 @@ export class MateZones implements PairExcuse {
     placed: ReadonlyMap<number, PlacedParts>,
   ): number {
     this.clear();
-    this.boxes = boxes;
     this.technic = technic;
-    this.pose = pose;
     this.placed = placed;
     this.reserveZones(report.count, report.jointCount);
     this.zoneOfJoint.fill(NO_ZONE, 0, report.jointCount);
