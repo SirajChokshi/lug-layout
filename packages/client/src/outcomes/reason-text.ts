@@ -34,6 +34,12 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
   [REASON.alreadyImported]: "it's already in Your models, so it's held again",
+  [REASON.leftOffTables]: ({ subjects }) =>
+    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+  [REASON.dragToLay]:
+    "drag across the table to lay track, or click an open end's arrow to extend it",
+  [REASON.alreadyThereMove]: "the selection is already there",
+  [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: ({ detail }) =>
     `the library already has a different ${detail ?? "model with that name"}`,
   [REASON.historyPerWorld]:
