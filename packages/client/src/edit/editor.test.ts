@@ -22196,6 +22196,81 @@ it("gives the open end of a third-party wide curve, laid on a user's own 9V trac
   }).toEqual({ file: [nineVoltWidth], curve: [curveWidth] });
 }, 120_000);
 
+const MY_LONG_9V_RUN = [-1120, -800, -480, -160, 160].map(
+  (x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+);
+const LONG_RUN_CENTRE_X = -480;
+const AHEAD_OF_THE_CABOOSE_X = -200;
+const COUPLING_ENGINES = ["layout module", "TypeScript volumes"] as const;
+
+it.each(COUPLING_ENGINES)(
+  "couples a user's own wagons in front of a user's own caboose whose tail stands at the very end of a third-party wide curve on a user's own 9V run, the coupled train's head on a whole LDU, with the %s",
+  async (engine) => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ).declaringOutsideParts([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]),
+          );
+        if (engine === "TypeScript volumes") {
+          bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+        }
+      },
+    );
+    const run = await importUserFile(
+      editor,
+      "my-9v-run.ldr",
+      userRoadFile("my-9v-run.ldr", MY_LONG_9V_RUN),
+    );
+    await placer(editor, backend)(run, LONG_RUN_CENTRE_X, 0);
+    editor.setAllowThirdParty(true);
+    holdAndClick(editor, backend, WIDE_CURVE, [ONE_STRAIGHT_LDU, 0]);
+    const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > ONE_STRAIGHT_LDU);
+    await editor.importModelFile({ name: "my-blue-caboose.mpd", bytes: await myBlueCaboose() });
+    const caboose = editor.snapshot().modelImport?.item ?? "";
+    await editor.importModelFile({ name: MY_WAGONS_FILE, bytes: await myWagons() });
+    const wagons = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, caboose);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(caboose, curveEnd?.xLdu ?? 0, curveEnd?.zLdu ?? 0);
+    const yard = container.get(RAIL_YARD);
+    const standing = yard.trains()[0];
+    const seat = standing ? yard.seatOf(standing.handle) : null;
+    if (!standing || !seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
+    await chosen(editor, wagons);
+    editor.rotate(0, 1);
+    backend.aim(AHEAD_OF_THE_CABOOSE_X, 0);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    const coupled = yard.trains()[0];
+    const coupledSeat = coupled ? yard.seatOf(coupled.handle) : null;
+
+    expect({
+      tailAtTheCurveEnd: seat.head.offsetLdu - seat.lengthLdu,
+      couples: hover?.couples ?? null,
+      refusal: hover?.refusal ?? null,
+      trains: editor.snapshot().trains.map((train) => train.label),
+      wholeHead: Number.isInteger(coupledSeat?.head.offsetLdu),
+    }).toEqual({
+      tailAtTheCurveEnd: 0,
+      couples: { end: "front", train: "my-blue-caboose.mpd" },
+      refusal: null,
+      trains: [`${MY_WAGONS_FILE} + 1`],
+      wholeHead: true,
+    });
+  },
+  240_000,
+);
+
 const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
