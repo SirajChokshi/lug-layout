@@ -24653,6 +24653,200 @@ it.each(CONSIST_ENGINES)(
   120_000,
 );
 
+async function myCabooseThenFlatbedAhead(): Promise<ReadonlyArray<CarAhead>> {
+  return [
+    { file: MY_BLUE_CABOOSE_FILE, bytes: await myBlueCaboose(), x: MY_WAGONS_HALF_LDU },
+    { file: MY_FLATBED_FILE, bytes: await readFile(MY_FLATBED), x: 2 * MY_WAGONS_HALF_LDU },
+  ];
+}
+
+function uncoupleBehindSelected(editor: IEditor): void {
+  editor.uncoupleSelectedVehicle("rear", 0);
+}
+
+const MIDDLE_TAKE_OUT: Omit<CurveSplitAction, "spot"> = {
+  joint: 2,
+  pick: 1,
+  split: takeOutSelected,
+};
+const UNCOUPLE_BEHIND_THE_FRONT: Omit<CurveSplitAction, "spot"> = {
+  joint: 1,
+  pick: 0,
+  split: uncoupleBehindSelected,
+};
+const THE_FRONT = (member: number) => member === 0;
+const BEHIND_THE_CABOOSE = (member: number) => member >= 2;
+
+function expectStoodStill({ seat, drawn }: PartMoves, vehicles: number): void {
+  expect({ seatVehicles: seat.vehicles, drawnBodies: drawn.vehicles > 0 }).toEqual({
+    seatVehicles: vehicles,
+    drawnBodies: true,
+  });
+  expect(seat.farthest).toBeLessThanOrEqual(SAME_POSE_LDU);
+  expect(drawn.farthest).toBeLessThanOrEqual(SAME_POSE_LDU);
+}
+
+function expectMovedBackUnderAnLdu({ seat, drawn }: PartMoves, vehicles: number): void {
+  expect({ seatVehicles: seat.vehicles, drawnBodies: drawn.vehicles > 0 }).toEqual({
+    seatVehicles: vehicles,
+    drawnBodies: true,
+  });
+  expect(seat.mostForward).toBeLessThanOrEqual(UNROUNDED_TOLERANCE_LDU);
+  expect(seat.farthest).toBeLessThan(1);
+  expect(drawn.mostForward).toBeLessThanOrEqual(UNROUNDED_TOLERANCE_LDU);
+  expect(drawn.farthest).toBeLessThan(1);
+}
+
+const LEFT_BY_THE_MIDDLE_TAKE_OUT = [MY_FLATBED_FILE, MY_WAGONS_LABEL].toSorted();
+
+it.each(
+  CONSIST_ENGINES.flatMap((engine) => [0, 1].map((earlierLdu) => [engine, earlierLdu] as const)),
+)(
+  "takes the user's caboose out from between the user's flatbed and the user's wagons on a third-party wide curve with 9V curves past it, on the %s with the wagons' joint %i LDU before it lies in the curve's last fraction, moving the wagons forward by less than an LDU and never back, and the flatbed not at all",
+  async (engine, earlierLdu) => {
+    const takeOut = await splitOnCurves(
+      await myRunWithAWideCurveUnder(engine, await myCabooseThenFlatbedAhead()),
+      { ...MIDDLE_TAKE_OUT, spot: { kind: "carried", earlierLdu } },
+    );
+    const { joint } = takeOut;
+    const carried = joint.forwardLdu > Math.floor(joint.length);
+
+    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
+
+    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 2`]);
+    expect({ stoodAt: takeOut.stoodAt, carried }).toEqual({
+      stoodAt: takeOut.target,
+      carried: earlierLdu === 0,
+    });
+    expect(takeOut.picked).toMatchObject({ kind: "vehicle", position: 2, count: 3 });
+    expect({ ...takeOut.done, labels: takeOut.done.labels.toSorted() }).toEqual({
+      labels: LEFT_BY_THE_MIDDLE_TAKE_OUT,
+      refusal: null,
+      undo: "delete",
+    });
+    expectMovedForwardUnderAnLdu(takeOut.moves(BEHIND_THE_CABOOSE), 2);
+    expectStoodStill(takeOut.moves(THE_FRONT), 1);
+    expect(takeOut.anchors).toContainEqual(
+      takeOut.anchorAt(
+        carried
+          ? { edge: takeOut.successor(joint.edge), offsetLdu: 0 }
+          : { edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) },
+      ),
+    );
+  },
+  120_000,
+);
+
+it.each(CONSIST_ENGINES)(
+  "takes the user's caboose out from between the user's flatbed and the user's wagons with the wagons' joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, and the flatbed not at all, with the %s",
+  async (engine) => {
+    const scene = await myYardWith(engine, await myCabooseThenFlatbedAhead());
+    const takeOut = await splitOnCurves(scene, { ...MIDDLE_TAKE_OUT, spot: { kind: "mid-curve" } });
+    const { joint } = takeOut;
+
+    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 2`]);
+    expect({
+      stoodAt: takeOut.stoodAt,
+      onACurve: !Number.isInteger(joint.length),
+      insideIt: joint.forwardLdu < Math.floor(joint.length),
+    }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
+    expect({ ...takeOut.done, labels: takeOut.done.labels.toSorted() }).toEqual({
+      labels: LEFT_BY_THE_MIDDLE_TAKE_OUT,
+      refusal: null,
+      undo: "delete",
+    });
+    expectMovedForwardUnderAnLdu(takeOut.moves(BEHIND_THE_CABOOSE), 2);
+    expectStoodStill(takeOut.moves(THE_FRONT), 1);
+  },
+  120_000,
+);
+
+const LEFT_BY_THE_UNCOUPLE = [MY_FLATBED_FILE, MY_WAGONS_LABEL].toSorted();
+
+it.each(
+  CONSIST_ENGINES.flatMap((engine) => [0, 1].map((earlierLdu) => [engine, earlierLdu] as const)),
+)(
+  "uncouples the user's wagons from behind the user's flatbed where they stand on a third-party wide curve with 9V curves past it, on the %s with the joint %i LDU before it lies in the curve's last fraction, the wagons moving back by less than an LDU and never forward, and the flatbed not at all",
+  async (engine, earlierLdu) => {
+    const uncoupled = await splitOnCurves(await myRunWithAWideCurve(engine), {
+      ...UNCOUPLE_BEHIND_THE_FRONT,
+      spot: { kind: "carried", earlierLdu },
+    });
+
+    expect(uncoupled.layoutModule).toBe(layoutModuleOn(engine));
+
+    expect(uncoupled.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+    expect(uncoupled.stoodAt).toEqual(uncoupled.target);
+    expect(uncoupled.picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
+    expect({ ...uncoupled.done, labels: uncoupled.done.labels.toSorted() }).toEqual({
+      labels: LEFT_BY_THE_UNCOUPLE,
+      refusal: null,
+      undo: "move",
+    });
+    expectMovedBackUnderAnLdu(uncoupled.moves(WAGONS_ONLY), 2);
+    expectStoodStill(uncoupled.moves(THE_FRONT), 1);
+  },
+  120_000,
+);
+
+it.each(CONSIST_ENGINES)(
+  "uncouples the user's wagons from behind the user's flatbed with their joint in the middle of a 9V curve of the user's own yard, the wagons moving back by less than an LDU and never forward, and the flatbed not at all, with the %s",
+  async (engine) => {
+    const scene = await myYardWith(engine, [await myFlatbedAhead()]);
+    const uncoupled = await splitOnCurves(scene, {
+      ...UNCOUPLE_BEHIND_THE_FRONT,
+      spot: { kind: "mid-curve" },
+    });
+    const { joint } = uncoupled;
+
+    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect({
+      stoodAt: uncoupled.stoodAt,
+      onACurve: !Number.isInteger(joint.length),
+      insideIt: joint.forwardLdu < Math.floor(joint.length),
+    }).toEqual({ stoodAt: uncoupled.target, onACurve: true, insideIt: true });
+    expect({ ...uncoupled.done, labels: uncoupled.done.labels.toSorted() }).toEqual({
+      labels: LEFT_BY_THE_UNCOUPLE,
+      refusal: null,
+      undo: "move",
+    });
+    expectMovedBackUnderAnLdu(uncoupled.moves(WAGONS_ONLY), 2);
+    expectStoodStill(uncoupled.moves(THE_FRONT), 1);
+  },
+  120_000,
+);
+
+it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
+  const { editor, backend, container } = await myRunWithAWideCurveUnder(
+    "layout module",
+    await myCabooseThenFlatbedAhead(),
+  );
+  const outcomes = container.get(OUTCOMES);
+  const yard = container.get(RAIL_YARD);
+  const [train] = yard.trains();
+  const offsets = train ? yard.memberOffsets(train.handle) : null;
+  if (!train || !offsets) throw new Error("the user's train isn't standing");
+  const middle = ((offsets[1] ?? 0) + (offsets[2] ?? 0)) / 2;
+  const at = pointBehind(railWalker(container), train.head.edge, train.head.offsetLdu, middle);
+  if (!at) throw new Error("the user's caboose has no rails under it");
+  selectAt(editor, backend, at.xLdu, at.zLdu);
+  if (editor.snapshot().selection?.primary.kind !== "vehicle") editor.click(0, 0, 0);
+  const picked = editor.snapshot().selection?.primary;
+  editor.deleteSelection(0);
+  const said = saidLast(outcomes);
+  const undoTitle = editor.snapshot().history.undoTitle;
+  editor.undo(0);
+  const undone = saidLast(outcomes)?.headline;
+
+  expect({ picked, said, undoTitle, undone }).toMatchObject({
+    picked: { kind: "vehicle", position: 2, count: 3 },
+    said: { status: "applied", headline: `Deleted ${MY_BLUE_CABOOSE_FILE}`, detail: null },
+    undoTitle: `delete ${MY_BLUE_CABOOSE_FILE}`,
+    undone: `Undid delete ${MY_BLUE_CABOOSE_FILE}`,
+  });
+}, 120_000);
+
 const NINE_VOLT_STRAIGHT_PART = "74746";
 
 function measuredFaceWidths(piece: string): ReadonlyArray<number | null> {
