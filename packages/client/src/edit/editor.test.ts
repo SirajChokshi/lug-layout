@@ -24222,6 +24222,227 @@ it.each(CONSIST_ENGINES)(
   120_000,
 );
 
+const MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU = 900;
+
+it.each(CONSIST_ENGINES)(
+  "couples the user's wagons in front of the user's caboose whose tail stands at the end of the user's own yard, held over its 9V curves, instead of refusing, the caboose moving forward by less than an LDU, with the %s",
+  async (engine) => {
+    const { editor, backend, container } = await myYard(engine);
+    const end = editor.dump().trackEnds.find(({ heading }) => heading === ZETA16_ORDER / 4);
+    if (!end) throw new Error("the user's yard has no open end past its curves");
+    const caboose = await importUserFile(editor, "my-blue-caboose.mpd", await myBlueCaboose());
+    const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+    await chosen(editor, caboose);
+    editor.rotate(0, 1);
+    placerNow(editor, backend)(caboose, end.xLdu, end.zLdu);
+    const yard = container.get(RAIL_YARD);
+    const [standing] = yard.trains();
+    const before = standing ? yard.seatOf(standing.handle) : null;
+    const rails = yard.rails();
+    if (!before || !rails) throw new Error("the user's caboose isn't standing in the user's yard");
+    const tailBehind = rails.network.reachBehind(
+      before.head.edge,
+      before.head.offsetLdu,
+      2 * before.lengthLdu,
+    );
+    const drawnBefore = standingPoses(backend);
+    await chosen(editor, wagons);
+    editor.rotate(0, 1);
+    backend.aim(end.xLdu, end.zLdu - MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    const [coupled] = yard.trains();
+    const after = coupled ? yard.seatOf(coupled.handle) : null;
+    const last = (after?.consist.vehicles.length ?? 0) - 1;
+    const forward = after ? towardTheFront(after.poses, last) : { x: Number.NaN, z: Number.NaN };
+    const seatMoved = after
+      ? withMove(NO_MOVES, bodyAt(before.poses, 0), bodyAt(after.poses, last), forward)
+      : NO_MOVES;
+    const drawnAfter = standingPoses(backend);
+    const drawnMoved = drawnBefore.reduce((moves, pose) => {
+      const from = drawnPlanar(pose);
+      const to = nearestOf(drawnAfter, from, drawnPlanar);
+      return to ? withMove(moves, from, drawnPlanar(to), forward) : moves;
+    }, NO_MOVES);
+
+    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect({
+      tailAtTheEnd: tailBehind - before.lengthLdu,
+      couples: hover?.couples ?? null,
+      refusal: hover?.refusal ?? null,
+      trains: trainLabels(editor),
+    }).toEqual({
+      tailAtTheEnd: 0,
+      couples: { end: "front", train: "my-blue-caboose.mpd" },
+      refusal: null,
+      trains: [`${MY_WAGONS_FILE} + 1`],
+    });
+    expect(seatMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+    expect(seatMoved.farthest).toBeLessThan(1);
+    expect(drawnMoved.vehicles).toBeGreaterThan(0);
+    expect(drawnMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+    expect(drawnMoved.farthest).toBeLessThan(1);
+  },
+  120_000,
+);
+
+const MY_BLUE_CABOOSE_FILE = "my-blue-caboose.mpd";
+const MY_CABOOSE_HALF_LDU = 195;
+const MY_CABOOSE_SHORT_OF_THE_END_LDU = 400;
+const HELD_SHORT_OF_THE_END_LDU = 100;
+
+async function myCabooseAndWagonsOn(editor: IEditor) {
+  return {
+    caboose: await importUserFile(editor, MY_BLUE_CABOOSE_FILE, await myBlueCaboose()),
+    wagons: await importUserFile(editor, MY_WAGONS_FILE, await myWagons()),
+  };
+}
+
+async function holdAndClickAt(
+  editor: IEditor,
+  backend: AimedBackend,
+  item: string,
+  x: number,
+  z: number,
+) {
+  await chosen(editor, item);
+  editor.rotate(0, 1);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
+}
+
+async function myCabooseOnMyStraightRun(engine: ConsistEngine, cabooseX: number) {
+  const { editor, backend } = await startEditorOn(engine);
+  const run = await importUserFile(
+    editor,
+    "my-long-9v-run.ldr",
+    userRoadFile(
+      "my-long-9v-run.ldr",
+      [-800, -480, -160, 160, 480, 800].map((x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ),
+  );
+  await placer(editor, backend)(run, 0, 0);
+  const { caboose, wagons } = await myCabooseAndWagonsOn(editor);
+  await chosen(editor, caboose);
+  editor.rotate(0, 1);
+  placerNow(editor, backend)(caboose, cabooseX, 0);
+  return { editor, backend, wagons };
+}
+
+it.each(CONSIST_ENGINES)(
+  "still refuses the user's wagons held in front of the user's caboose where the user's straight 9V run ends ahead of it, saying the track ends there, with the %s",
+  async (engine) => {
+    const eastEnd = MY_LONG_RUN_EAST_END_X;
+    const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
+      engine,
+      eastEnd - MY_CABOOSE_SHORT_OF_THE_END_LDU - MY_CABOOSE_HALF_LDU,
+    );
+    const held = await holdAndClickAt(
+      editor,
+      backend,
+      wagons,
+      eastEnd - HELD_SHORT_OF_THE_END_LDU,
+      0,
+    );
+
+    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect({ ...held, trains: trainLabels(editor) }).toEqual({
+      couples: null,
+      refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
+      trains: [MY_BLUE_CABOOSE_FILE],
+    });
+  },
+  120_000,
+);
+
+it.each(CONSIST_ENGINES)(
+  "still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the %s",
+  async (engine) => {
+    const westEnd = -MY_LONG_RUN_EAST_END_X;
+    const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
+      engine,
+      westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
+    );
+    const held = await holdAndClickAt(
+      editor,
+      backend,
+      wagons,
+      westEnd + HELD_SHORT_OF_THE_END_LDU,
+      0,
+    );
+
+    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect({ ...held, trains: trainLabels(editor) }).toEqual({
+      couples: null,
+      refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
+      trains: [MY_BLUE_CABOOSE_FILE],
+    });
+  },
+  120_000,
+);
+
+const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
+const MY_WAGONS_ON_THE_OVAL = 4;
+const HELD_BEHIND_THE_TAIL_LDU = 150;
+
+it.each(CONSIST_ENGINES)(
+  "still refuses a fifth set of the user's wagons coupled behind four on a drawn 9V oval that's shorter than the five, saying the train is longer than this loop, with the %s",
+  async (engine) => {
+    const { editor, backend, container } = await startEditorOn(engine);
+    drawOval(editor, backend, TRACK_ITEM_ID, MY_SHORT_OVAL_HALF_STRAIGHT_LDU);
+    const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+    const yard = container.get(RAIL_YARD);
+    const walker = railWalker(container);
+    const { network } = walker;
+    let loopLdu = 0;
+    for (let edge = 0; edge < network.edgeCount; edge += 2) loopLdu += network.edgeLength(edge);
+    await placer(editor, backend)(wagons, 0, 0);
+    const standing = () => {
+      const [train] = yard.trains();
+      const seat = train ? yard.seatOf(train.handle) : null;
+      if (!seat) throw new Error("the user's wagons aren't standing on the oval");
+      return seat;
+    };
+    const oneSetLdu = standing().lengthLdu;
+    const holdBehind = async () => {
+      const seat = standing();
+      const at = pointBehind(
+        walker,
+        seat.head.edge,
+        seat.head.offsetLdu,
+        seat.lengthLdu + HELD_BEHIND_THE_TAIL_LDU,
+      );
+      if (!at) throw new Error("the oval has no track behind the user's train");
+      await chosen(editor, wagons);
+      backend.aim(at.xLdu, at.zLdu);
+      editor.pointerMove(0, 0);
+      const hover = editor.snapshot().hover;
+      editor.click(0, 0, 0);
+      editor.chooseItem(null);
+      return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
+    };
+    for (let set = 1; set < MY_WAGONS_ON_THE_OVAL; set++) await holdBehind();
+    const four = { trains: trainLabels(editor), lengthLdu: standing().lengthLdu };
+    const fifth = await holdBehind();
+
+    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
+    expect(four.trains).toEqual([`${MY_WAGONS_FILE} + 3`]);
+    expect(four.lengthLdu + oneSetLdu).toBeGreaterThan(loopLdu);
+    expect({ ...fifth, trains: trainLabels(editor) }).toEqual({
+      couples: null,
+      refusal: `${MY_WAGONS_FILE} + 4 is longer than this loop of track.`,
+      trains: [`${MY_WAGONS_FILE} + 3`],
+    });
+  },
+  120_000,
+);
+
 const NINE_VOLT_STRAIGHT_PART = "74746";
 
 function measuredFaceWidths(piece: string): ReadonlyArray<number | null> {
