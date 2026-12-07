@@ -219,6 +219,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  placedImports(): ReadonlyArray<string> {
+    return [];
+  }
+
   validate({ shards }: StoredContents): ReadonlyArray<Issue> {
     const handles = addShards(new World(), shards, baseplateTarget);
     return handles.ok ? [] : handles.issues;

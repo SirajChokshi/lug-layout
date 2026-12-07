@@ -527,6 +527,7 @@ import type {
   StoredContents,
   StoredPlan,
   WorldContents,
+  WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
 import {
@@ -10435,6 +10436,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  placedImports(): ReadonlyArray<string> {
+    return this.worldPlaceables().flatMap((placeable) => {
+      const sha256 = importedSha256(placeable.id);
+      return sha256 === null ? [] : [sha256];
+    });
+  }
+
   private worldPlaceables(): Placeable[] {
     return uniquePlaceables([
       ...this.placed.models().map(({ placeable }) => placeable),
@@ -11341,7 +11349,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.discardUnsavedEdits();
   }
 
-  exportWorld(): Promise<ExportedWorld> {
+  exportWorld(): Promise<WorldExport> {
     return this.session.exportWorld();
   }
 
