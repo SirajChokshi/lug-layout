@@ -20,17 +20,33 @@ export type SupportBandAt = (
   reach: PlanReach | null,
 ) => SupportBand;
 
-export interface HeightSpan {
-  readonly bottomLdu: number;
-  readonly topLdu: number;
-}
-
 export interface BandPieces {
   count(): number;
   name(placement: number): string | null;
   outline(placement: number): Float64Array | null;
   bottomLdu(placement: number): number;
   topLdu(placement: number): number;
+  surfaceLdu(placement: number): number;
+  raised(placement: number): Float64Array | null;
+}
+
+export const EXACT_NONE = 0;
+export const EXACT_BODY = 1;
+export const EXACT_RAISED = 2;
+
+export interface SolidLayer {
+  readonly field: DragField;
+  readonly bottomLdu: number;
+  readonly topLdu: number;
+  readonly exact: number;
+  readonly placementOf: Int32Array;
+}
+
+interface LayerOutlines {
+  readonly bottomLdu: number;
+  readonly topLdu: number;
+  readonly exact: number;
+  readonly outlines: Array<Float64Array | null>;
 }
 
 export interface LayingBand {
@@ -63,7 +79,7 @@ const NO_BAND: SupportBand = { obstacles: NO_TRACK_OBSTACLES, pending: false };
 const NO_SHARED_OUTLINES: SharingOutlines = [];
 const UNSUPPORTED: SupportedPiece = () => false;
 
-class BandTable<T> {
+export class BandTable<T> {
   private readonly byLow = new Map<number, Map<number, T>>();
 
   get(lowPlates: number, highPlates: number): T | undefined {
@@ -111,6 +127,7 @@ export class TrackBands {
   private readonly layingBands = new BandTable<LayingSlots>();
   private readonly reachedBands = new BandTable<ReachedBand>();
   private readonly solidBands = new BandTable<DragField>();
+  private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
   private changes = 0;
 
   constructor(
@@ -123,7 +140,7 @@ export class TrackBands {
 
   setSource(source: SupportBandAt): void {
     this.source = source;
-    this.changed();
+    this.supportChanged();
   }
 
   get version(): number {
@@ -131,18 +148,19 @@ export class TrackBands {
   }
 
   changed(): void {
+    this.supportChanged();
+    this.solidBands.clear();
+    this.layerBands.clear();
+  }
+
+  private supportChanged(): void {
     this.changes++;
     this.reachedBands.clear();
-    this.solidBands.clear();
   }
 
   clear(): void {
     this.changed();
     this.layingBands.clear();
-  }
-
-  span(lowPlates: number, highPlates: number): HeightSpan {
-    return { bottomLdu: this.bandBottomLdu(lowPlates), topLdu: this.bandTopLdu(highPlates) };
   }
 
   bandBottomLdu(lowPlates: number): number {
@@ -224,6 +242,57 @@ export class TrackBands {
     const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
     this.solidBands.set(lowPlates, highPlates, field);
     return field;
+  }
+
+  solidLayers(lowPlates: number, highPlates: number): ReadonlyArray<SolidLayer> {
+    return this.layerBands.get(lowPlates, highPlates) ?? this.builtLayers(lowPlates, highPlates);
+  }
+
+  private builtLayers(lowPlates: number, highPlates: number): ReadonlyArray<SolidLayer> {
+    const bandBottomLdu = this.bandBottomLdu(lowPlates);
+    const bandTopLdu = this.bandTopLdu(highPlates);
+    const count = this.pieces.count();
+    const groups = new Map<string, LayerOutlines>();
+    const add = (
+      bottomLdu: number,
+      topLdu: number,
+      exact: number,
+      placement: number,
+      outline: Float64Array,
+    ): void => {
+      const group = `${exact}:${bottomLdu}:${topLdu}`;
+      let layer = groups.get(group);
+      if (!layer) {
+        layer = { bottomLdu, topLdu, exact, outlines: Array.from({ length: count }, () => null) };
+        groups.set(group, layer);
+      }
+      layer.outlines[placement] = outline;
+    };
+    for (let p = 0; p < count; p++) {
+      const bottom = this.pieces.bottomLdu(p);
+      const top = this.pieces.topLdu(p);
+      const outline = this.pieces.outline(p);
+      if (!outline || bottom >= bandTopLdu || bandBottomLdu >= top) continue;
+      const surface = this.pieces.surfaceLdu(p);
+      if (Number.isNaN(surface)) {
+        add(bandBottomLdu, bandTopLdu, EXACT_NONE, p, outline);
+        continue;
+      }
+      add(bottom, surface, EXACT_BODY, p, outline);
+      const raised = this.pieces.raised(p);
+      if (raised) add(surface, top, EXACT_RAISED, p, raised);
+    }
+    const layers = [...groups.values()].map(
+      ({ bottomLdu, topLdu, exact, outlines }): SolidLayer => ({
+        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED),
+        bottomLdu,
+        topLdu,
+        exact,
+        placementOf: Int32Array.from(outlines.flatMap((outline, p) => (outline ? [p] : []))),
+      }),
+    );
+    this.layerBands.set(lowPlates, highPlates, layers);
+    return layers;
   }
 
   sharesSpan(placement: number, bottomLdu: number, topLdu: number): boolean {

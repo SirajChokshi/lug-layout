@@ -5,7 +5,8 @@ import { gunzipSync } from "node:zlib";
 import { catalogSourceDirectory, type CatalogLock } from "../fetch-ldraw.ts";
 import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import { normalizeReference } from "../ldraw/parse.ts";
-import { readGzipCsv, type CsvRecord } from "./csv.ts";
+import { readGzipCsv, readGzipCsvWhere, type CsvRecord } from "./csv.ts";
+import { reachedInventories, type InventoryTables } from "./set-inventory.ts";
 import { readTarGz } from "./tar.ts";
 import { readInventoryColorCounts } from "./library-parts.ts";
 import { PART_CATEGORY_SOURCE, ldrawCategoryOf, readLdrawCategories } from "./part-categories.ts";
@@ -28,7 +29,12 @@ const INVENTORY_PARTS_FILE = "inventory_parts.csv.gz";
 const ELEMENTS_FILE = "elements.csv.gz";
 const INVENTORIES_FILE = "inventories.csv.gz";
 const INVENTORY_MINIFIGS_FILE = "inventory_minifigs.csv.gz";
+const INVENTORY_SETS_FILE = "inventory_sets.csv.gz";
+const INVENTORY_ID_COLUMN = "inventory_id";
 const PART_RELATIONSHIPS_FILE = "part_relationships.csv.gz";
+const PART_CATEGORIES_FILE = "part_categories.csv.gz";
+const PART_DUMP_SOURCE = "rebrickable-dump";
+const PARTS_FILE = "parts.csv.gz";
 const SET_SOURCE = "rebrickable-sets";
 const SETS_FILE = "sets.csv.gz";
 const THEMES_FILE = "themes.csv.gz";
@@ -84,21 +90,26 @@ export async function readPartCategories(
 export async function readInventoryTables(
   lock: CatalogLock,
   catalogRoot: string,
-): Promise<{
-  readonly inventories: ReadonlyArray<CsvRecord>;
-  readonly inventoryParts: ReadonlyArray<CsvRecord>;
-  readonly inventoryMinifigs: ReadonlyArray<CsvRecord>;
-}> {
-  const [inventories, inventoryParts, inventoryMinifigs] = await Promise.all(
-    [INVENTORIES_FILE, INVENTORY_PARTS_FILE, INVENTORY_MINIFIGS_FILE].map((file) =>
-      readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file)),
+  sets: Iterable<string>,
+): Promise<InventoryTables> {
+  const path = (file: string): string => sourceFile(lock, catalogRoot, INVENTORY_SOURCE, file);
+  const [inventories, inventoryMinifigs, inventorySets] = await Promise.all(
+    [INVENTORIES_FILE, INVENTORY_MINIFIGS_FILE, INVENTORY_SETS_FILE].map((file) =>
+      readGzipCsv(path(file)),
     ),
   );
-  return {
+  const small = {
     inventories: inventories ?? [],
-    inventoryParts: inventoryParts ?? [],
     inventoryMinifigs: inventoryMinifigs ?? [],
+    inventorySets: inventorySets ?? [],
   };
+  const reached = reachedInventories(sets, small);
+  const inventoryParts = await readGzipCsvWhere(
+    path(INVENTORY_PARTS_FILE),
+    INVENTORY_ID_COLUMN,
+    (id) => reached.has(id),
+  );
+  return { ...small, inventoryParts };
 }
 
 export async function readElementsAndRelationships(
@@ -114,6 +125,23 @@ export async function readElementsAndRelationships(
     ),
   );
   return { elements: elements ?? [], relationships: relationships ?? [] };
+}
+
+export async function readPartGroups(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const [parts, categories] = await Promise.all([
+    readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE)),
+    readGzipCsv(sourceFile(lock, catalogRoot, INVENTORY_SOURCE, PART_CATEGORIES_FILE)),
+  ]);
+  const names = new Map(categories.map((row) => [row["id"] ?? "", row["name"] ?? ""]));
+  const groups = new Map<string, string>();
+  for (const row of parts) {
+    const name = names.get(row["part_cat_id"] ?? "");
+    if (name !== undefined && name !== "") groups.set(row["part_num"] ?? "", name);
+  }
+  return groups;
 }
 
 export async function readSetCatalog(
@@ -255,9 +283,7 @@ export async function readCrosswalkInputs(
       ),
     ) as { readonly results: ReadonlyArray<ApiColor> }
   ).results;
-  const parts = await readGzipCsv(
-    sourceFile(lock, catalogRoot, "rebrickable-dump", "parts.csv.gz"),
-  );
+  const parts = await readGzipCsv(sourceFile(lock, catalogRoot, PART_DUMP_SOURCE, PARTS_FILE));
   const ldrawParts = await ldrawPartFacts(archivePath, pin);
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),

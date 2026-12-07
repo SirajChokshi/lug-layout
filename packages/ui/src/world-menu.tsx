@@ -2,13 +2,13 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
   type IOutcomes,
   type IShowcase,
   type IStarterWorlds,
+  type LeftOutLine,
   type ModelImportView,
   type ReportedOutcome,
   type UnloadedView,
@@ -17,8 +17,7 @@ import {
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
@@ -108,6 +107,39 @@ function WorldRow({
   );
 }
 
+function LeftOutReport({
+  file,
+  pieces,
+}: {
+  readonly file: string;
+  readonly pieces: ReadonlyArray<LeftOutLine>;
+}) {
+  return (
+    <details className="model-import-report" data-left-out={pieces.length}>
+      <summary>Import report</summary>
+      <section className="module-report" data-file={file}>
+        <h2>{file}</h2>
+        <dl>
+          <div>
+            <dt>Left out</dt>
+            <dd>
+              {plural(pieces.length, "piece", "pieces")}, not drawn, checked or counted
+              <ul>
+                {pieces.map((piece) => (
+                  <li key={`${piece.layout}-${piece.name}-${piece.reason}`} data-piece={piece.name}>
+                    {piece.layout === file ? piece.name : `${piece.name} from ${piece.layout}`}:{" "}
+                    {piece.reason}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </details>
+  );
+}
+
 function UnloadedList({
   editor,
   unloaded,
@@ -175,29 +207,8 @@ function ModelImportStatus({
           {replaceOfferText(replaces)}
         </button>
       )}
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails
-            report={view.report}
-            studio={view.studio}
-            offLattice={view.offLattice}
-            restTie={view.restTie}
-            refused={view.status === "refused"}
-          >
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
+      <ModelImportReport view={view} />
     </section>
   );
 }
@@ -223,12 +234,27 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
+}
+
 export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
   const modelInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, storageWarnings, readOnly } = snapshot;
@@ -236,14 +262,20 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
   const stored = ready && storageError === null;
   const nameIssue = editor.worldNameIssue(newName);
   const modelImport = snapshot.modelImport;
+  const opening = snapshot.opening;
+  const heldByAnotherTab = readOnly && opening === null;
   const latest = useLatestOutcome(outcomes, "document");
   const importOutcome = modelImport?.outcome;
   const importCurrent =
     modelImport !== null &&
     (importOutcome === undefined || importOutcome.serial === latest?.serial);
   const needsAttention =
-    storageError !== null || storageWarnings.length > 0 || readOnly || world?.save === "failed";
+    storageError !== null ||
+    storageWarnings.length > 0 ||
+    heldByAnotherTab ||
+    world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -253,12 +285,25 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
     });
   };
 
+  const onDiscard = (): void => {
+    if (window.confirm(`Discard the edits made since "${world?.name ?? ""}" was last saved?`)) {
+      void editor.discardUnsavedEdits();
+    }
+  };
+
   const onExport = (): void => {
-    void editor
-      .exportWorld()
-      .then(({ fileName, bytes }) =>
-        downloadBlob(fileName, new Blob([bytes.slice()], { type: "application/zip" })),
-      );
+    void editor.exportWorld().then((exported) => {
+      try {
+        downloadBlob(
+          exported.fileName,
+          new Blob([exported.bytes.slice()], { type: "application/zip" }),
+        );
+      } catch (error) {
+        exported.undelivered(error);
+        return;
+      }
+      exported.delivered();
+    });
   };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -275,6 +320,18 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
     void file
       .arrayBuffer()
       .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         input.value = "";
       });
@@ -302,16 +359,26 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
         {world && (
           <span className="world-glance">
             <strong>{world.name}</strong>
-            <span className="world-status" data-save={world.save}>
-              {saveGlance(world.save)}
-            </span>
+            {opening === null ? (
+              <span className="world-status" data-save={world.save}>
+                {saveGlance(world.save)}
+              </span>
+            ) : (
+              <span className="world-status" data-opening="1">
+                {`Opening, ${opening.imported} of ${opening.models} models`}
+              </span>
+            )}
           </span>
         )}
       </summary>
@@ -321,6 +388,16 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
           {world.save === "failed" && (
             <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
               Retry
+            </button>
+          )}
+          {world.save === "failed" && storageError === null && (
+            <button
+              type="button"
+              className="world-discard"
+              data-action="discard-unsaved"
+              onClick={onDiscard}
+            >
+              Discard unsaved edits
             </button>
           )}
         </p>
@@ -347,7 +424,7 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
           </button>
         </p>
       )}
-      {readOnly && (
+      {heldByAnotherTab && (
         <p className="world-warning" data-read-only="1">
           Read-only: open in another tab
         </p>
@@ -421,6 +498,23 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
           accept=".zip,application/zip"
           aria-label="Import a .brr.zip world"
           onChange={onImport}
+        />
+        <button
+          type="button"
+          data-action="add-to-world"
+          disabled={!ready || readOnly}
+          title="Hold a member's world or plan file under the cursor to place it here"
+          onClick={() => addInput.current?.click()}
+        >
+          Add to this world
+        </button>
+        <input
+          ref={addInput}
+          className="world-import"
+          type="file"
+          accept=".zip,application/zip"
+          aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
+          onChange={onAdd}
         />
         <button
           type="button"

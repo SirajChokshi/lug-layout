@@ -28,6 +28,7 @@ export interface HoverMateCount {
   readonly kind: ConnectorKindView;
   readonly partnerKinds: ReadonlyArray<ConnectorKindView>;
   readonly connectors: number;
+  readonly seatable: number;
   readonly joints: number;
   readonly jointIds: ReadonlySet<number>;
   readonly partners: ReadonlyArray<PlacedModelView>;

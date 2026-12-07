@@ -1,103 +1,118 @@
+import { POSE16_IDENTITY, ZETA16_COEFFICIENT_COUNT, pose16, zeta16, type Pose16 } from "@brr/math";
 import {
-  HALF_TURN_16,
-  STUD_LDU,
-  ZETA16_COEFFICIENT_COUNT,
-  ZETA16_ORDER,
-  ZETA16_ZERO,
-  composePose16,
-  normalizeHeading16,
-  pose16,
-  zeta16,
-} from "@brr/math";
-import { NEAR_MISS_RADIUS_LDU } from "../track/end-gaps.ts";
+  NO_EXCEPT,
+  NetworkMates,
+  WORLD_NETWORK_FRAME,
+  latticeNetworkFrame,
+  type NetworkHeldEnd,
+  type NetworkPieceEnd,
+  type TrackNetworkIndex,
+} from "../track/track-network.ts";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { SOURCE_SHADOW, STATUS_VERIFIED } from "./connector-table.ts";
-import { IntKeyMap, MISSING } from "./int-key-map.ts";
-import { QUARTER_TURNS, checkPose } from "./lattice-frame.ts";
+import { checkPose } from "./lattice-frame.ts";
 import type { PartNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
 import { NO_SHAPE, type MateReport } from "./mate-report.ts";
-import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
+import type { ModelConnectors } from "./model-connectors.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
-const HEADING_KEY = COEFFICIENTS;
-const Y_KEY = COEFFICIENTS + 1;
-const KEY_INTS = COEFFICIENTS + 2;
-const STEPS_PER_TURN = ZETA16_ORDER / QUARTER_TURNS;
-const REAL_AXIS = 0;
-const QUARTER_AXIS = COEFFICIENTS / 2;
-const INITIAL_SLOTS = 64;
-const NO_HOLDER = -1;
-const STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
-const COS16 = Float64Array.from({ length: COEFFICIENTS }, (_, k) => Math.cos(k * STEP_RADIANS));
-const SIN16 = Float64Array.from({ length: COEFFICIENTS }, (_, k) => Math.sin(k * STEP_RADIANS));
+const AT_THE_END: ReadonlyArray<NetworkPieceEnd> = [{ pose: POSE16_IDENTITY, risePlates: 0 }];
+const PLACED_INTS = 5;
 
-function headingOfTurn(rot: number): number {
-  return normalizeHeading16(-rot * STEPS_PER_TURN);
+function endPose(model: ModelConnectors, e: number): Pose16 {
+  const coefficients: bigint[] = [];
+  for (let k = 0; k < COEFFICIENTS; k++) {
+    coefficients.push(BigInt(model.trackPosition[e * COEFFICIENTS + k] ?? 0));
+  }
+  return pose16(zeta16(coefficients), model.trackHeading[e] ?? 0);
+}
+
+function instanceOf(model: ModelConnectors, e: number): number {
+  return (model.trackInstance[e] ?? -1) >>> 0;
+}
+
+function heldEndsOf(model: ModelConnectors): ReadonlyArray<NetworkHeldEnd> {
+  const ends: NetworkHeldEnd[] = [];
+  for (let e = 0; e < model.trackEndCount; e++) {
+    ends.push({
+      pose: endPose(model, e),
+      yPlates: model.trackYPlates[e] ?? 0,
+      instance: instanceOf(model, e),
+    });
+  }
+  return ends;
 }
 
 export class TrackEndFinder implements PartNamingFinder {
   readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
-  private readonly index = new IntKeyMap(KEY_INTS);
-  private readonly key = new Int32Array(KEY_INTS);
-  private slotPosition = new Int32Array(INITIAL_SLOTS * COEFFICIENTS);
-  private slotHeading = new Uint8Array(INITIAL_SLOTS);
-  private slotY = new Int32Array(INITIAL_SLOTS);
-  private slotCount = new Int32Array(INITIAL_SLOTS);
-  private slotX = new Float64Array(INITIAL_SLOTS);
-  private slotZ = new Float64Array(INITIAL_SLOTS);
-  private slotHolder = new Int32Array(INITIAL_SLOTS);
-  private holderOwner = new Int32Array(INITIAL_SLOTS);
-  private holderEnd = new Int32Array(INITIAL_SLOTS);
-  private holderInstance = new Int32Array(INITIAL_SLOTS);
-  private holderNext = new Int32Array(INITIAL_SLOTS);
-  private holders = 0;
-  private freeHolder = NO_HOLDER;
-  private slots = 0;
-  private turnedModel: ModelConnectors | null = null;
-  private turnedPosition = new Int32Array(0);
-  private turnedHeading = new Uint8Array(0);
+  private readonly owners = new Set<number>();
+  private readonly placedAt = new Map<ModelConnectors, number[]>();
+  private readonly heldEnds = new WeakMap<ModelConnectors, ReadonlyArray<NetworkHeldEnd>>();
+  private readonly mated = new NetworkMates();
+  private held: ModelConnectors | null = null;
+  private heldBy: TrackNetworkIndex | null = null;
+
+  constructor(private readonly network: TrackNetworkIndex) {}
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    if (!this.onStudGrid(pose)) return;
-    this.turn(model);
+    const frame = latticeNetworkFrame(pose);
+    if (!frame || model.trackEndCount === 0) return;
     for (let e = 0; e < model.trackEndCount; e++) {
-      const key = this.placedKey(model, e, pose);
-      let slot = this.index.get(key);
-      if (slot === MISSING) slot = this.claim(key);
-      const holder = this.allocateHolder();
-      this.holderOwner[holder] = owner;
-      this.holderEnd[holder] = e;
-      this.holderInstance[holder] = model.trackInstance[e] ?? NO_INSTANCE;
-      this.holderNext[holder] = this.slotHolder[slot] ?? NO_HOLDER;
-      this.slotHolder[slot] = holder;
-      this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
+      this.network.insert({
+        owner,
+        piece: e,
+        instance: instanceOf(model, e),
+        frame: WORLD_NETWORK_FRAME,
+        yPlates: pose.yPlates + (model.trackYPlates[e] ?? 0),
+        ownerFrame: frame,
+        placement: endPose(model, e),
+        ends: AT_THE_END,
+      });
     }
+    this.owners.add(owner);
+    const placed = this.placedAt.get(model);
+    if (placed) placed.push(owner, pose.x, pose.z, pose.yPlates, pose.rot);
+    else this.placedAt.set(model, [owner, pose.x, pose.z, pose.yPlates, pose.rot]);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    if (!this.onStudGrid(pose)) return;
-    this.turn(model);
-    for (let e = 0; e < model.trackEndCount; e++) {
-      const slot = this.index.get(this.placedKey(model, e, pose));
-      if (slot === MISSING || !this.unlinkHolder(slot, owner, e)) {
-        throw new RangeError(`placement ${owner} has no placed track end ${e} to remove`);
-      }
-      this.slotCount[slot] = (this.slotCount[slot] ?? 0) - 1;
+    if (!latticeNetworkFrame(pose) || model.trackEndCount === 0) return;
+    this.unlist(model, owner, this.network.removeOwner(owner));
+  }
+
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    checkPose(pose);
+    if (!latticeNetworkFrame(pose) || model.trackEndCount === 0) return;
+    this.unlist(model, owner, this.network.withdrawOwner(owner));
+  }
+
+  private unlist(model: ModelConnectors, owner: number, removed: number): void {
+    if (removed !== model.trackEndCount) {
+      throw new RangeError(`placement ${owner} has no placed track ends to remove`);
     }
+    this.owners.delete(owner);
+    const placed = this.placedAt.get(model) ?? [];
+    for (let k = 0; k < placed.length; k += PLACED_INTS) {
+      if (placed[k] === owner) placed.splice(k, PLACED_INTS);
+    }
+    if (placed.length === 0) this.placedAt.delete(model);
   }
 
   clear(): void {
-    this.slotCount.fill(0, 0, this.slots);
-    this.slotHolder.fill(NO_HOLDER, 0, this.slots);
-    this.holders = 0;
-    this.freeHolder = NO_HOLDER;
+    for (const owner of this.owners) this.network.removeOwner(owner);
+    this.owners.clear();
+    this.placedAt.clear();
   }
 
   placedChanged(): void {}
+
+  reach(): number {
+    return 0;
+  }
 
   pinModels(): void {}
 
@@ -114,65 +129,38 @@ export class TrackEndFinder implements PartNamingFinder {
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     checkPose(window);
-    this.turn(model);
-    const radius = (window.cells * STUD_LDU + NEAR_MISS_RADIUS_LDU) / STUD_LDU;
-    for (let t = 0; t < window.turns; t++) {
-      const rot = (window.rot + t) % QUARTER_TURNS;
-      for (let e = 0; e < model.trackEndCount; e++) {
-        const at = (rot * model.trackEndCount + e) * COEFFICIENTS;
-        const facing = (this.turnedHeading[rot * model.trackEndCount + e] ?? 0) + HALF_TURN_16;
-        const x = this.studsX(this.turnedPosition, at) + window.x / STUD_LDU;
-        const z = this.studsZ(this.turnedPosition, at) + window.z / STUD_LDU;
-        for (let slot = 0; slot < this.slots; slot++) {
-          if (this.slotCount[slot] === 0) continue;
-          if (this.slotHeading[slot] !== facing % ZETA16_ORDER) continue;
-          const dx = (this.slotX[slot] ?? 0) - x;
-          const dz = (this.slotZ[slot] ?? 0) - z;
-          if (dx * dx + dz * dz > radius * radius) continue;
-          this.proposeJoin(slot, at, model.trackYPlates[e] ?? 0, rot, out);
-        }
-      }
-    }
+    if (model.trackEndCount === 0) return;
+    this.hold(model);
+    this.network.propose(window, this.placedOwner(model, window), out);
   }
 
   count(model: ModelConnectors, pose: LatticePose): number {
     checkPose(pose);
-    if (!this.onStudGrid(pose)) return 0;
-    this.turn(model);
-    let n = 0;
-    for (let e = 0; e < model.trackEndCount; e++) {
-      const slot = this.index.get(this.facingKey(model, e, pose));
-      if (slot !== MISSING) n += this.slotCount[slot] ?? 0;
-    }
-    return n;
+    if (model.trackEndCount === 0) return 0;
+    this.hold(model);
+    return this.network.count(pose, this.placedOwner(model, pose));
   }
 
   mates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     checkPose(pose);
-    if (!this.onStudGrid(pose)) return;
-    this.turn(model);
-    for (let e = 0; e < model.trackEndCount; e++) {
-      const slot = this.index.get(this.facingKey(model, e, pose));
-      if (slot === MISSING) continue;
-      for (
-        let holder = this.slotHolder[slot] ?? NO_HOLDER;
-        holder !== NO_HOLDER;
-        holder = this.holderNext[holder] ?? NO_HOLDER
-      ) {
-        out.push(
-          e,
-          NO_SHAPE,
-          0,
-          NO_SHAPE,
-          0,
-          SOURCE_SHADOW,
-          STATUS_VERIFIED,
-          this.holderOwner[holder] ?? 0,
-          model.trackInstance[e] ?? NO_INSTANCE,
-          this.holderInstance[holder] ?? NO_INSTANCE,
-          null,
-        );
-      }
+    if (model.trackEndCount === 0) return;
+    this.hold(model);
+    const mated = this.mated;
+    this.network.mates(pose, this.placedOwner(model, pose), mated);
+    for (let k = 0; k < mated.count; k++) {
+      out.push(
+        mated.heldEnd[k] ?? 0,
+        NO_SHAPE,
+        0,
+        NO_SHAPE,
+        0,
+        SOURCE_SHADOW,
+        STATUS_VERIFIED,
+        (mated.owner[k] ?? 0) | 0,
+        (mated.heldInstance[k] ?? 0) | 0,
+        (mated.instance[k] ?? 0) | 0,
+        null,
+      );
     }
   }
 
@@ -184,167 +172,43 @@ export class TrackEndFinder implements PartNamingFinder {
     partnerInstance: number,
   ): boolean {
     checkPose(pose);
-    if (!this.onStudGrid(pose)) return false;
-    this.turn(model);
-    for (let e = 0; e < model.trackEndCount; e++) {
-      if (model.trackInstance[e] !== instance) continue;
-      const slot = this.index.get(this.facingKey(model, e, pose));
-      if (slot === MISSING) continue;
-      for (
-        let holder = this.slotHolder[slot] ?? NO_HOLDER;
-        holder !== NO_HOLDER;
-        holder = this.holderNext[holder] ?? NO_HOLDER
+    if (model.trackEndCount === 0) return false;
+    this.hold(model);
+    return this.network.joinsPart(
+      pose,
+      this.placedOwner(model, pose),
+      instance >>> 0,
+      partner >>> 0,
+      partnerInstance >>> 0,
+    );
+  }
+
+  private placedOwner(model: ModelConnectors, pose: LatticePose): number {
+    const placed = this.placedAt.get(model);
+    if (!placed) return NO_EXCEPT;
+    for (let k = 0; k < placed.length; k += PLACED_INTS) {
+      if (
+        placed[k + 1] === pose.x &&
+        placed[k + 2] === pose.z &&
+        placed[k + 3] === pose.yPlates &&
+        placed[k + 4] === pose.rot
       ) {
-        if (
-          this.holderOwner[holder] === partner &&
-          this.holderInstance[holder] === partnerInstance
-        ) {
-          return true;
-        }
+        return placed[k] ?? NO_EXCEPT;
       }
     }
-    return false;
+    return NO_EXCEPT;
   }
 
-  private allocateHolder(): number {
-    if (this.freeHolder !== NO_HOLDER) {
-      const holder = this.freeHolder;
-      this.freeHolder = this.holderNext[holder] ?? NO_HOLDER;
-      return holder;
+  private hold(model: ModelConnectors): void {
+    const current = this.network.current;
+    if (this.held === model && this.heldBy === current) return;
+    let ends = this.heldEnds.get(model);
+    if (!ends) {
+      ends = heldEndsOf(model);
+      this.heldEnds.set(model, ends);
     }
-    if (this.holders === this.holderOwner.length) {
-      const capacity = this.holderOwner.length * 2;
-      this.holderOwner = grown(this.holderOwner, new Int32Array(capacity));
-      this.holderEnd = grown(this.holderEnd, new Int32Array(capacity));
-      this.holderInstance = grown(this.holderInstance, new Int32Array(capacity));
-      this.holderNext = grown(this.holderNext, new Int32Array(capacity));
-    }
-    return this.holders++;
+    this.network.hold(ends);
+    this.held = model;
+    this.heldBy = current;
   }
-
-  private unlinkHolder(slot: number, owner: number, end: number): boolean {
-    let previous = NO_HOLDER;
-    for (
-      let holder = this.slotHolder[slot] ?? NO_HOLDER;
-      holder !== NO_HOLDER;
-      holder = this.holderNext[holder] ?? NO_HOLDER
-    ) {
-      if (this.holderOwner[holder] !== owner || this.holderEnd[holder] !== end) {
-        previous = holder;
-        continue;
-      }
-      const next = this.holderNext[holder] ?? NO_HOLDER;
-      if (previous === NO_HOLDER) this.slotHolder[slot] = next;
-      else this.holderNext[previous] = next;
-      this.holderNext[holder] = this.freeHolder;
-      this.freeHolder = holder;
-      return true;
-    }
-    return false;
-  }
-
-  private placedKey(model: ModelConnectors, end: number, pose: LatticePose): Int32Array {
-    const at = (pose.rot * model.trackEndCount + end) * COEFFICIENTS;
-    for (let k = 0; k < COEFFICIENTS; k++) this.key[k] = this.turnedPosition[at + k] ?? 0;
-    this.key[REAL_AXIS] = (this.key[REAL_AXIS] ?? 0) + pose.x / STUD_LDU;
-    this.key[QUARTER_AXIS] = (this.key[QUARTER_AXIS] ?? 0) + pose.z / STUD_LDU;
-    this.key[HEADING_KEY] = this.turnedHeading[pose.rot * model.trackEndCount + end] ?? 0;
-    this.key[Y_KEY] = (model.trackYPlates[end] ?? 0) + pose.yPlates;
-    return this.key;
-  }
-
-  private facingKey(model: ModelConnectors, end: number, pose: LatticePose): Int32Array {
-    const key = this.placedKey(model, end, pose);
-    key[HEADING_KEY] = ((key[HEADING_KEY] ?? 0) + HALF_TURN_16) % ZETA16_ORDER;
-    return key;
-  }
-
-  private proposeJoin(
-    slot: number,
-    turnedAt: number,
-    endYPlates: number,
-    rot: number,
-    out: CandidatePoses,
-  ): void {
-    const from = slot * COEFFICIENTS;
-    for (let k = 0; k < COEFFICIENTS; k++) {
-      if (k === REAL_AXIS || k === QUARTER_AXIS) continue;
-      if (this.slotPosition[from + k] !== this.turnedPosition[turnedAt + k]) return;
-    }
-    const x =
-      (this.slotPosition[from + REAL_AXIS] ?? 0) - (this.turnedPosition[turnedAt + REAL_AXIS] ?? 0);
-    const z =
-      (this.slotPosition[from + QUARTER_AXIS] ?? 0) -
-      (this.turnedPosition[turnedAt + QUARTER_AXIS] ?? 0);
-    out.add(x * STUD_LDU, z * STUD_LDU, (this.slotY[slot] ?? 0) - endYPlates, rot);
-  }
-
-  private onStudGrid(pose: LatticePose): boolean {
-    return pose.x % STUD_LDU === 0 && pose.z % STUD_LDU === 0;
-  }
-
-  private claim(key: Int32Array): number {
-    if (this.slots === this.slotCount.length) this.growSlots();
-    const slot = this.slots++;
-    this.slotPosition.set(key.subarray(0, COEFFICIENTS), slot * COEFFICIENTS);
-    this.slotHeading[slot] = key[HEADING_KEY] ?? 0;
-    this.slotY[slot] = key[Y_KEY] ?? 0;
-    this.slotHolder[slot] = NO_HOLDER;
-    this.slotX[slot] = this.studsX(this.slotPosition, slot * COEFFICIENTS);
-    this.slotZ[slot] = this.studsZ(this.slotPosition, slot * COEFFICIENTS);
-    this.index.set(key, slot);
-    return slot;
-  }
-
-  private studsX(position: Int32Array, at: number): number {
-    let x = 0;
-    for (let k = 0; k < COEFFICIENTS; k++) x += (position[at + k] ?? 0) * (COS16[k] ?? 0);
-    return x;
-  }
-
-  private studsZ(position: Int32Array, at: number): number {
-    let z = 0;
-    for (let k = 0; k < COEFFICIENTS; k++) z += (position[at + k] ?? 0) * (SIN16[k] ?? 0);
-    return z;
-  }
-
-  private turn(model: ModelConnectors): void {
-    if (this.turnedModel === model) return;
-    const ends = model.trackEndCount;
-    this.turnedPosition = new Int32Array(QUARTER_TURNS * ends * COEFFICIENTS);
-    this.turnedHeading = new Uint8Array(QUARTER_TURNS * ends);
-    for (let rot = 0; rot < QUARTER_TURNS; rot++) {
-      const frame = pose16(ZETA16_ZERO, headingOfTurn(rot));
-      for (let e = 0; e < ends; e++) {
-        const coefficients: bigint[] = [];
-        for (let k = 0; k < COEFFICIENTS; k++) {
-          coefficients.push(BigInt(model.trackPosition[e * COEFFICIENTS + k] ?? 0));
-        }
-        const local = pose16(zeta16(coefficients), model.trackHeading[e] ?? 0);
-        const turned = composePose16(frame, local);
-        const at = (rot * ends + e) * COEFFICIENTS;
-        for (let k = 0; k < COEFFICIENTS; k++) {
-          this.turnedPosition[at + k] = Number(turned.position[k] ?? 0n);
-        }
-        this.turnedHeading[rot * ends + e] = turned.heading;
-      }
-    }
-    this.turnedModel = model;
-  }
-
-  private growSlots(): void {
-    const capacity = this.slotCount.length * 2;
-    this.slotPosition = grown(this.slotPosition, new Int32Array(capacity * COEFFICIENTS));
-    this.slotHeading = grown(this.slotHeading, new Uint8Array(capacity));
-    this.slotY = grown(this.slotY, new Int32Array(capacity));
-    this.slotCount = grown(this.slotCount, new Int32Array(capacity));
-    this.slotX = grown(this.slotX, new Float64Array(capacity));
-    this.slotZ = grown(this.slotZ, new Float64Array(capacity));
-    this.slotHolder = grown(this.slotHolder, new Int32Array(capacity));
-  }
-}
-
-function grown<T extends Int32Array | Uint8Array | Float64Array>(from: T, to: T): T {
-  to.set(from);
-  return to;
 }

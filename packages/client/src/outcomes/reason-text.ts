@@ -173,7 +173,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.historyAfterLoad]:
     "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
-    `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+    `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.kitLeavesOut]: ({ detail }) =>
+    `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
@@ -181,6 +183,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
+  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
@@ -231,6 +234,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.belowTable]: "would go below the table",
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
@@ -252,6 +256,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
   [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.copyCleared]: ({ detail }) =>
+    detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
 

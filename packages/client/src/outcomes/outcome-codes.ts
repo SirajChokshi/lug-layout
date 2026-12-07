@@ -26,6 +26,7 @@ export const CHANGE = {
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
+  labelled: "lug:labelled",
   copied: "lug:copied",
   held: "lug:held",
   opened: "lug:opened",
@@ -34,6 +35,8 @@ export const CHANGE = {
   tableResized: "lug:table-resized",
   tableTurned: "lug:table-turned",
 } as const;
+
+export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
 
 export const REASON = {
   explained: "lug:explained",
@@ -53,11 +56,13 @@ export const REASON = {
   historyPerWorld: "lug:history-per-world",
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
+  kitLeavesOut: "lug:kit-leaves-out",
   storageUnavailable: "lug:storage-unavailable",
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",
@@ -101,8 +106,10 @@ export const REASON = {
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
+  belowTable: "lug:below-table",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
+  copyCleared: "lug:copy-cleared",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

@@ -10,6 +10,7 @@ import {
   quarterTurnAffine,
   type HeldMembers,
 } from "../src/three/held-glyph.ts";
+import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS } from "../src/three/plan-scale.ts";
 
 const STAIR_STEPS: ReadonlyArray<number> = [100, 2_000];
 const CALLS = 1_000;
@@ -115,6 +116,7 @@ function trackRun(): HeldMembers {
 }
 
 const rows: string[] = [];
+const scale = new Float64Array(PLAN_SCALE_FLOATS);
 for (const steps of STAIR_STEPS) {
   const held = new HeldGlyph();
   held.show(
@@ -129,7 +131,8 @@ for (const steps of STAIR_STEPS) {
       held.place((index % CELLS_SWEPT) * CELL_LDU, 0, 0, index % QUARTER_TURNS);
     }),
     await probe(`${label}: a plan frame at a new zoom`, (index) => {
-      held.setScale(CELL_LDU / (STUD_PITCHES_PX[index % STUD_PITCHES_PX.length] ?? 1));
+      scale[PLAN_LDU_PER_PX] = CELL_LDU / (STUD_PITCHES_PX[index % STUD_PITCHES_PX.length] ?? 1);
+      held.setScale(scale);
     }),
     await probe(`${label}: a new verdict`, (index) => {
       held.setTone(TONES[index % TONES.length] ?? null);
