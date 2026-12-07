@@ -1,5 +1,6 @@
 pub mod bake;
 pub mod bluebrick;
+pub mod closed_sides;
 pub mod compile;
 pub mod end_faces;
 pub mod end_rails;
@@ -10,6 +11,7 @@ pub mod interlock;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod moves;
+pub mod pier_course;
 pub mod rail_profile;
 pub mod rail_scan;
 pub mod record;

@@ -33,18 +33,17 @@ function facts(
   };
 }
 
-function brickCourse(centreX: number): PierCourse {
+function course(part: string, plates: number, bottomSixteenths: number): PierCourse {
   return {
-    part: "ldraw:3005",
-    plates: 3,
+    part,
+    plates,
     columns: 1,
     rows: 1,
-    centreX,
+    centreX: 0,
     centreZ: 0,
     topSixteenths: 0,
-    bottomSixteenths: -384,
-    studShapes: [],
-    holeShapes: [],
+    bottomSixteenths,
+    producedColors: [72],
   };
 }
 
@@ -120,11 +119,20 @@ describe("catalog listing of an imported file", () => {
   });
 
   it("names a track pier the track tool generates by its own title and keeps it out of the library's listing", () => {
-    const stack = [brickCourse(0), brickCourse(0)];
+    const brick = course("ldraw:3005", 3, -384);
+    const plate = course("ldraw:3024", 1, -128);
+    const tile = course("ldraw:3070a", 1, -128);
+    const stack = [brick, plate, plate, tile];
     const pier = pierFile(
-      { footprint: { narrow: 1, wide: 1 }, courses: stack, stacking: new Uint8Array(), caps: [] },
+      {
+        footprint: { narrow: 1, wide: 1 },
+        courses: [brick, plate],
+        stacking: new Uint8Array(),
+        caps: [tile],
+        capStacking: new Uint8Array(),
+      },
       stack,
-      [72, 72],
+      [72, 72, 72, 72],
     );
     if (pier === null) throw new Error("the pier file was not made");
 
@@ -132,7 +140,9 @@ describe("catalog listing of an imported file", () => {
       importListing(
         facts(pier.text, [
           ["ldraw:3005", 72],
-          ["ldraw:3005", 72],
+          ["ldraw:3024", 72],
+          ["ldraw:3024", 72],
+          ["ldraw:3070a", 72],
         ]),
       ),
     ).toEqual({ kind: "generated", label: "Track pier 1 x 1, 6 plates, flat top" });
