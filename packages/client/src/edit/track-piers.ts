@@ -83,7 +83,6 @@ export interface ITrackPiers {
   prepare(wants: ReadonlyArray<PierWant>): void;
   chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null;
   piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>>;
-  stop(): Promise<void>;
 }
 
 interface PierOffer {
@@ -134,9 +133,6 @@ export class TrackPiers implements ITrackPiers {
   private taken = new Float64Array(BOX_FLOATS);
   private takenCount = 0;
   private waiting: PierOffer | null = null;
-  private stopped = false;
-  private importTurn: Promise<unknown> = Promise.resolve();
-  private readonly unsettled = new Set<Promise<void>>();
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -145,18 +141,15 @@ export class TrackPiers implements ITrackPiers {
   ) {}
 
   prepare(wants: ReadonlyArray<PierWant>): void {
-    if (wants.length === 0 || this.stopped) return;
-    this.untilSettled(
-      this.kitList().then((kits) => {
-        if (this.stopped) return;
-        for (const want of wants) this.preparedOffer(kits, want);
-      }),
+    if (wants.length === 0) return;
+    void this.kitList().then(
+      (kits) => {
+        for (const want of wants) {
+          void this.preparedOffer(kits, want)?.ready.catch(() => undefined);
+        }
+      },
+      () => undefined,
     );
-  }
-
-  async stop(): Promise<void> {
-    this.stopped = true;
-    while (this.unsettled.size > 0) await Promise.all(this.unsettled);
   }
 
   chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null {
@@ -370,30 +363,14 @@ export class TrackPiers implements ITrackPiers {
       ready:
         file === null
           ? Promise.resolve()
-          : this.importedInTurn(file).then((refId) => {
+          : this.imported(file).then((refId) => {
               offer.refId = refId;
               offer.settled = true;
             }),
     };
     this.offers.set(key, height, color, offer);
     offer.ready.catch(() => this.offers.drop(key, height, color, offer));
-    this.untilSettled(offer.ready);
     return offer;
-  }
-
-  private importedInTurn(file: PierFile): Promise<number> {
-    const turn = this.importTurn.then(() => (this.stopped ? NOT_PREPARED : this.imported(file)));
-    this.importTurn = turn.catch(() => undefined);
-    return turn;
-  }
-
-  private untilSettled(work: Promise<unknown>): void {
-    const settled = work.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.unsettled.add(settled);
-    void settled.then(() => this.unsettled.delete(settled));
   }
 
   private async imported(file: PierFile): Promise<number> {
