@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   pinStarterInputs,
   starterInputProblems,
+  starterOutsideParts,
   type LibraryFile,
   type StarterImport,
 } from "./starter-inputs.ts";
@@ -89,5 +90,26 @@ describe("starter inputs", () => {
       `${join(directory, "p/4-4cyli.dat")} is missing or isn't the pinned file; run starter-inputs restore`,
       "starter-inputs.json pins parts/lamp.dat, which no starter places; run starter-inputs fetch",
     ]);
+  });
+
+  it("records each starter import's library parts that the bundle doesn't list, through its submodels, leaving out the parts it defines itself", () => {
+    const shed: StarterImport = {
+      path: "town/imports/def/my-shed.mpd",
+      text: [
+        "0 FILE my-shed.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 my-roof.dat",
+        "0 FILE my-roof.dat",
+        "0 My roof",
+        "0 !LDRAW_ORG Unofficial_Part",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat",
+        "",
+      ].join("\n"),
+    };
+    const library = new Set([...Object.keys(LIBRARY), ...Object.keys(BUNDLE_CLOSURE)]);
+
+    expect(starterOutsideParts([CAR, shed], library, new Set(["ldraw:3001"]))).toEqual({
+      "town/imports/abc/car.mpd": ["ldraw:tree"],
+    });
   });
 });

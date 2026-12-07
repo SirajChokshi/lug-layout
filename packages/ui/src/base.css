@@ -49,6 +49,14 @@ body {
 }
 
 :where(
+  select,
+  textarea,
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+) {
+  border-color: var(--border-field);
+}
+
+:where(
   button,
   select,
   summary,
