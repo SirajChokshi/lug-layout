@@ -117,7 +117,20 @@ export class FrameSnap {
     const heldSeatsMale = hasSeatingMale(held, skipsMale);
     const heldSeatsFemale = hasFemale(held);
     if (!heldSeatsMale && !heldSeatsFemale) return false;
-    let best = reachLdu;
+    const directionX = ray[RAY_DIRECTION + X] ?? 0;
+    const directionY = ray[RAY_DIRECTION + Y] ?? 0;
+    const directionZ = ray[RAY_DIRECTION + Z] ?? 0;
+    const length = Math.sqrt(
+      directionX * directionX + directionY * directionY + directionZ * directionZ,
+    );
+    if (length === 0) return false;
+    const unitX = directionX / length;
+    const unitY = directionY / length;
+    const unitZ = directionZ / length;
+    const rayX = ray[X] ?? 0;
+    const rayY = ray[Y] ?? 0;
+    const rayZ = ray[Z] ?? 0;
+    let bestSquared = reachLdu * reachLdu;
     let found = false;
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
@@ -139,8 +152,12 @@ export class FrameSnap {
         const sx = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
         const sy = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
         const sz = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
-        const distance = rayDistanceLdu(ray, sx, sy, sz);
-        if (distance >= best) continue;
+        const px = sx / SIXTEENTHS_PER_LDU - rayX;
+        const py = sy / SIXTEENTHS_PER_LDU - rayY;
+        const pz = sz / SIXTEENTHS_PER_LDU - rayZ;
+        const along = px * unitX + py * unitY + pz * unitZ;
+        const squared = Math.max(0, px * px + py * py + pz * pz - along * along);
+        if (squared >= bestSquared) continue;
         const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
         if (facesAwayFrom(ray, facing)) continue;
         const wanted = oppositeAxis(facing);
@@ -190,7 +207,7 @@ export class FrameSnap {
         if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
         out.set(this.candidate);
         seat.set(this.candidateSeat);
-        best = distance;
+        bestSquared = squared;
         found = true;
       }
     }
@@ -291,18 +308,4 @@ function facesAwayFrom(ray: Float64Array, axis: number): boolean {
     stepAlong(axis, Y) * (ray[RAY_DIRECTION + Y] ?? 0) +
     stepAlong(axis, Z) * (ray[RAY_DIRECTION + Z] ?? 0);
   return along > 0;
-}
-
-function rayDistanceLdu(ray: Float64Array, x16: number, y16: number, z16: number): number {
-  const px = x16 / SIXTEENTHS_PER_LDU - (ray[X] ?? 0);
-  const py = y16 / SIXTEENTHS_PER_LDU - (ray[Y] ?? 0);
-  const pz = z16 / SIXTEENTHS_PER_LDU - (ray[Z] ?? 0);
-  const dx = ray[RAY_DIRECTION + X] ?? 0;
-  const dy = ray[RAY_DIRECTION + Y] ?? 0;
-  const dz = ray[RAY_DIRECTION + Z] ?? 0;
-  const length = Math.hypot(dx, dy, dz);
-  if (length === 0) return Number.POSITIVE_INFINITY;
-  const along = (px * dx + py * dy + pz * dz) / length;
-  const squared = px * px + py * py + pz * pz - along * along;
-  return Math.sqrt(Math.max(0, squared));
 }
