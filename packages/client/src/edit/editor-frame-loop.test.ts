@@ -176,7 +176,7 @@ afterEach(() => {
 });
 
 describe("editor frame loop", () => {
-  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame", async () => {
+  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame, and counts the frames it renders", async () => {
     const { loop, backend, start, settledFrame } = preparedLoop();
     const rendered: boolean[] = [];
     const counted = async (): Promise<void> => {
@@ -196,7 +196,10 @@ describe("editor frame loop", () => {
     loop.measureFrames();
     await counted();
 
-    expect(rendered).toEqual([true, false, true, true, true]);
+    expect({ rendered, renderedFrames: loop.renderedFrames() }).toEqual({
+      rendered: [true, false, true, true, true],
+      renderedFrames: 4,
+    });
   });
 
   it("schedules the next frame at once after a steady frame, and only after the GPU wait resolves after a timed one", async () => {

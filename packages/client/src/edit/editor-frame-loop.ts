@@ -49,6 +49,7 @@ export interface IEditorFrameLoop {
   subscribe(listener: () => void): () => void;
   stats(): EditorStats | null;
   subscribeStats(listener: () => void): () => void;
+  renderedFrames(): number;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -108,6 +109,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
   private framesSinceStats = 0;
   private statsSinceMs = 0;
+  private rendered = 0;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -136,6 +138,10 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   subscribeStats(listener: () => void): () => void {
     this.statsListeners.add(listener);
     return () => this.statsListeners.delete(listener);
+  }
+
+  renderedFrames(): number {
+    return this.rendered;
   }
 
   private update(patch: Partial<FrameLoopView>): void {
@@ -186,7 +192,10 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.session.pollCamera();
       const onPresented = this.onPresented;
       const awaitsGpu = onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
-      if (awaitsGpu || this.backend.needsFrame()) this.backend.renderFrame(this.frameStats);
+      if (awaitsGpu || this.backend.needsFrame()) {
+        this.backend.renderFrame(this.frameStats);
+        this.rendered++;
+      }
       this.frameWork?.(startMs);
       if (awaitsGpu) {
         void this.finishAwaitedFrame(startMs, onPresented);

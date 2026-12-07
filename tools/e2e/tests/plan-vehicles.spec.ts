@@ -35,17 +35,35 @@ interface Drawn {
 }
 
 async function planAtRest(page: Page): Promise<void> {
-  const canvas = page.locator("canvas.scene");
-  let shot = await canvas.screenshot();
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
+  await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled");
   await expect
     .poll(
-      async () => {
-        const next = await canvas.screenshot();
-        const still = next.equals(shot);
-        shot = next;
-        return still;
+      () =>
+        page.evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              const camera = document.getElementById("camera-state");
+              const editor = document.querySelector(".editor");
+              const before = camera?.dataset["renderedFrames"];
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() =>
+                    resolve(
+                      before !== undefined &&
+                        camera?.dataset["renderedFrames"] === before &&
+                        camera.dataset["glideSettled"] === "true" &&
+                        editor?.getAttribute("data-meshes") === "settled",
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ),
+      {
+        message:
+          "the 2D plan draws no frame across consecutive frames, with its camera at rest and every wanted mesh loaded",
       },
-      { message: "the 2D plan holds still across consecutive screenshots" },
     )
     .toBe(true);
 }
