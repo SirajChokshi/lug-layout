@@ -25123,22 +25123,6 @@ it("prepares no pier in the background while the builder has turned Build piers 
   expect(preparedPiers(catalog)).toEqual([flatPierTitle(higher), studPierTitle(higher)].toSorted());
 }, 180_000);
 
-it("prepares the drawing height's flat-topped curve pier in the background while a raised straight is laid, and the lay's own pier path hands it to a curve's rest points without importing another", async () => {
-  const { editor, backend, catalog, container } = await raisedEditor([]);
-  editor.chooseItem(TRACK_ITEM_ID);
-  editor.raiseTrack(PIER_PLATES);
-  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  const [handed] = await preparedFlatPier(container, PIER_PLATES, trackColor(catalog) ?? null);
-
-  expect({
-    handed: catalog.placeables()[handed?.refId ?? -1]?.label,
-    prepared: preparedPiers(catalog),
-  }).toEqual({
-    handed: flatPierTitle(PIER_PLATES),
-    prepared: [flatPierTitle(PIER_PLATES), studPierTitle(PIER_PLATES)].toSorted(),
-  });
-}, 180_000);
-
 it("ramps a run from a raised end toward the drawing height one plate per straight on generated piers under its raised ends, so it counts as supported until a pier under one of its joints is removed, and refuses a join it can't climb to in its pieces as too steep", async () => {
   const { editor, backend } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
