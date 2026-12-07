@@ -76,6 +76,7 @@ export interface RailSeat {
   readonly vehicleMembers: Int32Array;
   readonly solidVehicles: Int32Array;
   readonly poses: Float64Array;
+  readonly leadArcs: Float64Array;
   readonly pieces: ReadonlySet<number>;
   readonly lengthLdu: number;
   readonly remainders: ReadonlyArray<StandingRemainder>;
@@ -721,13 +722,11 @@ export class RailYard implements IRailYard {
     const count = (seat.vehicleMembers.at(-1) ?? -1) + 1;
     const offsets = new Float64Array(count + 1);
     offsets.fill(Number.NaN);
-    let along = 0;
-    seat.consist.vehicles.forEach((vehicle, v) => {
+    for (let v = 0; v < seat.vehicleMembers.length; v++) {
       const member = seat.vehicleMembers[v] ?? 0;
-      if (Number.isNaN(offsets[member] ?? Number.NaN)) offsets[member] = along;
-      along += vehicle.spec.lengthLdu;
-    });
-    offsets[count] = along;
+      if (Number.isNaN(offsets[member] ?? Number.NaN)) offsets[member] = seat.leadArcs[v] ?? 0;
+    }
+    offsets[count] = seat.lengthLdu;
     return offsets;
   }
 
@@ -756,20 +755,20 @@ export class RailYard implements IRailYard {
     switch (head) {
       case "turned":
         return { edge: reached, offsetLdu: Math.floor(at) };
-      case "vacated": {
-        const edge = reached ^ 1;
-        const ahead = Math.ceil(length - at);
-        if (ahead <= length) return { edge, offsetLdu: ahead };
-        const next = network.successor(edge);
-        return next === NO_EDGE
-          ? { edge, offsetLdu: Math.floor(length) }
-          : { edge: next, offsetLdu: 0 };
-      }
+      case "vacated":
+        return this.wholeAhead(network, reached ^ 1, length - at);
       default: {
         const unhandled: never = head;
         throw new Error(`unhandled head behind a train ${String(unhandled)}`);
       }
     }
+  }
+
+  private wholeAhead(network: RailNetwork, edge: number, at: number): RailHead {
+    const ahead = Math.ceil(at - UNROUNDED_TOLERANCE_LDU);
+    if (ahead <= network.edgeLength(edge)) return { edge, offsetLdu: ahead };
+    const next = network.successor(edge);
+    return next === NO_EDGE ? { edge, offsetLdu: Math.floor(at) } : { edge: next, offsetLdu: 0 };
   }
 
   trial(
@@ -1130,6 +1129,7 @@ export class RailYard implements IRailYard {
     }
     const count = prepared.vehicles.length;
     const poses = new Float64Array(count * VEHICLE_POSE_FLOATS);
+    const leadArcs = new Float64Array(count);
     this.poser.writeTrain(
       run,
       prepared.geometry,
@@ -1142,6 +1142,8 @@ export class RailYard implements IRailYard {
       poses,
       0,
       this.lengths,
+      0,
+      leadArcs,
       0,
     );
     const lengthLdu = this.lengths[0] ?? prepared.straightLdu;
@@ -1174,6 +1176,7 @@ export class RailYard implements IRailYard {
       vehicleMembers: prepared.vehicleMembers,
       solidVehicles: Int32Array.from(prepared.solids.vehicleAt, (at) => at / VEHICLE_POSE_FLOATS),
       poses,
+      leadArcs,
       pieces,
       lengthLdu,
       remainders,
