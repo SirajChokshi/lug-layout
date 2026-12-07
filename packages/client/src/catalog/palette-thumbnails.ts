@@ -1,9 +1,9 @@
-import { THUMBNAIL_RENDERER, type IThumbnailRenderer } from "@brr/render";
 import { inject, injectable } from "inversify";
-import { PLACEABLE_CATALOG } from "../tokens.ts";
-import type { CatalogItemModel, IPlaceableCatalog } from "./placeable-catalog.ts";
-
-export const THUMBNAIL_PX = 112;
+import type { ITrackEditSession } from "../edit/track-edit-session.ts";
+import { PLACEABLE_CATALOG, THUMBNAIL_RENDERER, TRACK_EDIT_SESSION } from "../tokens.ts";
+import type { IPlaceableCatalog } from "./placeable-catalog.ts";
+import type { ItemThumbnail } from "./thumbnail-scene.ts";
+import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
@@ -56,14 +56,15 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private readonly listeners = new Set<() => void>();
   private urls: ReadonlyMap<string, string> = new Map();
   private readonly asked = new Set<string>();
-  private readonly queue: Array<{ readonly itemId: string; readonly source: CatalogItemModel }> =
-    [];
+  private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
   private draining = false;
   private readonly quiet = new PointerQuiet();
 
   constructor(
-    @inject(PLACEABLE_CATALOG) private readonly catalog: Pick<IPlaceableCatalog, "itemModel">,
+    @inject(PLACEABLE_CATALOG)
+    private readonly catalog: Pick<IPlaceableCatalog, "itemThumbnail" | "instancesThumbnail">,
     @inject(THUMBNAIL_RENDERER) private readonly renderer: IThumbnailRenderer,
+    @inject(TRACK_EDIT_SESSION) private readonly track: Pick<ITrackEditSession, "itemInstances">,
   ) {}
 
   subscribe(listener: () => void): () => void {
@@ -78,11 +79,18 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   request(itemId: string): void {
     if (this.asked.has(itemId)) return;
     this.asked.add(itemId);
-    void this.catalog.itemModel(itemId).then((source) => {
+    void this.source(itemId).then((source) => {
       if (!source) return;
       this.queue.push({ itemId, source });
       void this.drain();
     });
+  }
+
+  private async source(itemId: string): Promise<ItemThumbnail | null> {
+    const found = await this.catalog.itemThumbnail(itemId);
+    if (found) return found;
+    const instances = this.track.itemInstances(itemId);
+    return instances ? this.catalog.instancesThumbnail(instances) : null;
   }
 
   private async drain(): Promise<void> {
@@ -91,7 +99,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     try {
       for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
         await this.quiet.settled();
-        const url = await this.renderer.renderThumbnail({ ...next.source, sizePx: THUMBNAIL_PX });
+        const url = await this.renderer.renderThumbnail(next.source);
         this.urls = new Map(this.urls).set(next.itemId, url);
         for (const listener of this.listeners) listener();
         await nextFrame();

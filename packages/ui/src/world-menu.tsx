@@ -2,21 +2,22 @@ import {
   modelImportText,
   modelImportWarns,
   newWorldName,
-  numberedText,
   replaceOfferText,
   type EditorSnapshot,
   type IEditor,
+  type IShowcase,
   type IStarterWorlds,
   type LeftOutLine,
   type ModelImportView,
+  type UnloadedView,
   type WorldFileView,
 } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
-import { ImportReportDetails } from "./import-report.tsx";
-import { RealElementsRow } from "./real-elements-row.tsx";
+import { ModelImportReport } from "./model-import-report.tsx";
 import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -24,6 +25,7 @@ interface WorldMenuProps {
   readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
+  readonly showcase: IShowcase;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -134,6 +136,41 @@ function LeftOutReport({
   );
 }
 
+function UnloadedList({
+  editor,
+  unloaded,
+  readOnly,
+}: {
+  readonly editor: IEditor;
+  readonly unloaded: ReadonlyArray<UnloadedView>;
+  readonly readOnly: boolean;
+}) {
+  if (unloaded.length === 0) return null;
+  const onDelete = (item: UnloadedView): void => {
+    if (window.confirm(`Delete ${item.label} from this world? This can't be undone.`)) {
+      editor.removeUnloaded(item.id);
+    }
+  };
+  return (
+    <details className="world-unloaded">
+      <summary>{integer.format(unloaded.length)} not loaded</summary>
+      <p className="world-note">
+        Kept in the world file but not drawn or counted. They're marked where they stand.
+      </p>
+      <ul>
+        {unloaded.map((item) => (
+          <li key={item.id} data-unloaded={item.id}>
+            <span>{item.label}</span>
+            <button type="button" disabled={readOnly} onClick={() => onDelete(item)}>
+              Delete
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 function ModelImportStatus({
   editor,
   view,
@@ -167,27 +204,7 @@ function ModelImportStatus({
         </button>
       )}
       {!view.report && view.leftOut && <LeftOutReport file={view.file} pieces={view.leftOut} />}
-      {view.report && (
-        <details className="model-import-report">
-          <summary>Import report</summary>
-          <ImportReportDetails
-            report={view.report}
-            studio={view.studio}
-            refused={view.status === "refused"}
-          >
-            <RealElementsRow view={view.realElements} />
-            {view.numbered && (
-              <div>
-                <dt>Listed as</dt>
-                <dd>
-                  {numberedText(view.numbered)}: the library already has a different{" "}
-                  {view.numbered.name}
-                </dd>
-              </div>
-            )}
-          </ImportReportDetails>
-        </details>
-      )}
+      <ModelImportReport view={view} />
     </section>
   );
 }
@@ -203,7 +220,23 @@ function useUnloadGuard(unsavedEdits: boolean): void {
   }, [unsavedEdits]);
 }
 
-export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
+function useStoredWorldCheck(editor: IEditor): void {
+  useEffect(() => {
+    const check = (): void => {
+      void editor.keepStoredWorld();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pagehide", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pagehide", check);
+    };
+  }, [editor]);
+}
+
+export function WorldMenu({ editor, snapshot, starters, showcase }: WorldMenuProps) {
+  const { picture } = useShowcaseSnapshot(showcase);
+  const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -216,6 +249,7 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
   const modelImport = snapshot.modelImport;
   const needsAttention = storageError !== null || readOnly || world?.save === "failed";
   useUnloadGuard(snapshot.unsavedEdits);
+  useStoredWorldCheck(editor);
 
   const onNew = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -280,7 +314,11 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
       className="world-menu"
       aria-label="World"
       open={open || needsAttention}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
+        setOpen(opened);
+        if (opened) void editor.keepStoredWorld();
+      }}
     >
       <summary>
         <h2>World</h2>
@@ -313,9 +351,21 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           )}
         </p>
       )}
+      <UnloadedList editor={editor} unloaded={snapshot.unloaded} readOnly={readOnly} />
       {storageError !== null && (
         <p className="world-warning" data-storage="unavailable" title={storageError}>
           Storage unavailable
+        </p>
+      )}
+      {stored && snapshot.storageKept === "best-effort" && snapshot.placements > 0 && (
+        <p className="world-warning world-not-kept" data-storage="best-effort">
+          <span>
+            This browser can clear saved worlds when it runs low on space. Export a .brr.zip to keep
+            a copy.
+          </span>
+          <button type="button" onClick={onExport}>
+            Export this world before the browser clears it
+          </button>
         </p>
       )}
       {readOnly && (
@@ -364,6 +414,24 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
         <button type="button" disabled={!ready} onClick={onExport}>
           Export .brr.zip
         </button>
+        <button
+          type="button"
+          data-action="save-picture"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at the canvas size, without the editor's panels and overlays"
+          onClick={() => savePictureFile(showcase, 1)}
+        >
+          Save picture
+        </button>
+        <button
+          type="button"
+          data-action="save-picture-2x"
+          disabled={!ready || picture.kind === "saving"}
+          title="Save the 3D view or 2D plan as a PNG picture at twice the canvas size"
+          onClick={() => savePictureFile(showcase, 2)}
+        >
+          Save picture at 2×
+        </button>
         <button type="button" disabled={!ready} onClick={() => importInput.current?.click()}>
           Import .brr.zip
         </button>
@@ -407,6 +475,15 @@ export function WorldMenu({ editor, snapshot, starters }: WorldMenuProps) {
           onChange={onImportLayout}
         />
       </div>
+      {pictureStatus !== null && (
+        <p
+          className={picture.kind === "failed" ? "world-warning" : "world-note"}
+          role="status"
+          data-picture={picture.kind}
+        >
+          {pictureStatus}
+        </p>
+      )}
       {modelImport && <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />}
       {snapshot.fileError !== null && <p className="error">{snapshot.fileError}</p>}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}

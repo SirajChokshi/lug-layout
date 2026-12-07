@@ -5,11 +5,14 @@ import {
   type PartAsset,
 } from "@brr/catalog";
 import {
+  CLOSURE_BUDGET,
   ConnectorTable,
   EditHistory,
+  KernelClearClosure,
   KitOutlines,
   LayerTable,
   PlanDelta,
+  NO_OBSTACLE,
   NO_STUD,
   TrackGraph,
   WORLD_TRACK_FRAME,
@@ -18,11 +21,17 @@ import {
   layMoves,
   runMoves,
   solveClosure,
+  SYNCHRONOUS_CLEAR_CLOSURE,
+  TrackClearance,
+  beginClosure,
+  type ClosureSite,
+  type ResumableClearClosure,
   type TrackSegment,
   type TurnSign,
 } from "@brr/domain";
 import {
   addZeta16,
+  attachPose16,
   lduFromMm,
   PLATE_LDU,
   pose16,
@@ -43,7 +52,7 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, writeTrackChange, writeTrackLay } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -52,16 +61,21 @@ import { PLAN_SERVICE, SNAP_SHAPES } from "../tokens.ts";
 import { fixtureModel, fixtureModelChecks } from "./fixture-model.test-support.ts";
 import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
+import { NO_HELD_TRACK } from "../connect/held-track-turn.ts";
 import type { FramedTrackPiece } from "../connect/model-track-ends.ts";
 import {
   TrackDrawing,
   type ClosureState,
   type LoopClosureView,
+  type SolidRects,
+  type StudSeatProbe,
+  type StudTakeProbe,
   type TrackBlockView,
   type TrackCarrier,
   type TrackDragView,
   type TrackEndView,
   type TrackFootprint,
+  type SnapJoint,
   type TrackRefusal,
   type TrackRouteView,
 } from "./track-drawing.ts";
@@ -88,10 +102,17 @@ import {
   type SupportBandAt,
 } from "./track-bands.ts";
 import { DragField } from "./track-drag.ts";
-import { FieldClosures } from "./field-closures.ts";
+import { FRAME_CLOSURE_WORK, FieldClosures } from "./field-closures.ts";
 import { heightText } from "./size-labels.ts";
-import { TrackSupport, antiStudsOf } from "./track-support.ts";
+import {
+  TrackSupport,
+  surfaceStudsOf,
+  undersideOf,
+  type TrackStuds,
+  type TrackUnderside,
+} from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -129,9 +150,11 @@ class PlanOnlyBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -141,6 +164,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -426,6 +450,36 @@ function offTableIssues(table: { x: number; z: number; width: number; depth: num
   return issues.filter((issue) => issue.rule === "trackOffTable").length;
 }
 
+it("indexes every colour a brush offers, so a piece offered only in its second colour belongs to that brush, through the choice of the colour it's made in", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const brushes = bundle.trackBrushes ?? [];
+  const nineVolt = brushes.find((brush) => brush.systems.includes("ldraw:74746"));
+  const [first, second] = nineVolt?.colors ?? [];
+  if (!nineVolt || !first || !second) throw new Error("the 9V brush has fewer than two colours");
+  const drawn = ["ldraw:74746", "ldraw:74747"];
+  const split = {
+    ...nineVolt,
+    colors: [{ ...first, pieces: first.pieces.filter((piece) => drawn.includes(piece)) }, second],
+  };
+  const layout = new TrackDrawing(
+    { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
+    bundle.parts,
+    new ColorTable(bundle),
+  );
+  const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
+  const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
+  const brush = layout.brushOf(index);
+
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect({ brush: brush?.id, color: brush?.color, system: brush?.system }).toEqual({
+    brush: nineVolt.id,
+    color: second.ldraw,
+    system: "ldraw:74746",
+  });
+});
+
 it("closes an oval drawn by hand in two strokes, every piece within half a straight of the stroke", () => {
   const halfStraight = Number(drawing.kit.straightStuds) / 2;
   expect(ovalStrokes.map((stroke) => stroke.commit.blocked)).toEqual([null, null]);
@@ -435,6 +489,94 @@ it("closes an oval drawn by hand in two strokes, every piece within half a strai
   for (const stroke of ovalStrokes) {
     expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
   }
+});
+
+it.each([
+  { shape: "an oval with 4 straights a side", straights: 64, phase: 0.7 },
+  { shape: "an oval with 2 straights a side", straights: 32, phase: 2.3 },
+])(
+  "closes $shape drawn by hand in one stroke that ends where it began, straights where the stroke runs straight, every piece within half a straight of it",
+  async ({ straights, phase }) => {
+    const bundle = await container
+      .get(PART_BUNDLE_LOADER)
+      .load("standard", (part) => part.role === "track");
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const [x, z] = [0, 0];
+    const stroke = drawStroke(
+      layout,
+      byHand(
+        chained(
+          linePoints([x, z], [x + straights, z]),
+          arcPoints([x + straights, z + 40], 40, -90, 90),
+          linePoints([x + straights, z + 80], [x, z + 80]),
+          arcPoints([x, z + 40], 40, 90, 270),
+        ),
+        phase,
+      ),
+    );
+    const halfStraight = Number(layout.kit.straightStuds) / 2;
+    const laidStraights = layout
+      .records()
+      .filter((piece) => piece.ref === NINE_VOLT_STRAIGHT).length;
+
+    expect(stroke.commit.blocked).toBeNull();
+    expect(stroke.commit.joined).toBe(true);
+    expect(layout.openEnds()).toHaveLength(0);
+    expect(layout.joinedPairs()).toBe(layout.pieceCount);
+    expect(laidStraights).toBe((2 * straights) / Number(layout.kit.straightStuds));
+    expect(furthestFromStroke(stroke)).toBeLessThanOrEqual(halfStraight);
+  },
+);
+
+it("keeps what a looping stroke laid when it comes back to its start where no exact close exists, as a stroke that ends in open ground does", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+});
+
+it("keeps what a looping stroke laid, Smart track's crossing included, when it crosses laid track on the way round and comes back to its start where no exact close exists, its own two ends left open", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  drawStroke(layout, linePoints([40, -56], [40, 40]));
+  const lineEnds = layout.openEnds().length;
+  layout.setSmart(true);
+  const stroke = drawStroke(
+    layout,
+    byHand(
+      chained(
+        linePoints([0, 0], [80, 0]),
+        arcPoints([80, 40], 40, -90, 90),
+        linePoints([80, 80], [0, 80]),
+        linePoints([0, 80], [0, 0]),
+      ),
+      0.4,
+    ),
+  );
+
+  expect(stroke.commit.joined).toBe(false);
+  expect(stroke.commit.refusal).toBeNull();
+  expect(stroke.commit.laid).toBeGreaterThan(0);
+  expect(layout.records().filter((piece) => piece.ref === NINE_VOLT_CROSSING)).toHaveLength(1);
+  expect(layout.openEnds()).toHaveLength(lineEnds + 2);
 });
 
 it("gives the plan the same extent as the rendered geometry of the laid pieces", () => {
@@ -538,7 +680,6 @@ it(
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
     const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const nowhere = 1e12;
     const seated = yard.pieceParts().filter((part) => part.piece.kind !== "curve");
     expect(new Set(seated.map((part) => part.piece.kind))).toEqual(
       new Set(["straight", "switch", "crossing"]),
@@ -554,8 +695,7 @@ it(
             const snap = yard.snapArrangement(
               yard.arrangementOfPiece(part.catalogIndex),
               held,
-              nowhere,
-              nowhere,
+              null,
               x * STUD_LDU,
               z * STUD_LDU,
               heading,
@@ -607,12 +747,11 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const left = siding.pieceSet.mirrored(right);
   const curve = index("ldraw:74747");
   if (left === null) throw new Error("the right switch has no mirror");
-  const snapAt = (piece: number, connector: number, end: { xLdu: number; zLdu: number }) => {
+  const snapAt = (piece: number, connector: number, end: TrackEndView) => {
     const snap = siding.snapArrangement(
       siding.arrangementOfPiece(piece),
       connector,
-      end.xLdu,
-      end.zLdu,
+      jointOnto(siding, piece, connector, end),
       0,
       0,
       0,
@@ -847,6 +986,8 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     outlineOwners: new Int32Array(0),
     labels: ["Road plate"],
     seats: new Set(),
+    flatTops: new Float64Array(0),
+    flatTopOwners: new Int32Array(0),
   };
 }
 
@@ -1265,6 +1406,7 @@ it("drops its offers and the preview while the ends change, offers again once a 
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const NINE_VOLT_CURVE = "ldraw:74747";
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
+const NINE_VOLT_CROSSING = "ldraw:32087";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const SWITCH_ENTRY = 0;
 const CURVE_REVERSED = 1;
@@ -1281,13 +1423,31 @@ function placeableIndex(layout: TrackDrawing, id: string): number {
   return part.catalogIndex;
 }
 
+function jointOnto(
+  layout: TrackDrawing,
+  piece: number,
+  connector: number,
+  end: TrackEndView,
+): SnapJoint {
+  const index = layout.openEnds().indexOf(end);
+  const target = layout.endPoses()[index];
+  const local = layout.arrangementOfPiece(piece).ends[connector];
+  if (!target || !local) throw new Error(`no laid open end to attach connector ${connector} to`);
+  return {
+    end: index,
+    connector,
+    placement: attachPose16(local, target),
+    yPlates: end.yPlates,
+    atCursor: true,
+  };
+}
+
 function snapOnto(layout: TrackDrawing, id: string, connector: number, end: TrackEndView): void {
   const piece = placeableIndex(layout, id);
   const snap = layout.snapArrangement(
     layout.arrangementOfPiece(piece),
     connector,
-    end.xLdu,
-    end.zLdu,
+    jointOnto(layout, piece, connector, end),
     0,
     0,
     0,
@@ -2023,17 +2183,20 @@ const TILED_PLAZA = "Tiled plaza";
 async function kitSupport(layout: TrackDrawing): Promise<TrackSupport> {
   const loader = container.get(PART_BUNDLE_LOADER);
   const shapes = container.get(SNAP_SHAPES);
-  const { parts } = await trackAndRoadBundle();
-  const antiStuds = new Map<number, Int32Array>();
+  const { parts, trackShapes } = await trackAndRoadBundle();
+  const undersides = new Map<number, TrackUnderside>();
+  const studs = new Map<number, TrackStuds>();
   for (const kit of layout.pieceParts()) {
     const part = parts[kit.partIndex];
     if (!part) throw new Error(`kit part index ${kit.partIndex} is not in the bundle`);
     const loaded = await loader.readPartConnectors("standard", part.id);
     if (loaded.kind !== "loaded") throw new Error(`${part.id} has no connector record`);
     const table = ConnectorTable.fromColumns(loaded.connectors, shapes, part.id);
-    antiStuds.set(kit.catalogIndex, antiStudsOf(table, part.boundsMin[1]));
+    undersides.set(kit.catalogIndex, undersideOf(table, part.boundsMin[1]));
+    const surface = trackShapes.find((shape) => shape.piece === kit.piece.id)?.studSurface;
+    if (surface) studs.set(kit.catalogIndex, surfaceStudsOf(table, surface.y, shapes));
   }
-  return new TrackSupport(antiStuds);
+  return new TrackSupport(undersides, studs);
 }
 
 async function roadPlateGround() {
@@ -2045,7 +2208,7 @@ async function roadPlateGround() {
 }
 
 function unsupportedOf(layout: TrackDrawing) {
-  return (layout.unsupportedPieces() ?? []).map(({ piece, block }) => ({
+  return layout.supportVerdicts().unsupported.map(({ piece, block }) => ({
     piece,
     on: block?.kind === "model" ? block.label : null,
   }));
@@ -2152,7 +2315,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise", async () => {
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2170,25 +2333,43 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
-  const verdicts = (items: ReadonlyArray<GroundItem>) => {
-    layout.setBands(bandsOver(placeGround(items), layout));
-    return layout.unsupportedPieces();
+  const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
+    const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
+    const pending =
+      pendingPlates === null
+        ? undefined
+        : ([bottom]: readonly [number, number]) => bottom === pendingBottom;
+    layout.setBands(bandsOver(placeGround(items), layout, pending));
+    return layout.supportVerdicts();
   };
 
   const onBricks = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)]);
+  const levelSeatsPending = verdicts(
+    [onBaseplate, ...brickFloor(brick, levelEnds)],
+    RAMP_UP_PLATES,
+  );
+  const groundSeatsPending = verdicts([onBaseplate, ...brickFloor(brick, levelEnds)], 0);
   const overAir = verdicts([onBaseplate]);
   layout.applyTrack(layout.removal(level));
   const rampAlone = verdicts([onBaseplate]);
   const onStudsAlone = verdicts([onBaseplate, ...brickFloor(brick, [highEnd])]);
 
   expect(layout.openEnds()).toHaveLength(2);
-  expect(onBricks).toEqual([]);
-  expect(overAir).toEqual([
-    { piece: level, block: null, tilted: false },
-    { piece: ramp, block: null, tilted: true },
-  ]);
-  expect(rampAlone).toEqual([{ piece: ramp, block: null, tilted: true }]);
-  expect(onStudsAlone).toEqual([]);
+  expect(onBricks).toEqual({ unsupported: [], unmeasured: [] });
+  expect(levelSeatsPending).toEqual({ unsupported: [], unmeasured: [level, ramp] });
+  expect(groundSeatsPending).toEqual({ unsupported: [], unmeasured: [ramp] });
+  expect(overAir).toEqual({
+    unsupported: [
+      { piece: level, block: null, tilted: false },
+      { piece: ramp, block: null, tilted: true },
+    ],
+    unmeasured: [],
+  });
+  expect(rampAlone).toEqual({
+    unsupported: [{ piece: ramp, block: null, tilted: true }],
+    unmeasured: [],
+  });
+  expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
 });
 
 const REACH_SEED = 581;
@@ -2450,10 +2631,15 @@ it("reports unsupported track inside a plan as a plan issue, so the plan isn't V
   writeFullRebuild(delta, ground, layout);
   plans.apply(delta);
   layout.setBands(bandsOver(ground, layout));
-  const unsupported = (layout.unsupportedPieces() ?? []).map(({ piece }) => piece);
-  plans.setUnsupported(new Set(unsupported), new Set(), new Set());
+  const unsupported = layout.supportVerdicts().unsupported.map(({ piece }) => piece);
+  const noCarriers = { notHeld: new Set<number>(), unmeasured: new Set<number>() };
+  plans.setUnsupported(
+    { notHeld: new Set(unsupported), unmeasured: new Set() },
+    new Set(),
+    noCarriers,
+  );
   const flagged = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
-  plans.setUnsupported(new Set(), new Set(), new Set());
+  plans.setUnsupported(noCarriers, new Set(), noCarriers);
   const cleared = plans.issues(planId).filter((issue) => issue.rule === "unsupported");
   plans.removePlan(planId);
 
@@ -2559,7 +2745,7 @@ function layAt(layout: TrackDrawing, pose: Pose16, yPlates: number, rise = 0): n
   const piece = placeableIndex(layout, NINE_VOLT_STRAIGHT);
   layout.applyTrack({
     lift: [],
-    lay: [{ index, piece, pose, yPlates, rise, layer: 0, group: null }],
+    lay: [{ index, piece, pose, yPlates, rise, layer: 0, group: null, color: null }],
   });
   return index;
 }
@@ -2611,9 +2797,132 @@ it("refuses a model that reaches into raised track's own band and passes one tha
   layAt(layout, studPose(-halfLength, 0, 0), raised);
   const underside = layout.bandBottomLdu(raised);
 
-  expect(layout.modelBlocker(column(underside), [], new Set(), new Set())).toBeNull();
-  expect(layout.modelBlocker(column(underside + PLATE_LDU), [], new Set(), new Set())).toEqual({
+  expect(layout.modelBlocker(column(underside), NO_HELD_TRACK, new Set(), new Set())).toBeNull();
+  expect(
+    layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
+  ).toEqual({
     kind: "track",
+  });
+});
+
+const STUD_TAKEN: StudTakeProbe = () => true;
+const STUD_NOT_TAKEN: StudTakeProbe = () => false;
+
+function solidBox(
+  minX: number,
+  minZ: number,
+  maxX: number,
+  maxZ: number,
+  bottom: number,
+  top: number,
+) {
+  const rects = Float64Array.of(minX, minZ, maxX, maxZ);
+  return (bandBottomLdu: number, bandTopLdu: number) => ({
+    rects,
+    floats: bottom < bandTopLdu && bandBottomLdu < top ? rects.length : 0,
+  });
+}
+
+it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside, railTop] = layout.verticalRange();
+  const onStuds = underside + PLATE_LDU;
+  const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
+    layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
+  const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
+  const atStudHeight = (minX: number, minZ: number) =>
+    solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
+
+  expect({
+    seated: blocker(outsideRails(onStuds), STUD_TAKEN),
+    clearAbove: blocker(outsideRails(railTop), STUD_NOT_TAKEN),
+    inSleepers: blocker(outsideRails(underside), STUD_TAKEN),
+    onStudsNotTaken: blocker(outsideRails(onStuds), STUD_NOT_TAKEN),
+    acrossRail: blocker(solidBox(60, 40, 100, 80, onStuds, onStuds + PLATE_LDU), STUD_TAKEN),
+    inAStudsCornerGap: blocker(atStudHeight(63.5, 63.5), STUD_NOT_TAKEN),
+    inAStudsRoundSection: blocker(atStudHeight(65.5, 65.5), STUD_NOT_TAKEN),
+  }).toEqual({
+    seated: null,
+    clearAbove: null,
+    inSleepers: { kind: "track" },
+    onStudsNotTaken: { kind: "track" },
+    acrossRail: { kind: "track" },
+    inAStudsCornerGap: null,
+    inAStudsRoundSection: { kind: "track" },
+  });
+});
+
+const NOTHING_SEATED: StudSeatProbe = () => false;
+
+it("blocks a model on the sleeper studs of a laid 9V straight that it takes no stud of, and reports that block as no placement, since no model lies under it", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  layAt(layout, studPose(-halfLength, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const onStudsOutsideTheRails = solidBox(
+    60,
+    60,
+    100,
+    100,
+    underside + PLATE_LDU,
+    underside + 2 * PLATE_LDU,
+  );
+
+  expect({
+    blocked: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    ),
+    placement: layout.modelTrackPlacement(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      NOTHING_SEATED,
+    ),
+    seatedBlock: layout.modelBlocker(
+      onStudsOutsideTheRails,
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_TAKEN,
+    ),
+  }).toEqual({ blocked: { kind: "track" }, placement: NO_OBSTACLE, seatedBlock: null });
+});
+
+it("refuses a model in the end sleepers where two laid 9V straights join, so one straight's hull that its exact outline clears never excuses the other straight there", async () => {
+  const layout = await bareDrawing();
+  layout.setSupport(await kitSupport(layout));
+  const straightStuds = Number(layout.kit.straightStuds);
+  layAt(layout, studPose(-straightStuds, 0, 0), 0);
+  layAt(layout, studPose(0, 0, 0), 0);
+  const [underside] = layout.verticalRange();
+  const inTheSleepers = (minX: number, minZ: number) =>
+    layout.modelBlocker(
+      solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
+      NO_HELD_TRACK,
+      new Set(),
+      new Set(),
+      null,
+      STUD_NOT_TAKEN,
+    );
+
+  expect({
+    atTheJoint: inTheSleepers(0, 0),
+    pastTheJoint: inTheSleepers(4, 0),
+    besideTheJoint: inTheSleepers(-2, -20),
+  }).toEqual({
+    atTheJoint: { kind: "track" },
+    pastTheJoint: { kind: "track" },
+    besideTheJoint: { kind: "track" },
   });
 });
 
@@ -2756,11 +3065,14 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
     outline: (placement) => Float64Array.from(pieceAt(placement).outline),
     bottomLdu: (placement) => (pieceAt(placement).shares ? range[0] : range[1]),
     topLdu: () => range[1],
+    surfaceLdu: () => Number.NaN,
+    raised: () => null,
   };
   const bands = new TrackBands(pieces, range, () => NOTHING_SUPPORTED);
   const source: SupportBandAt = (lowPlates, highPlates) => {
     const { models, carried, standing, edit } = read();
-    const { bottomLdu, topLdu } = bands.span(lowPlates, highPlates);
+    const bottomLdu = bands.bandBottomLdu(lowPlates);
+    const topLdu = bands.bandTopLdu(highPlates);
     return edit(supportBandOver(models, [bottomLdu, topLdu], () => carried, EVERY_MODEL, standing));
   };
   bands.setSource(source);
@@ -3099,7 +3411,14 @@ it(
   CLOSURE_SEARCH_TIMEOUT_MS,
 );
 
-it("returns the same solve for the same field, poses and owners, and solves again for another field, another owner, or another track system's cache", async () => {
+interface GapClosure {
+  readonly layout: TrackDrawing;
+  readonly kitOutlines: KitOutlines;
+  readonly start: Pose16;
+  readonly goal: Pose16;
+}
+
+async function gapClosure(): Promise<GapClosure> {
   const layout = await shortGap();
   const parts = layout.kitParts();
   const outlineOf = (id: string): Float64Array => {
@@ -3107,15 +3426,22 @@ it("returns the same solve for the same field, poses and owners, and solves agai
     if (!part) throw new Error(`${id} is not in the drawing kit`);
     return part.outline;
   };
-  const kitOutlines = new KitOutlines(layout.kit, (piece) => outlineOf(piece.id));
   const poseAt = (end: TrackEndView): Pose16 => {
     const index = layout.endNear(end.xLdu, end.zLdu, null);
     const pose = index === null ? undefined : layout.endPoses()[index];
     if (!pose) throw new Error("no open end there");
     return pose;
   };
-  const start = poseAt(endAt(layout, 48, 0));
-  const goal = poseAt(endAt(layout, 128, 0));
+  return {
+    layout,
+    kitOutlines: new KitOutlines(layout.kit, (piece) => outlineOf(piece.id)),
+    start: poseAt(endAt(layout, 48, 0)),
+    goal: poseAt(endAt(layout, 128, 0)),
+  };
+}
+
+it("returns the same solve for the same field, poses and owners, and solves again for another field, another owner, or another track system's cache", async () => {
+  const { layout, kitOutlines, start, goal } = await gapClosure();
   const field = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const twin = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const closures = new FieldClosures(layout.kit, kitOutlines);
@@ -3130,12 +3456,63 @@ it("returns the same solve for the same field, poses and owners, and solves agai
   const anotherGoalOwner = closures.closeWhole(start, goal, field, NO_OWNER, ANOTHER_OWNER);
   const anotherCache = other.closeWhole(start, goal, field, NO_OWNER, NO_OWNER);
 
-  expect(solved.kind).toBe("exact");
+  expect(solved?.kind).toBe("exact");
   expect(again).toBe(solved);
   for (const resolved of [onTwin, anotherOwner, anotherGoalOwner, anotherCache]) {
     expect(resolved).not.toBe(solved);
     expect(resolved).toEqual(solved);
   }
+});
+
+const GAP_WALL_LDU = [1600, -60, 1700, 60] as const;
+const STUDLESS_REACH_LDU = 4000;
+
+function rectOutline([x0, z0, x1, z1]: readonly [number, number, number, number]): Float64Array {
+  return Float64Array.of(x0, z0, x1, z0, x1, z1, x0, z1);
+}
+
+it("asks at most a frame's work of support questions in each frame of a module search on studless ground, and settles across frames on the result one unbounded search finds", async () => {
+  const { layout, kitOutlines, start, goal } = await gapClosure();
+  const kernel = await layoutKernel();
+  const clearance = new TrackClearance();
+  clearance.add(rectOutline(GAP_WALL_LDU));
+  const studlessTops = new TrackClearance();
+  studlessTops.add(
+    rectOutline([-STUDLESS_REACH_LDU, -STUDLESS_REACH_LDU, STUDLESS_REACH_LDU, STUDLESS_REACH_LDU]),
+  );
+  let asked = 0;
+  const site: ClosureSite = {
+    clearance,
+    support: {
+      studlessTops,
+      supported: () => {
+        asked++;
+        return true;
+      },
+    },
+    outlines: kitOutlines,
+    startOwner: -1,
+    goalOwner: -1,
+  };
+  const close = (engine: ResumableClearClosure) =>
+    beginClosure(layout.kit, start, goal, CLOSURE_BUDGET, site, engine);
+
+  const framed = close(new KernelClearClosure(kernel));
+  const askedPerFrame: number[] = [];
+  let settled: ReturnType<typeof framed.advance> = null;
+  while (settled === null) {
+    const before = asked;
+    settled = framed.advance(FRAME_CLOSURE_WORK);
+    askedPerFrame.push(asked - before);
+  }
+  const askedFramed = asked;
+  const unbounded = close(new KernelClearClosure(kernel)).advance(Number.MAX_SAFE_INTEGER);
+  const oracle = close(SYNCHRONOUS_CLEAR_CLOSURE).advance(Number.MAX_SAFE_INTEGER);
+
+  expect(askedFramed).toBeGreaterThan(FRAME_CLOSURE_WORK);
+  expect(Math.max(...askedPerFrame)).toBeLessThanOrEqual(FRAME_CLOSURE_WORK);
+  expect(settled).toEqual(unbounded);
+  expect(settled).toEqual(oracle);
 });
 
 const GRAPH_SEEDS = [11, 12, 13, 14];
@@ -3434,6 +3811,7 @@ it(
                   rise,
                   layer: 0,
                   group: null,
+                  color: null,
                 },
               ],
             });
@@ -3540,7 +3918,7 @@ it(
         fresh.syncHeld(held, carriers);
         const heights = heightsInUse(live, held);
         const observe = (layout: TrackDrawing) => ({
-          unsupported: layout.unsupportedPieces(),
+          support: layout.supportVerdicts(),
           openEnds: layout.openEnds(),
           endPoses: layout.endPoses(),
           gaps: layout.gaps(),
@@ -3551,14 +3929,14 @@ it(
             SAMPLE_POSES.map((pose) => layout.pieceBlock(straight, pose, yPlates)),
           ),
           modelBlocks: brickSamples.map((sample) =>
-            layout.modelBlocker(sample, [], new Set(), new Set()),
+            layout.modelBlocker(sample, NO_HELD_TRACK, new Set(), new Set()),
           ),
         });
         const now = observe(live);
         expect(now, `seed ${seed}, step ${step}, ${kind}`).toEqual(observe(fresh));
 
-        const unsupported = now.unsupported;
-        if (unsupported === null) seen.pending++;
+        const { unsupported, unmeasured } = now.support;
+        if (unmeasured.length > 0) seen.pending++;
         else {
           if (previousUnsupported >= 0 && unsupported.length > previousUnsupported) seen.appeared++;
           if (previousUnsupported >= 0 && unsupported.length < previousUnsupported)
@@ -3580,3 +3958,173 @@ it(
   },
   SWEEP_TIMEOUT_MS,
 );
+
+const SEARCH_SCENES = 10;
+const SEARCH_SCENE_SEED = 20261201;
+const SEARCH_DRAG_MOVES = 40;
+const SEARCH_WALLS = 6;
+const SEARCH_WALL_BRICKS = 12;
+const SEARCH_AREA_STUDS: StudPoint = [96, 80];
+const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
+
+function searchScene(seed: number, brick: Placeable, road: Placeable): ReadonlyArray<PlacedModel> {
+  const random = seeded(seed);
+  const [width, depth] = SEARCH_AREA_STUDS;
+  const at = (span: number) => Math.round(random() * span);
+  const items: GroundItem[] = [
+    { placeable: road, x: at(width) * STUD_LDU, z: at(depth) * STUD_LDU },
+  ];
+  for (let wall = 0; wall < SEARCH_WALLS; wall++) {
+    const [x, z] = [at(width), at(depth)];
+    const along = random() < 0.5;
+    const bricks = 1 + at(SEARCH_WALL_BRICKS);
+    for (let b = 0; b < bricks; b++) {
+      const step = b * BRICK_STEP_STUDS;
+      items.push({
+        placeable: brick,
+        x: (along ? x + step : x) * STUD_LDU,
+        z: (along ? z : z + step) * STUD_LDU,
+      });
+    }
+  }
+  return placeGround(items);
+}
+
+async function searchLayout(
+  ground: ReadonlyArray<PlacedModel>,
+  closures?: () => ResumableClearClosure,
+): Promise<TrackDrawing> {
+  const bundle = await trackAndRoadBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), closures);
+  layout.setBands(bandsOver(ground, layout));
+  layout.setSupport(await kitSupport(layout));
+  const straights: Run = [{ kind: "straight", count: 3 }];
+  layRun(layout, studPose(-48, 0, EAST), straights);
+  layRun(layout, studPose(SEARCH_AREA_STUDS[0] + 48, SEARCH_AREA_STUDS[1], WEST), straights);
+  return layout;
+}
+
+function searchDrag(layout: TrackDrawing, move: (layout: TrackDrawing) => void): void {
+  const from = endAt(layout, 0, 0);
+  const to = endAt(layout, SEARCH_AREA_STUDS[0], SEARCH_AREA_STUDS[1]);
+  layout.beginDrag(from.xLdu, from.zLdu, from.xLdu, from.zLdu);
+  for (let step = 1; step <= SEARCH_DRAG_MOVES; step++) {
+    const t = step / SEARCH_DRAG_MOVES;
+    layout.moveDrag(from.xLdu + (to.xLdu - from.xLdu) * t, from.zLdu + (to.zLdu - from.zLdu) * t);
+    move(layout);
+  }
+}
+
+function shownDrag(layout: TrackDrawing) {
+  const view = layout.dragView();
+  return {
+    view: view ? { ...view, solveMs: 0 } : null,
+    target: layout.dragTarget(),
+    ghost: layout.ghost(),
+  };
+}
+
+it("lays the closure the TypeScript search lays, move for move and on release, when the layout module searches around custom bricks and a road plate's studless roadway", async () => {
+  const searching = await searchingClosures();
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const road = await loosePart(ROAD_BASEPLATE_32);
+  const oracle = await searchLayout([]);
+  const kernel = await searchLayout([], () => searching);
+  let searchedMoves = 0;
+  const closures = new Set<ClosureState>();
+  for (let scene = 0; scene < SEARCH_SCENES; scene++) {
+    const ground = searchScene(SEARCH_SCENE_SEED + scene, brick, road);
+    for (const layout of [oracle, kernel]) layout.setBands(bandsOver(ground, layout));
+    const expected: ReturnType<typeof shownDrag>[] = [];
+    const seen: ReturnType<typeof shownDrag>[] = [];
+    searchDrag(oracle, (layout) => expected.push(shownDrag(layout)));
+    searchDrag(kernel, (layout) => {
+      if (layout.dragSearching()) searchedMoves++;
+      do layout.continueDragClosure(Number.POSITIVE_INFINITY);
+      while (layout.dragSearching());
+      seen.push(shownDrag(layout));
+    });
+    for (const shown of expected) closures.add(shown.view?.closure ?? null);
+
+    expect({ scene, moves: seen }).toEqual({ scene, moves: expected });
+    expect({ scene, outcome: kernel.endDrag() }).toEqual({ scene, outcome: oracle.endDrag() });
+  }
+  expect(searchedMoves).toBeGreaterThan(0);
+  expect(closures).toContain("exact");
+  expect(closures).toContain("blocked");
+});
+
+function unjoined(layout: TrackDrawing) {
+  return {
+    searching: layout.dragSearching(),
+    closure: layout.dragView()?.closure ?? null,
+    joins: layout.dragTarget()?.joins ?? false,
+  };
+}
+
+it("shows the stroke unjoined while the layout module searches for its closure, frame by frame, and lays the closure it finds on release", async () => {
+  const searching = await searchingClosures();
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const wall: GroundItem[] = [];
+  const [from, to] = SEARCH_WALL_SPAN_STUDS;
+  for (let z = from; z <= to; z += BRICK_STEP_STUDS) {
+    wall.push({ placeable: brick, x: (SEARCH_AREA_STUDS[0] / 2) * STUD_LDU, z: z * STUD_LDU });
+  }
+  const ground = placeGround(wall);
+  const oracle = await searchLayout(ground);
+  const framed = await searchLayout(ground, () => searching);
+  const released = await searchLayout(ground, () => searching);
+  const UNJOINED = { searching: true, closure: null, joins: false };
+
+  searchDrag(oracle, () => {});
+  searchDrag(framed, () => {});
+  searchDrag(released, () => {});
+  const shownFrames: Array<ReturnType<typeof unjoined>> = [];
+  while (!framed.continueDragClosure(Number.NEGATIVE_INFINITY)) shownFrames.push(unjoined(framed));
+
+  expect(shownDrag(oracle).view?.closure).toBe("exact");
+  expect(unjoined(released)).toEqual(UNJOINED);
+  expect(shownFrames.length).toBeGreaterThan(0);
+  expect(new Set(shownFrames.map((frame) => JSON.stringify(frame)))).toEqual(
+    new Set([JSON.stringify(UNJOINED)]),
+  );
+  expect(shownDrag(framed)).toEqual(shownDrag(oracle));
+  const outcome = oracle.endDrag();
+  expect(outcome.goal).not.toBeNull();
+  expect(released.endDrag()).toEqual(outcome);
+  expect(framed.endDrag()).toEqual(outcome);
+});
+
+it("drops the layout module's pending closure job with a cancelled drag, so later frames ask the module nothing and the module refuses the job's handle", async () => {
+  const kernel = await layoutKernel();
+  const begun = vi.spyOn(kernel, "closureBegin");
+  const advanced = vi.spyOn(kernel, "closureAdvance");
+  const searching = await searchingClosures(kernel);
+  const brick = await fixtureModel(CUSTOM_BRICK);
+  const wall: GroundItem[] = [];
+  const [from, to] = SEARCH_WALL_SPAN_STUDS;
+  for (let z = from; z <= to; z += BRICK_STEP_STUDS) {
+    wall.push({ placeable: brick, x: (SEARCH_AREA_STUDS[0] / 2) * STUD_LDU, z: z * STUD_LDU });
+  }
+  const layout = await searchLayout(placeGround(wall), () => searching);
+  searchDrag(layout, () => {});
+  while (begun.mock.results.length === 0 && layout.dragSearching()) {
+    layout.continueDragClosure(Number.NEGATIVE_INFINITY);
+  }
+  const searchingBeforeCancel = layout.dragSearching();
+  const job = begun.mock.results.at(-1);
+
+  layout.cancelDrag();
+  const callsAtCancel = advanced.mock.calls.length;
+  const settledAfterCancel = layout.continueDragClosure(Number.POSITIVE_INFINITY);
+  const callsAfterFrame = advanced.mock.calls.length;
+  const handle = job?.type === "return" ? job.value : -1;
+
+  expect(searchingBeforeCancel).toBe(true);
+  expect({ settledAfterCancel, searching: layout.dragSearching() }).toEqual({
+    settledAfterCancel: false,
+    searching: false,
+  });
+  expect(callsAfterFrame).toBe(callsAtCancel);
+  expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
+});

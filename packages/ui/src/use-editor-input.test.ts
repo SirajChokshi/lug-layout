@@ -1,0 +1,329 @@
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  INPUT_CONTROLLER,
+  mainThreadModules,
+  PALETTE,
+  PANEL_LAYOUT,
+  PLAN_SERVICE,
+  SHOWCASE,
+  type EditorOptions,
+  type InputShell,
+  type ShellCommandId,
+} from "@brr/client";
+import { cleanup, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { Container } from "inversify";
+import { createElement, type ReactNode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import { EditorCanvas } from "./editor-canvas.tsx";
+import { EditorHud } from "./editor-hud.tsx";
+import { useEditorSnapshot } from "./use-editor.ts";
+import { useEditorInput } from "./use-editor-input.ts";
+
+afterEach(cleanup);
+
+const CANVAS_OPTIONS: EditorOptions = {
+  api: "webgl2",
+  pixelRatio: 1,
+  look: { plastic: false, gtao: false, outlines: false, bevel: false, shadows: false, oit: false },
+  tier: null,
+};
+
+function services() {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  return {
+    editor: container.get(EDITOR),
+    camera: container.get(EDITOR_CAMERA),
+    input: container.get(INPUT_CONTROLLER),
+    paletteDrag: container.get(PALETTE).drag,
+    showcase: container.get(SHOWCASE),
+    panels: container.get(PANEL_LAYOUT),
+    plans: container.get(PLAN_SERVICE),
+  };
+}
+
+function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
+  return {
+    runShellCommand: onShellCommand,
+    savePicture: () => {},
+    overlayOpen: () => false,
+    closeOverlay: () => {},
+  };
+}
+
+function Layout({
+  onShellCommand = () => {},
+  children = null,
+}: {
+  readonly onShellCommand?: (id: ShellCommandId) => void;
+  readonly children?: ReactNode;
+}) {
+  const { editor, input, paletteDrag, showcase, panels, plans } = services();
+  const shell = shellFor(onShellCommand);
+  function Panel() {
+    const snapshot = useEditorSnapshot(editor);
+    useEditorInput(input, shell);
+    return createElement(
+      "div",
+      null,
+      createElement(EditorCanvas, {
+        editor,
+        input,
+        showcase,
+        paletteDrag,
+        options: CANVAS_OPTIONS,
+      }),
+      createElement(EditorHud, { editor, snapshot, panels, plans }),
+      children,
+    );
+  }
+  return createElement(Panel);
+}
+
+function canvas(): HTMLCanvasElement {
+  const found = document.querySelector("canvas");
+  if (!found) throw new Error("the editor canvas is not mounted");
+  return found;
+}
+
+function press(target: Element, key: string, init: KeyboardEventInit = {}): boolean {
+  const down = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(down);
+  const panning = canvas().dataset["space"] !== undefined;
+  target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, ...init }));
+  return down.defaultPrevented || panning;
+}
+
+function hold(key: string, held: KeyboardEventInit, repeats: number): void {
+  for (let i = 0; i <= repeats; i++) {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        repeat: i > 0,
+        ...held,
+      }),
+    );
+  }
+}
+
+function taken(control: HTMLElement, key: string): boolean {
+  control.focus();
+  return press(control, key);
+}
+
+function byRole(role: string, name: string): HTMLElement {
+  return screen.getByRole(role, { name });
+}
+
+const CONTROLS = [
+  createElement("button", { key: "go", type: "button" }, "Go"),
+  createElement("input", { key: "follow", type: "checkbox", "aria-label": "Follow" }),
+  createElement("input", { key: "throttle", type: "range", "aria-label": "Throttle" }),
+  createElement("a", { key: "about", href: "#about" }, "About"),
+  createElement("input", { key: "x", type: "text", "aria-label": "X studs" }),
+  createElement(
+    "section",
+    { key: "dialog", role: "dialog", "aria-label": "Find" },
+    createElement("input", { type: "search", "aria-label": "Find a part" }),
+  ),
+];
+
+describe("editor keys and focused controls", () => {
+  it("leaves Space to a focused section summary in the stats drawer, where the layout would otherwise take it for panning", async () => {
+    const user = userEvent.setup();
+    render(createElement(Layout));
+    await user.click(screen.getByText("Stats"));
+    const summary = screen.getByRole("group", { name: "Road joins" }).querySelector("summary");
+    if (!summary) throw new Error("the Road joins section has no summary");
+    expect(press(document.body, " ")).toBe(true);
+    summary.focus();
+    expect(press(summary, " ")).toBe(false);
+  });
+
+  it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
+    const opened: ShellCommandId[] = [];
+    render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));
+    hold("?", { shiftKey: true }, 5);
+    hold("k", { ctrlKey: true }, 4);
+    expect(opened).toEqual(["show-shortcuts", "open-palette"]);
+  });
+
+  it("lets a control reached from the keyboard keep the keys it acts on, and gives the layout every other key", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const go = byRole("button", "Go");
+    const follow = byRole("checkbox", "Follow");
+    const throttle = byRole("slider", "Throttle");
+    const about = byRole("link", "About");
+    expect({
+      goSpace: taken(go, " "),
+      goEnter: taken(go, "Enter"),
+      goHelp: taken(go, "?"),
+      followSpace: taken(follow, " "),
+      throttleArrow: taken(throttle, "ArrowLeft"),
+      aboutEnter: taken(about, "Enter"),
+      aboutSpace: taken(about, " "),
+    }).toEqual({
+      goSpace: false,
+      goEnter: false,
+      goHelp: true,
+      followSpace: false,
+      throttleArrow: false,
+      aboutEnter: false,
+      aboutSpace: true,
+    });
+  });
+
+  it("gives Space, Enter and arrows back to the layout after a control is clicked, so the clicked button never fires again", async () => {
+    const user = userEvent.setup();
+    let clicks = 0;
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement("button", { type: "button", onClick: () => clicks++ }, "Forward"),
+        createElement("input", { type: "range", "aria-label": "Throttle" }),
+      ),
+    );
+    const forward = byRole("button", "Forward");
+    await user.click(forward);
+    const spaceTaken = press(forward, " ");
+    const enterTaken = press(forward, "Enter");
+    await user.keyboard(" ");
+    await user.keyboard("{Enter}");
+    const throttle = byRole("slider", "Throttle");
+    await user.click(throttle);
+    const arrowTaken = press(throttle, "ArrowRight");
+    await user.tab({ shift: true });
+    const tabbedTo = document.activeElement;
+    const spaceAfterTab = press(forward, " ");
+
+    expect({
+      clicks,
+      spaceTaken,
+      enterTaken,
+      arrowTaken,
+      tabbedBack: tabbedTo === forward,
+      spaceAfterTab,
+    }).toEqual({
+      clicks: 1,
+      spaceTaken: true,
+      enterTaken: true,
+      arrowTaken: true,
+      tabbedBack: true,
+      spaceAfterTab: false,
+    });
+  });
+
+  it("keeps Ctrl+A from selecting the page's text anywhere but a text field", async () => {
+    const user = userEvent.setup();
+    render(createElement(Layout, null, CONTROLS));
+    const fromBody = press(document.body, "a", { ctrlKey: true });
+    await user.click(byRole("button", "Go"));
+    const fromClickedButton = press(byRole("button", "Go"), "a", { ctrlKey: true });
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    const fromField = press(field, "a", { ctrlKey: true });
+    expect({ fromBody, fromClickedButton, fromField }).toEqual({
+      fromBody: true,
+      fromClickedButton: true,
+      fromField: false,
+    });
+  });
+
+  it("hands the keys back to the layout when Enter or Escape leaves a field, but never out of a dialog", async () => {
+    const user = userEvent.setup();
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    const focusAfter = async (target: HTMLElement, key: string): Promise<Element | null> => {
+      await user.click(target);
+      await user.keyboard(key);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return document.activeElement;
+    };
+    const find = byRole("searchbox", "Find a part");
+    expect({
+      enter: await focusAfter(field, "4{Enter}"),
+      escape: await focusAfter(field, "{Escape}"),
+      inDialog: await focusAfter(find, "4{Enter}"),
+    }).toEqual({ enter: canvas(), escape: canvas(), inDialog: find });
+  });
+});
+
+function KeysOnly() {
+  const { editor, input } = services();
+  const shell = shellFor(() => {});
+  function Keys() {
+    useEditorInput(input, shell);
+    return createElement("span", {
+      "data-override": String(editor.snapshot().placementModeOverride),
+    });
+  }
+  return { editor, keys: createElement(Keys) };
+}
+
+function send(type: string, init: KeyboardEventInit): void {
+  document.body.dispatchEvent(
+    new KeyboardEvent(type, { bubbles: true, cancelable: true, ...init }),
+  );
+}
+
+function movePointer(init: MouseEventInit): void {
+  document.body.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, ...init }));
+}
+
+describe("holding Alt for the other placement mode", () => {
+  it("flips the mode while Alt is held, never for AltGr, follows the pointer's Alt when a key event was missed, and releases on keyup, blur or unmount", () => {
+    const { editor, keys } = KeysOnly();
+    const { unmount } = render(keys);
+    const held = (): boolean => editor.snapshot().placementModeOverride;
+    send("keydown", { key: "Alt", altKey: true });
+    const altDown = held();
+    movePointer({ altKey: true });
+    const pointerStillAlt = held();
+    send("keyup", { key: "Alt" });
+    const released = held();
+    send("keydown", { key: "AltGraph", altKey: true, ctrlKey: true });
+    movePointer({ altKey: true, ctrlKey: true });
+    const altGraph = held();
+    send("keyup", { key: "AltGraph" });
+    movePointer({ altKey: true });
+    const pointerWithAlt = held();
+    movePointer({ altKey: false });
+    const pointerWithoutAlt = held();
+    send("keydown", { key: "Alt", altKey: true });
+    window.dispatchEvent(new Event("blur"));
+    const blurred = held();
+    send("keydown", { key: "Alt", altKey: true });
+    unmount();
+
+    expect({
+      altDown,
+      pointerStillAlt,
+      released,
+      altGraph,
+      pointerWithAlt,
+      pointerWithoutAlt,
+      blurred,
+      unmounted: held(),
+    }).toEqual({
+      altDown: true,
+      pointerStillAlt: true,
+      released: false,
+      altGraph: false,
+      pointerWithAlt: true,
+      pointerWithoutAlt: false,
+      blurred: false,
+      unmounted: false,
+    });
+  });
+});
