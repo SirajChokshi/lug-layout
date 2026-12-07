@@ -84,6 +84,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -110,6 +112,8 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         name: The compiler wire corpus is what the compiler says
         run: pnpm wire-corpus:check
+      - name: The compiler protocol moves on whenever the wire changes
+        run: pnpm wire-protocol:check --base HEAD^1
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}

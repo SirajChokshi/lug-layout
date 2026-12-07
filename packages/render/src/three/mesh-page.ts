@@ -210,49 +210,30 @@ function writeStudRows(
   }
 }
 
-function writeRows(
-  page: InstancePage,
-  detailed: LevelGeometryCounts,
-  far: LevelGeometryCounts | undefined,
-  blendingLooks: Uint8Array,
-  out: MeshPage | undefined,
-): number {
-  const rows = new RowWriter(out);
-  writePartRows(page, detailed, far, rows);
-  writeStudRows(page, detailed, far, blendingLooks, rows);
-  return rows.row;
-}
-
-export function meshPageOf(
-  page: InstancePage,
-  detailed: LevelGeometryCounts,
-  far: LevelGeometryCounts | undefined,
-  blendingLooks: Uint8Array,
-): MeshPage {
-  const result = emptyMeshPage(writeRows(page, detailed, far, blendingLooks, undefined));
-  writeRows(page, detailed, far, blendingLooks, result);
-  return result;
-}
-
 export class PooledMeshRows {
   rows = 0;
   meshes = emptyMeshPage(0);
   private capacity = 0;
   private readonly writer = new RowWriter(undefined);
 
-  fill(page: InstancePage, detailed: LevelGeometryCounts, blendingLooks: Uint8Array): void {
+  fill(
+    page: InstancePage,
+    detailed: LevelGeometryCounts,
+    far: LevelGeometryCounts | undefined,
+    blendingLooks: Uint8Array,
+  ): void {
     const writer = this.writer;
     writer.reset(undefined);
-    writePartRows(page, detailed, undefined, writer);
-    writeStudRows(page, detailed, undefined, blendingLooks, writer);
+    writePartRows(page, detailed, far, writer);
+    writeStudRows(page, detailed, far, blendingLooks, writer);
     const rows = writer.row;
     if (rows > this.capacity) {
       this.capacity = grownCapacity(this.capacity, rows);
       this.meshes = emptyMeshPage(this.capacity);
     }
     writer.reset(this.meshes);
-    writePartRows(page, detailed, undefined, writer);
-    writeStudRows(page, detailed, undefined, blendingLooks, writer);
+    writePartRows(page, detailed, far, writer);
+    writeStudRows(page, detailed, far, blendingLooks, writer);
     this.rows = rows;
   }
 }

@@ -9,6 +9,7 @@ import {
   type IImportWorkerPool,
   type ImportRun,
   type IPlanService,
+  type LayoutModuleStatus,
 } from "@brr/client";
 import {
   BrickCompiler,
@@ -70,6 +71,8 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-cam
 import { SliceClock } from "./slice-clock.ts";
 
 const RAY_HEIGHT_LDU = 10_000;
+const LAYOUT_LOAD_DEADLINE_MS = 60_000;
+const LAYOUT_LOAD_POLL_MS = 20;
 const UNFETCHED_BUNDLE_URL = "https://bundle.invalid/";
 const NO_BAKE_HELPERS: ReadonlyArray<IBakeHelper> = [];
 const NO_LOOK: LookSettings = {
@@ -438,6 +441,17 @@ async function runScheduledFrames(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+async function settledLayoutModule(
+  editor: IEditor,
+  clock: SliceClock,
+): Promise<LayoutModuleStatus> {
+  const deadline = clock.realMs() + LAYOUT_LOAD_DEADLINE_MS;
+  while (editor.snapshot().engine.layout.state === "loading" && clock.realMs() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, LAYOUT_LOAD_POLL_MS));
+  }
+  return editor.snapshot().engine.layout;
+}
+
 export async function startHeadlessEditor(
   bundleRoot: string,
   bundle: Bundle,
@@ -467,15 +481,7 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  while (editor.snapshot().engine.layout.state === "loading") {
-    await new Promise<void>((resolve) => {
-      const stop = editor.subscribe(() => {
-        stop();
-        resolve();
-      });
-    });
-  }
-  const { layout } = editor.snapshot().engine;
+  const layout = await settledLayoutModule(editor, clock);
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
   }
