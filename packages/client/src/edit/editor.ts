@@ -5697,7 +5697,9 @@ export class Editor implements IEditor, IEditedWorld {
     let entry = Number.POSITIVE_INFINITY;
     let end = Number.POSITIVE_INFINITY;
     for (let k = 0; k < count; k++) {
-      this.framePlaced[k]?.rayHitRange(this.ray, this.boxHit);
+      const placed = this.framePlaced[k];
+      if (!placed) continue;
+      placed.rayHitRange(this.ray, this.boxHit);
       const boxEntry = this.boxHit[0] ?? Number.POSITIVE_INFINITY;
       if (boxEntry < entry) {
         entry = boxEntry;
