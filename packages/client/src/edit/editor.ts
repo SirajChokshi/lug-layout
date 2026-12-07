@@ -9786,15 +9786,10 @@ export class Editor implements IEditor, IEditedWorld {
     joint: number,
     head: BehindHead,
   ): ConsistAnchor | string {
-    const ahead = consistOf(members.slice(0, joint), handle.pose.anchor);
-    const label = this.trainLabelOf(ahead);
-    const models = this.trainMembers(ahead);
-    if (!models) return `${label}'s models aren't loaded yet.`;
-    const seat = this.railYard.trial(models, ahead.anchor, new Set([handle]));
-    if (typeof seat === "string") return seat;
-    return (
-      this.railYard.anchorBehind(handle, seat.lengthLdu, head) ?? `${label}'s rear isn't on track.`
-    );
+    const label = this.trainLabelOf(consistOf(members.slice(0, joint), handle.pose.anchor));
+    const arc = this.railYard.memberOffsets(handle)?.[joint];
+    if (arc === undefined) return `${label} isn't standing on the rails.`;
+    return this.railYard.anchorBehind(handle, arc, head) ?? `${label}'s rear isn't on track.`;
   }
 
   private rearrange(
