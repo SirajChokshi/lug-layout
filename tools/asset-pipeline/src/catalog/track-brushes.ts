@@ -1,6 +1,7 @@
 import {
   NamedTrackSystem,
   rebrickableThemeBrushId,
+  type LibraryMoves,
   type Palette,
   type PaletteTrackBrush,
   type PaletteTrackBrushColor,
@@ -16,6 +17,7 @@ import * as v from "valibot";
 import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 import {
   REBRICKABLE_EXPORT,
+  comparableColorName,
   producedColors,
   rebrickablePartNumber,
   verifiedText,
@@ -44,9 +46,94 @@ const BRUSH_EXPORT_FILES: ReadonlyArray<RebrickableExportFile> = [
   REBRICKABLE_EXPORT.colors,
 ];
 
+const SHORTCUT_RULE =
+  "an LDraw Shortcut part Rebrickable lists no set for counts as held by the sets one of whose inventories holds a whole copy of it, its components counted by their own Rebrickable numbers and non-spare quantities after every shortcut whose components strictly include its own has claimed its copies there, and as produced in the colours those sets hold all its main-colour components in";
+const CONFLICT_RULE =
+  "a system the sets of more than one brush hold goes to the brush with the most sets holding it, and a tie for the most stops the derivation";
+
 export function trackBrushSource(): string {
   const files = BRUSH_EXPORT_FILES.map(({ file, sha256 }) => `${file} sha256 ${sha256}`).join(", ");
-  return `Rebrickable database export (${files}), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name`;
+  return `Rebrickable database export (${files}), docs/verified-facts.md S13; a brush's systems are the track catalog systems whose pieces the sets of its theme (and the theme's descendants) hold, ${CONFLICT_RULE}, and its colours are the ones its straight was produced in, a colour counting only when its Rebrickable id and name equal an LDConfig code and name; ${SHORTCUT_RULE}`;
+}
+
+export interface ShortcutColor {
+  readonly ldraw: number;
+  readonly sets: number;
+  readonly parts: ReadonlyArray<string>;
+}
+
+export function shortcutProducedColors(
+  piece: BrushPiece,
+  inputs: Pick<
+    TrackBrushInputs,
+    "inventoriesCsv" | "inventoryPartsCsv" | "colorsCsv" | "ldrawColors" | "elementsCsv"
+  >,
+  others: ReadonlyArray<BrushPiece>,
+): ReadonlyArray<ShortcutColor> {
+  const inventories = inventorySets(inputs.inventoriesCsv);
+  const pieces = [piece, ...others.filter((other) => other.id !== piece.id)];
+  const { needed, holdingPiece } = pieceHoldings(pieces, inputs.inventoryPartsCsv, inventories);
+  const sets = holdingPiece.get(piece.id) ?? new Set<string>();
+  const colors = inventoryColors(inputs.inventoryPartsCsv, inventories, needed);
+  const main = (piece.components ?? []).filter((part) => part.color === MAIN_COLOUR);
+  const mainParts = [
+    ...new Set(main.map((part) => rebrickablePartNumber(part.ldraw, part.datText))),
+  ];
+  return shortcutColors(piece, sets, colors, inputs).map(({ ldraw }) => ({
+    ldraw,
+    sets: sets.size,
+    parts: mainParts,
+  }));
+}
+
+export type MovedParts = ReadonlyMap<string, string>;
+
+function partNumberOf(ref: string): string {
+  return ref.slice(ref.indexOf(NAMESPACE_MARK) + 1);
+}
+
+export function movedParts(moves: LibraryMoves): MovedParts {
+  return new Map(moves.moves.map((move) => [partNumberOf(move.part), partNumberOf(move.movedTo)]));
+}
+
+export async function readShortcut(
+  ldrawRoot: string,
+  ldraw: string,
+  moved: MovedParts,
+): Promise<BrushPiece | null> {
+  const datText = await readFile(join(ldrawRoot, "parts", `${ldraw}.dat`), "utf8");
+  const listed = shortcutComponents(datText, moved);
+  if (listed.length === 0) return null;
+  const components = await Promise.all(
+    listed.map(async (part) => ({
+      ...part,
+      datText: await readFile(join(ldrawRoot, "parts", `${part.ldraw}.dat`), "utf8"),
+    })),
+  );
+  return { id: `ldraw:${ldraw}`, ldraw, kind: "straight", system: "", datText, components };
+}
+
+export async function readShortcutColorInputs(rebrickableDirectory: string, ldrawRoot: string) {
+  return {
+    inventoriesCsv: await verifiedText(rebrickableDirectory, INVENTORY_EXPORT.inventories),
+    inventoryPartsCsv: await verifiedText(rebrickableDirectory, INVENTORY_EXPORT.inventoryParts),
+    elementsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.elements),
+    colorsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.colors),
+    ldrawColors: ldconfigColors(await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8")),
+  };
+}
+
+export function shortcutColorSource(piece: string, color: ShortcutColor, name: string): string {
+  const files = [INVENTORY_EXPORT.inventories, INVENTORY_EXPORT.inventoryParts]
+    .map(({ file, sha256 }) => `${file} sha256 ${sha256}`)
+    .join(", ");
+  return `${piece}: its main-colour parts ${color.parts.join(", ")} are held in ${name} in the inventories of the ${color.sets} sets that hold a whole copy of it; Rebrickable database export (${files}); ${SHORTCUT_RULE}`;
+}
+
+export interface ShortcutComponent {
+  readonly ldraw: string;
+  readonly color: number;
+  readonly datText: string;
 }
 
 export interface BrushPiece {
@@ -55,6 +142,7 @@ export interface BrushPiece {
   readonly kind: PieceKind;
   readonly system: string;
   readonly datText: string;
+  readonly components?: ReadonlyArray<ShortcutComponent>;
 }
 
 export interface TrackBrushInputs {
@@ -73,6 +161,112 @@ type AuthoredBrush = Pick<PaletteTrackBrush, "name" | "theme" | "aliases">;
 
 const LINE_FEED = "\n";
 const COMMA = ",";
+const MAIN_COLOUR = 16;
+const SPARE = "True";
+const SHORTCUT_PARTS = " + ";
+const SHORTCUT = /^0\s+!LDRAW_ORG\s+Shortcut\b/mu;
+const SUBFILE_LINE = /^1\s+(\d+)\s+(?:\S+\s+){12}(\S+)\s*$/u;
+const PART_EXTENSION = /\.dat$/iu;
+const NAMESPACE_MARK = ":";
+
+export function shortcutComponents(
+  datText: string,
+  moved: MovedParts,
+): ReadonlyArray<{ ldraw: string; color: number }> {
+  if (!SHORTCUT.test(datText)) return [];
+  return datText.split(LINE_FEED).flatMap((line) => {
+    const match = SUBFILE_LINE.exec(line.trim());
+    if (!match?.[1] || !match[2]) return [];
+    const listed = match[2].replace(PART_EXTENSION, "").toLowerCase();
+    return [{ ldraw: moved.get(listed) ?? listed, color: Number(match[1]) }];
+  });
+}
+
+function componentParts(piece: BrushPiece): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      (piece.components ?? []).map((part) => rebrickablePartNumber(part.ldraw, part.datText)),
+    ),
+  ];
+}
+
+function rebrickableParts(
+  piece: BrushPiece,
+  holding: ReadonlyMap<string, ReadonlySet<string>>,
+): ReadonlyArray<string> {
+  const own = rebrickablePartNumber(piece.ldraw, piece.datText);
+  const components = componentParts(piece);
+  return (holding.get(own)?.size ?? 0) > 0 || components.length === 0 ? [own] : components;
+}
+
+function intersect(sets: ReadonlyArray<ReadonlySet<string> | undefined>): ReadonlySet<string> {
+  const [first, ...rest] = sets;
+  if (first === undefined) return new Set();
+  return new Set([...first].filter((item) => rest.every((other) => other?.has(item) ?? false)));
+}
+
+function inventoryColors(
+  inventoryPartsCsv: string,
+  inventories: ReadonlyMap<string, string>,
+  parts: ReadonlySet<string>,
+): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<number>>> {
+  const colors = new Map<string, Map<string, Set<number>>>();
+  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
+  while (start > 0 && start < inventoryPartsCsv.length) {
+    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
+    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
+    start = end < 0 ? inventoryPartsCsv.length : end + 1;
+    const [inventory = "", part = "", color = ""] = line.split(COMMA, 3);
+    if (!parts.has(part)) continue;
+    const set = inventories.get(inventory);
+    if (set === undefined) continue;
+    const bySet = colors.get(part) ?? new Map<string, Set<number>>();
+    bySet.set(set, (bySet.get(set) ?? new Set<number>()).add(Number(color)));
+    colors.set(part, bySet);
+  }
+  return colors;
+}
+
+function shortcutColors(
+  piece: BrushPiece,
+  holdingSets: ReadonlySet<string>,
+  colors: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<number>>>,
+  inputs: Pick<TrackBrushInputs, "colorsCsv" | "ldrawColors" | "elementsCsv">,
+): ProducedColors["colors"] {
+  const main = (piece.components ?? []).filter((part) => part.color === MAIN_COLOUR);
+  const numbers = [...new Set(main.map((part) => rebrickablePartNumber(part.ldraw, part.datText)))];
+  const common = intersect(
+    numbers.map(
+      (number) =>
+        new Set(
+          [...holdingSets].flatMap((set) => [...(colors.get(number)?.get(set) ?? [])].map(String)),
+        ),
+    ),
+  );
+  const names = new Map(
+    csvRecords(inputs.colorsCsv).map((row) => [Number(row["id"]), row["name"] ?? ""]),
+  );
+  const ldraw = new Map(inputs.ldrawColors.map((color) => [color.code, color]));
+  const elements = csvRecords(inputs.elementsCsv);
+  return [...common]
+    .map(Number)
+    .toSorted((a, b) => a - b)
+    .flatMap((code) => {
+      const named = ldraw.get(code);
+      if (
+        !named ||
+        comparableColorName(named.name) !== comparableColorName(names.get(code) ?? "")
+      ) {
+        return [];
+      }
+      const ids = elements
+        .filter(
+          (row) => numbers.includes(row["part_num"] ?? "") && Number(row["color_id"]) === code,
+        )
+        .map((row) => row["element_id"] ?? "");
+      return [{ ldraw: code, elements: ids.toSorted() }];
+    });
+}
 
 function themeDescendants(themesCsv: string, root: number): ReadonlySet<string> {
   const themes = themeTable(themesCsv);
@@ -115,8 +309,8 @@ function setsHoldingParts(
     const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
     const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
     start = end < 0 ? inventoryPartsCsv.length : end + 1;
-    const [inventory = "", part = ""] = line.split(COMMA, 2);
-    if (!parts.has(part)) continue;
+    const [inventory = "", part = "", , , spare = ""] = line.split(COMMA, 5);
+    if (!parts.has(part) || spare === SPARE) continue;
     const set = inventories.get(inventory);
     if (set === undefined) continue;
     const sets = holding.get(part) ?? new Set<string>();
@@ -124,6 +318,137 @@ function setsHoldingParts(
     holding.set(part, sets);
   }
   return holding;
+}
+
+function inventoryQuantities(
+  inventoryPartsCsv: string,
+  parts: ReadonlySet<string>,
+): ReadonlyMap<string, ReadonlyMap<string, number>> {
+  const quantities = new Map<string, Map<string, number>>();
+  let start = inventoryPartsCsv.indexOf(LINE_FEED) + 1;
+  while (start > 0 && start < inventoryPartsCsv.length) {
+    const end = inventoryPartsCsv.indexOf(LINE_FEED, start);
+    const line = inventoryPartsCsv.slice(start, end < 0 ? undefined : end);
+    start = end < 0 ? inventoryPartsCsv.length : end + 1;
+    const [inventory = "", part = "", , quantity = "", spare = ""] = line.split(COMMA, 5);
+    if (!parts.has(part) || spare === SPARE) continue;
+    const held = quantities.get(inventory) ?? new Map<string, number>();
+    held.set(part, (held.get(part) ?? 0) + Number(quantity));
+    quantities.set(inventory, held);
+  }
+  return quantities;
+}
+
+function componentNeeds(piece: BrushPiece): ReadonlyMap<string, number> {
+  const needs = new Map<string, number>();
+  for (const part of piece.components ?? []) {
+    const number = rebrickablePartNumber(part.ldraw, part.datText);
+    needs.set(number, (needs.get(number) ?? 0) + 1);
+  }
+  return needs;
+}
+
+function strictlyIncludes(
+  outer: ReadonlyMap<string, number>,
+  inner: ReadonlyMap<string, number>,
+): boolean {
+  for (const [part, count] of inner) if ((outer.get(part) ?? 0) < count) return false;
+  for (const [part, count] of outer) if (count > (inner.get(part) ?? 0)) return true;
+  return false;
+}
+
+function claimedCopies(
+  needs: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  held: ReadonlyMap<string, number>,
+): ReadonlyMap<string, number> {
+  const copies = new Map<string, number>();
+  const copiesOf = (piece: string, need: ReadonlyMap<string, number>): number => {
+    const known = copies.get(piece);
+    if (known !== undefined) return known;
+    const left = new Map(held);
+    for (const [other, outer] of needs) {
+      if (!strictlyIncludes(outer, need)) continue;
+      const claimed = copiesOf(other, outer);
+      for (const [part, count] of outer) {
+        left.set(part, Math.max(0, (left.get(part) ?? 0) - claimed * count));
+      }
+    }
+    const whole = Math.min(
+      ...[...need].map(([part, count]) => Math.floor((left.get(part) ?? 0) / count)),
+    );
+    copies.set(piece, whole);
+    return whole;
+  };
+  for (const [piece, need] of needs) copiesOf(piece, need);
+  return copies;
+}
+
+function shortcutHoldings(
+  shortcuts: ReadonlyArray<BrushPiece>,
+  inventoryPartsCsv: string,
+  inventories: ReadonlyMap<string, string>,
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const needs = new Map(shortcuts.map((piece) => [piece.id, componentNeeds(piece)]));
+  const parts = new Set([...needs.values()].flatMap((need) => [...need.keys()]));
+  const holding = new Map(shortcuts.map((piece) => [piece.id, new Set<string>()]));
+  for (const [inventory, held] of inventoryQuantities(inventoryPartsCsv, parts)) {
+    const set = inventories.get(inventory);
+    if (set === undefined) continue;
+    for (const [piece, whole] of claimedCopies(needs, held)) {
+      if (whole > 0) holding.get(piece)?.add(set);
+    }
+  }
+  return holding;
+}
+
+function pieceHoldings(
+  pieces: ReadonlyArray<BrushPiece>,
+  inventoryPartsCsv: string,
+  inventories: ReadonlyMap<string, string>,
+) {
+  const needed = new Set(
+    pieces.flatMap((piece) => [
+      rebrickablePartNumber(piece.ldraw, piece.datText),
+      ...componentParts(piece),
+    ]),
+  );
+  const holding = setsHoldingParts(inventoryPartsCsv, inventories, needed);
+  const rebrickable = new Map(pieces.map((piece) => [piece.id, rebrickableParts(piece, holding)]));
+  const byComponents = pieces.filter(
+    (piece) =>
+      !(rebrickable.get(piece.id) ?? []).includes(
+        rebrickablePartNumber(piece.ldraw, piece.datText),
+      ),
+  );
+  const claimed = shortcutHoldings(byComponents, inventoryPartsCsv, inventories);
+  const holdingPiece = new Map(
+    pieces.map((piece) => [
+      piece.id,
+      claimed.get(piece.id) ??
+        intersect((rebrickable.get(piece.id) ?? []).map((part) => holding.get(part))),
+    ]),
+  );
+  return { needed, rebrickable, holdingPiece };
+}
+
+function systemOwner(
+  system: string,
+  counts: ReadonlyArray<number>,
+  names: ReadonlyArray<string>,
+): number {
+  const most = Math.max(0, ...counts);
+  const leaders = counts.flatMap((count, brush) => (count === most && count > 0 ? [brush] : []));
+  const [only] = leaders;
+  if (only === undefined) {
+    throw new Error(`track system ${system}: no brush theme's sets hold any of its pieces`);
+  }
+  if (leaders.length > 1) {
+    const named = leaders.map((brush) => names[brush]).join(" and ");
+    throw new Error(
+      `track system ${system}: the sets of ${named} hold its pieces most often, ${most} sets each; give it one brush`,
+    );
+  }
+  return only;
 }
 
 function countIn(sets: ReadonlySet<string> | undefined, within: ReadonlySet<string>): number {
@@ -159,36 +484,25 @@ export function deriveTrackBrushes(
 ): ReadonlyArray<PaletteTrackBrush> {
   const themes = themeTable(inputs.themesCsv);
   const inventories = inventorySets(inputs.inventoriesCsv);
-  const rebrickable = new Map(
-    inputs.pieces.map((piece) => [piece.id, rebrickablePartNumber(piece.ldraw, piece.datText)]),
-  );
-  const holding = setsHoldingParts(
+  const { needed, rebrickable, holdingPiece } = pieceHoldings(
+    inputs.pieces,
     inputs.inventoryPartsCsv,
     inventories,
-    new Set(rebrickable.values()),
   );
+  const colors = inventoryColors(inputs.inventoryPartsCsv, inventories, needed);
   const brushSets = authored.map((brush) =>
     setsInThemes(inputs.setsCsv, themeDescendants(inputs.themesCsv, brush.theme)),
   );
   const systems = [...new Set(inputs.pieces.map((piece) => piece.system))];
   const owner = new Map<string, number>();
+  const names = authored.map((brush) => brush.name);
   for (const system of systems) {
     const members = inputs.pieces.filter((piece) => piece.system === system);
-    const owners = brushSets.flatMap((sets, brush) =>
-      members.some((piece) => countIn(holding.get(rebrickable.get(piece.id) ?? ""), sets) > 0)
-        ? [brush]
-        : [],
+    const holdingSystem = new Set(
+      members.flatMap((piece) => [...(holdingPiece.get(piece.id) ?? [])]),
     );
-    const [only] = owners;
-    if (only === undefined || owners.length > 1) {
-      const named = owners.map((brush) => authored[brush]?.name).join(" and ");
-      throw new Error(
-        owners.length === 0
-          ? `track system ${system}: no brush theme's sets hold any of its pieces`
-          : `track system ${system}: the sets of ${named} all hold its pieces; give it one brush`,
-      );
-    }
-    owner.set(system, only);
+    const counts = brushSets.map((sets) => countIn(holdingSystem, sets));
+    owner.set(system, systemOwner(system, counts, names));
   }
   const produced = new Map(
     [
@@ -200,6 +514,14 @@ export function deriveTrackBrushes(
       }).parts,
     ].map(([id, entry]) => [id, entry.colors]),
   );
+  for (const piece of inputs.pieces) {
+    const own = rebrickablePartNumber(piece.ldraw, piece.datText);
+    if ((rebrickable.get(piece.id) ?? [own]).includes(own)) continue;
+    produced.set(
+      piece.ldraw,
+      shortcutColors(piece, holdingPiece.get(piece.id) ?? new Set(), colors, inputs),
+    );
+  }
   return authored.map((brush, index): PaletteTrackBrush => {
     const sets = brushSets[index] ?? new Set<string>();
     const mine = systems.filter((system) => owner.get(system) === index);
@@ -207,8 +529,8 @@ export function deriveTrackBrushes(
     const evidence = (system: string): PaletteTrackBrushSystem["evidence"] =>
       pieces.flatMap((piece) => {
         if (piece.system !== system) return [];
-        const part = rebrickable.get(piece.id) ?? piece.ldraw;
-        const count = countIn(holding.get(part), sets);
+        const part = (rebrickable.get(piece.id) ?? [piece.ldraw]).join(SHORTCUT_PARTS);
+        const count = countIn(holdingPiece.get(piece.id), sets);
         return count > 0 ? [{ piece: piece.id, rebrickable: part, sets: count }] : [];
       });
     return {
@@ -333,6 +655,7 @@ export async function readTrackBrushInputs(
   ldrawRoot: string,
   pieces: ReadonlyArray<Omit<BrushPiece, "datText">>,
   displayColors: ReadonlyMap<string, number>,
+  moved: MovedParts,
 ): Promise<TrackBrushInputs> {
   return {
     themesCsv: await verifiedText(rebrickableDirectory, SET_EXPORT.themes),
@@ -343,10 +666,16 @@ export async function readTrackBrushInputs(
     colorsCsv: await verifiedText(rebrickableDirectory, REBRICKABLE_EXPORT.colors),
     ldrawColors: ldconfigColors(await readFile(join(ldrawRoot, "LDConfig.ldr"), "utf8")),
     pieces: await Promise.all(
-      pieces.map(async (piece) => ({
-        ...piece,
-        datText: await readFile(join(ldrawRoot, "parts", `${piece.ldraw}.dat`), "utf8"),
-      })),
+      pieces.map(async (piece) => {
+        const datText = await readFile(join(ldrawRoot, "parts", `${piece.ldraw}.dat`), "utf8");
+        const components = await Promise.all(
+          shortcutComponents(datText, moved).map(async (part) => ({
+            ...part,
+            datText: await readFile(join(ldrawRoot, "parts", `${part.ldraw}.dat`), "utf8"),
+          })),
+        );
+        return components.length === 0 ? { ...piece, datText } : { ...piece, datText, components };
+      }),
     ),
     displayColors,
   };

@@ -4,7 +4,7 @@ use num_bigint::BigInt;
 
 use crate::end_faces::FaceEnd;
 use crate::rail_scan::{
-    level_scans_from_top, scan_line_along, top_rail_pair, Interval, ScanLine, TopRailPair,
+    level_scans_from_top, running_rails, scan_line_along, Interval, ScanLine, TopRailPair,
 };
 use brick_ldraw::exact_tree::{FlatPolygon, PlacementTree, PlanPoint};
 use brick_math::exact::{Decimal, Exact, ExactRational};
@@ -97,10 +97,16 @@ fn section_at(flat: &[FlatPolygon], end: &FaceEnd, studs_past_first: i64) -> Opt
         x: centre.x.add(&inward.x.mul(&past)),
         z: centre.z.add(&inward.z.mul(&past)),
     };
-    let line = scan_line_along(&start, &inward, &end.face);
+    let line = scan_line_along(&start, &inward, &end.span);
     let all: Vec<&FlatPolygon> = flat.iter().collect();
-    let pair = top_rail_pair(&level_scans_from_top(&all, &line))?;
-    Some(Section { line, pair })
+    let rails = running_rails(&level_scans_from_top(&all, &line))?;
+    Some(Section {
+        line,
+        pair: TopRailPair {
+            top_y: rails.levels.first()?.clone(),
+            heads: rails.heads,
+        },
+    })
 }
 
 fn same_interval(a: &Interval, b: &Interval) -> bool {
@@ -148,8 +154,8 @@ fn profile_at(part: &str, lowest: &Exact, end: &FaceEnd, section: &Section) -> O
     let centre_x = decimal_of(&section.line.centre.x)?;
     let centre_z = decimal_of(&section.line.centre.z)?;
     let face_width = decimal_of(&match along {
-        PartAxis::X => end.face[1].z.sub(&end.face[0].z),
-        PartAxis::Z => end.face[1].x.sub(&end.face[0].x),
+        PartAxis::X => end.span[1].z.sub(&end.span[0].z),
+        PartAxis::Z => end.span[1].x.sub(&end.span[0].x),
     })?;
     let near = decimal_head(&section.pair.heads[0])?;
     let far = decimal_head(&section.pair.heads[1])?;
