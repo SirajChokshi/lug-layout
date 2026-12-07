@@ -45,6 +45,7 @@
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
         "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/tools/cargo-reproducible.sh",
         "$TURBO_ROOT$/docs/verified-facts/scenes/**",
         "$TURBO_ROOT$/packages/import/test-data/terrain-module.ldr",
         "$TURBO_ROOT$/packages/import/test-data/my-flatbed-wagon.ldr",

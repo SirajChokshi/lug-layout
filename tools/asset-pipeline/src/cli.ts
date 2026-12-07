@@ -22,6 +22,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1088,9 +1089,20 @@ const compilerWasm = join(
   "brick_compile_wasm.wasm",
 );
 
+const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
+
 function runCargo(args: ReadonlyArray<string>): void {
-  const result = spawnSync("cargo", args, { cwd: repoRoot, stdio: "inherit" });
+  const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
+}
+
+async function refuseMachinePaths(module: string): Promise<void> {
+  const cargoHome = (process.env["CARGO_HOME"] ?? join(homedir(), ".cargo")).replace(/\/+$/u, "");
+  if ((await readFile(module)).includes(`${cargoHome}/`)) {
+    throw new Error(
+      `${module} names this machine's cargo home ${cargoHome}, so it would differ between machines; build it through tools/cargo-reproducible.sh`,
+    );
+  }
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1454,6 +1466,7 @@ async function bundleCommand(): Promise<void> {
     "-p",
     "brick-compile-wasm",
   ]);
+  await refuseMachinePaths(compilerWasm);
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
