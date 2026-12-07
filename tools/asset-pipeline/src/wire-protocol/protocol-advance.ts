@@ -44,16 +44,25 @@ function listed(paths: ReadonlyArray<string>): string {
   return paths.length > PATHS_SHOWN ? `${shown} and ${paths.length - PATHS_SHOWN} more` : shown;
 }
 
+export interface Ancestry {
+  readonly headHasBase: boolean;
+}
+
 function changedTargets(base: WirePin, head: WirePin): ReadonlyArray<string> {
   return Object.keys(head.modules)
-    .filter((target) => target in base.modules)
     .filter((target) => !isDeepStrictEqual(base.modules[target], head.modules[target]))
     .toSorted();
 }
 
-export function protocolAdvanceProblem(base: WirePin, head: WirePin): string | null {
+export function protocolAdvanceProblem(
+  base: WirePin,
+  head: WirePin,
+  { headHasBase }: Ancestry,
+): string | null {
   if (head.version < base.version) {
-    return `the compiler protocol goes back from ${base.version} to ${head.version}`;
+    return headHasBase
+      ? `the compiler protocol goes back from ${base.version} to ${head.version}`
+      : `the head is behind the base: it speaks protocol ${head.version} and the base ${base.version}; merge the base in, then run the check again`;
   }
   if (head.version > base.version) return null;
   const before = new Set(base.fields);
