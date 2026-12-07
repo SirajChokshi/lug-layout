@@ -5991,6 +5991,7 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startSeatingEditor(repository);
   const catalog = container.get(PLACEABLE_CATALOG);
+  declarePinnedSetParts("2150-1");
   const station = await importUserFile(
     editor,
     "2150-1.mpd",
