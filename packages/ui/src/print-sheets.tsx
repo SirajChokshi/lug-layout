@@ -168,6 +168,7 @@ export function PrintSheets({
       </section>
     );
   }
+  const reloading = sheetSets.reloading();
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
   const show = (id: string | null): void => {
@@ -175,19 +176,22 @@ export function PrintSheets({
     setRefused([]);
     setChosenId(id);
   };
-  const add = (): void => show(sheetSets.add(plan.id).id);
+  const add = (): void => {
+    if (!reloading) show(sheetSets.add(plan.id).id);
+  };
   if (!chosen) {
     return (
-      <section className="print-sheets" aria-label="Print sheets">
+      <section className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
         <h3>Print sheets</h3>
         <p className="plan-meta">This plan has no sheets.</p>
-        <button type="button" data-action="add-sheet" onClick={add}>
+        <button type="button" data-action="add-sheet" disabled={reloading} onClick={add}>
           Add sheet
         </button>
       </section>
     );
   }
   const update = (patch: SheetSetPatch): void => {
+    if (reloading) return;
     setSaved([]);
     sheetSets.update(plan.id, chosen.id, patch);
   };
@@ -217,7 +221,7 @@ export function PrintSheets({
     setSaved([]);
   };
   return (
-    <section className="print-sheets" aria-label="Print sheets">
+    <section className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
       <h3>Print sheets</h3>
       <div className="plan-grid">
         <label className="mm-field">
@@ -235,6 +239,7 @@ export function PrintSheets({
           <input
             name="sheet-name"
             value={chosen.name}
+            disabled={reloading}
             onChange={(event) => update({ name: event.target.value })}
           />
         </label>
@@ -243,6 +248,7 @@ export function PrintSheets({
           <select
             name="sheet-content"
             value={chosen.content}
+            disabled={reloading}
             onChange={(event) => {
               if (isContent(event.target.value)) update({ content: event.target.value });
             }}
@@ -259,6 +265,7 @@ export function PrintSheets({
           <select
             name="sheet-area"
             value={areaId(chosen.area)}
+            disabled={reloading}
             onChange={(event) => {
               const area = areas.find((option) => option.id === event.target.value)?.area;
               if (area) update({ area });
@@ -279,6 +286,7 @@ export function PrintSheets({
           <select
             name="sheet-layout"
             value={mode}
+            disabled={reloading}
             onChange={(event) => {
               const next = event.target.value;
               if (!isMode(next)) return;
@@ -300,7 +308,7 @@ export function PrintSheets({
           <select
             name="sheet-paper"
             value={choices.paper}
-            disabled={!onPaper}
+            disabled={reloading || !onPaper}
             onChange={(event) => {
               if (isPaper(event.target.value)) choose({ paper: event.target.value });
             }}
@@ -317,7 +325,7 @@ export function PrintSheets({
           <select
             name="sheet-orientation"
             value={choices.orientation}
-            disabled={!onPaper}
+            disabled={reloading || !onPaper}
             onChange={(event) => {
               if (isOrientation(event.target.value)) choose({ orientation: event.target.value });
             }}
@@ -334,7 +342,7 @@ export function PrintSheets({
           <select
             name="sheet-scale"
             value={choices.denominator}
-            disabled={!tiled}
+            disabled={reloading || !tiled}
             onChange={(event) => choose({ denominator: Number(event.target.value) })}
           >
             {TILED_SCALE_DENOMINATORS.map((option) => (
@@ -353,7 +361,7 @@ export function PrintSheets({
             max={MAX_OVERLAP_MM}
             step={1}
             value={choices.overlapMm}
-            disabled={!tiled}
+            disabled={reloading || !tiled}
             onChange={(event) => choose({ overlapMm: Number(event.target.value) })}
           />
         </label>
@@ -367,7 +375,7 @@ export function PrintSheets({
             step={1}
             value={choices.pixelsPerStud === "auto" ? "" : choices.pixelsPerStud}
             placeholder="Auto"
-            disabled={!image}
+            disabled={reloading || !image}
             onChange={(event) => choose({ pixelsPerStud: pixelsPerStudOf(event.target.value) })}
           />
         </label>
@@ -376,6 +384,7 @@ export function PrintSheets({
           <select
             name="sheet-format"
             value={chosen.format}
+            disabled={reloading}
             onChange={(event) => {
               if (isFormat(event.target.value)) update({ format: event.target.value });
             }}
@@ -396,6 +405,7 @@ export function PrintSheets({
               type="checkbox"
               name={`sheet-layer-${layer}`}
               checked={chosen.layers.includes(layer)}
+              disabled={reloading}
               onChange={(event) =>
                 update({
                   layers: event.target.checked
@@ -444,13 +454,15 @@ export function PrintSheets({
         </button>
       </div>
       <div className="plan-actions">
-        <button type="button" data-action="add-sheet" onClick={add}>
+        <button type="button" data-action="add-sheet" disabled={reloading} onClick={add}>
           Add sheet
         </button>
         <button
           type="button"
           data-action="remove-sheet"
+          disabled={reloading}
           onClick={() => {
+            if (reloading) return;
             sheetSets.remove(plan.id, chosen.id);
             show(null);
           }}
