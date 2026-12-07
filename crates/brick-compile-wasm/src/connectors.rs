@@ -2,16 +2,17 @@
 
 use std::collections::HashSet;
 
-use brick_compile::connect::{
+use brick_extract::{
     record_json, verified_patch_paths, ConnectorExtractor, InferredFeatures, PartRecords,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, TierRecord,
     CONNECTIVITY_LICENSE,
 };
-use brick_compile::{wire, Library};
+use brick_ldraw::Library;
 use serde_json::Value;
 
 use crate::reply::InferredRecords;
 use crate::request::ConnectorInputs;
+use crate::wire;
 
 const SHADOW_NAMESPACE: &str = wire::namespace::SHADOW;
 const SHADOW_PATCH_NAMESPACE: &str = wire::namespace::SHADOW_PATCH;

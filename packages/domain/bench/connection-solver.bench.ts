@@ -25,6 +25,7 @@ import {
 import { LatticeStudFinder } from "../src/connect/lattice-stud-finder.ts";
 import { SparseConnectorFinder } from "../src/connect/sparse-connector-finder.ts";
 import { TrackEndFinder } from "../src/connect/track-end-finder.ts";
+import { TrackNetwork } from "../src/track/track-network.ts";
 import { MateReport } from "../src/connect/mate-report.ts";
 import { SnapMating } from "../src/connect/mating.ts";
 import { ModelConnectors } from "../src/connect/model-connectors.ts";
@@ -467,7 +468,7 @@ async function timed(calls: number, warmup: number, run: (k: number) => void): P
 const solver = new ConnectionSolver([
   new LatticeStudFinder(mating),
   new SparseConnectorFinder(mating),
-  new TrackEndFinder(),
+  new TrackEndFinder(new TrackNetwork()),
 ]);
 const plate = one(baseplate());
 const brickPart = slab(2, 4, BRICK_PLATES * PLATE_LDU, BRICK_CAVITY, true);
@@ -615,7 +616,7 @@ rows.push(
 const street = new ConnectionSolver([
   new LatticeStudFinder(mating),
   new SparseConnectorFinder(mating),
-  new TrackEndFinder(),
+  new TrackEndFinder(new TrackNetwork()),
 ]);
 const neighbour = one(modular());
 const centre = (MODULAR_STUDS * STUD_LDU) / 2;
@@ -653,7 +654,7 @@ rows.push(
 const yard = new ConnectionSolver([
   new LatticeStudFinder(mating),
   new SparseConnectorFinder(mating),
-  new TrackEndFinder(),
+  new TrackEndFinder(new TrackNetwork()),
 ]);
 const clipWall = one(
   railFace(CLIP, GENDER_FEMALE, AXIS_POS_Z, AXIS_POS_Y, WALL_ROWS * BRICK_PLATES * PLATE_LDU),

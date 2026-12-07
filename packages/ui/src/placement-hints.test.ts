@@ -17,7 +17,7 @@ import { createElement, Fragment } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlacementToolbar } from "./editor-panels.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
-import { ToolHud } from "./tool-hud.tsx";
+import { ToolStatus } from "./tool-hud.tsx";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -119,6 +119,7 @@ function placing(
       waiting,
       pastStage: false,
       placement: hovered,
+      plan: [],
     },
   };
 }
@@ -127,7 +128,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play, hotbar, outcomes } = services();
+  const { editor, play } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -137,11 +138,9 @@ function hintScene(
     return createElement(
       Fragment,
       null,
-      createElement(ToolHud, {
+      createElement(ToolStatus, {
         snapshot,
         play,
-        hotbar,
-        outcomes,
         shellMode: "build",
         onTryAgain: () => editor.retryStart(),
       }),
@@ -180,7 +179,16 @@ function hintScene(
     held: Partial<EditorSnapshot> = {},
     waiting: string | null = null,
   ) => rerender(view(placement, held, waiting));
-  return { shown, show, spoken, chipLines };
+  const verdict = () => {
+    const line = chip()?.hidden === false ? chip()?.querySelector(".placement-chip-verdict") : null;
+    if (!line) return null;
+    return {
+      word: line.textContent,
+      accepted: line.getAttribute("data-accepted"),
+      marked: line.querySelector("svg path") !== null,
+    };
+  };
+  return { shown, show, spoken, chipLines, verdict };
 }
 
 function wait(ms: number): void {
@@ -216,7 +224,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     afterBeat: {
       region: "status off",
       tone: "place",
-      detail: `Magnetic · 0° · ${FINDING_A_FIT}`,
+      detail: "Magnetic · 0°",
       chip: FINDING_A_FIT,
       busy: "true",
       said: "",
@@ -224,21 +232,34 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
     settled: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0°",
+      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "",
     },
     steady: {
       region: "status off",
       tone: "warn",
-      detail:
-        "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-      chip: "custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      detail: "Magnetic · 0°",
+      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
       busy: "false",
       said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
     },
+  });
+});
+
+it("names the verdict beside the pointer in a word with a tick or a cross, not by colour alone, and names none while it's still looking", () => {
+  const { show, verdict } = hintScene({ accepted: true, hit: null, settled: true });
+  const fits = verdict();
+  show({ settled: true });
+  const refused = verdict();
+  show({ settled: false });
+  const looking = verdict();
+
+  expect({ fits, refused, looking }).toEqual({
+    fits: { word: "Fits", accepted: "true", marked: true },
+    refused: { word: "Refused", accepted: "false", marked: true },
+    looking: null,
   });
 });
 
@@ -256,6 +277,22 @@ it("never shows the searching cue for a search that settles within the beat, nor
   cues.push(shown().chip, shown().detail);
 
   expect(cues.filter((cue) => cue?.includes(FINDING_A_FIT))).toEqual([]);
+});
+
+it("shows a refusal once, by the pointer, and in the status only while the keyboard cursor aims, since the pointer's chip isn't beside that cursor", () => {
+  const { shown, show } = hintScene({ settled: true });
+  const byPointer = shown();
+  show({ settled: true }, { keyboardCursor: { x: 0, z: 0 } });
+  const byCursor = shown();
+
+  expect({ byPointer: byPointer.detail, byCursor: byCursor.detail }).toEqual({
+    byPointer: "Magnetic · 0°",
+    byCursor:
+      "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+  });
+  expect(byPointer.chip).toBe(
+    "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+  );
 });
 
 it("speaks nothing while the pointer sweeps across models and the verdict where it comes to rest, once", () => {
@@ -322,7 +359,7 @@ it("shows a wait on part shapes after a beat, with the ghost's search unspoken, 
     afterBeat: {
       region: "status off",
       tone: "place",
-      detail: `Magnetic · 0° · ${WAITING_LINE}`,
+      detail: "Magnetic · 0°",
       chip: WAITING_LINE,
       busy: "false",
       said: "",

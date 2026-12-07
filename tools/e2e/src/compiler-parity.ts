@@ -39,7 +39,8 @@ interface Manifest {
   readonly partTable: ManifestFile;
   readonly studPrimitives: ReadonlyArray<ManifestFile & { readonly name: string }>;
   readonly colors: ReadonlyArray<{ readonly code: number; readonly alpha: number }>;
-  readonly compiler: ManifestFile & {
+  readonly compiler: {
+    readonly file?: string;
     readonly unofficialAllowlist: ReadonlyArray<string>;
     readonly vehicles?: NonNullable<BakeRequest["vehicles"]>;
     readonly primitives?: PrimitiveConnectorTable;
@@ -51,6 +52,9 @@ interface Manifest {
 
 const GLB_HEADER_BYTES = 12;
 const MATRIX_FLOATS = 12;
+const X_TRANSLATION = 3;
+const Z_TRANSLATION = 11;
+const UNMOVED: readonly [number, number] = [0, 0];
 const CHUNK_HEADER_BYTES = 8;
 const LIBRARY_PREFIXES = ["parts/", "p/"] as const;
 const LIBRARY_KEY = "parity";
@@ -69,6 +73,7 @@ const { values } = parseArgs({
     errata: { type: "string", default: "../asset-pipeline/omr-errata.json" },
     "corrected-models": { type: "string", default: "../../.cache/compiler-parity-models" },
     lods: { type: "string", default: ALL_LODS.join(",") },
+    wasm: { type: "string", default: "../../packages/engine-wasm/dist/brick-compile.wasm" },
     workers: { type: "string", default: String(availableParallelism()) },
   },
 });
@@ -154,7 +159,7 @@ for (const { lod, directory, manifest, parts } of tiers) {
     bySizeDescending,
     {
       lod,
-      wasm: join(directory, manifest.compiler.file),
+      wasm: values.wasm,
       ldraw: values.ldraw,
       thirdParty: values["third-party"],
       thirdPartyRoot: values["third-party-root"],
@@ -319,9 +324,7 @@ const standard = join(values.bundle, "standard");
 const standardManifest = JSON.parse(
   await readFile(join(standard, "manifest.json"), "utf8"),
 ) as Manifest;
-const baker = new BrickCompiler(
-  new WebAssembly.Module(await readFile(join(standard, standardManifest.compiler.file))),
-);
+const baker = new BrickCompiler(new WebAssembly.Module(await readFile(values.wasm)));
 const library = { key: LIBRARY_KEY, files, absent: new Set<string>() };
 const connectorRecords = new ConnectorRecords(
   async (path) => JSON.parse(await readFile(join(standard, path), "utf8")),
@@ -364,25 +367,6 @@ for (const model of standardManifest.models) {
   const faceParts: ReadonlyArray<PartConnectors | null> = await Promise.all(
     [...facePartOf.keys()].map((partId) => connectorRecords.load(partId)),
   );
-  let differing = 0;
-  for (let n = 0; n < Math.max(kept.length, bundled.instances.part.length); n++) {
-    const i = kept[n] ?? -1;
-    const key = read.parts[read.instancePart[i] ?? -1] ?? "";
-    const samePart =
-      bundlePartId(officialOf.get(key) ?? key) === bundled.parts[bundled.instances.part[n] ?? -1];
-    const sameColor = read.instanceColor[i] === bundled.instances.color[n];
-    let sameMatrix = true;
-    for (let k = 0; k < MATRIX_FLOATS; k++) {
-      const transform = read.instanceTransform[i * MATRIX_FLOATS + k] ?? Number.NaN;
-      if (
-        transform !== bundled.partTransforms[n * MATRIX_FLOATS + k] ||
-        Math.fround(transform) !== bundled.instances.matrix[n * MATRIX_FLOATS + k]
-      ) {
-        sameMatrix = false;
-      }
-    }
-    if (!samePart || !sameColor || !sameMatrix) differing++;
-  }
   const drawnIndex = new Map(kept.map((instance, n) => [instance, n]));
   const sameAuthored = isDeepStrictEqual(
     drawnAuthored(read.authoredIdentification, drawnIndex),
@@ -409,6 +393,28 @@ for (const model of standardManifest.models) {
     baked = baker.bake(request, library);
   }
   const bakeMs = performance.now() - started;
+  const [seatX, seatZ] = (baked.status === "baked" && baked.lattice?.seatOffset) || UNMOVED;
+  const seated = (k: number, transform: number): number =>
+    k === X_TRANSLATION ? transform + seatX : k === Z_TRANSLATION ? transform + seatZ : transform;
+  let differing = 0;
+  for (let n = 0; n < Math.max(kept.length, bundled.instances.part.length); n++) {
+    const i = kept[n] ?? -1;
+    const key = read.parts[read.instancePart[i] ?? -1] ?? "";
+    const samePart =
+      bundlePartId(officialOf.get(key) ?? key) === bundled.parts[bundled.instances.part[n] ?? -1];
+    const sameColor = read.instanceColor[i] === bundled.instances.color[n];
+    let sameMatrix = true;
+    for (let k = 0; k < MATRIX_FLOATS; k++) {
+      const transform = seated(k, read.instanceTransform[i * MATRIX_FLOATS + k] ?? Number.NaN);
+      if (
+        transform !== bundled.partTransforms[n * MATRIX_FLOATS + k] ||
+        Math.fround(transform) !== bundled.instances.matrix[n * MATRIX_FLOATS + k]
+      ) {
+        sameMatrix = false;
+      }
+    }
+    if (!samePart || !sameColor || !sameMatrix) differing++;
+  }
   const mismatches: string[] = sameAuthored ? [] : ["authored identification"];
   if (baked.status !== "baked") {
     mismatches.push(`bake ${baked.status}: ${baked.message}`);
