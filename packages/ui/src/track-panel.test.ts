@@ -88,7 +88,7 @@ it("names an undrawable brush in the Not drawable note as its tooltip would, wit
   renderSection(BRUSHES);
 
   expect(screen.getByText(/^Not drawable:/u).textContent).toBe(
-    "Not drawable: Fx Bricks (third-party: Fx Bricks), Dark Bluish Grey (2 pieces, no straight to draw with)",
+    "Not drawable: Fx Bricks (third-party: Fx Bricks), Dark Bluish Grey (2 pieces, no straight and curve to draw with)",
   );
 });
 

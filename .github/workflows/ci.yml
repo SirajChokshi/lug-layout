@@ -81,7 +81,7 @@ jobs:
     needs: bundle
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -135,11 +135,41 @@ jobs:
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         uses: ./.github/actions/library-connector-records
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
-        run: pnpm turbo run test --concurrency=1
+        name: Test every package but the client, whose suite the client-tests shards run
+        run: pnpm turbo run test --concurrency=1 --filter='!@brr/client'
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/import test:bundle-models
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/client bench:plan-sync probe
+
+  client-tests:
+    needs: bundle
+    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/part-bundle
+        with:
+          key: ${{ needs.bundle.outputs.key }}
+      - uses: ./.github/actions/ldraw-inputs
+      - uses: ./.github/actions/library-connector-records
+      - name: Test this shard of the client suite, which splits every test file's top-level tests and blocks over the shards
+        run: pnpm turbo run test --filter=@brr/client
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   e2e:
     needs: bundle
@@ -390,18 +420,19 @@ jobs:
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
-    needs: [bundle, verify, e2e, library-connectors, library-bake]
+    needs: [bundle, verify, client-tests, e2e, library-connectors, library-bake]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
           VERIFY: ${{ needs.verify.result }}
+          CLIENT_TESTS: ${{ needs.client-tests.result }}
           E2E: ${{ needs.e2e.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, e2e and held-out: $E2E, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $VERIFY $E2E $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e and held-out: $E2E, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
+          case " $BUNDLE $VERIFY $CLIENT_TESTS $E2E $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac

@@ -350,6 +350,7 @@ fn vehicle_json(vehicle: &Vehicle) -> Value {
         "frontCoupler": coupler(&vehicle.front_coupler),
         "rearCoupler": coupler(&vehicle.rear_coupler),
         "railContacts": vehicle.rail_contacts.iter().map(|r| json!({ "railPart": r.rail_part, "railTopY": r.rail_top_y, "spreadLdu": r.spread })).collect::<Vec<_>>(),
+        "ends": vehicle.ends,
     })
 }
 

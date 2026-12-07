@@ -189,7 +189,7 @@ export class NoticeService implements INotices {
     }
     if (fileNote !== this.fileNote) {
       this.fileNote = fileNote;
-      this.show("file-note", fileNote === null ? null : { tone: "warn", text: fileNote });
+      this.show("file-note", fileNote === null ? null : { tone: "note", text: fileNote });
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;

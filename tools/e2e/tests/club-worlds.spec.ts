@@ -320,7 +320,7 @@ test("a show assembler adds Alice's, Bob's and Carol's worlds to the show at cho
     CAROL_SIGN_AT_THE_SHOW,
     await probed(carolWorld, files.carol.item),
   );
-  const leftBehind = await page.locator(".toast[data-tone='warn']").allInnerTexts();
+  const leftBehind = await page.locator(".toast[data-tone='note']").allInnerTexts();
   const showTrack = {
     pieces: (await editor.trackCounts()).pieces,
     trains: await editor.trainsOnRails(),
