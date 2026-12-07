@@ -1388,6 +1388,46 @@ export const TablePlane = v.object({
 });
 export type TablePlane = v.InferOutput<typeof TablePlane>;
 
+const Positive = v.pipe(Count, v.minValue(1));
+
+export const PierCourse = v.object({
+  part: v.string(),
+  plates: Positive,
+  columns: Positive,
+  rows: Positive,
+  centreX: Integer,
+  centreZ: Integer,
+  topSixteenths: Integer,
+  bottomSixteenths: Integer,
+  producedColors: v.array(Integer),
+});
+export type PierCourse = v.InferOutput<typeof PierCourse>;
+
+function indexOf(count: number): (index: number) => boolean {
+  return (index) => index >= 0 && index < count;
+}
+
+export const PierCourses = v.pipe(
+  v.object({
+    courses: v.array(PierCourse),
+    stacks: v.array(v.tuple([Integer, Integer])),
+    caps: v.array(PierCourse),
+    capStacks: v.array(v.tuple([Integer, Integer])),
+  }),
+  v.check(
+    ({ courses, stacks }) => stacks.every((pair) => pair.every(indexOf(courses.length))),
+    "every stacked pair names two of the pier courses",
+  ),
+  v.check(
+    ({ courses, caps, capStacks }) =>
+      capStacks.every(
+        ([lower, cap]) => indexOf(courses.length)(lower) && indexOf(caps.length)(cap),
+      ),
+    "every capped pair names a pier course and a cap",
+  ),
+);
+export type PierCourses = v.InferOutput<typeof PierCourses>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1412,6 +1452,7 @@ export const BundleIndex = v.object({
   trackShapes: v.array(TrackShape),
   tablePlane: TablePlane,
   levelCrossing: LevelCrossingFacts,
+  pierCourses: PierCourses,
   compiler: v.nullable(BundleCompiler),
   connectors: FileRef,
   connectivity: FileRef,
