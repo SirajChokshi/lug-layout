@@ -17,7 +17,7 @@ use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
 
 use holes::{is_pin_hole, turns_round};
-use seats::{centred_seat, seats, Centred, Seat};
+use seats::{centred_seat, deepest, seats, Centred, Seat};
 use shaft::{shaft, PinFace, Shaft, ShaftPair};
 use shapes::{Snap, Snaps};
 
@@ -73,6 +73,7 @@ pub struct Pins {
     world_shapes: RefCell<WorldShapes>,
     scratch: RefCell<Scratch>,
     holes: BTreeSet<Snap>,
+    other_ends: FxHashMap<Snap, Snap>,
     males: BTreeSet<Snap>,
     shaft_males: BTreeSet<Snap>,
     engaged: FxHashMap<(Snap, Snap), EngagedOffsets>,
@@ -91,6 +92,11 @@ fn pose_of(axis: Axis, origin: [i32; 3]) -> FacePose {
 fn scaled(axis: Axis, by: i32) -> [i32; 3] {
     let (x, y, z) = axis.unit();
     [x * by, y * by, z * by]
+}
+
+fn moved(origin: [i32; 3], axis: Axis, by: i32) -> [i32; 3] {
+    let step = scaled(axis, by);
+    [0, 1, 2].map(|k| origin[k] + step[k])
 }
 
 fn turned_to(from: Axis, to: Axis) -> Orientation {
@@ -167,14 +173,37 @@ impl Pins {
         });
     }
 
-    fn engages(&self, male: Snap, hole: Snap, male_pose: FacePose, hole_pose: FacePose) -> bool {
-        axial_offset(male_pose, hole_pose).is_some_and(|offset| {
-            i32::try_from(offset).is_ok_and(|offset| {
-                self.engaged
-                    .get(&(male, hole))
-                    .is_some_and(|engaged| engaged.contains(offset))
+    fn engaged_at(
+        &self,
+        male: Snap,
+        hole: Snap,
+        male_pose: FacePose,
+        hole_pose: FacePose,
+    ) -> Option<i32> {
+        let offset = i32::try_from(axial_offset(male_pose, hole_pose)?).ok()?;
+        self.engaged
+            .get(&(male, hole))?
+            .contains(offset)
+            .then_some(offset)
+    }
+
+    fn fills(&self, male: Snap, male_pose: FacePose, hole: &Hole) -> bool {
+        let face = hole.face;
+        let enters = self
+            .engaged_at(male, hole.snap, male_pose, pose_of(face.axis, face.origin))
+            .is_some();
+        enters
+            || self.other_ends.get(&hole.snap).is_some_and(|&other_end| {
+                let depth = reach(&self.snaps, hole.snap);
+                let at = moved(face.origin, face.axis, -depth);
+                self.engaged_at(
+                    male,
+                    other_end,
+                    male_pose,
+                    pose_of(face.axis.opposite(), at),
+                )
+                .is_some_and(|offset| offset <= deepest(&self.snaps, male, other_end))
             })
-        })
     }
 
     fn occupied(
@@ -188,29 +217,31 @@ impl Pins {
         let skip = world.held.as_ref().map(|held| held.placement);
         let along = along_line(hole.face.axis, hole.face.origin, self.longest_male);
         world.connectors.in_region(&along, line);
-        let hole_pose = pose_of(hole.face.axis, hole.face.origin);
-        let engages = |placed: &PlacedFace| {
+        let filling = |placed: &PlacedFace| {
             placed.gender == Gender::Male
                 && local.get(&placed.shape).is_some_and(|&male| {
-                    self.engages(
-                        male,
-                        hole.snap,
-                        pose_of(placed.axis, placed.origin),
-                        hole_pose,
-                    )
+                    self.fills(male, pose_of(placed.axis, placed.origin), hole)
                 })
         };
         line.iter()
             .filter(|placed| Some(placed.placement) != skip)
-            .any(engages)
-            || held_males.iter().any(|male| {
-                self.engages(
-                    Snap(male.shape.0),
-                    hole.snap,
-                    pose_of(male.axis, male.origin),
-                    hole_pose,
-                )
+            .any(filling)
+            || held_males
+                .iter()
+                .any(|male| self.fills(Snap(male.shape.0), pose_of(male.axis, male.origin), hole))
+    }
+
+    fn other_end_of(&self, faces: &[PinFace], face: &PinFace) -> Option<Snap> {
+        let at = moved(face.origin, face.axis, -reach(&self.snaps, face.snap));
+        faces
+            .iter()
+            .find(|other| {
+                other.gender == Gender::Female
+                    && other.axis == face.axis.opposite()
+                    && other.origin == at
+                    && is_pin_hole(self.snaps.shape(other.snap))
             })
+            .map(|other| other.snap)
     }
 
     fn placed_holes(
@@ -388,6 +419,9 @@ impl LayoutPlugin for Pins {
         for face in &faces {
             if face.gender == Gender::Female && is_pin_hole(self.snaps.shape(face.snap)) {
                 self.learn_hole(face.snap);
+                if let Some(other_end) = self.other_end_of(&faces, face) {
+                    self.other_ends.insert(face.snap, other_end);
+                }
                 own.holes.push(*face);
                 own.males.push(
                     faces
