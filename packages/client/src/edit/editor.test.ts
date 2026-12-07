@@ -6250,7 +6250,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
-  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
   const undone = {
     placements: saving.editor.snapshot().placements,
     partsList: (
