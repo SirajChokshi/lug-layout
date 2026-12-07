@@ -30,7 +30,7 @@ function countCommits(page: Page): Promise<void> {
       rest: "",
     };
     const saveAttribute = "data-save";
-    const reactPanels = ".chrome, .library, .side-panel, .tool-hud, footer";
+    const reactPanels = ".chrome, .library, .side-panel, .tool-hud, .hotbar-dock, footer";
     const restOfTheEditor = (editor: Element | null): string => {
       if (!editor) return "";
       const rootAttributes = [...editor.attributes]

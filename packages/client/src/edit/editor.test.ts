@@ -170,7 +170,7 @@ import {
   runEditorAction,
   type CommandId,
 } from "../commands/editor-commands.ts";
-import { toolHints } from "../commands/tool-hints.ts";
+import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
@@ -285,7 +285,7 @@ import {
   typedArraysConstructedDuring,
 } from "../connect/typed-arrays.test-support.ts";
 import { mateCounts } from "./placement-hover-view.ts";
-import { lineText, placementFeedback, placementVerdict } from "./placement-feedback.ts";
+import { lineText, placementFeedback, placementVerdict, showsLate } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
@@ -298,6 +298,15 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+
+function shownHint(snapshot: EditorSnapshot): ToolHintView {
+  const view = toolHints(snapshot);
+  const atPointer = (placementFeedback(snapshot)?.lines ?? [])
+    .filter((placementLine) => !showsLate(placementLine))
+    .map(lineText);
+  const shown = [view.detail, ...atPointer].filter((part) => part !== null);
+  return { ...view, detail: shown.length === 0 ? null : shown.join(" · ") };
+}
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -1377,7 +1386,7 @@ it("turns my own track module held a quarter turn off onto the laid 9V end one o
       at: [placement?.pose.x, placement?.pose.z],
       rot: placement?.pose.rot,
       trackJoins: placement?.trackJoins,
-      hint: toolHints(editor.snapshot()).detail,
+      hint: shownHint(editor.snapshot()).detail,
     };
   };
 
@@ -1433,7 +1442,7 @@ it("keeps my own plastic run where it's held beside a laid 9V run when its only 
     at: [placement?.pose.x, placement?.pose.z],
     rot: placement?.pose.rot,
     trackJoins: placement?.trackJoins,
-    hint: toolHints(editor.snapshot()).detail,
+    hint: shownHint(editor.snapshot()).detail,
   };
   editor.click(0, 0, 1);
 
@@ -12720,17 +12729,18 @@ const OVERLAP_REFUSED = {
     detail: expect.stringContaining("overlaps 3811 Baseplate 32 x 32"),
   },
 };
+const GROWS_THE_TABLE = "Past the table's edge: the table grows to take it";
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0° · Click replaces 1 plate" },
+  hint: { tone: "place", detail: `Magnetic · 0° · Click replaces 1 plate · ${GROWS_THE_TABLE}` },
 };
 const PLACED_BESIDE = {
   outcome: { placements: 2, refusedClicks: 0, reason: null },
   ghostRefusal: null,
   ghostTone: "fits",
-  hint: { tone: "place", detail: "Magnetic · 0°" },
+  hint: { tone: "place", detail: `Magnetic · 0° · ${GROWS_THE_TABLE}` },
 };
 const SEATED_ON_STUDS = {
   ...PLACED_BESIDE,
@@ -12778,7 +12788,7 @@ it.each([
     editor.pointerMove(0, 0);
     const ghostRefusal = (await settledHover(editor, frame))?.refusal ?? null;
     const ghostTone = backend.verdict?.tone ?? null;
-    const { tone, detail } = toolHints(editor.snapshot());
+    const { tone, detail } = shownHint(editor.snapshot());
     const outcome = await place(held, at[0], at[1]);
 
     expect({ outcome, ghostRefusal, ghostTone, hint: { tone, detail } }).toEqual(expected);
@@ -12800,7 +12810,7 @@ it("says what mates when a set is held over a user's own baseplate file, which i
   await chosen(editor, SET);
   backend.aim(0, -320);
   editor.pointerMove(0, 0);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
 
   expect({ ghost: backend.verdict?.tone, hint: { tone, detail } }).toEqual({
     ghost: "mates",
@@ -12900,7 +12910,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
   const sliced = await setTwoStudsIntoSet();
   const clock = slowClock();
   const shown = () => {
-    const { tone, detail, busy, waiting, speech } = toolHints(sliced.editor.snapshot());
+    const { tone, detail, busy, waiting, speech } = shownHint(sliced.editor.snapshot());
     return {
       settled: sliced.editor.snapshot().hover?.placement?.settled,
       ghost: sliced.backend.verdict,
@@ -12921,7 +12931,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
           tone: "place",
           detail: "Magnetic · 0°",
           busy: true,
-          waiting: "Finding a fit…",
+          waiting: null,
           verdict: null,
         },
       },
@@ -13136,7 +13146,7 @@ async function myModuleOverFourPlates() {
     backend.aim(0, 0);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
-    return toolHints(editor.snapshot()).detail;
+    return shownHint(editor.snapshot()).detail;
   };
   return { ...started, module, place, hintAtCentre };
 }
@@ -13325,7 +13335,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   const verdictHere = async () => {
     const hover = await settledHover(editor, frame);
     return {
-      hint: toolHints(editor.snapshot()).detail,
+      hint: shownHint(editor.snapshot()).detail,
       accepted: hover?.placement?.accepted ?? null,
       refusal: hover?.refusal ?? null,
     };
@@ -13507,7 +13517,7 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
     backend.aim(x, CHAIN_ROW_Z);
     editor.pointerMove(0, 0);
     const pose = (await settledHover(editor, frame))?.placement?.pose;
-    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+    return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
   };
 
   const first = await offered(1600);
@@ -13674,7 +13684,7 @@ it.each([
       backend.aim(x, z);
       editor.pointerMove(0, 0);
       const pose = (await settledHover(editor, frame))?.placement?.pose;
-      return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+      return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
     };
 
     const beyondReach = await hovered(100, 0);
@@ -13731,7 +13741,7 @@ it("says how many of a held module's track ends join, from the same exact test l
     backend.aim(x, z);
     editor.pointerMove(0, 0);
     const pose = (await settledHover(editor, frame))?.placement?.pose;
-    return { at: [pose?.x, pose?.z], hint: toolHints(editor.snapshot()).detail };
+    return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
   };
 
   const flush = await heldAt(MODULE_LDU, 0);
@@ -13743,7 +13753,9 @@ it("says how many of a held module's track ends join, from the same exact test l
   expect({ flush, besidePlain, ends: [endsAlone, endsJoined] }).toEqual({
     flush: {
       at: [MODULE_LDU, 0],
-      hint: expect.stringMatching(/2 pins go in · track joins at 1 of 2 ends$/u),
+      hint: expect.stringMatching(
+        /2 pins go in · track joins at 1 of 2 ends · Past the table's edge: the table grows to take it$/u,
+      ),
     },
     besidePlain: {
       at: [MODULE_LDU, 2 * MODULE_LDU],
@@ -13765,7 +13777,7 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
   const lifts = (hover?.placement?.lifts ?? []).map(
     ({ item, pose }) => `${item} ${pose.x},${pose.z}`,
   );
@@ -13841,7 +13853,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   const hit = (await settledHover(editor, frame))?.placement?.hit;
-  const hint = toolHints(editor.snapshot()).detail;
+  const hint = shownHint(editor.snapshot()).detail;
   editor.chooseItem(null);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
 
@@ -14430,7 +14442,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     backend.aim(640, 0);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
-    const held = toolHints(editor.snapshot()).detail;
+    const held = shownHint(editor.snapshot()).detail;
     await place(neighbour, 640, 0);
     pinned.push({ held, placed: posesOf(editor).length, moves: await seamMoves() });
     editor.undo(0);
@@ -15093,14 +15105,12 @@ it("says while a user's model is held, or moved in a selection, that it would ov
     onTable: { tone: "place", detail: expect.not.stringMatching(/[Ww]ould /u), chip: [] },
     acrossTheSeam: {
       tone: "caution",
-      detail: expect.stringMatching(/ · would stand across a table seam$/u),
+      detail: "Magnetic · 0°",
       chip: ["would stand across a table seam"],
     },
     overTheEdge: {
       tone: "caution",
-      detail: expect.stringMatching(
-        / · would overhang the tables by 8 mm and cross the plan's edge$/u,
-      ),
+      detail: "Magnetic · 0°",
       chip: ["would overhang the tables by 8 mm and cross the plan's edge"],
     },
   });
@@ -15200,7 +15210,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settledHover(editor, frame);
-  const { tone, detail } = toolHints(editor.snapshot());
+  const { tone, detail } = shownHint(editor.snapshot());
 
   expect({ tone, detail }).toEqual({
     tone: "caution",
