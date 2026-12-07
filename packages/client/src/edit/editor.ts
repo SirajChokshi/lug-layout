@@ -5197,9 +5197,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private followConnectorSeat(placeable: Placeable): FrameRefusal | null {
-    const shift = fileShift(placeable);
+    const { frameShift, seatOffset } = placeable;
     for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
-      this.fileShiftSixteenths[d] = Math.round((shift[d] ?? 0) * SIXTEENTHS_PER_LDU);
+      this.fileShiftSixteenths[d] = Math.round(
+        ((frameShift[d] ?? 0) + (seatOffset[d] ?? 0)) * SIXTEENTHS_PER_LDU,
+      );
     }
     addFrameOffsets(this.frameOffset, this.fileShiftSixteenths, this.sourceOffset);
     if (isZeroOffset(this.sourceOffset)) return null;
