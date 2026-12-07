@@ -1250,6 +1250,121 @@ mod tests {
         assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
     }
 
+    const SPARSE_PIN: u32 = 0;
+    const SPARSE_HOLE: u32 = 1;
+    const SPARSE_OTHER_HOLE: u32 = 2;
+    const SPARSE_POS_X: u32 = 0;
+    const SPARSE_NEG_X: u32 = 1;
+    const PIN_AND_HOLE_CLASSES: [u32; 12] =
+        [0, 1, 2, SPARSE_HOLE, SPARSE_PIN, 0, 1, 2, 0, 0, 160, 160];
+    const PIN_AND_TWO_HOLE_CLASSES: [u32; 21] = [
+        0,
+        2,
+        3,
+        4,
+        SPARSE_HOLE,
+        SPARSE_OTHER_HOLE,
+        SPARSE_PIN,
+        SPARSE_PIN,
+        0,
+        1,
+        2,
+        3,
+        4,
+        0,
+        0,
+        0,
+        0,
+        160,
+        160,
+        160,
+        160,
+    ];
+    const WARM_COUNTS: usize = 8;
+    const REPEATED_COUNTS: usize = 100;
+
+    fn staged(state: &mut State, words: &[u32]) {
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(words);
+    }
+
+    fn sparse_connector(x: u32, z: u32, axis: u32, class: u32, instance: u32) -> [u32; 8] {
+        [x, 64, z, axis, class, 0, instance, 0]
+    }
+
+    fn load_sparse(
+        state: &mut State,
+        finder: u32,
+        part: PartKey,
+        connectors: &[[u32; 8]],
+        instance_start: &[u32],
+        transient: bool,
+    ) {
+        let words: Vec<u32> = connectors
+            .iter()
+            .flatten()
+            .chain(instance_start)
+            .copied()
+            .collect();
+        staged(state, &words);
+        let load = crate::sparse::Load {
+            part,
+            count: connectors.len(),
+            instances: instance_start.len() - 1,
+            transient,
+        };
+        assert_eq!(state.sparse_load(finder, load), 0);
+    }
+
+    #[test]
+    fn counts_a_transient_held_model_again_and_again_without_allocating_and_rebuilds_it_once_when_the_class_table_grows(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        staged(&mut state, &PIN_AND_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 2, 2, 2), 0);
+        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        let pin_connectors = [
+            sparse_connector(0, 0, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(0, 320, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(160, 640, SPARSE_POS_X, SPARSE_PIN, 1),
+        ];
+        let hole_connectors = [
+            sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_HOLE, 0),
+            sparse_connector(0, 320, SPARSE_NEG_X, SPARSE_HOLE, 0),
+        ];
+        load_sparse(&mut state, finder, holes, &hole_connectors, &[0, 2], false);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let holes_at = crate::sparse::sparse_pose(10, 0, 0, 0);
+        assert_eq!(state.sparse_place(finder, holes, holes_at, 7, true), 0);
+        let pins_at = crate::sparse::sparse_pose(5, 0, 0, 0);
+        let counted = |state: &mut State, times: usize| {
+            bytes_allocated_by(|| {
+                let mut seen = (i32::MAX, i32::MIN);
+                for _ in 0..times {
+                    let count = state.sparse_count(finder, pins, pins_at);
+                    seen = (seen.0.min(count), seen.1.max(count));
+                }
+                seen
+            })
+        };
+
+        counted(&mut state, WARM_COUNTS);
+        let repeated = counted(&mut state, REPEATED_COUNTS);
+        staged(&mut state, &PIN_AND_TWO_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 3, 4, 4), 0);
+        let after_growing = counted(&mut state, 1);
+        let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let (_, one_build) = counted(&mut state, 1);
+
+        assert!(one_build > 0);
+        assert_eq!(
+            (repeated, after_growing, repeated_after_growing),
+            (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
+        );
+    }
+
     #[test]
     fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
         let mut state = State::new(None);
