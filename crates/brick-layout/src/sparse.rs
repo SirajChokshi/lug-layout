@@ -563,15 +563,51 @@ impl Turned {
     }
 }
 
+fn line_of(c: &SparseConnector) -> [i32; 3] {
+    let along = dimension(c.axis);
+    [
+        along as i32,
+        c.origin[(along + 1) % DIMENSIONS],
+        c.origin[(along + 2) % DIMENSIONS],
+    ]
+}
+
 fn shared_lines(connectors: &[SparseConnector]) -> Vec<u8> {
+    let mut shared = vec![0; connectors.len()];
+    let mut lines: Vec<([i32; 3], u32)> = Vec::new();
+    let mut previous: Option<i32> = None;
+    let mut start = 0;
+    for run in connectors.chunk_by(|a, b| a.instance == b.instance) {
+        let instance = run[0].instance;
+        if previous.is_some_and(|before| before >= instance) {
+            return shared_lines_by_hash(connectors);
+        }
+        previous = Some(instance);
+        if run.len() > 1 {
+            lines.clear();
+            lines.extend(
+                run.iter()
+                    .enumerate()
+                    .map(|(k, c)| (line_of(c), (start + k) as u32)),
+            );
+            lines.sort_unstable();
+            for same in lines.chunk_by(|a, b| a.0 == b.0) {
+                if same.len() > 1 {
+                    for &(_, i) in same {
+                        shared[i as usize] = 1;
+                    }
+                }
+            }
+        }
+        start += run.len();
+    }
+    shared
+}
+
+fn shared_lines_by_hash(connectors: &[SparseConnector]) -> Vec<u8> {
     let key = |c: &SparseConnector| {
-        let along = dimension(c.axis);
-        [
-            c.instance,
-            along as i32,
-            c.origin[(along + 1) % DIMENSIONS],
-            c.origin[(along + 2) % DIMENSIONS],
-        ]
+        let [along, a, b] = line_of(c);
+        [c.instance, along, a, b]
     };
     let mut counts: FxHashMap<[i32; 4], u32> = FxHashMap::default();
     for c in connectors {
@@ -1846,6 +1882,38 @@ mod tests {
             y_plates: 0,
             rot: 0,
         }
+    }
+
+    #[test]
+    fn marks_the_connectors_that_share_a_line_within_one_instance_whatever_order_the_part_lists_them_in(
+    ) {
+        let at = |origin: [i32; 3], axis: u8, instance: i32| SparseConnector {
+            origin,
+            axis,
+            class: PIN,
+            source: 0,
+            status: 0,
+            instance,
+            shape: 0,
+        };
+        let along_z = 4;
+        let grouped = [
+            at([0, 64, 0], POS_X, 0),
+            at([160, 64, 0], NEG_X, 0),
+            at([0, 64, 320], POS_X, 0),
+            at([320, 64, 0], POS_X, 1),
+            at([0, 0, 0], along_z, 1),
+            at([0, 0, 160], along_z + 1, 1),
+        ];
+        let shared = [1, 1, 0, 0, 1, 1];
+        let order = [3, 0, 4, 1, 5, 2];
+        let interleaved: Vec<SparseConnector> = order.iter().map(|&i| grouped[i]).collect();
+
+        assert_eq!(shared_lines(&grouped), shared);
+        assert_eq!(
+            shared_lines(&interleaved),
+            order.iter().map(|&i| shared[i]).collect::<Vec<u8>>()
+        );
     }
 
     #[test]
