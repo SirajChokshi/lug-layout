@@ -12,7 +12,7 @@ export type CanvasCue =
   | "edge-mismatch"
   | "ramp-suggested";
 
-export interface CanvasKeyEntry {
+interface CanvasKeyEntry {
   readonly cue: CanvasCue;
   readonly label: string;
 }

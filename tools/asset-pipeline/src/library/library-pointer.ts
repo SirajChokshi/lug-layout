@@ -8,7 +8,7 @@ import {
 } from "../publication/pinned-publication.ts";
 import { libraryIndexKey, libraryObjectKey, type ObjectReader } from "./ldraw-library.ts";
 
-export const LDRAW_LIBRARY_POINTER = "index/latest.json";
+const LDRAW_LIBRARY_POINTER = "index/latest.json";
 
 const PointerFile = v.strictObject({ current: GithubMirror, previous: v.nullable(GithubMirror) });
 const BundleManifestSource = v.object({ source: GithubMirror });

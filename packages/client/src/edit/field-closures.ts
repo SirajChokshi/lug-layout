@@ -11,7 +11,7 @@ import {
 import type { Pose16 } from "@brr/math";
 import type { DragField, WholeClosureOf } from "./track-drag.ts";
 
-export const MOVE_CLOSURE_WORK = 1024;
+const MOVE_CLOSURE_WORK = 1024;
 export const FRAME_CLOSURE_WORK = 256;
 const UNBOUNDED_CLOSURE_WORK = Number.MAX_SAFE_INTEGER;
 

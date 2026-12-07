@@ -11,7 +11,7 @@ export interface SnapModel {
   readonly under: boolean;
 }
 
-export type RulerSnapKind = "corner" | "edge" | "centre" | "stud" | "point";
+type RulerSnapKind = "corner" | "edge" | "centre" | "stud" | "point";
 
 export interface RulerSnap {
   readonly end: RulerEndV2;

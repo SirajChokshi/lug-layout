@@ -3,8 +3,8 @@ import type { LduRect } from "./plan-region.ts";
 import type { ReachContext } from "./plan-reach.ts";
 import { RECT_STRIDE } from "./rect-cut.ts";
 
-export const REACH_ARC_STEP_LDU = STUD_LDU / 2;
-export const REACH_ARC_MAX_COLUMNS = 512;
+const REACH_ARC_STEP_LDU = STUD_LDU / 2;
+const REACH_ARC_MAX_COLUMNS = 512;
 
 const POINT_FLOATS = 2;
 

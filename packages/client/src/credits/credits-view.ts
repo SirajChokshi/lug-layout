@@ -9,13 +9,13 @@ import type {
 const COMPILED_LOD: BundleLod = "standard";
 const PARTS_STILL_CHECKED = "Parts not listed: its import was still being checked";
 
-export interface CreditedFile {
+interface CreditedFile {
   readonly path: string;
   readonly title: string;
   readonly author: string;
 }
 
-export interface AuthorCredit {
+interface AuthorCredit {
   readonly name: string;
   readonly files: number;
 }
@@ -26,7 +26,7 @@ export interface LicenseGroup {
   readonly files: ReadonlyArray<CreditedFile>;
 }
 
-export interface BundleBuild {
+interface BundleBuild {
   readonly lod: BundleLod;
   readonly bundleVersion: string;
   readonly modified: string;
@@ -46,7 +46,7 @@ export interface SetCredit {
   readonly source: string;
 }
 
-export interface GeneratedModelCredit {
+interface GeneratedModelCredit {
   readonly name: string;
   readonly authors: ReadonlyArray<string>;
   readonly source: string;
@@ -72,7 +72,7 @@ export interface ImportedModelCredit {
   readonly parts: ImportPartCredits | null;
 }
 
-export interface DataSourceCredit {
+interface DataSourceCredit {
   readonly source: string;
   readonly usedFor: ReadonlyArray<string>;
 }
@@ -84,7 +84,7 @@ export interface DataPackageCredit {
   readonly attribution: ReadonlyArray<string>;
 }
 
-export interface CreditCounts {
+interface CreditCounts {
   readonly bundlePartFiles: number;
   readonly creditedPartFiles: number;
   readonly creditedLdrawFiles: number;

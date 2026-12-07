@@ -112,7 +112,7 @@ export interface ModelTrackCounts {
   readonly derived: number;
 }
 
-export interface CrossingRampView {
+interface CrossingRampView {
   readonly part: string;
   readonly title: string;
   readonly count: number;

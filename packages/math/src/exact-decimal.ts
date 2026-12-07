@@ -141,7 +141,3 @@ export function compareExactDecimal(a: ExactDecimal, b: ExactDecimal): -1 | 0 | 
   const difference = scaledTo(a, places) - scaledTo(b, places);
   return difference < 0n ? -1 : difference > 0n ? 1 : 0;
 }
-
-export function exactDecimalEquals(a: ExactDecimal, b: ExactDecimal): boolean {
-  return a.coefficient === b.coefficient && a.places === b.places;
-}

@@ -12,7 +12,7 @@ import {
 } from "./technic-frames.ts";
 
 export type GeneratedKind = "MILS-style module" | "modular" | "small MOC";
-export type Section = "ground" | "edge" | "pins" | "scenery";
+type Section = "ground" | "edge" | "pins" | "scenery";
 
 export interface GeneratedBuild {
   readonly name: string;
@@ -23,7 +23,7 @@ export interface GeneratedBuild {
   readonly collidingAssembly: Assembly;
 }
 
-export interface Block {
+interface Block {
   readonly reference: string;
   readonly minX: number;
   readonly minZ: number;
@@ -35,12 +35,12 @@ export interface Block {
   readonly holes: ReadonlyArray<HoleLine>;
 }
 
-export interface PinBlock {
+interface PinBlock {
   readonly reference: string;
   readonly frame: PinFrame;
 }
 
-export interface ElementColors {
+interface ElementColors {
   readonly opaque: ReadonlyArray<number>;
   readonly translucent: ReadonlyArray<number>;
 }
@@ -61,19 +61,19 @@ export interface PoolCandidate {
   readonly ldrawText: string | null;
 }
 
-export interface ModelNames {
+interface ModelNames {
   readonly file: string;
   readonly title: string;
   readonly sections: Readonly<Record<Section, string>>;
 }
 
-export interface ModuleModel {
+interface ModuleModel {
   readonly names: ModelNames;
   readonly text: string;
   readonly assembly: Assembly;
 }
 
-export interface ModuleFile {
+interface ModuleFile {
   readonly names: ModelNames;
   readonly text: string;
 }
@@ -193,7 +193,7 @@ export class SeededRandom {
   }
 }
 
-export function ldrawBounds(part: ManifestPart): LdrawBounds {
+function ldrawBounds(part: ManifestPart): LdrawBounds {
   const [minX, minY, minZ] = part.bounds.min;
   const [maxX, maxY, maxZ] = part.bounds.max;
   return { min: [minX, -maxY, -maxZ], max: [maxX, -minY, -minZ] };
@@ -1070,7 +1070,7 @@ export function modulePair(pools: BlockPools, seed: number): ModulePair {
   };
 }
 
-export interface TemplateBrick {
+interface TemplateBrick {
   readonly block: Block;
   readonly alongCell: number;
   readonly turn: number;

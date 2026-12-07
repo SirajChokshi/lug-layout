@@ -161,7 +161,7 @@ export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
   | { readonly kind: "missing"; readonly reason: string };
 
-export interface ICatalogAssets {
+interface ICatalogAssets {
   meshProgress(): MeshProgress;
   subscribe(listener: () => void): () => void;
   requestMeshes(partIndices: Iterable<number>): void;
@@ -293,7 +293,7 @@ function noLatticeReason({ refusedConnectorRecords: { length } }: ImportReport):
   return `${NO_LATTICE_REASON}, and ${records} couldn't be read (listed in the import report)`;
 }
 
-export function colorOf(colors: ReadonlyArray<BundleColor>, code: number): BundleColor {
+function colorOf(colors: ReadonlyArray<BundleColor>, code: number): BundleColor {
   const color = colors.find((c) => c.code === code);
   if (!color) throw new Error(`LDConfig has no colour ${code}`);
   return color;

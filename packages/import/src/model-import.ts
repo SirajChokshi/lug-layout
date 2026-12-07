@@ -95,9 +95,9 @@ interface Counted {
   readonly instances: number;
 }
 
-export type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
+type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
 
-export interface InlineDifference {
+interface InlineDifference {
   readonly colorsMatch: boolean;
   readonly inlineColors: ReadonlyArray<number>;
   readonly officialColors: ReadonlyArray<number>;
@@ -106,9 +106,9 @@ export interface InlineDifference {
   readonly weldEpsilonLdu: number;
 }
 
-export type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
+type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
 
-export interface CustomConnectorCounts {
+interface CustomConnectorCounts {
   readonly total: number;
   readonly bySource: Readonly<Record<ConnectorSourceName, number>>;
   readonly unverified: number;
@@ -162,7 +162,7 @@ export type PartResolution =
     })
   | (Counted & { readonly kind: "failed"; readonly message: string });
 
-export interface ColorIssue {
+interface ColorIssue {
   readonly code: number;
   readonly instances: number;
 }
@@ -209,7 +209,7 @@ export interface ImportReport {
   readonly track: ReadonlyArray<TrackPartReport>;
 }
 
-export interface RecordReport {
+interface RecordReport {
   readonly pinnedParts: number;
   readonly bakedFromRecords: number;
   readonly fetched: number;
@@ -217,14 +217,14 @@ export interface RecordReport {
   readonly bytes: number;
 }
 
-export interface ImportedSubmodels extends SubmodelInstances {
+interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
 }
 
 export type CompiledSource = "library-bake" | "import";
 
-export interface CompiledGlb {
+interface CompiledGlb {
   readonly partId: string;
   readonly glb: Uint8Array;
   readonly source: CompiledSource;

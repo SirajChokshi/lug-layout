@@ -9,21 +9,21 @@ import {
 const INITIAL_CHUNK_CAPACITY = 4;
 export const SLOT_LIVE = 1;
 export const SLOT_GROUPED = 2;
-export const SLOT_OWNED = 4;
-export const SLOT_NAMED = 8;
+const SLOT_OWNED = 4;
+const SLOT_NAMED = 8;
 
 export interface PlacementLabels {
   readonly owner?: number;
   readonly name?: string;
 }
 
-export const NO_LABELS: PlacementLabels = {};
+const NO_LABELS: PlacementLabels = {};
 
-export function isOwnerId(owner: number): boolean {
+function isOwnerId(owner: number): boolean {
   return Number.isInteger(owner) && owner >= 0 && owner <= CONTRIBUTOR_ID_MAX;
 }
 
-export function isPlacementName(name: string): boolean {
+function isPlacementName(name: string): boolean {
   return name.trim() === name && name !== "" && name.length <= LABEL_MAX_LENGTH;
 }
 

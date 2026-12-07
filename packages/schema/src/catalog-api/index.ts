@@ -3,9 +3,9 @@ import * as v from "valibot";
 export const RELEASE_ID_HEX_DIGITS = 16;
 export const RELEASE_ID_PATTERN = `[0-9a-f]{${RELEASE_ID_HEX_DIGITS}}`;
 export const MAX_THEME_ID_DIGITS = 9;
-export const MIN_QUERY_CHARACTERS = 3;
+const MIN_QUERY_CHARACTERS = 3;
 export const MIN_PREFIX_LETTERS = 3;
-export const SEARCH_KINDS = ["set", "module", "part"] as const;
+const SEARCH_KINDS = ["set", "module", "part"] as const;
 
 const MAX_QUERY_WORDS = 8;
 const MAX_WORD_LETTERS = 40;
@@ -156,7 +156,7 @@ export const SearchResponse = v.object({
 });
 export type SearchResponse = v.InferOutput<typeof SearchResponse>;
 
-export const InventoryLot = v.object({
+const InventoryLot = v.object({
   part: v.object({ id: v.string(), name: v.string() }),
   color: v.object({
     id: Integer,
@@ -167,15 +167,15 @@ export const InventoryLot = v.object({
   quantity: Count,
   isSpare: v.boolean(),
 });
-export type InventoryLot = v.InferOutput<typeof InventoryLot>;
+type InventoryLot = v.InferOutput<typeof InventoryLot>;
 
-export const InventoryMinifig = v.object({
+const InventoryMinifig = v.object({
   id: v.string(),
   name: v.string(),
   numParts: v.nullable(Count),
   quantity: Count,
 });
-export type InventoryMinifig = v.InferOutput<typeof InventoryMinifig>;
+type InventoryMinifig = v.InferOutput<typeof InventoryMinifig>;
 
 export const InventoryResponse = v.object({
   release: ReleaseId,
@@ -198,11 +198,11 @@ export const ThemePageResponse = v.object({
 });
 export type ThemePageResponse = v.InferOutput<typeof ThemePageResponse>;
 
-export const BUNDLE_MANIFEST_KEY_HEX_DIGITS = 16;
+const BUNDLE_MANIFEST_KEY_HEX_DIGITS = 16;
 export const BUNDLE_MANIFEST_KEY_PATTERN = `[0-9a-f]{${BUNDLE_MANIFEST_KEY_HEX_DIGITS}}`;
 export const BUNDLE_SEARCH_LOD = "standard";
-export const BUNDLE_SEARCH_SECTIONS = ["track", "baseplates", "road", "sets"] as const;
-export const BUNDLE_ITEM_KINDS = ["track", "baseplate", "road-plate", "model"] as const;
+const BUNDLE_SEARCH_SECTIONS = ["track", "baseplates", "road", "sets"] as const;
+const BUNDLE_ITEM_KINDS = ["track", "baseplate", "road-plate", "model"] as const;
 const BUNDLE_SEARCH_LIMIT = { fallback: "20", max: 50 } as const;
 const keyedManifestFile = new RegExp(`^manifest\\.(${BUNDLE_MANIFEST_KEY_PATTERN})\\.json$`, "u");
 
@@ -229,8 +229,8 @@ export type BundleSearchParams = v.InferOutput<typeof BundleSearchParams>;
 export const BundleSearchSection = v.picklist(BUNDLE_SEARCH_SECTIONS);
 export type BundleSearchSection = v.InferOutput<typeof BundleSearchSection>;
 
-export const BundleItemKind = v.picklist(BUNDLE_ITEM_KINDS);
-export type BundleItemKind = v.InferOutput<typeof BundleItemKind>;
+const BundleItemKind = v.picklist(BUNDLE_ITEM_KINDS);
+type BundleItemKind = v.InferOutput<typeof BundleItemKind>;
 
 export const BundleSearchHit = v.object({
   id: v.string(),

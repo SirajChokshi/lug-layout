@@ -44,7 +44,7 @@ const Y = 1;
 const Z = 2;
 const NOTHING_PRODUCED: ReadonlyArray<number> = [];
 
-export interface PierSite {
+interface PierSite {
   readonly x: number;
   readonly z: number;
   readonly rot: number;
@@ -65,7 +65,7 @@ function topStuds(pier: Placeable): ReadonlyArray<readonly [number, number]> {
   return studs;
 }
 
-export function pierTopLdu(pier: Placeable): number | null {
+function pierTopLdu(pier: Placeable): number | null {
   const { onLattice, baseLdu } = pier.studLattice;
   let top: number | null = null;
   for (let s = 0; s < onLattice.length; s++) {
@@ -115,7 +115,7 @@ function bestFirst(sites: Iterable<RankedSite>): ReadonlyArray<PierSite> {
   return [...sites].toSorted(ranked).map(({ x, z, rot, mates }) => ({ x, z, rot, mates }));
 }
 
-export function flatPierSites(
+function flatPierSites(
   pier: Placeable,
   points: Float64Array,
   centreX: number,
@@ -161,7 +161,7 @@ function pointsUnder(
   return under;
 }
 
-export function pierSites(
+function pierSites(
   pier: Placeable,
   antiStuds: Int32Array,
   centreX: number,

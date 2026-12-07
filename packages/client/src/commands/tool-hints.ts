@@ -55,7 +55,7 @@ import type { NoteToolKind } from "../notes/note-tool.ts";
 import type { SmartSkip } from "../edit/track-drag.ts";
 import { commandEnabled, commandSpec, type CommandId } from "./editor-commands.ts";
 
-export type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
+type ToolTone = "idle" | "select" | "place" | "track" | "play" | "caution" | "warn";
 
 export type ToolHint =
   | { readonly kind: "key"; readonly command: CommandId; readonly text: string }
@@ -163,7 +163,7 @@ const PICK_TEXT: Readonly<Record<SelectKinds, string>> = {
   models: "Picking only models",
 };
 
-export function selectionFilterText(filter: SelectionFilter): string | null {
+function selectionFilterText(filter: SelectionFilter): string | null {
   const parts = [
     PICK_TEXT[filter.kinds],
     filter.shape === "side" ? "drag from a line toward the side to take" : "",
@@ -588,7 +588,7 @@ function inLineText({ straights, leftoverStuds, straightStuds }: InLineGap): str
   return `${studCount(leftoverStuds)} more than ${whole}, and ${straight}`;
 }
 
-export function unjoinedText(unjoined: UnjoinedEndView): string {
+function unjoinedText(unjoined: UnjoinedEndView): string {
   const { inLine } = unjoined;
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${studCount(inLine.studs)} ahead in line: ${inLineText(inLine)}`;

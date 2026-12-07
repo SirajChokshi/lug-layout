@@ -43,7 +43,7 @@ export function inheritBodyGeometry(part: PartAsset): BufferGeometry | undefined
   return group ? geometry(part.mesh.positions, part.mesh.normals, group.indices) : undefined;
 }
 
-export type PartStuds = Pick<PartShapeAsset, "studPrimitiveIndex" | "studColors" | "studMatrices">;
+type PartStuds = Pick<PartShapeAsset, "studPrimitiveIndex" | "studColors" | "studMatrices">;
 
 function placedStud(primitive: MeshArrays, studs: PartStuds, stud: number): MeshArrays {
   const m = studs.studMatrices.subarray(

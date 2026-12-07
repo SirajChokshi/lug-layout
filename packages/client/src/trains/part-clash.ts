@@ -59,12 +59,7 @@ export function growBounds(out: Float64Array, box: ArrayLike<number>, at: number
   }
 }
 
-export function boundsMeet(
-  a: ArrayLike<number>,
-  aAt: number,
-  b: ArrayLike<number>,
-  bAt: number,
-): boolean {
+function boundsMeet(a: ArrayLike<number>, aAt: number, b: ArrayLike<number>, bAt: number): boolean {
   for (let axis = 0; axis < AXES; axis++) {
     if ((a[aAt + MAX + axis] ?? 0) <= (b[bAt + axis] ?? 0)) return false;
     if ((b[bAt + MAX + axis] ?? 0) <= (a[aAt + axis] ?? 0)) return false;

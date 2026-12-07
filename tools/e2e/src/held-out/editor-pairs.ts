@@ -9,7 +9,7 @@ import type {
   PlacementMode,
 } from "@brr/client";
 import { distinctJoints } from "@brr/client/placement-hover";
-import { collisions, translated, type Assembly, type AssemblyPart } from "./assembly.ts";
+import { type Assembly, type AssemblyPart } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
 import {
   jointsAbove,
@@ -485,23 +485,6 @@ function overlapsHit(part: AssemblyPart, origin: Vec3, box: HitBox): boolean {
   );
 }
 
-export interface PosedPair {
-  readonly placed: PosedAssembly;
-  readonly held: PosedAssembly;
-}
-
-function inFrameOf(base: PosedAssembly, other: PosedAssembly): Assembly {
-  return translated(other.parts, [
-    other.origin[0] - base.origin[0],
-    base.origin[1] - other.origin[1],
-    base.origin[2] - other.origin[2],
-  ]);
-}
-
-export function partsCollide({ placed, held }: PosedPair): boolean {
-  return collisions(placed.parts, inFrameOf(placed, held)) > 0;
-}
-
 export function hitIsReal(
   hit: HoverRefusalHit | null,
   placedItem: string,
@@ -523,7 +506,7 @@ export function hitIsReal(
   );
 }
 
-export interface SweepOffset {
+interface SweepOffset {
   readonly along: number;
   readonly across: number;
 }
@@ -535,7 +518,7 @@ const ONE_STUD_ALONG: SweepOffset = { along: 1, across: 0 };
 const ONE_STUD_BACK_ALONG: SweepOffset = { along: -1, across: 0 };
 const NO_NEIGHBOURHOOD: AssistNeighbourhood = { ldu: 0, cells: 0, plates: 0 };
 
-export function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<SweepOffset> {
+function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<SweepOffset> {
   const outer = reachCells + 1;
   const offsets = new Map<string, SweepOffset>();
   const add = (along: number, across: number): void => {

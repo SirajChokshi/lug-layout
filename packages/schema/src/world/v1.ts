@@ -121,7 +121,7 @@ export const ConsistPieceV1 = v.variant("on", [LaidPieceV1, CarriedPieceV1], (is
 );
 export type ConsistPieceV1 = v.InferOutput<typeof ConsistPieceV1>;
 
-export const CoupledVehicleV1 = v.strictObject(
+const CoupledVehicleV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
@@ -129,7 +129,7 @@ export const CoupledVehicleV1 = v.strictObject(
   },
   strictMessage,
 );
-export type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
+type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
 
 export const ConsistRecordV1 = v.strictObject(
   {
@@ -147,7 +147,7 @@ export const ConsistRecordV1 = v.strictObject(
 );
 export type ConsistRecordV1 = v.InferOutput<typeof ConsistRecordV1>;
 
-export const ConsistListV1 = v.exactOptional(
+const ConsistListV1 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV1), v.minLength(1, "is empty: leave it out instead")),
 );
 
@@ -263,7 +263,7 @@ function untaggedPiece(piece: TrackRecordV1): TrackRecordV1 {
   };
 }
 
-export function worldShardV1(
+function worldShardV1(
   superChunk: SuperChunk,
   placements: ReadonlyArray<PlacementRecordV1>,
   track: ReadonlyArray<TrackRecordV1>,

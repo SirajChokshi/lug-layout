@@ -6,43 +6,26 @@ export {
   PLACEMENT_MISMATCHED,
   RoadNetwork,
   closesRoadEdge,
-  placedCells,
   roadwayCells,
-  type RoadCellStatus,
   type RoadEdgeSegment,
   type RoadFitSource,
   type RoadJoinReport,
   type RoadPlacement,
-  type RoadSide,
   type RoadSurface,
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
 export {
-  NAMED_PARTNERS,
   NOTHING_BESIDE,
   RoadMeeting,
   UNNAMED_PARTNER,
   type RoadSurroundings,
 } from "./road-meeting.ts";
-export {
-  NO_LABELS,
-  SLOT_LIVE,
-  World,
-  groupAt,
-  isLayerId,
-  isPlacementName,
-  ownerAt,
-  type ChunkView,
-  type PlacementHandle,
-  type PlacementLabels,
-} from "./world.ts";
+export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,
   labelsOf,
   layOnLayer,
-  type AppliedChange,
-  type AppliedConsistChange,
   type AppliedEdit,
   type AppliedGroupChange,
   type ConsistRef,
@@ -57,7 +40,6 @@ export {
   type PlacementRef,
   type PlacementRequest,
   type PoseChange,
-  type PlacementTags,
   type TaggedPose,
   type TrackChange,
   type TrackPieceAt,
@@ -66,7 +48,6 @@ export {
   attachedEnds,
   followPlacements,
   modelEnd,
-  namesPlacement,
   noteAt,
   rulerEndPoint,
   rulerSpan,
@@ -82,19 +63,11 @@ export {
   type NoteState,
   type PlacementMove,
 } from "./notes/note-state.ts";
-export { SavedNoteShards, type NoteShardChange } from "./notes/saved-note-shards.ts";
-export {
-  NO_SNAP_MODEL,
-  snapRulerEnd,
-  type RulerSnap,
-  type RulerSnapKind,
-  type SnapModel,
-} from "./notes/ruler-snap.ts";
+export { SavedNoteShards } from "./notes/saved-note-shards.ts";
+export { snapRulerEnd, type RulerSnap, type SnapModel } from "./notes/ruler-snap.ts";
 export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
-  DEFAULT_NOTES_LAYER_NAME,
   LayerTable,
-  type CreatedLayer,
   type LayerAction,
   type LayerChange,
   type LayerPatch,
@@ -105,7 +78,6 @@ export {
   relabellingChange,
   ungroupingChange,
   type GroupAction,
-  type GroupLabels,
   type GroupMembers,
   type GroupRetag,
   type GroupTableChange,
@@ -116,7 +88,6 @@ export {
   ConsistLayout,
   consistPoseProblem,
   sameCarrier,
-  type CarriedPieceRef,
   type CarrierPose,
   type ConsistAnchor,
   type ConsistPose,
@@ -131,13 +102,11 @@ export {
   SPOT_EDGE,
   SPOT_OFFSET,
 } from "./rail/rail-network.ts";
-export { runningGearSpanProblem, type RunningGearSpan } from "./running-gear-span.ts";
+export { runningGearSpanProblem } from "./running-gear-span.ts";
 export {
   pointOnSegment,
   placeSegments,
-  reversedSegments,
   segmentsEnd,
-  wrapAngle,
   type PlacedSegment,
   type PlanPose,
   type SimPathSegment,
@@ -146,22 +115,17 @@ export {
   backwardEdge,
   buildSimTrack,
   forwardEdge,
-  LEVEL_TRACK,
   trackLift,
   trackPoint,
-  type BuiltSimTrack,
   type SimRoute,
   type SimTrack,
-  type SimTrackInput,
   type TrackLift,
 } from "./rail/sim-track.ts";
 export { placementLift, rampShear, type RampShear } from "./track/ramp-lift.ts";
 export { simTrackFromGraph, type TrackGraphTopology } from "./rail/graph-track.ts";
 export {
   GEOMETRY_FIELDS,
-  PIVOT_POINT_FLOATS,
   RunningGearPoser,
-  VEHICLE_LIFT_START,
   VEHICLE_POSE_FLOATS,
   packGeometry,
   packSpecOnlyGeometry,
@@ -174,24 +138,11 @@ export {
   type PathSampler,
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
-export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
+export { pierCourses } from "./track/pier-courses.ts";
 export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
-export {
-  INT8_MAX,
-  TrackLayout,
-  type TrackEndRef,
-  type TrackPieceSpec,
-  type TrackRoute,
-} from "./track/track-layout.ts";
-export {
-  NO_EDGE,
-  NO_END,
-  NO_SWITCH,
-  TrackGraph,
-  type CoincidentEndsIssue,
-  type TrackGraphIssue,
-} from "./track/track-graph.ts";
+export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
+export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
@@ -205,7 +156,6 @@ export {
   straightThrough,
   trackInsertions,
   type InsertionEnds,
-  type StraightThrough,
   type TrackInsertion,
 } from "./track/track-insertion.ts";
 export {
@@ -224,7 +174,6 @@ export {
   passingSidingBlueprint,
   reversingLoopBlueprint,
   turnoutOf,
-  type Crossing,
   type RouteEnds,
   type Turnout,
 } from "./track/track-blueprints.ts";
@@ -232,14 +181,12 @@ export {
   NO_REVERSING_SECTIONS,
   ReversingSectionFinder,
   ReversingSections,
-  type ReversingTopology,
 } from "./track/reversing-sections.ts";
-export { SidingEndFinder, type SidingTopology } from "./track/siding-ends.ts";
+export { SidingEndFinder } from "./track/siding-ends.ts";
 export {
   NEAR_MISS_RADIUS_LDU,
   WORLD_TRACK_FRAME,
   endGaps,
-  trackEndsJoin,
   type EndGap,
   type TrackEnd,
   type TrackFrame,
@@ -266,44 +213,20 @@ export {
   type PlanAisle,
   type PlanArea,
   type PlanFootprint,
-  type PlanObstacle,
   type PlanRegion,
   type PlanState,
   type PlanTable,
   type PlanVenue,
   type PieceBox,
-  type StudRect,
   type TablePair,
   type TableType,
   type VenueItems,
   type VenueList,
 } from "./plan/plan-region.ts";
-export {
-  joinedTables,
-  tableJoints,
-  topOfEachTable,
-  withTablesJoined,
-  withoutTable,
-  type TableJoint,
-} from "./plan/table-tops.ts";
-export {
-  EndMarks,
-  MARK_CONTINUES,
-  MARK_DEAD_END,
-  NO_MARK,
-  markedEnds,
-  withEndMarked,
-  type TrackEndPoint,
-} from "./plan/marked-ends.ts";
-export { REACH_ARC_STEP_LDU, reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
-export {
-  LoopMarks,
-  NO_LOOP,
-  isolatedLoops,
-  loopKey,
-  withLoopIsolated,
-  type ReversingLoop,
-} from "./plan/isolated-loops.ts";
+export { tableJoints, withTablesJoined, withoutTable, type TableJoint } from "./plan/table-tops.ts";
+export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-ends.ts";
+export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
+export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
 export {
   freeTableName,
   lowestFreeTableNumber,
@@ -317,7 +240,6 @@ export {
   withTypeKept,
   type TableNeeds,
   type TableTurn,
-  type TableTypeNeed,
   type UntypedTableNeed,
 } from "./plan/table-library.ts";
 export {
@@ -328,15 +250,11 @@ export {
   BOX_MIN_Y,
   BOX_MIN_Z,
   BOX_STRIDE,
-  bomMappingIssues,
   boundsMeetSeam,
   checkPlan,
   CoverageScratch,
-  coverageContext,
-  placementInRegion,
   placementInside,
   heldPlanFacts,
-  placementIssueCount,
   placementIssues,
   placementKeyText,
   regionContext,
@@ -346,7 +264,6 @@ export {
   uncheckedPlan,
   uncoveredPieces,
   UNDECIDED,
-  type CoverageContext,
   type IssueSeverity,
   type PlacementKey,
   type PlanCheck,
@@ -355,7 +272,6 @@ export {
   type CarriedTrack,
   type HeldPlanFacts,
   type ConnectionCheck,
-  type PlateClearance,
   type PlanRegionContext,
   type PlanRuleId,
   type TableTop,
@@ -369,13 +285,11 @@ export {
   LABEL_NUMBERED,
   MODEL_SEGMENT,
   NO_ROW,
-  PlanRows,
-  RowList,
   TRACK_SEGMENT,
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
-export { pointInRoom, unloadedIssue, type UnloadedPoint } from "./plan/unloaded-placements.ts";
+export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export { PlanEvaluation, type MarkedEndCounts, type PlateHeights } from "./plan/plan-evaluation.ts";
 export { RECT_FLOATS, type PlanShape } from "./plan/plan-shape.ts";
 export { ALONG_X, ALONG_Z } from "./plan/plan-table-edges.ts";
@@ -408,7 +322,7 @@ export {
   emptyFacts,
   type PlacementFacts,
 } from "./plan/plan-facts.ts";
-export { disksCover, type ReachContext } from "./plan/plan-reach.ts";
+export { type ReachContext } from "./plan/plan-reach.ts";
 export {
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
@@ -420,21 +334,13 @@ export {
   TrackIssueRows,
   planPointText,
 } from "./plan/track-issue-rows.ts";
-export {
-  drawingKit,
-  MAX_TURN_CURVES,
-  type DrawingKit,
-  type DrawingKitResult,
-  type TurnSign,
-} from "./track/drawing-kit.ts";
+export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {
   advance,
-  connectorPose,
   continuingExit,
   continuingMove,
   freePlacement,
   layMoves,
-  seatsOnStuds,
   trackMove,
   type PlacedPiece,
   type TrackMove,
@@ -454,17 +360,9 @@ export {
   type ClosureJob,
   type ResumableClearClosure,
   solveClosure,
-  UNLIMITED_BUDGET,
   type ClosureResult,
-  type SearchBudget,
 } from "./track/closure.ts";
-export {
-  clearClosure,
-  shortClearClosure,
-  type ClearClosureResult,
-  type ClosureSite,
-  type SupportSite,
-} from "./track/clear-closure.ts";
+export { shortClearClosure, type ClosureSite, type SupportSite } from "./track/clear-closure.ts";
 export { KernelClearClosure } from "./track/kernel-clear-closure.ts";
 export { KitOutlines, type MoveFrame } from "./track/kit-outlines.ts";
 export {
@@ -484,9 +382,7 @@ export {
   StrokeRouter,
   type FollowedRun,
   type StrokeGoal,
-  type StrokeJoin,
   type StrokeSite,
-  type StudlessScan,
 } from "./track/stroke-router.ts";
 export {
   NO_OBSTACLE,
@@ -502,16 +398,13 @@ export {
   placedOutlineInto,
   poseLdu,
   rotateOutline,
-  rotateOutlineInto,
   rotateOutlineOffsetInto,
   studlessTopBlocker,
   studlessTopOf,
   type PlacementFrame,
-  type TrackOutlineSource,
 } from "./track/track-clearance.ts";
 export {
   FOOTPRINT_FLOATS,
-  HEADING_FOOTPRINT_FLOATS,
   convexHull,
   headingFootprints,
   planHull,
@@ -525,17 +418,8 @@ export {
   withoutUnresolved,
   worldPlacements,
   type PlacementTarget,
-  type ResolvableShards,
-  type ShardChange,
 } from "./world-shards.ts";
-export {
-  BomCounter,
-  byPartThenColor,
-  PartTally,
-  type BomLine,
-  type PartSink,
-} from "./bom/bom-counter.ts";
-export { ChunkQueryCache } from "./chunk-query-cache.ts";
+export { BomCounter, PartTally, type BomLine, type PartSink } from "./bom/bom-counter.ts";
 export {
   countPlacements,
   PlacedCounts,
@@ -544,32 +428,17 @@ export {
   type PlacementRegion,
 } from "./bom/count-placements.ts";
 export {
-  INHERITED_COLOR,
   catalogOf,
   resolveLines,
   toCatalog,
   type CatalogBom,
   type StickerFold,
-  type CatalogLine,
   type CatalogSystem,
-  type ColorCrosswalkEntry,
   type Crosswalk,
-  type MissingMapping,
-  type PartComponent,
-  type PartCrosswalkEntry,
   type ResolvedLine,
-  type ThirdPartyLine,
   type UnmappedLine,
 } from "./bom/catalog-ids.ts";
-export {
-  realElementsOf,
-  type CheckedElement,
-  type MappedElement,
-  type RealElements,
-  type RealElementsLevel,
-  type UnverifiableElement,
-  type UnverifiableReason,
-} from "./bom/real-elements.ts";
+export { realElementsOf, type RealElements } from "./bom/real-elements.ts";
 export {
   brickLinkWantedListXml,
   plainBomCsv,
@@ -581,11 +450,7 @@ export {
   ownVsBuy,
   readOwnedPartsCsv,
   type OwnBuyLine,
-  type OwnedPart,
   type OwnedParts,
-  type OwnedPartsRead,
-  type OwnVsBuy,
-  type RejectedRow,
   type UnknownOwnedPart,
 } from "./bom/owned-parts.ts";
 export {
@@ -597,20 +462,15 @@ export {
   AXIS_POS_Y,
   AXIS_POS_Z,
   ConnectorTable,
-  connectorOriginLdu,
   GENDER_FEMALE,
   GENDER_MALE,
   SOURCE_INFERRED,
-  SOURCE_PATCH,
-  SOURCE_PRIMITIVE,
   SOURCE_SHADOW,
   axisDimension,
   axisSign,
   oppositeAxis,
-  STATUS_UNVERIFIED,
   STATUS_VERIFIED,
 } from "./connect/connector-table.ts";
-export type { ConnectorColumns } from "./connect/connector-columns.ts";
 export {
   CAP_FAR,
   CAP_ROOT,
@@ -621,10 +481,9 @@ export {
   SECTION_FLARE_JOINS_PREVIOUS,
   SECTION_MALE_FINGER,
   SECTION_FEMALE_FINGER,
-  NO_GROUP,
   SnapShapes,
 } from "./connect/snap-shapes.ts";
-export { SnapMating, type MateFreedom } from "./connect/mating.ts";
+export { SnapMating } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
@@ -637,22 +496,12 @@ export {
   REGION_MIN_Y,
   REGION_MIN_Z,
 } from "./connect/model-connectors.ts";
-export { SideConnectors, type PlanCells } from "./connect/side-connectors.ts";
+export { SideConnectors } from "./connect/side-connectors.ts";
 export { rotatedAxis } from "./connect/lattice-frame.ts";
 export {
-  MATE_PASS_MODEL,
-  MATE_PASS_PART,
-  MATE_PASS_SUBMODEL,
-  MatePairs,
-  type MatePass,
-} from "./connect/mate-pairs.ts";
-export {
   ALL_COORDINATES,
-  IDENTIFICATION_RESIDUAL_LDU,
   IdentifiedPoint,
   MODEL_ROOT,
-  NO_FRAME,
-  SubmodelFrames,
   TRANSFORM_FLOATS,
   coordinatesAcross,
   identifyDirection,
@@ -675,7 +524,7 @@ export {
   NO_SHAPE,
 } from "./connect/mate-report.ts";
 export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
-export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
+export { ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
@@ -698,27 +547,12 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
-  MAX_CANDIDATES,
   NO_ANCHOR,
   NO_TARGET,
   type LayoutExportName,
   type LayoutExports,
-  type KernelCompletion,
-  type KernelJoin,
-  type KernelPose,
   type KernelHeld,
-  type KernelClosureBegin,
-  type KernelClosureStatus,
-  type KernelHeldPart,
-  type KernelKit,
-  type KernelKitFrame,
-  type KernelProposals,
-  type KernelRegion,
   type LayoutPluginInfo,
-  type MateClassTables,
-  type PartLoad,
-  type Placing,
-  type PluginLoad,
   type SnapAim,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
@@ -728,7 +562,6 @@ export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
-  TECHNIC_BOX_FLOATS,
   TECHNIC_WAIVER_INTS,
   firstOtherAxis,
   modelTechnic,
@@ -738,7 +571,6 @@ export {
   technicScratch,
   PosedTechnicBuffer,
   type PosedTechnic,
-  type TechnicColumns,
   type TechnicSet,
 } from "./technic-fit.ts";
 export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
@@ -750,14 +582,11 @@ export {
   HEIGHT_BOX_INTS,
   NO_OVERLAP,
   NO_PART_INSTANCE,
-  firstOverlap,
   firstOverlapFrom,
   overlapsAt,
   type CellParts,
   type CellVolumes,
   type OverlapHit,
-  type OwnerFilter,
-  type OwnerSkip,
   type PairExcuse,
   type VolumeHit,
 } from "./volume-index.ts";
@@ -774,16 +603,10 @@ export {
   type PartSolid,
   type StudSolid,
 } from "./solid-contact.ts";
-export {
-  PlacedOutline,
-  type AxisEdge,
-  type OutlinePoint,
-  type OutlineRing,
-} from "./plan/placed-outline.ts";
+export { PlacedOutline, type OutlineRing } from "./plan/placed-outline.ts";
 export { OutlineEdges, TrackOutline } from "./plan/track-outline.ts";
 export {
   LevelCrossings,
-  RoadSurfaceCells,
   levelCrossings,
   type CrossingTrack,
   type LevelCrossing,

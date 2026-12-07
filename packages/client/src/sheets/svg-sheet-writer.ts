@@ -44,7 +44,7 @@ function xmlCharacters(content: string): string {
     .join("");
 }
 
-export function svgNumber(value: number): string {
+function svgNumber(value: number): string {
   if (!Number.isFinite(value)) throw new RangeError(`a sheet can't hold ${value}`);
   const rounded = Math.round(value * DECIMALS) / DECIMALS;
   return String(rounded === 0 ? 0 : rounded);

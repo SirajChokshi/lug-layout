@@ -17,7 +17,7 @@ export interface HotbarUse {
   readonly pick: string;
 }
 
-export interface HotbarSlot extends HotbarUse {
+interface HotbarSlot extends HotbarUse {
   readonly lastUsed: number;
   readonly pinned: boolean;
 }

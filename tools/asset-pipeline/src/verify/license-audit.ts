@@ -22,9 +22,9 @@ const MOVED_PREFIX = "~Moved to ";
 const SNAP_PREFIX = "SNAP_";
 const TRAIN_TRACK_SNAP_GROUP = "[group=traintrk]";
 
-export type PartStatus = "officialCA" | "notShippable" | "absent";
+type PartStatus = "officialCA" | "notShippable" | "absent";
 
-export interface HeaderSnapshot {
+interface HeaderSnapshot {
   readonly title: string;
   readonly author: string;
   readonly ldrawOrg: string;
@@ -33,7 +33,7 @@ export interface HeaderSnapshot {
   readonly movedTo: string | null;
 }
 
-export interface LdcadCoverage {
+interface LdcadCoverage {
   readonly patchedFiles: ReadonlyArray<string>;
   readonly trainTrackSnapLines: number;
   readonly studPrimitiveOnly: boolean;
@@ -58,7 +58,7 @@ export interface ClosureLicenses {
   readonly unofficial: ReadonlyArray<string>;
 }
 
-export function isCaLicense(license: string): boolean {
+function isCaLicense(license: string): boolean {
   return CA_LICENSE_LINES.includes(license);
 }
 
@@ -96,7 +96,7 @@ function ldcadCoverage(shadow: LdrawLibrary, files: ReadonlySet<string>): LdcadC
   };
 }
 
-export function auditPart(
+function auditPart(
   library: LdrawLibrary,
   shadow: LdrawLibrary,
   group: string,

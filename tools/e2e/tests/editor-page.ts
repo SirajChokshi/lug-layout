@@ -189,7 +189,7 @@ export interface TrackRoute {
   readonly to: TrackEnd;
 }
 
-export interface CrossingRamp {
+interface CrossingRamp {
   readonly part: string;
   readonly x: number;
   readonly y: number;
@@ -205,7 +205,7 @@ export interface LevelCrossing {
   readonly ramps: ReadonlyArray<CrossingRamp>;
 }
 
-export interface DumpedMateCount extends Omit<HoverMateCount, "jointIds"> {
+interface DumpedMateCount extends Omit<HoverMateCount, "jointIds"> {
   readonly jointIds: ReadonlyArray<number>;
 }
 

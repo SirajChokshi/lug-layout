@@ -87,7 +87,7 @@ function rowsOf<const TRow extends v.GenericSchema>(
   return decodedOrThrow(decode(v.array(row), result?.results ?? []), label);
 }
 
-export function ftsMatchExpression(tokens: ReadonlyArray<string>): string {
+function ftsMatchExpression(tokens: ReadonlyArray<string>): string {
   return tokens
     .map((token, index) => {
       const phrase = `"${token.replaceAll('"', '""')}"`;

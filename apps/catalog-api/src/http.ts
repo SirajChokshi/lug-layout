@@ -5,7 +5,7 @@ export const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 export const POINTER_CACHE = "public, max-age=60";
 export const CLIENT_ERROR_CACHE = "public, max-age=300";
 export const NO_STORE = "no-store";
-export const RATE_LIMIT_RETRY_SECONDS = 60;
+const RATE_LIMIT_RETRY_SECONDS = 60;
 
 export interface D1Cost {
   readonly durationMs: number;

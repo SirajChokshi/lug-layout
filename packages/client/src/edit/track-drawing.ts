@@ -296,7 +296,7 @@ type PieceFrame = Pick<PlacementPose, "x" | "z" | "rot" | "yPlates">;
 
 const ORIGIN_FRAME: PieceFrame = { x: 0, z: 0, rot: 0, yPlates: 0 };
 
-export function brushVariantKey(brush: string, color: number): string {
+function brushVariantKey(brush: string, color: number): string {
   return `${brush}${BRUSH_COLOR_MARK}${color}`;
 }
 
@@ -602,7 +602,7 @@ export interface LatticeStudSet {
   readonly box: WorldBox;
 }
 
-export interface LaidEndSet {
+interface LaidEndSet {
   readonly kind: "ends";
   readonly key: string;
   readonly ends: ReadonlyArray<TrackEnd>;
@@ -870,7 +870,7 @@ export interface LoopPlan {
   readonly change: TrackChange;
 }
 
-export interface LoopPartCount {
+interface LoopPartCount {
   readonly part: string;
   readonly title: string;
   readonly count: number;
@@ -1206,7 +1206,7 @@ function latticePose(latticeX: number, latticeZ: number, heading: number): Pose1
   );
 }
 
-export const TRACK_BLUEPRINTS = [
+const TRACK_BLUEPRINTS = [
   "oval",
   "double-oval",
   "passing-siding",
@@ -1419,7 +1419,7 @@ function framedOutlineInto(
   return placed;
 }
 
-export function trackChunkKey(chunkX: number, chunkZ: number): number {
+function trackChunkKey(chunkX: number, chunkZ: number): number {
   return -1 - chunkKey(chunkX, chunkZ);
 }
 

@@ -67,7 +67,7 @@ export type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "
 
 export type InputMode = "edit" | "play" | "overlay";
 
-export interface Marquee {
+interface Marquee {
   readonly left: number;
   readonly top: number;
   readonly width: number;
@@ -76,7 +76,7 @@ export interface Marquee {
 
 export type CanvasCursor = "pick" | "aim" | null;
 
-export type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
+type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
 
 export interface InputSnapshot {
   readonly cursor: CanvasCursor;

@@ -9,7 +9,7 @@ import {
 } from "./crate-graph.ts";
 
 export const TREE_EDGES = "normal,build";
-export const BUILDER_TARGETS = [
+const BUILDER_TARGETS = [
   "x86_64-unknown-linux-gnu",
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",

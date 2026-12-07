@@ -15,7 +15,7 @@ export const ANY_SELECTION: SelectionFilter = { kinds: "everything", layer: null
 
 export type BoxRule = "inside" | "touching" | "side";
 
-export type CutAxis = "x" | "z";
+type CutAxis = "x" | "z";
 
 export interface CutSide {
   readonly axis: CutAxis;

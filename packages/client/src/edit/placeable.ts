@@ -32,7 +32,7 @@ import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { roadCells } from "./road-surface.ts";
 
-export type PlaceableKind = "baseplate" | "road-plate" | "model";
+type PlaceableKind = "baseplate" | "road-plate" | "model";
 
 export type PlaceablePartCells = ModelPartCells & CellParts;
 
@@ -53,7 +53,7 @@ export interface PlaceableCells {
   readonly heightPlates: number;
 }
 
-export interface StudLattice {
+interface StudLattice {
   readonly onLattice: Uint8Array;
   readonly cellX: Int32Array;
   readonly cellZ: Int32Array;
@@ -89,7 +89,7 @@ export interface Placeable {
   readonly restDipLdu: number;
 }
 
-export type RestVoters = "footing" | "uprightStuds";
+type RestVoters = "footing" | "uprightStuds";
 
 export interface RestTie {
   readonly voters: RestVoters;
@@ -345,11 +345,11 @@ function footprintBounds(cells: ModelCells): PlanBounds | null {
   };
 }
 
-export function phaseShift(phase: number): number {
+function phaseShift(phase: number): number {
   return HALF_STUD_LDU - phase;
 }
 
-export function pivotOnStudCorner(centre: number): number {
+function pivotOnStudCorner(centre: number): number {
   return Math.round(centre / STUD_LDU) * STUD_LDU;
 }
 
@@ -604,11 +604,7 @@ function restHeight(
     : restOnUprightStuds(cells, uprightStudOffsets(transforms, parts));
 }
 
-export function modelFrameShift(
-  lattice: PartModelLattice,
-  cells: ModelCells,
-  restingOn: number,
-): Vec3 {
+function modelFrameShift(lattice: PartModelLattice, cells: ModelCells, restingOn: number): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
   const plan = footprintBounds(cells) ?? {
@@ -647,7 +643,7 @@ function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelIn
   return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
 }
 
-export function restPlaneSixteenths(dipLdu: number, ldu: number): number {
+function restPlaneSixteenths(dipLdu: number, ldu: number): number {
   return Math.round((ldu + dipLdu / 2) * SIXTEENTHS_PER_LDU);
 }
 

@@ -19,10 +19,10 @@ export const CURRENT_RELEASE_TABLE = "catalog_current";
 export const SET_KIND = 0;
 export const MODULE_KIND = 1;
 
-export const FTS_TOKENIZER = "unicode61 remove_diacritics 2";
+const FTS_TOKENIZER = "unicode61 remove_diacritics 2";
 export const SET_KIND_TOKEN = "set";
 export const MODULE_KIND_TOKEN = "module";
-export const SETS_FTS_RANK = "bm25(1.0, 1.0, 0.0)";
+const SETS_FTS_RANK = "bm25(1.0, 1.0, 0.0)";
 export const THEME_COUNT_COLUMNS: ReadonlyArray<string> = ["set_count", "module_count"];
 
 type NotNullSql<Type extends string> = `${Type} NOT NULL${string}` | `${Type} PRIMARY KEY${string}`;

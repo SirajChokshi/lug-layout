@@ -1,6 +1,6 @@
 import type { ILinkProgress } from "@brr/catalog";
 
-export const BUNDLE_WAIT_NOTICE_MS = 10_000;
+const BUNDLE_WAIT_NOTICE_MS = 10_000;
 const FIRST_RETRY_MS = 2_000;
 const RETRY_CAP_MS = 60_000;
 

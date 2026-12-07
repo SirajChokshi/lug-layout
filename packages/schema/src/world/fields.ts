@@ -17,14 +17,14 @@ import { decode, type Decoded, type Issue } from "../decode/index.ts";
 export const WORLD_FORMAT = "brr.world";
 export const SHARD_FORMAT = "brr.shard";
 export const NOTE_SHARD_FORMAT = "brr.notes";
-export const WORLD_SCHEMA_VERSION = 3;
-export const WORLD_SCHEMA_VERSIONS = [1, 2, WORLD_SCHEMA_VERSION] as const;
+const WORLD_SCHEMA_VERSION = 3;
+const WORLD_SCHEMA_VERSIONS = [1, 2, WORLD_SCHEMA_VERSION] as const;
 export type WorldSchemaVersion = (typeof WORLD_SCHEMA_VERSIONS)[number];
 export const SUPER_CHUNK_CHUNKS = 8;
 export const MANIFEST_FILE = "manifest.json";
 export const CREDITS_FILE = "CREDITS.txt";
-export const SHARD_DIRECTORY = "shards/";
-export const NOTE_SHARD_DIRECTORY = "notes/";
+const SHARD_DIRECTORY = "shards/";
+const NOTE_SHARD_DIRECTORY = "notes/";
 export const IMPORT_DIRECTORY = "imports/";
 export const IMPORT_REF_PREFIX = "import:";
 

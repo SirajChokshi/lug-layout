@@ -17,7 +17,7 @@ import type { ObstacleModels } from "../trains/rail-yard.ts";
 import type { RailTrack } from "../trains/rail-track.ts";
 import type { PlayModel } from "./play-models.ts";
 
-export interface PlayConsist {
+interface PlayConsist {
   readonly vehicles: ReadonlyArray<ConsistVehicle>;
   readonly vehicleModels: ReadonlyArray<PlayModel>;
 }

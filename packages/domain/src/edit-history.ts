@@ -99,7 +99,7 @@ export interface PlacementPose {
   readonly rot: number;
 }
 
-export interface PlacementTags extends PlacementLabels {
+interface PlacementTags extends PlacementLabels {
   readonly layer: number;
   readonly group: number | null;
 }
@@ -126,7 +126,7 @@ export interface PlacementRequest {
   readonly to: TaggedPose | null;
 }
 
-export interface AppliedChange {
+interface AppliedChange {
   readonly placement: PlacementRef;
   readonly from: TaggedPose | null;
   readonly to: TaggedPose | null;

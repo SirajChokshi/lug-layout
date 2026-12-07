@@ -22,7 +22,7 @@ export function unloadedIssuesInRoom(
   }
 }
 
-export function unloadedIssue(point: UnloadedPoint): PlanIssue {
+function unloadedIssue(point: UnloadedPoint): PlanIssue {
   return {
     rule: "unloaded",
     severity: "error",

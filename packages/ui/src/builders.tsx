@@ -6,7 +6,7 @@ const NO_OWNER = "";
 const NEW_BUILDER = "new";
 const SEVERAL_OWNERS = "several";
 
-export function useRoster(roster: IContributorRoster): ReadonlyArray<ContributorRecordV2> {
+function useRoster(roster: IContributorRoster): ReadonlyArray<ContributorRecordV2> {
   return useSyncExternalStore(
     (listener) => roster.subscribe(listener),
     () => roster.contributors(),

@@ -7,7 +7,7 @@ export interface UncheckedPlanRule {
   readonly owner: string;
 }
 
-export const NOT_YET_ASSIGNED = "not yet assigned";
+const NOT_YET_ASSIGNED = "not yet assigned";
 
 export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
   {

@@ -152,10 +152,10 @@ export type ShardDecoder<Shard> = (value: unknown, path: string) => Decoded<Shar
 export const decodeShardV1: ShardDecoder<WorldShardV1> = (value, path) =>
   decode(WorldShardV1, value, path);
 
-export const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
+const decodeShardV2: ShardDecoder<WorldShardV2> = (value, path) =>
   decode(WorldShardV2, value, path);
 
-export const decodeShardV3: ShardDecoder<WorldShardV2> = decodeWorldShardV3;
+const decodeShardV3: ShardDecoder<WorldShardV2> = decodeWorldShardV3;
 
 function readJsonFile<Shard>(
   files: ReadonlyMap<string, string>,
@@ -216,7 +216,7 @@ export function readShardFiles<Shard extends StoredShard>(
 const decodeNoteShard: ShardDecoder<NoteShardV2> = (value, path) =>
   decode(NoteShardV2, value, path);
 
-export function readNoteShardFiles(
+function readNoteShardFiles(
   files: ReadonlyMap<string, string>,
   entries: ReadonlyArray<NoteShardEntryV2>,
 ): ShardFiles<NoteShardV2> {

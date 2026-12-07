@@ -20,7 +20,7 @@ export interface EditSubjectNames {
   trainId(handle: ConsistHandle): string;
 }
 
-export function placementSubject(handle: PlacementHandle, name: string): Subject {
+function placementSubject(handle: PlacementHandle, name: string): Subject {
   return {
     kind: SUBJECT.placement,
     id: `${handle.chunkKey}:${handle.slot}:${handle.generation}`,

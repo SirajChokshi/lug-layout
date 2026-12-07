@@ -5,8 +5,8 @@ import type {
   TrackEndFinder,
 } from "@brr/domain";
 
-export const LATTICE_FAMILY = 0;
-export const SPARSE_FAMILY = 1;
+const LATTICE_FAMILY = 0;
+const SPARSE_FAMILY = 1;
 export const TRACK_FAMILY = 2;
 
 export function solverFinders(

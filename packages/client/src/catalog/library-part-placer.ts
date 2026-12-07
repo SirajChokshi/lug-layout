@@ -7,12 +7,12 @@ import type { LibraryPartView } from "./library-part-index.ts";
 import { colorDisplayName } from "./palette-index.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 
-export interface LibraryPlacementTarget {
+interface LibraryPlacementTarget {
   readonly part: string;
   readonly color: number;
 }
 
-export interface LibraryPlacementRefusal extends LibraryPlacementTarget {
+interface LibraryPlacementRefusal extends LibraryPlacementTarget {
   readonly reason: string;
 }
 

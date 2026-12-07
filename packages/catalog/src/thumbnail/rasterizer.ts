@@ -2,7 +2,7 @@ import type { Vec3 } from "@brr/schema/bundle";
 import { INHERIT_COLOR, type PartMesh } from "../part-bundle.ts";
 
 export const THUMBNAIL_PX = 112;
-export const SUPERSAMPLE = 3;
+const SUPERSAMPLE = 3;
 export const MATRIX_FLOATS = 12;
 
 const FOV_DEGREES = 30;

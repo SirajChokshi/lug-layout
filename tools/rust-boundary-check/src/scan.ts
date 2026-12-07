@@ -15,7 +15,7 @@ export interface CrateSources {
   readonly files: ReadonlyMap<string, string>;
 }
 
-export type ReadThrough =
+type ReadThrough =
   | "build script"
   | "include"
   | "path literal"

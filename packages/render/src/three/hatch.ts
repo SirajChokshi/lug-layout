@@ -1,7 +1,7 @@
 import { float, fract, screenCoordinate, step } from "three/tsl";
 import type { Node } from "three/webgpu";
 
-export const HATCH_PERIOD_PX = 8;
+const HATCH_PERIOD_PX = 8;
 const HATCH_OFF_SHARE = 0.5;
 export const HATCHED = 1;
 export const SOLID = 0;

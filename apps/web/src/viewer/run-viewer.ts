@@ -7,7 +7,7 @@ import type { ViewerParams } from "./viewer-params.ts";
 const ORBIT_PERIOD_MS = 40_000;
 const HUD_REFRESH_MS = 500;
 
-export interface DrawingBuffer {
+interface DrawingBuffer {
   readonly width: number;
   readonly height: number;
   readonly devicePixelRatio: number;

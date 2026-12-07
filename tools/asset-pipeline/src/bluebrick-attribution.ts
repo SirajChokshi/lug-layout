@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
 
-export const BLUEBRICK_FIXTURES_DIRECTORY = join("packages", "test-fixtures", "bluebrick");
+const BLUEBRICK_FIXTURES_DIRECTORY = join("packages", "test-fixtures", "bluebrick");
 const SOURCES_FILE = "sources.json";
 const MAP_EXTENSION = ".bbm";
 

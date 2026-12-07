@@ -5,7 +5,7 @@ import type { PlacementRecordV1 } from "@brr/schema/world";
 import { nearestStud } from "../edit/group-transform.ts";
 import type { NoteSketch } from "./note-sketch.ts";
 
-export const NOTE_TOOL_KINDS = ["zone", "text", "ruler"] as const;
+const NOTE_TOOL_KINDS = ["zone", "text", "ruler"] as const;
 
 export type NoteToolKind = (typeof NOTE_TOOL_KINDS)[number];
 

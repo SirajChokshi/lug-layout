@@ -25,7 +25,7 @@ export interface CreatedLayer {
   readonly id: number;
 }
 
-export const DEFAULT_NOTES_LAYER_NAME = "Notes";
+const DEFAULT_NOTES_LAYER_NAME = "Notes";
 
 const HIDDEN = 1;
 const LOCKED = 2;

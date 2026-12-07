@@ -28,7 +28,7 @@ import { inject, injectable } from "inversify";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 
-export const TRACK_END_KIND = "track.end";
+const TRACK_END_KIND = "track.end";
 export type SnapLattice = "track" | "quarter-turn";
 
 export interface SnapEnd {

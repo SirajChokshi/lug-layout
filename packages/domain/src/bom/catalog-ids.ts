@@ -3,7 +3,7 @@ import type { BomLine } from "./bom-counter.ts";
 
 export type CatalogSystem = "rebrickable" | "bricklink";
 
-export interface PartComponent {
+interface PartComponent {
   readonly part: string;
   readonly color: number;
 }
@@ -17,7 +17,7 @@ export interface PartCrosswalkEntry {
   readonly notSoldAlone?: boolean;
 }
 
-export const INHERITED_COLOR = 16;
+const INHERITED_COLOR = 16;
 export const ONE_SHEET = 1;
 const MAX_COMPONENT_DEPTH = 8;
 
@@ -64,7 +64,7 @@ export interface UnmappedLine extends ResolvedLine {
   readonly notSoldAlone?: boolean;
 }
 
-export interface ThirdPartyLine extends ResolvedLine {
+interface ThirdPartyLine extends ResolvedLine {
   readonly vendor: string;
 }
 

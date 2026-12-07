@@ -124,7 +124,7 @@ export function rotateOutline(
 
 const OFFSET_SCRATCH = new Float64Array(OUTLINE_POINT_FLOATS);
 
-export function rotateOutlineInto(
+function rotateOutlineInto(
   outline: Float64Array,
   headingSteps: number,
   offsetX: number,

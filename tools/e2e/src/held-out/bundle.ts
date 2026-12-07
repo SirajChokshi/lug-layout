@@ -52,7 +52,7 @@ export interface Bundle {
   readonly recordsIndex: string | null;
 }
 
-export interface ElementTables {
+interface ElementTables {
   readonly crosswalk: CrosswalkFile;
   readonly existence: ElementExistence;
 }

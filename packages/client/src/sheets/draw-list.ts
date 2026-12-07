@@ -82,14 +82,14 @@ export function composed(outer: Similarity, inner: Similarity): Similarity {
   };
 }
 
-export interface RectItem {
+interface RectItem {
   readonly kind: "rect";
   readonly role: string;
   readonly paint: Paint;
   readonly box: Box;
 }
 
-export interface PathItem {
+interface PathItem {
   readonly kind: "path";
   readonly role: string;
   readonly paint: Paint;
@@ -97,7 +97,7 @@ export interface PathItem {
   readonly closed: boolean;
 }
 
-export interface LineItem {
+interface LineItem {
   readonly kind: "line";
   readonly role: string;
   readonly paint: Paint;
@@ -105,7 +105,7 @@ export interface LineItem {
   readonly to: Point;
 }
 
-export interface CircleItem {
+interface CircleItem {
   readonly kind: "circle";
   readonly role: string;
   readonly paint: Paint;

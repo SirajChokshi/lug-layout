@@ -29,8 +29,8 @@ export interface ImportFacts {
   readonly colorOf: (code: number) => CatalogColorView | undefined;
 }
 
-export const APP_AUTHOR = "Brick Railroad";
-export const FRAME_VARIANT_PREFIX = "brr-frame-";
+const APP_AUTHOR = "Brick Railroad";
+const FRAME_VARIANT_PREFIX = "brr-frame-";
 
 const FRAME_VARIANT_FILE = new RegExp(
   `^[ \\t]*0[ \\t]+FILE[ \\t]+${FRAME_VARIANT_PREFIX}(?<tag>[0-9a-f]{16})-\\S+\\.ldr[ \\t]*\\r?\\n[ \\t]*0[ \\t]+(?<source>.+?), \\S+ \\S+ \\S+ LDU from its own origin[ \\t]*$`,

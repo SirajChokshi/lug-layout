@@ -547,7 +547,6 @@ export {
   type SelectionFilter,
 } from "./selection-filter.ts";
 export type {
-  LabelTarget,
   ModelSelectionView,
   SelectionItemView,
   SelectionLabelPatch,
@@ -557,8 +556,8 @@ export type {
   TrackSelectionView,
   TrainSelectionView,
 } from "./selection.ts";
-export type EditorStatus = "loading" | "ready" | "stopped" | "error";
-export type EditAction = EditKind;
+type EditorStatus = "loading" | "ready" | "stopped" | "error";
+type EditAction = EditKind;
 export type EditorMode = "place" | "select" | "track" | "measure" | "table" | NoteToolKind;
 
 export interface LatencySample {
@@ -611,7 +610,7 @@ export interface ItemUse {
   readonly serial: number;
 }
 
-export interface RailTrainView {
+interface RailTrainView {
   readonly item: string;
   readonly label: string;
   readonly onRails: boolean;
@@ -708,9 +707,9 @@ interface QueuedClick extends QueuedPlacement {
   readonly eventTimeMs: number;
 }
 
-export type FarTierStatus = "loading" | "ready" | "unavailable";
+type FarTierStatus = "loading" | "ready" | "unavailable";
 
-export interface RampDump {
+interface RampDump {
   readonly part: string;
   readonly x: number;
   readonly y: number;
@@ -719,7 +718,7 @@ export interface RampDump {
   readonly studMates: number;
 }
 
-export interface CrossingDump {
+interface CrossingDump {
   readonly tracks: ReadonlyArray<number>;
   readonly roads: ReadonlyArray<number>;
   readonly roadwayCells: number;
@@ -744,7 +743,7 @@ export interface HoverView {
   readonly pastStage: boolean;
 }
 
-export interface PlaceableCoverView {
+interface PlaceableCoverView {
   readonly id: string;
   readonly studsDrawnPerPlacement: number;
   readonly studsPending: boolean;
@@ -804,7 +803,7 @@ export interface ModelImportView {
   readonly realElements?: RealElementsView;
 }
 
-export interface EngineView {
+interface EngineView {
   readonly layout: LayoutModuleStatus;
 }
 
@@ -890,13 +889,13 @@ export interface ArmedTableView extends ArmedTable {
   readonly depthMm: number;
 }
 
-export interface EditorCredits {
+interface EditorCredits {
   readonly partFiles: number;
   readonly partFilesLod: BundleLod;
   readonly models: ReadonlyArray<ModelCredit>;
 }
 
-export interface RoadPlacementDump {
+interface RoadPlacementDump {
   readonly id: number;
   readonly item: string;
   readonly x: number;
@@ -905,7 +904,7 @@ export interface RoadPlacementDump {
   readonly rot: number;
 }
 
-export interface ModelBakeView {
+interface ModelBakeView {
   readonly id: string;
   readonly lattice: PartModelLattice;
   readonly cells: Omit<
@@ -2403,7 +2402,7 @@ function groupEditLabel(action: GroupingAction, names: ReadonlyArray<string>): s
   }
 }
 
-export interface UnloadedPlace {
+interface UnloadedPlace {
   readonly x: number;
   readonly y: number;
   readonly z: number;

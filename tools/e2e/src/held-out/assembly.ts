@@ -2,7 +2,7 @@ import type { Axis, HoleLine } from "./technic-frames.ts";
 
 export type Vec3 = readonly [number, number, number];
 
-export interface PinSegment extends HoleLine {
+interface PinSegment extends HoleLine {
   readonly radius: number;
 }
 

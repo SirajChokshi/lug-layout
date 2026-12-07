@@ -16,7 +16,7 @@ export interface CarrierPose {
   readonly rot: number;
 }
 
-export interface CarriedPieceRef {
+interface CarriedPieceRef {
   readonly kind: "carried";
   readonly carrier: CarrierPose;
   readonly piece: number;
@@ -31,7 +31,7 @@ export interface ConsistAnchor {
   readonly offsetLdu: number;
 }
 
-export interface CoupledVehicle {
+interface CoupledVehicle {
   readonly refId: number;
   readonly colorId: number;
   readonly reversed: boolean;

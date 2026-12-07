@@ -19,7 +19,7 @@ interface CheckTables {
   readonly existence: ElementExistence;
 }
 
-export const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
+const NO_EXISTENCE_TABLE = "the part bundle carries no element-existence table";
 
 export class RealElementsCheck {
   private readonly loader: Pick<IPartBundleLoader, "loadCrosswalk" | "loadElementExistence">;

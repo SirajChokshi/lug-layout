@@ -95,7 +95,7 @@ export function placementKeyText(key: PlacementKey): string {
   return `${key.chunkKey}:${key.slot}`;
 }
 
-export interface PlateClearance {
+interface PlateClearance {
   readonly train: string;
   readonly needPlates: number;
   readonly hasPlates: number;
@@ -124,16 +124,16 @@ export interface CarriedTrack {
   readonly bodyBox: Float64Array | null;
 }
 
-export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
+type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
-export interface PlanItemRef {
+interface PlanItemRef {
   readonly list: "rooms" | "tables" | "obstacles" | "aisles";
   readonly id: string;
 }
 
-export interface IssueGroup {
+interface IssueGroup {
   readonly id: string;
   readonly label: string;
   readonly order: number;
@@ -450,7 +450,7 @@ function fitsExactly(box: LduRect, surfaces: ReadonlyArray<LduRect>, reachLdu: n
   );
 }
 
-export function placementInRegion(region: PlanRegion, box: LduRect): boolean {
+function placementInRegion(region: PlanRegion, box: LduRect): boolean {
   return rectsOverlap(roomRect(region), box);
 }
 

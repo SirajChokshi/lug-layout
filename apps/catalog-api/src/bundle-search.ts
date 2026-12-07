@@ -168,7 +168,7 @@ function wordScore(item: IndexedItem, token: string, prefix: boolean): number {
   return best;
 }
 
-export class BundleSearchIndex {
+class BundleSearchIndex {
   private readonly items: ReadonlyArray<IndexedItem>;
 
   constructor(index: SearchedIndex) {
@@ -195,7 +195,7 @@ export class BundleSearchIndex {
   }
 }
 
-export function bundleSearchObjectKey(key: BundleManifestKey): string {
+function bundleSearchObjectKey(key: BundleManifestKey): string {
   return `${BUNDLE_SEARCH_LOD}/${bundleManifestFile(key)}`;
 }
 

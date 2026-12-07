@@ -14,13 +14,13 @@ export interface SheetPlacement {
   readonly straddles?: boolean;
 }
 
-export interface SheetObstacle {
+interface SheetObstacle {
   readonly name: string;
   readonly rect: LduRect;
   readonly kind: ObstacleKind;
 }
 
-export interface SheetAisle {
+interface SheetAisle {
   readonly name: string;
   readonly rect: LduRect;
   readonly side: AisleSide;
@@ -59,7 +59,7 @@ export interface SheetEvent {
   readonly comment: string | null;
 }
 
-export interface SheetZone {
+interface SheetZone {
   readonly kind: "zone";
   readonly name: string;
   readonly owner: string | null;
@@ -68,7 +68,7 @@ export interface SheetZone {
   readonly textElsewhere?: true;
 }
 
-export interface SheetLabel {
+interface SheetLabel {
   readonly kind: "text";
   readonly text: string;
   readonly color: string;
@@ -78,7 +78,7 @@ export interface SheetLabel {
   readonly heightLdu: number;
 }
 
-export interface SheetRuler {
+interface SheetRuler {
   readonly kind: "ruler";
   readonly color: string;
   readonly from: readonly [number, number];

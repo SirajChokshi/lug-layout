@@ -11,7 +11,7 @@ export interface RigidBodyInstances {
   readonly transforms: Float64Array;
 }
 
-export interface VehicleCouplers {
+interface VehicleCouplers {
   readonly front: boolean;
   readonly rear: boolean;
 }

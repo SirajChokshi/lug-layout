@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
-export interface TestShard {
+interface TestShard {
   readonly index: number;
   readonly count: number;
 }

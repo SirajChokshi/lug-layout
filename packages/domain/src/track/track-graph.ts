@@ -6,7 +6,7 @@ export const NO_END = -1;
 export const NO_EDGE = -1;
 export const NO_SWITCH = -1;
 
-export interface CoincidentEndsIssue {
+interface CoincidentEndsIssue {
   readonly kind: "coincident-ends-not-joined";
   readonly ends: ReadonlyArray<number>;
 }

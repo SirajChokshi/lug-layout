@@ -10,7 +10,7 @@ import {
 } from "@brr/client";
 import type { BundleLod } from "@brr/schema/bundle";
 
-export type AppMode = "edit" | "model" | "track" | "import";
+type AppMode = "edit" | "model" | "track" | "import";
 
 export type MeasurePace = "frame" | "tight";
 
