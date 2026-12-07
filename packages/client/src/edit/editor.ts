@@ -11637,10 +11637,10 @@ export class Editor implements IEditor, IEditedWorld {
   async reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     const kept = new Set(this.selection.members.map((member) => this.memberKey(member)));
     const pivot = this.selection.rememberedPivot;
-    const issues = await this.loadContents({
-      ...stored,
-      plans: withActivePlan(stored.plans, this.plans.activePlanId()),
-    });
+    const issues = await this.loadContents(
+      { ...stored, plans: withActivePlan(stored.plans, this.plans.activePlanId()) },
+      "reloaded",
+    );
     if (issues.length > 0 || kept.size === 0) return issues;
     const members = this.membersWithKeys(kept);
     this.select(members, members.length === kept.size ? pivot : null);
@@ -11684,7 +11684,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async load(stored: StoredContents, worldName: string): Promise<ReadonlyArray<Issue>> {
-    const issues = await this.loadContents(stored);
+    const issues = await this.loadContents(stored, "opened");
     if (issues.length === 0) this.reportOpened(worldName);
     return issues;
   }
@@ -11715,7 +11715,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private async loadContents(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
+  private async loadContents(
+    stored: StoredContents,
+    opening: "opened" | "reloaded",
+  ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     await this.ensureStoredPlaceables(stored);
     const restored = this.restore(stored);
@@ -11734,7 +11737,8 @@ export class Editor implements IEditor, IEditedWorld {
     });
     if (noteIssues.length > 0) return noteIssues;
     this.reportedPlans = stored.plans;
-    this.plans.open(stored.plans);
+    if (opening === "reloaded") this.plans.reload(stored.plans);
+    else this.plans.open(stored.plans);
     const allowThirdParty = stored.document.allowThirdParty === true;
     const renumbered = this.movedNote(stored);
     this.olderNumbers = renumbered !== null;

@@ -34,6 +34,52 @@ async function yardSheet(page: Page): Promise<ShownSheet> {
   };
 }
 
+async function showsYardSheet(page: Page, sheet: ShownSheet): Promise<void> {
+  await chooseShellMode(page, "plan");
+  const sheets = page.getByRole("region", { name: "Print sheets" });
+  const choice = sheets.locator('select[name="sheet-set"]');
+  await expect(choice.getByRole("option", { name: YARD_SHEET })).toHaveCount(1);
+  await choice.selectOption({ label: YARD_SHEET });
+  await expect(choice.locator("option")).toHaveText([...sheet.sets]);
+  await expect(choice.locator("option:checked")).toHaveText(YARD_SHEET);
+  await expect(sheets.locator('select[name="sheet-paper"]')).toHaveValue(sheet.paper);
+  await expect(sheets.locator('select[name="sheet-format"]')).toHaveValue(sheet.format);
+}
+
+async function recordShownSets(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const shown: string[][] = [];
+    Reflect.set(window, "shownSheetSets", shown);
+    let last: string | null = null;
+    const record = (): void => {
+      const options = document.querySelectorAll(
+        'section[aria-label="Print sheets"] select[name="sheet-set"] option',
+      );
+      const names = [...options].map((option) => option.textContent ?? "");
+      const key = names.join("\n");
+      if (key === last) return;
+      last = key;
+      shown.push(names);
+    };
+    record();
+    new MutationObserver(record).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+}
+
+async function shrinkingShownSets(page: Page): Promise<ReadonlyArray<ReadonlyArray<string>>> {
+  const shown = await page.evaluate(() => {
+    const recorded: unknown = Reflect.get(window, "shownSheetSets");
+    return Array.isArray(recorded)
+      ? recorded.map((names) => (Array.isArray(names) ? names.map(String) : []))
+      : [];
+  });
+  return shown.filter((names, at) => names.length < (shown[at - 1]?.length ?? 0));
+}
+
 test("a sheet set made for a plan with a user's own model on it is there after a reload and after closing the tab and opening the editor again", async ({
   page,
 }) => {
@@ -71,7 +117,7 @@ test("a sheet set made for a plan with a user's own model on it is there after a
   expect({ reloaded, reopened }).toEqual({ reloaded: made, reopened: made });
 });
 
-test("a read-only second tab on a world with a user's own model shows a sheet set the first tab adds, with no other edit and no reload", async ({
+test("a read-only second tab on a world with a user's own model shows a sheet set the first tab adds, with no other edit and no reload, and never shows its sheet sets emptied or cut short as the first tab's saves arrive", async ({
   page,
 }) => {
   const owner = await EditorPage.open(page);
@@ -93,6 +139,7 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
     .getByRole("region", { name: "Print sheets" })
     .locator('select[name="sheet-set"] option');
   await expect(readerSets).toHaveText(["Main plan", "Table setup sheets", "Table plan"]);
+  await recordShownSets(readerTab);
 
   const sheets = page.getByRole("region", { name: "Print sheets" });
   await sheets.locator('[data-action="add-sheet"]').click();
@@ -101,7 +148,12 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   await owner.saved();
   const added = await yardSheet(page);
 
-  expect(await yardSheet(readerTab)).toEqual(added);
+  await showsYardSheet(readerTab, added);
+
+  expect(
+    await shrinkingShownSets(readerTab),
+    "the reader's sheet sets each time they emptied or lost a set",
+  ).toEqual([]);
   await readerTab.close();
 });
 
