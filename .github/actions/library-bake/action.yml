@@ -1,5 +1,5 @@
 name: Library bake
-description: Restores the pinned library's whole .cache/library-bake, which CI's library-bake job saves once its --check has matched it to tools/asset-pipeline/library-bake.json, or compiles and checks it here while no run on main has saved it for this pin. Needs pnpm, the Rust toolchain and the LDraw inputs.
+description: Restores the pinned library's whole .cache/library-bake for library-bake.json's pin from the Actions cache, which runs on main save once library-bake --check has matched it to the pin, or else from the artifact of the same name that this run's bundle job builds, checks and uploads on that cache miss. It never computes it, and fails at once when neither holds it.
 runs:
   using: composite
   steps:
@@ -9,5 +9,14 @@ runs:
         path: .cache/library-bake
         key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
     - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.restore.outputs.cache-primary-key }}
+        path: .cache/library-bake
+    - if: ${{ failure() && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
-      run: pnpm --filter @brr/asset-pipeline library-bake --check
+      env:
+        KEY: ${{ steps.restore.outputs.cache-primary-key }}
+      run: |
+        echo "::error title=No library bake::Neither the Actions cache nor this run's artifacts hold ${KEY}. This run's bundle job builds it on a cache miss through .github/actions/library-prebuild, so its log says why it didn't."
+        exit 1
