@@ -125,6 +125,7 @@ export class FrameSnap {
     poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
+    partUnderCursorEnd: Float64Array,
     sight: SeatSight,
     reachLdu: number,
     tableYPlates: number,
@@ -141,6 +142,7 @@ export class FrameSnap {
         poses,
         count,
         ray,
+        partUnderCursorEnd,
         sight,
         reachLdu,
         tableSixteenths,
@@ -156,6 +158,7 @@ export class FrameSnap {
         poses,
         count,
         ray,
+        partUnderCursorEnd,
         sight,
         reachLdu,
         tableSixteenths,
@@ -174,6 +177,7 @@ export class FrameSnap {
     poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
+    partUnderCursorEnd: Float64Array,
     sight: SeatSight,
     reachLdu: number,
     tableSixteenths: number,
@@ -198,7 +202,10 @@ export class FrameSnap {
     const rayX = ray[X] ?? 0;
     const rayY = ray[Y] ?? 0;
     const rayZ = ray[Z] ?? 0;
-    let bestSquared = reachLdu * reachLdu;
+    const frontDepthLdu = (partUnderCursorEnd[0] ?? Number.POSITIVE_INFINITY) * length;
+    const reachSquared = reachLdu * reachLdu;
+    let bestSquared = reachSquared;
+    let bestFront = false;
     let found = false;
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
@@ -225,7 +232,9 @@ export class FrameSnap {
         const pz = sz / SIXTEENTHS_PER_LDU - rayZ;
         const along = px * unitX + py * unitY + pz * unitZ;
         const squared = Math.max(0, px * px + py * py + pz * pz - along * along);
-        if (squared >= bestSquared) continue;
+        const front = along <= frontDepthLdu;
+        if (bestFront && !front) continue;
+        if (squared >= (front === bestFront ? bestSquared : reachSquared)) continue;
         const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
         if (facesAwayFrom(ray, facing)) continue;
         const wanted = oppositeAxis(facing);
@@ -276,6 +285,7 @@ export class FrameSnap {
         out.set(this.candidate);
         seat.set(this.candidateSeat);
         bestSquared = squared;
+        bestFront = front;
         found = true;
       }
     }
