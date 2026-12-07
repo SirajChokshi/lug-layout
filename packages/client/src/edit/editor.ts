@@ -3056,6 +3056,7 @@ export class Editor implements IEditor, IEditedWorld {
     mode: EditorMode | null;
     hovered: boolean;
     refusal: string | null;
+    waiting: string | null;
     placement: PlacementHover | null;
     plan: ReadonlyArray<HeldPlanHint>;
     grouped: boolean;
@@ -3070,6 +3071,7 @@ export class Editor implements IEditor, IEditedWorld {
     mode: null,
     hovered: false,
     refusal: null,
+    waiting: null,
     placement: null,
     plan: NO_HELD_PLAN_HINTS,
     grouped: false,
@@ -3618,6 +3620,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { gesture, fillDraft, track } = this.state;
     const hovered = hover !== null;
     const refusal = hover?.refusal ?? null;
+    const waiting = hover?.waiting ?? null;
     const placement = hover?.placement ?? null;
     const plan = hover?.plan ?? NO_HELD_PLAN_HINTS;
     const grouped = gesture !== null && gesture.kind !== "box";
@@ -3630,6 +3633,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.mode === mode &&
       shown.hovered === hovered &&
       shown.refusal === refusal &&
+      shown.waiting === waiting &&
       shown.placement === placement &&
       shown.plan === plan &&
       shown.grouped === grouped &&
@@ -3646,6 +3650,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.mode = mode;
     shown.hovered = hovered;
     shown.refusal = refusal;
+    shown.waiting = waiting;
     shown.placement = placement;
     shown.plan = plan;
     shown.grouped = grouped;

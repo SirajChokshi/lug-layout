@@ -29463,14 +29463,17 @@ it("refuses a train set where its body meets a model over the track and a model 
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;
 
-function platformFile(name: string, bricks: number): Uint8Array {
-  return userRoadFile(
-    name,
-    Array.from(
+function platformFile(name: string, bricks: number, plates = 0): Uint8Array {
+  return userRoadFile(name, [
+    ...Array.from(
       { length: bricks },
       (_, k) => `1 7 0 ${-BRICK_LDU * (k + 1)} 0 0 0 1 0 1 0 -1 0 0 2456.dat`,
     ),
-  );
+    ...Array.from(
+      { length: plates },
+      (_, k) => `1 7 0 ${-BRICK_LDU * bricks - PLATE_LDU * (k + 1)} 0 0 0 1 0 1 0 -1 0 0 3795.dat`,
+    ),
+  ]);
 }
 
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
@@ -29506,6 +29509,53 @@ it("takes a station platform beside the track under a train body's overhang, set
     lowByTrain: null,
     highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
     trains: 2,
+  });
+}, 180_000);
+
+const INTO_THE_BODY_BOX_PLATES = 1;
+
+it("tints a train held by a user's own platform, and so draws its footprint, once the part shapes its check waited on land, with the pointer still", async () => {
+  const meshes = new Set((await partMeshPaths("standard")).values());
+  const gate = new PathGate(new BundleDirectoryFetcher(), meshes);
+  const { editor, backend, frame, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    gate,
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, SECOND_RUN_Z], [64 * STUD, SECOND_RUN_Z]);
+  editor.chooseItem(null);
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    platformFile("my-platform.ldr", UNDER_THE_OVERHANG_BRICKS, INTO_THE_BODY_BOX_PLATES),
+  );
+  editor.setPlacementMode("precise");
+  await heldAlongTrack(editor, backend, frame, platform, 0, SECOND_RUN_Z + PLATFORM_CENTRE_LDU);
+  editor.click(0, 0, 0);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  gate.close((path) => meshes.has(path));
+  await heldAlongTrack(editor, backend, frame, LOCOMOTIVE, 0, SECOND_RUN_Z);
+  const read = () => ({
+    waiting: editor.snapshot().hover?.waiting ?? null,
+    ghost: backend.verdict?.tone ?? null,
+  });
+  const whileWaiting = read();
+  gate.open();
+  await vi.waitFor(() => expect(editor.snapshot().hover?.waiting ?? null).toBeNull(), STREAM_WAIT);
+  await frame();
+
+  expect({ whileWaiting, landed: read() }).toEqual({
+    whileWaiting: {
+      waiting: `Waiting for part shapes to check ${LOCOMOTIVE_LABEL} against my-platform.ldr…`,
+      ghost: null,
+    },
+    landed: { waiting: null, ghost: "fits" },
   });
 }, 180_000);
 
