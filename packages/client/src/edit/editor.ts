@@ -541,6 +541,7 @@ import type {
   StoredContents,
   StoredPlan,
   WorldContents,
+  WorldExport,
   WorldSessionView,
 } from "./world-session.ts";
 import {
@@ -3194,16 +3195,18 @@ export class Editor implements IEditor, IEditedWorld {
 
   private nearestSurface(ray: Float64Array): number {
     const layers = this.layers.table();
+    const models = this.placed.models();
     let nearest = Number.POSITIVE_INFINITY;
-    for (const model of this.placed.models()) {
-      if (layers.isHidden(model.handle.layer)) continue;
+    for (let i = 0; i < models.length; i++) {
+      const model = models[i];
+      if (!model || layers.isHidden(model.handle.layer)) continue;
       nearest = Math.min(nearest, model.rayHit(ray));
     }
     if (this.railYard.pick(ray, this.trainHit)) nearest = Math.min(nearest, this.trainHit.t);
     if (this.trackWorld.drawing()?.pieceOnRay(ray, layers, this.pieceHit)) {
       nearest = Math.min(nearest, this.pieceHit.distance);
     }
-    return nearest;
+    return Math.min(nearest, this.ground.topHit(ray));
   }
 
   private labelsOf(state: EditorSnapshot): ReadonlyArray<LabelView> {
@@ -10623,6 +10626,13 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  placedImports(): ReadonlyArray<string> {
+    return this.worldPlaceables().flatMap((placeable) => {
+      const sha256 = importedSha256(placeable.id);
+      return sha256 === null ? [] : [sha256];
+    });
+  }
+
   private worldPlaceables(): Placeable[] {
     return uniquePlaceables([
       ...this.placed.models().map(({ placeable }) => placeable),
@@ -11557,7 +11567,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.discardUnsavedEdits();
   }
 
-  exportWorld(): Promise<ExportedWorld> {
+  exportWorld(): Promise<WorldExport> {
     return this.session.exportWorld();
   }
 

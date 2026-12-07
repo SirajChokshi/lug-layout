@@ -128,6 +128,7 @@ import {
   type LayerRecordV2,
   type NoteRecordV2,
   type NoteShardV2,
+  type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
@@ -292,7 +293,8 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
-import { ViewCamera } from "../camera/view-camera.ts";
+import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
+import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
@@ -2074,6 +2076,91 @@ it("couples a user's own caboose behind a set's locomotive and a user's two wago
 }, 240_000);
 
 const MY_LOG_TRAIN = new URL("../../../import/test-data/my-log-train.ldr", import.meta.url);
+const MY_PUSHED_TOGETHER_TRAIN = new URL(
+  "../../../import/test-data/my-pushed-together-train.mpd",
+  import.meta.url,
+);
+const BARE_NOSED_COACH_MAGNETS = ["ldraw:2959", "ldraw:70023"];
+
+async function myBareNosedCoach(): Promise<Uint8Array> {
+  const train = await readFile(MY_PUSHED_TOGETHER_TRAIN, "utf8");
+  const coach = train.slice(train.indexOf("0 FILE my-coach.ldr"));
+  const frontCoupler = /^1 0 (270|304) /u;
+  const bare = coach
+    .split("\n")
+    .filter((line) => !frontCoupler.test(line))
+    .join("\n");
+  return new TextEncoder().encode(bare.replaceAll("my-coach.ldr", "my-bare-nosed-coach.ldr"));
+}
+
+it("sets a user's coach with a coupler at its rear only on the rails and runs it, couples a wagon behind it and refuses one at its bare front, saying which end has no coupler", async () => {
+  const coachFile = "my-bare-nosed-coach.mpd";
+  const outsideParts = ["ldraw:2878", "ldraw:70720c01", ...BARE_NOSED_COACH_MAGNETS].map(
+    (part): OutsidePart => ({ file: coachFile, part }),
+  );
+  const sim = new InThreadSim();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ).declaringOutsideParts(outsideParts),
+        );
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  drawOval(editor, backend);
+  const coachBytes = await myBareNosedCoach();
+  const coachImport = await container
+    .get(MODEL_IMPORTER)
+    .importText(coachFile, new TextDecoder().decode(coachBytes));
+  const magnets = BARE_NOSED_COACH_MAGNETS.map((part) => [
+    part,
+    coachImport.connectors[coachImport.partIds.indexOf(part)] ? "loaded" : "not loaded",
+  ]);
+  await editor.importModelFile({ name: coachFile, bytes: coachBytes });
+  const coach = editor.snapshot().modelImport?.item ?? "";
+  await editor.importModelFile({ name: "my-log-train.ldr", bytes: await readFile(MY_LOG_TRAIN) });
+  const logTrain = editor.snapshot().modelImport?.item ?? "";
+  const hold = async (item: string, x: number) => {
+    await chosen(editor, item);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const couples = editor.snapshot().hover?.couples ?? null;
+    const before = editor.snapshot().lastRefusal;
+    editor.click(0, 0, 0);
+    const after = editor.snapshot().lastRefusal;
+    return { couples, refused: after === before ? null : (after?.reason ?? null) };
+  };
+
+  const coachAlone = await hold(coach, 0);
+  const inFront = await hold(logTrain, 700);
+  const behind = await hold(logTrain, -700);
+  editor.chooseItem(null);
+  const trains = editor.snapshot().trains.map((train) => train.label);
+  const play = container.get(TRAIN_PLAY);
+  await play.start();
+  const running = play.snapshot().trains.map((train) => train.vehicles);
+  play.stop();
+
+  expect(magnets).toEqual(BARE_NOSED_COACH_MAGNETS.map((part) => [part, "loaded"]));
+  expect({ coachAlone, inFront, behind }).toEqual({
+    coachAlone: { couples: null, refused: null },
+    inFront: {
+      couples: null,
+      refused:
+        "my-bare-nosed-coach.mpd has no coupler at its front, so my-log-train.ldr can't couple in front of it.",
+    },
+    behind: { couples: { end: "rear", train: "my-bare-nosed-coach.mpd" }, refused: null },
+  });
+  expect({ trains, running }).toEqual({ trains: ["my-bare-nosed-coach.mpd + 1"], running: [3] });
+}, 240_000);
 
 it("lists every vehicle of a train under Rolling stock, a set's locomotive and the user's own two-wagon log train coupled behind it alike: in the world, in a selection of the train and in a plan it stands in, whose Rebrickable export then matches the world's, and not in a plan away from it", async () => {
   const { editor, backend, container, catalog } = await startEditor(
@@ -4025,6 +4112,42 @@ describe("groups", () => {
     });
   }, 240_000);
 
+  it("pinches about the surface under the fingers' midpoint, picked once as the second finger lands: over a user's own tower, a two-finger spread brings the orbit target's height toward the tower's top by the zoom's own factor, even after the pointer's ray moves off the tower", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const tower = await importUserFile(
+      editor,
+      "my-tower.ldr",
+      userRoadFile(
+        "my-tower.ldr",
+        [0, 1, 2].map((course) => `1 4 0 ${-24 * course} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    );
+    await placer(editor, backend)(tower, 0, 640);
+    editor.chooseItem(null);
+    const camera = container.get(EDITOR_CAMERA);
+    const input = container.get(INPUT_CONTROLLER);
+    backend.aim(0, 640);
+    const top = new Float64Array(3);
+    const found = editor.surfaceAt(0, 0, top);
+    const topY = top[1] ?? 0;
+    input.pointerDown(touchFinger(FIRST_TOUCH, 600));
+    input.pointerDown(touchFinger(SECOND_TOUCH, 680));
+    backend.aim(3000, 3000);
+    const before = camera.savedView();
+    if (input.pointerMove(touchFinger(SECOND_TOUCH, 740))) input.decideTwoFingers();
+    const after = camera.savedView();
+    input.pointerUp(touchFinger(SECOND_TOUCH, 740), false);
+    input.pointerUp(touchFinger(FIRST_TOUCH, 600), false);
+    const scale = after.distance / before.distance;
+
+    expect({ found, raised: topY > 3 * PLATE_LDU, zoomedIn: scale < 1 }).toEqual({
+      found: true,
+      raised: true,
+      zoomedIn: true,
+    });
+    expect(after.targetY).toBeCloseTo(topY + (before.targetY - topY) * scale, 6);
+  }, 240_000);
+
   it("outlines what a click would select under the pointer in Select, nothing over bare table or on a locked layer, and drops the outline once a part is held, and finds the surface under the pointer for the camera to zoom toward", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
@@ -4450,6 +4573,204 @@ async function starterFilesOf(
   ]);
 }
 
+const REFUSED_LEAVING_WORLD_1 = `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`;
+
+const refuseModelFiles: IWorldRepository["putImportedFiles"] = () =>
+  Promise.reject(new DOMException("", "QuotaExceededError"));
+
+function storingNoModelFiles(
+  repository: IWorldRepository,
+  archiveFails: () => boolean,
+): IWorldRepository {
+  const packArchive: IWorldRepository["packArchive"] = (archive) => {
+    if (archiveFails()) throw new RangeError("Array buffer allocation failed");
+    return repository.packArchive(archive);
+  };
+  return new Proxy(repository, {
+    get: (target, key, receiver) =>
+      key === "putImportedFiles"
+        ? refuseModelFiles
+        : key === "packArchive"
+          ? packArchive
+          : Reflect.get(target, key, receiver),
+  });
+}
+
+async function editorStoringNoModelFiles(archiveFails: () => boolean = () => false) {
+  const started = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      const repository = storingNoModelFiles(bound.get(WORLD_REPOSITORY), archiveFails);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    },
+  );
+  const exportAndDeliver = async (): Promise<ReadonlyArray<string>> => {
+    const exported = await started.editor.exportWorld();
+    exported.delivered();
+    const archive = decodedOrThrow(
+      await started.container.get(WORLD_REPOSITORY).readArchive(exported.bytes),
+      "the export can't be read",
+    );
+    return archive.imports.map((file) => file.name).toSorted();
+  };
+  return { ...started, place: placer(started.editor, started.backend), exportAndDeliver };
+}
+
+type EditorStoringNoModelFiles = Awaited<ReturnType<typeof editorStoringNoModelFiles>>;
+
+it("lets the builder leave a world whose model file this browser can't store once an export holding that file has been made, not after an export that failed, and doesn't hold the next world back for it", async () => {
+  let archiveFails = false;
+  const { editor, place, exportAndDeliver } = await editorStoringNoModelFiles(() => archiveFails);
+  const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+  await place(BASEPLATE, 0, 1280);
+  await place(pile, 0, 1280);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().world).toMatchObject({ name: "World 1", placements: 2 }),
+  );
+
+  const leftBeforeExporting = await editor.newWorld("Fresh");
+  archiveFails = true;
+  const failedExport = await editor.exportWorld().then(
+    () => "exported",
+    (error: unknown) => String(error),
+  );
+  archiveFails = false;
+  const leftAfterTheFailedExport = await editor.newWorld("Fresh");
+  const toldAfterTheFailedExport = editor.snapshot().fileError;
+  const exportedModels = await exportAndDeliver();
+  const left = await editor.newWorld("Fresh");
+  const opened = editor.snapshot().world?.name;
+  const leftTheNextWorld = await editor.newWorld("Third");
+
+  expect({
+    leftBeforeExporting,
+    failedExport,
+    leftAfterTheFailedExport,
+    toldAfterTheFailedExport,
+    exportedModels,
+    left,
+    opened,
+    leftTheNextWorld,
+  }).toEqual({
+    leftBeforeExporting: false,
+    failedExport: "RangeError: Array buffer allocation failed",
+    leftAfterTheFailedExport: false,
+    toldAfterTheFailedExport: REFUSED_LEAVING_WORLD_1,
+    exportedModels: ["custom-pile.ldr"],
+    left: true,
+    opened: "Fresh",
+    leftTheNextWorld: true,
+  });
+}, 240_000);
+
+const needsItsModelFile: ReadonlyArray<{
+  readonly need: string;
+  readonly world: string;
+  readonly model: string;
+  readonly build: (tab: EditorStoringNoModelFiles) => Promise<void>;
+}> = [
+  {
+    need: "keeps a model file it doesn't place",
+    world: "World 1",
+    model: "custom-pile.ldr",
+    build: async ({ editor, place }) => {
+      await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+      await place(BASEPLATE, 0, 1280);
+    },
+  },
+  {
+    need: "places a model file imported in another world",
+    world: "Second",
+    model: "custom-pile.ldr",
+    build: async ({ editor, place, exportAndDeliver }) => {
+      const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+      await exportAndDeliver();
+      expect(await editor.newWorld("Second")).toBe(true);
+      await place(BASEPLATE, 0, 1280);
+      await place(pile, 0, 1280);
+    },
+  },
+  {
+    need: "runs the builder's own wagons only as a train",
+    world: "Second",
+    model: "my-container-and-tank-wagons.ldr",
+    build: async ({ editor, backend, place, exportAndDeliver }) => {
+      const wagons = await importUserFile(
+        editor,
+        "my-container-and-tank-wagons.ldr",
+        await myWagons(),
+      );
+      await exportAndDeliver();
+      expect(await editor.newWorld("Second")).toBe(true);
+      drawOval(editor, backend);
+      await place(wagons, -500, 0);
+      editor.chooseItem(null);
+      expect(editor.snapshot()).toMatchObject({ placements: 0, trains: [expect.anything()] });
+    },
+  },
+];
+
+it.each(needsItsModelFile)(
+  "refuses to leave a world that $need until an export holding that file has been made, when this browser can't store it",
+  async ({ world, model, build }) => {
+    const tab = await editorStoringNoModelFiles();
+    await build(tab);
+    await vi.waitFor(() => expect(tab.editor.snapshot().world?.name).toBe(world));
+
+    const leftBeforeExporting = await tab.editor.newWorld("Next");
+    const told = tab.editor.snapshot().fileError;
+    const exportedModels = await tab.exportAndDeliver();
+    const left = await tab.editor.newWorld("Next");
+
+    expect({ leftBeforeExporting, told, exportedModels, left }).toEqual({
+      leftBeforeExporting: false,
+      told: `new world failed: "${world}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
+      exportedModels: [model],
+      left: true,
+    });
+  },
+  240_000,
+);
+
+it("refuses to leave again when a model file this browser can't store is added after the export, until an export holds that file too", async () => {
+  const { editor, place, exportAndDeliver } = await editorStoringNoModelFiles();
+  const pile = await importUserFile(editor, "custom-pile.ldr", await readFile(CUSTOM_PILE));
+  await place(BASEPLATE, 0, 1280);
+  await place(pile, 0, 1280);
+  const firstExport = await exportAndDeliver();
+  const signalBox = await importUserFile(
+    editor,
+    "my-signal-box.ldr",
+    usersBricks("my-signal-box.ldr", [
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(BASEPLATE, 1280, 1280);
+  await place(signalBox, 1280, 1280);
+  await vi.waitFor(() => expect(editor.snapshot().world).toMatchObject({ placements: 4 }));
+
+  const leftWithTheNewFile = await editor.newWorld("Fresh");
+  const told = editor.snapshot().fileError;
+  const secondExport = await exportAndDeliver();
+  const left = await editor.newWorld("Fresh");
+
+  expect({ firstExport, leftWithTheNewFile, told, secondExport, left }).toEqual({
+    firstExport: ["custom-pile.ldr"],
+    leftWithTheNewFile: false,
+    told: REFUSED_LEAVING_WORLD_1,
+    secondExport: ["custom-pile.ldr", "my-signal-box.ldr"],
+    left: true,
+  });
+}, 240_000);
+
 const unwatched = (): (() => void) => UNWATCHED;
 
 function clearingUnannounced(repository: IWorldRepository): IWorldRepository {
@@ -4630,6 +4951,25 @@ describe("a world whose stored copy the browser clears", () => {
       left: true,
       told: null,
       unsaved: false,
+    });
+  }, 240_000);
+
+  it("keeps refusing to leave a world whose cleared copy can't be stored again, even when an export of it has been made", async () => {
+    const factory = new IDBFactory();
+    const club = await clubWorldWithItsModel(factory, false, true);
+    (await club.editor.exportWorld()).delivered();
+
+    await clearSiteData(factory);
+    const left = await club.editor.newWorld("Next layout");
+
+    expect({
+      left,
+      told: club.editor.snapshot().fileError,
+      open: club.editor.snapshot().world?.name,
+    }).toEqual({
+      left: false,
+      told: `new world failed: "Club layout" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
+      open: "Club layout",
     });
   }, 240_000);
 
@@ -5421,6 +5761,9 @@ class StagelessGround implements ITableGround {
   }
   lay(): void {}
   setShowGrid(): void {}
+  topHit(): number {
+    return Number.POSITIVE_INFINITY;
+  }
   stage(): null {
     return null;
   }
@@ -6284,7 +6627,7 @@ it.each([
   240_000,
 );
 
-it("keeps an opened plan open when its carried model files can't be stored afterwards, keeps saying so through later results, refuses to leave it while they can't be stored, and stops saying so once they are and another world opens", async () => {
+it("keeps an opened plan open when its carried model files can't be stored afterwards, keeps saying so through later results, refuses to leave it until an export hands the files off, and stops saying so once another world opens", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -6299,28 +6642,23 @@ it("keeps an opened plan open when its carried model files can't be stored after
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
 
-  const refusing: FileRefusingRepository[] = [];
-  const opening = await startImportingEditor((archives) => {
-    const repository = new FileRefusingRepository(archives);
-    refusing.push(repository);
-    return repository;
-  });
+  const opening = await startImportingEditor((archives) => new FileRefusingRepository(archives));
   const outcomes = opening.container.get(OUTCOMES);
   const opened = await opening.editor.openPlan(saved.bytes);
   const told = opening.editor.snapshot().fileError;
   const openedPoses = posesOf(opening.editor);
   const openedUndo = opening.editor.snapshot().history.undo;
-  const { fileName } = await opening.editor.exportWorld();
-  const afterExport = {
-    said: saidLast(outcomes)?.headline,
-    warnings: opening.editor.snapshot().storageWarnings,
-  };
   const refusedLeaving = {
     left: await opening.editor.newWorld("Elsewhere"),
     said: saidLast(outcomes),
     warnings: opening.editor.snapshot().storageWarnings,
   };
-  for (const repository of refusing) repository.refusesFiles = false;
+  const exported = await opening.editor.exportWorld();
+  exported.delivered();
+  const afterExport = {
+    said: saidLast(outcomes)?.headline,
+    warnings: opening.editor.snapshot().storageWarnings,
+  };
   const left = await opening.editor.newWorld("Elsewhere");
 
   expect(opened).toBe(true);
@@ -6329,7 +6667,6 @@ it("keeps an opened plan open when its carried model files can't be stored after
   );
   expect(openedPoses).toEqual(posesOf(saving.editor));
   expect(openedUndo).toBe("open-plan");
-  expect(afterExport).toEqual({ said: `Exported "World 1" to ${fileName}`, warnings: [told] });
   expect(refusedLeaving).toEqual({
     left: false,
     said: {
@@ -6337,6 +6674,10 @@ it("keeps an opened plan open when its carried model files can't be stored after
       headline: "New world",
       detail: `new world failed: "World 1" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
     },
+    warnings: [told],
+  });
+  expect(afterExport).toEqual({
+    said: `Exported "World 1" to ${exported.fileName}`,
     warnings: [told],
   });
   expect({
@@ -7402,11 +7743,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 }
 
 class FileRefusingRepository extends MemoryRepository {
-  refusesFiles = true;
-
-  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
-    if (this.refusesFiles) throw new DOMException("", "QuotaExceededError");
-    await super.putImportedFiles(files);
+  override async putImportedFiles(): Promise<void> {
+    throw new DOMException("", "QuotaExceededError");
   }
 }
 
@@ -10561,7 +10899,7 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
   });
 }, 120_000);
 
-it("says what each world action did, saving, exporting, starting another world and opening the first again, and why undo has nothing to take back once a world opens", async () => {
+it("says what each world action did, saving, exporting once the file is handed off, starting another world and opening the first again, and why undo has nothing to take back once a world opens", async () => {
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startEditor(
     [],
@@ -10576,7 +10914,10 @@ it("says what each world action did, saving, exporting, starting another world a
 
   await editor.saveWorld();
   const saved = saidLast(outcomes);
-  const { fileName } = await editor.exportWorld();
+  const handedOff = await editor.exportWorld();
+  const beforeHandOff = saidLast(outcomes);
+  handedOff.delivered();
+  const { fileName } = handedOff;
   const exported = saidLast(outcomes);
   await editor.newWorld("Second");
   const started = saidLast(outcomes);
@@ -10586,6 +10927,7 @@ it("says what each world action did, saving, exporting, starting another world a
   const undo = saidLast(outcomes);
 
   const perWorld = "undo history starts again in each world you open; your changes there are saved";
+  expect(beforeHandOff).toEqual(saved);
   expect({ saved, exported, started, opened, undo }).toEqual({
     saved: {
       status: "applied",
@@ -31069,3 +31411,149 @@ describe("the showcase view, through the input controller", () => {
     play.stop();
   }, 240_000);
 });
+
+const FIRST_TOUCH = 31;
+const SECOND_TOUCH = 32;
+
+function touchFinger(pointerId: number, clientX: number): PointerInput {
+  return {
+    pointerId,
+    touch: true,
+    button: 0,
+    clientX,
+    clientY: 360,
+    ndcX: clientX / 640 - 1,
+    ndcY: 0,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    timeStampMs: 0,
+    view: { left: 0, top: 0, right: 1280, bottom: 720 },
+  };
+}
+
+const CAP_VIEW_WIDTH_PX = 1280;
+const CAP_VIEW_HEIGHT_PX = 720;
+const CAP_START_DISTANCE_LDU = 1_000;
+const CAP_NOTCHES_OUT = 60;
+const FAR_LDU = 640 * STUD;
+
+const ONE_BRICK_CAP_CHANGE_SHARE = 0.01;
+
+function zoomedOutToCap(camera: IEditorCamera, from: SavedViewV1): number {
+  camera.restoreView({ ...from, distance: CAP_START_DISTANCE_LDU });
+  for (let notch = 0; notch < CAP_NOTCHES_OUT; notch++) {
+    camera.wheel(
+      {
+        deltaX: 0,
+        deltaY: 100,
+        deltaMode: 0,
+        ctrlKey: true,
+        altKey: false,
+        eventTimeMs: 0,
+        ndcX: 0,
+        ndcY: 0,
+      },
+      null,
+    );
+  }
+  return camera.savedView().distance;
+}
+
+it("keeps the zoom-out cap at the empty world's two-chunk floor when the user places one brick of their own at its origin, moving it by no more than the brick's own height does, never back down to the one-chunk home area", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  camera.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+  const pose = camera.savedView();
+  const empty = zoomedOutToCap(camera, pose);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const withBrick = zoomedOutToCap(camera, pose);
+
+  expect(Math.abs(withBrick / empty - 1)).toBeLessThan(ONE_BRICK_CAP_CHANGE_SHARE);
+}, 240_000);
+
+it("keeps the zoom-out cap on the layout as it is: after placing, moving and deleting a user's own model, creating a plan, resizing its room, drawing a table, and Fit all starting and stopping taking in the plan, the cap is the one a camera with no cached fit box works out", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const camera = container.get(EDITOR_CAMERA);
+  const plans = container.get(PLAN_SERVICE);
+  const still: CameraTarget = { setView: () => {} };
+  camera.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+  const pose = camera.savedView();
+  let fitsPlan = false;
+  const caps = (): { readonly kept: number; readonly fresh: number } => {
+    const fresh = new EditorCamera(still, plans);
+    fresh.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
+    fresh.setFitsPlan(fitsPlan);
+    return { kept: zoomedOutToCap(camera, pose), fresh: zoomedOutToCap(fresh, pose) };
+  };
+  const clickAt = (x: number, z: number): void => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const wall = await importUserFile(
+    editor,
+    "my-wall.ldr",
+    userRoadFile(
+      "my-wall.ldr",
+      [0, 1, 2, 3].map((brick) => `1 4 ${80 * brick} 0 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ),
+  );
+  const place = placer(editor, backend);
+  await place(wall, 0, 0);
+  editor.chooseItem(null);
+  const steps: Record<string, { readonly kept: number; readonly fresh: number }> = {};
+  steps["start"] = caps();
+  await place(wall, FAR_LDU, 0);
+  editor.chooseItem(null);
+  steps["placed"] = caps();
+  clickAt(FAR_LDU, 0);
+  editor.moveSelectionBy(FAR_LDU, FAR_LDU, 0);
+  steps["moved"] = caps();
+  editor.deleteSelection(0);
+  steps["deleted"] = caps();
+  clickAt(0, 0);
+  editor.deleteSelection(0);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4_800,
+    roomDepthMm: 4_800,
+    originChunkX: 20,
+    originChunkZ: 0,
+  });
+  plans.activatePlan(planId);
+  steps["plan created"] = caps();
+  plans.updatePlan(planId, { roomWidthMm: 9_600 });
+  steps["room resized"] = caps();
+  plans.drawTable({ minX: 16 * CHUNK_LDU, minZ: 0, maxX: 17 * CHUNK_LDU, maxZ: CHUNK_LDU });
+  steps["table drawn"] = caps();
+  await place(wall, 0, 0);
+  editor.chooseItem(null);
+  steps["placed again"] = caps();
+  fitsPlan = true;
+  camera.setFitsPlan(true);
+  steps["takes in the plan"] = caps();
+  fitsPlan = false;
+  camera.setFitsPlan(false);
+  steps["leaves the plan out"] = caps();
+
+  const names = Object.keys(steps);
+  expect(
+    names.map((name, index) => {
+      const step = steps[name];
+      const previous = steps[names[index - 1] ?? ""];
+      return {
+        name,
+        keptIsFresh: step?.kept === step?.fresh,
+        changed: previous === undefined || step?.fresh !== previous.fresh,
+      };
+    }),
+  ).toEqual(names.map((name) => ({ name, keptIsFresh: true, changed: true })));
+}, 240_000);
