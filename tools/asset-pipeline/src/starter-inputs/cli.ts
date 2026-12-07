@@ -1,15 +1,20 @@
+import { BundleIndex, PartTableFile } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as v from "valibot";
 import { BUNDLE_DATA_FILES } from "../bundle-data.ts";
 import { download, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
+import { MANIFEST_FILE } from "../publish.ts";
 import {
   pinStarterInputs,
   starterImports,
   starterInputProblems,
   StarterInputsPin,
+  starterOutsideParts,
   STARTER_INPUTS_PIN,
+  STARTER_OUTSIDE_PARTS,
   STARTERS_DIRECTORY,
 } from "./starter-inputs.ts";
 
@@ -18,6 +23,8 @@ const repoRoot = join(toolRoot, "..", "..");
 const pinPath = join(repoRoot, STARTER_INPUTS_PIN);
 const startersRoot = join(repoRoot, STARTERS_DIRECTORY);
 const starterLibraryRoot = join(repoRoot, ".cache", "ldraw-starters");
+const outsidePartsPath = join(repoRoot, STARTER_OUTSIDE_PARTS);
+const builtBundleRoot = join(toolRoot, "dist", "bundle", "standard");
 
 async function bundleLock(): Promise<InputLock> {
   return JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.lock), "utf8")) as InputLock;
@@ -58,6 +65,33 @@ async function restoreCommand(): Promise<void> {
   );
 }
 
+async function builtBundleParts(): Promise<ReadonlySet<string>> {
+  const indexPath = join(builtBundleRoot, MANIFEST_FILE);
+  const index = decodedOrThrow(
+    decode(v.pick(BundleIndex, ["partTable"]), JSON.parse(await readFile(indexPath, "utf8"))),
+    `${indexPath} is not a built bundle; run pnpm --filter @brr/asset-pipeline build`,
+  );
+  const tablePath = join(builtBundleRoot, index.partTable.file);
+  const { parts } = decodedOrThrow(
+    decode(PartTableFile, JSON.parse(await readFile(tablePath, "utf8"))),
+    `${tablePath} is invalid`,
+  );
+  return new Set(parts.map((part) => part.id));
+}
+
+async function outsidePartsCommand(): Promise<void> {
+  const [lock, pin] = await Promise.all([bundleLock(), readPin()]);
+  const outside = starterOutsideParts(
+    await starterImports(startersRoot),
+    new Set([...Object.keys(lock.files), ...Object.keys(pin.files)]),
+    await builtBundleParts(),
+  );
+  await writeFile(outsidePartsPath, `${JSON.stringify(outside, null, 2)}\n`);
+  process.stdout.write(
+    `recorded the outside parts of ${Object.keys(outside).length} starter imports in ${STARTER_OUTSIDE_PARTS}\n`,
+  );
+}
+
 async function verifyCommand(): Promise<void> {
   const lock = await bundleLock();
   const problems = await starterInputProblems(
@@ -86,7 +120,10 @@ switch (command) {
   case "verify":
     await verifyCommand();
     break;
+  case "outside-parts":
+    await outsidePartsCommand();
+    break;
   default:
-    process.stderr.write("usage: starter-inputs fetch|restore|verify\n");
+    process.stderr.write("usage: starter-inputs fetch|restore|verify|outside-parts\n");
     process.exitCode = 2;
 }
