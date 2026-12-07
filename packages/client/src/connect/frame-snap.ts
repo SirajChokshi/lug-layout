@@ -97,8 +97,8 @@ export class FrameSnap {
   nearest(
     held: ModelConnectors,
     rot: Rot90,
-    models: ReadonlyArray<ModelConnectors>,
-    poses: ReadonlyArray<LatticePose>,
+    models: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
     sight: SeatSight,
@@ -107,6 +107,9 @@ export class FrameSnap {
     seat: Int32Array,
     skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
+    const heldSeatsMale = hasSeatingMale(held, skipsMale);
+    const heldSeatsFemale = hasFemale(held);
+    if (!heldSeatsMale && !heldSeatsFemale) return false;
     let best = reachLdu;
     let found = false;
     const cos = rot90Cos(rot);
@@ -119,6 +122,10 @@ export class FrameSnap {
       const pc = rot90Cos(placedRot);
       const ps = rot90Sin(placedRot);
       for (let j = 0; j < model.count; j++) {
+        const placedMale = model.gender[j] === GENDER_MALE;
+        if (placedMale ? !heldSeatsFemale || skipsMale(model.shape[j] ?? -1) : !heldSeatsMale) {
+          continue;
+        }
         const o = j * VECTOR_INTS;
         const mx = model.origin[o + X] ?? 0;
         const mz = model.origin[o + Z] ?? 0;
@@ -254,6 +261,20 @@ export class FrameSnap {
     this.turned[Y] = held.origin[o + Y] ?? 0;
     this.turned[Z] = -sin * x + cos * z;
   }
+}
+
+function hasSeatingMale(model: ModelConnectors, skipsMale: (shape: number) => boolean): boolean {
+  for (let i = 0; i < model.count; i++) {
+    if (model.gender[i] === GENDER_MALE && !skipsMale(model.shape[i] ?? -1)) return true;
+  }
+  return false;
+}
+
+function hasFemale(model: ModelConnectors): boolean {
+  for (let i = 0; i < model.count; i++) {
+    if (model.gender[i] !== GENDER_MALE) return true;
+  }
+  return false;
 }
 
 function facesAwayFrom(ray: Float64Array, axis: number): boolean {

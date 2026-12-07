@@ -3006,9 +3006,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
   private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
-  private readonly frameModels: ModelConnectors[] = [];
-  private readonly framePoses: PlacementHandle[] = [];
-  private readonly framePlaced: PlacedModel[] = [];
+  private readonly frameModels: (ModelConnectors | undefined)[] = [];
+  private readonly framePoses: (PlacementHandle | undefined)[] = [];
+  private readonly framePlaced: (PlacedModel | undefined)[] = [];
   private frameCount = 0;
   private readonly sight = sightRay();
   private readonly seatSight: SeatSight = {
@@ -5067,10 +5067,7 @@ export class Editor implements IEditor, IEditedWorld {
       frameSeat,
       pegsAndHolesOnly ? this.isStudShape : undefined,
     );
-    this.frameModels.length = 0;
-    this.framePoses.length = 0;
-    this.framePlaced.length = 0;
-    this.frameCount = 0;
+    this.releaseNearRay(count);
     if (!found) return null;
     if (!framed) return this.followConnectorSeat(placeable);
     if (isZeroOffset(frameOffset)) {
@@ -5123,6 +5120,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.frameCount = count;
     return count;
+  }
+
+  private releaseNearRay(count: number): void {
+    for (let k = 0; k < count; k++) {
+      this.frameModels[k] = undefined;
+      this.framePoses[k] = undefined;
+      this.framePlaced[k] = undefined;
+    }
+    this.frameCount = 0;
   }
 
   private seatSeen(placed: number, x16: number, y16: number, z16: number): boolean {
