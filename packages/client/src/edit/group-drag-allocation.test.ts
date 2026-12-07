@@ -1,6 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { MateReport, type PlacementPose } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
+import { Session } from "node:inspector/promises";
 import { expect, it } from "vitest";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -10,6 +11,7 @@ import {
   importUsersBricks,
   startAimedEditor,
   type AimedBackend,
+  type AimedEngine,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
@@ -40,7 +42,13 @@ const DRAG_WINDOWS = { windowCalls: 50, warmWindows: 80, windows: 7, confirmCall
 const AIM_WINDOWS = { windowCalls: 1000, warmWindows: 20, windows: 7 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
+const ENGINES: ReadonlyArray<AimedEngine> = ["TypeScript volumes", "layout module"];
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
+const PROFILED_MOVES = 400;
+const ALLOCATION_SAMPLING_BYTES = 256;
+const ALLOCATING_STACKS = 8;
+const FRAMES_PER_STACK = 5;
+const NO_FRAMES: ReadonlyArray<string> = [];
 
 function displayBase(k: number): ReadonlyArray<string> {
   const lines: string[] = [];
@@ -73,8 +81,8 @@ async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: n
   editor.click(0, 0, 0);
 }
 
-async function holdingMyNineBases() {
-  const { editor, backend } = await startAimedEditor();
+async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
+  const { editor, backend, bodies } = await startAimedEditor(engine);
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   for (let k = 0; k < BASES; k++) {
     const base = await importUsersBricks(editor, `my-display-base-${k}.ldr`, displayBase(k));
@@ -106,7 +114,65 @@ async function holdingMyNineBases() {
   if (held?.kind !== "move" || held.frameModel === null) {
     throw new Error("my nine display bases aren't held");
   }
-  return { editor, backend, held, frameModel: held.frameModel, grab };
+  return { editor, backend, bodies, held, frameModel: held.frameModel, grab };
+}
+
+interface AllocationNode {
+  readonly selfSize: number;
+  readonly callFrame: {
+    readonly functionName: string;
+    readonly url: string;
+  };
+  readonly children: ReadonlyArray<AllocationNode>;
+}
+
+function isQuiet(window: HeapAllocation): boolean {
+  return (
+    window.young === QUIET_WINDOW.young &&
+    window.old === QUIET_WINDOW.old &&
+    window.collections === QUIET_WINDOW.collections
+  );
+}
+
+function frameName({ callFrame }: AllocationNode): string {
+  const file = callFrame.url.slice(callFrame.url.lastIndexOf("/") + 1);
+  return `${callFrame.functionName || "(anonymous)"} (${file})`;
+}
+
+function allocatingStacks(
+  node: AllocationNode,
+  callers: ReadonlyArray<string>,
+  out: Map<string, number>,
+): void {
+  const stack = [frameName(node), ...callers].slice(0, FRAMES_PER_STACK);
+  if (node.selfSize > 0) {
+    const key = stack.join(" < ");
+    out.set(key, (out.get(key) ?? 0) + node.selfSize);
+  }
+  for (const child of node.children) allocatingStacks(child, stack, out);
+}
+
+async function topAllocatingFrames(
+  move: () => void,
+  moves: number,
+): Promise<ReadonlyArray<string>> {
+  const session = new Session();
+  session.connect();
+  await session.post("HeapProfiler.enable");
+  await session.post("HeapProfiler.startSampling", {
+    samplingInterval: ALLOCATION_SAMPLING_BYTES,
+    includeObjectsCollectedByMajorGC: true,
+    includeObjectsCollectedByMinorGC: true,
+  });
+  for (let call = 0; call < moves; call++) move();
+  const { profile } = await session.post("HeapProfiler.stopSampling");
+  session.disconnect();
+  const stacks = new Map<string, number>();
+  allocatingStacks(profile.head, [], stacks);
+  return [...stacks]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, ALLOCATING_STACKS)
+    .map(([stack, bytes]) => `${(bytes / moves).toFixed(1)} B a move: ${stack}`);
 }
 
 function targetsOf<P extends PlacementPose>(held: {
@@ -118,10 +184,10 @@ function targetsOf<P extends PlacementPose>(held: {
   }));
 }
 
-it(
-  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm",
-  async () => {
-    const { editor, held, frameModel } = await holdingMyNineBases();
+it.each(ENGINES)(
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, with its bodies in the %s",
+  async (engine) => {
+    const { editor, bodies, held, frameModel } = await holdingMyNineBases(engine);
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -147,12 +213,24 @@ it(
     };
 
     const windows = allocationWindows(move, DRAG_WINDOWS);
+    const reading = {
+      onKernel: bodies.onKernel,
+      heldModels: held.models.length,
+      framesMated: mated > 0,
+      refused,
+      windows,
+    };
+    const allocatingFrames = windows.every(isQuiet)
+      ? NO_FRAMES
+      : await topAllocatingFrames(move, PROFILED_MOVES);
 
-    expect({ heldModels: held.models.length, framesMated: mated > 0, refused, windows }).toEqual({
+    expect({ ...reading, allocatingFrames }).toEqual({
+      onKernel: engine === "layout module",
       heldModels: BASES,
       framesMated: true,
       refused: 0,
       windows: Array.from({ length: DRAG_WINDOWS.windows }, () => QUIET_WINDOW),
+      allocatingFrames: NO_FRAMES,
     });
   },
   CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS,

@@ -45,6 +45,7 @@ import {
   type ConsistRecordV1,
   type EventRecordV2,
   type ImportedFile,
+  type LeftOutPieceV2,
   type NoteRecordV2,
   type KitIndexEntry,
   type KitLibrary,
@@ -267,6 +268,7 @@ export interface WorldContents {
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly groups: GroupTable;
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
 }
 
 export interface StoredContents {
@@ -381,6 +383,7 @@ export interface IWorldSession extends IWorldFiles {
   groupsEdited(change: AppliedGroupChange): void;
   pollCamera(): void;
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
+  keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
@@ -393,7 +396,7 @@ export interface ModelFileInput {
   readonly bytes: Uint8Array;
 }
 
-export type ModelImportNotice = "announce" | "quiet";
+export type ModelImportNotice = "announce" | "quiet" | "offer";
 
 export type ModelFileOutcome =
   | { readonly kind: "added"; readonly item: string }
@@ -641,6 +644,7 @@ export class WorldSession implements IWorldSession {
   } | null = null;
   private unstoredSheetSets: UnstoredSheetSets | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
+  private readonly unstoredOffers = new Set<string>();
   private keptModels = new Set<string>();
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
@@ -749,11 +753,12 @@ export class WorldSession implements IWorldSession {
   }
 
   private header(current: OpenWorld): WorldHeader {
-    const { consists, groups, allowThirdParty } = this.editedWorld().contents();
+    const { consists, groups, allowThirdParty, leftOut } = this.editedWorld().contents();
     const event = this.events.event();
     const {
       groups: _opened,
       allowThirdParty: _stored,
+      leftOut: _openedLeftOut,
       contributors: _listed,
       ...document
     } = worldDocument(current.document);
@@ -771,6 +776,7 @@ export class WorldSession implements IWorldSession {
       ...(groups.groups.length > 0 ? { groups: [...groups.groups] } : {}),
       ...(contributors.length > 0 ? { contributors: [...contributors] } : {}),
       ...(allowThirdParty ? { allowThirdParty: true } : {}),
+      ...(leftOut.length > 0 ? { leftOut: [...leftOut] } : {}),
     };
   }
 
@@ -2454,21 +2460,12 @@ export class WorldSession implements IWorldSession {
         const candidate = stored ?? { sha256, name: input.name, bytes: input.bytes.slice() };
         const file = known ?? this.numberedImport(candidate, await this.storedNumbers([candidate]));
         const placed = await this.editedWorld().addImportedModel(file, notice);
-        if (placed.kind === "added" && !this.keptModels.has(sha256)) {
-          this.keptModels.add(sha256);
-          this.documentEdited();
-        }
+        if (placed.kind === "added" && notice !== "offer") this.keepModel(sha256);
         if (placed.kind === "added" && !known) {
           this.importedFiles.set(sha256, file);
           if (this.state.storageError === null && stored?.number === undefined) {
-            void this.backgroundFileAction(
-              "model import",
-              () => this.repository.putImportedFiles([file]),
-              true,
-              false,
-              (error) => importedFileStoreFailure(input.name, error),
-              failureKey,
-            );
+            if (notice === "offer") this.unstoredOffers.add(sha256);
+            else this.storeImportedFile(file);
           }
         }
         outcome = placed;
@@ -2479,6 +2476,31 @@ export class WorldSession implements IWorldSession {
       failureKey,
     );
     return outcome ?? { kind: "refused", reason: this.state.fileError ?? "the import failed" };
+  }
+
+  keepModelFile(item: string): void {
+    if (!item.startsWith(IMPORT_REF_PREFIX)) return;
+    const sha256 = item.slice(IMPORT_REF_PREFIX.length);
+    const file = this.importedFiles.get(sha256);
+    if (file && this.unstoredOffers.delete(sha256)) this.storeImportedFile(file);
+    this.keepModel(sha256);
+  }
+
+  private keepModel(sha256: string): void {
+    if (this.keptModels.has(sha256)) return;
+    this.keptModels.add(sha256);
+    this.documentEdited();
+  }
+
+  private storeImportedFile(file: LibraryImport): void {
+    void this.backgroundFileAction(
+      "model import",
+      () => this.repository.putImportedFiles([file]),
+      true,
+      false,
+      (error) => importedFileStoreFailure(file.name, error),
+      modelImportFailureKey(file.name),
+    );
   }
 
   async addFrameVariant(
