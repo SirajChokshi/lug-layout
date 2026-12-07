@@ -6142,7 +6142,7 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.25 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.375 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
   });
   expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
@@ -6152,7 +6152,7 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
 const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
 const FRACTION_YARD_SHED = "sits 0.5 LDU in x between whole LDU from base.ldr, at x = 140.5, z = 0";
 const FRACTION_YARD_SIGN =
-  "sits 0.0625 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.0625";
+  "sits 0.4375 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.4375";
 const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
 
 function fractionYardPiece(name: string, reason: string) {
@@ -6279,7 +6279,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     opened: `"World 1" opened: Kept as authored, off the stud grid: bench.ldr by 10 LDU in x and 10 LDU in z. Left out: shed.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SHED}; sign.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SIGN}.`,
     openedReport: [shed, sign],
     apart: [
-      [280.5, 100.0625],
+      [280.5, 100.4375],
       [0, 0],
     ],
     gaps: expectedGaps,
@@ -12385,7 +12385,7 @@ async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
       "0 Author: lug-layout test",
       `0 !LICENSE ${CC_BY_4}`,
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 80.3 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       `1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
       "0 NOFILE",
       `0 FILE ${STUDIO_STYLE_COPY}`,
@@ -12425,7 +12425,7 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
       [STUDIO_STYLE_COPY, "ldraw:3001"],
     ],
     offLattice: [
-      { part: "3001.dat", at: [80.3, 0, 0] },
+      { part: "3001.dat", at: [80.4, 0, 0] },
       { part: STUDIO_STYLE_COPY, at: [0, -24.4, 0] },
     ],
   });

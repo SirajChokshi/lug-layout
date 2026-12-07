@@ -881,10 +881,10 @@ mod tests {
     type Provenance = Option<(&'static str, Option<RationalText>, Option<RationalText>)>;
 
     #[test]
-    fn omr_identification_takes_whole_ldu_within_r1_then_dust_and_finer_grids_only_within_the_print_bound(
+    fn omr_identification_takes_whole_ldu_within_the_dust_bound_whatever_the_print_then_sixteenths_and_finer_grids_only_within_the_print_bound(
     ) {
         let identity = "1 0 0 0 1 0 0 0 1";
-        let cases: [(&str, f64, Provenance); 13] = [
+        let cases: [(&str, f64, Provenance); 16] = [
             (
                 "10.02",
                 10.0,
@@ -911,21 +911,44 @@ mod tests {
                 Some(("whole", rational(0, 1), rational(-37, 200))),
             ),
             (
+                "4.1",
+                4.0,
+                Some(("whole", rational(4, 1), rational(-1, 10))),
+            ),
+            (
+                "0.25",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-1, 4))),
+            ),
+            (
+                "20.063",
+                20.0,
+                Some(("whole", rational(20, 1), rational(-63, 1000))),
+            ),
+            (
+                "0.3",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-3, 10))),
+            ),
+            ("0.3125", 0.3125, None),
+            (
                 "7.31",
                 7.3125,
                 Some(("sixteenth", rational(117, 16), rational(1, 400))),
             ),
-            ("4.1", 4.1, Some(("unidentified", None, None))),
-            ("20.063", 20.0625, None),
+            ("4.4", 4.4, Some(("unidentified", None, None))),
             ("5.5", 5.5, None),
             (
                 "3.125e-2",
                 0.0,
                 Some(("whole", rational(0, 1), rational(-1, 32))),
             ),
-            ("6.3e-2", 0.0625, None),
-            ("1.3e-1", 0.13, Some(("unidentified", None, None))),
-            ("5.8e-2", 0.058, Some(("unidentified", None, None))),
+            (
+                "2.5e-1",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-1, 4))),
+            ),
+            ("3.5e-1", 0.35, Some(("unidentified", None, None))),
         ];
         let source: String = std::iter::once("0 FILE main.ldr\n0 !LDRAW_ORG Model\n".to_string())
             .chain(cases.iter().map(|(x, _, _)| part_line(x, identity)))

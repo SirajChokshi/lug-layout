@@ -4,15 +4,15 @@
       "excludedRotated": {"line":[2],"lineKind":["instance"]},
       "excludedTrack": {"line":[3],"lineKind":["instance"]},
       "rows": {
-        "axis": [],
-        "grid": [],
-        "identified": [],
-        "line": [],
-        "lineKind": [],
-        "printed": [],
-        "residual": []
+        "axis": [2],
+        "grid": ["whole"],
+        "identified": [{"denominator":"1","numerator":"-20"}],
+        "line": [0],
+        "lineKind": ["placement"],
+        "printed": ["-20.25"],
+        "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 2
+      "ruleVersion": 3
     },
     "blobs": {
       "instanceColor": [16,16],

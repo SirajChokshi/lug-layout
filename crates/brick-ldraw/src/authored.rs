@@ -2,9 +2,8 @@ use crate::ldraw::PrintedDecimal;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-pub const AUTHORED_RULE_VERSION: u32 = 2;
+pub const AUTHORED_RULE_VERSION: u32 = 3;
 
-const WHOLE_RESIDUAL_PER_LDU: i128 = 20;
 const DUST_RESIDUAL_TENTHS: i128 = 3;
 const TENTHS_PER_LDU: i128 = 10;
 const FINE_GRID_MIN_PRINTED_DECIMALS: u32 = 2;
@@ -110,24 +109,21 @@ pub fn identify_authored(printed: Option<PrintedDecimal>, value: f64) -> Authore
 }
 
 fn authored_decimal(decimal: PrintedDecimal) -> Option<Authored> {
-    if let Some(steps) = decimal_sixteenths(decimal.units, decimal.scale).ok()? {
-        return Some(Authored::SixteenthStep(Rational::reduced(
-            i128::from(steps),
-            AuthoredGrid::Sixteenth.per_ldu(),
-        )));
-    }
     let printed = Rational {
         numerator: decimal.units,
         denominator: 10i128.checked_pow(decimal.scale)?,
     };
-    if let Some(whole) = within_whole(printed)? {
+    let dust = within_dust(printed)?;
+    if let Some(steps) = decimal_sixteenths(decimal.units, decimal.scale).ok()? {
+        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some()) {
+            return Some(step);
+        }
+    }
+    if let Some(whole) = dust {
         return Some(whole);
     }
     if decimal.scale < FINE_GRID_MIN_PRINTED_DECIMALS {
         return Some(Authored::Unidentified);
-    }
-    if let Some(whole) = within_dust(printed)? {
-        return Some(whole);
     }
     let bound = print_bound(decimal.scale)?;
     for grid in FINE_GRIDS {
@@ -152,22 +148,19 @@ fn authored_decimal(decimal: PrintedDecimal) -> Option<Authored> {
 }
 
 fn authored_float(value: f64) -> Option<Authored> {
+    let dust = within_dust(exact_float(value)?)?;
     if let Some(steps) = sixteenths(value) {
-        return Some(Authored::SixteenthStep(Rational::reduced(
-            i128::from(steps),
-            AuthoredGrid::Sixteenth.per_ldu(),
-        )));
+        if let Some(step) = kept_sixteenth(i128::from(steps), dust.is_some()) {
+            return Some(step);
+        }
     }
-    Some(within_whole(exact_float(value)?)?.unwrap_or(Authored::Unidentified))
+    Some(dust.unwrap_or(Authored::Unidentified))
 }
 
-fn within_whole(printed: Rational) -> Option<Option<Authored>> {
-    let (steps, offset) = nearest(printed, AuthoredGrid::Whole)?;
-    if offset.checked_mul(WHOLE_RESIDUAL_PER_LDU)? <= printed.denominator {
-        Some(Some(identified(printed, AuthoredGrid::Whole, steps)?))
-    } else {
-        Some(None)
-    }
+fn kept_sixteenth(steps: i128, within_dust: bool) -> Option<Authored> {
+    let per_ldu = AuthoredGrid::Sixteenth.per_ldu();
+    let on_whole = steps.rem_euclid(per_ldu) == 0;
+    (on_whole || !within_dust).then(|| Authored::SixteenthStep(Rational::reduced(steps, per_ldu)))
 }
 
 fn within_dust(printed: Rational) -> Option<Option<Authored>> {

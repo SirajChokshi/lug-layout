@@ -94,7 +94,7 @@ function offLatticeFile(): string {
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
     "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 4 40.0004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 80.3 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 80.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "",
   ].join("\r\n");
@@ -274,7 +274,7 @@ test("a user's file with bricks 0.0004, 0.3 and 0.4 LDU off the lattice lists th
   await expect(brick.locator("> div")).toHaveCount(2);
   await expect(brick.locator("> div").first()).toBeHidden();
   await brick.locator("> summary").click();
-  await expect(brick.locator("> div")).toHaveText(["80.3, 0, 0", "0, -24.4, 0"]);
+  await expect(brick.locator("> div")).toHaveText(["80.4, 0, 0", "0, -24.4, 0"]);
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
     "4 of 4",
   );

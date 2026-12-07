@@ -785,13 +785,14 @@ it("gives each placement of a sub-file its own sub-model instance and each drawn
   expect(translation(partTransforms, 2)).toEqual([-100, 24, 20]);
 });
 
-it("identifies a user's own model's authoring dust as it does an official OMR file's, and keeps a fraction too far from any grid as authored", async () => {
+it("identifies a user's own model's authoring dust as it does an official OMR file's, whatever its print, and keeps a fraction beyond the dust bound as authored", async () => {
   const text = [
     "0 FILE dusty.ldr",
     "0 !LDRAW_ORG Model",
     "1 16 40.02 0 0 1 0 0 0 1 0 0 0 1 cab.ldr",
     "1 4 10.02 0 3.13 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 0 0 4.1 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 0 4.4 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0.25 -24 4.1 1 0 0 0 1 0 0 0 1 3001.dat",
     "0 FILE cab.ldr",
     "1 4 0 -24 0.01 1 0 0 0 1 0 0 0 1 3003.dat",
   ].join("\n");
@@ -799,10 +800,11 @@ it("identifies a user's own model's authoring dust as it does an official OMR fi
   const { submodels, partTransforms } = await importWith(nothingFound, "dusty.mpd", text);
 
   expect(translation(submodels.matrices, 0)).toEqual([40, 0, 0]);
-  expect([0, 1, 2].map((i) => translation(partTransforms, i))).toEqual([
+  expect([0, 1, 2, 3].map((i) => translation(partTransforms, i))).toEqual([
     [40, 24, 0],
     [10, 0, -3],
-    [0, 0, -4.1],
+    [0, 0, -4.4],
+    [0, 24, -4],
   ]);
 });
 
