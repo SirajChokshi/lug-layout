@@ -1184,6 +1184,7 @@ const RUN_TICKS = 180;
 const SAME_POSE_LDU = 1e-9;
 const SHIFT_SLACK_LDU = 1e-6;
 const MOVE_OVAL_HALF_STRAIGHT_LDU = 1600;
+const GROUP_DRAG_STEPS = 10;
 const MOVE_OVAL_FAR_STRAIGHT_Z = 1600;
 const PIVOT_SHIFT_LDU = 8;
 
@@ -7925,7 +7926,10 @@ function drawnPartCentres(
   return [...centres.values()];
 }
 
-async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu = 400) {
+async function startTrainEditor(
+  trains: ReadonlyArray<string>,
+  halfStraightLdu: number | null = 400,
+) {
   const started = await startEditor(
     trains.map((item) => item.slice(4)),
     new BundleDirectoryFetcher(),
@@ -7941,7 +7945,7 @@ async function startTrainEditor(trains: ReadonlyArray<string>, halfStraightLdu =
         ),
   );
   const { editor, backend, catalog } = started;
-  drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
+  if (halfStraightLdu !== null) drawOval(editor, backend, TRACK_ITEM_ID, halfStraightLdu);
   for (const item of trains) await loadCatalogItem(catalog, item);
   const wagons = await importUserFile(editor, "my-container-and-tank-wagons.ldr", await myWagons());
   return { ...started, wagons };
@@ -8115,6 +8119,157 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(sameStanding(redone, moved.poses)).toBe(true);
 }, 120_000);
 
+const MY_WAGONS_LABEL = "my-container-and-tank-wagons.ldr";
+
+it("takes a builder's own train into a box selection with the oval it stands on, and nudges, turns and deletes them together, each one undo step that undo reverses", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const stood = standingPoses(backend);
+
+  const boxed = boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  const tally = editor.snapshot().selection?.tally;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+    poses: standingPoses(backend),
+  };
+  editor.rotate(0);
+  const turned = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+    tally: editor.snapshot().selection?.tally,
+  };
+  editor.undo(0);
+  editor.undo(0);
+  const undone = standingPoses(backend);
+  editor.deleteSelection(0);
+  const deleted = { trains: trainsOf(editor), pieces: editor.snapshot().track?.pieces ?? 0 };
+  editor.undo(0);
+  const restored = { trains: trainsOf(editor), poses: standingPoses(backend) };
+
+  expect(boxed.inside).toMatchObject({ kind: "box", models: 0, trains: 1 });
+  expect(tally).toMatchObject({ models: 0, trains: 1 });
+  expect(tally?.pieces).toBeGreaterThan(0);
+  expect(nudged).toMatchObject({ refusal: null, undo: "move", trains: [[wagons, true]] });
+  expect(shiftedAlike(stood, nudged.poses)).toBe(true);
+  expect(turned).toMatchObject({ refusal: null, undo: "rotate", trains: [[wagons, true]], tally });
+  expect(sameStanding(undone, stood)).toBe(true);
+  expect(deleted).toEqual({ trains: [], pieces: 0 });
+  expect(restored.trains).toEqual([[wagons, true]]);
+  expect(sameStanding(restored.poses, stood)).toBe(true);
+}, 120_000);
+
+it("undoes a move that carried a builder's own train the user hadn't selected without selecting that train, so Delete then leaves the train alone", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  toggleAt(editor, backend, [0, 0]);
+  const picked = editor.snapshot().selection?.tally;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const moved = { refusal: editor.snapshot().selectionRefusal, trains: trainsOf(editor) };
+  editor.undo(0);
+  const reselected = editor.snapshot().selection?.tally;
+  editor.deleteSelection(0);
+  const afterDelete = trainsOf(editor);
+
+  expect(picked).toMatchObject({ trains: 0 });
+  expect(moved).toEqual({ refusal: null, trains: [[wagons, true]] });
+  expect(reselected).toEqual(picked);
+  expect(afterDelete).toEqual([[wagons, true]]);
+}, 120_000);
+
+it("constructs no typed array once warm while a group drag carries a builder's own train with the track it stands on", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+  const far = Math.max(...editor.trackRoutes().map((route) => route.from.zLdu));
+  backend.aim(0, far);
+  editor.selectDragStart(0, 0, false);
+  const dragAlong = (fromX: number) => {
+    for (let x = fromX; x < fromX + GROUP_DRAG_STEPS * STUD; x += STUD) {
+      backend.aim(x, far);
+      editor.selectDragMove(0, 0);
+    }
+  };
+  dragAlong(0);
+  const constructed = await typedArraysConstructedDuring(() => dragAlong(GROUP_DRAG_STEPS * STUD));
+  const held = editor.snapshot().gesture;
+  editor.cancelGesture();
+
+  expect(held).toMatchObject({ kind: "move", trains: 1, refusal: null });
+  expect(constructed).toBe(0);
+}, 120_000);
+
+it("box-selects a builder's own train by the layer of the track it stands on: taken while Base is locked, left out while its track's layer is locked", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Rails", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  const rails = created.value;
+  layers.setActiveLayer(rails);
+  drawOval(editor, backend);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const boxedTrains = () => {
+    boxSelect(editor, backend, [-3500, -3500], [3500, 3500]);
+    return editor.snapshot().selection?.tally.trains ?? 0;
+  };
+
+  layers.setLocked(BASE_LAYER_ID, true);
+  const baseLocked = boxedTrains();
+  layers.setLocked(BASE_LAYER_ID, false);
+  layers.setLocked(rails, true);
+  editor.cancelGesture();
+  const railsLocked = { trains: boxedTrains(), refusal: editor.snapshot().selectionRefusal };
+
+  expect(baseLocked).toBe(1);
+  expect(railsLocked.trains).toBe(0);
+  expect(railsLocked.refusal).toContain("on locked layers left out.");
+}, 120_000);
+
+it("refuses to nudge a track piece a builder's own train stands on, naming the train and offering to take it along, and refuses the train with only part of its track selected", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, 0, 0);
+  editor.chooseItem(null);
+  const laid = editor.snapshot().track?.pieces;
+  const pieceMargin = 6 * STUD;
+  let pieceRefusal: string | null = null;
+  for (const { from, to } of editor.trackRoutes()) {
+    boxSelect(
+      editor,
+      backend,
+      [Math.min(from.xLdu, to.xLdu) - pieceMargin, Math.min(from.zLdu, to.zLdu) - pieceMargin],
+      [Math.max(from.xLdu, to.xLdu) + pieceMargin, Math.max(from.zLdu, to.zLdu) + pieceMargin],
+    );
+    const tally = editor.snapshot().selection?.tally;
+    if (tally?.pieces !== 1 || tally.trains !== 0) continue;
+    editor.moveSelectionBy(STUD, 0, 0);
+    pieceRefusal = editor.snapshot().selectionRefusal;
+    if (pieceRefusal !== null) break;
+    editor.undo(0);
+  }
+  const withTrain = toggleAt(editor, backend, [0, 0]);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const trainRefusal = editor.snapshot().selectionRefusal;
+
+  expect(pieceRefusal).toContain(
+    `${MY_WAGONS_LABEL} stands on this track piece, so moving it would leave the train off the rails. Select ${MY_WAGONS_LABEL} too to move them together, or move it along the rails first.`,
+  );
+  expect(withTrain).toContain(wagons);
+  expect(trainRefusal).toContain(
+    `${MY_WAGONS_LABEL} stands on track that isn't selected, so moving it with the selection would leave it off the rails.`,
+  );
+  expect(editor.snapshot().track?.pieces).toBe(laid);
+  expect(trainsOf(editor)).toEqual([[wagons, true]]);
+}, 120_000);
+
 const SET_LABEL = `${PLACEABLE_SET} Level Crossing (2010)`;
 const MY_OWN_TRAIN_LABEL = "10205-1 Locomotive (2002)";
 const STRAIGHT_CLEAR_OF_THE_CRANE = 2;
@@ -8123,7 +8278,7 @@ function halfway(route: TrackRouteView): { readonly x: number; readonly z: numbe
   return { x: (route.from.xLdu + route.to.xLdu) / 2, z: (route.from.zLdu + route.to.zLdu) / 2 };
 }
 
-it("sets a train on the track inside a placed set, and refuses to delete or turn the set while the train stands on that track", async () => {
+it("sets a train on the track inside a placed set, refuses to delete the set while the train stands on that track unless the train is selected too, and turns the train with the set", async () => {
   const { editor, backend, catalog } = await startEditor([
     PLACEABLE_SET,
     MY_OWN_TRAIN.slice(4),
@@ -8153,15 +8308,22 @@ it("sets a train on the track inside a placed set, and refuses to delete or turn
   editor.deleteSelection(0);
   const deleteRefusal = editor.snapshot().selectionRefusal;
   editor.rotate(0);
-  const turnRefusal = editor.snapshot().selectionRefusal;
+  const turned = {
+    refusal: editor.snapshot().selectionRefusal,
+    undo: editor.snapshot().history.undoLabel,
+    trains: trainsOf(editor),
+  };
+  editor.undo(0);
   editor.undo(0);
   const refusedBefore = editor.snapshot().refusedClicks;
   const throughTheCrane = await place(MY_OWN_TRAIN, halfway(middle).x, halfway(middle).z);
 
   expect(train).toMatchObject({ placements: 1, refusedClicks: 0 });
   expect(standing).toEqual([[CABOOSE, true]]);
-  expect(deleteRefusal).toContain("stands on its track");
-  expect(turnRefusal).toContain("stands on its track");
+  expect(deleteRefusal).toContain(
+    `${SET_LABEL}: ${CABOOSE_NAME} stands on its track, so deleting it would leave the train off the rails. Select ${CABOOSE_NAME} too`,
+  );
+  expect(turned).toEqual({ refusal: null, undo: "rotate", trains: [[CABOOSE, true]] });
   expect({
     refused: throughTheCrane.refusedClicks - refusedBefore,
     reason: throughTheCrane.reason,
@@ -11685,6 +11847,8 @@ function importReport(
     bakeIssue,
     vehicleIssue: null,
     bakeHelpersFailed: 0,
+    bakeShards: 0,
+    bakeShardsFromCache: 0,
     glyphFromCache: false,
     fetched: { requests: 0, found: 0, notFound: 0, bytes: 0 },
     records: null,
@@ -19746,8 +19910,11 @@ describe("selection groups with laid track", () => {
     expect(editor.snapshot().track?.pieces).toBe(2);
   }, 120_000);
 
-  it("nudges a set off the laid track its own track is joined to, moves both together with the join kept, and won't drag them into the module beside them", async () => {
-    const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
+  it("nudges a set off the laid track its own track is joined to, moves and drags both together with the join kept, won't drag them into the module beside them, and drags a user's track-container module with the straight laid from its end the same way", async () => {
+    const { editor, backend, catalog } = await startConnectingEditor([
+      PLAIN_MODULE_MODEL,
+      PLACEABLE_SET,
+    ]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
     const place = placer(editor, backend);
@@ -19780,10 +19947,41 @@ describe("selection groups with laid track", () => {
     const pair = groupOutcome(editor);
     editor.moveSelectionBy(dx, dz, 0);
     const together = groupOutcome(editor);
+    dragGroup(editor, backend, [dx, dz], [2 * dx, 2 * dz]);
+    const draggedTogether = groupOutcome(editor);
+    editor.undo(0);
     const ontoModule = dragGroup(editor, backend, [0, 0], [0, 1600]).gesture;
     const left = groupOutcome(editor);
+    const userModule = await importUserFile(
+      editor,
+      "my-track-container-module.ldr",
+      MY_TRACK_CONTAINER_MODULE,
+    );
+    const moduleAt: Ground = [0, -1600];
+    await place(userModule, ...moduleAt);
+    const moduleEnd: Ground = [moduleAt[0] + reach, moduleAt[1]];
+    const laidFromModule: Ground = [moduleEnd[0] + reach / 2, moduleEnd[1]];
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, moduleEnd, [moduleEnd[0] + reach, moduleEnd[1]]);
+    editor.chooseItem(null);
+    selectAt(editor, backend, ...moduleAt);
+    toggleAt(editor, backend, laidFromModule);
+    const userPair = groupOutcome(editor);
+    dragGroup(editor, backend, moduleAt, [moduleAt[0], moduleAt[1] + STUD]);
+    const userDragged = groupOutcome(editor);
 
     expect(joined.joins).toBeGreaterThan(0);
+    expect(draggedTogether).toEqual({
+      ...together,
+      poses: together.poses.map((pose) =>
+        pose.startsWith(`${SET} `) ? shiftedLayoutPose(pose, dx, dz) : pose,
+      ),
+      undoDepth: together.undoDepth + 1,
+      pieces: together.pieces.map((at) => {
+        const [x, z] = centreOf(at);
+        return `${x + dx},${z + dz}`;
+      }),
+    });
     expect({ setAlone, together }).toEqual({
       setAlone: {
         ...joined,
@@ -19815,6 +20013,19 @@ describe("selection groups with laid track", () => {
       refusal: expect.stringContaining(OVERLAP),
     });
     expect({ ...left, refusal: null }).toEqual({ ...together, refusal: null });
+    expect(userPair.selected).toEqual([userModule, STRAIGHT_PIECE].toSorted());
+    expect(userDragged).toEqual({
+      ...userPair,
+      poses: userPair.poses.map((pose) =>
+        pose.startsWith(`${userModule} `) ? shiftedLayoutPose(pose, 0, STUD) : pose,
+      ),
+      undo: "move",
+      undoDepth: userPair.undoDepth + 1,
+      pieces: userPair.pieces.map((at) => {
+        const [x, z] = centreOf(at);
+        return x === laidFromModule[0] && z === laidFromModule[1] ? `${x},${z + STUD}` : at;
+      }),
+    });
   }, 120_000);
 
   it("won't drag laid track into a user's brick, names the brick, and leaves the track where it was", async () => {
@@ -21618,6 +21829,124 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(crossing.lastBlock).toEqual({ kind: "track" });
 }, 120_000);
 
+describe.each([
+  ["without the layout module", NO_ENGINE_MODULES],
+  ["on the layout module's track network", null],
+])("laid track and a held model's own track in one track network, %s", (_, engine) => {
+  it("snaps a user's file of 9V straights beside a brick hut onto a laid run's open end exactly, joins it when placed, and offers no join turned off the end's heading", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    const joined = groupOutcome(editor);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    const apart = groupOutcome(editor);
+    await chosen(editor, file);
+    const offered = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const placement = (await settledHover(editor, frame))?.placement;
+      return { pose: placement?.pose, accepted: placement?.accepted, joints: placement?.joints };
+    };
+
+    const nearby = [await offered(2 * STUD, STUD), await offered(-STUD, -2 * STUD)];
+    editor.click(0, 0, 0);
+    const placed = groupOutcome(editor);
+    editor.undo(0);
+    editor.rotate(0);
+    const turned = await offered(2 * STUD, STUD);
+
+    expect(editor.snapshot().engine.layout.state).toBe(engine ? "absent" : "loaded");
+    expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
+    const snapped = { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, accepted: true, joints: 1 };
+    expect(nearby).toEqual([snapped, snapped]);
+    expect({ ...placed, undo: null, undoDepth: 0 }).toEqual({
+      ...joined,
+      undo: null,
+      undoDepth: 0,
+    });
+    expect(turned).toMatchObject({ pose: { x: 2 * STUD, z: STUD }, joints: 0 });
+  }, 120_000);
+
+  it("constructs no typed array once warm while that file hovers along the run it joins", async () => {
+    const sources = engine ?? {
+      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
+      compiler: null,
+    };
+    const { editor, backend, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(sources);
+      },
+    );
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"));
+    const file = await importUserFile(
+      editor,
+      "my-9v-halt.ldr",
+      userRoadFile("my-9v-halt.ldr", [
+        "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]),
+    );
+    await placer(editor, backend)(file, 0, 0);
+    trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+    editor.chooseItem(null);
+    expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+    editor.deleteSelection(0);
+    await chosen(editor, file);
+    let joined = 0;
+    const sweep = async () => {
+      for (let step = 0; step <= HOVER_SWEEP_STEPS; step++) {
+        backend.aim((step % 5) * STUD, (step % 3) * STUD - STUD);
+        editor.pointerMove(0, 0);
+        joined += (await settledHover(editor, frame))?.placement?.joints ?? 0;
+      }
+    };
+    await sweep();
+    joined = 0;
+    const constructed = await typedArraysConstructedDuring(sweep);
+
+    expect({ constructed, joinedSomewhere: joined > 0 }).toEqual({
+      constructed: 0,
+      joinedSomewhere: true,
+    });
+  }, 240_000);
+});
+
+const HOVER_SWEEP_STEPS = 24;
+
 it("snaps a held model's own track onto the open end of laid track, shows that end as its target and joins it exactly when placed, for a user's own file of 9V straights beside a brick hut, and offers no join once turned off the end's heading", async () => {
   const { editor, backend, frame } = await startImportingEditor();
   const file = await importUserFile(
@@ -21971,6 +22300,63 @@ it("a user's own track file dragged off the table onto a user's raised module, b
 }, 120_000);
 
 const TABLE_AWAY_Z = 2000;
+it("carries a train standing on a user's own track file through a held move that snaps the file back onto laid track's open end: its vehicles land exactly where they stood joined, still on the rails", async () => {
+  const { editor, backend } = await startTrainEditor([CABOOSE], null);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(file, 0, 0);
+  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [3 * ONE_STRAIGHT_LDU, 0]);
+  const train = await place(CABOOSE, 0, 0);
+  editor.chooseItem(null);
+  const joined = groupOutcome(editor);
+  const stood = standingPoses(backend);
+  const nudgeLdu = 16 * STUD;
+  const grabZ = nudgeLdu - 6 * STUD;
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  editor.moveSelectionBy(0, nudgeLdu, 0);
+  const nudged = { trains: trainsOf(editor), vehicles: standingPoses(backend) };
+  backend.aim(0, grabZ);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(2 * STUD, grabZ - nudgeLdu - STUD);
+  editor.selectDragMove(0, 0);
+  const held = editor.snapshot().gesture;
+  editor.selectDragEnd(0, 0, 0);
+  const dropped = {
+    ...groupOutcome(editor),
+    trains: trainsOf(editor),
+    vehicles: standingPoses(backend),
+  };
+
+  expect(train).toMatchObject({ placements: 1, refusedClicks: 0 });
+  expect(nudged.trains).toEqual([[CABOOSE, true]]);
+  expect(shiftedAlike(stood, nudged.vehicles)).toBe(true);
+  expect(held).toMatchObject({
+    kind: "move",
+    models: 1,
+    trains: 1,
+    dx: 0,
+    dz: -nudgeLdu,
+    trackJoins: 1,
+    refusal: null,
+  });
+  expect({ poses: dropped.poses, openEnds: dropped.openEnds, joins: dropped.joins }).toEqual({
+    poses: joined.poses,
+    openEnds: joined.openEnds,
+    joins: joined.joins,
+  });
+  expect(dropped).toMatchObject({ refusal: null, undo: "move", trains: [[CABOOSE, true]] });
+  expect(dropped.vehicles).toEqual(stood);
+}, 120_000);
+
 const WEST_HEADING = 8;
 const EAST_HEADING = 0;
 const RUN_STRAIGHTS = 3;
