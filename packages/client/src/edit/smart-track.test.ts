@@ -40,6 +40,7 @@ import {
   type TrackInstances,
 } from "../connect/model-track-ends.ts";
 import {
+  declareOutsideParts,
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
@@ -65,6 +66,8 @@ const SMART_OFF_GOLDEN = new URL(
   import.meta.url,
 );
 const USERS_YARD = new URL("../../../import/test-data/my-twin-line-yard.ldr", import.meta.url);
+const USERS_MILS_CORNER_FILE = "my-mils-corner.ldr";
+const USERS_MILS_CORNER_DECK = "ldraw:91405";
 const USERS_YARD_FILE = "my-twin-line-yard.ldr";
 const USERS_SIDING_FILE = "my-six-wide-siding.ldr";
 const USERS_SIDING = [
@@ -142,15 +145,18 @@ function pieceIndex(id: string): number {
   return index;
 }
 
-function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
-  const made = new TrackDrawing(
-    { ...bundle, ...railHeads },
-    bundle.parts,
-    new ColorTable(bundle),
-    closures,
-  );
+function drawingWith(
+  colors: ColorTable,
+  smart: boolean,
+  closures?: () => ResumableClearClosure,
+): TrackDrawing {
+  const made = new TrackDrawing({ ...bundle, ...railHeads }, bundle.parts, colors, closures);
   made.setSmart(smart);
   return made;
+}
+
+function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart, closures);
 }
 
 function layLine(
@@ -469,7 +475,10 @@ async function usersYardLaid(layout: TrackDrawing): Promise<number> {
 async function usersMilsCornerLaid(layout: TrackDrawing): Promise<number> {
   const heights = laidFrom(
     layout,
-    await importedInstances("my-mils-corner.ldr", await readFile(USERS_MILS_CORNER, "utf8")),
+    await importedInstances(
+      declareOutsideParts(USERS_MILS_CORNER_FILE, [USERS_MILS_CORNER_DECK]),
+      await readFile(USERS_MILS_CORNER, "utf8"),
+    ),
   );
   return Math.max(...heights);
 }
@@ -1819,17 +1828,19 @@ it(
   async () => {
     const golden: unknown = JSON.parse(await readFile(SMART_OFF_GOLDEN, "utf8"));
     const observed = CORPUS_STROKES.map((corpus) => {
-      const layout = drawing(true);
+      const colors = new ColorTable(bundle);
+      const layout = drawingWith(colors, true);
       const lay = CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout);
       if (!lay) throw new Error(`no corpus layout ${corpus.layout}`);
       lay.lay(layout, bundle);
       layout.setSmart(false);
-      return drawCorpusStroke(layout, corpus.points);
+      return drawCorpusStroke(layout, corpus.points, colors);
     });
     const smart = CORPUS_STROKES.map((corpus) => {
-      const layout = drawing(true);
+      const colors = new ColorTable(bundle);
+      const layout = drawingWith(colors, true);
       CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout)?.lay(layout, bundle);
-      return drawCorpusStroke(layout, corpus.points);
+      return drawCorpusStroke(layout, corpus.points, colors);
     });
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);

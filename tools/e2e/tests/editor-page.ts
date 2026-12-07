@@ -588,6 +588,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
+    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
     let resting = "";
     await expect
       .poll(
@@ -699,7 +700,11 @@ export class EditorPage {
   }
 
   async toolHud(): Promise<string> {
-    return (await this.page.locator(".tool-hud").textContent()) ?? "";
+    return this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector(selector)?.textContent ?? "")
+        .join(" "),
+    );
   }
 
   async holdModelRecords(): Promise<() => void> {
@@ -831,7 +836,12 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
-    return (await this.page.locator(".tool-hud").innerText()).replaceAll("\n", " ");
+    const said = await this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
+        .join(" "),
+    );
+    return said.replaceAll("\n", " ");
   }
 
   async dragFrom(from: LatticePoint, ...through: ReadonlyArray<LatticePoint>): Promise<void> {

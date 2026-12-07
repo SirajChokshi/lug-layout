@@ -122,6 +122,7 @@ class StubSceneBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
@@ -929,7 +930,24 @@ function worldWritesOnFullDisk(
 
 class HeldSheetSetRepository extends FailingSaveRepository {
   failSheetSets = false;
+  holdSaves = false;
   private readonly held: Array<() => void> = [];
+  private readonly heldSaves: Array<() => void> = [];
+
+  override save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    if (!this.holdSaves) return super.save(id, change);
+    return new Promise((resolve, reject) => {
+      this.heldSaves.push(() => void super.save(id, change).then(resolve, reject));
+    });
+  }
+
+  savesHeld(): number {
+    return this.heldSaves.length;
+  }
+
+  finishSaves(): void {
+    for (const save of this.heldSaves.splice(0)) save();
+  }
 
   override putSheetSets(id: string, sets: unknown): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -947,24 +965,6 @@ class HeldSheetSetRepository extends FailingSaveRepository {
 
   settle(): void {
     for (const write of this.held.splice(0)) write();
-  }
-
-  holdSaves = false;
-  private readonly heldSaves: Array<() => void> = [];
-
-  override save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    if (!this.holdSaves) return super.save(id, change);
-    return new Promise((resolve, reject) => {
-      this.heldSaves.push(() => void super.save(id, change).then(resolve, reject));
-    });
-  }
-
-  heldSaveCount(): number {
-    return this.heldSaves.length;
-  }
-
-  landSaves(): void {
-    for (const save of this.heldSaves.splice(0)) save();
   }
 }
 
@@ -1001,6 +1001,7 @@ async function sessionWithHeldSheetSets() {
     saves,
     assets,
     edited,
+    camera: container.get(EDITOR_CAMERA),
     sheetSets: container.get(SHEET_SETS),
     outcomes: container.get(OUTCOMES),
   };
@@ -1074,6 +1075,62 @@ describe("print sheet sets", () => {
     expect(session.view().world?.save).toBe("saved");
     expect(saves.announced).toEqual(["world-1"]);
   });
+
+  it.each<
+    readonly [
+      string,
+      (held: Awaited<ReturnType<typeof sessionWithHeldSheetSets>>) => Promise<void>,
+      boolean,
+      { readonly whileSaving: boolean; readonly afterSave: boolean; readonly save: string },
+    ]
+  >([
+    [
+      "a placement it stores",
+      async ({ session, edited }) => session.placementsEdited(edited.place(0)),
+      false,
+      { whileSaving: true, afterSave: false, save: "saved" },
+    ],
+    [
+      "a placement it fails to store",
+      async ({ session, edited }) => session.placementsEdited(edited.place(0)),
+      true,
+      { whileSaving: true, afterSave: true, save: "failed" },
+    ],
+    [
+      "only a moved camera",
+      async ({ session, camera }) => {
+        camera.orbit(5, 0);
+        session.pollCamera();
+        await vi.advanceTimersByTimeAsync(500);
+      },
+      false,
+      { whileSaving: false, afterSave: false, save: "saved" },
+    ],
+  ])(
+    "settling while a save carrying %s is in flight, keep the world unsaved exactly while that save holds edits it hasn't stored",
+    async (_carrying, startSave, fails, expected) => {
+      const held = await sessionWithHeldSheetSets();
+      const { session, repository, saves, sheetSets } = held;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      repository.holdSaves = true;
+      await startSave(held);
+      await vi.waitFor(() => expect(repository.savesHeld()).toBe(1));
+
+      sheetSets.add("plan-0");
+      repository.settle();
+      await vi.waitFor(() => expect(saves.announced).toEqual(["world-1"]));
+      const whileSaving = session.view().unsavedEdits;
+      repository.failSaves = fails;
+      repository.finishSaves();
+      await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
+
+      expect({
+        whileSaving,
+        afterSave: session.view().unsavedEdits,
+        save: session.view().world?.save,
+      }).toEqual(expected);
+    },
+  );
 
   it("free the cached part files and are stored on a second try when the site's storage is full, telling other tabs once", async () => {
     const { session, repository, saves, assets, sheetSets } = await sessionWithHeldSheetSets();
@@ -1458,7 +1515,7 @@ describe("print sheet sets", () => {
     repository.holdSaves = true;
 
     session.placementsEdited(edited.place(0));
-    await vi.waitFor(() => expect(repository.heldSaveCount()).toBe(1));
+    await vi.waitFor(() => expect(repository.savesHeld()).toBe(1));
     sheetSets.add("plan-0");
     await vi.waitFor(() => expect(repository.heldWrites()).toBe(1));
     repository.settle();
@@ -1474,7 +1531,7 @@ describe("print sheet sets", () => {
       stored: repository.storedPlacements(),
     };
     repository.holdSaves = false;
-    repository.landSaves();
+    repository.finishSaves();
     await vi.waitFor(() => expect(session.view().world?.save).toBe("saved"));
 
     expect({

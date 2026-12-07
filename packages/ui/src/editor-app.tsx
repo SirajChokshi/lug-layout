@@ -82,7 +82,7 @@ import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
-import { ToolHud } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
@@ -454,14 +454,7 @@ export function EditorApp({
       <SwitchRoutes routes={switchRoutes} />
       <TrainTags play={play} />
       <SwitchLevers play={play} />
-      <ToolHud
-        snapshot={snapshot}
-        play={playSnapshot}
-        hotbar={hotbar}
-        outcomes={outcomes}
-        shellMode={mode}
-        onTryAgain={() => editor.retryStart()}
-      />
+      <HotbarDock snapshot={snapshot} hotbar={hotbar} outcomes={outcomes} shellMode={mode} />
       <CanvasKey snapshot={snapshot} shellMode={mode} />
       <PlacementChip snapshot={snapshot} />
       <Toasts notices={notices} />
@@ -630,7 +623,14 @@ export function EditorApp({
       {showState && <NoteState annotations={annotations} />}
       {showState && <CameraState camera={camera} />}
       {showState && <OutcomeState outcomes={outcomes} />}
-      <EditorFooter disclaimer={disclaimer} />
+      <EditorFooter disclaimer={disclaimer}>
+        <ToolStatus
+          snapshot={snapshot}
+          play={playSnapshot}
+          shellMode={mode}
+          onTryAgain={() => editor.retryStart()}
+        />
+      </EditorFooter>
       {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
