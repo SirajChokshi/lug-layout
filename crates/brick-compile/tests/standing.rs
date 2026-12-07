@@ -4,18 +4,21 @@ use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::connect::{
-    lattice_receptors, verified_patch_paths, ConnectorExtractor, FaceSection, InferredFeatures,
-    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps, SnapShape,
-    CAP_FAR, ROUND,
+use brick_connect::{FaceSection, SnapShape, CAP_FAR, ROUND};
+use brick_extract::{
+    verified_patch_paths, ConnectorExtractor, InferredFeatures, PrimitiveConnectors,
+    PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_compile::exact::Exact;
-use brick_compile::flatten::Flattener;
-use brick_compile::lattice::{LatticeError, LatticeReceptor};
-use brick_compile::model::bake_model;
-use brick_compile::seat::Seating;
-use brick_compile::table::{table_footing, TableFooting};
-use brick_compile::{Library, Lod};
+use brick_ldraw::flatten::Flattener;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions};
+use brick_ldraw::{Library, Lod};
+use brick_math::exact::Exact;
+use brick_math::units;
+use brick_solid::cover::CoverShard;
+use brick_solid::lattice::lattice_receptors;
+use brick_solid::lattice::{LatticeError, LatticeReceptor, ModelLattice};
+use brick_solid::seat::Seating;
+use brick_solid::table::{table_footing, TableFooting};
 
 struct Pinned(HashMap<String, String>);
 
@@ -169,6 +172,53 @@ impl Bench {
             .expect("every part compiles")
     }
 
+    fn seated(&self, text: &str, options: BakeOptions) -> SeatedSummary {
+        let mut extractor = self.extractor();
+        let model = bake_model_with(text, options).expect("the model reads");
+        let mut baker = ModelBaker::new(
+            &self.library,
+            stud_primitives_from_table(&self.table).expect("stud primitives"),
+            Vec::new(),
+            HashSet::new(),
+            self.table_depth,
+        )
+        .expect("the stud primitives compile");
+        let shapes: Vec<LatticeShape> = model
+            .instances
+            .iter()
+            .map(|instance| {
+                let path = baker
+                    .standard_part(&instance.part)
+                    .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
+                    .path
+                    .clone();
+                baker
+                    .lattice_shape(&instance.part)
+                    .expect("shape")
+                    .with_receptors(lattice_receptors(&extractor.extract(&path)))
+            })
+            .collect();
+        let drawn: Vec<&LatticeShape> = shapes.iter().collect();
+        let exact = baker
+            .seating(&model.instances, &drawn)
+            .expect("every part compiles")
+            .lattice;
+        let seated = baker
+            .seated(&model.instances, &drawn)
+            .expect("every part compiles");
+        let lattice = seated.seating.lattice.clone();
+        let cells = baker
+            .cover(&seated.instances, lattice.as_ref().ok(), CoverShard::WHOLE)
+            .expect("the cover bakes")
+            .cells
+            .map(|cells| (cells.width, cells.depth, cells.footprint.len()));
+        SeatedSummary {
+            exact,
+            lattice,
+            cells,
+        }
+    }
+
     fn lattice(&self, text: &str) -> Option<([u32; 2], f64)> {
         self.lattice_with(text, |receptors| receptors)
     }
@@ -184,6 +234,30 @@ impl Bench {
             Err(error) => panic!("no tied stud layer: {error}"),
         }
     }
+}
+
+struct SeatedSummary {
+    exact: Result<ModelLattice, LatticeError>,
+    lattice: Result<ModelLattice, LatticeError>,
+    cells: Option<(usize, usize, usize)>,
+}
+
+fn on_phase(value: f64, phase: u32) -> bool {
+    let stud = f64::from(units::STUD_LDU);
+    let gap = (value - f64::from(phase)).rem_euclid(stud);
+    gap.min(stud - gap) <= 0.0005
+}
+
+fn section(file: &str, name: &str) -> String {
+    let text = fs::read_to_string(repo(file)).expect("readable test file");
+    let start = text
+        .find(&format!("0 FILE {name}"))
+        .expect("the section is in the file");
+    let rest = &text[start + 1..];
+    let end = rest
+        .find("\n0 FILE ")
+        .map_or(text.len(), |at| start + 1 + at);
+    text[start..end].to_string()
 }
 
 fn one(part: &str) -> String {
@@ -225,6 +299,13 @@ const JUMPER_BENCH_BESIDE_A_CORNER_TILE: &str = "0 Custom bench beside a 2 x 2 c
 ";
 
 const HINGE_INDEX: usize = 5;
+const FRAMED_BY_ITS_ORIGIN: ([u32; 2], f64) = ([10, 10], 0.0);
+
+const BASE_WITH_A_LOW_ARM: &str =
+    "0 Custom base whose arm hangs two LDU above the ground beside it, like an open crossing gate's counterweight
+1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3069b.dat
+1 15 0 -10 50 1 0 0 0 1 0 0 0 1 3069b.dat
+";
 
 const JUMPER_ROW_BESIDE_A_LOCKING_HINGE: &str =
     "0 Custom row of jumpers beside a locking hinge plate whose anti-studs share their frame
@@ -366,7 +447,10 @@ fn a_receptor_too_narrow_for_the_stud_still_votes_but_never_vouches_for_its_part
     };
 
     assert_eq!(bench.lattice(&one("91501.dat")), Some(([0, 0], -24.0)));
-    assert_eq!(bench.lattice_with(&one("91501.dat"), narrowed), None);
+    assert_eq!(
+        bench.lattice_with(&one("91501.dat"), narrowed),
+        Some(FRAMED_BY_ITS_ORIGIN)
+    );
     assert_eq!(
         bench.lattice_with(&one("3069b.dat"), narrowed),
         Some(([10, 0], -8.0))
@@ -423,4 +507,233 @@ fn a_receptor_frame_refused_by_a_part_drawn_into_the_studs_reports_each_stud_tha
         assert_eq!(intrusion.instance, HINGE_INDEX, "{intrusion:?}");
         assert!(intrusion.depth > 0.0, "{intrusion:?}");
     }
+}
+
+#[test]
+fn a_whole_minifig_seats_on_its_own_connectors_the_same_way_wherever_its_file_puts_its_origin() {
+    let figure = section(
+        "packages/import/test-data/4557-1.mpd",
+        "4557 - minifig 1.ldr",
+    );
+    let bench = Bench::new();
+    let origins = [
+        (0.0, 0.0),
+        (5.2707, 0.0),
+        (0.3, -7.77),
+        (13.5, 2.25),
+        (-19.9996, 0.0004),
+        (101.0625, -40.5),
+    ];
+    let seated: Vec<SeatedSummary> = origins
+        .iter()
+        .map(|(x, z)| {
+            let text = format!(
+                "0 FILE my-figure.ldr\n1 16 {x} 0 {z} 1 0 0 0 1 0 0 0 1 4557 - minifig 1.ldr\n{figure}"
+            );
+            bench.seated(&text, BakeOptions::default())
+        })
+        .collect();
+
+    assert!(
+        seated.iter().any(|summary| summary.exact.is_err()),
+        "some origin is off the stud grid by its file alone"
+    );
+    let reference = seated[0].lattice.as_ref().expect("the figure seats");
+    for (summary, origin) in seated.iter().zip(origins) {
+        let lattice = summary
+            .lattice
+            .as_ref()
+            .expect("the figure seats at every origin");
+        assert_eq!(
+            (
+                lattice.phase_layer_votes,
+                lattice.phase_layer_agreeing,
+                lattice.phase_layer_y,
+                summary.cells,
+            ),
+            (
+                reference.phase_layer_votes,
+                reference.phase_layer_agreeing,
+                reference.phase_layer_y,
+                seated[0].cells,
+            ),
+            "at {origin:?}"
+        );
+        for axis in [0, 2] {
+            let size = lattice.aabb_max[axis] - lattice.aabb_min[axis];
+            let reference_size = reference.aabb_max[axis] - reference.aabb_min[axis];
+            assert!((size - reference_size).abs() <= 1e-9, "at {origin:?}");
+        }
+        assert!(
+            on_phase(
+                lattice.aabb_min[0] - reference.aabb_min[0] + f64::from(reference.phase[0]),
+                lattice.phase[0]
+            ) && on_phase(
+                lattice.aabb_min[2] - reference.aabb_min[2] + f64::from(reference.phase[1]),
+                lattice.phase[1]
+            ),
+            "the figure sits on its lattice as it does at the first origin, at {origin:?}"
+        );
+        assert!(lattice.seat_offset.iter().all(|offset| offset.abs() <= 0.5));
+    }
+}
+
+#[test]
+fn a_whole_model_on_two_phases_with_equal_votes_is_refused_not_seated_on_either() {
+    let tied = "0 Two bricks a quarter stud apart\n1 4 0.3 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 1 5.3 0 40 1 0 0 0 1 0 0 0 1 3001.dat\n";
+    let summary = Bench::new().seated(tied, BakeOptions::default());
+
+    assert!(summary.exact.is_err());
+    assert!(summary.lattice.is_err());
+}
+
+#[test]
+fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_files_place_them_off_the_grid(
+) {
+    let bench = Bench::new();
+    for set in ["10013-1", "10016-1"] {
+        let text = fs::read_to_string(repo(&format!(".cache/omr/{set}.mpd")))
+            .expect("the pinned OMR files are restored");
+        let summary = bench.seated(
+            &text,
+            BakeOptions {
+                omr_authoring_identification: true,
+            },
+        );
+        assert!(
+            summary.exact.is_err(),
+            "{set} was refused by its file's origin"
+        );
+        let lattice = summary
+            .lattice
+            .as_ref()
+            .unwrap_or_else(|error| panic!("{set}: {error}"));
+        assert!(
+            lattice.seat_offset.iter().all(|offset| offset.abs() <= 0.5)
+                && lattice.seat_offset != [0.0, 0.0],
+            "{set}: {:?}",
+            lattice.seat_offset
+        );
+        assert!(summary.cells.is_some(), "{set} has cells on its seat frame");
+    }
+}
+
+#[test]
+fn a_part_that_takes_no_stud_is_framed_by_its_own_origin_and_a_base_that_takes_studs_seats_on_the_studs_it_takes(
+) {
+    let bench = Bench::new();
+    for part in ["3742.dat", "2335.dat"] {
+        let seating = bench.seating(&one(part));
+        let lattice = seating.lattice.as_ref().expect("framed, not refused");
+        assert!(lattice.framed, "{part}");
+        assert_eq!(seating.issue(), None, "{part}");
+    }
+
+    let base = bench.seating(BASE_WITH_A_LOW_ARM);
+    assert!(
+        base.refused.iter().any(|refused| refused.phase == [10, 0]),
+        "a full stud field under the arm refuses the base's frame"
+    );
+    let lattice = base.lattice.expect("seated on the studs its base takes");
+    assert_eq!(
+        (lattice.phase, lattice.phase_layer_y, lattice.framed),
+        ([10, 0], 0.0, false)
+    );
+}
+
+#[test]
+fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed_by_the_anti_studs_it_stands_on(
+) {
+    let model = "0 Two 2 x 2 tiles, and a 2 x 2 plate lying on one a quarter LDU off it
+1 15 0.25 0 0 1 0 0 0 1 0 0 0 1 3068b.dat
+1 15 40.25 0 0 1 0 0 0 1 0 0 0 1 3068b.dat
+1 4 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
+";
+    let summary = Bench::new().seated(model, BakeOptions::default());
+
+    assert!(
+        summary.exact.is_ok(),
+        "the plate's stud frames it by today's phases"
+    );
+    let lattice = summary.lattice.expect("its anti-studs frame it");
+    assert!(
+        (lattice.seat_offset[0] + 0.25).abs() < 1e-12 && lattice.seat_offset[1] == 0.0,
+        "{:?}",
+        lattice.seat_offset
+    );
+}
+
+const OMR_FIGURE_WHOLE: &str = r#"0 R2 OMR whole minifig (off-grid origin)
+0 Name: r2-omr-whole.ldr
+0 Author: critic R2-03 from 4557-1 minifig 1
+1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat
+1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat
+1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat
+1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat
+1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat
+1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat
+1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat
+1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat
+"#;
+
+const OMR_FIGURE_LEGS: &str = r#"0 R2 OMR legs (off-grid origin)
+0 Name: r2-omr-legs.ldr
+0 Author: critic R2-03
+1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat
+1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat
+"#;
+
+const OMR_FIGURE_HEAD: &str = r#"0 R2 OMR head with hair (off-grid origin)
+0 Name: r2-omr-head.ldr
+0 Author: critic R2-03
+1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat
+1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat
+"#;
+
+#[test]
+fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_puts_it_off_the_grid(
+) {
+    let bench = Bench::new();
+    let seated = |text: &str| {
+        let summary = bench.seated(text, BakeOptions::default());
+        assert!(summary.exact.is_err(), "the file's origin is off the grid");
+        let lattice = summary.lattice.expect("it seats");
+        assert!(
+            (lattice.seat_offset[0] - 0.2707).abs() <= 1e-9 && lattice.seat_offset[1] == 0.0,
+            "{:?}",
+            lattice.seat_offset
+        );
+        (
+            lattice.phase,
+            lattice.phase_layer_votes,
+            lattice.phase_layer_agreeing,
+        )
+    };
+
+    let on_both_feet = ([16, 10], 2, 2);
+    assert_eq!(seated(OMR_FIGURE_WHOLE), on_both_feet, "the whole figure");
+    assert_eq!(seated(OMR_FIGURE_LEGS), on_both_feet, "its legs alone");
+    assert_eq!(
+        seated(OMR_FIGURE_HEAD),
+        ([15, 0], 1, 1),
+        "its head alone, by its stud"
+    );
+}
+
+const LEG_OFF_THE_GRID: &str = "0 Custom leg its file puts off the grid, its foot taking a stud
+1 2 -5.2707 0 0 1 0 0 0 1 0 0 0 1 3816.dat
+";
+
+#[test]
+fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file_puts_them_off_the_grid(
+) {
+    let seating = Bench::new().seating(LEG_OFF_THE_GRID);
+    assert!(
+        seating.lattice.is_err(),
+        "framed where its file puts it: {:?}",
+        seating.lattice
+    );
 }

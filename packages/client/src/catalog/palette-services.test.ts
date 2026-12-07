@@ -1,6 +1,7 @@
 import {
   ASSET_FETCHER,
   CATALOG_API_BASE_URL,
+  DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
@@ -8,24 +9,23 @@ import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/sc
 import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
+import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import {
   SCENE_BACKEND,
-  THUMBNAIL_RENDERER,
   type BackendInfo,
   type BufferMemory,
   type ISceneBackend,
-  type IThumbnailRenderer,
   type LookSettings,
   type RebaseEvent,
-  type ThumbnailRequest,
 } from "@brr/render";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
+import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import {
   TRACK_BLUEPRINT_GROUP,
   TRACK_BLUEPRINT_PREFIX,
@@ -36,14 +36,17 @@ import {
 import { heldItem } from "../edit/held-item.ts";
 import type { MeshCounts } from "../edit/mesh-progress.ts";
 import { loadCatalogItem } from "./catalog-item.test-support.ts";
+import type { CatalogRow } from "./catalog-results.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
+  COMMAND_CATALOG_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
   HOTBAR,
   LIBRARY_FILTER_STORE,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
   MODEL_IMPORTER,
   OMR_SET_PLACER,
@@ -54,16 +57,25 @@ import {
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
   PLACEABLE_CATALOG,
+  THUMBNAIL_RENDERER,
 } from "../tokens.ts";
+import { CATALOG_SEARCH_DEBOUNCE_MS } from "./catalog-search.ts";
 import { LibraryFilters, type ILibraryFilterStore } from "./library-filters.ts";
+import type { PaletteTab } from "./palette-index.ts";
+import { PaletteCatalog, type PaletteCatalogSnapshot } from "./palette-catalog.ts";
 import { EMPTY_PALETTE_MEMORY } from "./palette-memory.ts";
 import type { IPaletteSearch, PaletteSearchSnapshot, PaletteSection } from "./palette-search.ts";
+import type { ItemThumbnail } from "./thumbnail-scene.ts";
+import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import {
+  declareOutsideParts,
+  InThreadModelImporter,
+} from "../import/in-thread-importer.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -77,12 +89,14 @@ const NO_LOOK: LookSettings = {
   oit: false,
 };
 const RAY_HEIGHT_LDU = 10_000;
+const PARTS_INDEX_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const CROSSROADS = "ldraw:44343p03@72";
 const SET = "omr:7936-1";
-const UNPLACEABLE_SET = "omr:10016-1";
+const UNSEATED_SET_NAME = "10016-1";
+const UNPLACEABLE_SET = `omr:${UNSEATED_SET_NAME}`;
 const WHITE = 15;
 const MADE_IN_WHITE = [
   "ldraw:4186",
@@ -101,10 +115,14 @@ const PUBLISHED_MANIFEST = `manifest.${PUBLISHED_KEY}.json`;
 const CATALOG_WORKER = "https://catalog.test";
 const PALETTE_FILE = new URL("../../../../tools/asset-pipeline/palette.json", import.meta.url);
 const PINNED_OMR = new URL("../../../../.cache/omr/", import.meta.url);
-const MY_WAGONS = new URL(
-  "../../../import/test-data/my-container-and-tank-wagons.ldr",
-  import.meta.url,
-);
+const MY_WAGONS_FILE = "my-container-and-tank-wagons.ldr";
+const MY_WAGONS_ROOF = "ldraw:3048a";
+const MY_WAGONS = new URL(`../../../import/test-data/${MY_WAGONS_FILE}`, import.meta.url);
+
+async function myWagons(): Promise<Uint8Array> {
+  declareOutsideParts(MY_WAGONS_FILE, [MY_WAGONS_ROOF]);
+  return readFile(MY_WAGONS);
+}
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   readonly paths: string[] = [];
@@ -134,10 +152,37 @@ class OmrIndexFetcher extends BundleDirectoryFetcher {
   }
 }
 
+class UnseatedSetFetcher extends BundleDirectoryFetcher {
+  constructor(private readonly setName: string) {
+    super();
+  }
+
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith("manifest.json")) return text;
+    const manifest = JSON.parse(text) as { models?: Array<{ name: string; lattice: unknown }> };
+    for (const model of manifest.models ?? []) {
+      if (model.name === this.setName) model.lattice = null;
+    }
+    return JSON.stringify(manifest);
+  }
+}
+
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
     if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
     return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
+  }
+}
+
+class PublishedBeforeTrackBrushes extends BundleDirectoryFetcher {
+  override async text(path: string): Promise<string> {
+    const text = await super.text(path);
+    if (!path.endsWith(`/${DEFAULT_BUNDLE_MANIFEST_FILE}`)) return text;
+    const manifest: Record<string, unknown> = JSON.parse(text);
+    return JSON.stringify(
+      Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "trackBrushes")),
+    );
   }
 }
 
@@ -150,6 +195,7 @@ class HeadlessBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -166,8 +212,10 @@ class HeadlessBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
@@ -185,6 +233,9 @@ class HeadlessBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
+  }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -207,17 +258,67 @@ class HeadlessBackend implements ISceneBackend {
 }
 
 class RecordingThumbnailRenderer implements IThumbnailRenderer {
-  readonly drawn: Array<{ readonly instances: number; readonly detailedMeshes: MeshCounts }> = [];
+  readonly drawn: Array<{
+    readonly thumbnail: ItemThumbnail;
+    readonly detailedMeshes: MeshCounts;
+  }> = [];
 
   constructor(private readonly editor: IEditor) {}
 
-  async renderThumbnail(request: ThumbnailRequest): Promise<string> {
+  async renderThumbnail(thumbnail: ItemThumbnail): Promise<string> {
     this.drawn.push({
-      instances: request.model.count,
+      thumbnail,
       detailedMeshes: this.editor.snapshot().meshes.detailedPartMeshes,
     });
     return `thumbnail-${this.drawn.length}`;
   }
+}
+
+const PNG_SIGNATURE_BYTES = 8;
+const PNG_CHUNK_OVERHEAD_BYTES = 12;
+const RGBA = 4;
+
+function paeth(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const [toLeft, toUp, toUpLeft] = [left, up, upLeft].map((value) => Math.abs(estimate - value));
+  if ((toLeft ?? 0) <= (toUp ?? 0) && (toLeft ?? 0) <= (toUpLeft ?? 0)) return left;
+  return (toUp ?? 0) <= (toUpLeft ?? 0) ? up : upLeft;
+}
+
+function decodedPng(png: Buffer): Uint8Array {
+  const idat: Buffer[] = [];
+  for (let at = PNG_SIGNATURE_BYTES; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    if (png.toString("ascii", at + 4, at + 8) === "IDAT")
+      idat.push(png.subarray(at + 8, at + 8 + length));
+    at += length + PNG_CHUNK_OVERHEAD_BYTES;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = THUMBNAIL_PX * RGBA;
+  const out = new Uint8Array(stride * THUMBNAIL_PX);
+  for (let y = 0; y < THUMBNAIL_PX; y++) {
+    const filter = raw[y * (stride + 1)] ?? 0;
+    for (let i = 0; i < stride; i++) {
+      const left = i >= RGBA ? (out[y * stride + i - RGBA] ?? 0) : 0;
+      const up = y > 0 ? (out[(y - 1) * stride + i] ?? 0) : 0;
+      const upLeft = y > 0 && i >= RGBA ? (out[(y - 1) * stride + i - RGBA] ?? 0) : 0;
+      const predictor = [0, left, up, Math.floor((left + up) / 2), paeth(left, up, upLeft)][filter];
+      out[y * stride + i] = ((raw[y * (stride + 1) + 1 + i] ?? 0) + (predictor ?? 0)) % 256;
+    }
+  }
+  return out;
+}
+
+function differingPixels(a: Uint8Array, b: Uint8Array): number {
+  let differing = 0;
+  for (let p = 0; p < a.length; p += RGBA) {
+    if (a.subarray(p, p + RGBA).some((value, k) => value !== b[p + k])) differing++;
+  }
+  return differing;
+}
+
+function meshesIn(meshes: MeshCounts | undefined): boolean {
+  return meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted;
 }
 
 async function startEditor(configure: (container: Container) => void = () => {}) {
@@ -263,6 +364,54 @@ function foundItems(search: ICommandPaletteSearch, query: string): ReadonlyArray
     .snapshot()
     .find(query, () => true)
     .flatMap((result) => (result.kind === "item" ? [result.item.id] : []));
+}
+
+function themeOf(row: CatalogRow): ReadonlyArray<string> | undefined {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.items[0]?.theme;
+    case "unplaceable":
+      return row.model.item.theme;
+    case "set":
+      return row.set.theme;
+    case "part":
+      return undefined;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled row ${String(unhandled)}`);
+    }
+  }
+}
+
+function foundParts(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
+  return search
+    .snapshot()
+    .find(query, () => true)
+    .flatMap((result) => (result.kind === "part" ? [result.hit.part.id] : []));
+}
+
+function idleOnCue(): { readonly waiting: () => number; readonly give: () => void } {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (callback: () => void) => waiting.push(callback));
+  return {
+    waiting: () => waiting.length,
+    give: () => {
+      for (const callback of waiting.splice(0)) callback();
+    },
+  };
+}
+
+function titleOf(row: CatalogRow | undefined): string {
+  switch (row?.kind) {
+    case "part":
+      return row.hit.part.title;
+    case "item":
+      return row.row.entry.title;
+    case "set":
+      return row.set.name;
+    default:
+      return "";
+  }
 }
 
 function libraryIds(search: IPaletteSearch): ReadonlyArray<string> {
@@ -338,6 +487,15 @@ class InMemoryFilterStore implements ILibraryFilterStore {
   }
 }
 
+async function searchRestoredOn(tab: PaletteTab): Promise<IPaletteSearch> {
+  const store = new InMemoryFilterStore();
+  store.save(LibraryFilters.DEFAULT.withTab(tab));
+  const { container } = await startEditor((loading) =>
+    loading.rebind(LIBRARY_FILTER_STORE).toConstantValue(store),
+  );
+  return container.get(PALETTE_SEARCH);
+}
+
 function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
   const asked: Array<string | null> = [];
   vi.stubGlobal("fetch", async (input: string) => {
@@ -368,10 +526,98 @@ function shownItems(search: IPaletteSearch): ReadonlyArray<string> {
   return search.snapshot().hits.flatMap((hit) => hit.items.map((item) => item.id));
 }
 
+function untilNotified(
+  source: { subscribe(listener: () => void): () => void },
+  holds: () => boolean,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (holds()) {
+      resolve();
+      return;
+    }
+    const stop = source.subscribe(() => {
+      if (!holds()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 function placedItems(editor: IEditor): ReadonlyArray<string> {
   const { refs, placements } = editor.dump();
   return placements.refId.map((refId) => refs[refId] ?? `unknown ref ${refId}`);
 }
+
+class EditorSnapshots implements Pick<IEditor, "snapshot" | "subscribe"> {
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private shown: EditorSnapshot) {}
+
+  snapshot(): EditorSnapshot {
+    return this.shown;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  show(next: EditorSnapshot): void {
+    this.shown = next;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface OneCatalogInputChanged {
+  readonly input: keyof EditorSnapshot;
+  readonly change: (snapshot: EditorSnapshot) => EditorSnapshot;
+  readonly shown: (catalog: PaletteCatalogSnapshot) => unknown;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+const ONE_CATALOG_INPUT_CHANGED: ReadonlyArray<OneCatalogInputChanged> = [
+  {
+    input: "trackBrushes",
+    change: (snapshot) => ({
+      ...snapshot,
+      trackBrushes: snapshot.trackBrushes.filter(({ name }) => name !== "RC / Powered Up"),
+    }),
+    shown: (catalog) => catalog.trackBrushes.map(({ name, color }) => [name, color?.code ?? null]),
+    before: [
+      ["9V", 72],
+      ["9V", 8],
+      ["RC / Powered Up", 72],
+      ["12V", 7],
+      ["4.5V", 7],
+      ["Fx Bricks", 72],
+    ],
+    after: [
+      ["9V", 72],
+      ["9V", 8],
+      ["12V", 7],
+      ["4.5V", 7],
+      ["Fx Bricks", 72],
+    ],
+  },
+  {
+    input: "thirdPartyCatalog",
+    change: (snapshot) => ({ ...snapshot, thirdPartyCatalog: [] }),
+    shown: (catalog) => catalog.thirdParty.entries("track").map(({ key }) => key),
+    before: [
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`,
+      `${TRACK_PIECE_PREFIX}fxbricks:FxTrackR72`,
+    ],
+    after: [],
+  },
+  {
+    input: "allowThirdParty",
+    change: (snapshot) => ({ ...snapshot, allowThirdParty: true }),
+    shown: (catalog) => catalog.allowThirdParty,
+    before: false,
+    after: true,
+  },
+];
 
 afterEach(() => {
   vi.useRealTimers();
@@ -402,6 +648,111 @@ describe("palette search over the editor's catalog", () => {
 
     search.setQuery("  ");
     expect(search.snapshot().hits).toEqual([]);
+  }, 120_000);
+
+  it("lists no track until a track system is picked, then only that system's tools, pieces and blueprints, while a search, in the library or the find palette, finds every system's pieces, each tagged with its system, and picking one holds it without changing the picked system", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const unpicked = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:66");
+    const plastic = sectionOf(search, "track");
+    editor.chooseTrackBrush("rebrickable-theme:235");
+    const fourAndAHalfVolt = sectionOf(search, "track");
+    search.setQuery("powered up");
+    const byBrushName = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    const foundByBrushName = foundItems(container.get(COMMAND_PALETTE_SEARCH), "powered up");
+    search.setQuery("curved");
+    const curves = search.snapshot().hits.map((hit) => [hit.entry.key, hit.trackBrush]);
+    editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+    const held = editor.snapshot().track?.held?.item;
+    search.setQuery("");
+    const afterPick = sectionOf(search, "track");
+
+    expect({ rows: unpicked.rows, chosen: unpicked.track?.chosen ?? null }).toEqual({
+      rows: [],
+      chosen: null,
+    });
+    expect(unpicked.track?.brushes.map(({ label }) => label)).toEqual([
+      "9V · Dark Bluish Grey",
+      "9V · Dark Grey",
+      "RC / Powered Up",
+      "12V",
+      "4.5V",
+      "Fx Bricks",
+    ]);
+    expect(rowKeys(plastic.rows)).toEqual([
+      trackToolId("ldraw:53401"),
+      `${TRACK_PIECE_PREFIX}ldraw:53401`,
+      `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:53401`,
+    ]);
+    expect({
+      rows: rowKeys(fourAndAHalfVolt.rows),
+      chosen: fourAndAHalfVolt.track?.chosen?.name,
+    }).toEqual({
+      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      chosen: "4.5V",
+    });
+    expect(byBrushName).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:53401`, "RC / Powered Up"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(byBrushName.every(([, brush]) => brush === "RC / Powered Up")).toBe(true);
+    expect(foundByBrushName).toEqual(
+      expect.arrayContaining([
+        `${TRACK_PIECE_PREFIX}ldraw:53401`,
+        `${TRACK_PIECE_PREFIX}ldraw:53400`,
+      ]),
+    );
+    expect(curves).toEqual(
+      expect.arrayContaining([
+        [`${TRACK_PIECE_PREFIX}ldraw:74747`, "9V"],
+        [`${TRACK_PIECE_PREFIX}ldraw:53400`, "RC / Powered Up"],
+      ]),
+    );
+    expect(held).toBe("ldraw:74747");
+    expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
+      chosen: "4.5V",
+      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+    });
+  }, 120_000);
+
+  it("on a bundle published before track brushes, the Track tab asks for no system first and lists every system's track tool and every track piece", async () => {
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBeforeTrackBrushes());
+    });
+    const search = container.get(PALETTE_SEARCH);
+    search.setTab("track");
+    const { track, rows } = sectionOf(search, "track");
+
+    expect(track).toBe(null);
+    expect(rowKeys(rows)).toEqual(
+      expect.arrayContaining([
+        trackToolId("ldraw:74746"),
+        trackToolId("ldraw:53401"),
+        ...["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"].map(
+          (part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`,
+        ),
+      ]),
+    );
+  }, 120_000);
+
+  it("counts the third-party pieces a search matches while the world leaves third-party track off, and lists them, tagged with their vendor's system, once it's on", async () => {
+    const { container, editor } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("R56");
+    const off = { hits: hitKeys(search.snapshot()), hidden: search.snapshot().hiddenThirdParty };
+    editor.setAllowThirdParty(true);
+    const on = search.snapshot();
+
+    expect(off).toEqual({ hits: [], hidden: { count: 1, vendors: ["Fx Bricks"] } });
+    expect(on.hiddenThirdParty).toBe(null);
+    expect(on.hits.map((hit) => [hit.entry.key, hit.trackBrush])).toEqual([
+      [`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`, "Fx Bricks"],
+    ]);
   }, 120_000);
 
   it("searches each tab with its own words and colour when searching per tab, counts each tab under its own search, and brings them back after a restart", async () => {
@@ -464,23 +815,29 @@ describe("palette search over the editor's catalog", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const query = `${BASEPLATE_32} -green`;
 
     library.setQuery(query);
     find.search(query);
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, query)).toContain(CROSSROADS));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, BASEPLATE_32]);
     expect(shownItems(library)).toContain(CROSSROADS);
     expect(shownItems(library)).toContain("ldraw:3811@15");
     expect(shownItems(library)).not.toContain(GREEN_BASEPLATE);
+    expect(foundItems(find, query)).toContain(CROSSROADS);
     expect(foundItems(find, query)).not.toContain(GREEN_BASEPLATE);
   }, 120_000);
 
   it("lists a set that can't be placed where a query or a favourite matches it on All, Sets and Favourites, never among the hits, and not on another tab or without a query", async () => {
-    const { container } = await startEditor();
+    const { container } = await startEditor((loading) => {
+      loading.rebind(ASSET_FETCHER).toConstantValue(new UnseatedSetFetcher(UNSEATED_SET_NAME));
+    });
     const search = container.get(PALETTE_SEARCH);
     const unplaceable = (): ReadonlyArray<string> =>
       search.snapshot().unplaceable.map(({ item }) => item.id);
@@ -514,7 +871,7 @@ describe("palette search over the editor's catalog", () => {
     });
   }, 120_000);
 
-  it("shelves the sets by their own track and rolling stock, then by Rebrickable theme, and a user's own train under Your models, for browsing", async () => {
+  it("shelves a user's own train first under Your models, then the sets by Rebrickable theme and by their own track and rolling stock, for browsing", async () => {
     const { container, editor } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -524,7 +881,7 @@ describe("palette search over the editor's catalog", () => {
     expect(
       await editor.importModelFile({
         name: "my-container-and-tank-wagons.ldr",
-        bytes: await readFile(MY_WAGONS),
+        bytes: await myWagons(),
       }),
     ).toBe(true);
     const wagons = editor.snapshot().modelImport?.item;
@@ -539,6 +896,7 @@ describe("palette search over the editor's catalog", () => {
         ],
       ]),
     ).toEqual([
+      ["Your models", [wagons]],
       ["Modular Buildings", ["omr:10264-1", "omr:10185-1", "omr:10190-1", "omr:10218-1"]],
       ["Stations", ["omr:7936-1", "omr:2150-1", "omr:4554-1", "omr:10128-1"]],
       [
@@ -551,12 +909,11 @@ describe("palette search over the editor's catalog", () => {
           "omr:10022-1_Dining-Car",
           "omr:10025-1_Baggage-Car",
           "omr:10205-1",
+          "omr:10013-1",
+          "omr:10016-1",
           "omr:10017-1",
-          "omr:10013-1 (not placeable)",
-          "omr:10016-1 (not placeable)",
         ],
       ],
-      ["Your models", [wagons]],
     ]);
   }, 120_000);
 
@@ -569,6 +926,30 @@ describe("palette search over the editor's catalog", () => {
     search.setQuery(BASEPLATE_32);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
+});
+
+describe("palette catalog", () => {
+  it.each(ONE_CATALOG_INPUT_CHANGED)(
+    "re-indexes on an editor update that changes only its $input, rather than skipping it as an update that leaves its inputs alone",
+    async ({ change, shown, before, after }) => {
+      const { editor } = await startEditor();
+      const snapshots = new EditorSnapshots(editor.snapshot());
+      const catalog = new PaletteCatalog(snapshots);
+      const indexed = shown(catalog.snapshot());
+      let updates = 0;
+      catalog.subscribe(() => {
+        updates += 1;
+      });
+      snapshots.show(change(snapshots.snapshot()));
+
+      expect({ indexed, updates, reindexed: shown(catalog.snapshot()) }).toEqual({
+        indexed: before,
+        updates: 1,
+        reindexed: after,
+      });
+    },
+    120_000,
+  );
 });
 
 describe("find palette", () => {
@@ -646,14 +1027,17 @@ describe("find palette", () => {
     const { container } = await startEditor(withCatalogWorker);
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
+    const findWorker = container.get(COMMAND_CATALOG_SEARCH);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
     find.search("crossroads");
     const local = foundItems(find, "crossroads");
-    await vi.waitFor(() => expect(library.snapshot().status).toBe("ready"));
-    await vi.waitFor(() => expect(foundItems(find, "crossroads")).toContain(GREEN_BASEPLATE));
+    await vi.advanceTimersByTimeAsync(CATALOG_SEARCH_DEBOUNCE_MS);
+    await untilNotified(library, () => library.snapshot().status !== "searching");
+    await untilNotified(find, () => findWorker.view().status !== "searching");
 
+    expect([library.snapshot().status, findWorker.view().status]).toEqual(["ready", "ready"]);
     expect(asked).toEqual([BASEPLATE_32, "crossroads"]);
     expect(local).toContain(CROSSROADS);
     expect(local).not.toContain(GREEN_BASEPLATE);
@@ -766,49 +1150,198 @@ describe("palette prefetch", () => {
   }, 120_000);
 });
 
+async function drawnThumbnail(item: string): Promise<RecordingThumbnailRenderer> {
+  const { container, editor } = await startEditor();
+  const renderer = new RecordingThumbnailRenderer(editor);
+  container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+  const thumbnails = container.get(PALETTE_THUMBNAILS);
+  thumbnails.request(item);
+  await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
+    timeout: 60_000,
+  });
+  return renderer;
+}
+
 describe("palette thumbnails", () => {
-  it.each([
-    {
-      drawn: "a set from the set's own model",
-      item: SET,
-      instances: (catalog: ReadonlyArray<CatalogItemView>) =>
-        catalog.find((item) => item.id === SET)?.parts,
-    },
-    {
-      drawn: "a part in a colour no catalog item offers from that one part",
-      item: `ldraw:${STRAIGHT_9V}@${WHITE}`,
-      instances: () => 1,
-    },
-  ])(
-    "draws $drawn once its detailed meshes are in",
-    async ({ item, instances }) => {
-      const { container, editor } = await startEditor();
-      const renderer = new RecordingThumbnailRenderer(editor);
-      container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
-      const thumbnails = container.get(PALETTE_THUMBNAILS);
+  it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
+    const renderer = await drawnThumbnail(SET);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const file = manifest.thumbnails?.find((thumbnail) => thumbnail.item === SET)?.file ?? "";
+    const bundled = decodedPng(await readFile(new URL(`standard/${file}`, bundleRoot)));
+    const [drawn] = renderer.drawn;
+    const pixels = drawn ? renderThumbnail(drawn.thumbnail.scene, drawn.thumbnail.colors) : null;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      differingPixels: pixels ? differingPixels(pixels, bundled) : null,
+    }).toEqual({ drawings: 1, meshesIn: true, differingPixels: 0 });
+  }, 120_000);
 
-      thumbnails.request(item);
+  it("draws every track piece the library lists, the Fx Bricks curves included once third-party track is on, from its own part in the colour it's laid in", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    editor.setAllowThirdParty(true);
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const laidColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const pieces = editor
+      .snapshot()
+      .catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX))
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const piece of pieces) thumbnails.request(piece);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(pieces.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = pieces.map((piece) => {
+      const url = thumbnails.snapshot().get(piece) ?? "";
+      const { scene, colors } = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]
+        ?.thumbnail ?? { scene: null, colors: [] };
+      const meshAt = scene?.mesh[0];
+      const pixels = scene ? renderThumbnail(scene, colors) : new Uint8Array(0);
+      const part = parts.find(({ mesh }) => meshAt !== undefined && mesh === scene?.meshes[meshAt]);
+      return {
+        piece,
+        part: part?.id,
+        color: scene?.color[0],
+        painted: pixels.some((value, k) => k % RGBA === RGBA - 1 && value > 0),
+      };
+    });
 
-      await vi.waitFor(() => expect(thumbnails.snapshot().get(item)).toBe("thumbnail-1"), {
-        timeout: 60_000,
-      });
-      const meshes = renderer.drawn[0]?.detailedMeshes;
-      expect({
-        drawings: renderer.drawn.length,
-        instances: renderer.drawn[0]?.instances,
-        meshesIn: meshes !== undefined && meshes.wanted > 0 && meshes.loaded === meshes.wanted,
-      }).toEqual({
-        drawings: 1,
-        instances: instances(editor.snapshot().catalog),
-        meshesIn: true,
-      });
-    },
-    120_000,
-  );
+    expect(pieces).toEqual(
+      expect.arrayContaining(
+        ["74746", "74747", "75541-f1", "75542-f1", "53401", "53400", "32087"]
+          .map((part) => `${TRACK_PIECE_PREFIX}ldraw:${part}`)
+          .concat(`${TRACK_PIECE_PREFIX}fxbricks:FxTrackR56`),
+      ),
+    );
+    expect(drawn).toEqual(
+      pieces.map((piece) => {
+        const own = manifest.trackCatalog.pieces.find(
+          ({ id }) => `${TRACK_PIECE_PREFIX}${id}` === piece,
+        );
+        return {
+          piece,
+          part: own?.part,
+          color: laidColor.get(own?.part ?? ""),
+          painted: true,
+        };
+      }),
+    );
+  }, 120_000);
+
+  it("draws a part in a colour no catalog item offers from that one part, in that colour, once its detailed meshes are in", async () => {
+    const renderer = await drawnThumbnail(`ldraw:${STRAIGHT_9V}@${WHITE}`);
+    const [drawn] = renderer.drawn;
+    expect({
+      drawings: renderer.drawn.length,
+      meshesIn: meshesIn(drawn?.detailedMeshes),
+      partColour: drawn?.thumbnail.scene.color[0],
+    }).toEqual({ drawings: 1, meshesIn: true, partColour: WHITE });
+  }, 120_000);
+
+  it("draws every track tool and blueprint the library lists from its own brush's parts, in the colour that tool lays them in, so 9V · Dark Grey's are Dark Grey and 12V's oval has its curves", async () => {
+    const { container, editor } = await startEditor();
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(performance.now()), 0),
+    );
+    const manifest = decodedOrThrow(
+      decode(
+        BundleIndex,
+        JSON.parse(await readFile(new URL("standard/manifest.json", bundleRoot), "utf8")),
+      ),
+      "manifest",
+    );
+    const displayColor = new Map(
+      manifest.catalogParts.map((part) => [part.id, part.displayColor?.ldraw]),
+    );
+    const brushSystems = (system: string): ReadonlyArray<string> =>
+      manifest.trackBrushes?.find((brush) => brush.systems.some((entry) => entry === system))
+        ?.systems ?? [system];
+    const brushParts = (system: string): ReadonlySet<string> =>
+      new Set(
+        manifest.trackCatalog.pieces
+          .filter((piece) => brushSystems(system).includes(piece.system))
+          .map((piece) => piece.part),
+      );
+    const items = editor
+      .snapshot()
+      .catalog.filter((item) => item.kind === "track" && item.group !== TRACK_PIECE_GROUP)
+      .map((item) => item.id);
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    for (const item of items) thumbnails.request(item);
+    await vi.waitFor(() => expect(thumbnails.snapshot().size).toBe(items.length), {
+      timeout: 60_000,
+    });
+    const parts = container.get(PLACEABLE_CATALOG).parts();
+    const drawn = items.map((item) => {
+      const url = thumbnails.snapshot().get(item) ?? "";
+      const thumbnail = renderer.drawn[Number(url.replace("thumbnail-", "")) - 1]?.thumbnail;
+      const instances = Array.from({ length: thumbnail?.scene.count ?? 0 }, (_, i) => ({
+        part: parts.find(
+          ({ mesh }) => mesh === thumbnail?.scene.meshes[thumbnail.scene.mesh[i] ?? 0],
+        )?.id,
+        color: thumbnail?.scene.color[i],
+      })).flatMap(({ part, color }) => (part === undefined ? [] : [{ part, color }]));
+      const pixels = thumbnail ? renderThumbnail(thumbnail.scene, thumbnail.colors) : null;
+      return {
+        item,
+        parts: new Set(instances.map(({ part }) => part)),
+        colors: new Set(instances.map(({ color }) => color)),
+        painted: pixels?.some((value, k) => k % RGBA === RGBA - 1 && value > 0) ?? false,
+      };
+    });
+
+    expect(items).toEqual(
+      expect.arrayContaining([
+        TRACK_ITEM_ID,
+        trackToolId("ldraw:74746@8"),
+        trackToolId("ldraw:53401"),
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:74746`,
+        `${TRACK_BLUEPRINT_PREFIX}passing-siding:ldraw:74746@8`,
+      ]),
+    );
+    expect(drawn).toEqual(
+      drawn.map(({ item, parts: drawnParts }) => {
+        const tool = item.replace(TRACK_BLUEPRINT_PREFIX, "").replace(/^[^:]+:/u, "");
+        const [system = "", variant] = tool.split("@");
+        const own = [...drawnParts].filter((part) => brushParts(system).has(part));
+        return {
+          item,
+          parts: new Set(own),
+          colors: new Set(
+            own.map((part) => (variant === undefined ? displayColor.get(part) : Number(variant))),
+          ),
+          painted: true,
+        };
+      }),
+    );
+    expect(drawn.every(({ parts: drawnParts }) => drawnParts.size >= 2)).toBe(true);
+  }, 120_000);
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, with a piece whose system has no tool, the 32087 crossing, listed under none", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight, whose brush has no curve to draw with, under no tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -835,13 +1368,19 @@ describe("palette item capabilities", () => {
     const blueprints = catalog.filter((candidate) =>
       candidate.id.startsWith(TRACK_BLUEPRINT_PREFIX),
     );
-    const crossing = item(`${TRACK_PIECE_PREFIX}ldraw:32087`);
-    expect(capabilities(crossing)).toEqual({
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:32087`))).toEqual({
       draggable: false,
       toggleable: true,
-      listedUnder: null,
+      listedUnder: TRACK_ITEM_ID,
     });
-    const listed = [...pieces, ...blueprints].filter((candidate) => candidate !== crossing);
+    const toolless = pieces.filter((candidate) => candidate.listedUnder === null);
+    expect(toolless.map(capabilities)).toEqual([
+      { draggable: false, toggleable: true, listedUnder: null },
+    ]);
+    expect(toolless.map((candidate) => candidate.id)).toEqual([
+      `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+    ]);
+    const listed = [...pieces.filter((candidate) => candidate.listedUnder !== null), ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
     expect(
@@ -863,8 +1402,8 @@ describe("palette item labels", () => {
 
     expect(shortLabel(GREEN_BASEPLATE)).toBe("3811 32×32");
     expect(shortLabel(SET)).toBe("7936-1 Level Crossing");
-    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V track");
-    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("6 Studs Wide track");
+    expect(shortLabel(TRACK_ITEM_ID)).toBe("9V · Dark Bluish Grey track");
+    expect(shortLabel(trackToolId("ldraw:53401"))).toBe("RC / Powered Up track");
     expect(shortLabel(`${TRACK_PIECE_PREFIX}ldraw:74746`)).toBe("Train Track 9V Straight");
     const pieces = catalog.filter((item) => item.id.startsWith(TRACK_PIECE_PREFIX));
     expect(new Set(pieces.map((item) => item.shortLabel)).size).toBe(pieces.length);
@@ -951,6 +1490,180 @@ describe("parts library", () => {
     expect(search.snapshot().library).toBeNull();
   }, 120_000);
 
+  it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      search.setQuery(query);
+      await vi.waitFor(() => {
+        expect(search.snapshot().library?.status).toBe("ready");
+        expect(search.snapshot().omrSets?.status).toBe("ready");
+      });
+      const { ranked, counts, library, omrSets, hits, unplaceable } = search.snapshot();
+      return {
+        first: ranked[0],
+        firstNearMiss: ranked.findIndex((row) => row.quality === "fuzzy"),
+        lastExact: ranked.findLastIndex((row) => row.quality === "exact"),
+        countsTheList:
+          counts.get("all") ===
+          hits.length + unplaceable.length + (library?.total ?? 0) + (omrSets?.total ?? 0),
+      };
+    };
+    const results = [];
+    for (const query of ["tree", "trees", "minifig", "signal", "crossing"]) {
+      const { first, firstNearMiss, lastExact, countsTheList } = await searched(query);
+      results.push({
+        query,
+        placeableFirst: first?.kind === "part" || first?.kind === "item",
+        namesIt: titleOf(first)
+          .toLowerCase()
+          .split(/[^a-z0-9]+/u)
+          .some((word) => word.replace(/s$/u, "") === query.replace(/s$/u, "")),
+        nearMissesLast: firstNearMiss < 0 || firstNearMiss > lastExact,
+        countsTheList,
+      });
+    }
+
+    expect(results).toEqual(
+      ["tree", "trees", "minifig", "signal", "crossing"].map((query) => ({
+        query,
+        placeableFirst: true,
+        namesIt: true,
+        nearMissesLast: true,
+        countsTheList: true,
+      })),
+    );
+  }, 120_000);
+
+  it("browses the sets of a theme and a part of it on the Sets tab without a query, the palette's and the downloadable ones together, leaves out and counts the sets with no model when asked, and keeps the theme to the Sets tab", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    const nineVolt = ["Train", "9V"];
+    const listed = async (modelledOnly: boolean) => {
+      search.setSetFilter({ modelledOnly, theme: nineVolt });
+      await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+      const { ranked, browsingSets, omrSets } = search.snapshot();
+      return {
+        browsingSets,
+        palette: ranked.some((row) => row.kind === "item"),
+        downloadable: ranked.some((row) => row.kind === "set" && row.set.models.length > 0),
+        withoutModel: ranked.filter((row) => row.kind === "set" && row.set.models.length === 0)
+          .length,
+        hidden: omrSets?.withoutModel ?? 0,
+        allNineVolt: ranked.every((row) => nineVolt.every((name, d) => themeOf(row)?.[d] === name)),
+      };
+    };
+
+    search.setTab("sets");
+    const everySet = await listed(false);
+    const modelledOnly = await listed(true);
+    search.setTab("all");
+    search.setQuery("train");
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).toBe("ready"));
+    const otherThemesOnAll = search
+      .snapshot()
+      .ranked.some((row) => row.kind === "set" && row.set.theme[1] !== "9V");
+
+    expect({ everySet, modelledOnly, otherThemesOnAll }).toEqual({
+      everySet: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: everySet.withoutModel,
+        hidden: 0,
+        allNineVolt: true,
+      },
+      modelledOnly: {
+        browsingSets: true,
+        palette: true,
+        downloadable: true,
+        withoutModel: 0,
+        hidden: everySet.withoutModel,
+        allNineVolt: true,
+      },
+      otherThemesOnAll: true,
+    });
+    expect(everySet.withoutModel).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("opens the index of the tab a restart brings back, so the Sets tab offers its themes and the Parts tab its shelves without switching tabs", async () => {
+    const sets = await searchRestoredOn("sets");
+    await vi.waitFor(() => expect(sets.snapshot().omrSets?.themes.length).toBeGreaterThan(0));
+    const parts = await searchRestoredOn("parts");
+    await vi.waitFor(() => expect(parts.snapshot().library?.shelves.length).toBeGreaterThan(0));
+  }, 120_000);
+
+  it("browses the parts library on its own tab by Rebrickable part category, counts its parts there, and lists only parts when searching on it", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+
+    search.setTab("parts");
+    await vi.waitFor(() => expect(search.snapshot().library?.shelves.length).toBeGreaterThan(0));
+    const browsed = search.snapshot();
+    const shelves = browsed.library?.shelves ?? [];
+    const names = shelves.map((shelf) => shelf.group ?? "");
+    const treeShelf = shelves.find((shelf) => shelf.parts.some((part) => part.id === "3470"));
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const searched = search.snapshot();
+
+    expect({
+      inNameOrder: names.every(
+        (name, i) => i === 0 || (names[i - 1] ?? "").localeCompare(name, "en") <= 0,
+      ),
+      treeShelf: treeShelf?.group,
+      mostUsedFirst: treeShelf?.parts.every(
+        (part, i, parts) => i === 0 || (parts[i - 1]?.uses ?? 0) >= part.uses,
+      ),
+      browsedCount: browsed.counts.get("parts") === browsed.library?.parts,
+      paletteRows: searched.hits.length,
+      firstPart: searched.library?.hits[0]?.part.id,
+      searchedCount: searched.counts.get("parts") === searched.library?.total,
+    }).toEqual({
+      inNameOrder: true,
+      treeShelf: "Plants & Trees",
+      mostUsedFirst: true,
+      browsedCount: true,
+      paletteRows: 0,
+      firstPart: BRICK_2_X_4,
+      searchedCount: true,
+    });
+  }, 120_000);
+
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    while (index.built() === null) {
+      await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
+      idle.give();
+    }
+
+    library.setQuery("3470");
+    find.search("3470");
+
+    expect(libraryIds(library)).toContain("3470");
+    expect(foundParts(find, "3470")).toContain("3470");
+  }, 120_000);
+
+  it("gives a search that needs the parts index while it is still being built at idle the index without waiting for more idle time", async () => {
+    const { container } = await startEditor();
+    const idle = idleOnCue();
+    const library = container.get(PALETTE_SEARCH);
+    const index = container.get(LIBRARY_PART_INDEX_SOURCE);
+    expect(idle.waiting()).toBe(1);
+    idle.give();
+    await vi.waitUntil(() => idle.waiting() > 0, PARTS_INDEX_WAIT);
+    expect(index.built()).toBeNull();
+
+    library.setQuery("3470");
+    await index.index();
+
+    expect(libraryIds(library)).toContain("3470");
+  }, 120_000);
+
   it("imports a part while the pointer rests on it, so picking it holds that import without importing it again", async () => {
     let importer: CountingImporter | null = null;
     const { container, editor } = await startEditor((loading) => {
@@ -979,6 +1692,46 @@ describe("parts library", () => {
         { name: "3001 Brick 2 x 4 in Red.ldr", text: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n" },
       ],
       held: true,
+    });
+  }, 120_000);
+
+  it("holds a picked part as that part in that colour: named by part and colour, never among the sets, and in one hotbar slot however often it is picked", async () => {
+    const { container, editor } = await startEditor((loading) =>
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    const hotbar = container.get(HOTBAR);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const held = editor.snapshot().activeItem;
+    editor.chooseItem(GREEN_BASEPLATE);
+    expect(await placer.place(hit.part, red)).toBe(true);
+    const searched = shownItems(search);
+    search.setQuery("");
+    search.setTab("sets");
+    const sets = sectionOf(search, "sets").rows.flatMap((row) => row.items.map((item) => item.id));
+
+    expect({
+      again: editor.snapshot().activeItem,
+      label: editor.snapshot().catalog.find((item) => item.id === held)?.label,
+      listed: [...searched, ...sets].includes(held ?? ""),
+      slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
+    }).toEqual({
+      again: held,
+      label: "3001 Brick 2 x 4, Red",
+      listed: false,
+      slots: [
+        [`ldraw:${BRICK_2_X_4}@${RED}`, held],
+        [GREEN_BASEPLATE, GREEN_BASEPLATE],
+      ],
     });
   }, 120_000);
 
@@ -1080,7 +1833,7 @@ describe("on-demand sets", () => {
   }, 120_000);
 
   it("names an imported file after the set whose model the index pins at its bytes, lists it once in the palette, and stops offering it under More sets", async () => {
-    const bytes = await readFile(MY_WAGONS);
+    const bytes = await myWagons();
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const manifest = decodedOrThrow(
       decode(

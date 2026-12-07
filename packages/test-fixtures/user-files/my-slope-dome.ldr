@@ -1,0 +1,8 @@
+0 my-slope-dome.ldr, a user's own dome of official parts: a right and a left round slope brick meeting in the middle, each held at its tube interior by a jumper's centre stud, both jumpers on a 1 x 8 plate
+0 Name: my-slope-dome.ldr
+0 Author: lug-layout tests
+1 4 -10 0 0 1 0 0 0 1 0 0 0 1 41749.dat
+1 15 -40 24 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 4 10 0 0 1 0 0 0 1 0 0 0 1 41750.dat
+1 15 40 24 0 1 0 0 0 1 0 0 0 1 3794b.dat
+1 72 0 32 0 1 0 0 0 1 0 0 0 1 3460.dat

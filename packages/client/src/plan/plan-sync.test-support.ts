@@ -16,6 +16,8 @@ import {
   floorRects,
   freeTableName,
   isMarker,
+  reachBands,
+  regionContext,
   LABEL_NUMBERED,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
@@ -37,6 +39,7 @@ import {
   type PlanCheck,
   type PlanPlacement,
   type PlanRegion,
+  type ReachBands,
   type PlanShape,
   type PlanState,
   type PlacementFacts,
@@ -55,7 +58,14 @@ import {
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
-import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
+import type {
+  BackendInfo,
+  BufferMemory,
+  ISceneBackend,
+  PlanOverlay,
+  RebaseEvent,
+  WorldBox,
+} from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
@@ -143,6 +153,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
   };
 }
 
+const NO_BAND = new Float64Array(0);
 const TODAYS_HOME_HALF_LDU = 640;
 const TODAYS_HOME_BOX: WorldBox = {
   minX: -TODAYS_HOME_HALF_LDU,
@@ -207,8 +218,22 @@ interface Recorder {
 export class RecordingBackend implements ISceneBackend, Recorder {
   overlays: ReadonlyArray<PlanOverlay> = [];
   boxes: ReadonlyArray<WorldBox> = [];
-  async init(): Promise<never> {
-    throw new Error("not used");
+  async init(): Promise<BackendInfo> {
+    return {
+      requestedApi: "webgl2",
+      activeApi: "webgl2",
+      adapter: "none",
+      backgroundSrgb: 0,
+      shadows: false,
+      look: {
+        plastic: false,
+        gtao: false,
+        outlines: false,
+        bevel: false,
+        shadows: false,
+        oit: false,
+      },
+    };
   }
   setPalette(): void {}
   addParts(): void {}
@@ -223,11 +248,13 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
     this.overlays = overlays;
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -239,6 +266,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -346,6 +374,7 @@ class TodaysPlanService {
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
   private unmeasuredCarriers: ReadonlySet<number> = new Set();
+  private readonly reachBandsByPlan = new WeakMap<PlanRegion, ReachBands | null>();
   private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
   private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
   private lowTrain = "";
@@ -676,6 +705,14 @@ class TodaysPlanService {
   }
 
   private draw(): void {
+    const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
+      const known = this.reachBandsByPlan.get(plan);
+      if (known !== undefined) return known;
+      const { reach, coverage } = regionContext(plan);
+      const bands = reach ? reachBands(reach, coverage.surfaces) : null;
+      this.reachBandsByPlan.set(plan, bands);
+      return bands;
+    };
     const { plans, checks, placements, tableTopY, activePlanId } = this.state;
     const overlays: PlanOverlay[] = plans.map((plan, i) => {
       const check = checks[i];
@@ -699,6 +736,7 @@ class TodaysPlanService {
       });
       const onFloor = (rect: LduRect) => ({ ...rect, minY: floorY, maxY: floorY });
       const room = check?.room;
+      const bands = todaysReachBands(plan);
       return {
         room: {
           minX: room?.minX ?? 0,
@@ -716,6 +754,7 @@ class TodaysPlanService {
           ...onFloor(mmRectInWorld(plan, aisle.rect)),
           crew: aisle.side === "crew",
         })),
+        ...(bands ? { reach: { y: tableTopY, within: NO_BAND, beyond: bands.beyond } } : {}),
         active: plan.id === activePlanId,
       };
     });
@@ -982,11 +1021,13 @@ export class Pair {
     const z = anchor(() => box.minZ);
     const source: PlanModelSource = {
       id,
+      order: id,
       handle: {
         chunkKey: chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)),
         slot: this.nextSlot++,
         x,
         z,
+        name: null,
       },
       placeable: { id: `ref-${this.int(5)}`, label: `Item ${this.int(5)}` },
       box,
@@ -1038,7 +1079,8 @@ export class Pair {
   }
 
   renumbered(model: TestModel): TestModel {
-    return { ...model, id: this.nextModel++ };
+    const id = this.nextModel++;
+    return { ...model, id, order: id };
   }
 
   unreadableModel(field: BoxField): TestModel {
@@ -1129,8 +1171,10 @@ export class Pair {
   }
 
   copyInPlace(model: TestModel): TestModel {
+    const id = this.nextModel++;
     const source: PlanModelSource = {
-      id: this.nextModel++,
+      id,
+      order: id,
       handle: model.handle,
       placeable: { ...model.placeable },
       box: this.throwing.has(model.box) ? model.box : { ...model.box },

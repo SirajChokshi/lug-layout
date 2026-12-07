@@ -11,8 +11,15 @@ const BUNDLE_PART_PREFIX = "ldraw:";
 
 type CatalogPiece = Pick<TrackPiece, "part" | "kind" | "system" | "status">;
 
+export interface SystemWithoutCrossing {
+  readonly system: string;
+  readonly straight: string;
+  readonly railTopAboveUndersideLdu: string;
+}
+
 export interface LevelCrossingData {
   readonly systems: ReadonlyArray<CrossingTrackSystem>;
+  readonly withoutCrossing: ReadonlyArray<SystemWithoutCrossing>;
   readonly ramps: ReadonlyArray<CrossingRamp>;
 }
 
@@ -36,8 +43,9 @@ function partFile(partId: string): string {
 function trackSystems(
   library: LdrawLibrary,
   pieces: ReadonlyArray<CatalogPiece>,
-): CrossingTrackSystem[] {
+): Pick<LevelCrossingData, "systems" | "withoutCrossing"> {
   const systems: CrossingTrackSystem[] = [];
+  const withoutCrossing: SystemWithoutCrossing[] = [];
   for (const system of new Set(pieces.map((piece) => piece.system))) {
     const straight = pieces.find(
       (piece) =>
@@ -48,13 +56,16 @@ function trackSystems(
     if (rails === null) throw new Error(`${straight.part}: no rail section runs straight in`);
     const railTopLdu = Number(rails.railTopAboveUndersideLdu);
     if (!Number.isInteger(railTopLdu)) {
-      throw new Error(
-        `${straight.part}: rail top ${rails.railTopAboveUndersideLdu} LDU is not whole`,
-      );
+      withoutCrossing.push({
+        system,
+        straight: straight.part,
+        railTopAboveUndersideLdu: rails.railTopAboveUndersideLdu,
+      });
+      continue;
     }
     systems.push({ system, straight: straight.part, railTopLdu });
   }
-  return systems;
+  return { systems, withoutCrossing };
 }
 
 export function levelCrossingData(
@@ -74,7 +85,7 @@ export function levelCrossingData(
     const ramp = rampFacts(id, title, polygonsOf(library, file), stud);
     if (ramp) ramps.push(ramp);
   }
-  return { systems: trackSystems(library, pieces), ramps };
+  return { ...trackSystems(library, pieces), ramps };
 }
 
 export interface OutlineLibraries {

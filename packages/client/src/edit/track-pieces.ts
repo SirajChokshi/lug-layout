@@ -109,8 +109,11 @@ export class TrackPieceSet {
   }
 
   label(index: number): string {
-    const { element, title } = this.entry(index);
-    return `${element.replace(LIBRARY_PREFIX, "")} ${title}`;
+    return `${this.partNumber(index)} ${this.entry(index).title}`;
+  }
+
+  partNumber(index: number): string {
+    return this.entry(index).element.replace(LIBRARY_PREFIX, "");
   }
 
   thrown(index: number): number | null {
