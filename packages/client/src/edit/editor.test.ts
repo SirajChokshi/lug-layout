@@ -12987,8 +12987,12 @@ it("says the part library is busy when it answers too many requests, names the p
 
 it("cancels an import the part library never answers, with the rest of the files picked with it, and Try again imports them all once it answers", async () => {
   let reachable = false;
+  let unanswered = 0;
   const mirror: FetchFunction = async (url) => {
-    if (!reachable && url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
+    if (!reachable && url.endsWith("/3001.dat")) {
+      unanswered += 1;
+      await new Promise<never>(() => undefined);
+    }
     return pinnedMirror(url);
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
@@ -12998,7 +13002,7 @@ it("cancels an import the part library never answers, with the rest of the files
     pickedFile("my-signal-box.ldr", SIGNAL_BOX),
     pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   ]);
-  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  await vi.waitFor(() => expect(unanswered).toBe(1));
   const cancelled = editor.cancelImport();
   await (
     await importing
