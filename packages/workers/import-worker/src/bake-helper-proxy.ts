@@ -1,4 +1,4 @@
-import type { BakeOutcome, BakeRequest, IBakeHelper, LibraryFiles, RecordFiles } from "@brr/import";
+import type { BakeRequest, CachedBake, IBakeHelper, LibraryFiles, RecordFiles } from "@brr/import";
 import { BAKE_HELPER_PROTOCOL, RpcEndpoint } from "@brr/rpc";
 import type {
   BakeHelperReply,
@@ -36,7 +36,7 @@ export class BakeHelperProxy {
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
-  ): Promise<BakeOutcome> {
+  ): Promise<CachedBake> {
     const reply = await Promise.race([
       this.endpoint.request({
         request,
@@ -47,7 +47,7 @@ export class BakeHelperProxy {
     ]);
     switch (reply.kind) {
       case "settled":
-        return reply.outcome;
+        return { outcome: reply.outcome, cached: reply.cached };
       case "threw":
         throw new Error(reply.message);
       default: {

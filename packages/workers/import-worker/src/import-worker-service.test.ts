@@ -84,10 +84,10 @@ const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () =
 const COMPILER_KEY = "this checkout's compiler";
 let compilerModule: WebAssembly.Module;
 
-function workerContainer(): Container {
+function workerContainer(compilerKey = COMPILER_KEY): Container {
   const container = new Container();
   container.load(...importWorkerModules(idlePort));
-  container.get(COMPILER_LOADER).use({ module: compilerModule, key: COMPILER_KEY });
+  container.get(COMPILER_LOADER).use({ module: compilerModule, key: compilerKey });
   return container;
 }
 
@@ -746,7 +746,10 @@ function servedFrom(manifest: Manifest, requested: string[]): FetchFunction {
   };
 }
 
-it("imports with the compiler posted to the worker, the LDraw library the request names and the worker clock, and fetches no compiler", async () => {
+async function probeRequests(): Promise<{
+  readonly manifest: Manifest;
+  readonly request: (text: string) => ImportWorkerRequest;
+}> {
   const manifest = await readManifest();
   const partTable = JSON.parse(
     await readFile(new URL(manifest.partTable.file, standardBundleRoot), "utf8"),
@@ -759,15 +762,6 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
     decode(SectionVocabularyFile, JSON.parse(await readFile(standardVocabularyFile, "utf8"))),
     standardVocabularyFile.pathname,
   );
-  const requested: string[] = [];
-  let clockReads = 0;
-  const container = workerContainer();
-  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
-  container.rebind(IMPORT_CLOCK).toConstantValue(() => {
-    clockReads++;
-    return 0;
-  });
-  const service = container.get(IMPORT_WORKER_SERVICE);
   const request = (text: string): ImportWorkerRequest => ({
     kind: "import",
     ticket: 1,
@@ -801,6 +795,20 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
       },
     },
   });
+  return { manifest, request };
+}
+
+it("imports with the compiler posted to the worker, the LDraw library the request names and the worker clock, and fetches no compiler", async () => {
+  const { manifest, request } = await probeRequests();
+  const requested: string[] = [];
+  let clockReads = 0;
+  const container = workerContainer();
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
+  container.rebind(IMPORT_CLOCK).toConstantValue(() => {
+    clockReads++;
+    return 0;
+  });
+  const service = container.get(IMPORT_WORKER_SERVICE);
   const text = await readFile(probeFile, "utf8");
 
   const first = await service.run(request(text));
@@ -812,4 +820,32 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
     requested.filter((url) => !url.startsWith(`${LIBRARY_URL}/`) && !url.startsWith(BUNDLE_URL)),
   ).toEqual([]);
   expect(requested.filter((url) => url.endsWith(".wasm"))).toEqual([]);
+});
+
+it("bakes a custom model once: a later worker reopening the same file takes every bake shard from the asset cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
+  const { manifest, request } = await probeRequests();
+  const text = await readFile(probeFile, "utf8");
+  const moved = text.replace("1 4 100 0 0 ", "1 4 120 0 0 ");
+  const indexedDb = new IDBFactory();
+  const worker = (compilerKey = COMPILER_KEY): IImportWorkerService => {
+    const container = workerContainer(compilerKey);
+    container.rebind(INDEXED_DB).toConstantValue(indexedDb);
+    container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, []));
+    return container.get(IMPORT_WORKER_SERVICE);
+  };
+
+  const first = await worker().run(request(text));
+  const reopened = await worker().run(request(text));
+  const otherCompiler = await worker("another build's compiler").run(request(text));
+  const changed = await worker().run(request(moved));
+
+  expect(moved).not.toBe(text);
+  expect(first.report.bakeShards).toBeGreaterThan(0);
+  expect(first.report.bakeShardsFromCache).toBe(0);
+  expect(reopened.report.bakeShardsFromCache).toBe(reopened.report.bakeShards);
+  expect(reopened.bake).toEqual(first.bake);
+  expect(otherCompiler.report.bakeShardsFromCache).toBe(0);
+  expect(otherCompiler.bake).toEqual(first.bake);
+  expect(changed.report.bakeShardsFromCache).toBe(0);
+  expect(changed.bake?.lattice).not.toEqual(first.bake?.lattice);
 });

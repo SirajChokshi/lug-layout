@@ -39,6 +39,7 @@ import {
 } from "@brr/domain";
 import type { ModelErratum, ModelFile, NotDrawnSection } from "@brr/schema/bundle";
 import { beforeAll, describe, expect, it } from "vitest";
+import { BakeCache } from "./bake-cache.ts";
 import { BrickCompiler, type CompileRequest } from "./brick-compiler.ts";
 import type { CustomSource } from "./custom-parts.ts";
 import type { IPartRecords, RecordOptions, RecordStats } from "./library-bake-store.ts";
@@ -217,7 +218,10 @@ async function reactorHelpers(count: number): Promise<ReadonlyArray<IBakeHelper>
   return Array.from({ length: count }, (): IBakeHelper => {
     const reactor = new BrickCompiler(module);
     return {
-      bake: async (request, library, records) => reactor.bake(request, library, records),
+      bake: async (request, library, records) => ({
+        outcome: reactor.bake(request, library, records),
+        cached: false,
+      }),
     };
   });
 }
@@ -231,7 +235,10 @@ const crashingHelper: IBakeHelper = {
 const silentHelper: IBakeHelper = { bake: () => new Promise(() => undefined) };
 
 const outOfSyncHelper: IBakeHelper = {
-  bake: async (_, library) => ({ status: "need", paths: [...library.files.keys()].slice(0, 1) }),
+  bake: async (_, library) => ({
+    outcome: { status: "need", paths: [...library.files.keys()].slice(0, 1) },
+    cached: false,
+  }),
 };
 
 interface ImportOptions {
@@ -243,6 +250,7 @@ interface ImportOptions {
   readonly customFiles?: ReadonlyArray<CustomSource>;
   readonly withoutPrimitiveTable?: boolean;
   readonly glyphs?: PlanGlyphCache;
+  readonly bakes?: BakeCache;
   readonly track?: boolean;
 }
 
@@ -259,6 +267,7 @@ async function importWith(
     customFiles = [],
     withoutPrimitiveTable = false,
     glyphs,
+    bakes,
     track = false,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
@@ -276,6 +285,7 @@ async function importWith(
     helpers,
     shadowLibrary ?? null,
     glyphs ?? null,
+    bakes ?? null,
   );
   const job = {
     fileName,
@@ -1299,6 +1309,34 @@ it(
     ]);
     expect(again.bake?.glyph).toEqual(first.bake?.glyph);
     expect(glyphSize(changed.bake?.glyph)).toEqual([16, 16]);
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+it(
+  "bakes afresh, the same as with no cache, when the bake cache hands back bytes that aren't a bake reply",
+  async () => {
+    const text = [
+      "0 a brick on a plate beside a slope",
+      "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3034.dat",
+      "1 1 60 0 0 1 0 0 0 1 0 0 0 1 3040b.dat",
+      "",
+    ].join("\n");
+    const unreadable: IByteCache = {
+      get: async () => new Uint8Array([0, 0, 0, 9, 1, 2]),
+      put: async () => undefined,
+    };
+
+    const plain = await importWith(pinnedMirror, "brick-on-plate.ldr", text);
+    const cached = await importWith(pinnedMirror, "brick-on-plate.ldr", text, {
+      bakes: new BakeCache("brick-compile.wasm", unreadable),
+    });
+
+    expect(plain.bake?.studCover.studs).toBeGreaterThan(0);
+    expect(cached.report.bakeShards).toBeGreaterThan(0);
+    expect(cached.report.bakeShardsFromCache).toBe(0);
+    expect(cached.bake).toEqual(plain.bake);
   },
   BAKE_TIMEOUT_MS,
 );

@@ -12,6 +12,7 @@ import {
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff, type RpcPort } from "@brr/rpc";
+import { ASSET_CACHE, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
@@ -63,6 +64,7 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
+    @inject(ASSET_CACHE) private readonly assetCache: IAssetCache,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -115,7 +117,7 @@ export class ImportWorkerHost {
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, () => this.compilers.load().then(({ compiler }) => compiler));
+          serveBakes(message.port, () => this.compilers.load(), this.assetCache);
           return;
         default: {
           const unhandled: never = message;

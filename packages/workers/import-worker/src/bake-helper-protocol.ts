@@ -19,5 +19,5 @@ export interface BakeHelperRequest {
 }
 
 export type BakeHelperReply =
-  | { readonly kind: "settled"; readonly outcome: BakeOutcome }
+  | { readonly kind: "settled"; readonly outcome: BakeOutcome; readonly cached: boolean }
   | { readonly kind: "threw"; readonly message: string };

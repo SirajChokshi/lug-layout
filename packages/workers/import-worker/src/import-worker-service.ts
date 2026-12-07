@@ -1,5 +1,6 @@
 import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
+  BakeCache,
   BundleThenLibraryConnectors,
   IGNORE_PLACEMENT,
   importStudioFile,
@@ -61,6 +62,7 @@ export type ModelImportEngineFactory = (
   helpers: ReadonlyArray<IBakeHelper>,
   shadowLibrary: IShadowLibrary | null,
   glyphs: PlanGlyphCache,
+  bakes: BakeCache,
 ) => ModelImportEngine;
 
 @injectable()
@@ -181,7 +183,6 @@ export class ImportWorkerService implements IImportWorkerService {
       this.libraryListing(request.libraryFiles),
     );
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const glyphs = new PlanGlyphCache(key, this.assetCache);
     const engine = this.createEngine(
       compiler,
       mirror,
@@ -189,7 +190,8 @@ export class ImportWorkerService implements IImportWorkerService {
       records,
       helpers,
       shadow,
-      glyphs,
+      new PlanGlyphCache(key, this.assetCache),
+      new BakeCache(key, this.assetCache),
     );
     switch (input.kind) {
       case "ldraw":
