@@ -15,6 +15,7 @@ import type {
   PartPalette,
   RebaseEvent,
   TrackEndMarker,
+  WorldBox,
 } from "@brr/render";
 import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
 import { readFile } from "node:fs/promises";
@@ -135,6 +136,12 @@ export class HeadlessBackend implements ISceneBackend {
   selectionBoxes = 0;
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
     this.selectionBoxes = boxes.length;
+  }
+  hoverBoxes = 0;
+  hoverOutline: ReadonlyArray<WorldBox> = [];
+  setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
+    this.hoverBoxes = boxes.length;
+    this.hoverOutline = boxes.map((box) => ({ ...box }));
   }
   verdict: GhostVerdict | null = null;
   setGhostVerdict(verdict: GhostVerdict | null): void {

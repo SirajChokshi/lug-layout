@@ -1,5 +1,6 @@
 import type { PartBundle } from "@brr/catalog";
 import { STUD_LDU, planeHypot, pose16, zeta16, type Pose16 } from "@brr/math";
+import type { ColorTable } from "../scene/viewer-scene.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 
 export type StudPoint = readonly [number, number];
@@ -196,7 +197,11 @@ function poseText(pose: Pose16 | null): string | null {
   return pose === null ? null : `${pose.heading}:${pose.position.join(",")}`;
 }
 
-export function drawCorpusStroke(drawing: TrackDrawing, points: ReadonlyArray<StudPoint>): unknown {
+export function drawCorpusStroke(
+  drawing: TrackDrawing,
+  points: ReadonlyArray<StudPoint>,
+  colors: Pick<ColorTable, "codeAt">,
+): unknown {
   const [first, ...rest] = points;
   if (!first) throw new Error("a stroke has at least one point");
   drawing.beginDrag(
@@ -230,7 +235,10 @@ export function drawCorpusStroke(drawing: TrackDrawing, points: ReadonlyArray<St
         : {
             count: ghost.instances.count,
             parts: Array.from(ghost.instances.partIndex.subarray(0, ghost.instances.count)),
-            colors: Array.from(ghost.instances.colorIndex.subarray(0, ghost.instances.count)),
+            colorCodes: Array.from(
+              ghost.instances.colorIndex.subarray(0, ghost.instances.count),
+              (index) => colors.codeAt(index),
+            ),
             overhangs: ghost.overhangs,
           },
     outcome: {

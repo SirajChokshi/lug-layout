@@ -6,7 +6,7 @@ const BUNDLE_REQUESTS = "**/bundle/**";
 const COULD_NOT_LOAD = "The editor couldn't load.";
 
 type Box = readonly [number, number, number, number];
-type Region = "menubar" | "brand" | "toolstrip" | "library" | "side" | "dock" | "statusBar";
+type Region = "menubar" | "brand" | "toolstrip" | "library" | "side" | "toolStatus" | "statusBar";
 
 const SHELL: Readonly<Record<Region, string>> = {
   menubar: ".startup-menubar",
@@ -14,7 +14,7 @@ const SHELL: Readonly<Record<Region, string>> = {
   toolstrip: ".startup-toolstrip",
   library: ".startup-library",
   side: ".startup-side",
-  dock: ".startup-status",
+  toolStatus: ".startup-status",
   statusBar: ".startup-footer",
 };
 
@@ -24,7 +24,7 @@ const EDITOR: Readonly<Record<Region, string>> = {
   toolstrip: ".toolstrip",
   library: '.library[data-open="true"]:not([hidden])',
   side: '.side-panel[data-open="true"]:not([hidden])',
-  dock: ".tool-hud",
+  toolStatus: ".tool-hud",
   statusBar: ".editor-footer",
 };
 
@@ -118,7 +118,7 @@ test("an error from a script that isn't the app's, thrown before the app renders
 });
 
 for (const layout of LAYOUTS) {
-  test(`the startup shell puts the chrome, columns, tool dock and status bar where the editor's loading screen does: ${layout.name}`, async ({
+  test(`the startup shell puts the chrome, columns, tool status and status bar where the editor's loading screen does: ${layout.name}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: layout.width, height: layout.height });
