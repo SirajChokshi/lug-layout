@@ -427,7 +427,7 @@ describe("the plan scene", () => {
     });
     backend.setGhost(chunkWithStuds(0, []));
     backend.placeGhost(0, 0, 0, 0);
-    backend.setGhostVerdict({ tone: "refused", hit: null, precise: true });
+    backend.setGhostVerdict({ tone: "refused", hit: null, precise: true, blockers: [] });
     showPlanLayers(backend);
     const order = drawOrder(backend["scene"], backend["camera"]);
     const below = drawnAt(order, [

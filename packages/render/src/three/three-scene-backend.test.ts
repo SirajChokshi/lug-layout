@@ -1355,7 +1355,7 @@ it("never mixes the past-the-stage amber into a refused ghost, on any of its par
   backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
   backend.placeGhost(160, 0, 0, 0);
   const amberWhen = (tone: "fits" | "warns" | "refused") => {
-    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    backend.setGhostVerdict({ tone, hit: null, precise: false, blockers: [] });
     return ghostStageAmber(backend);
   };
 
@@ -1834,7 +1834,7 @@ it("shows the ghost in its own colours with its footprint outlined in the verdic
   });
   const warns = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false, blockers: [] });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
@@ -3242,7 +3242,7 @@ it("draws a ghost rebuilt through models of more and fewer rows under a precise 
     chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
     chunkWith([{ part: 2, voxelized: true }]),
   ];
-  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true };
+  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true, blockers: [] };
   const { backend } = tieredBackend();
   backend.setGhostVerdict(preciseWarning);
 
