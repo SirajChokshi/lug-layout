@@ -616,9 +616,12 @@ export {
   VOLUME_PAIR_WORDS,
   NO_ANCHOR,
   NO_TARGET,
+  type FaceColumns,
+  type KernelShapes,
   type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
+  type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
   type KernelCompletion,
@@ -626,7 +629,7 @@ export {
   type KernelProposals,
   type KernelRegion,
 } from "./layout-kernel.ts";
-export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
+export { CONNECTOR_WORDS_FORMAT, connectorWords } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";

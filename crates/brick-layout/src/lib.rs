@@ -32,7 +32,7 @@ pub use bridge::{
 };
 pub use connector::{Connector, ConnectorKind, Turns};
 pub use exact_pose::Pose;
-pub use face::{Face, Gender};
+pub use face::{Face, Gender, RecordFace};
 pub use ids::{ConnectorId, PartKey, PlacementId};
 pub use layout::{HoldError, LatticeId, Layout, LayoutError};
 pub use mating::{MatingError, MatingRule, PoseLattice, QuarterTurnLattice};

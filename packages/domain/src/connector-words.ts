@@ -1,5 +1,6 @@
 import { AXIS_FREE, VECTOR_FLOATS } from "./connect/connector-table.ts";
 import type { SnapShapes } from "./connect/snap-shapes.ts";
+import type { FaceColumns } from "./layout-kernel.ts";
 
 export const CONNECTOR_WORDS_FORMAT = 1;
 const HEADER_WORDS = 4;
@@ -20,14 +21,6 @@ const CONTINUATION_MASK = 0x3f;
 const LEAD_TWO = 0xc0;
 const LEAD_THREE = 0xe0;
 const LEAD_FOUR = 0xf0;
-
-export interface FaceColumns {
-  readonly count: number;
-  readonly shape: ArrayLike<number>;
-  readonly gender: ArrayLike<number>;
-  readonly origin: ArrayLike<number>;
-  readonly axis: ArrayLike<number>;
-}
 
 function utf8(text: string): number[] {
   const bytes: number[] = [];
