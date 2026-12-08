@@ -53,7 +53,7 @@ test("a BlueBrick map picked from the world menu opens as a new world named afte
   expect(await noteKinds(page)).toEqual(["zone", "text", "ruler from model"]);
 });
 
-test("a custom 9V yard map dropped on the canvas opens as a new world with all its track laid exactly, its point and crossing included, without holding anything", async ({
+test("a custom 9V yard map dropped on the canvas opens as a new world with its track laid exactly, its point included and its Dark Grey crossing, which no track brush offers in that colour, reported and left out, without holding anything", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -66,14 +66,13 @@ test("a custom 9V yard map dropped on the canvas opens as a new world with all i
 
   expect(opened.status, opened.text).toBe("opened");
   expect(opened.text).toBe(
-    '"club-9v-yard.bbm" opened as a world: 1 ruler end left where drawn: the part it was attached to wasn\'t placed.',
+    '"club-9v-yard.bbm" opened as a world: Left out: 32087.8 (1): colour not offered (Dark Grey). 1 ruler end left where drawn: the part it was attached to wasn\'t placed.',
   );
   expect(await editor.toolHint()).not.toContain("Pasting");
   expect(await editor.poses()).toHaveLength(12);
   const track = await editor.laidTrack();
-  expect(track).toHaveLength(34);
+  expect(track).toHaveLength(33);
   expect([...new Set(track.map(({ ref }) => ref))].toSorted()).toEqual([
-    "ldraw:32087",
     "ldraw:74746",
     "ldraw:74747",
     "ldraw:75541-f1",
