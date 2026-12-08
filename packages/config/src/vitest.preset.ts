@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
-import { TIERS_UP_WITHIN_THE_WARM_UP } from "./allocation.ts";
+import { COLLECTS_ON_THE_MAIN_THREAD, TIERS_UP_WITHIN_THE_WARM_UP } from "./allocation.ts";
 
 export interface TestShard {
   readonly index: number;
@@ -20,6 +20,7 @@ const ALLOCATION_EXEC_ARGV = [
   "--no-maglev-inlining",
   "--no-concurrent-recompilation",
   ...TIERS_UP_WITHIN_THE_WARM_UP,
+  COLLECTS_ON_THE_MAIN_THREAD,
 ];
 const TEST_SHARD_VARIABLE = "TEST_SHARD";
 const TEST_SHARD_FORMAT = /^(?<index>[1-9]\d*)\/(?<count>[1-9]\d*)$/u;

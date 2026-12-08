@@ -127,6 +127,8 @@ jobs:
         run: pnpm check:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm test:wasm
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
+        run: pnpm pins-parity
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline verify-ldraw
       - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}

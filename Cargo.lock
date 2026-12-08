@@ -45,9 +45,11 @@ dependencies = [
  "brick-connect",
  "brick-extract",
  "brick-layout",
+ "brick-layout-wasm",
  "brick-ldraw",
  "brick-math",
  "brick-solid",
+ "lug-engine",
  "serde_json",
 ]
 
@@ -146,6 +148,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "brick-pins"
+version = "0.1.0"
+dependencies = [
+ "brick-compile-cli",
+ "brick-connect",
+ "brick-layout",
+ "brick-math",
+ "brick-plugin",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
 name = "brick-plugin"
 version = "0.1.0"
 
@@ -229,6 +244,7 @@ name = "lug-engine"
 version = "0.1.0"
 dependencies = [
  "brick-layout",
+ "brick-pins",
  "brick-plugin",
  "brick-track",
 ]

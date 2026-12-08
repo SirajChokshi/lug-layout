@@ -18,6 +18,7 @@ const SETTLED_REPEATS = 4;
 const CONFIRMATION_ROUNDS = 8;
 const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const COMPILES_ON_THE_MAIN_THREAD = "--no-concurrent-recompilation";
+export const COLLECTS_ON_THE_MAIN_THREAD = "--single-threaded-gc";
 export const TIERS_UP_WITHIN_THE_WARM_UP: ReadonlyArray<string> = [
   "--invocation-count-for-turbofan=300",
   "--invocation-count-for-maglev=40",
@@ -264,6 +265,9 @@ function requireMeasuringFlags(inlining: Inlining): void {
       ? []
       : [COMPILES_ON_THE_MAIN_THREAD]),
     ...TIERS_UP_WITHIN_THE_WARM_UP.filter((flag) => !process.execArgv.includes(flag)),
+    ...(process.execArgv.includes(COLLECTS_ON_THE_MAIN_THREAD)
+      ? []
+      : [COLLECTS_ON_THE_MAIN_THREAD]),
   ];
   if (missing.length > 0) throw new Error(`run the allocation tests with ${missing.join(" and ")}`);
   if (inlining === "off") return;
