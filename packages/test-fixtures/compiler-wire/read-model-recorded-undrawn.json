@@ -1,0 +1,45 @@
+{
+  "reply": {
+    "blobs": {
+      "instanceColor": [12,12],
+      "instanceLsynth": [324,12],
+      "instancePart": [0,12],
+      "instanceSubmodel": [312,12],
+      "instanceTransform": [24,288],
+      "submodelMatrix": [324,0],
+      "submodelParent": [324,0]
+    },
+    "inlineParts": [{"inline":"corpus-recorded-hose.ldr","official":"corpus-recorded-hose.ldr"}],
+    "instances": 3,
+    "looseGeometry": [],
+    "lsynth": [],
+    "parts": ["corpus-recorded-hose.ldr","3001.dat"],
+    "sections": [
+      {
+        "author": "Brick Railroad",
+        "ldrawOrg": null,
+        "license": null,
+        "name": "corpus-recorded-undrawn.mpd",
+        "title": "Compiler wire corpus recorded identification past an undrawn section"
+      }
+    ],
+    "status": "read",
+    "submodelNames": []
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "readModel",
+      "recordedIdentification": {
+        "axis": [0,2,0,2],
+        "identified": [{"denominator":"8","numerator":"25"},null,null,null],
+        "line": [0,0,1,1],
+        "lineKind": ["instance","instance","instance","instance"],
+        "model": "corpus-recorded-undrawn.mpd",
+        "printed": ["3.13","0.185","3.14","0.185"],
+        "undrawnSections": ["corpus-recorded-hose.ldr"]
+      }
+    },
+    "segments": {"source":[0,409]}
+  }
+}

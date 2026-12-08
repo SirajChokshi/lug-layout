@@ -1421,6 +1421,152 @@ fn recorded_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("bake-piece-recorded", &compiler, &baked);
 }
 
+const RECORDED_UNDRAWN_NAME: &str = "corpus-recorded-undrawn.mpd";
+
+const RECORDED_UNDRAWN_SECTION: &str = "corpus-recorded-hose.ldr";
+
+const RECORDED_UNDRAWN_BRICKS: &str = "1 4 3.13 -24 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+1 1 3.14 -48 0.185 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+const THE_HOSE_UNDRAWN: [u8; 3] = [0, 1, 1];
+
+const TRANSFORM_FLOATS: usize = 12;
+
+const FLOAT_BYTES: usize = 8;
+
+fn recorded_undrawn_model() -> String {
+    format!(
+        "0 FILE {RECORDED_UNDRAWN_NAME}
+0 Compiler wire corpus recorded identification past an undrawn section
+0 Name: {RECORDED_UNDRAWN_NAME}
+0 Author: Brick Railroad
+1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 {RECORDED_UNDRAWN_SECTION}
+{RECORDED_UNDRAWN_BRICKS}0 FILE {RECORDED_UNDRAWN_SECTION}
+0 Corpus recorded hose
+4 16 0 0 0 10 0 0 10 0 10 0 0 10
+"
+    )
+}
+
+fn instance_transforms(reply: &Reply) -> Vec<[f64; TRANSFORM_FLOATS]> {
+    let floats: Vec<f64> = reply
+        .range(&reply.header["blobs"][wire::blob::INSTANCE_TRANSFORM])
+        .as_chunks::<FLOAT_BYTES>()
+        .0
+        .iter()
+        .map(|bytes| f64::from_le_bytes(*bytes))
+        .collect();
+    floats.as_chunks::<TRANSFORM_FLOATS>().0.to_vec()
+}
+
+fn published_in_drawn_numbering(authored: &Value, drawn: &[u8], undrawn: &str) -> Value {
+    let rows = &authored["rows"];
+    let mut next = 0;
+    let drawn_index: Vec<Option<u64>> = drawn
+        .iter()
+        .map(|&is_drawn| {
+            (is_drawn != 0).then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect();
+    let mut columns: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+    let lines = rows["line"].as_array().expect("rows name their lines");
+    for (row, line) in lines.iter().enumerate() {
+        let line = line.as_u64().expect("a line is a count");
+        let published = if rows["lineKind"][row] == "instance" {
+            let walk = usize::try_from(line).expect("an instance index");
+            let Some(drawn) = drawn_index[walk] else {
+                continue;
+            };
+            drawn
+        } else {
+            line
+        };
+        columns.entry("line").or_default().push(json!(published));
+        for column in &RECORDED_ROW_COLUMNS[1..] {
+            columns
+                .entry(column)
+                .or_default()
+                .push(rows[column][row].clone());
+        }
+    }
+    let mut recorded = serde_json::Map::new();
+    recorded.insert("model".to_string(), json!(RECORDED_UNDRAWN_NAME));
+    for column in RECORDED_ROW_COLUMNS {
+        recorded.insert(
+            column.to_string(),
+            json!(columns.remove(column).unwrap_or_default()),
+        );
+    }
+    recorded.insert("undrawnSections".to_string(), json!([undrawn]));
+    Value::Object(recorded)
+}
+
+fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
+    let model = recorded_undrawn_model();
+    let source = model.as_bytes().to_vec();
+    let mut compiler = inputs.compiler();
+    let authored = compiler.call(
+        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &[(wire::segment::SOURCE, source.clone())],
+        None,
+    );
+    assert_eq!(authored.status(), "read", "{}", authored.header);
+    let recorded = published_in_drawn_numbering(
+        &authored.header["authoredIdentification"],
+        &THE_HOSE_UNDRAWN,
+        RECORDED_UNDRAWN_SECTION,
+    );
+    assert!(
+        recorded["undrawnSections"]
+            .as_array()
+            .is_some_and(|sections| !sections.is_empty()),
+        "the record names {RECORDED_UNDRAWN_SECTION} as undrawn: {recorded}"
+    );
+    let walk_lines = &authored.header["authoredIdentification"]["rows"]["line"];
+    assert!(
+        recorded["lineKind"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "instance"))
+            && recorded["line"] != *walk_lines,
+        "the record numbers instance rows past {RECORDED_UNDRAWN_SECTION} among the drawn instances: {recorded}"
+    );
+
+    let read = compiler.call(
+        &json!({ "op": "readModel", "recordedIdentification": recorded }),
+        &[(wire::segment::SOURCE, source)],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let identified = instance_transforms(&authored);
+    let replayed = instance_transforms(&read);
+    for (instance, &is_drawn) in THE_HOSE_UNDRAWN.iter().enumerate() {
+        if is_drawn != 0 {
+            assert_eq!(
+                replayed[instance], identified[instance],
+                "{RECORDED_UNDRAWN_NAME}'s drawn instance {instance} replays to where the authoring walk identified it"
+            );
+        }
+    }
+    corpus.record("read-model-recorded-undrawn", &compiler, &read);
+
+    let faces = ModelFaces::of(inputs, RECORDED_UNDRAWN_BRICKS);
+    let mut segments = vec![
+        (wire::segment::SOURCE, model.as_bytes().to_vec()),
+        (wire::segment::DRAWN, THE_HOSE_UNDRAWN.to_vec()),
+    ];
+    segments.extend(faces.segments());
+    let mut baking = bake_request(inputs, false);
+    baking["recordedIdentification"] = recorded;
+    let mut compiler = inputs.compiler();
+    let baked = compiler.served(&baking, &segments, None);
+    assert_eq!(baked.status(), "baked", "{}", baked.header);
+    corpus.record("bake-recorded-undrawn", &compiler, &baked);
+}
+
 const OFFICIAL_STRAIGHT: &str = "parts/53401.dat";
 const OFFICIAL_9V_STRAIGHT: &str = "parts/74746.dat";
 const LDRAW_PART: &str = "ldraw:";
@@ -1589,6 +1735,7 @@ fn generated() -> Corpus {
     bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);
     recorded_pieces(&mut corpus, &inputs);
+    recorded_past_undrawn(&mut corpus, &inputs);
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
     import_pieces(&mut corpus, &inputs);
