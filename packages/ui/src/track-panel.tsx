@@ -6,14 +6,16 @@ import {
   heightText,
   libraryPieceEndText,
   lowClearanceText,
+  TRACK_REASON,
+  builderName,
+  reasonText,
   studsText,
   noFitText,
-  trackBlockText,
   type CrossingView,
   type EditorSnapshot,
   type IEditor,
   type LoopClosureView,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackBrushChoice,
   type TrackChoiceView,
   type TrackDragView,
@@ -60,9 +62,9 @@ function releaseOf(drag: TrackDragView): string {
     : "release lays the run and leaves that end open";
 }
 
-function joinBlockText(block: TrackBlockView | null): string {
+function joinBlockText(block: TrackBlock | null): string {
   return block
-    ? `every exact join found would ${trackBlockText(block)}`
+    ? `every exact join found ${reasonText(block)}`
     : "every exact join found would cross placed track, a plate, a model or itself";
 }
 
@@ -75,9 +77,7 @@ function closureText(drag: TrackDragView): string {
     case "blocked":
       if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
-      return drag.blocked
-        ? `every exact join found would ${trackBlockText(drag.blocked)}: release lays nothing`
-        : "every exact join found would cross placed track, a plate, a model or itself: release lays nothing";
+      return `${joinBlockText(drag.blocked)}: release lays nothing`;
     case "limit":
       return "the search hit its time limit before finding an exact join: release lays nothing";
     case "too-steep":
@@ -86,9 +86,9 @@ function closureText(drag: TrackDragView): string {
       return `a model under this join is still checking its studs: ${releaseOf(drag)}`;
     case null:
       if (drag.blocked && drag.pieces === 0) {
-        return `the first piece would ${trackBlockText(drag.blocked)}: release lays nothing`;
+        return `the first piece ${reasonText(drag.blocked)}: release lays nothing`;
       }
-      if (drag.blocked) return `stops short: the next piece would ${trackBlockText(drag.blocked)}`;
+      if (drag.blocked) return `stops short: the next piece ${reasonText(drag.blocked)}`;
       return drag.pieces === 0
         ? "drag away from the start"
         : `ends ${drag.missStuds.toFixed(1)} studs from the cursor`;
@@ -154,7 +154,7 @@ function laidText(track: TrackView): string {
   if (withheld) return withheld;
   if (track.lastCommit === "joined") return "laid and joined exactly";
   return track.lastBlock
-    ? `laid, stopped short: the next piece would ${trackBlockText(track.lastBlock)}`
+    ? `laid, stopped short: the next piece ${reasonText(track.lastBlock)}`
     : "laid with an open end";
 }
 
@@ -162,10 +162,12 @@ function unsupportedText(track: TrackView): string {
   if (track.unsupported === null) return "not checked yet";
   if (track.unsupported === 0) return "none";
   const { lastUnsupported } = track;
-  const where =
-    lastUnsupported?.block?.kind === "model"
-      ? ` (last laid: on ${lastUnsupported.block.label})`
-      : "";
+  const block = lastUnsupported?.block;
+  const on =
+    block?.code === TRACK_REASON.runsInto || block?.code === TRACK_REASON.onStudlessTop
+      ? block.subjects[0]?.name
+      : undefined;
+  const where = on === undefined ? "" : ` (last laid: on ${builderName(on)})`;
   const tilted = lastUnsupported?.tilted ?? 0;
   const ramp =
     tilted > 0
@@ -205,7 +207,7 @@ function commitText(track: TrackView): string {
       return "refused: no exact join exists";
     case "refused-blocked":
       return track.lastBlock
-        ? `refused: every exact join would ${trackBlockText(track.lastBlock)}`
+        ? `refused: every exact join ${reasonText(track.lastBlock)}`
         : "refused: every exact join would cross track, a plate, a model or itself";
     case "refused-limit":
       return "refused: search hit its time limit";
@@ -350,7 +352,7 @@ function choiceDetail(choice: TrackChoiceView): string {
     choice.kind === "piece"
       ? libraryPieceEndText(choice.piece)
       : `${choice.straights} straight, ${choice.curves} curve`;
-  if (choice.blocked) return `${run}; it would ${trackBlockText(choice.blocked)}`;
+  if (choice.blocked) return `${run}; it ${reasonText(choice.blocked)}`;
   return choice.joinsEnd ? `${run}; joins an open end exactly` : run;
 }
 
