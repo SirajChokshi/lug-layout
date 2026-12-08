@@ -25,16 +25,9 @@ import {
   type WorldShardV1,
 } from "../world/index.ts";
 
-export {
-  PlanFootprintV1,
-  PlanObstacleV1,
-  PlanRecordV1,
-  PlanRecordV2,
-  PlanRectV1,
-  PlanTableV1,
-} from "../world/index.ts";
+export { PlanRecordV2 } from "../world/index.ts";
 
-export const PLAN_FORMAT = "brr.plan";
+const PLAN_FORMAT = "brr.plan";
 export const PLAN_SCHEMA_VERSION = 4;
 const PLAN_SCHEMA_VERSIONS = [1, 2, 3, PLAN_SCHEMA_VERSION] as const;
 const EVENT_AND_SHEETS_SCHEMA = 4;
@@ -44,13 +37,13 @@ export const PLAN_SHEET_FILE = "plan.svg";
 export const PARTS_CSV_FILE = "parts.csv";
 export const BRICKLINK_XML_FILE = "bricklink.xml";
 export const REBRICKABLE_CSV_FILE = "rebrickable.csv";
-export const PLAN_OUTPUT_FILES = [
+const PLAN_OUTPUT_FILES = [
   PLAN_SHEET_FILE,
   PARTS_CSV_FILE,
   BRICKLINK_XML_FILE,
   REBRICKABLE_CSV_FILE,
 ] as const;
-export type PlanOutputFile = (typeof PLAN_OUTPUT_FILES)[number];
+type PlanOutputFile = (typeof PLAN_OUTPUT_FILES)[number];
 export type PlanOutputs = Readonly<Record<PlanOutputFile, string>>;
 
 const PlanFormat = v.literal(PLAN_FORMAT, (issue) =>
@@ -154,7 +147,7 @@ export const PlanManifestV3 = v.pipe(
 );
 export type PlanManifestV3 = v.InferOutput<typeof PlanManifestV3>;
 
-export function migratePlanManifest(manifest: PlanManifestV3): PlanManifestV3 {
+function migratePlanManifest(manifest: PlanManifestV3): PlanManifestV3 {
   if (manifest.schemaVersion === PLAN_SCHEMA_VERSION) return manifest;
   return { ...manifest, schemaVersion: PLAN_SCHEMA_VERSION };
 }

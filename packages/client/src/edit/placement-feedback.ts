@@ -9,8 +9,10 @@ import {
 } from "./placement-mode.ts";
 import {
   distinctJoints,
+  fittedBridges,
   type ConnectorKindView,
   type ConnectorSectionView,
+  type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
   type LeftJoinView,
@@ -31,7 +33,7 @@ export interface BadgeCount {
   readonly connectors: number;
 }
 
-export type PlacementLineKind =
+type PlacementLineKind =
   | "pending"
   | "waiting"
   | "loading"
@@ -40,6 +42,7 @@ export type PlacementLineKind =
   | "joints"
   | "snap"
   | "mates"
+  | "pins"
   | "lift"
   | "loose"
   | "lifts"
@@ -64,7 +67,7 @@ export interface PlacementFeedback {
   readonly lines: ReadonlyArray<PlacementLine>;
 }
 
-export interface PlacementHoverInput {
+interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
   readonly placement: PlacementHover | null;
@@ -72,7 +75,7 @@ export interface PlacementHoverInput {
   readonly pastStage?: boolean;
 }
 
-export type PlacementGestureView =
+type PlacementGestureView =
   | { readonly kind: "box" }
   | {
       readonly kind: "move" | "paste";
@@ -99,7 +102,7 @@ export interface LabelledItem {
   readonly shortLabel?: string;
 }
 
-export interface RoadPartnerInput {
+interface RoadPartnerInput {
   readonly item: string | null;
   readonly continues: number;
   readonly level: number;
@@ -109,7 +112,7 @@ export interface RoadPartnerInput {
   readonly stepPlates: number | null;
 }
 
-export interface RoadMeetingInput {
+interface RoadMeetingInput {
   readonly partners: ReadonlyArray<RoadPartnerInput>;
 }
 
@@ -210,7 +213,7 @@ export function leftJoins(leaves: ReadonlyArray<LeftJoinView>): LeftJoins | null
   return { names, joints };
 }
 
-export function jointCount(joints: number): string {
+function jointCount(joints: number): string {
   return `${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
 
@@ -496,6 +499,20 @@ function mateLines(mates: ReadonlyArray<HoverMateCount>): PlacementLine[] {
   });
 }
 
+function bridgeText({ pin, holes, waiting }: HoverBridgeCount, models: string): string {
+  if (waiting) return `Finding pins to join ${models}`;
+  return pin === null
+    ? `Pin holes line up with ${models}, but no pin fits`
+    : `Adds ${holes} × ${pin} to join ${models}`;
+}
+
+function bridgeLines(bridges: ReadonlyArray<HoverBridgeCount>): PlacementLine[] {
+  return bridges.flatMap((bridge) => {
+    const models = modelNames(bridge.partners);
+    return models === null ? [] : [line("pins", bridgeText(bridge, models))];
+  });
+}
+
 function line(kind: PlacementLineKind, text: string): PlacementLine {
   return { kind, text, badges: NO_BADGES };
 }
@@ -510,7 +527,9 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 ? "mates" : "fits";
+  return joined(placement.mates).length > 0 || fittedBridges(placement.bridges) > 0
+    ? "mates"
+    : "fits";
 }
 
 function turnToSnap(placement: PlacementHover): boolean {
@@ -527,14 +546,18 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
-    if (kindLines.length > 1) lines.push(line("joints", jointsText(placement.joints)));
+    const pinLines = bridgeLines(placement.bridges);
+    const pinned = fittedBridges(placement.bridges);
+    if (kindLines.length + pinLines.length > 1) {
+      lines.push(line("joints", jointsText(placement.joints + pinned)));
+    }
     const move = magnetMove(placement);
-    if (moved(move) && mates.length > 0) lines.push(line("snap", snapText(move, mates)));
-    lines.push(...kindLines);
+    if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
+    lines.push(...kindLines, ...pinLines);
     if (placement.trackEnds > 0) {
       lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
     }
-    if (mates.length === 0 && placement.lifts.length === 0) {
+    if (mates.length + pinned === 0 && placement.lifts.length === 0) {
       const loose = looseText(placement);
       if (loose !== null) lines.push(line("loose", loose));
     } else if (placement.lifted && placement.pose.yPlates > 0) {

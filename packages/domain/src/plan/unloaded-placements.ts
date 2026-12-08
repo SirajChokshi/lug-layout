@@ -33,7 +33,7 @@ export function leftOutIssuesInRoom(
   }
 }
 
-export function unloadedIssue(point: UnloadedPoint): PlanIssue {
+function unloadedIssue(point: UnloadedPoint): PlanIssue {
   return {
     rule: "unloaded",
     severity: "error",
@@ -47,7 +47,7 @@ export function unloadedIssue(point: UnloadedPoint): PlanIssue {
   };
 }
 
-export function leftOutIssue(point: UnloadedPoint): PlanIssue {
+function leftOutIssue(point: UnloadedPoint): PlanIssue {
   return {
     rule: "leftOut",
     severity: "error",

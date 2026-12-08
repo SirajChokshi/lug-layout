@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
 
-const MODULE = "my-pinless-module.ldr";
+const MODULE = "my-module-with-holes-along-its-edges.ldr";
+const HOLED_MODULE = "my-module-with-holes-facing-out.ldr";
 const BRIDGE = "my-bridge-plate.ldr";
 const LEFT_TABLE: readonly [LatticePoint, LatticePoint] = [
   { x: -640, z: -320 },
@@ -29,14 +30,22 @@ function userFile(name: string, lines: ReadonlyArray<string>): string {
 
 const MODULE_LINES = [
   "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 300 -24 120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 -300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 -300 -24 120 1 0 0 0 1 0 0 0 1 3700.dat",
+];
+const HOLED_MODULE_LINES = [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
   "1 0 310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
 ];
+const SEAM_HOLE_ZS = [-120, 120];
 const BRIDGE_LINES = ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat"];
 
-test("the plan's seam check tallies a user's own modules butted at the seam between two tables, joined once a user's own plate bridges them, and butted again on undo, and the plate stands across the seam", async ({
+test("the plan's seam check tallies a user's own modules butted at the seam between two tables, their Technic holes running along the seam rather than across it, joined once a user's own plate bridges them, and butted again on undo, and the plate stands across the seam", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -72,4 +81,45 @@ test("the plan's seam check tallies a user's own modules butted at the seam betw
   await editor.undo();
   await expect(tally).toHaveText("Seams: 0 joined · 1 butted");
   await expect(seamCheck).toHaveAttribute("data-check-errors", "0");
+});
+
+test("a user's own modules butted at the seam between two tables, with empty Technic holes facing each other across it, get the parts that join those holes, and the plan's seam check tallies the seam joined", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(900);
+  await editor.drawTable(...LEFT_TABLE);
+  await editor.drawTable(...RIGHT_TABLE);
+  const moduleFile = test.info().outputPath(HOLED_MODULE);
+  await writeFile(moduleFile, userFile(HOLED_MODULE, HOLED_MODULE_LINES));
+  const module = await editor.importModel(moduleFile);
+  expect(module.status, module.text).toBe("placeable");
+  await editor.placeAt(module.item, LEFT_MODULE);
+  await editor.choose(module.item);
+  const aim = await editor.screenOf(RIGHT_MODULE);
+  await page.mouse.move(aim.sx, aim.sy);
+  const addsParts = new RegExp(`Adds 2 × .+ to join ${HOLED_MODULE.replaceAll(".", "\\.")}`, "u");
+  await expect.poll(() => editor.toolHint(), { timeout: 60_000 }).toMatch(addsParts);
+  await editor.placeAt(module.item, RIGHT_MODULE);
+  await editor.escape();
+  const placed = await editor.poses();
+  await editor.chooseMode("plan");
+  const seamCheck = page.locator('.plan-checks > li[data-check="seam"]');
+  const tally = seamCheck.locator(".plan-seams");
+  await expect(tally).toHaveText("Seams: 1 joined · 0 butted");
+  await page.screenshot({ path: test.info().outputPath("joined-by-parts.png") });
+
+  expect({
+    modules: placed.filter((pose) => pose.item === module.item).map(({ x, z }) => [x, z]),
+    partsAtTheSeam: placed
+      .filter((pose) => pose.item !== module.item)
+      .map(({ x, z }) => [x, z])
+      .toSorted((a, b) => (a[1] ?? 0) - (b[1] ?? 0)),
+  }).toEqual({
+    modules: [
+      [LEFT_MODULE.x, LEFT_MODULE.z],
+      [RIGHT_MODULE.x, RIGHT_MODULE.z],
+    ],
+    partsAtTheSeam: SEAM_HOLE_ZS.map((z) => [0, z]),
+  });
 });

@@ -39,12 +39,7 @@ export {
   type LdrawPartResolver,
   type ResolvedPart,
 } from "./bluebrick-mapping.ts";
-export {
-  blueBrickNotes,
-  type BlueBrickNoteAnchor,
-  type BlueBrickNoteIssue,
-  type BlueBrickNotes,
-} from "./bluebrick-notes.ts";
+export { blueBrickNotes, type BlueBrickNoteIssue, type BlueBrickNotes } from "./bluebrick-notes.ts";
 export {
   importStudioFile,
   MirrorPartExists,
@@ -111,7 +106,6 @@ export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-fil
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
-  type ImportedTrackRow,
   type ImportTrackInputs,
   type PlacedTrackPart,
   type TrackPartOutcome,

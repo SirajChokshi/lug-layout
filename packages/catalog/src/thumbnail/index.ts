@@ -1,5 +1,5 @@
 export { INHERIT_COLOR, type PartMesh } from "../part-bundle.ts";
-export { encodePng, type Deflate } from "./png.ts";
+export { encodePng } from "./png.ts";
 export {
   MATRIX_FLOATS,
   renderThumbnail,
