@@ -1,6 +1,7 @@
 import { partConnectors, type PartConnectors } from "@brr/catalog/connector-records";
-import { AXIS_FREE, ConnectorTable, SnapShapes, type KernelShapes } from "@brr/domain";
+import { ConnectorTable, SnapShapes, type KernelShapes } from "@brr/domain";
 import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
@@ -24,6 +25,7 @@ const CUSTOM_MODELS = [
 const PACKAGES = ["connectivity", "connectors"] as const;
 const MISMATCHES_SHOWN = 10;
 const ORIGIN_INTS = 3;
+const FREE_AXIS = COMPILER_WIRE.free.axis;
 const X = 0;
 const Z = 2;
 
@@ -136,8 +138,8 @@ async function bundleRecords(): Promise<Map<string, ConnectorRecordFile>> {
 function stagedFaces(table: ConnectorTable, shapes: KernelShapes): Face[] {
   const faces: Face[] = [];
   for (let i = 0; i < table.count; i++) {
-    const axis = table.axis[i] ?? AXIS_FREE;
-    if (axis === AXIS_FREE) continue;
+    const axis = table.axis[i] ?? FREE_AXIS;
+    if (axis === FREE_AXIS) continue;
     const shape = table.shape[i] ?? 0;
     const first = shapes.firstSection(shape);
     const sections: Array<[number, number, number]> = [];
