@@ -78,6 +78,7 @@ export interface RailSeat {
   readonly poses: Float64Array;
   readonly leadArcs: Float64Array;
   readonly pieces: ReadonlySet<number>;
+  readonly stretch: Float64Array;
   readonly lengthLdu: number;
   readonly remainders: ReadonlyArray<StandingRemainder>;
   readonly groundY: number;
@@ -102,6 +103,10 @@ export type RailAim =
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
 const OFF_THE_RAILS = { kind: "off" } as const;
+const STRETCH_EDGE = 0;
+const STRETCH_LO = 1;
+const STRETCH_HI = 2;
+const STRETCH_FLOATS = 3;
 const COUPLED_HEAD_TRIES = 4;
 const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const RIGID_BODIES = 3;
@@ -140,7 +145,7 @@ const BODY = 0;
 const FRONT_BOGIE = 1;
 const REAR_BOGIE = 2;
 
-export type BehindHead = "turned" | "vacated";
+export type BehindHead = "turned" | "vacated" | "joint";
 
 export interface RailPick {
   handle: ConsistHandle | null;
@@ -239,6 +244,52 @@ interface Parked {
 const RAY_ORIGIN = 0;
 const RAY_DIRECTION = 3;
 const RAY_FLOATS = 6;
+
+const NO_PARKED: ReadonlySet<Parked> = new Set();
+
+function turnedMembers(members: ReadonlyArray<TrainMember>): ReadonlyArray<TrainMember> {
+  return members.toReversed().map(({ model, reversed }) => ({ model, reversed: !reversed }));
+}
+
+function stretchOf(
+  run: RailRun,
+  head: RailHead,
+  lengthLdu: number,
+  network: RailNetwork,
+): Float64Array {
+  const stretch = new Float64Array(run.edgeCount * STRETCH_FLOATS);
+  let remaining = lengthLdu;
+  for (let i = 0; i < run.edgeCount; i++) {
+    const edge = run.edge(i);
+    const hi = i === 0 ? head.offsetLdu : network.edgeLength(edge);
+    const lo = Math.max(0, hi - remaining);
+    remaining -= hi - lo;
+    stretch[i * STRETCH_FLOATS + STRETCH_EDGE] = edge;
+    stretch[i * STRETCH_FLOATS + STRETCH_LO] = lo;
+    stretch[i * STRETCH_FLOATS + STRETCH_HI] = hi;
+  }
+  return stretch;
+}
+
+function stretchesClash(a: Float64Array, b: Float64Array, rails: RailTrack): boolean {
+  for (let i = 0; i < a.length; i += STRETCH_FLOATS) {
+    const edge = a[i + STRETCH_EDGE] ?? 0;
+    const placement = rails.placementOf(edge);
+    for (let j = 0; j < b.length; j += STRETCH_FLOATS) {
+      const other = b[j + STRETCH_EDGE] ?? 0;
+      if (rails.placementOf(other) !== placement) continue;
+      if (other >> 1 !== edge >> 1) return true;
+      const length = rails.network.edgeLength(edge);
+      const lo = b[j + STRETCH_LO] ?? 0;
+      const hi = b[j + STRETCH_HI] ?? 0;
+      const from = other === edge ? lo : length - hi;
+      const to = other === edge ? hi : length - lo;
+      const overlap = Math.min(a[i + STRETCH_HI] ?? 0, to) - Math.max(a[i + STRETCH_LO] ?? 0, from);
+      if (overlap > UNROUNDED_TOLERANCE_LDU) return true;
+    }
+  }
+  return false;
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -456,10 +507,11 @@ export class RailYard implements IRailYard {
   aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
     const rails = this.track;
     if (!rails) return OFF_THE_RAILS;
-    const aimed = this.seatAt([{ model, reversed: false }], model.label, ray, reversed, rails);
+    const held = [{ model, reversed: false }];
+    const aimed = this.seatAt(held, model.label, ray, reversed, rails);
     if (aimed.kind !== "seat") return aimed;
-    const holder = this.holderOf(aimed.seat.pieces, null);
-    return holder ? this.couple(model, aimed.seat, holder, rails) : aimed;
+    const holder = this.clashing(aimed.seat, NO_PARKED, rails);
+    return holder ? this.couple(held, aimed.seat, holder, null, rails) : aimed;
   }
 
   aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim {
@@ -469,10 +521,8 @@ export class RailYard implements IRailYard {
     const label = trainLabel(parked.members);
     const aimed = this.seatAt(parked.members, label, ray, reversed, rails);
     if (aimed.kind !== "seat") return aimed;
-    const other = this.holderOf(aimed.seat.pieces, parked);
-    if (!other) return aimed;
-    const reason = `${label} would stand on track that ${trainLabel(other.members)} already stands on.`;
-    return { kind: "refused", reason, seat: aimed.seat };
+    const other = this.clashing(aimed.seat, new Set([parked]), rails);
+    return other ? this.couple(parked.members, aimed.seat, other, parked, rails) : aimed;
   }
 
   seatOf(handle: ConsistHandle): RailSeat | null {
@@ -521,19 +571,27 @@ export class RailYard implements IRailYard {
     return { kind: "seat", seat: stood };
   }
 
-  private couple(model: PlayModel, stood: RailSeat, holder: Parked, rails: RailTrack): RailAim {
+  private couple(
+    held: ReadonlyArray<TrainMember>,
+    stood: RailSeat,
+    holder: Parked,
+    dragged: Parked | null,
+    rails: RailTrack,
+  ): RailAim {
     const standing = holder.seat;
     const label = trainLabel(holder.members);
-    const blocked = `${model.label} would stand on track that ${label} already stands on. Put it on a free stretch of track, or right behind or in front of it on the same line to couple it.`;
+    const heldLabel = trainLabel(held);
+    const blocked = `${heldLabel} would stand on track that ${label} already stands on. Put it on a free stretch of track, or right behind or in front of it on the same line to couple it.`;
     if (!standing) return { kind: "refused", reason: blocked, seat: stood };
     const sameWay = this.runsSameWay(stood, standing);
     if (sameWay === null) return { kind: "refused", reason: blocked, seat: stood };
     const end = this.nearerEnd(stood, standing);
     const reversed = !sameWay;
-    const held = { model, reversed };
-    const uncoupled = this.uncoupledJoint(held, holder, end, rails);
+    const oriented = reversed ? turnedMembers(held) : held;
+    const uncoupled = this.uncoupledJoint(oriented, heldLabel, holder, end, rails);
     if (uncoupled) return { kind: "refused", reason: uncoupled, seat: stood };
-    const members = end === "rear" ? [...holder.members, held] : [held, ...holder.members];
+    const members =
+      end === "rear" ? [...holder.members, ...oriented] : [...oriented, ...holder.members];
     const coupledLabel = trainLabel(members);
     const prepared = this.prepare(members, rails);
     if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: stood };
@@ -542,11 +600,12 @@ export class RailYard implements IRailYard {
         ? this.stand(coupledLabel, prepared, rails, standing.head)
         : this.standAhead(coupledLabel, prepared, rails, standing, stood.lengthLdu);
     if (coupled === null) {
-      const reason = `${model.label} doesn't fit in front of ${label}: the track ends there.`;
+      const reason = `${heldLabel} doesn't fit in front of ${label}: the track ends there.`;
       return { kind: "refused", reason, seat: stood };
     }
     if (typeof coupled === "string") return { kind: "refused", reason: coupled, seat: stood };
-    const other = this.holderOf(coupled.pieces, holder);
+    const except = new Set(dragged ? [holder, dragged] : [holder]);
+    const other = this.clashing(coupled, except, rails);
     if (other) {
       const reason = `${coupledLabel} would reach track that ${trainLabel(other.members)} already stands on.`;
       return { kind: "refused", reason, seat: coupled };
@@ -555,25 +614,26 @@ export class RailYard implements IRailYard {
   }
 
   private uncoupledJoint(
-    held: TrainMember,
+    held: ReadonlyArray<TrainMember>,
+    heldLabel: string,
     holder: Parked,
     end: CoupledEnd,
     rails: RailTrack,
   ): string | null {
     const standing = trainLabel(holder.members);
-    const ahead = this.prepare(end === "rear" ? holder.members : [held], rails);
-    const behind = this.prepare(end === "rear" ? [held] : holder.members, rails);
+    const ahead = this.prepare(end === "rear" ? holder.members : held, rails);
+    const behind = this.prepare(end === "rear" ? held : holder.members, rails);
     if (typeof ahead === "string") return ahead;
     if (typeof behind === "string") return behind;
     const leading = ahead.vehicles.at(-1)?.couplers.rear ?? false;
     const trailing = behind.vehicles[0]?.couplers.front ?? false;
     const side = end === "rear" ? "behind" : "in front of";
     if (end === "rear" ? !leading : !trailing) {
-      return `${standing} has no coupler at its ${end}, so ${held.model.label} can't couple ${side} it.`;
+      return `${standing} has no coupler at its ${end}, so ${heldLabel} can't couple ${side} it.`;
     }
     if (end === "rear" ? !trailing : !leading) {
       const own = end === "rear" ? "front" : "rear";
-      return `${held.model.label} has no coupler at its ${own}, so it can't couple ${side} ${standing}.`;
+      return `${heldLabel} has no coupler at its ${own}, so it can't couple ${side} ${standing}.`;
     }
     return null;
   }
@@ -776,6 +836,8 @@ export class RailYard implements IRailYard {
         return { edge: reached, offsetLdu: Math.floor(at) };
       case "vacated":
         return this.wholeAhead(network, reached ^ 1, length - at);
+      case "joint":
+        return { edge: reached ^ 1, offsetLdu: Math.floor(length - at + UNROUNDED_TOLERANCE_LDU) };
       default: {
         const unhandled: never = head;
         throw new Error(`unhandled head behind a train ${String(unhandled)}`);
@@ -804,13 +866,10 @@ export class RailYard implements IRailYard {
     if (typeof prepared === "string") return prepared;
     const stood = this.stand(label, prepared, rails, head);
     if (typeof stood === "string") return stood;
-    for (const parked of this.parked) {
-      if (!parked.seat || except.has(parked.handle)) continue;
-      for (const piece of stood.pieces) {
-        if (parked.seat.pieces.has(piece)) {
-          return `${label} would stand on track that ${trainLabel(parked.members)} already stands on.`;
-        }
-      }
+    const skipped = new Set(this.parked.filter((parked) => except.has(parked.handle)));
+    const other = this.clashing(stood, skipped, rails);
+    if (other) {
+      return `${label} would stand on track that ${trainLabel(other.members)} already stands on.`;
     }
     return stood;
   }
@@ -1182,6 +1241,7 @@ export class RailYard implements IRailYard {
     }
     const anchor = rails.anchorOf(head);
     if (!anchor) return `${label} can't stand on this track: no laid piece or model holds it.`;
+    const stretch = stretchOf(run, head, lengthLdu, network);
     const consist: StandingConsist = {
       vehicles: prepared.vehicles,
       vehicleModels: prepared.vehicleModels,
@@ -1200,6 +1260,7 @@ export class RailYard implements IRailYard {
       poses,
       leadArcs,
       pieces,
+      stretch,
       lengthLdu,
       remainders,
       groundY,
@@ -1251,10 +1312,10 @@ export class RailYard implements IRailYard {
     return `${label} is ${studs(lengthLdu)} studs long and doesn't fit on this run of track.`;
   }
 
-  private holderOf(pieces: ReadonlySet<number>, except: Parked | null): Parked | null {
+  private clashing(seat: RailSeat, except: ReadonlySet<Parked>, rails: RailTrack): Parked | null {
     for (const parked of this.parked) {
-      if (!parked.seat || parked === except) continue;
-      for (const piece of pieces) if (parked.seat.pieces.has(piece)) return parked;
+      if (!parked.seat || except.has(parked)) continue;
+      if (stretchesClash(seat.stretch, parked.seat.stretch, rails)) return parked;
     }
     return null;
   }

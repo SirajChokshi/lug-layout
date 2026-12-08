@@ -1180,7 +1180,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async loadPartSolids(partIndices: ReadonlySet<number>): Promise<void> {
-    await this.meshes?.whenLoaded(partIndices);
+    await this.meshes?.whenLoadedFirst(partIndices);
   }
 
   async rollingStock(): Promise<ReadonlyArray<PlayModel>> {

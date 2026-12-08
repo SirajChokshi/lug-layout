@@ -236,9 +236,9 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       return {
         tone: drag.refusal === null ? "select" : "warn",
         title: `Moving ${tallyText(drag)}`,
-        detail: drag.refusal ?? (drag.onRails ? railDetail(null) : null),
+        detail: drag.refusal ?? (drag.onRails ? railDetail(drag.couples) : null),
         hints: [
-          gesture("Release", drops ? "drop" : "leave it"),
+          gesture("Release", drops ? (drag.couples ? "couple" : "drop") : "leave it"),
           key("rotate", "turn round"),
           key("cancel", "cancel"),
         ],
