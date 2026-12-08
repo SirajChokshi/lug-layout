@@ -32359,11 +32359,11 @@ async function clearanceEditor(
     () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
     { timeout: 60_000 },
   );
-  const place = placer(started.editor, started.backend);
+  const place = settledPlacer(started.editor, started.backend);
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
   }
-  await queueSettled(started.editor);
+  expect(started.editor.snapshot().placements).toBe(9);
   return started;
 }
 
