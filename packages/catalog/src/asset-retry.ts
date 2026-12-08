@@ -1,8 +1,8 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 
-const ATTEMPTS = 6;
 const FIRST_WAIT_MS = 1_000;
-const ALL_WAITS_MS = FIRST_WAIT_MS * (2 ** (ATTEMPTS - 1) - 1);
+const LONGEST_WAIT_MS = 2_000;
+const ALL_WAITS_MS = 31_000;
 const TOO_MANY_REQUESTS = 429;
 const SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1_000;
@@ -40,8 +40,8 @@ class RetryBackoff {
   }
 
   private next(retryAfter: number | null): number | null {
-    if (this.retries + 1 >= ATTEMPTS) return null;
-    const waitMs = Math.max(FIRST_WAIT_MS * 2 ** this.retries, retryAfter ?? 0);
+    const scheduledMs = Math.min(FIRST_WAIT_MS * 2 ** this.retries, LONGEST_WAIT_MS);
+    const waitMs = Math.max(scheduledMs, retryAfter ?? 0);
     if (this.waitedMs + waitMs > ALL_WAITS_MS) return null;
     this.retries += 1;
     this.waitedMs += waitMs;
