@@ -179,6 +179,15 @@ const TrackEndFace = v.pipe(
 );
 type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
 
+const RailColorReason = v.pipe(
+  v.strictObject({
+    kind: v.literal("mixed-heads"),
+    colors: v.array(v.nullable(Integer)),
+  }),
+  v.description(
+    "why an end's rail colour isn't measured: the polygons at the top of its end face are drawn in these colours (null for one with no colour), and not exactly one of them is a contact colour",
+  ),
+);
 const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -186,6 +195,15 @@ const TrackConnector = v.pipe(
     status: PoseStatus,
     residualLdu: Finite,
     railPart: v.optional(v.nullable(v.string())),
+    railColor: v.optional(
+      v.pipe(
+        v.nullable(Integer),
+        v.description(
+          "the LDraw colour its rail heads are drawn in on its end face, 16 when they take the part's own colour: the one colour at the top of the face, or the one contact colour among several there; null when no rail head is read there, or when the top holds several colours and not exactly one is a contact colour",
+        ),
+      ),
+    ),
+    railColorReason: v.optional(RailColorReason),
     endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
@@ -298,6 +316,14 @@ export const TrackCatalog = v.pipe(
     pieces: v.array(TrackPiece),
     interlock: v.optional(TrackInterlock),
     placedBy: v.optional(v.array(PlacedCatalogTrack)),
+    contactColors: v.optional(
+      v.pipe(
+        v.array(Integer),
+        v.description(
+          "the LDraw colours the pinned LDConfig.ldr names electric contacts; a rail drawn in one carries power",
+        ),
+      ),
+    ),
   }),
   v.check(
     (catalog) =>
@@ -1800,11 +1826,24 @@ const IndexRange = v.tuple([Count, Count]);
 
 const StringList = v.pipe(v.array(v.string()), v.readonly());
 
+const ContactColorList = v.pipe(
+  v.array(Integer),
+  v.readonly(),
+  v.description(
+    "the LDraw colours the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a rail head in one of them conducts",
+  ),
+);
+
 export const TrackGeometryQuery = v.pipe(
   v.variant("op", [
     v.strictObject({
-      op: v.picklist(["ends", "rail-profiles", "gate-candidates", "catalog"]),
+      op: v.picklist(["ends", "rail-profiles", "gate-candidates"]),
       parts: StringList,
+    }),
+    v.strictObject({
+      op: v.literal("catalog"),
+      parts: StringList,
+      contactColors: ContactColorList,
     }),
     v.strictObject({
       op: v.literal("library-survey"),
@@ -1815,6 +1854,7 @@ export const TrackGeometryQuery = v.pipe(
       op: v.literal("import-pieces"),
       parts: StringList,
       catalogParts: StringList,
+      contactColors: ContactColorList,
       rails: v.array(
         v.strictObject({
           part: v.string(),
@@ -2314,6 +2354,8 @@ const ImportedTrackPiece = v.strictObject({
       status: v.literal("unverified"),
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
+      railColor: v.nullable(Integer),
+      railColorReason: v.optional(RailColorReason),
       endFace: v.optional(
         v.strictObject({
           from: CompilerExactRational,
