@@ -26,7 +26,7 @@ import {
   type PlacementHover,
   type PlacementMode,
 } from "../edit/placement-hover.ts";
-import { refusalText } from "../edit/placement-hover-view.ts";
+import { refusalText, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
 export interface Connected {
@@ -80,6 +80,7 @@ export interface PlacementHost<Group> {
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   trackJoinPose(
     placeable: Placeable,
@@ -624,6 +625,12 @@ export class PlacementQuery<Group> {
   ): string | null {
     return choice.accepted
       ? blocked
-      : refusalText(placeable.label, hit, liftWithheld, choice.yPlates);
+      : refusalText(
+          placeable.label,
+          hit,
+          liftWithheld,
+          this.host.unsupported(choice),
+          choice.yPlates,
+        );
   }
 }

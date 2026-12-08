@@ -13,18 +13,26 @@ import type {
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
+import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { smartTrackTurnedText } from "./smart-track-text.ts";
+import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
+
+export interface NoticeAction {
+  readonly label: string;
+  run(eventTimeMs: number): void;
+}
 
 export interface Notice {
   readonly id: number;
   readonly tone: NoticeTone;
   readonly text: string;
+  readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "smart-track";
+type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame" | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -65,6 +73,32 @@ function statusText(view: ModelImportView): string {
       throw new Error(`unhandled ${String(unhandled)}`);
     }
   }
+}
+
+const TRY_AGAIN = "Try again";
+
+type OutcomeOffer =
+  | { readonly kind: "replace"; readonly item: string; readonly replaces: ReplaceOfferView }
+  | { readonly kind: "retry-import" }
+  | { readonly kind: "retry-world" };
+
+function outcomeOffer(snapshot: EditorSnapshot, serial: number): OutcomeOffer | null {
+  const { modelImport, importRetry, worldRetry } = snapshot;
+  if (worldRetry !== null && worldRetry.outcome === serial) return { kind: "retry-world" };
+  if (modelImport?.outcome?.serial !== serial) return null;
+  if (importRetry !== null) return { kind: "retry-import" };
+  const { item, replaces } = modelImport;
+  return replaces && item !== null ? { kind: "replace", item, replaces } : null;
+}
+
+function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (a.kind !== b.kind) return false;
+  return a.kind !== "replace" || (b.kind === "replace" && a.replaces === b.replaces);
+}
+
+function openingText({ file, model }: WorldFileOpeningView): string {
+  return model === null ? `Opening ${file}…` : `Opening ${file}: reading ${model}…`;
 }
 
 function settled(view: ModelImportView): boolean {
@@ -110,8 +144,9 @@ function replacedText(
 ): string {
   const done = `Replaced ${placedCopies(replaced)} of ${name} with ${updatedFileText(numbered)}.`;
   if (kept.length === 0) return done;
-  const left = kept.map(({ label, x, z, reason }) => `${label} at x ${x}, z ${z}: ${reason}`);
-  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}.`;
+  const left = kept.map(({ x, z, reason }) => `the copy at ${studsAt(x, z)}: ${reason}`);
+  const them = kept.length === 1 ? "it" : "them";
+  return `${done} Left ${kept.length} as ${kept.length === 1 ? "it was" : "they were"}: ${left.join("; ")}. Replace stays offered for ${them}.`;
 }
 
 export function modelImportWarns(view: ModelImportView): boolean {
@@ -166,16 +201,22 @@ export class NoticeService implements INotices {
   private shown: ReadonlyArray<SourcedNotice> = [];
   private serial = 0;
   private modelImport: ModelImportView | null = null;
+  private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
+  private shownOutcome = 0;
+  private outcomeOffer: OutcomeOffer | null = null;
   private errorBeforeImport = false;
   private smartTrack: boolean | null = null;
 
+  private readonly cancelImport: NoticeAction;
+
   constructor(
-    @inject(EDITOR) editor: IEditor,
+    @inject(EDITOR) private readonly editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
+    this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
     editor.subscribe(() => this.notice(editor.snapshot()));
     outcomes.subscribe(() => this.outcomeReported());
   }
@@ -209,7 +250,9 @@ export class NoticeService implements INotices {
       return;
     }
     this.errorBeforeImport = tone === "error" && this.importUnreported();
-    this.show("outcome", { tone, text: spokenText(latest.text) });
+    this.shownOutcome = latest.serial;
+    this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
+    this.show("outcome", { tone, text: spokenText(latest.text), ...this.offeredAction() });
     this.changed();
   }
 
@@ -217,30 +260,80 @@ export class NoticeService implements INotices {
     return this.modelImport !== null && this.modelImport.outcome === undefined;
   }
 
+  private offeredAction(): Pick<Notice, "action"> {
+    const offer = this.outcomeOffer;
+    if (offer === null) return {};
+    const { editor } = this;
+    switch (offer.kind) {
+      case "replace":
+        return {
+          action: {
+            label: replaceOfferText(offer.replaces),
+            run: (eventTimeMs) => editor.replacePlacedCopies(offer.item, eventTimeMs),
+          },
+        };
+      case "retry-import":
+        return { action: { label: TRY_AGAIN, run: () => void editor.retryImport() } };
+      case "retry-world":
+        return { action: { label: TRY_AGAIN, run: () => void editor.retryWorldImport() } };
+      default: {
+        const unhandled: never = offer;
+        throw new Error(`unhandled outcome offer ${JSON.stringify(unhandled)}`);
+      }
+    }
+  }
+
+  private refreshOffer(snapshot: EditorSnapshot): void {
+    const offer = outcomeOffer(snapshot, this.shownOutcome);
+    if (sameOffer(offer, this.outcomeOffer)) return;
+    this.outcomeOffer = offer;
+    const action = this.offeredAction();
+    this.shown = this.shown.map((notice) => {
+      if (notice.source !== "outcome") return notice;
+      const { action: _replaced, ...rest } = notice;
+      return { ...rest, ...action };
+    });
+  }
+
   private reportsCurrentImport(outcome: Outcome): boolean {
     return this.modelImport !== null && reportsImport(outcome, this.modelImport);
   }
 
-  private notice({ modelImport, catalogError, frameRefusal, track }: EditorSnapshot): void {
+  private notice(snapshot: EditorSnapshot): void {
+    const { modelImport, openingFile, catalogError, frameRefusal, track } = snapshot;
     const before = this.shown;
     const smartTrack = track?.smart ?? this.smartTrack;
     if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
       this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
     }
     this.smartTrack = smartTrack;
+    if (openingFile !== this.openingFile) {
+      this.openingFile = openingFile;
+      this.show(
+        "world-open",
+        openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
+      );
+    }
     if (modelImport !== this.modelImport) {
       const started =
         modelImport?.status === "importing" &&
         (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
+      const cancellable = modelImport?.status === "importing";
       if (started) {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
       this.show(
         "model-import",
-        progress ? { tone: "progress", text: modelImportText(modelImport) } : null,
+        progress
+          ? {
+              tone: "progress",
+              text: modelImportText(modelImport),
+              ...(cancellable ? { action: this.cancelImport } : {}),
+            }
+          : null,
       );
     }
     if (catalogError !== this.catalogError) {
@@ -251,6 +344,7 @@ export class NoticeService implements INotices {
       this.frameRefusal = frameRefusal;
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
     }
+    this.refreshOffer(snapshot);
     if (this.shown !== before) this.changed();
   }
 

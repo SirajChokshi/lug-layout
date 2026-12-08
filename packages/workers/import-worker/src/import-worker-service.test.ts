@@ -49,6 +49,7 @@ import {
   IMPORT_CLOCK,
   IMPORT_FETCH,
   IMPORT_WORKER_SERVICE,
+  PART_LIBRARY_FETCH,
 } from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -806,10 +807,12 @@ async function probeRequests(): Promise<{
 
 it("imports with the compiler posted to the worker, the LDraw library the request names and the worker clock, and fetches no compiler", async () => {
   const { manifest, request } = await probeRequests();
-  const requested: string[] = [];
+  const bucketReads: string[] = [];
+  const libraryReads: string[] = [];
   let clockReads = 0;
   const container = workerContainer();
-  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, requested));
+  container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, bucketReads));
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFrom(manifest, libraryReads));
   container.rebind(IMPORT_CLOCK).toConstantValue(() => {
     clockReads++;
     return 0;
@@ -820,12 +823,26 @@ it("imports with the compiler posted to the worker, the LDraw library the reques
   const first = await service.run(request(text));
   await service.run(request(text));
 
+  const libraryRoot = `${LIBRARY_URL}/${manifest.source.repo}/${manifest.source.commit}/${manifest.source.root}/`;
+  const libraryFolders = libraryReads
+    .filter((url) => url.startsWith(libraryRoot))
+    .map((url) => url.slice(libraryRoot.length).split("/")[0]);
+
   expect(clockReads).toBeGreaterThan(0);
   expect(first.report.fetched.found).toBeGreaterThan(0);
-  expect(
-    requested.filter((url) => !url.startsWith(`${LIBRARY_URL}/`) && !url.startsWith(BUNDLE_URL)),
-  ).toEqual([]);
-  expect(requested.filter((url) => url.endsWith(".wasm"))).toEqual([]);
+  expect({
+    libraryFolders: [...new Set(libraryFolders)].toSorted(),
+    libraryReadsElsewhere: libraryReads.filter((url) => !url.startsWith(libraryRoot)),
+    bucketReadsOfTheLibrary: bucketReads.filter((url) => url.startsWith(`${LIBRARY_URL}/`)),
+    bucketReadsElsewhere: bucketReads.filter((url) => !url.startsWith(BUNDLE_URL)),
+    compilerReads: [...bucketReads, ...libraryReads].filter((url) => url.endsWith(".wasm")),
+  }).toEqual({
+    libraryFolders: expect.arrayContaining(["p", "parts"]),
+    libraryReadsElsewhere: [],
+    bucketReadsOfTheLibrary: [],
+    bucketReadsElsewhere: [],
+    compilerReads: [],
+  });
 });
 
 it("holds a custom model's bake replies in the worker until its pool is idle, then a later worker reopening the file takes every bake shard from the cache, identical to the first bake, while another compiler or a changed file bakes afresh", async () => {
@@ -837,6 +854,7 @@ it("holds a custom model's bake replies in the worker until its pool is idle, th
     const container = workerContainer(compilerKey);
     container.rebind(INDEXED_DB).toConstantValue(indexedDb);
     container.rebind(IMPORT_FETCH).toConstantValue(servedFrom(manifest, []));
+    container.rebind(PART_LIBRARY_FETCH).toConstantValue(servedFrom(manifest, []));
     return { service: container.get(IMPORT_WORKER_SERVICE), writes: container.get(BAKE_WRITES) };
   };
 

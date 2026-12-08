@@ -46,6 +46,7 @@ import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
 import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
@@ -127,6 +128,7 @@ import {
   SNAP_SHAPES,
   BODY_INDEX,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
   TRACK_NETWORK,
   CREDITS,
@@ -296,6 +298,9 @@ const clientModule = new ContainerModule(({ bind }) => {
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
     .inSingletonScope();
   bind(TRACK_END_FINDER)
     .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))

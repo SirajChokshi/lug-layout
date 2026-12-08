@@ -10,6 +10,9 @@ import {
   NO_SHAPE,
   NO_STUD_TOP,
   ProposalProgress,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
   StudTopLift,
   axisDimension,
   ModelConnectors,
@@ -19,6 +22,8 @@ import {
   type LatticePose,
   type OverlapHit,
   type PartInstances,
+  type RestAnswer,
+  type RestModel,
   type SnapMating,
   type SnapWindow,
   type TechnicSet,
@@ -32,6 +37,7 @@ import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   HOLE_PINS,
+  REST_FACES,
   SNAP_MATING,
   STUD_CLEARANCE,
   TRACK_NETWORK,
@@ -56,6 +62,7 @@ import type { FrozenTechnic } from "./frozen-technic.ts";
 import type { PartBoxes } from "./part-boxes.ts";
 import { NO_CELL, type FrozenVolumes } from "./placeable-volumes.ts";
 import { PosedCells, placeCell, posedCellX, posedCellZ } from "./posed-cells.ts";
+import type { RestFaces } from "./rest-faces.ts";
 import type { IStudClearance } from "./stud-clearance.ts";
 import type { StudSolids } from "./stud-solids.ts";
 
@@ -93,6 +100,8 @@ export const SETTLED_AT_ONCE = 0;
 
 export type SearchStep = "settled" | "running" | "stale";
 
+export type Footing = "mated" | "table" | "loose" | "tips" | "below-table" | "nothing";
+
 export interface PlacementChoice {
   accepted: boolean;
   x: number;
@@ -101,6 +110,8 @@ export interface PlacementChoice {
   rot: number;
   votes: number;
   walked: number;
+  footing: Footing;
+  footedBy: number;
   readonly overlap: OverlapHit;
 }
 
@@ -119,6 +130,8 @@ export function placementChoice(): PlacementChoice {
     rot: 0,
     votes: 0,
     walked: 0,
+    footing: "nothing",
+    footedBy: NO_PLACEMENT,
     overlap: {
       owner: NO_PLACEMENT,
       instance: NO_PART_INSTANCE,
@@ -225,7 +238,22 @@ interface Placed extends PlacedParts {
   readonly volumes: FrozenVolumes;
   readonly technic: FrozenTechnic;
   readonly studs: StudSolids;
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly cellX1: number;
+  readonly cellZ1: number;
   readonly sequence: number;
+}
+
+function candidatesHold(candidates: Candidates, owner: number): boolean {
+  for (let c = 0; c < candidates.count; c++) if (candidates.list[c] === owner) return true;
+  return false;
+}
+
+function footprintsMeet(a: Placed, b: Placed): boolean {
+  return (
+    a.cellX0 <= b.cellX1 && b.cellX0 <= a.cellX1 && a.cellZ0 <= b.cellZ1 && b.cellZ0 <= a.cellZ1
+  );
 }
 
 interface PosedConnectors {
@@ -354,6 +382,10 @@ class Flight implements PlacementWindow {
   keyCount = 0;
   nextKey = 0;
   readonly resting = new Candidate();
+  readonly loose = new Candidate();
+  restLevels = new Uint8Array(0);
+  levels = 0;
+  restsAtCursor = false;
   coverAttempt = 0;
   coverStage = COVER_HELD;
   covering = false;
@@ -437,6 +469,8 @@ export class PlacementSearch implements IPlacementSearch {
   private withdrawingCount = 0;
   private lowestModel: ModelConnectors | null = null;
   private lowestY = NO_CONNECTOR_FACING_DOWN;
+  private readonly rest: RestAnswer = { verdict: REST_UNTOUCHED, owners: [] };
+  private readonly levelsFound: number[] = [];
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -444,6 +478,7 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
     @inject(HOLE_PINS) private readonly holes: IHoleWorld,
     @inject(BODY_INDEX) private readonly bodies: IBodyIndex,
+    @inject(REST_FACES) private readonly rests: RestFaces,
     @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
   ) {
     trackNetwork.onLaidChange(() => {
@@ -494,6 +529,15 @@ export class PlacementSearch implements IPlacementSearch {
     }
   };
 
+  private readonly withdrawRest = (placement: number): void => {
+    if (this.records[placement]) this.rests.remove(placement);
+  };
+
+  private readonly restoreRest = (placement: number): void => {
+    const placed = this.records[placement];
+    if (placed) this.rests.insert(placed.volumes, placed.pose, placement);
+  };
+
   private readonly collectStrandCandidates = (removed: number): void => {
     const removing = this.strandRemoved;
     const candidates = this.strandCandidates;
@@ -504,6 +548,7 @@ export class PlacementSearch implements IPlacementSearch {
     } else {
       this.connectorBoxes.collectReaching(removed, this.strandReach, removing, candidates);
       const placed = this.records[removed];
+      if (placed) this.collectRestingOn(removed, placed, removing, candidates);
       if (!placed || placed.model.trackEndCount === 0) return;
       this.solver.familyMates(TRACK_FAMILY, placed.model, placed.pose, report);
     }
@@ -561,6 +606,9 @@ export class PlacementSearch implements IPlacementSearch {
     this.holes.insert(placement, model, at);
     this.connectorBoxes.add(placement, model, at);
     this.studClearance.add(placement, studs, at);
+    this.rests.insert(volumes, at, placement);
+    this.posedExtent(volumes, at);
+    const extent = this.extent;
     const placed: Placed = {
       item,
       model,
@@ -569,6 +617,10 @@ export class PlacementSearch implements IPlacementSearch {
       technic,
       studs,
       pose: at,
+      cellX0: extent[EXTENT_X0] ?? 0,
+      cellZ0: extent[EXTENT_Z0] ?? 0,
+      cellX1: extent[EXTENT_X1] ?? -1,
+      cellZ1: extent[EXTENT_Z1] ?? -1,
       sequence: this.sequence++,
     };
     this.placed.set(placement, placed);
@@ -605,6 +657,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.bodies.remove(placement);
     this.edits++;
     this.studClearance.remove(placement);
+    this.rests.remove(placement);
     this.solver.remove(placed.model, placed.pose, placement);
     this.holes.remove(placement);
     this.connectorBoxes.remove(placement);
@@ -618,6 +671,7 @@ export class PlacementSearch implements IPlacementSearch {
       this.solver.clear();
       this.holes.clear();
       this.studClearance.clear();
+      this.rests.clear();
       this.connectorBoxes.clear();
       this.placed.clear();
       this.fixed.clear();
@@ -698,9 +752,12 @@ export class PlacementSearch implements IPlacementSearch {
     flight.out = out;
     flight.revision = this.edits;
     flight.keyCount = this.reachOrder(flight, tableYPlates);
+    flight.restsAtCursor = out.accepted;
+    this.markRestLevels(flight, volumes);
     this.prepareMemo(model, flight.keyCount);
     flight.nextKey = 0;
     flight.resting.reset();
+    flight.loose.reset();
     flight.coverAttempt = 0;
     flight.coverStage = COVER_HELD;
     flight.covering = false;
@@ -751,12 +808,77 @@ export class PlacementSearch implements IPlacementSearch {
     this.cursorOverlaps = false;
     const blocked = this.blocked(model, volumes, boxes, technic, studs, pose, out.votes > 0, false);
     if (blocked) copyHit(this.hit, out.overlap);
-    if (pose.yPlates < tableYPlates) return;
+    if (pose.yPlates < tableYPlates) {
+      out.footing = "below-table";
+      return;
+    }
     if (blocked) {
       this.cursorOverlaps = true;
       return;
     }
-    out.accepted = out.votes > 0 || pose.yPlates === tableYPlates;
+    if (out.votes > 0) out.footing = "mated";
+    else if (pose.yPlates === tableYPlates) out.footing = "table";
+    else this.footOnFaces(volumes, pose, out);
+    out.accepted = out.footing === "mated" || out.footing === "table" || out.footing === "loose";
+  }
+
+  private footOnFaces(volumes: RestModel, pose: LatticePose, out: PlacementChoice): void {
+    const rest = this.rest;
+    this.rests.rests(volumes, pose, this.movingOrNull(), rest);
+    out.footedBy = rest.owners[0] ?? NO_PLACEMENT;
+    switch (rest.verdict) {
+      case REST_RESTS:
+        out.footing = "loose";
+        return;
+      case REST_TIPS:
+        out.footing = "tips";
+        return;
+      case REST_UNTOUCHED:
+        out.footing = "nothing";
+        return;
+      default: {
+        const unhandled: never = rest.verdict;
+        throw new Error(`unhandled rest verdict ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private movingOrNull(): number | null {
+    return this.moving === NO_PLACEMENT ? null : this.moving;
+  }
+
+  private markRestLevels(flight: Flight, volumes: RestModel): void {
+    const levels = 2 * flight.plates + 1;
+    const size = TURNS * levels;
+    if (flight.restLevels.length < size) flight.restLevels = new Uint8Array(size);
+    flight.restLevels.fill(0, 0, size);
+    flight.levels = levels;
+    if (flight.restsAtCursor) return;
+    const window = this.countPose;
+    for (let turn = flight.firstTurn; turn < flight.turns; turn++) {
+      window.x = asWhole(flight.x);
+      window.z = asWhole(flight.z);
+      window.yPlates = asWhole(flight.yPlates);
+      window.rot = asWhole((flight.rot + turn) % TURNS);
+      this.rests.levels(
+        volumes,
+        window,
+        flight.cells,
+        flight.plates,
+        this.movingOrNull(),
+        this.levelsFound,
+      );
+      const found = this.levelsFound;
+      for (let k = 0; k < found.length; k++) {
+        const y = found[k] ?? flight.yPlates;
+        flight.restLevels[window.rot * levels + (y - flight.yPlates + flight.plates)] = 1;
+      }
+    }
+  }
+
+  private restLevelAt(flight: Flight, pose: LatticePose): boolean {
+    const level = pose.yPlates - flight.yPlates + flight.plates;
+    return flight.restLevels[pose.rot * flight.levels + level] === 1;
   }
 
   private prepareMemo(model: ModelConnectors, count: number): void {
@@ -891,33 +1013,59 @@ export class PlacementSearch implements IPlacementSearch {
       if (memo.dense[slot] === UNKNOWN) this.countLevel(model, flight, pose.rot, pose.yPlates);
       const dense = memo.dense[slot] ?? 0;
       const proposed = memo.proposed[slot] === 1;
-      if (dense === 0 && !proposed) continue;
+      const restLevel = this.restLevelAt(flight, pose);
+      if (dense === 0 && !proposed && !restLevel) continue;
       if (memo.verdict[slot] === 0) {
         const blocked = this.blocked(model, volumes, boxes, technic, studs, pose, proposed, true);
         memo.verdict[slot] = blocked ? BLOCKED : FREE;
       }
       if (memo.verdict[slot] === BLOCKED) continue;
       const votes = dense + this.proposalAt(model, pose, slot);
-      if (votes === 0) continue;
+      if (votes === 0 && !restLevel) continue;
       out.walked++;
-      if (this.support(model, pose, flight.tableYPlates) !== RESTS) continue;
       const rise = Math.min(
         Math.abs(pose.yPlates - flight.yPlates),
         Math.abs(pose.yPlates - flight.studTopYPlates),
       );
-      flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
+      if (votes > 0 && this.carriedAt(model, volumes, pose, flight.tableYPlates)) {
+        flight.resting.consider(key, rise, reach, this.tieReport.jointCount, votes);
+      } else if (votes === 0 && !flight.loose.found && this.restsLooseAt(volumes, pose)) {
+        flight.loose.consider(key, rise, reach, 0, 0);
+      }
     }
     return true;
   }
 
+  private carriedAt(
+    model: ModelConnectors,
+    volumes: RestModel,
+    pose: LatticePose,
+    tableYPlates: number,
+  ): boolean {
+    const carried = this.support(model, pose, tableYPlates);
+    if (carried !== HANGS) return carried === RESTS;
+    return this.restsLooseAt(volumes, pose);
+  }
+
+  private restsLooseAt(volumes: RestModel, pose: LatticePose): boolean {
+    this.rests.rests(volumes, pose, this.movingOrNull(), this.rest);
+    return this.rest.verdict === REST_RESTS;
+  }
+
   private finishWalk(flight: Flight): void {
     const out = flight.out;
-    const chosen = flight.resting;
+    const chosen = flight.resting.found ? flight.resting : flight.loose;
     if (!chosen.found || !out) return;
     const pose = this.pose;
     this.decode(flight, chosen.key, pose);
     this.chooseAt(out, pose, chosen.votes);
     out.accepted = true;
+    if (chosen.votes > 0) {
+      out.footing = "mated";
+      return;
+    }
+    const volumes = flight.volumes;
+    if (volumes) this.footOnFaces(volumes, pose, out);
   }
 
   private proposalAt(model: ModelConnectors, pose: LatticePose, slot: number): number {
@@ -1317,6 +1465,22 @@ export class PlacementSearch implements IPlacementSearch {
     } finally {
       this.strandRemoved = NO_PLACEMENTS;
     }
+    let restsOnRemoved = 0;
+    let held = 0;
+    for (let c = 0; c < candidates.count; c++) {
+      const other = candidates.list[c] ?? NO_PLACEMENT;
+      const placed = this.records[other];
+      if (!placed) continue;
+      this.solver.evaluate(placed.model, placed.pose, this.report);
+      if (this.report.count > 0 && this.matesOutside(placements)) continue;
+      this.rests.rests(placed.volumes, placed.pose, other, this.rest);
+      if (this.rest.verdict === REST_RESTS && !this.restOwnersAmong(placements)) continue;
+      if (this.report.count === 0 && this.rest.verdict !== REST_RESTS) continue;
+      if (this.rest.verdict === REST_RESTS) restsOnRemoved++;
+      candidates.list[held++] = other;
+    }
+    candidates.count = held;
+    if (restsOnRemoved > 0) placements.forEach(this.withdrawRest);
     let stranded = NO_PLACEMENT;
     let strandedPlaced: Placed | undefined;
     for (let c = 0; c < candidates.count; c++) {
@@ -1324,13 +1488,43 @@ export class PlacementSearch implements IPlacementSearch {
       const placed = this.records[other];
       if (!placed) continue;
       if (strandedPlaced !== undefined && !this.strandsBefore(placed, strandedPlaced)) continue;
-      this.solver.evaluate(placed.model, placed.pose, this.report);
-      if (this.report.count === 0 || this.matesOutside(placements)) continue;
       if (restsOnTable(other)) continue;
+      if (restsOnRemoved > 0 && this.restsLoose(other, placed)) continue;
       stranded = other;
       strandedPlaced = placed;
     }
+    if (restsOnRemoved > 0) placements.forEach(this.restoreRest);
     return stranded === NO_PLACEMENT ? NOT_STRANDED : this.strandedResult(stranded);
+  }
+
+  private collectRestingOn(
+    removed: number,
+    placed: Placed,
+    removing: ReadonlySet<number>,
+    candidates: Candidates,
+  ): void {
+    if (!this.rests.onKernel) return;
+    const records = this.records;
+    for (let other = 0; other < records.length; other++) {
+      const resting = records[other];
+      if (!resting || removing.has(other) || !footprintsMeet(resting, placed)) continue;
+      this.rests.rests(resting.volumes, resting.pose, other, this.rest);
+      if (this.rest.verdict !== REST_RESTS || !this.rest.owners.includes(removed)) continue;
+      if (!candidatesHold(candidates, other)) candidates.push(other);
+    }
+  }
+
+  private restOwnersAmong(removed: ReadonlySet<number>): boolean {
+    const owners = this.rest.owners;
+    for (let o = 0; o < owners.length; o++) {
+      if (removed.has(owners[o] ?? NO_PLACEMENT)) return true;
+    }
+    return false;
+  }
+
+  private restsLoose(placement: number, placed: Placed): boolean {
+    this.rests.rests(placed.volumes, placed.pose, placement, this.rest);
+    return this.rest.verdict === REST_RESTS;
   }
 
   private matesOutside(removed: ReadonlySet<number>): boolean {
@@ -1366,9 +1560,13 @@ export class PlacementSearch implements IPlacementSearch {
     placements.forEach(this.collectWithdrawn);
     this.holes.withhold(placements);
     this.withheld = placements;
+    const withdrawing = this.withdrawing;
+    const count = this.withdrawingCount;
+    for (let w = 0; w < count; w++) this.withdrawRest(withdrawing[w]?.[0] ?? NO_PLACEMENT);
     try {
-      return this.solver.withdrawn(this.withdrawing, during, this.withdrawingCount);
+      return this.solver.withdrawn(withdrawing, during, count);
     } finally {
+      for (let w = 0; w < count; w++) this.restoreRest(withdrawing[w]?.[0] ?? NO_PLACEMENT);
       this.withheld = NO_PLACEMENTS;
       this.holes.release();
     }
@@ -1522,6 +1720,8 @@ export class PlacementSearch implements IPlacementSearch {
     out.yPlates = pose.yPlates;
     out.rot = pose.rot;
     out.votes = votes;
+    out.footing = "nothing";
+    out.footedBy = NO_PLACEMENT;
     out.overlap.owner = NO_PLACEMENT;
   }
 

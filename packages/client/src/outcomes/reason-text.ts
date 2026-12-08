@@ -132,6 +132,18 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
   [REASON.importRunning]: "an import is still running",
+  [REASON.replaceOtherAuthor]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+  ),
+  [REASON.replaceOtherName]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
+  ),
+  [REASON.importCancelled]: ({ subjects }) =>
+    subjects.length === 0
+      ? "you cancelled the import"
+      : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
   [REASON.studioLineNotRead]: inFile(
     ({ subjects }) =>
       `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
