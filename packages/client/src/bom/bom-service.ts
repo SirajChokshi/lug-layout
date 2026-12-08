@@ -397,7 +397,7 @@ function lsynthUncounted(line: LsynthLine): UncountedItem {
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
     why: "lsynth",
-    reason: `LSynth hose or string, no real part to buy: its ${line.segmentsNotCounted} segments aren't counted`,
+    reason: `LSynth hose or string, counted once rather than per segment: its ${line.segmentsNotCounted} segments aren't counted`,
   };
 }
 

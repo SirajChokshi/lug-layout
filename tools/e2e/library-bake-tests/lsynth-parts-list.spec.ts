@@ -20,7 +20,7 @@ const NOT_COUNTED_ROW = "not counted (";
 const LSYNTH_SEGMENT_ROW = /^(?:[^,]*ls\d+[^,]*|ldraw:75[56]),/iu;
 const LSYNTH_SEGMENT_LINE = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?@\d+$/u;
 
-test("lists 4557-1's LSynth string and a user's own LSynth hose once each as having no real part to buy, and counts the set's own parts as the app's full listing serves them from the library bake", async ({
+test("lists 4557-1's LSynth string and a user's own LSynth hose once each, rather than per segment, and counts the set's own parts as the app's full listing serves them from the library bake", async ({
   page,
 }) => {
   const requested: string[] = [];
@@ -83,8 +83,8 @@ test("lists 4557-1's LSynth string and a user's own LSynth hose once each as hav
     customParts: 0,
     segmentsCounted: [],
     notCounted: [
-      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, no real part to buy: its 89 segments aren't counted"`,
-      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, no real part to buy: its 100 segments aren't counted"`,
+      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, counted once rather than per segment: its 89 segments aren't counted"`,
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, counted once rather than per segment: its 100 segments aren't counted"`,
     ],
   });
 

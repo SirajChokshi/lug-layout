@@ -7194,7 +7194,7 @@ const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
 );
 const LSYNTH_SEGMENT_PARTS = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?$/u;
 
-it("lists a user's own LSynth hose once as having no real part to buy, rather than counting its segments as parts", async () => {
+it("lists a user's own LSynth hose once, rather than counting its segments as parts", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const pump = await importUserFile(
     editor,
@@ -7236,7 +7236,7 @@ it("lists a user's own LSynth hose once as having no real part to buy, rather th
     segmentsCounted: [],
     customParts: [],
     plainCsvRows: [
-      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, no real part to buy: its 100 segments aren't counted"`,
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, counted once rather than per segment: its 100 segments aren't counted"`,
     ],
     myModels: [["my-fuel-pump.ldr", 5, 2]],
   });
