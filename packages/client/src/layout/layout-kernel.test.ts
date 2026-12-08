@@ -7,6 +7,21 @@ import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
+const NO_SUCH_SPARSE_FINDER = 99;
+const SPARSE_CONNECTOR_WORDS = 8;
+const SPARSE_PART = 3;
+const TWO_CONNECTORS = 2;
+const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const REST_PART = 5;
+const PAST_REACH_LDU = 2 ** 30;
+const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
+
+function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
+  const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
+  words.set(starts, TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS);
+  return words;
+}
+
 async function kernel() {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 }
@@ -26,12 +41,15 @@ function installer(engine?: EngineModuleSources) {
 describe("the brick-layout module through its driver", () => {
   it("lists the plugins the module registers and answers a load for any other id as unknown", async () => {
     const layout = await kernel();
-    expect(layout.plugins).toEqual([]);
-    expect(layout.pluginLoad("pins", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
+    expect(layout.plugins).toEqual([
+      { id: "pins", format: 1 },
+      { id: "track", format: 1 },
+    ]);
+    expect(layout.pluginLoad("tracks", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
       kind: "unknown",
     });
     expect(layout.pluginLoad("pins-2", 1, new Uint32Array(0), 1)).toEqual({ kind: "unknown" });
-    expect(layout.pluginUnload("pins", 0)).toBe(false);
+    expect(layout.pluginUnload("tracks", 0)).toBe(false);
   });
 
   it("refuses an id PluginId can't register, and a part key past 2^53 - 1, before the module sees them", async () => {
@@ -41,6 +59,25 @@ describe("the brick-layout module through its driver", () => {
     }
     expect(() => layout.pluginLoad("pins", 2 ** 53, new Uint32Array(0), 1)).toThrow(RangeError);
     expect(() => layout.pluginUnload("pins", -1)).toThrow(RangeError);
+  });
+
+  it("names a volume world it has dropped or never made, rather than a stud lattice status", async () => {
+    const layout = await kernel();
+    const dropped = layout.volumesNew();
+    const neverMade = dropped + 1;
+    layout.volumesDrop(dropped);
+    expect(() => layout.volumesClear(dropped)).toThrow(
+      "the layout module has no such volume world",
+    );
+    expect(() => layout.volumesRemove(neverMade, 1)).toThrow(
+      "the layout module has no such volume world",
+    );
+    expect(() => layout.volumesPlacedParts(dropped, 0, 0)).toThrow(
+      "the layout module has no such volume world",
+    );
+    expect(() =>
+      layout.volumesOverlappingParts(neverMade, 1, { x: 0, z: 0, yPlates: 0, rot: 0 }, 0, 0, 0),
+    ).toThrow("the layout module has no such volume world");
   });
 
   it("refuses a module that speaks another protocol, naming both", async () => {
@@ -54,12 +91,60 @@ describe("the brick-layout module through its driver", () => {
     );
   });
 
+  it("refuses a sparse finder it never made", async () => {
+    const layout = await kernel();
+    layout.sparseNew();
+
+    expect(() => layout.sparseCount(NO_SUCH_SPARSE_FINDER, SPARSE_PART, ORIGIN)).toThrow(
+      "the layout module has no such sparse finder",
+    );
+  });
+
+  it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
+    const layout = await kernel();
+    const finder = layout.sparseNew();
+    const load = (starts: readonly number[]) => () =>
+      layout.sparseLoad(
+        finder,
+        SPARSE_PART,
+        twoConnectorsStarting(starts),
+        TWO_CONNECTORS,
+        starts.length - 1,
+        false,
+      );
+
+    expect(load([0, 1, 3])).toThrow("instance start 2 breaks the run");
+    expect(load([0, 2, 1])).toThrow("instance start 2 breaks the run");
+    expect(load([1, 2])).toThrow("instance start 0 breaks the run");
+    expect(() => layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toThrow(
+      "the layout module's sparse finder has no such part",
+    );
+    load([0, 1, 2])();
+    expect(layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toBe(0);
+  });
+
+  it("refuses a rest pose past the module's reach, where a part at the origin is placed and rested on", async () => {
+    const layout = await kernel();
+    const index = layout.restNew();
+    const far = { x: PAST_REACH_LDU, z: 0, yPlates: 1, rot: 0 };
+    const refusal = "the layout module's rest faces refused a pose past their reach";
+    layout.restLoad(index, REST_PART, ONE_PLATE_TOP_AND_BLOCK, 1, 1);
+
+    expect(() => layout.restInsert(index, 1, REST_PART, far)).toThrow(refusal);
+    expect(() => layout.restQuery(index, REST_PART, far, -1)).toThrow(refusal);
+    layout.restInsert(index, 1, REST_PART, ORIGIN);
+    expect(layout.restQuery(index, REST_PART, { ...ORIGIN, yPlates: 1 }, -1)).toBe(1);
+  });
+
   it("instantiates the module the composition root passes, and none when it passes none", async () => {
     const bytes = await engineModuleBytes("layout");
     expect(await installer({ layout: { bytes }, compiler: null }).install()).toEqual({
       state: "loaded",
       protocol: LAYOUT_PROTOCOL,
-      plugins: [],
+      plugins: [
+        { id: "pins", format: 1 },
+        { id: "track", format: 1 },
+      ],
     });
     expect(await installer().install()).toEqual({ state: "absent" });
   });

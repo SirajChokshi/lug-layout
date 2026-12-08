@@ -85,9 +85,15 @@ function publish(objects: MemoryStore, version: string, parts: ReadonlyArray<str
       JSON.stringify({ parts: glbs, shapes, glyphs }),
     );
     const thumb = store(objects, lod, "thumb/ground.png", `${lod} thumb ${parts.length}`);
-    const manifest = JSON.stringify({ bundleVersion: version, partTable: table, thumbs: [thumb] });
+    const pack = store(objects, lod, "catalog-pack.bin", `${lod} catalog pack ${parts.join()}`);
+    const manifest = JSON.stringify({
+      bundleVersion: version,
+      partTable: table,
+      thumbs: [thumb],
+      catalogPack: { file: pack },
+    });
     objects.objects.set(`${lod}/${file}`, encoder.encode(manifest));
-    keys.push(`${lod}/${file}`, `${lod}/${table}`, `${lod}/${thumb}`);
+    keys.push(`${lod}/${file}`, `${lod}/${table}`, `${lod}/${thumb}`, `${lod}/${pack}`);
     keys.push(...glbs.map((glb) => `${lod}/${glb}`), ...shapes.map((shape) => `${lod}/${shape}`));
     keys.push(...glyphs.map((glyph) => `${lod}/${glyph}`));
   }

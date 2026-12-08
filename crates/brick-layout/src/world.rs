@@ -17,6 +17,7 @@ pub enum WorldError {
     UnknownPart(PartKey),
     PlacedTwice(PlacementId),
     UnknownPlacement(PlacementId),
+    PoseOutOfReach(LatticePose),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,17 @@ pub struct Held {
     pub placement: PlacementId,
     pub part: PartKey,
     pub pose: LatticePose,
+}
+
+impl Held {
+    fn view(self, faces: &[Face]) -> HeldView<'_> {
+        HeldView {
+            placement: self.placement,
+            part: self.part,
+            faces,
+            pose: self.pose,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,11 +107,14 @@ impl World {
         part: PartKey,
         pose: LatticePose,
     ) -> Result<(), WorldError> {
+        within_reach(pose)?;
         if self.placements.contains_key(&placement) {
             return Err(WorldError::PlacedTwice(placement));
         }
         let faces = self.parts.get(&part).ok_or(WorldError::UnknownPart(part))?;
-        self.placed.insert(placement, pose, faces);
+        if !self.placed.insert(placement, pose, faces) {
+            return Err(WorldError::PoseOutOfReach(pose));
+        }
         self.placements.insert(placement, part);
         Ok(())
     }
@@ -143,13 +158,8 @@ impl World {
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
-        let view = HeldView {
-            placement: held.placement,
-            part: held.part,
-            faces,
-            pose: held.pose,
-        };
-        self.run_bridges(plugins, Some(view), near, out, probes);
+        within_reach(held.pose)?;
+        self.run_bridges(plugins, Some(held.view(faces)), near, out, probes);
         Ok(())
     }
 
@@ -158,12 +168,15 @@ impl World {
         plugins: &LayoutPlugins,
         held: Held,
         near: Region,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<u32, WorldError> {
         let faces = self.held_faces(held.part)?;
-        Ok(self.count_bridges(plugins, held, faces, near, probes))
+        within_reach(held.pose)?;
+        Ok(self.count_bridges(plugins, held.view(faces), near, scratch, probes))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn count_held_poses(
         &self,
         plugins: &LayoutPlugins,
@@ -171,15 +184,15 @@ impl World {
         poses: &[LatticePose],
         near: Region,
         counts: &mut Vec<u32>,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> Result<(), WorldError> {
         let faces = self.held_faces(held.part)?;
+        poses.iter().try_for_each(|&pose| within_reach(pose))?;
         counts.clear();
-        counts.extend(
-            poses
-                .iter()
-                .map(|&pose| self.count_bridges(plugins, held.at(pose), faces, near, probes)),
-        );
+        counts.extend(poses.iter().map(|&pose| {
+            self.count_bridges(plugins, held.at(pose).view(faces), near, scratch, probes)
+        }));
         Ok(())
     }
 
@@ -193,28 +206,28 @@ impl World {
     fn count_bridges(
         &self,
         plugins: &LayoutPlugins,
-        held: Held,
-        faces: &[Face],
+        held: HeldView<'_>,
         near: Region,
+        scratch: &mut Proposals,
         probes: &mut Probes,
     ) -> u32 {
         let view = WorldView {
             connectors: &self.placed,
             shapes: &self.shapes,
-            held: Some(HeldView {
-                placement: held.placement,
-                part: held.part,
-                faces,
-                pose: held.pose,
-            }),
+            held: Some(held),
             collide: &Unchecked,
             support: &Unchecked,
         };
-        plugins
-            .iter()
-            .filter_map(|plugin| plugin.bridge())
-            .map(|bridge| bridge.count(&view, near, probes))
-            .fold(0, u32::saturating_add)
+        scratch.clear();
+        let mut counted = 0u32;
+        for bridge in plugins.iter().filter_map(|(_, plugin)| plugin.bridge()) {
+            match bridge.count(&view, near, probes) {
+                Some(count) => counted = counted.saturating_add(count),
+                None => bridge.propose(&view, near, scratch, probes),
+            }
+        }
+        scratch.settle();
+        counted.saturating_add(u32::try_from(scratch.completions.len()).unwrap_or(u32::MAX))
     }
 
     fn run_bridges(
@@ -233,7 +246,7 @@ impl World {
             collide: &Unchecked,
             support: &Unchecked,
         };
-        for plugin in plugins.iter() {
+        for (_, plugin) in plugins.iter() {
             if let Some(bridge) = plugin.bridge() {
                 bridge.propose(&view, near, out, probes);
             }
@@ -244,6 +257,12 @@ impl World {
     fn is_placed(&self, part: PartKey) -> bool {
         self.placements.values().any(|&placed| placed == part)
     }
+}
+
+fn within_reach(pose: LatticePose) -> Result<(), WorldError> {
+    pose.origin_sixteenths()
+        .map(|_| ())
+        .ok_or(WorldError::PoseOutOfReach(pose))
 }
 
 #[cfg(test)]
@@ -259,6 +278,7 @@ mod tests {
     use crate::plugin::{LayoutPlugin, PluginRefusal};
     use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
+    use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
     struct FacingHoles {
@@ -361,11 +381,11 @@ mod tests {
         }
     }
 
-    struct HeldPins;
+    struct HeldPins(&'static str);
 
     impl Described for HeldPins {
         fn descriptor(&self) -> Descriptor {
-            Descriptor::new(PluginId::new("held-pins"), 1)
+            Descriptor::new(PluginId::new(self.0), 1)
         }
     }
 
@@ -403,7 +423,9 @@ mod tests {
                     {
                         continue;
                     }
-                    let (x, y, z) = held.pose.origin_sixteenths();
+                    let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                        continue;
+                    };
                     out.completions.push(Completion::at(
                         held.part,
                         [x, y, z],
@@ -431,7 +453,7 @@ mod tests {
 
     fn held_pins() -> LayoutPlugins {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(HeldPins)).unwrap();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
         LayoutPlugins::new(registry.seal().unwrap())
     }
 
@@ -543,8 +565,13 @@ mod tests {
         ) {
         }
 
-        fn count(&self, _world: &WorldView<'_>, _near: Region, _probes: &mut Probes) -> u32 {
-            7
+        fn count(
+            &self,
+            _world: &WorldView<'_>,
+            _near: Region,
+            _probes: &mut Probes,
+        ) -> Option<u32> {
+            Some(7)
         }
     }
 
@@ -583,33 +610,51 @@ mod tests {
                 (-3..2).flat_map(move |z| {
                     QuarterTurn::ALL
                         .into_iter()
-                        .map(move |turn| LatticePose::new(x * 20, z * 20, 0, turn))
+                        .map(move |turn| LatticePose::new(x * STUD_LDU, z * STUD_LDU, 0, turn))
                 })
             })
             .collect();
         let plugins = held_pins();
         let mut probes = Probes::default();
         let mut proposals = Proposals::default();
-        let proposed: Vec<u32> = poses
-            .iter()
-            .map(|&pose| {
-                world
-                    .propose_held(&plugins, held.at(pose), near, &mut proposals, &mut probes)
-                    .unwrap();
-                proposals.completions.len() as u32
-            })
-            .collect();
+        let mut scratch = Proposals::default();
+        let propose_each = |plugins: &LayoutPlugins, proposals: &mut Proposals| -> Vec<u32> {
+            poses
+                .iter()
+                .map(|&pose| {
+                    world
+                        .propose_held(
+                            plugins,
+                            held.at(pose),
+                            near,
+                            proposals,
+                            &mut Probes::default(),
+                        )
+                        .unwrap();
+                    proposals.completions.len() as u32
+                })
+                .collect()
+        };
+        let proposed = propose_each(&plugins, &mut proposals);
         let counted: Vec<u32> = poses
             .iter()
             .map(|&pose| {
                 world
-                    .count_held(&plugins, held.at(pose), near, &mut probes)
+                    .count_held(&plugins, held.at(pose), near, &mut scratch, &mut probes)
                     .unwrap()
             })
             .collect();
         let mut batched = Vec::new();
         world
-            .count_held_poses(&plugins, held, &poses, near, &mut batched, &mut probes)
+            .count_held_poses(
+                &plugins,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
             .unwrap();
         assert_eq!(counted, proposed);
         assert_eq!(batched, proposed);
@@ -618,11 +663,46 @@ mod tests {
         assert_eq!(world.connectors().len(), 6);
 
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
-        registry.add(Box::new(HeldPins)).unwrap();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
+        registry.add(Box::new(HeldPins("same-pins"))).unwrap();
+        let twins = LayoutPlugins::new(registry.seal().unwrap());
+        assert_eq!(propose_each(&twins, &mut proposals), proposed);
+        let counted_by_twins: Vec<u32> = poses
+            .iter()
+            .map(|&pose| {
+                world
+                    .count_held(&twins, held.at(pose), near, &mut scratch, &mut probes)
+                    .unwrap()
+            })
+            .collect();
+        world
+            .count_held_poses(
+                &twins,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
+            .unwrap();
+        assert_eq!(counted_by_twins, proposed);
+        assert_eq!(batched, proposed);
+
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(HeldPins("held-pins"))).unwrap();
         registry.add(Box::new(CountsSeven)).unwrap();
         let both = LayoutPlugins::new(registry.seal().unwrap());
         world
-            .count_held_poses(&both, held, &poses, near, &mut batched, &mut probes)
+            .count_held_poses(
+                &both,
+                held,
+                &poses,
+                near,
+                &mut batched,
+                &mut scratch,
+                &mut probes,
+            )
             .unwrap();
         assert_eq!(
             batched,
@@ -638,6 +718,7 @@ mod tests {
                 &poses,
                 near,
                 &mut batched,
+                &mut scratch,
                 &mut probes
             ),
             Err(WorldError::UnknownPart(PartKey(3)))
@@ -672,6 +753,125 @@ mod tests {
             assert_eq!(shown, placed);
             world.unplace(PlacementId(7)).unwrap();
         }
+    }
+
+    #[test]
+    fn refuses_a_pose_past_its_reach_when_placing_any_part_holding_or_counting_and_joins_at_the_last_stud_in_reach(
+    ) {
+        let reach_ldu = crate::units::REACH_SIXTEENTHS / crate::units::SIXTEENTHS_PER_LDU;
+        let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
+        let past = 134_217_740;
+        let plugins = held_pins();
+        let world_at = |x: i32| {
+            let mut world = World::default();
+            world
+                .load_part(PartKey(1), &encode(&[hole(0, Axis::PosX, [320, 160, 0])]))
+                .unwrap();
+            world
+                .load_part(PartKey(2), &encode(&[pin(4, Axis::NegX, [0, 160, 0])]))
+                .unwrap();
+            world
+                .place(
+                    PlacementId(10),
+                    PartKey(1),
+                    LatticePose::new(x - 20, 0, 0, QuarterTurn::R0),
+                )
+                .unwrap();
+            world
+        };
+        let held_at = |x: i32| Held {
+            placement: PlacementId(99),
+            part: PartKey(2),
+            pose: LatticePose::new(x, 0, 0, QuarterTurn::R0),
+        };
+        let near_x = |x: i32| Region {
+            min: [x * SIXTEENTHS_PER_LDU - 2000, -2000, -2000],
+            max: [x * SIXTEENTHS_PER_LDU + 2000, 2000, 2000],
+        };
+        let joins = |world: &World, x: i32| {
+            let mut proposals = Proposals::default();
+            world
+                .propose_held(
+                    &plugins,
+                    held_at(x),
+                    near_x(x),
+                    &mut proposals,
+                    &mut Probes::default(),
+                )
+                .unwrap();
+            let count = world
+                .count_held(
+                    &plugins,
+                    held_at(x),
+                    near_x(x),
+                    &mut Proposals::default(),
+                    &mut Probes::default(),
+                )
+                .unwrap();
+            (
+                proposals
+                    .completions
+                    .iter()
+                    .map(|c| c.joins)
+                    .collect::<Vec<_>>(),
+                count,
+            )
+        };
+        let at_origin = joins(&world_at(20), 20);
+        assert_eq!(at_origin.1, 1);
+        let mut world = world_at(edge);
+        assert_eq!(joins(&world, edge), at_origin);
+        let far = LatticePose::new(past, 0, 0, QuarterTurn::R0);
+        assert_eq!(
+            world.place(PlacementId(11), PartKey(1), far),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(world.load_part(PartKey(3), &encode(&[])), Ok(0));
+        assert_eq!(
+            world.place(PlacementId(12), PartKey(3), far),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            world.unplace(PlacementId(12)),
+            Err(WorldError::UnknownPlacement(PlacementId(12)))
+        );
+        assert_eq!(world.connectors().len(), 1);
+        assert_eq!(
+            world.propose_held(
+                &plugins,
+                held_at(past),
+                near_x(edge),
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            world.count_held(
+                &plugins,
+                held_at(past),
+                near_x(edge),
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
+        let mut counts = Vec::new();
+        assert_eq!(
+            world.count_held_poses(
+                &plugins,
+                HeldPart {
+                    placement: PlacementId(99),
+                    part: PartKey(2)
+                },
+                &[held_at(edge).pose, far],
+                near_x(edge),
+                &mut counts,
+                &mut Proposals::default(),
+                &mut Probes::default()
+            ),
+            Err(WorldError::PoseOutOfReach(far))
+        );
     }
 
     #[test]
@@ -728,7 +928,7 @@ mod tests {
             (PlacementId(11), ConnectorId(1)),
         ];
         assert_eq!(proposals.completions[0].joins, facing);
-        assert_eq!(proposals.completions[0].origin(), [320, 160, 0]);
+        assert_eq!(proposals.completions[0].origin(), Some([320, 160, 0]));
         assert_eq!(proposals.unmet, [UnmetJoin { joins: facing }]);
         assert_eq!(probes.pairs_tested, 18);
         world.unplace(PlacementId(11)).unwrap();

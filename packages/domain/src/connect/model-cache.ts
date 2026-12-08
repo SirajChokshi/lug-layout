@@ -3,54 +3,75 @@ import type { ModelConnectors } from "./model-connectors.ts";
 export const MODEL_CACHE_CONNECTORS = 2 ** 16;
 export const MODEL_CACHE_MODELS = 64;
 
-class CachedEntry<T> {
-  constructor(
-    public entry: T,
-    public used: number,
-  ) {}
+interface CachedModel<T> {
+  entry: T;
+  cost: number;
+  lastUse: number;
 }
 
 export class ModelCache<T> {
-  private readonly entries = new Map<ModelConnectors, CachedEntry<T>>();
-  private connectors = 0;
+  private readonly entries = new Map<ModelConnectors, CachedModel<T>>();
+  private pinned: ReadonlySet<ModelConnectors> = new Set();
+  private charged = 0;
   private uses = 0;
 
   constructor(
-    private readonly maxConnectors: number,
+    private readonly maxCost: number,
     private readonly maxModels: number,
   ) {}
 
   get(model: ModelConnectors): T | undefined {
     const cached = this.entries.get(model);
     if (cached === undefined) return undefined;
-    cached.used = ++this.uses;
+    cached.lastUse = ++this.uses;
     return cached.entry;
   }
 
-  set(model: ModelConnectors, entry: T): void {
+  pin(models: ReadonlySet<ModelConnectors>): void {
+    this.pinned = models;
+  }
+
+  set(model: ModelConnectors, entry: T, cost: number = model.count): void {
+    if (model.transient) return;
     const cached = this.entries.get(model);
     if (cached === undefined) {
-      this.entries.set(model, new CachedEntry(entry, ++this.uses));
-      this.connectors += model.count;
+      this.entries.set(model, { entry, cost, lastUse: ++this.uses });
+      this.charged += cost;
     } else {
       cached.entry = entry;
-      cached.used = ++this.uses;
+      this.charged += cost - cached.cost;
+      cached.cost = cost;
+      cached.lastUse = ++this.uses;
     }
-    while (this.connectors > this.maxConnectors || this.entries.size > this.maxModels) {
-      const oldest = this.leastRecentlyUsed(model);
-      if (oldest === null) return;
+    this.evictBeyondBounds(model);
+  }
+
+  recharge(model: ModelConnectors, cost: number): void {
+    const cached = this.entries.get(model);
+    if (cached === undefined) return;
+    this.charged += cost - cached.cost;
+    cached.cost = cost;
+    cached.lastUse = ++this.uses;
+    this.evictBeyondBounds(model);
+  }
+
+  private evictBeyondBounds(kept: ModelConnectors): void {
+    while (this.charged > this.maxCost || this.entries.size > this.maxModels) {
+      const oldest = this.leastRecentlyUsed(kept);
+      if (oldest === undefined) return;
+      const evicted = this.entries.get(oldest);
       this.entries.delete(oldest);
-      this.connectors -= oldest.count;
+      this.charged -= evicted?.cost ?? 0;
     }
   }
 
-  private leastRecentlyUsed(kept: ModelConnectors): ModelConnectors | null {
-    let oldest: ModelConnectors | null = null;
+  private leastRecentlyUsed(kept: ModelConnectors): ModelConnectors | undefined {
+    let oldest: ModelConnectors | undefined;
     let oldestUse = Number.POSITIVE_INFINITY;
     for (const [model, cached] of this.entries) {
-      if (model === kept || cached.used >= oldestUse) continue;
+      if (model === kept || this.pinned.has(model) || cached.lastUse >= oldestUse) continue;
       oldest = model;
-      oldestUse = cached.used;
+      oldestUse = cached.lastUse;
     }
     return oldest;
   }

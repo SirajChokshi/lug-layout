@@ -1,5 +1,7 @@
 import { mmFromLdu, ZETA16_ORDER } from "@brr/math";
-import { regionOriginX, regionOriginZ, type PlanRegion } from "./plan-region.ts";
+import { comparePieceBoxes } from "@brr/schema/world";
+import type { TrackEndPoint } from "./marked-ends.ts";
+import { regionOriginX, regionOriginZ, type PieceBox, type PlanRegion } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
 
@@ -10,6 +12,7 @@ export const TRACK_UNIDENTIFIED = 3;
 export const TRACK_LAID_UNVERIFIED = 4;
 export const TRACK_REVERSING = 5;
 export const TRACK_SIDING_END = 6;
+export const TRACK_MIXED_POWER = 7;
 
 const NO_HEADING_OFFSET = -1;
 const INITIAL_ISSUES = 8;
@@ -201,10 +204,42 @@ function listed(names: ReadonlyArray<string>): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
 }
 
+export function planPointText(region: PlanRegion, x: number, z: number): string {
+  const xMm = Math.round(mmFromLdu(x - regionOriginX(region)));
+  const zMm = Math.round(mmFromLdu(z - regionOriginZ(region)));
+  return `(${xMm} mm, ${zMm} mm)`;
+}
+
 function planPosition(region: PlanRegion, rows: TrackIssueRows, issue: number): string {
-  const x = Math.round(mmFromLdu((rows.x[issue] ?? 0) - regionOriginX(region)));
-  const z = Math.round(mmFromLdu((rows.z[issue] ?? 0) - regionOriginZ(region)));
-  return `(${x} mm, ${z} mm)`;
+  return planPointText(region, rows.x[issue] ?? 0, rows.z[issue] ?? 0);
+}
+
+function ownerBox(rows: TrackIssueRows, owner: number): PieceBox {
+  const at = owner * BOX_STRIDE;
+  const box = rows.ownerBox;
+  return [
+    box[at] ?? Number.NaN,
+    box[at + 1] ?? Number.NaN,
+    box[at + 2] ?? Number.NaN,
+    box[at + 3] ?? Number.NaN,
+    box[at + 4] ?? Number.NaN,
+    box[at + 5] ?? Number.NaN,
+  ];
+}
+
+export function loopPieces(rows: TrackIssueRows, issue: number): ReadonlyArray<PieceBox> {
+  const pieces: PieceBox[] = [];
+  const last = rows.ownerStart[issue + 1] ?? 0;
+  for (let owner = rows.ownerStart[issue] ?? 0; owner < last; owner++) {
+    pieces.push(ownerBox(rows, owner));
+  }
+  return pieces
+    .toSorted(comparePieceBoxes)
+    .filter((box, i, sorted) => i === 0 || comparePieceBoxes(box, sorted[i - 1] ?? []) !== 0);
+}
+
+function endPoint(rows: TrackIssueRows, issue: number): TrackEndPoint {
+  return { x: rows.x[issue] ?? Number.NaN, z: rows.z[issue] ?? Number.NaN };
 }
 
 function partNumber(part: string): string {
@@ -232,7 +267,12 @@ function unjoinedMessage(
   return `${ends} ends of ${listed(names)} meet at ${at}`;
 }
 
-export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: number): PlanIssue {
+export function trackIssue(
+  region: PlanRegion,
+  rows: TrackIssueRows,
+  issue: number,
+  isolated = false,
+): PlanIssue {
   const first = rows.ownerStart[issue] ?? 0;
   const last = rows.ownerStart[issue + 1] ?? 0;
   const placements: PlacementKey[] = [];
@@ -243,7 +283,13 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
   }
   const at = planPosition(region, rows, issue);
   const kind = rows.kind[issue];
-  const fit = { overhangMm: 0, nearestTableMm: 0, entirelyOffTables: false, offTableMm2: 0 };
+  const fit = {
+    overhangMm: 0,
+    overhangShownMm: 0,
+    nearestTableMm: 0,
+    entirelyOffTables: false,
+    offTableMm2: 0,
+  };
   switch (kind) {
     case TRACK_OPEN_END:
       return {
@@ -252,6 +298,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         placements,
         message: `Open end at ${at} on ${listed(names)}`,
         ...fit,
+        end: endPoint(rows, issue),
       };
     case TRACK_SIDING_END:
       return {
@@ -260,6 +307,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
         placements,
         message: `Dead-end siding at ${at} on ${listed(names)}`,
         ...fit,
+        end: endPoint(rows, issue),
       };
     case TRACK_UNJOINED_ENDS:
       return {
@@ -277,7 +325,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
         ...fit,
@@ -285,7 +333,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_LAID_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${rows.quantity[issue] ?? 0} × ${partNumber(rows.part[issue] ?? "")} ${rows.title[issue] ?? ""} laid as ${listed(names)}, ${UNVERIFIED_POSES}`,
         ...fit,
@@ -293,7 +341,7 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_UNIDENTIFIED:
       return {
         rule: "trackUnidentified",
-        severity: "warning",
+        severity: "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNCHECKED_ENDS}`,
         ...fit,
@@ -301,9 +349,18 @@ export function trackIssue(region: PlanRegion, rows: TrackIssueRows, issue: numb
     case TRACK_REVERSING:
       return {
         rule: "trackReversing",
-        severity: "warning",
+        severity: isolated ? "warning" : "error",
         placements,
         message: `Reversing loop through ${listed(names)}, ${at}`,
+        ...fit,
+        loop: { pieces: loopPieces(rows, issue), isolated },
+      };
+    case TRACK_MIXED_POWER:
+      return {
+        rule: "trackMixedPower",
+        severity: "warning",
+        placements,
+        message: `Powered and unpowered rails in one loop through ${listed(names)}, ${at}`,
         ...fit,
       };
     default:

@@ -2,7 +2,8 @@ import type { WorldBox } from "@brr/render";
 import {
   posedPartBoxes,
   posedSeatsStudAt,
-  writePosedBox,
+  writeFlatTopsAt,
+  writePosedWorldBox,
   type MutableWorldBox,
   type PlacedModel,
 } from "./placed-chunks.ts";
@@ -164,7 +165,7 @@ export class HeldSupport implements SupportModel {
     this.z = z;
     this.yLdu = yLdu;
     this.rot = rot;
-    writePosedBox(placeable.box, x, z, yLdu, rot, this.posed);
+    writePosedWorldBox(placeable.box, x, z, yLdu, rot, this.posed);
     return this;
   }
 
@@ -179,6 +180,10 @@ export class HeldSupport implements SupportModel {
       cellZ,
       baseLdu,
     );
+  }
+
+  flatTopsAt(baseLdu: number, out: number[]): void {
+    writeFlatTopsAt(this.placeable, this.x, this.z, this.rot, this.yLdu, baseLdu, out);
   }
 
   worldPartBoxes(): Float64Array {

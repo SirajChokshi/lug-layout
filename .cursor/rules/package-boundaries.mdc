@@ -19,27 +19,29 @@ L0 math
 
 | Package | May depend on |
 |---|---|
-| math | nothing |
-| schema | math, valibot |
+| math | nothing, except `crates/brick-math/constants.json`, the units and identification limit it shares with `brick-math` |
+| schema | math, valibot, and the shared constants tables at crate roots (`crates/*/constants.json`), which only it may import, apart from math's one table |
 | domain | math, schema |
 | catalog | math, schema, valibot, inversify |
 | render | math, schema, catalog, inversify. **Never domain**: client adapts domain data into render buffers. |
 | storage, rpc | schema, inversify |
 | sim | math, schema, domain |
-| import | math, schema, domain, catalog, compile-wasm |
+| import | math, schema, domain, catalog |
 | client | math, schema, domain, catalog, render, storage, rpc, inversify; **`import type` only** from sim and import |
 | workers/* | rpc, their engine (sim / import / later render) and its deps, inversify. `workers/import-worker` also depends on storage, for the shared IndexedDB asset cache that holds its library-bake and connector records. |
 | ui | client (interfaces, tokens, view models), `import type` from schema |
 | apps/web | ui, client, inversify, workers (only as `new Worker(new URL(..., import.meta.url), { type: "module" })`), engine-wasm (only as `new URL("@brr/engine-wasm/<file>.wasm", import.meta.url)`, passed to `mainThreadModules({ engine })`); `import type` from schema |
 | tools/asset-pipeline | math, schema, domain, catalog, valibot, brick-compile CLI. Nothing imports it. |
 | tools/e2e | math, schema, catalog, import, client, render, storage, test-fixtures, engine-wasm, inversify, valibot, Playwright, Vitest. A test-tooling composition root like apps/web: builds a `Container` from `mainThreadModules` with only boundary tokens rebound, and passes engine modules as `{ bytes }` from `engineModuleBytes`. Nothing imports it. |
-| engine-wasm | nothing: cargo builds it, and it holds no TypeScript. It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
+| engine-wasm | nothing: cargo builds it, and its only TypeScript is the build's publish step, on Node built-ins (`@brr/config` as dev tooling). It sits below every layer, and an access rule keeps it out of the rest: only apps/web, tools/e2e and test-fixtures import it (dependency-cruiser `engine-wasm-only-from-roots-and-fixtures`). |
 | test-fixtures | engine-wasm and Node built-ins. Imported only by tests (as a devDependency) and tools/e2e. |
+| config | Node built-ins and Vitest. Every package's tsconfig extends its presets. Its runtime exports, `vitest-preset` and `allocation`, are imported only by Vitest configs, tests and benches (as a devDependency), never by production code. |
 | apps/catalog-api | schema and valibot only (`@brr/config`, wrangler and `@cloudflare/workers-types` as dev tooling). Nothing imports it. |
 | tools/oxlint-plugin | `@oxlint/plugins` only. Loaded by `.oxlintrc.json`, never imported by code. |
 | tools/wasi-test-runner | Node built-ins only (`@brr/config` as dev tooling). Run by `pnpm test:wasm`, never imported by code. |
+| tools/rust-comment-check, tools/rust-boundary-check | Node built-ins only (`@brr/config` as dev tooling), each importing only its own files (dependency-cruiser `rust-checks-use-only-node-built-ins`). Run by `pnpm lint:rust`, never imported by code. |
 
 - **Pure packages** (`math`, `schema`, `domain`, `sim`) use no DOM, `window`, three.js, IndexedDB, `Worker`, `fetch` or Inversify. They must run unchanged in Node.
 - Import other packages only through their `package.json` `exports` (`@brr/domain`), never `@brr/domain/src/...` or relative paths across packages.
-- `packages/compile-wasm` is generated output. Change `crates/brick-compile-wasm` instead.
+- `packages/engine-wasm/dist` is generated output: cargo builds it from `crates/brick-compile-wasm` and `crates/brick-layout-wasm`. Change those crates instead.
 - Every new edge must be declared in `package.json` deps (`workspace:*`), in tsconfig `references` once project references are in use, and in the boundary config once one is added (Turborepo `boundaries` or dependency-cruiser). If an edge isn't in the table above, don't add it. Ask.

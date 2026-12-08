@@ -1,0 +1,7 @@
+0 my-sign.ldr, a user's own shop sign of official parts: a 1 x 4 tile with two stickers from one sheet, and one more from the sheet the booth's sticker is on
+0 Name: my-sign.ldr
+0 Author: lug-layout tests
+1 15 0 0 0 1 0 0 0 1 0 0 0 1 2431.dat
+1 15 -20 -8 0 1 0 0 0 1 0 0 0 1 004283a.dat
+1 15 20 -8 0 1 0 0 0 1 0 0 0 1 004283b.dat
+1 15 0 -8 -20 1 0 0 0 1 0 0 0 1 003672b.dat

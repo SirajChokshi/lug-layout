@@ -2,13 +2,11 @@ import {
   HALF_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
   ZETA16_ORDER,
-  addZeta16,
   normalizeHeading16,
-  pose16,
   subtractZeta16,
-  zeta16,
+  writeZeta16Numbers,
+  zeta16StudsInto,
   type Pose16,
-  type Zeta16,
 } from "@brr/math";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
 import type { ClosureResult } from "./closure.ts";
@@ -33,6 +31,7 @@ import {
 } from "./stroke-path.ts";
 import {
   NO_OBSTACLE,
+  ObstacleSkips,
   RUN_CROSSING,
   poseLdu,
   studlessTopBlocker,
@@ -41,15 +40,13 @@ import {
 import { advance, type TrackMove } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 
-function wholeZeta16(coefficients: Float64Array): Zeta16 {
-  return zeta16(Array.from(coefficients, (coefficient) => BigInt(coefficient)));
-}
-
 export type ClearedBlock = (
   blocker: number,
   move: TrackMove,
-  end: Pose16,
-) => ArrayLike<number> | null;
+  placementStuds: Float64Array,
+  heading: number,
+  skips: ObstacleSkips,
+) => boolean;
 
 export interface StrokeSite {
   readonly clearance: TrackClearance;
@@ -61,6 +58,11 @@ export interface StrokeSite {
 export interface StrokeGoal {
   readonly pose: Pose16;
   readonly owner: number;
+  readonly closesRun?: boolean;
+}
+
+function goalOwnerIn(goal: StrokeGoal, runMark: number): number {
+  return goal.closesRun ? runMark : goal.owner;
 }
 
 export interface StudlessScan {
@@ -84,6 +86,10 @@ export type StrokeJoin =
   | { readonly kind: "searching" };
 
 export type WholeClosure = (site: ClosureSite) => ClosureResult | null;
+
+export type SettledWholeClosure = (site: ClosureSite) => ClosureResult;
+
+export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching" }>;
 
 const SEARCHING: StrokeJoin = { kind: "searching" };
 
@@ -134,6 +140,12 @@ export class StrokeRouter {
   private lastScanMoves: ReadonlyArray<TrackMove> | null = null;
   private lastScanSite: StrokeSite | null = null;
   private lastScanGoalOwner = NO_OBSTACLE;
+  private lastScanClosesRun = false;
+  private readonly retryShift = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryConnector = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryScratch = new Float64Array(ZETA16_COEFFICIENT_COUNT);
+  private readonly retryStuds = new Float64Array(2);
+  private readonly retrySkips = new ObstacleSkips();
   private readonly windowLdu: number;
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
@@ -145,11 +157,26 @@ export class StrokeRouter {
     this.headingWeightLdu = HEADING_WEIGHT_PIECES_PER_RADIAN * outlines.maxLengthLdu;
   }
 
+  private placeRetried(start: Pose16, heading: number, move: TrackMove): number {
+    const entry = move.piece.connectors[move.from];
+    if (!entry) throw new RangeError(`${move.piece.id} has no connector ${move.from}`);
+    const placedHeading = normalizeHeading16(heading + HALF_TURN_16 - entry.heading);
+    const { coefficients, retryShift, retryConnector, retryScratch, retryStuds } = this;
+    if (!writeZeta16Numbers(entry.position, retryConnector, 0)) {
+      throw new RangeError(`${move.piece.id}'s connector ${move.from} is past exact numbers`);
+    }
+    for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) retryShift[k] = coefficients[k] ?? 0;
+    addRotated(retryConnector, placedHeading, retryShift, -1);
+    zeta16StudsInto(start.position, retryShift, retryScratch, retryStuds);
+    return placedHeading;
+  }
+
   follow(
     start: Pose16,
     stroke: StrokePath,
     site: StrokeSite,
     goal: StrokeGoal | null = null,
+    fromArcLdu = 0,
   ): FollowedRun {
     const { outlines, coefficients, next, stepLdu, chosenFrames, chosenProgress } = this;
     const { clearance } = site;
@@ -162,10 +189,10 @@ export class StrokeRouter {
     let heading = start.heading;
     let x = originX;
     let z = originZ;
-    let progress = this.progressOf(stroke, x, z, 0);
+    let progress = this.progressOf(stroke, x, z, fromArcLdu);
     let count = 0;
     chosenProgress[0] = progress;
-    let laidLdu = 0;
+    let laidLdu = Math.min(fromArcLdu, stroke.length);
     let blocked: TrackMove | null = null;
     let blocker = NO_OBSTACLE;
     let joined = false;
@@ -183,19 +210,29 @@ export class StrokeRouter {
         const lands =
           final !== null && nextHeading === finalHeading && sameCoefficients(next, final);
         const exceptA = count === 0 ? site.startOwner : mark + count - 1;
-        const exceptB = lands && goal ? goal.owner : NO_OBSTACLE;
+        const exceptB = lands && goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE;
         let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
         const cleared = site.cleared;
         if (hit !== NO_OBSTACLE && hit < mark && cleared) {
-          const end = pose16(addZeta16(start.position, wholeZeta16(coefficients)), heading);
-          const skipped: number[] = [];
-          for (
-            let skip = cleared(hit, frame.move, end);
-            skip !== null && hit !== NO_OBSTACLE;
-            skip = hit === NO_OBSTACLE || hit >= mark ? null : cleared(hit, frame.move, end)
+          const { retryStuds, retrySkips } = this;
+          const placedHeading = this.placeRetried(start, heading, frame.move);
+          retrySkips.clear();
+          while (
+            hit !== NO_OBSTACLE &&
+            hit < mark &&
+            cleared(hit, frame.move, retryStuds, placedHeading, retrySkips)
           ) {
-            for (let k = 0; k < skip.length; k++) skipped.push(skip[k] ?? NO_OBSTACLE);
-            hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB, skipped);
+            hit = outlines.blocker(
+              clearance,
+              frame,
+              heading,
+              x,
+              z,
+              exceptA,
+              exceptB,
+              retrySkips.ids,
+              retrySkips.length,
+            );
           }
         }
         if (hit !== NO_OBSTACLE) {
@@ -264,6 +301,22 @@ export class StrokeRouter {
     return moves;
   }
 
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: SettledWholeClosure,
+  ): SettledStrokeJoin;
+  join(
+    start: Pose16,
+    stroke: StrokePath,
+    followed: FollowedRun,
+    goal: StrokeGoal,
+    site: StrokeSite,
+    closeWhole: WholeClosure,
+  ): StrokeJoin;
   join(
     start: Pose16,
     stroke: StrokePath,
@@ -357,7 +410,13 @@ export class StrokeRouter {
           kit,
           from,
           goal.pose,
-          { clearance, support, outlines, startOwner: mark + k - 1, goalOwner: goal.owner },
+          {
+            clearance,
+            support,
+            outlines,
+            startOwner: mark + k - 1,
+            goalOwner: goalOwnerIn(goal, mark),
+          },
           maxPieces,
         );
         if (run) {
@@ -365,6 +424,7 @@ export class StrokeRouter {
         }
       }
       clearance.truncate(mark);
+      if (goal.closesRun) return { kind: "impossible" };
       const whole = closeWhole({
         clearance,
         support,
@@ -395,6 +455,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun = false,
   ): StudlessScan {
     const last = this.lastScan;
     if (
@@ -402,16 +463,18 @@ export class StrokeRouter {
       start === this.lastScanStart &&
       moves === this.lastScanMoves &&
       site === this.lastScanSite &&
-      goalOwner === this.lastScanGoalOwner
+      goalOwner === this.lastScanGoalOwner &&
+      closesRun === this.lastScanClosesRun
     ) {
       return last;
     }
-    const scan = this.scanStudless(start, moves, site, goalOwner);
+    const scan = this.scanStudless(start, moves, site, goalOwner, closesRun);
     this.lastScan = scan;
     this.lastScanStart = start;
     this.lastScanMoves = moves;
     this.lastScanSite = site;
     this.lastScanGoalOwner = goalOwner;
+    this.lastScanClosesRun = closesRun;
     return scan;
   }
 
@@ -420,6 +483,7 @@ export class StrokeRouter {
     moves: ReadonlyArray<TrackMove>,
     site: StrokeSite,
     goalOwner: number,
+    closesRun: boolean,
   ): StudlessScan {
     const { outlines } = this;
     const { clearance, support } = site;
@@ -439,7 +503,7 @@ export class StrokeRouter {
           at.x,
           at.z,
           i === 0 ? site.startOwner : mark + i - 1,
-          i === moves.length - 1 ? goalOwner : NO_OBSTACLE,
+          i === moves.length - 1 ? (closesRun ? mark : goalOwner) : NO_OBSTACLE,
         );
         if (top !== NO_OBSTACLE && !support.supported(frame, pose)) {
           return { supportedPieces: i, blocker: studlessTopBlocker(top) };

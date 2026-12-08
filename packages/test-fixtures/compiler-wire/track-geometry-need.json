@@ -1,0 +1,8 @@
+{
+  "reply": {"paths":["53401.dat","p/53401.dat","parts/53401.dat"],"status":"need"},
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"trackGeometry","query":{"op":"ends","parts":["53401"]}},
+    "segments": {}
+  }
+}

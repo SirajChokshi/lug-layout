@@ -3,9 +3,15 @@ import { CHUNK_LDU } from "./units.ts";
 
 const CHUNK_KEY_OFFSET = 2 ** 22;
 const CHUNK_KEY_STRIDE = 2 ** 23;
+const LDU_SCRATCH = new Float64Array(1);
+
+export function chunkOfAt(ldu: Float64Array, at: number): number {
+  return Math.floor((ldu[at] ?? 0) / CHUNK_LDU);
+}
 
 export function chunkOf(ldu: number): number {
-  return Math.floor(ldu / CHUNK_LDU);
+  LDU_SCRATCH[0] = ldu;
+  return chunkOfAt(LDU_SCRATCH, 0);
 }
 
 const MIN_CHUNK = chunkOf(LATTICE_LIMITS.INT32_MIN);

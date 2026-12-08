@@ -1,10 +1,7 @@
 use std::f64::consts::PI;
 
 use crate::end_faces::FaceEnd;
-use crate::end_rails::{
-    identify_end_rail, midpoint_of, rational_from_f64, EndFaceLine, EndRail, MeasuredRail,
-};
-use crate::exact_tree::{FlatPolygon, PlanPoint};
+use crate::end_rails::{identify_end_rail, rational_from_f64, EndRail, MeasuredRail};
 use crate::measured_curve::js_hypot;
 use crate::rail_scan::{
     rail_heads_at_end, rail_section, scan_line_along, RailHeads, RailSection, ScanLine,
@@ -14,7 +11,7 @@ use crate::track_ends::{
     LDU_PER_STUD,
 };
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, NoPath, RoutePose, Segment};
-use brick_math::exact::ExactRational;
+use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::trig::{cos, sin};
 use brick_math::zeta16::{
     conjugate, direction, js_round, normalize_heading, rotate, scale, step_radians, subtract,
@@ -52,7 +49,19 @@ pub enum Derivation {
         pivot_x: f64,
         pivot_z: f64,
         turn: i64,
+        line: usize,
+        text: String,
+        stated_in: Option<String>,
     },
+}
+
+#[derive(Clone, Debug)]
+pub struct RotationPoint {
+    pub x: f64,
+    pub z: f64,
+    pub line: usize,
+    pub text: String,
+    pub stated_in: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +80,8 @@ pub struct Connector {
     pub certified: bool,
     pub residual_ldu: f64,
     pub rail_part: Option<String>,
+    pub rail_color: Option<u32>,
+    pub unmeasured_rail_color: Option<Vec<Option<u32>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -197,9 +208,9 @@ pub fn signed_turn(heading: i64) -> i64 {
     }
 }
 
-fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
+pub fn help_rotation_point(source: &str) -> Option<RotationPoint> {
     const KEY: &str = "rotation point is at ";
-    for raw in source.split('\n') {
+    for (index, raw) in source.split('\n').enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
             continue;
@@ -220,13 +231,52 @@ fn help_rotation_point(source: &str) -> Option<(f64, f64)> {
         if x.is_empty() || y.is_empty() || z.is_empty() {
             continue;
         }
-        return Some((x.parse().unwrap_or(f64::NAN), z.parse().unwrap_or(f64::NAN)));
+        return Some(RotationPoint {
+            x: x.parse().unwrap_or(f64::NAN),
+            z: z.parse().unwrap_or(f64::NAN),
+            line: index + 1,
+            text: raw.trim().to_string(),
+            stated_in: None,
+        });
     }
     None
 }
 
-fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<ExactEnd> {
-    let (pivot_x, pivot_z) = help_rotation_point(source)?;
+pub struct HelpRotationCentre {
+    pub centre: [f64; 3],
+    pub line: usize,
+    pub text: String,
+}
+
+pub fn help_rotation_centre(source: &str) -> Option<HelpRotationCentre> {
+    const KEY: [&str; 2] = ["ROTATION", "CENTER"];
+    source.split('\n').enumerate().find_map(|(index, raw)| {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        if tokens.first() != Some(&"0") || tokens.get(1) != Some(&"!HELP") {
+            return None;
+        }
+        let at = tokens.windows(KEY.len()).position(|pair| pair == KEY)?;
+        let numbers: Vec<f64> = tokens
+            .get(at + KEY.len()..at + KEY.len() + 3)?
+            .iter()
+            .map(|token| token.parse::<f64>())
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some(HelpRotationCentre {
+            centre: [numbers[0], numbers[1], numbers[2]],
+            line: index + 1,
+            text: raw.trim().to_string(),
+        })
+    })
+}
+
+fn arc_from_help(
+    rotation: Option<&RotationPoint>,
+    ends: &[EndPose],
+    exit: &RelativeEnd,
+) -> Option<ExactEnd> {
+    let rotation = rotation?;
+    let (pivot_x, pivot_z) = (rotation.x, rotation.z);
     let heading = exit.heading_steps as i64;
     let turn = signed_turn(heading);
     if ends.len() != 2 || turn.abs() != 1 {
@@ -251,18 +301,21 @@ fn arc_from_help(source: &str, ends: &[EndPose], exit: &RelativeEnd) -> Option<E
         residual_ldu: residual_ldu(&position, exit),
         position,
         heading,
-        certified: false,
+        certified: rotation.stated_in.is_none(),
         derivation: Derivation::ArcFromHelp {
             radius_studs,
             pivot_x,
             pivot_z,
             turn,
+            line: rotation.line,
+            text: rotation.text.clone(),
+            stated_in: rotation.stated_in.clone(),
         },
     })
 }
 
 fn exact_end(
-    source: &str,
+    rotation: Option<&RotationPoint>,
     ends: &[EndPose],
     end: &RelativeEnd,
     index: usize,
@@ -287,7 +340,7 @@ fn exact_end(
             residual_ldu: 0.0,
         });
     }
-    arc_from_help(source, ends, end).ok_or_else(|| {
+    arc_from_help(rotation, ends, end).ok_or_else(|| {
         format!(
             "track end {index} ({}) has no certified or derivable pose",
             end.marker
@@ -397,7 +450,7 @@ pub fn no_path_message(label: &str, failure: &NoPath) -> String {
             .map(|(family, coverage)| format!(
                 "{} {:.3}",
                 family.name(),
-                crate::exact_tree::rational_to_f64(coverage)
+                brick_ldraw::exact_tree::rational_to_f64(coverage)
             ))
             .collect::<Vec<_>>()
             .join(", ")
@@ -406,18 +459,19 @@ pub fn no_path_message(label: &str, failure: &NoPath) -> String {
 
 pub fn build_track_piece(
     part: &str,
-    source: &str,
+    rotation: Option<&RotationPoint>,
     title: &str,
     face_ends: &[FaceEnd],
     flat: &[FlatPolygon],
     rails: &[MeasuredRail],
+    contacts: &[u32],
 ) -> Result<BuiltPiece, String> {
     let ends: Vec<EndPose> = face_ends.iter().map(EndPose::from).collect();
     let relative = relative_to_entry(&ends);
     let measured = relative
         .iter()
         .enumerate()
-        .map(|(index, end)| exact_end(source, &ends, end, index))
+        .map(|(index, end)| exact_end(rotation, &ends, end, index))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{part}: {e}"))?;
     let order = order_connectors(&measured);
@@ -433,22 +487,14 @@ pub fn build_track_piece(
         .iter()
         .zip(&order)
         .map(|(end, &index)| {
-            end_scan_line(&frame, &end.position, end.heading, &face_ends[index].face)
+            end_scan_line(&frame, &end.position, end.heading, &face_ends[index].span)
         })
         .collect();
     let end_rails: Vec<EndRail> = order
         .iter()
         .map(|&index| {
             let found = &face_ends[index];
-            identify_end_rail(
-                flat,
-                &EndFaceLine {
-                    centre: midpoint_of(&found.face),
-                    outward: found.outward,
-                    extremes: found.face.clone(),
-                },
-                rails,
-            )
+            identify_end_rail(flat, &found.line(), rails, contacts)
         })
         .collect();
     let heads: RailHeads = rail_heads_at_end(flat, &scans[0])
@@ -460,7 +506,7 @@ pub fn build_track_piece(
     let reference = sections[0]
         .as_ref()
         .ok_or_else(|| format!("{part}: no rail pair at the reference end"))?;
-    let half_spacing = crate::exact_tree::rational_to_f64(&reference.rail_half_spacing);
+    let half_spacing = brick_ldraw::exact_tree::rational_to_f64(&reference.rail_half_spacing);
     let to_part = |point: FloatPoint| to_part_frame(&frame, point);
     let fitted = routes
         .iter()
@@ -495,6 +541,8 @@ pub fn build_track_piece(
             certified: if index == 0 { certified } else { end.certified },
             residual_ldu: end.residual_ldu,
             rail_part: rail.rail_part.clone(),
+            rail_color: rail.color,
+            unmeasured_rail_color: rail.unmeasured_color.clone(),
         })
         .collect();
     let checks = order
@@ -519,11 +567,4 @@ pub fn build_track_piece(
         rail_top_y: heads.top_y.canonical(),
         checks,
     })
-}
-
-pub fn exact_rational_text(value: &ExactRational) -> (String, String) {
-    (
-        value.numerator().to_string(),
-        value.denominator().to_string(),
-    )
 }

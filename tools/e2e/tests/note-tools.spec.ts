@@ -1,14 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFile, writeFile } from "node:fs/promises";
-import {
-  noteShardEntry,
-  readWorldArchive,
-  worldArchiveFiles,
-  worldHeader,
-  worldManifest,
-  type LayerRecordV2,
-} from "@brr/schema/world";
-import { readZip, writeStoredZip } from "@brr/storage/zip";
+import { writeFile } from "node:fs/promises";
 import { EditorPage, type LatticePoint } from "./editor-page.ts";
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
@@ -22,14 +13,6 @@ const USER_KIOSK = [
   "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3001.dat",
   "",
 ].join("\n");
-const NOTES_LAYER: LayerRecordV2 = {
-  id: 1,
-  name: "Notes",
-  kind: "notes",
-  visible: true,
-  locked: false,
-  opacity: 100,
-};
 const NUDGES = 5;
 const STUD_LDU = 20;
 
@@ -51,44 +34,6 @@ async function noteRows(page: Page): Promise<ReadonlyArray<NoteRow>> {
   return rows.filter((row): row is NoteRow => typeof row === "object" && row !== null);
 }
 
-async function giveWorldANotesLayer(page: Page): Promise<void> {
-  const menu = page.locator(".world-menu > summary");
-  await menu.click();
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export .brr.zip" }).click();
-  const exported = test.info().outputPath("exported.brr.zip");
-  await (await download).saveAs(exported);
-  const zip = await readZip(new Uint8Array(await readFile(exported)));
-  if (!zip.ok) throw new Error("the exported world isn't a zip");
-  const texts = new Map(
-    [...zip.value].map(([name, bytes]) => [name, new TextDecoder().decode(bytes)]),
-  );
-  const archive = readWorldArchive(texts);
-  if (!archive.ok) throw new Error("the exported world doesn't read back");
-  const { manifest, shards, notes, credits } = archive.value;
-  const header = { ...worldHeader(manifest), layers: [...manifest.layers, NOTES_LAYER] };
-  const files = worldArchiveFiles({
-    manifest: worldManifest(header, manifest.shards, notes.map(noteShardEntry)),
-    shards,
-    notes,
-    credits,
-  });
-  const withLayer = test.info().outputPath("with-notes-layer.brr.zip");
-  await writeFile(
-    withLayer,
-    writeStoredZip(
-      files.map(({ name, text }) => ({ name, bytes: new TextEncoder().encode(text) })),
-    ),
-  );
-  const root = page.locator(".editor");
-  const exportedWorld = (await root.getAttribute("data-world")) ?? "";
-  await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(withLayer);
-  await expect(root).not.toHaveAttribute("data-world", exportedWorld);
-  await page.locator('.welcome [data-action="start-empty"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0);
-  await menu.click();
-}
-
 async function chooseFromToolbar(page: Page, name: string, tip: string): Promise<void> {
   const button = page.getByRole("toolbar").getByRole("button", { name, exact: true });
   await button.hover();
@@ -101,14 +46,13 @@ async function clickCorners(editor: EditorPage, corners: ReadonlyArray<LatticePo
   for (const corner of corners) await editor.clickAt(corner);
 }
 
-test("zone, label and ruler tools draw notes through the UI in 3D and the 2D plan, and a ruler drawn onto a user's own model follows it", async ({
+test("zone, label and ruler tools draw notes through the UI in 3D and the 2D plan of a fresh world, and a ruler drawn onto a user's own model follows it", async ({
   page,
 }) => {
   const kioskFile = test.info().outputPath(KIOSK_FILE);
   await writeFile(kioskFile, USER_KIOSK);
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
-  await giveWorldANotesLayer(page);
   const kiosk = await editor.importModel(kioskFile);
   expect(kiosk.status, kiosk.text).toBe("placeable");
   await editor.placeAt(kiosk.item, { x: 0, z: 0 });

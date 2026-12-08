@@ -19,14 +19,14 @@ import {
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { SOURCE_SHADOW, STATUS_VERIFIED } from "./connector-table.ts";
 import { checkPose } from "./lattice-frame.ts";
-import type { PartnerNamingFinder } from "./mate-finder.ts";
+import type { PartNamingFinder } from "./mate-finder.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
 import { NO_SHAPE, type MateReport } from "./mate-report.ts";
 import { WORLD_TRACK_RUN, type ModelConnectors } from "./model-connectors.ts";
 
 const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
 const AT_THE_END: ReadonlyArray<NetworkPieceEnd> = [{ pose: POSE16_IDENTITY, risePlates: 0 }];
-const FIRST_RUN_FRAME = 0x40000000;
+const FIRST_RUN_FRAME = 0x20000000;
 
 function pieceEnds(model: ModelConnectors, k: number): ReadonlyArray<NetworkPieceEnd> {
   const pieces = model.trackPieces;
@@ -132,8 +132,8 @@ function heldEndsOf(model: ModelConnectors): ReadonlyArray<NetworkHeldEnd> {
   return ends;
 }
 
-export class TrackEndFinder implements PartnerNamingFinder {
-  readonly namesPartners = true;
+export class TrackEndFinder implements PartNamingFinder {
+  readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
   private readonly heldEnds = new WeakMap<ModelConnectors, ReadonlyArray<NetworkHeldEnd>>();
   private readonly mated = new NetworkMates();
@@ -166,7 +166,17 @@ export class TrackEndFinder implements PartnerNamingFinder {
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
     if (!onNetworkLattice(pose) || membersOf(model) === 0) return;
-    if (this.network.removeOwner(owner) !== membersOf(model)) {
+    this.unlist(model, owner, this.network.removeOwner(owner));
+  }
+
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
+    checkPose(pose);
+    if (!onNetworkLattice(pose) || membersOf(model) === 0) return;
+    this.unlist(model, owner, this.network.withdrawOwner(owner));
+  }
+
+  private unlist(model: ModelConnectors, owner: number, removed: number): void {
+    if (removed !== membersOf(model)) {
       throw new RangeError(`placement ${owner} has no placed track ends to remove`);
     }
     const mine = this.byModel.get(model);
@@ -186,6 +196,10 @@ export class TrackEndFinder implements PartnerNamingFinder {
   }
 
   placedChanged(): void {}
+
+  reach(): number {
+    return 0;
+  }
 
   pinModels(): void {}
 

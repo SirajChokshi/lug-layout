@@ -2,6 +2,7 @@ use brick_plugin::{Described, Descriptor, Refusal, Sealed};
 
 use crate::bridge::Bridge;
 use crate::ids::PartKey;
+use crate::mating::{MatingRule, PoseLattice};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginRefusal(pub u32);
@@ -11,6 +12,14 @@ pub trait LayoutPlugin: Described {
     fn unload(&mut self, part: PartKey);
 
     fn bridge(&self) -> Option<&dyn Bridge> {
+        None
+    }
+
+    fn mating_rule(&self) -> Option<&dyn MatingRule> {
+        None
+    }
+
+    fn pose_lattice(&self) -> Option<&dyn PoseLattice> {
         None
     }
 }
@@ -46,12 +55,16 @@ impl LayoutPlugins {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &dyn LayoutPlugin> + '_ {
-        self.0.iter()
-    }
-
     pub fn descriptor(&self, index: usize) -> Option<Descriptor> {
         self.0.descriptors().nth(index)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (Descriptor, &dyn LayoutPlugin)> + '_ {
+        self.0.descriptors().zip(self.0.iter())
+    }
+
+    pub fn named(&self, id: &str) -> Option<&dyn LayoutPlugin> {
+        self.0.named(id)
     }
 
     pub fn admits(&self, id: &str, format: u32) -> Result<(), PluginLoadError> {

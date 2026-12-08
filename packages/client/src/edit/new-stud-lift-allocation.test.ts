@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -16,7 +17,6 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
-import { youngAllocatedBy } from "./young-allocation.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -40,9 +40,8 @@ const OFF_THE_PLATE_SEAMS_LDU = 100;
 const BARE_TABLE_LDU = 4000;
 const NEW_STUD_DX = [0, 20, 20, 0, -20, -20, -20, 0, 20];
 const NEW_STUD_DZ = [0, 0, 20, 20, 20, 0, -20, -20, -20];
-const NEW_STUD_WINDOWS = 5;
-const NEW_STUD_WARM_WINDOWS = 12;
 const NEW_STUD_WINDOW_MOVES = 450;
+const NEW_STUD_WINDOWS = { windowCalls: NEW_STUD_WINDOW_MOVES, warmWindows: 12, windows: 5 };
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -65,9 +64,13 @@ class AimedBackend implements ISceneBackend {
       adapter: "none",
       backgroundSrgb: 0,
       look: NO_LOOK,
+      shadows: false,
     };
   }
   setPalette(): void {}
+  setHoverBoxes(): void {}
+  setShadows(): void {}
+  setEnvelope(): void {}
   addParts(): void {}
   setPartMeshes(): void {}
   setFarStuds(): void {}
@@ -99,6 +102,9 @@ class AimedBackend implements ISceneBackend {
     out[3] = 0;
     out[4] = -1;
     out[5] = 0;
+  }
+  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(0, 0, out);
   }
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -177,69 +183,58 @@ function medianOf(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
 
+function youngPerMove(windows: ReadonlyArray<HeapAllocation>): number {
+  return medianOf(windows.map(({ young }) => young)) / NEW_STUD_WINDOW_MOVES;
+}
+
 it("holds my own module on its own baseplate over a field of plates, lifting 4 of them at every new stud, without allocating more per pointer move than the same moves over the bare table", async () => {
   const { editor, backend } = await startEditor();
   for (const [x, z] of TABLE_QUARTERS) await place(editor, backend, BASEPLATE, x, z);
   const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
   await chosen(editor, module);
   const counted = { moves: 0, unsettled: 0, liftedPlates: 0 };
-  const newStudMovesAround = (x: number, z: number) => () => {
-    for (let move = 0; move < NEW_STUD_WINDOW_MOVES; move++) {
-      const step = move % NEW_STUD_DX.length;
+  const newStudMovesAround = (x: number, z: number) => {
+    let move = 0;
+    return () => {
+      const step = move++ % NEW_STUD_DX.length;
       backend.aim(x + (NEW_STUD_DX[step] ?? 0), z + (NEW_STUD_DZ[step] ?? 0));
       editor.pointerMove(0, 0);
       const placement = editor.snapshot().hover?.placement;
       counted.moves++;
       if (unsettled(placement)) counted.unsettled++;
       counted.liftedPlates += placement?.lifts.length ?? 0;
-    }
+    };
   };
-  const overPlates = newStudMovesAround(OFF_THE_PLATE_SEAMS_LDU, OFF_THE_PLATE_SEAMS_LDU);
-  const overBareTable = newStudMovesAround(BARE_TABLE_LDU, BARE_TABLE_LDU);
-  const lifting: number[] = [];
-  const bare: number[] = [];
-  const liftTallies: Array<{ unsettled: number; liftedPerMove: number }> = [];
-  const bareTallies: Array<{ unsettled: number; liftedPerMove: number }> = [];
-  const tally = (run: () => void, bytes: number[], tallies: typeof liftTallies) => {
+  const tallied = (run: () => void) => {
     counted.moves = 0;
     counted.unsettled = 0;
     counted.liftedPlates = 0;
-    bytes.push(youngAllocatedBy(run).bytes);
-    tallies.push({
-      unsettled: counted.unsettled,
-      liftedPerMove: counted.liftedPlates / counted.moves,
-    });
+    const windows = allocationWindows(run, NEW_STUD_WINDOWS);
+    return {
+      windows,
+      tally: { unsettled: counted.unsettled, liftedPerMove: counted.liftedPlates / counted.moves },
+    };
   };
   const clock = performance.now;
   const frozenAt = clock.call(performance);
   performance.now = () => frozenAt;
+  let lifting: ReturnType<typeof tallied>;
+  let bare: ReturnType<typeof tallied>;
   try {
-    for (let warm = 0; warm < NEW_STUD_WARM_WINDOWS; warm++) {
-      overPlates();
-      overBareTable();
-    }
-    for (let window = 0; window < NEW_STUD_WINDOWS; window++) {
-      tally(overPlates, lifting, liftTallies);
-      tally(overBareTable, bare, bareTallies);
-    }
+    lifting = tallied(newStudMovesAround(OFF_THE_PLATE_SEAMS_LDU, OFF_THE_PLATE_SEAMS_LDU));
+    bare = tallied(newStudMovesAround(BARE_TABLE_LDU, BARE_TABLE_LDU));
   } finally {
     performance.now = clock;
   }
-  const apart = (medianOf(lifting) - medianOf(bare)) / NEW_STUD_WINDOW_MOVES;
+  const apart = youngPerMove(lifting.windows) - youngPerMove(bare.windows);
 
   expect({
     wholeBytesPerMoveOverBareTable: Math.max(0, Math.floor(apart)),
-    overPlates: liftTallies,
-    overBareTable: bareTallies,
+    overPlates: lifting.tally,
+    overBareTable: bare.tally,
   }).toEqual({
     wholeBytesPerMoveOverBareTable: 0,
-    overPlates: Array.from({ length: NEW_STUD_WINDOWS }, () => ({
-      unsettled: 0,
-      liftedPerMove: 4,
-    })),
-    overBareTable: Array.from({ length: NEW_STUD_WINDOWS }, () => ({
-      unsettled: 0,
-      liftedPerMove: 0,
-    })),
+    overPlates: { unsettled: 0, liftedPerMove: 4 },
+    overBareTable: { unsettled: 0, liftedPerMove: 0 },
   });
 }, 120_000);

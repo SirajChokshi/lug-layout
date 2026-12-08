@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 
 const ENGINE_MODULE_FILES = {
   layout: "brick-layout.wasm",
+  compiler: "brick-compile.wasm",
 } as const;
 
 export type EngineModuleName = keyof typeof ENGINE_MODULE_FILES;

@@ -5,8 +5,9 @@ use crate::face::{Face, Gender};
 use crate::ids::{ConnectorId, PlacementId};
 use crate::pose::LatticePose;
 use crate::shapes::ShapeId;
+use crate::units::CHUNK_LDU;
 
-const CELL_PLAN: i32 = 640;
+const CELL_PLAN: i32 = CHUNK_LDU;
 const CELL_HEIGHT: i32 = 384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -32,16 +33,16 @@ pub struct PlacedFace {
 }
 
 impl PlacedFace {
-    pub fn posed(placement: PlacementId, pose: LatticePose, face: &Face) -> PlacedFace {
-        let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]));
-        PlacedFace {
+    pub fn posed(placement: PlacementId, pose: LatticePose, face: &Face) -> Option<PlacedFace> {
+        let (x, y, z) = pose.place((face.origin[0], face.origin[1], face.origin[2]))?;
+        Some(PlacedFace {
             placement,
             connector: face.connector,
             gender: face.gender,
             axis: face.axis.turned(pose.turn),
             origin: [x, y, z],
             shape: face.shape,
-        }
+        })
     }
 }
 
@@ -63,10 +64,16 @@ pub struct PlacedConnectors {
 }
 
 impl PlacedConnectors {
-    pub fn insert(&mut self, placement: PlacementId, pose: LatticePose, faces: &[Face]) {
-        let mut slots = Vec::with_capacity(faces.len());
-        for face in faces {
-            let placed = PlacedFace::posed(placement, pose, face);
+    pub fn insert(&mut self, placement: PlacementId, pose: LatticePose, faces: &[Face]) -> bool {
+        let Some(posed) = faces
+            .iter()
+            .map(|face| PlacedFace::posed(placement, pose, face))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        let mut slots = Vec::with_capacity(posed.len());
+        for placed in posed {
             let slot = match self.free.pop() {
                 Some(slot) => {
                     self.faces[slot as usize] = placed;
@@ -86,6 +93,7 @@ impl PlacedConnectors {
             slots.push(slot);
         }
         self.of_placement.insert(placement, slots);
+        true
     }
 
     pub fn remove(&mut self, placement: PlacementId) -> bool {
@@ -149,6 +157,7 @@ impl PlacedConnectors {
 mod tests {
     use super::*;
     use crate::turn::QuarterTurn;
+    use crate::units::STUD_LDU;
 
     struct Seeded(u64);
 
@@ -197,8 +206,8 @@ mod tests {
             } else {
                 let placement = PlacementId(step);
                 let pose = LatticePose::new(
-                    random.next(200) * 20 - 2000,
-                    random.next(200) * 20 - 2000,
+                    random.next(200) * STUD_LDU - 2000,
+                    random.next(200) * STUD_LDU - 2000,
                     random.next(20) - 5,
                     QuarterTurn::ALL[random.next(4) as usize],
                 );

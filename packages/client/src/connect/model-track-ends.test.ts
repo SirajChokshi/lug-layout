@@ -4,7 +4,7 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
+import { LayerTable, MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   STUD_LDU,
@@ -95,7 +95,7 @@ function asModel(drawing: TrackDrawing): TrackInstances {
     (_, p) => drawing.footprintAt(p).key.chunkKey,
   );
   for (const key of new Set(keys)) {
-    const chunk = drawing.chunkInstances(key);
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
     if (!chunk) continue;
     for (let i = 0; i < chunk.count; i++) {
       const m = Array.from(

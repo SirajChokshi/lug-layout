@@ -17,20 +17,29 @@ import {
   effectiveVehicle,
   parseRunningGearOverride,
   toModelFrame,
+  vehicleInstances,
 } from "./override.ts";
 import {
   RUNNING_GEAR_OVERRIDE_VERSION,
+  type BogieOverride,
   type RunningGearOverride,
   type Vec3,
 } from "@brr/schema/bundle";
 import { IndexedDbRunningGearOverrideStore } from "./override-store.ts";
-import { instanceBoxes } from "./instance-boxes.ts";
+import {
+  CORNER_FLOATS,
+  instanceBoxes,
+  instanceCorners,
+  studPrimitiveBoxes,
+} from "./instance-boxes.ts";
 import { obsoleteMagnets } from "./obsolete-magnets.ts";
 import { exactLduText, RunningGearEditor, type GearModelSource } from "./running-gear-editor.ts";
 import { MemoryOverrideStore } from "./memory-override-store.test-support.ts";
+import { fixtureBundleLoader } from "../edit/fixture-model.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BAKED_GEAR_TIMEOUT_MS = 60_000;
+const PIVOT_SIDESTEP_LDU = 4;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -51,22 +60,52 @@ function bundleLoader() {
   return container.get(PART_BUNDLE_LOADER);
 }
 
-async function gearSource(name: string): Promise<GearModelSource> {
-  const loaded = await bundleLoader().loadModel("standard", name);
+async function gearSource(name: string, loader = bundleLoader()): Promise<GearModelSource> {
+  const loaded = await loader.loadModel("standard", name);
+  const studBoxes = studPrimitiveBoxes(await loader.loadStudPrimitives("standard"));
   return {
     name,
     sha256: loaded.entry.sha256,
     vehicles: loaded.model.vehicles,
     instanceBoxes: instanceBoxes(loaded.model, loaded.bundle),
+    instanceCorners: instanceCorners(loaded.model, loaded.bundle, studBoxes),
     obsoleteMagnets: obsoleteMagnets(loaded.model, loaded.bundle),
   };
 }
 
-async function gp38(): Promise<{ vehicle: PartVehicle; sha256: string; boxes: Float64Array }> {
+async function gp38(): Promise<{
+  vehicle: PartVehicle;
+  sha256: string;
+  boxes: Float64Array;
+  corners: Float64Array;
+}> {
   const source = await gearSource("10133-1");
   const vehicle = source.vehicles[0];
   if (!vehicle) throw new Error("10133-1 has no vehicle");
-  return { vehicle, sha256: source.sha256, boxes: source.instanceBoxes };
+  return {
+    vehicle,
+    sha256: source.sha256,
+    boxes: source.instanceBoxes,
+    corners: source.instanceCorners,
+  };
+}
+
+function extentAlong(
+  vehicle: PartVehicle,
+  corners: Float64Array,
+  members: ReadonlyArray<number>,
+): readonly [number, number] {
+  const cos = Math.cos(vehicle.yaw);
+  const sin = Math.sin(vehicle.yaw);
+  const along = members.flatMap((instance) =>
+    Array.from({ length: CORNER_FLOATS / 3 }, (_, corner) => {
+      const at = instance * CORNER_FLOATS + corner * 3;
+      const x = (corners[at] ?? 0) - vehicle.origin[0];
+      const z = (corners[at + 2] ?? 0) - vehicle.origin[1];
+      return x * cos + z * sin;
+    }),
+  );
+  return [Math.max(...along), Math.min(...along)];
 }
 
 function frontFace(vehicle: PartVehicle): { instance: number; x: number; z: number } {
@@ -85,9 +124,55 @@ function typed(value: number): number {
   return Number(exactLduText(value));
 }
 
+async function turnedFrame(source: GearModelSource) {
+  const vehicle = source.vehicles[0];
+  if (!vehicle) throw new Error(`${source.name} has no vehicle`);
+  const [front, rear] = detectedBogies(vehicle);
+  if (!front || !rear) throw new Error(`${source.name} rides on two bogies`);
+  const turned = [
+    { ...front, pivot: [front.pivot[0], front.pivot[1], front.pivot[2] + PIVOT_SIDESTEP_LDU] },
+    rear,
+  ] satisfies ReadonlyArray<BogieOverride>;
+  const override = { vehicle: 0, bogies: turned };
+  const { instanceBoxes: boxes, instanceCorners: corners } = source;
+  const result = effectiveVehicle(vehicle, override, boxes, corners);
+  const plain = effectiveVehicle({ ...vehicle, frontCoupler: null }, override, boxes, corners);
+  const effective = result.vehicle;
+  const spaced = plain.vehicle;
+  if (!effective || !spaced)
+    throw new Error(`the override was refused: ${result.issues.join("; ")}`);
+  const [trueFront, trueRear] = extentAlong(effective, corners, vehicleInstances(vehicle));
+  return {
+    turned: effective.yaw !== vehicle.yaw,
+    ends: effective.ends,
+    trueEnds: [trueFront, trueRear],
+    lengthGain: trueFront - trueRear - ((vehicle.ends?.[0] ?? 0) - (vehicle.ends?.[1] ?? 0)),
+    plainNosedLength: vehicleSpec(spaced, false).lengthLdu,
+    trueLength: trueFront - (spaced.rearCoupler?.face[0] ?? Number.NaN),
+  };
+}
+
+describe("Running gear overrides that turn a vehicle's frame", () => {
+  it.each([
+    ["10133-1", () => gearSource("10133-1")],
+    ["a user's own flatbed wagon", () => gearSource("my-flatbed-wagon", fixtureBundleLoader())],
+  ])(
+    "measures the length of %s from every corner of its parts when an override turns its frame, and spaces it by that length with a plain nose",
+    async (_, load) => {
+      const measured = await turnedFrame(await load());
+
+      expect(measured.turned).toBe(true);
+      expect(measured.ends?.[0]).toBeCloseTo(measured.trueEnds[0] ?? Number.NaN, 9);
+      expect(measured.ends?.[1]).toBeCloseTo(measured.trueEnds[1] ?? Number.NaN, 9);
+      expect(measured.lengthGain).toBeGreaterThan(0);
+      expect(measured.plainNosedLength).toBeCloseTo(measured.trueLength, 9);
+    },
+  );
+});
+
 describe("Running gear overrides on 10133-1", () => {
   it("moves a bogie-mounted coupling to the body, and a coupling face, as the override says", async () => {
-    const { vehicle, sha256, boxes } = await gp38();
+    const { vehicle, sha256, boxes, corners } = await gp38();
     const front = vehicle.frontCoupler;
     if (!front || front.bogie === null)
       throw new Error("10133-1's front coupler hangs from a bogie");
@@ -105,7 +190,7 @@ describe("Running gear overrides on 10133-1", () => {
     };
     const restored = parseRunningGearOverride(JSON.parse(JSON.stringify(override)));
     expect(restored).toEqual(override);
-    const result = effectiveVehicle(vehicle, restored?.vehicles[0], boxes);
+    const result = effectiveVehicle(vehicle, restored?.vehicles[0], boxes, corners);
     expect(result.issues).toEqual([]);
     const effective = result.vehicle;
     if (!effective) throw new Error("override was rejected");
@@ -119,7 +204,7 @@ describe("Running gear overrides on 10133-1", () => {
   });
 
   it("refuses running gear that can't run and says why, instead of guessing", async () => {
-    const { vehicle, sha256, boxes } = await gp38();
+    const { vehicle, sha256, boxes, corners } = await gp38();
     const [first, second] = detectedBogies(vehicle);
     if (!first || !second) throw new Error("10133-1 has two bogies");
     const front = frontFace(vehicle);
@@ -168,7 +253,7 @@ describe("Running gear overrides on 10133-1", () => {
       ],
     ];
     for (const [, override, reasons] of refusals) {
-      const result = effectiveVehicle(vehicle, override, boxes);
+      const result = effectiveVehicle(vehicle, override, boxes, corners);
       expect(result.vehicle).toBeNull();
       expect(result.issues).toHaveLength(reasons.length);
       reasons.forEach((reason, i) => expect(result.issues[i]).toMatch(reason));
@@ -195,6 +280,7 @@ describe("Running gear overrides on 10133-1", () => {
             vehicle,
             { vehicle: v, bogies: detectedBogies(vehicle), couplers },
             source.instanceBoxes,
+            source.instanceCorners,
           );
           expect({ name, v, issues: result.issues }).toEqual({ name, v, issues: [] });
         });

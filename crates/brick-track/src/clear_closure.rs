@@ -8,6 +8,7 @@ use crate::polygon::{boxes_overlap, plane_hypot, polygons_overlap};
 
 const TABLE_DEPTH: u32 = 7;
 const SEARCH_NODES: u32 = 4096;
+const SUPPORT_QUESTION_WORK: usize = 1;
 const DETOUR_PIECES: f64 = 3.0 * HEADINGS as f64;
 const BOUND_SLACK: f64 = 1e-9;
 const PIECE_COST: f64 = 1e6;
@@ -754,10 +755,13 @@ impl ClearClosure {
         kit: &KitFrames,
         clearance: &Clearance,
         studless_tops: &Clearance,
-        mut budget: u32,
+        budget: &mut u32,
     ) -> Step {
         if let Some(query) = self.asked {
             return Step::NeedSupport(query);
+        }
+        if *budget == 0 && !matches!(self.phase, Phase::Done(_)) {
+            return Step::Pending;
         }
         let site = Site {
             kit,
@@ -770,7 +774,7 @@ impl ClearClosure {
         let (phase, step) = match phase {
             Phase::Done(outcome) => (Phase::Done(outcome.clone()), Step::Done(outcome)),
             Phase::Prepare(mut preparing) => {
-                match prepare(&site, &self.algebraic, &mut preparing, &mut budget) {
+                match prepare(&site, &self.algebraic, &mut preparing, budget) {
                     Err(Halt::Need(query)) => (Phase::Prepare(preparing), Step::NeedSupport(query)),
                     Err(Halt::Refused(error)) => {
                         let outcome = Outcome::Refused(error);
@@ -787,16 +791,17 @@ impl ClearClosure {
                             .map_or(f64::INFINITY, |incumbent| incumbent.cost);
                         let search =
                             Box::new(Search::new(&site, self.algebraic.fewest_pieces, ceiling));
-                        search_step(&site, prepared, search, &mut budget, &mut self.expanded)
+                        search_step(&site, prepared, search, budget, &mut self.expanded)
                     }
                 }
             }
             Phase::Searching(prepared, search) => {
-                search_step(&site, prepared, search, &mut budget, &mut self.expanded)
+                search_step(&site, prepared, search, budget, &mut self.expanded)
             }
         };
         if let Step::NeedSupport(query) = step {
             self.asked = Some(query);
+            spend(budget, SUPPORT_QUESTION_WORK);
         }
         self.phase = phase;
         step

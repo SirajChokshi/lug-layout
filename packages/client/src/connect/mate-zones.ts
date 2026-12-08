@@ -6,6 +6,7 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
+  GENDER_MALE,
   NO_INSTANCE,
   NO_OVERLAP,
   NO_PARTNER,
@@ -18,16 +19,15 @@ import {
   secondOtherAxis,
   technicItemsOverlap,
   technicScratch,
-  type CellVolumes,
   type LatticePose,
   type MateReport,
   type OverlapHit,
   type PairExcuse,
   type PosedTechnic,
   type TechnicSet,
-  type VolumeIndex,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import type { HeldCells, IBodyIndex, ZoneCovers } from "./body-index.ts";
 import { PART_BOX_FLOATS, posedBox, type PartBoxes } from "./part-boxes.ts";
 
 export interface PlacedParts {
@@ -38,6 +38,7 @@ export interface PlacedParts {
 
 const AXES = 3;
 const X = 0;
+const Y = 1;
 const Z = 2;
 const PARTNER = 0;
 const OWN = 1;
@@ -50,8 +51,20 @@ const WAIVED = 7;
 const WAIVER = 8;
 const ZONE_INTS = WAIVER + TECHNIC_WAIVER_INTS;
 const DEFERRED_INTS = 4;
+const NOT_A_RISING_JOINT = 0;
+const HELD_SIDE_MALE = 1;
+const PLACED_SIDE_MALE = 2;
+const SPAN_FROM = 0;
+const SPAN_TO = 1;
+const PEG_X0 = 2;
+const PEG_Z0 = 3;
+const PEG_X1 = 4;
+const PEG_Z1 = 5;
+const JOINT_FLOATS = 6;
 const INITIAL_ZONES = 16;
 const NO_ZONE = -1;
+const COVER_INTS = 5;
+const NO_COVERS = new Int32Array(0);
 
 function intersect(a: Float64Array, b: Float64Array, out: Float64Array): boolean {
   for (let k = 0; k < AXES; k++) {
@@ -86,7 +99,8 @@ export function copyBlocker(owner: number, from: OverlapHit, to: OverlapHit): vo
   to.candidateTopLdu = from.candidateTopLdu;
 }
 
-export class MateZones implements PairExcuse {
+export class MateZones implements PairExcuse, ZoneCovers {
+  private coverWords = new Int32Array(0);
   private zones = 0;
   private zoneInts = new Int32Array(INITIAL_ZONES * ZONE_INTS);
   private zoneBoxes = new Float64Array(INITIAL_ZONES * PART_BOX_FLOATS);
@@ -94,13 +108,13 @@ export class MateZones implements PairExcuse {
   private deferredInts = new Int32Array(INITIAL_ZONES * DEFERRED_INTS);
   private waivers = new Int32Array(INITIAL_ZONES * TECHNIC_WAIVER_INTS);
   private zoneOfJoint = new Int32Array(INITIAL_ZONES);
+  private risingSide = new Uint8Array(INITIAL_ZONES);
+  private rising = new Float64Array(INITIAL_ZONES * JOINT_FLOATS);
   private readonly ownBox = new Float64Array(PART_BOX_FLOATS);
   private readonly theirBox = new Float64Array(PART_BOX_FLOATS);
   private readonly region = new Float64Array(PART_BOX_FLOATS);
   private readonly cylinder = new Float64Array(PART_BOX_FLOATS);
-  private boxes: PartBoxes | null = null;
   private technic: TechnicSet | null = null;
-  private pose: LatticePose | null = null;
   private placed: ReadonlyMap<number, PlacedParts> | null = null;
   private posedTechnic: PosedTechnic | null = null;
   private posedTechnicOf: TechnicSet | null = null;
@@ -130,9 +144,7 @@ export class MateZones implements PairExcuse {
     placed: ReadonlyMap<number, PlacedParts>,
   ): number {
     this.clear();
-    this.boxes = boxes;
     this.technic = technic;
-    this.pose = pose;
     this.placed = placed;
     this.reserveZones(report.count, report.jointCount);
     this.zoneOfJoint.fill(NO_ZONE, 0, report.jointCount);
@@ -189,7 +201,23 @@ export class MateZones implements PairExcuse {
     return true;
   }
 
-  firstOverlap(index: VolumeIndex, held: CellVolumes, out: OverlapHit): number {
+  coverRects(): Int32Array {
+    if (this.zones === 0) return NO_COVERS;
+    const words = this.zones * COVER_INTS;
+    if (this.coverWords.length < words) this.coverWords = new Int32Array(words);
+    for (let z = 0; z < this.zones; z++) {
+      const at = z * ZONE_INTS;
+      const to = z * COVER_INTS;
+      this.coverWords[to] = this.zoneInts[at + PARTNER] ?? 0;
+      this.coverWords[to + 1] = this.zoneInts[at + CELL_X0] ?? 0;
+      this.coverWords[to + 2] = this.zoneInts[at + CELL_Z0] ?? 0;
+      this.coverWords[to + 3] = this.zoneInts[at + CELL_X1] ?? 0;
+      this.coverWords[to + 4] = this.zoneInts[at + CELL_Z1] ?? 0;
+    }
+    return this.coverWords.subarray(0, words);
+  }
+
+  firstOverlap(index: IBodyIndex, held: HeldCells, out: OverlapHit): number {
     const placed = this.placed;
     if (!placed) return NO_OVERLAP;
     for (let d = 0; d < this.deferred; d++) {
@@ -199,7 +227,7 @@ export class MateZones implements PairExcuse {
       const cellZ = this.deferredInts[at + 2] ?? 0;
       const heldCell = this.deferredInts[at + 3] ?? 0;
       if (!placed.has(owner)) throw new RangeError(`placement ${owner} has volume but no parts`);
-      if (!index.firstUnexcusedOverlap(cellX, cellZ, held, heldCell, owner, this, out)) continue;
+      if (!index.firstUnexcusedOverlap(held, cellX, cellZ, heldCell, owner, this, out)) continue;
       out.cellX = cellX;
       out.cellZ = cellZ;
       return heldCell;
@@ -208,8 +236,8 @@ export class MateZones implements PairExcuse {
   }
 
   leastOverlapAt(
-    index: VolumeIndex,
-    held: CellVolumes,
+    index: IBodyIndex,
+    held: HeldCells,
     heldCell: number,
     ahead: OwnerOrder,
     out: OverlapHit,
@@ -219,7 +247,7 @@ export class MateZones implements PairExcuse {
       const owner = this.nextDeferredAhead(heldCell, out.owner, tested, ahead);
       if (owner === NO_PARTNER) return;
       if (
-        index.firstUnexcusedOverlap(out.cellX, out.cellZ, held, heldCell, owner, this, this.rival)
+        index.firstUnexcusedOverlap(held, out.cellX, out.cellZ, heldCell, owner, this, this.rival)
       ) {
         copyBlocker(owner, this.rival, out);
         return;
@@ -249,7 +277,17 @@ export class MateZones implements PairExcuse {
     this.cylinder[AXES + u] = atU + radius;
     this.cylinder[v] = atV - radius;
     this.cylinder[AXES + v] = atV + radius;
+    if (along === Y) {
+      this.toCellEdges(u);
+      this.toCellEdges(v);
+    }
     return intersect(this.region, this.cylinder, this.region);
+  }
+
+  private toCellEdges(across: number): void {
+    this.cylinder[across] = Math.floor((this.cylinder[across] ?? 0) / STUD_LDU) * STUD_LDU;
+    this.cylinder[AXES + across] =
+      Math.ceil((this.cylinder[AXES + across] ?? 0) / STUD_LDU) * STUD_LDU;
   }
 
   private addZone(
@@ -281,8 +319,52 @@ export class MateZones implements PairExcuse {
       ? Math.ceil((report.engagement[e + ENGAGED_TO] ?? 0) / SIXTEENTHS_PER_LDU)
       : 0;
     this.zoneBoxes.set(this.region, z * PART_BOX_FLOATS);
+    this.noteRisingJoint(z, engaged, report, k);
     this.coverCells(z);
     return z;
+  }
+
+  private noteRisingJoint(z: number, engaged: boolean, report: MateReport, k: number): void {
+    const e = k * ENGAGEMENT_FLOATS;
+    if (!engaged || report.engagement[e + ENGAGED_AXIS] !== Y) {
+      this.risingSide[z] = NOT_A_RISING_JOINT;
+      return;
+    }
+    this.risingSide[z] = report.gender[k] === GENDER_MALE ? HELD_SIDE_MALE : PLACED_SIDE_MALE;
+    const radius = (report.engagement[e + ENGAGED_RADIUS] ?? 0) / SIXTEENTHS_PER_LDU;
+    const atX = (report.engagement[e + ENGAGED_U] ?? 0) / SIXTEENTHS_PER_LDU;
+    const atZ = (report.engagement[e + ENGAGED_V] ?? 0) / SIXTEENTHS_PER_LDU;
+    const at = z * JOINT_FLOATS;
+    this.rising[at + SPAN_FROM] = (report.engagement[e + ENGAGED_FROM] ?? 0) / SIXTEENTHS_PER_LDU;
+    this.rising[at + SPAN_TO] = (report.engagement[e + ENGAGED_TO] ?? 0) / SIXTEENTHS_PER_LDU;
+    this.rising[at + PEG_X0] = atX - radius;
+    this.rising[at + PEG_Z0] = atZ - radius;
+    this.rising[at + PEG_X1] = atX + radius;
+    this.rising[at + PEG_Z1] = atZ + radius;
+  }
+
+  private besideRisingPeg(owner: number, own: number, theirs: number): boolean {
+    const region = this.region;
+    for (let z = 0; z < this.zones; z++) {
+      const at = z * ZONE_INTS;
+      if (this.zoneInts[at + PARTNER] !== owner) continue;
+      const side = this.risingSide[z];
+      const male =
+        (side === PLACED_SIDE_MALE && this.zoneInts[at + THEIRS] === theirs) ||
+        (side === HELD_SIDE_MALE && this.zoneInts[at + OWN] === own);
+      if (!male) continue;
+      const j = z * JOINT_FLOATS;
+      const withinSpan =
+        (region[Y] ?? 0) >= (this.rising[j + SPAN_FROM] ?? 0) &&
+        (region[AXES + Y] ?? 0) <= (this.rising[j + SPAN_TO] ?? 0);
+      const clearOfPeg =
+        (region[AXES + X] ?? 0) <= (this.rising[j + PEG_X0] ?? 0) ||
+        (region[X] ?? 0) >= (this.rising[j + PEG_X1] ?? 0) ||
+        (region[AXES + Z] ?? 0) <= (this.rising[j + PEG_Z0] ?? 0) ||
+        (region[Z] ?? 0) >= (this.rising[j + PEG_Z1] ?? 0);
+      if (withinSpan && clearOfPeg) return true;
+    }
+    return false;
   }
 
   private widenZone(z: number, report: MateReport, k: number): void {
@@ -349,7 +431,7 @@ export class MateZones implements PairExcuse {
       }
       waivers++;
     }
-    if (!mated) return false;
+    if (!mated) return this.besideRisingPeg(owner, own, theirs);
     const ownItem = this.technic?.itemOfInstance[own] ?? NO_TECHNIC_ITEM;
     const theirItem = other.technic.itemOfInstance[theirs] ?? NO_TECHNIC_ITEM;
     const posed = this.posedTechnic;
@@ -376,7 +458,7 @@ export class MateZones implements PairExcuse {
     return next;
   }
 
-  private defer(owner: number, cellX: number, cellZ: number, heldCell: number): void {
+  defer(owner: number, cellX: number, cellZ: number, heldCell: number): void {
     for (let d = 0; d < this.deferred; d++) {
       const at = d * DEFERRED_INTS;
       if (
@@ -399,6 +481,8 @@ export class MateZones implements PairExcuse {
     if (zones * ZONE_INTS <= this.zoneInts.length) return;
     this.zoneInts = new Int32Array(zones * ZONE_INTS);
     this.zoneBoxes = new Float64Array(zones * PART_BOX_FLOATS);
+    this.risingSide = new Uint8Array(zones);
+    this.rising = new Float64Array(zones * JOINT_FLOATS);
     this.waivers = new Int32Array(zones * TECHNIC_WAIVER_INTS);
   }
 

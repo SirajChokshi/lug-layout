@@ -1,4 +1,5 @@
-use brick_compile::connect::{Gender as SnapGender, MatingFace, TierRecord};
+use brick_connect::{Gender as SnapGender, MatingFace};
+use brick_extract::TierRecord;
 use brick_layout::connector_words::encode;
 use brick_layout::face::RecordFace;
 use brick_layout::{Axis, ConnectorId, Gender, Section, Shape};
@@ -33,12 +34,15 @@ fn record_face(connector: usize, face: &MatingFace) -> Option<RecordFace> {
     })
 }
 
-pub fn tier_words(record: &TierRecord) -> Vec<u32> {
-    let faces: Vec<RecordFace> = record
-        .faces
+pub fn face_words(faces: &[MatingFace]) -> Vec<u32> {
+    let kept: Vec<RecordFace> = faces
         .iter()
         .enumerate()
         .filter_map(|(connector, face)| record_face(connector, face))
         .collect();
-    encode(&faces)
+    encode(&kept)
+}
+
+pub fn tier_words(record: &TierRecord) -> Vec<u32> {
+    face_words(&record.faces)
 }

@@ -8,7 +8,7 @@ import {
   type UnreadRaw,
 } from "@brr/schema/bundle";
 
-export type RollingDiagnosticsSource = "bundle" | CompiledSource;
+type RollingDiagnosticsSource = "bundle" | CompiledSource;
 
 export interface DiagnosedPart {
   readonly partId: string;
@@ -41,7 +41,7 @@ export function diagnosedPart(
   return { ...part, status: "rows", rows };
 }
 
-export function rollingDiagnosticsMessage(part: PartRollingDiagnostics): string {
+function rollingDiagnosticsMessage(part: PartRollingDiagnostics): string {
   const bands = `${part.served.length} unread band${part.served.length === 1 ? "" : "s"}`;
   switch (part.status) {
     case "rows":
@@ -59,14 +59,14 @@ export function rollingDiagnosticsMessage(part: PartRollingDiagnostics): string 
   }
 }
 
-export interface RollingDiagnosticsRowView {
+interface RollingDiagnosticsRowView {
   readonly reason: string;
   readonly identified: string;
   readonly raw: string;
   readonly exact: string;
 }
 
-export interface RollingDiagnosticsPartView {
+interface RollingDiagnosticsPartView {
   readonly partId: string;
   readonly message: string;
   readonly rows: ReadonlyArray<RollingDiagnosticsRowView>;

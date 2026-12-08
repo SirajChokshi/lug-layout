@@ -15,6 +15,7 @@ import {
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
+const CPU_BACKED_2D: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 const MAP_PADDING_PX = 10;
 const MIN_SPAN_LDU = 2_560;
 const TRACK_STROKE = "#3b3f45";
@@ -60,6 +61,10 @@ function itemKind(item: CatalogItemView | undefined): ItemKind {
       throw new Error(`unhandled catalog kind ${String(unhandled)}`);
     }
   }
+}
+
+function hasArea(map: MapTransform): boolean {
+  return map.widthPx > 0 && map.heightPx > 0;
 }
 
 function fitTransform(
@@ -248,6 +253,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
   const { overview, placed, routes } = usePlanMap(editor, plans);
+  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
 
   const catalog = useMemo(
     () => new Map(snapshot.catalog.map((item) => [item.id, item])),
@@ -256,10 +262,10 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
+    const context = canvas?.getContext("2d", CPU_BACKED_2D);
     if (!canvas || !context) return;
     const layer = document.createElement("canvas");
-    const layerContext = layer.getContext("2d");
+    const layerContext = layer.getContext("2d", CPU_BACKED_2D);
     if (!layerContext) return;
     const footprint = new Float64Array(FOOTPRINT_FLOATS);
     const map: MapTransform = {
@@ -269,17 +275,26 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
       originX: Number.NaN,
       originZ: Number.NaN,
     };
+    let layerStale = true;
+    const layOut = (): boolean =>
+      fitTransform(
+        map,
+        overview.bounds,
+        footprint[FOOTPRINT_FLOATS - 2] ?? 0,
+        footprint[FOOTPRINT_FLOATS - 1] ?? 0,
+      );
     const fitCanvas = (): void => {
       const pixelRatio = window.devicePixelRatio;
       map.widthPx = canvas.clientWidth;
       map.heightPx = canvas.clientHeight;
-      map.scale = Number.NaN;
       canvas.width = Math.round(map.widthPx * pixelRatio);
       canvas.height = Math.round(map.heightPx * pixelRatio);
       layer.width = canvas.width;
       layer.height = canvas.height;
       layerContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
       context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      layerStale = true;
+      if (hasArea(map)) layOut();
     };
     const resizes = new ResizeObserver(fitCanvas);
     resizes.observe(canvas);
@@ -287,22 +302,21 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     let frame = 0;
     const draw = (): void => {
       frame = requestAnimationFrame(draw);
-      if (map.widthPx === 0 || map.heightPx === 0) return;
+      if (!hasArea(map)) return;
       const moved = camera.viewFootprint(footprint);
-      const relayout = fitTransform(
-        map,
-        overview.bounds,
-        footprint[FOOTPRINT_FLOATS - 2] ?? 0,
-        footprint[FOOTPRINT_FLOATS - 1] ?? 0,
-      );
+      const relayout = layOut() || layerStale;
       if (!relayout && !moved) return;
-      if (relayout) drawContent(layerContext, map, overview, plans.placements(), routes, catalog);
+      if (relayout) {
+        drawContent(layerContext, map, overview, plans.placements(), routes, catalog);
+        layerStale = false;
+      }
       context.clearRect(0, 0, map.widthPx, map.heightPx);
       context.drawImage(layer, 0, 0, map.widthPx, map.heightPx);
       drawView(context, map, footprint);
     };
     draw();
-    const toWorld = (event: PointerEvent): readonly [number, number] => {
+    const toWorld = (event: PointerEvent): readonly [number, number] | null => {
+      if (!hasArea(map)) return null;
       const rect = canvas.getBoundingClientRect();
       return [
         map.originX + (event.clientX - rect.left) / map.scale,
@@ -313,20 +327,24 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     let gestureLastScale = 1;
     const onPointerDown = (event: PointerEvent): void => {
       if (event.button !== 0) return;
+      const target = toWorld(event);
+      if (!target) return;
       dragging = event.pointerId;
       canvas.setPointerCapture(event.pointerId);
-      const [x, z] = toWorld(event);
-      camera.lookAt(x, z, true);
+      camera.setHeld(true);
+      camera.goTo(target[0], target[1], true);
     };
     const onPointerMove = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
-      const [x, z] = toWorld(event);
-      camera.lookAt(x, z, false);
+      const target = toWorld(event);
+      if (!target) return;
+      camera.lookAt(target[0], target[1], false);
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (dragging !== event.pointerId) return;
       dragging = null;
       canvas.releasePointerCapture(event.pointerId);
+      camera.setHeld(false);
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -354,6 +372,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     return () => {
       cancelAnimationFrame(frame);
       resizes.disconnect();
+      if (dragging !== null) camera.setHeld(false);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
@@ -373,7 +392,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     >
       <summary>
         <h2>Minimap</h2>
-        <span className="minimap-legend">{placed} placed</span>
+        <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
       <canvas ref={canvasRef} title="Click or drag to move the view" />
     </details>

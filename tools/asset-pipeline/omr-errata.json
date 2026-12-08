@@ -73,6 +73,1360 @@
         ],
         "summary": "In \"10185 - Second Floor\" every other brick of this wall is at z = 230: the course below (lines 3586 and 3587, whose studs it stands on), its own course (lines 3593 and 3645) and the course above (lines 3661, 3662 and 3671, which stand on its studs). At z = 232 the 1 x 8 brick is 2 LDU off those studs and hangs 2 LDU past the baseplate edge."
       }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 868,
+      "from": "1 80 20 8 0 0 0 -1 0 1 0 1 0 0 11253.dat",
+      "to": "1 179 20 8 0 0 0 -1 0 1 0 1 0 0 11253.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "11253",
+        "fromColor": 80,
+        "toColor": 179,
+        "quantity": 4,
+        "rows": [
+          "30387,11253,179,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 11253 4 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,11253,179,4,False. The file has ldraw:11253 in Metallic Silver (LDraw 80, Rebrickable 80) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 869,
+      "from": "1 80 -20 8 0 0 0 1 0 1 0 -1 0 0 11253.dat",
+      "to": "1 179 -20 8 0 0 0 1 0 1 0 -1 0 0 11253.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "11253",
+        "fromColor": 80,
+        "toColor": 179,
+        "quantity": 4,
+        "rows": [
+          "30387,11253,179,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 11253 4 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,11253,179,4,False. The file has ldraw:11253 in Metallic Silver (LDraw 80, Rebrickable 80) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2606,
+      "from": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 30041.dat",
+      "to": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 92107.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "fromPart": "30041",
+        "toPart": "92107",
+        "color": 71,
+        "relation": "alternate",
+        "quantity": 3,
+        "rows": [
+          "30387,92107,71,3,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 92107 3 times in Light Bluish Grey beyond what the file already has, in inventory_parts row 30387,92107,71,3,False, and no other part a file part of this colour could stand for. The file has ldraw:30041 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×3, which Rebrickable lists in no set or element. ldraw:92107 is its alternate in Rebrickable's part relationships, so this line places ldraw:92107."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3880,
+      "from": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 30041.dat",
+      "to": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 92107.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "fromPart": "30041",
+        "toPart": "92107",
+        "color": 71,
+        "relation": "alternate",
+        "quantity": 3,
+        "rows": [
+          "30387,92107,71,3,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 92107 3 times in Light Bluish Grey beyond what the file already has, in inventory_parts row 30387,92107,71,3,False, and no other part a file part of this colour could stand for. The file has ldraw:30041 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×3, which Rebrickable lists in no set or element. ldraw:92107 is its alternate in Rebrickable's part relationships, so this line places ldraw:92107."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4709,
+      "from": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 30041.dat",
+      "to": "1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 92107.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "fromPart": "30041",
+        "toPart": "92107",
+        "color": 71,
+        "relation": "alternate",
+        "quantity": 3,
+        "rows": [
+          "30387,92107,71,3,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 92107 3 times in Light Bluish Grey beyond what the file already has, in inventory_parts row 30387,92107,71,3,False, and no other part a file part of this colour could stand for. The file has ldraw:30041 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×3, which Rebrickable lists in no set or element. ldraw:92107 is its alternate in Rebrickable's part relationships, so this line places ldraw:92107."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2767,
+      "from": "1 84 350 -88 -390 1 0 0 0 1 0 0 0 1 2357.dat",
+      "to": "1 484 350 -88 -390 1 0 0 0 1 0 0 0 1 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2824,
+      "from": "1 84 350 -136 -390 1 0 0 0 1 0 0 0 1 2357.dat",
+      "to": "1 484 350 -136 -390 1 0 0 0 1 0 0 0 1 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2825,
+      "from": "1 84 350 -136 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "to": "1 484 350 -136 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2855,
+      "from": "1 84 350 -160 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "to": "1 484 350 -160 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3257,
+      "from": "1 84 0 0 0 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "to": "1 484 0 0 0 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4043,
+      "from": "1 84 350 -88 -389.992 1 0 0 0 1 0 0 0 1 2357.dat",
+      "to": "1 484 350 -88 -389.992 1 0 0 0 1 0 0 0 1 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4077,
+      "from": "1 84 350 -136 -389.985 1 0 0 0 1 0 0 0 1 2357.dat",
+      "to": "1 484 350 -136 -389.985 1 0 0 0 1 0 0 0 1 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4167,
+      "from": "1 84 350 -136 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "to": "1 484 350 -136 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4168,
+      "from": "1 84 350 -160 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "to": "1 484 350 -160 -250 0 0 1 0 1 0 -1 0 0 2357.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "2357",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 10,
+        "rows": [
+          "30387,2357,484,10,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 2357 10 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,2357,484,10,False. The file has ldraw:2357 in Medium Nougat (LDraw 84, Rebrickable 84) ×10, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3291,
+      "from": "1 86 30 -8 -10 1 0 0 0 1 0 0 0 1 98138p87.dat",
+      "to": "1 84 30 -8 -10 1 0 0 0 1 0 0 0 1 98138p87.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "98138pr0056",
+        "fromColor": 86,
+        "toColor": 84,
+        "quantity": 1,
+        "rows": [
+          "30387,98138pr0056,84,2,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0056 ×2 in Medium Nougat, the one other colour it lists it in that the file has none in, in inventory_parts row 30387,98138pr0056,84,2,False. The file has ldraw:98138p87 in Light Brown (LDraw 86, Rebrickable 86) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3292,
+      "from": "1 10 -22 -8 2 0.707 0 -0.707 0 1 0 0.707 0 0.707 33320.dat",
+      "to": "1 2 -22 -8 2 0.707 0 -0.707 0 1 0 0.707 0 0.707 33320.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "33320",
+        "fromColor": 10,
+        "toColor": 2,
+        "quantity": 1,
+        "rows": [
+          "30387,33320,2,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 33320 1 times in Green beyond what the file already has, and in no other colour, in inventory_parts row 30387,33320,2,1,False. The file has ldraw:33320 in Bright Green (LDraw 10, Rebrickable 10) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 2."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3457,
+      "from": "1 71 20 -14 -10 -1 0 0 0 0 -1 0 -1 0 18920.dat",
+      "to": "1 179 20 -14 -10 -1 0 0 0 0 -1 0 -1 0 18920.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "18920",
+        "fromColor": 71,
+        "toColor": 179,
+        "quantity": 1,
+        "rows": [
+          "30387,18920,179,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 18920 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,18920,179,1,False. The file has ldraw:18920 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3031,
+      "from": "1 92 0 -56 0 1 0 0 0 1 0 0 0 1 88286.dat",
+      "to": "1 84 0 -56 0 1 0 0 0 1 0 0 0 1 88286.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "88286",
+        "fromColor": 92,
+        "toColor": 84,
+        "quantity": 1,
+        "rows": [
+          "minifig fig-008327 ×1: 62690,88286,84,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 88286 1 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row minifig fig-008327 ×1: 62690,88286,84,1,False. The file has ldraw:88286 in Nougat (LDraw 92, Rebrickable 92) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2935,
+      "from": "1 84 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat",
+      "to": "1 484 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "27263",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 4,
+        "rows": [
+          "30387,27263,484,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 2936,
+      "from": "1 84 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat",
+      "to": "1 484 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "27263",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 4,
+        "rows": [
+          "30387,27263,484,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4226,
+      "from": "1 84 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat",
+      "to": "1 484 316.273 -176 -236.273 0.707 0 -0.707 0 1 0 0.707 0 0.707 27263.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "27263",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 4,
+        "rows": [
+          "30387,27263,484,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4227,
+      "from": "1 84 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat",
+      "to": "1 484 104.143 -176 -24.143 0.707 0 0.707 0 1 0 -0.707 0 0.707 27263.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "27263",
+        "fromColor": 84,
+        "toColor": 484,
+        "quantity": 4,
+        "rows": [
+          "30387,27263,484,4,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 27263 4 times in Dark Orange beyond what the file already has, and in no other colour, in inventory_parts row 30387,27263,484,4,False. The file has ldraw:27263 in Medium Nougat (LDraw 84, Rebrickable 84) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4335,
+      "from": "1 128 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat",
+      "to": "1 484 0 -56 0 1 0 0 0 1 0 0 0 1 3069b.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "3069b",
+        "fromColor": 1067,
+        "toColor": 484,
+        "quantity": 2,
+        "rows": [
+          "30387,3069b,484,25,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 3069b ×25 in Dark Orange, the one colour it lists it in that the file has none in and at least 2 of, in inventory_parts row 30387,3069b,484,25,False. The file has ldraw:3069b in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 484."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4441,
+      "from": "1 128 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat",
+      "to": "1 84 0 -56 20 0 0 -1 0 1 0 1 0 0 3020.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "3020",
+        "fromColor": 1067,
+        "toColor": 84,
+        "quantity": 1,
+        "rows": [
+          "30387,3020,84,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 3020 1 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,3020,84,1,False. The file has ldraw:3020 in Dark Nougat (LDraw 128, Rebrickable 1067) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4465,
+      "from": "1 128 10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat",
+      "to": "1 84 10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "98138pr0018",
+        "fromColor": 1067,
+        "toColor": 84,
+        "quantity": 2,
+        "rows": [
+          "30387,98138pr0018,84,2,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0018 2 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,98138pr0018,84,2,False. The file has ldraw:98138p0a in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4466,
+      "from": "1 128 -10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat",
+      "to": "1 84 -10 -8 0 1 0 0 0 1 0 0 0 1 98138p0a.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "98138pr0018",
+        "fromColor": 1067,
+        "toColor": 84,
+        "quantity": 2,
+        "rows": [
+          "30387,98138pr0018,84,2,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98138pr0018 2 times in Medium Nougat beyond what the file already has, and in no other colour, in inventory_parts row 30387,98138pr0018,84,2,False. The file has ldraw:98138p0a in Dark Nougat (LDraw 128, Rebrickable 1067) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 84."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 3833,
+      "from": "1 308 0 -56 0 1 0 0 0 1 0 0 0 1 64798.dat",
+      "to": "1 308 0 -56 0 1 0 0 0 1 0 0 0 1 23186.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "fromPart": "64798",
+        "toPart": "23186",
+        "color": 308,
+        "relation": "same-category",
+        "quantity": 1,
+        "rows": [
+          "minifig fig-008328 ×1: 62691,23186,308,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 23186 1 times in Dark Brown beyond what the file already has, in inventory_parts row minifig fig-008328 ×1: 62691,23186,308,1,False, and no other part a file part of this colour could stand for. The file has ldraw:64798 in Dark Brown (LDraw 308, Rebrickable 308) ×1, which Rebrickable lists in no set or element. ldraw:23186 is its only counterpart in the same Rebrickable part category, so this line places ldraw:23186."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4099,
+      "from": "1 80 50 -84 -210 -0.707 0 -0.707 0 1 0 0.707 0 -0.707 4528.dat",
+      "to": "1 179 50 -84 -210 -0.707 0 -0.707 0 1 0 0.707 0 -0.707 4528.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "4528",
+        "fromColor": 80,
+        "toColor": 179,
+        "quantity": 1,
+        "rows": [
+          "30387,4528,179,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 4528 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,4528,179,1,False. The file has ldraw:4528 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4126,
+      "from": "1 80 50 -101 -290 0 0 1 0 1 0 -1 0 0 98369.dat",
+      "to": "1 179 50 -101 -290 0 0 1 0 1 0 -1 0 0 98369.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "98369",
+        "fromColor": 80,
+        "toColor": 179,
+        "quantity": 1,
+        "rows": [
+          "30387,98369,179,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 98369 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,98369,179,1,False. The file has ldraw:98369 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10264-1",
+      "file": "10264-1.mpd",
+      "sha256": "e5168c0451039eef6dc26dcd52da2c8310b48e057ebd39ca146c83bab4a4f8b9",
+      "line": 4127,
+      "from": "1 80 70 -102 -290 -1 0 0 0 1 0 0 0 -1 10264 - 34173.dat",
+      "to": "1 179 70 -102 -290 -1 0 0 0 1 0 0 0 -1 10264 - 34173.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10264-1",
+        "inventory": {
+          "id": "30387",
+          "version": 1
+        },
+        "part": "34173",
+        "fromColor": 80,
+        "toColor": 179,
+        "quantity": 1,
+        "rows": [
+          "30387,34173,179,1,False"
+        ],
+        "summary": "Set 10264-1's Rebrickable inventory 30387 (version 1) lists 34173 1 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,34173,179,1,False. The file has ldraw:34173 in Metallic Silver (LDraw 80, Rebrickable 80) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 179."
+      }
+    },
+    {
+      "model": "10190-1",
+      "file": "10190-1.mpd",
+      "sha256": "33cadb0b8514e80512bbfcda352b4381e4593f981b868b6b79bc03b63350db9e",
+      "line": 1344,
+      "from": "1 0 -32 4 -6 0 0 -1 0 1 0 1 0 0 30178c01.dat",
+      "to": "1 0 -32 4 -6 0 0 -1 0 1 0 1 0 0 30178c02.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10190-1",
+        "inventory": {
+          "id": "14486",
+          "version": 1
+        },
+        "fromPart": "30178c01",
+        "toPart": "76041c02",
+        "color": 0,
+        "relation": "sibling-variant",
+        "quantity": 1,
+        "rows": [
+          "14486,76041c02,0,1,False"
+        ],
+        "summary": "Set 10190-1's Rebrickable inventory 14486 (version 1) lists 76041c02 1 times in Black beyond what the file already has, in inventory_parts row 14486,76041c02,0,1,False, and no other part a file part of this colour could stand for. The file has ldraw:30178c01 in Black (LDraw 0, Rebrickable 0) ×1, which Rebrickable lists in no set or element. ldraw:30178c02 is its sibling variant of the same LDraw assembly, so this line places ldraw:30178c02."
+      }
+    },
+    {
+      "model": "10190-1",
+      "file": "10190-1.mpd",
+      "sha256": "33cadb0b8514e80512bbfcda352b4381e4593f981b868b6b79bc03b63350db9e",
+      "line": 2174,
+      "from": "1 71 30 -144 -130 0 0 -1 0 1 0 1 0 0 73435.dat",
+      "to": "1 71 30 -144 -130 0 0 -1 0 1 0 1 0 0 73194c01.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10190-1",
+        "inventory": {
+          "id": "14486",
+          "version": 1
+        },
+        "fromPart": "73194c02",
+        "toPart": "73194c01",
+        "color": 71,
+        "relation": "same-components",
+        "quantity": 1,
+        "rows": [
+          "14486,73194c01,71,1,False"
+        ],
+        "summary": "Set 10190-1's Rebrickable inventory 14486 (version 1) lists 73194c01 1 times in Light Bluish Grey beyond what the file already has, in inventory_parts row 14486,73194c01,71,1,False, and no other part a file part of this colour could stand for. The file has ldraw:73435 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×1, which Rebrickable lists in no set or element. ldraw:73194c01 is its LDraw shortcut of the same component parts in other colours, so this line places ldraw:73194c01."
+      }
+    },
+    {
+      "model": "10218-1",
+      "file": "10218-1.mpd",
+      "sha256": "30fd5ec2bc4ad6a7e875dfc4aaf69929edc9c7fd086d5ddfca55cc2cf5cf9e9a",
+      "line": 1743,
+      "from": "1 191 -214.19 -45.872 -88.122 0.658 -0.267 0.704 -0.317 -0.946 -0.062 0.683 -0.183 -0.707 3852a.dat",
+      "to": "1 191 -214.19 -45.872 -88.122 0.658 -0.267 0.704 -0.317 -0.946 -0.062 0.683 -0.183 -0.707 3852b.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "10218-1",
+        "inventory": {
+          "id": "14858",
+          "version": 1
+        },
+        "fromPart": "3852a",
+        "toPart": "3852b",
+        "color": 191,
+        "relation": "revision",
+        "quantity": 1,
+        "rows": [
+          "14858,3852b,191,1,False"
+        ],
+        "summary": "Set 10218-1's Rebrickable inventory 14858 (version 1) lists 3852b 1 times in Bright Light Orange beyond what the file already has, in inventory_parts row 14858,3852b,191,1,False, and no other part a file part of this colour could stand for. The file has ldraw:3852a in Bright Light Orange (LDraw 191, Rebrickable 191) ×1, which Rebrickable lists in no set or element. ldraw:3852b is its letter revision in Rebrickable, so this line places ldraw:3852b."
+      }
+    },
+    {
+      "model": "2150-1",
+      "file": "2150-1.mpd",
+      "sha256": "1633ac12ac0a76d5c56225fb7302720b198a81fd805b7ee6620a323305327d11",
+      "line": 230,
+      "from": "1 15 240 -168 150 0 0 -1 0 1 0 1 0 0 73435.DAT",
+      "to": "1 15 240 -168 150 0 0 -1 0 1 0 1 0 0 73194c01.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "2150-1",
+        "inventory": {
+          "id": "3360",
+          "version": 1
+        },
+        "fromPart": "73194c02",
+        "toPart": "73194c01",
+        "color": 15,
+        "relation": "same-components",
+        "quantity": 1,
+        "rows": [
+          "3360,73194c01,15,1,False"
+        ],
+        "summary": "Set 2150-1's Rebrickable inventory 3360 (version 1) lists 73194c01 1 times in White beyond what the file already has, in inventory_parts row 3360,73194c01,15,1,False, and no other part a file part of this colour could stand for. The file has ldraw:73435 in White (LDraw 15, Rebrickable 15) ×1, which Rebrickable lists in no set or element. ldraw:73194c01 is its LDraw shortcut of the same component parts in other colours, so this line places ldraw:73194c01."
+      }
+    },
+    {
+      "model": "2150-1",
+      "file": "2150-1.mpd",
+      "sha256": "1633ac12ac0a76d5c56225fb7302720b198a81fd805b7ee6620a323305327d11",
+      "line": 132,
+      "from": "1 0 670 -142 -134 1 0 0 0 1 0 0 0 1 3855B.DAT",
+      "to": "1 47 670 -142 -134 1 0 0 0 1 0 0 0 1 3855B.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "2150-1",
+        "inventory": {
+          "id": "3360",
+          "version": 1
+        },
+        "part": "3855",
+        "fromColor": 0,
+        "toColor": 47,
+        "quantity": 1,
+        "rows": [
+          "3360,3855,47,1,False"
+        ],
+        "summary": "Set 2150-1's Rebrickable inventory 3360 (version 1) lists 3855 1 times in Trans Clear beyond what the file already has, and in no other colour, in inventory_parts row 3360,3855,47,1,False. The file has ldraw:3855b in Black (LDraw 0, Rebrickable 0) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 47."
+      }
+    },
+    {
+      "model": "4554-1",
+      "file": "4554-1.mpd",
+      "sha256": "583767c8d0e52be3d024c32b70491e2a3d8ea2de4b3df39cfc3cf2d38ada92c8",
+      "line": 221,
+      "from": "1 15 240 -168 170 0 0 -1 0 1 0 1 0 0 73435.dat",
+      "to": "1 15 240 -168 170 0 0 -1 0 1 0 1 0 0 73194c01.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "4554-1",
+        "inventory": {
+          "id": "11094",
+          "version": 1
+        },
+        "fromPart": "73194c02",
+        "toPart": "73194c01",
+        "color": 15,
+        "relation": "same-components",
+        "quantity": 1,
+        "rows": [
+          "11094,73194c01,15,1,False"
+        ],
+        "summary": "Set 4554-1's Rebrickable inventory 11094 (version 1) lists 73194c01 1 times in White beyond what the file already has, in inventory_parts row 11094,73194c01,15,1,False, and no other part a file part of this colour could stand for. The file has ldraw:73435 in White (LDraw 15, Rebrickable 15) ×1, which Rebrickable lists in no set or element. ldraw:73194c01 is its LDraw shortcut of the same component parts in other colours, so this line places ldraw:73194c01."
+      }
+    },
+    {
+      "model": "4554-1",
+      "file": "4554-1.mpd",
+      "sha256": "583767c8d0e52be3d024c32b70491e2a3d8ea2de4b3df39cfc3cf2d38ada92c8",
+      "line": 125,
+      "from": "1 0 670 -142 -134 1 0 0 0 1 0 0 0 1 3855b.dat",
+      "to": "1 47 670 -142 -134 1 0 0 0 1 0 0 0 1 3855b.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "4554-1",
+        "inventory": {
+          "id": "11094",
+          "version": 1
+        },
+        "part": "3855",
+        "fromColor": 0,
+        "toColor": 47,
+        "quantity": 1,
+        "rows": [
+          "11094,3855,47,1,False"
+        ],
+        "summary": "Set 4554-1's Rebrickable inventory 11094 (version 1) lists 3855 1 times in Trans Clear beyond what the file already has, and in no other colour, in inventory_parts row 11094,3855,47,1,False. The file has ldraw:3855b in Black (LDraw 0, Rebrickable 0) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 47."
+      }
+    },
+    {
+      "model": "4555-1",
+      "file": "4555-1.mpd",
+      "sha256": "c88e189b54d1a85e4e26d45634c4ead13186b2a8dbb001096e80e4c30460f024",
+      "line": 71,
+      "from": "1 15 -70 -168 -70 0 0 -1 0 1 0 1 0 0 73435.dat",
+      "to": "1 15 -70 -168 -70 0 0 -1 0 1 0 1 0 0 73194c01.dat",
+      "evidence": {
+        "kind": "inventory-part",
+        "set": "4555-1",
+        "inventory": {
+          "id": "8276",
+          "version": 1
+        },
+        "fromPart": "73194c02",
+        "toPart": "73194c01",
+        "color": 15,
+        "relation": "same-components",
+        "quantity": 1,
+        "rows": [
+          "8276,73194c01,15,1,False"
+        ],
+        "summary": "Set 4555-1's Rebrickable inventory 8276 (version 1) lists 73194c01 1 times in White beyond what the file already has, in inventory_parts row 8276,73194c01,15,1,False, and no other part a file part of this colour could stand for. The file has ldraw:73435 in White (LDraw 15, Rebrickable 15) ×1, which Rebrickable lists in no set or element. ldraw:73194c01 is its LDraw shortcut of the same component parts in other colours, so this line places ldraw:73194c01."
+      }
+    },
+    {
+      "model": "4555-1",
+      "file": "4555-1.mpd",
+      "sha256": "c88e189b54d1a85e4e26d45634c4ead13186b2a8dbb001096e80e4c30460f024",
+      "line": 427,
+      "from": "1 41 -90 -96 -10 0 0 1 0 1 0 -1 0 0 3823.dat",
+      "to": "1 43 -90 -96 -10 0 0 1 0 1 0 -1 0 0 3823.dat",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "4555-1",
+        "inventory": {
+          "id": "8276",
+          "version": 1
+        },
+        "part": "3823",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 1,
+        "rows": [
+          "8276,3823,41,1,False"
+        ],
+        "summary": "Set 4555-1's Rebrickable inventory 8276 (version 1) lists 3823 1 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 8276,3823,41,1,False. The file has ldraw:3823 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 54,
+      "from": "1 41 10 -255 -19.97 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "to": "1 43 10 -255 -19.97 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 56,
+      "from": "1 41 10 -255 20.03 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "to": "1 43 10 -255 20.03 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 58,
+      "from": "1 41 70.01 -255 -19.97 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "to": "1 43 70.01 -255 -19.97 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 60,
+      "from": "1 41 70.01 -255 20.03 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "to": "1 43 70.01 -255 20.03 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 62,
+      "from": "1 41 40 -255 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "to": "1 43 40 -255 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 64,
+      "from": "1 41 40 -255 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "to": "1 43 40 -255 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 70,
+      "from": "1 41 100 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "to": "1 43 100 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 71,
+      "from": "1 41 100 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "to": "1 43 100 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 156,
+      "from": "1 41 130 -167 20.01 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "to": "1 43 130 -167 20.01 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 171,
+      "from": "1 41 -20 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "to": "1 43 -20 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 172,
+      "from": "1 41 -20 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "to": "1 43 -20 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 175,
+      "from": "1 41 -80 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "to": "1 43 -80 -167 50.01 -1 0 0 0 1 0 0 0 -1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10014-1",
+      "file": "10014-1.mpd",
+      "sha256": "f3aead9fe55512171565803f187f3f7a952fb70515983c39970cffd89431644d",
+      "line": 176,
+      "from": "1 41 -80 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "to": "1 43 -80 -167 -49.99 1 0 0 0 1 0 0 0 1 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10014-1",
+        "inventory": {
+          "id": "3197",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 13,
+        "rows": [
+          "3197,4862,41,13,False"
+        ],
+        "summary": "Set 10014-1's Rebrickable inventory 3197 (version 1) lists 4862 13 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 3197,4862,41,13,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×13, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10020-1",
+      "file": "10020-1.mpd",
+      "sha256": "6c35f5b15c1c65dc8d7363ee9ac2e89cd007e69a76bf904109ac5adb0c597282",
+      "line": 114,
+      "from": "1 41 -300 -183 -0.07 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "to": "1 47 -300 -183 -0.07 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10020-1",
+        "inventory": {
+          "id": "4113",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 47,
+        "quantity": 1,
+        "rows": [
+          "4113,4862,47,1,False"
+        ],
+        "summary": "Set 10020-1's Rebrickable inventory 4113 (version 1) lists 4862 1 times in Trans Clear beyond what the file already has, and in no other colour, in inventory_parts row 4113,4862,47,1,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 47."
+      }
+    },
+    {
+      "model": "10022-1_Dining-Car",
+      "file": "10022-1_Dining-Car.mpd",
+      "sha256": "956cf254e21d9284b7b7a63e34e41e0405113529a2e5e1fb75d2ae26d50451be",
+      "line": 104,
+      "from": "1 41 309.99 -183 -0.06 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "to": "1 43 309.99 -183 -0.06 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10022-1",
+        "inventory": {
+          "id": "13406",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 1,
+        "rows": [
+          "13406,4862,41,2,False"
+        ],
+        "summary": "Set 10022-1's Rebrickable inventory 13406 (version 1) lists 4862 ×2 in Trans Light Blue, the one other colour it lists it in that the file has none in, in inventory_parts row 13406,4862,41,2,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×1, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10025-1_Baggage-Car",
+      "file": "10025-1_Baggage-Car.mpd",
+      "sha256": "6c630a8b627ee827a917a6464e99bdad66bc767c9680a8162e7e65a16ca532d7",
+      "line": 200,
+      "from": "1 41 -310 -183 0.185 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "to": "1 43 -310 -183 0.185 0 0 1 0 1 0 -1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10025-1",
+        "inventory": {
+          "id": "7806",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 2,
+        "rows": [
+          "7806,4862,41,2,False"
+        ],
+        "summary": "Set 10025-1's Rebrickable inventory 7806 (version 1) lists 4862 2 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 7806,4862,41,2,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
+    },
+    {
+      "model": "10025-1_Baggage-Car",
+      "file": "10025-1_Baggage-Car.mpd",
+      "sha256": "6c630a8b627ee827a917a6464e99bdad66bc767c9680a8162e7e65a16ca532d7",
+      "line": 201,
+      "from": "1 41 310 -183 0.185 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "to": "1 43 310 -183 0.185 0 0 -1 0 1 0 1 0 0 4862.DAT",
+      "evidence": {
+        "kind": "inventory-colour",
+        "set": "10025-1",
+        "inventory": {
+          "id": "7806",
+          "version": 1
+        },
+        "part": "4862",
+        "fromColor": 143,
+        "toColor": 41,
+        "quantity": 2,
+        "rows": [
+          "7806,4862,41,2,False"
+        ],
+        "summary": "Set 10025-1's Rebrickable inventory 7806 (version 1) lists 4862 2 times in Trans Light Blue beyond what the file already has, and in no other colour, in inventory_parts row 7806,4862,41,2,False. The file has ldraw:4862 in Trans Medium Blue (LDraw 41, Rebrickable 143) ×2, which Rebrickable lists in no set or element, so this line takes LDraw 43."
+      }
     }
   ]
 }

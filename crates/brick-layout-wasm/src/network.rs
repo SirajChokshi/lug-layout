@@ -8,18 +8,19 @@ use brick_track::{
 
 use crate::state::{State, BAD_POSE};
 
-pub const MEMBER_TWICE: i32 = -50;
-pub const UNKNOWN_MEMBER: i32 = -51;
-pub const BAD_NETWORK_STAGING: i32 = -52;
-pub const NOTHING_HELD: i32 = -53;
+pub const MEMBER_TWICE: i32 = -90;
+pub const UNKNOWN_MEMBER: i32 = -91;
+pub const BAD_NETWORK_STAGING: i32 = -92;
+pub const NOTHING_HELD: i32 = -93;
 
-const POSE_WORDS: usize = COEFFICIENTS + 1;
+pub(crate) const POSE_WORDS: usize = COEFFICIENTS + 1;
 const PIECE_END_WORDS: usize = POSE_WORDS + 1;
 const HELD_END_WORDS: usize = POSE_WORDS + 2;
 
 pub struct Network {
     pub(crate) index: TrackNetwork,
     held: Option<HeldTrack>,
+    held_ends: Vec<HeldEnd>,
     poses: Vec<LatticePose>,
     mates: Vec<Mate>,
     ends: Vec<EndRef>,
@@ -32,6 +33,7 @@ impl Default for Network {
         Network {
             index: TrackNetwork::new(),
             held: None,
+            held_ends: Vec::new(),
             poses: Vec::new(),
             mates: Vec::new(),
             ends: Vec::new(),
@@ -63,6 +65,9 @@ fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
     let piece = pose_of(words.get(POSE_WORDS..)?)?;
     let count = *words.get(2 * POSE_WORDS)? as usize;
     let mut at = 2 * POSE_WORDS + 1;
+    if count > (words.len() - at) / PIECE_END_WORDS {
+        return None;
+    }
     let mut ends = Vec::with_capacity(count);
     for _ in 0..count {
         let block = words.get(at..at + PIECE_END_WORDS)?;
@@ -75,10 +80,13 @@ fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {
     Some((owner, piece, ends))
 }
 
-fn held_ends_of(words: &[u32]) -> Option<Vec<HeldEnd>> {
+fn held_ends_into(words: &[u32], ends: &mut Vec<HeldEnd>) -> Option<()> {
     let count = *words.first()? as usize;
     let mut at = 1;
-    let mut ends = Vec::with_capacity(count);
+    if count > (words.len() - at) / HELD_END_WORDS {
+        return None;
+    }
+    ends.clear();
     for _ in 0..count {
         let block = words.get(at..at + HELD_END_WORDS)?;
         ends.push(HeldEnd {
@@ -88,7 +96,7 @@ fn held_ends_of(words: &[u32]) -> Option<Vec<HeldEnd>> {
         });
         at += HELD_END_WORDS;
     }
-    Some(ends)
+    Some(())
 }
 
 fn network_refusal(error: NetworkError) -> i32 {
@@ -149,13 +157,17 @@ impl State {
     }
 
     pub fn network_hold(&mut self, words: usize) -> i32 {
-        let Some(ends) = self.words.get(..words).and_then(held_ends_of) else {
+        let network = &mut self.network;
+        let staged = self.words.get(..words);
+        if staged
+            .and_then(|staged| held_ends_into(staged, &mut network.held_ends))
+            .is_none()
+        {
             return BAD_NETWORK_STAGING;
-        };
-        let held = HeldTrack::new(&ends);
-        let count = i32::try_from(held.len()).unwrap_or(i32::MAX);
-        self.network.held = Some(held);
-        count
+        }
+        let held = network.held.get_or_insert_with(HeldTrack::default);
+        held.hold(&network.held_ends);
+        i32::try_from(held.len()).unwrap_or(i32::MAX)
     }
 
     pub fn network_propose(

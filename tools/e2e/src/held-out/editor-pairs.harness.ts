@@ -328,8 +328,8 @@ it(
     process.stdout.write(`layout module ${JSON.stringify(engine)}\n`);
     const pools = blockPools(
       await poolCandidates(bundle, fetchUrl),
-      bundle.parts.values(),
       bundle.colors,
+      bundle.producedColors,
     );
     const outcomes: PairOutcome[] = [];
     for (const pair of generatedPairs(pools, seed, pairCount())) {

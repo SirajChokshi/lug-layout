@@ -2,11 +2,13 @@ use crate::axis::Axis;
 use crate::face::{Gender, RecordFace};
 use crate::ids::ConnectorId;
 use crate::shapes::{Section, Shape};
+use crate::units::REACH_SIXTEENTHS;
 
 pub const CONNECTOR_WORDS_FORMAT: u32 = 1;
 const HEADER_WORDS: usize = 4;
 const FACE_WORDS: usize = 11;
 const SECTION_WORDS: usize = 5;
+const GROUP_MIN_WORDS: usize = 1;
 const LAST_SECTION_CODE: u32 = 6;
 const LAST_CAPS: u32 = 3;
 const NO_GROUP: u32 = 0;
@@ -26,6 +28,7 @@ pub enum WordsError {
     SectionCode { section: u32 },
     SectionSize { section: u32 },
     GroupText { group: u32 },
+    Origin { face: u32 },
 }
 
 impl WordsError {
@@ -43,6 +46,7 @@ impl WordsError {
             WordsError::SectionCode { .. } => 10,
             WordsError::SectionSize { .. } => 11,
             WordsError::GroupText { .. } => 12,
+            WordsError::Origin { .. } => 13,
         }
     }
 }
@@ -83,6 +87,10 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
             .checked_mul(SECTION_WORDS)
             .ok_or(WordsError::Truncated)?,
     )?;
+    let words_left = words.len() - reader.at;
+    if group_count as usize > words_left / GROUP_MIN_WORDS {
+        return Err(WordsError::Truncated);
+    }
     let mut groups: Vec<Box<str>> = Vec::with_capacity(group_count as usize);
     for group in 0..group_count {
         let length = reader.take(1)?[0] as usize;
@@ -152,11 +160,18 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
                 .checked_add(count as usize)
                 .filter(|&end| count > 0 && end <= sections.len())
                 .ok_or(WordsError::Sections { face })?;
+            let origin = [x as i32, y as i32, z as i32];
+            if origin
+                .iter()
+                .any(|along| along.unsigned_abs() >= REACH_SIXTEENTHS.unsigned_abs())
+            {
+                return Err(WordsError::Origin { face });
+            }
             Ok(RecordFace {
                 connector: ConnectorId(connector),
                 gender,
                 axis,
-                origin: [x as i32, y as i32, z as i32],
+                origin,
                 shape: Shape {
                     caps: caps as u8,
                     slide: slide == 1,
@@ -286,7 +301,8 @@ mod tests {
     }
 
     #[test]
-    fn refuses_another_format_a_short_or_long_record_and_every_out_of_range_field() {
+    fn refuses_another_format_a_short_or_long_record_a_header_count_past_the_words_and_every_out_of_range_field(
+    ) {
         let record = (0..)
             .map(faces)
             .find(|record| !record.is_empty())
@@ -305,6 +321,13 @@ mod tests {
         let mut longer = words.clone();
         longer.push(0);
         assert_eq!(decode(&longer), Err(WordsError::Trailing));
+        for groups in [1, 0x1000_0000, u32::MAX] {
+            assert_eq!(
+                decode(&[CONNECTOR_WORDS_FORMAT, 0, 0, groups]),
+                Err(WordsError::Truncated),
+                "{groups} groups in no words"
+            );
+        }
         let field = |offset: usize, value: u32| {
             let mut changed = words.clone();
             changed[HEADER_WORDS + offset] = value;
@@ -317,5 +340,16 @@ mod tests {
         assert_eq!(field(8, 99), Err(WordsError::Group { face: 0 }));
         assert_eq!(field(10, 0), Err(WordsError::Sections { face: 0 }));
         assert_eq!(field(9, 1000), Err(WordsError::Sections { face: 0 }));
+        let reach = REACH_SIXTEENTHS as u32;
+        assert_eq!(field(3, reach), Err(WordsError::Origin { face: 0 }));
+        assert_eq!(
+            field(4, reach.wrapping_neg()),
+            Err(WordsError::Origin { face: 0 })
+        );
+        assert_eq!(
+            field(5, i32::MIN as u32),
+            Err(WordsError::Origin { face: 0 })
+        );
+        assert!(field(5, reach - 1).is_ok());
     }
 }

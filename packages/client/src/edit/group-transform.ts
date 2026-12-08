@@ -1,4 +1,4 @@
-import type { PlacementPose } from "@brr/domain";
+import type { NoteBody, PlacementPose } from "@brr/domain";
 import {
   QUARTER_TURN_16,
   STUD_LDU,
@@ -16,6 +16,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import type { WorldBox } from "@brr/render";
+import type { RulerEndV2 } from "@brr/schema/world";
 import { quarterTurned } from "./turn.ts";
 
 export const QUAD_FLOATS = 8;
@@ -24,6 +25,11 @@ const QUAD_CORNERS = 4;
 export interface LatticePoint {
   readonly x: number;
   readonly z: number;
+}
+
+function asSmallInteger(value: number): number {
+  const whole = value | 0;
+  return whole === value ? whole : value;
 }
 
 function quarterTurn(turns: number): Rot90 {
@@ -54,6 +60,10 @@ export function nearestStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU + 0;
 }
 
+export function nearestStudAt(values: Float64Array, at: number): number {
+  return Math.round((values[at] ?? 0) / STUD_LDU) * STUD_LDU + 0;
+}
+
 export function latticeCentre(box: WorldBox): LatticePoint {
   return { x: nearestStud((box.minX + box.maxX) / 2), z: nearestStud((box.minZ + box.maxZ) / 2) };
 }
@@ -62,26 +72,61 @@ export function translated<P extends PlacementPose>(pose: P, dx: number, dz: num
   return { ...pose, x: pose.x + dx + 0, z: pose.z + dz + 0 };
 }
 
-export function turnedAbout<P extends PlacementPose>(
-  pose: P,
+export function liftedBy<P extends PlacementPose>(pose: P, dyPlates: number): P {
+  return dyPlates === 0 ? pose : { ...pose, yPlates: pose.yPlates + dyPlates };
+}
+
+export function pointTurnedAbout<P extends LatticePoint>(
+  point: P,
   pivot: LatticePoint,
   turns: number,
 ): P {
   const turn = quarterTurn(turns);
   const cos = rot90Cos(turn);
   const sin = rot90Sin(turn);
-  const dx = pose.x - pivot.x;
-  const dz = pose.z - pivot.z;
+  const dx = point.x - pivot.x;
+  const dz = point.z - pivot.z;
   return {
-    ...pose,
+    ...point,
     x: pivot.x + cos * dx + sin * dz + 0,
     z: pivot.z - sin * dx + cos * dz + 0,
-    rot: quarterTurned(pose.rot, turns),
   };
+}
+
+export function turnedAbout<P extends PlacementPose>(
+  pose: P,
+  pivot: LatticePoint,
+  turns: number,
+): P {
+  return { ...pointTurnedAbout(pose, pivot, turns), rot: quarterTurned(pose.rot, turns) };
 }
 
 function latticeZeta16(x: number, z: number): Zeta16 {
   return zeta16([BigInt(x / STUD_LDU), 0n, 0n, 0n, BigInt(z / STUD_LDU), 0n, 0n, 0n]);
+}
+
+function endTranslated(end: RulerEndV2, dx: number, dz: number): RulerEndV2 {
+  return end.on === "point" ? { ...end, x: end.x + dx, z: end.z + dz } : end;
+}
+
+export function noteTranslated(note: NoteBody, dx: number, dz: number): NoteBody {
+  switch (note.kind) {
+    case "zone":
+      return { ...note, outline: note.outline.map(([x, z]) => [x + dx, z + dz]) };
+    case "text":
+    case "legend":
+      return { ...note, x: note.x + dx, z: note.z + dz };
+    case "ruler":
+      return {
+        ...note,
+        from: endTranslated(note.from, dx, dz),
+        to: endTranslated(note.to, dx, dz),
+      };
+    default: {
+      const unhandled: never = note;
+      throw new Error(`unhandled note ${String(unhandled)}`);
+    }
+  }
 }
 
 export function pieceTranslated(pose: Pose16, dx: number, dz: number): Pose16 {
@@ -95,7 +140,10 @@ export function pieceTurnedAbout(pose: Pose16, pivot: LatticePoint, turns: numbe
   return pose16(addZeta16(centre, offset), normalizeHeading16(pose.heading + steps));
 }
 
-export function pieceRelativePose(pose: Pose16, frame: PlacementPose): Pose16 {
+export function pieceRelativePose(
+  pose: Pose16,
+  frame: Pick<PlacementPose, "x" | "z" | "rot">,
+): Pose16 {
   const steps = QUARTER_TURN_16 * frame.rot;
   const offset = subtractZeta16(pose.position, latticeZeta16(frame.x, frame.z));
   return pose16(rotateZeta16(offset, steps), normalizeHeading16(pose.heading + steps));
@@ -109,10 +157,10 @@ export function relativePose<P extends PlacementPose>(pose: P, frame: PlacementP
   const dz = pose.z - frame.z;
   return {
     ...pose,
-    x: cos * dx + sin * dz + 0,
-    z: -sin * dx + cos * dz + 0,
-    yPlates: pose.yPlates - frame.yPlates,
-    rot: quarterTurned(pose.rot, -frame.rot),
+    x: asSmallInteger(cos * dx + sin * dz),
+    z: asSmallInteger(-sin * dx + cos * dz),
+    yPlates: asSmallInteger(pose.yPlates - frame.yPlates),
+    rot: asSmallInteger(quarterTurned(pose.rot, -frame.rot)),
   };
 }
 
@@ -136,7 +184,7 @@ function insideQuad(quad: Float64Array, x: number, z: number): boolean {
   return !(positive && negative);
 }
 
-function quadArea(quad: Float64Array): number {
+function signedTwiceArea(quad: Float64Array): number {
   let twiceArea = 0;
   for (let corner = 0; corner < QUAD_CORNERS; corner++) {
     const next = (corner + 1) % QUAD_CORNERS;
@@ -144,7 +192,42 @@ function quadArea(quad: Float64Array): number {
       (quad[corner * 2] ?? 0) * (quad[next * 2 + 1] ?? 0) -
       (quad[next * 2] ?? 0) * (quad[corner * 2 + 1] ?? 0);
   }
-  return Math.abs(twiceArea) / 2;
+  return twiceArea;
+}
+
+function quadArea(quad: Float64Array): number {
+  return Math.abs(signedTwiceArea(quad)) / 2;
+}
+
+function boxOutsideEdge(quad: Float64Array, corner: number, winding: number, box: WorldBox) {
+  return (
+    sideOf(quad, corner, box.minX, box.minZ) * winding < 0 &&
+    sideOf(quad, corner, box.maxX, box.minZ) * winding < 0 &&
+    sideOf(quad, corner, box.maxX, box.maxZ) * winding < 0 &&
+    sideOf(quad, corner, box.minX, box.maxZ) * winding < 0
+  );
+}
+
+export function footprintTouches(quad: Float64Array, box: WorldBox): boolean {
+  const winding = Math.sign(signedTwiceArea(quad));
+  if (winding === 0) return false;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  for (let corner = 0; corner < QUAD_CORNERS; corner++) {
+    const x = quad[corner * 2] ?? 0;
+    const z = quad[corner * 2 + 1] ?? 0;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
+  }
+  if (maxX < box.minX || minX > box.maxX || maxZ < box.minZ || minZ > box.maxZ) return false;
+  for (let corner = 0; corner < QUAD_CORNERS; corner++) {
+    if (boxOutsideEdge(quad, corner, winding, box)) return false;
+  }
+  return true;
 }
 
 export function footprintInside(quad: Float64Array, box: WorldBox): boolean {

@@ -9,8 +9,11 @@ interface Look {
   readonly color: string;
 }
 
-async function lookOf(button: Locator): Promise<Look> {
-  return button.evaluate((node) => {
+async function restingLookOf(button: Locator): Promise<Look> {
+  return button.evaluate(async (node) => {
+    await Promise.all(
+      node.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+    );
     const style = getComputedStyle(node);
     return {
       outlineStyle: style.outlineStyle,
@@ -49,8 +52,8 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   await expect(build).toHaveAttribute("aria-pressed", "true");
   await expect(play).toHaveAttribute("aria-pressed", "false");
   expect(await play.evaluate((node) => node.matches(":focus-visible"))).toBe(true);
-  const pressed = await lookOf(build);
-  const focused = await lookOf(play);
+  const pressed = await restingLookOf(build);
+  const focused = await restingLookOf(play);
 
   expect(pressed).toMatchObject({ borderColor: accent, background: accentSoftStrong });
   expect(focused.outlineStyle).not.toBe("none");
@@ -60,7 +63,7 @@ test("after a key press leaves Play, the pressed Build shows the pressed style a
   expect(focused.background).not.toBe(pressed.background);
 });
 
-test("the library's held track system shows the pressed toggles' style and the other track system doesn't look more pressed", async ({
+test("the library's held track system shows the pressed toggles' style and the other track systems' choices don't look more pressed", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -70,13 +73,12 @@ test("the library's held track system shows the pressed toggles' style and the o
   const accentInk = await tokenColor(page, "--accent-ink");
   await editor.choose(TRACK_ITEM);
   await page.mouse.move(0, 0);
-  const tracks = page.locator(".palette-primary");
-  const held = tracks.and(page.locator(`[data-item="${TRACK_ITEM}"]`));
-  const other = tracks.and(page.locator(`:not([data-item="${TRACK_ITEM}"])`)).first();
+  const held = page.locator(`.palette-primary[data-item="${TRACK_ITEM}"]`);
+  const other = page.locator('.palette [data-track-category][aria-checked="false"]').first();
   await expect(held).toHaveAttribute("aria-pressed", "true");
-  await expect(other).toHaveAttribute("aria-pressed", "false");
-  const heldTrack = await lookOf(held);
-  const otherTrack = await lookOf(other);
+  await expect(other).toHaveAttribute("aria-checked", "false");
+  const heldTrack = await restingLookOf(held);
+  const otherTrack = await restingLookOf(other);
 
   expect(heldTrack).toMatchObject({
     borderColor: accent,

@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 
-use brick_compile::cover::CoverShard;
+use brick_compile::bluebrick::relay::RelayQuery;
 use brick_compile::vehicle::RailHeadBand;
-use brick_compile::Lod;
+use brick_ldraw::Lod;
+use brick_solid::cover::CoverShard;
 use serde::Deserialize;
 
 pub type Range = (usize, usize);
@@ -59,9 +60,14 @@ pub enum Operation {
     ReadModel {
         #[serde(default)]
         omr_authoring_identification: bool,
+        #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
     },
-    ReadStudio,
-    ReadBlueBrick,
+    ReadStudio {},
+    ReadBlueBrick {},
+    RelayBlueBrick {
+        query: RelayQuery,
+    },
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,
@@ -98,8 +104,30 @@ pub enum Operation {
         #[serde(default)]
         omr_authoring_identification: bool,
         #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
+        #[serde(default)]
         glyph: bool,
+        #[serde(default)]
+        seat_offset: Option<[f64; 2]>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RecordedIdentificationInput {
+    pub model: String,
+    pub line: Vec<usize>,
+    pub line_kind: Vec<String>,
+    pub axis: Vec<u8>,
+    pub printed: Vec<String>,
+    pub identified: Vec<Option<RationalInput>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RationalInput {
+    pub numerator: String,
+    pub denominator: String,
 }
 
 #[derive(Deserialize)]
