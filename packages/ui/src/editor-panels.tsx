@@ -22,6 +22,7 @@ import {
   type SelectionView,
   type ShellCommandId,
   type TrainSelectionView,
+  type AssemblyView,
   type VehicleSelectionView,
 } from "@brr/client";
 import type { KitLibrary } from "@brr/schema/world";
@@ -359,6 +360,76 @@ function itemsText(labels: ReadonlyArray<string>): string {
   return [...listed.slice(0, LISTED_ITEMS), ...(more > 0 ? [`${more} more`] : [])].join(", ");
 }
 
+function partsText(parts: number): string {
+  return `${integer.format(parts)} part${parts === 1 ? "" : "s"}`;
+}
+
+function AssemblyPath({
+  editor,
+  assembly,
+}: {
+  readonly editor: IEditor;
+  readonly assembly: AssemblyView;
+}) {
+  if (assembly.path.length < 2) return null;
+  const last = assembly.path.length - 1;
+  return (
+    <nav className="assembly-path" aria-label="Where this piece sits">
+      <ol>
+        {assembly.path.map((step, at) => (
+          <li key={step.node}>
+            {at === last ? (
+              <span aria-current="true">{step.label}</span>
+            ) : (
+              <button
+                type="button"
+                data-assembly-node={step.node}
+                onClick={() => editor.selectInAssembly(step.node)}
+              >
+                {step.label}
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+function AssemblyChildren({
+  editor,
+  assembly,
+}: {
+  readonly editor: IEditor;
+  readonly assembly: AssemblyView;
+}) {
+  if (assembly.children.length === 0) return null;
+  const of = assembly.path.at(-1)?.label ?? "";
+  return (
+    <section className="assembly-children" aria-label={`Pieces of ${of}`}>
+      <h3>Pieces ({assembly.children.length})</h3>
+      <ul>
+        {assembly.children.map((child) => (
+          <li key={child.node}>
+            <button
+              type="button"
+              data-assembly-node={child.node}
+              onClick={() => editor.selectInAssembly(child.node)}
+            >
+              <span className="assembly-child-name">{child.label}</span>
+              <span className="assembly-child-meta">
+                {child.kind === "vehicle" ? "vehicle · " : ""}
+                {partsText(child.parts)}
+                {child.pieces > 0 ? ` · ${child.pieces} pieces` : ""}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function lowestPlates(members: ReadonlyArray<SelectionItemView>): number {
   return Math.min(
     ...members.flatMap((member) =>
@@ -637,7 +708,19 @@ export function SelectionPanel({
         <VehicleFacts vehicle={primary} />
       ) : (
         <>
+          {primary.kind === "child" && <AssemblyPath editor={editor} assembly={primary.assembly} />}
           <p className="selection-name">{single ? items : tallyText(tally)}</p>
+          {primary.kind === "child" && (
+            <p className="selection-group">
+              Part of {primary.of}. Click it again to select all of {primary.of}, or take it out to
+              place it on its own.
+            </p>
+          )}
+          {snapshot.takingOut !== null && (
+            <p className="selection-group" role="status">
+              {snapshot.takingOut}
+            </p>
+          )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
           {levers.length > 0 && (
@@ -659,7 +742,7 @@ export function SelectionPanel({
           disabled={snapshot.readOnly || snapshot.status !== "ready" || snapshot.gesture !== null}
         />
       )}
-      {movable && pivotStuds && (
+      {movable && pivotStuds && primary.kind !== "child" && (
         <>
           <div className="selection-fields">
             <StudField
@@ -760,7 +843,7 @@ export function SelectionPanel({
         </div>
       )}
       <div className="selection-actions">
-        {movable && (
+        {movable && primary.kind !== "child" && (
           <button type="button" {...action("copy")}>
             Copy <kbd>{shortcutText("copy")}</kbd>
           </button>
@@ -773,6 +856,16 @@ export function SelectionPanel({
             {throwText(levers)}
           </button>
         )}
+        {primary.kind === "child" && (
+          <button
+            type="button"
+            data-action="take-out"
+            disabled={snapshot.readOnly || snapshot.takingOut !== null}
+            onClick={(event) => void editor.takeOutSelected(event.timeStamp)}
+          >
+            Take out
+          </button>
+        )}
         <button
           type="button"
           className="selection-delete"
@@ -782,7 +875,7 @@ export function SelectionPanel({
           {primary.kind === "vehicle" ? "Take out" : "Delete"}
         </button>
       </div>
-      {movable && (
+      {movable && primary.kind !== "child" && (
         <div className="selection-actions" role="group" aria-label="Grouping">
           <button type="button" data-action="group" {...action("group")}>
             Group <kbd>{shortcutText("group")}</kbd>
@@ -795,11 +888,14 @@ export function SelectionPanel({
       {single && primary.kind === "model" && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
-      {movable && (
+      {movable && primary.kind !== "child" && (
         <KitSaver
           editor={editor}
           disabled={snapshot.status !== "ready" || snapshot.storageError !== null}
         />
+      )}
+      {single && (primary.kind === "model" || primary.kind === "child") && primary.assembly && (
+        <AssemblyChildren editor={editor} assembly={primary.assembly} />
       )}
     </section>
   );

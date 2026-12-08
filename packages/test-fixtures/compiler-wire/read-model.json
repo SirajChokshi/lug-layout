@@ -37,7 +37,8 @@
       },
       {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus submodel"}
     ],
-    "status": "read"
+    "status": "read",
+    "submodelNames": ["corpus-sub.ldr"]
   },
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},

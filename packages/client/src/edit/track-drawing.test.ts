@@ -163,6 +163,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}

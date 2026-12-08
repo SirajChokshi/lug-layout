@@ -329,7 +329,7 @@ fn corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     out
 }
 
-fn bounds(instances: &[LatticeInstance]) -> (Vec3, Vec3) {
+pub fn instances_aabb(instances: &[LatticeInstance]) -> [Vec3; 2] {
     let mut aabb_min = [f64::INFINITY; 3];
     let mut aabb_max = [f64::NEG_INFINITY; 3];
     for instance in instances {
@@ -341,14 +341,25 @@ fn bounds(instances: &[LatticeInstance]) -> (Vec3, Vec3) {
             }
         }
     }
-    (aabb_min, aabb_max)
+    [aabb_min, aabb_max]
+}
+
+impl ModelLattice {
+    pub fn around(&self, instances: &[LatticeInstance]) -> ModelLattice {
+        let [aabb_min, aabb_max] = instances_aabb(instances);
+        ModelLattice {
+            aabb_min: aabb_min.map(|v| v + 0.0),
+            aabb_max: aabb_max.map(|v| v + 0.0),
+            ..self.clone()
+        }
+    }
 }
 
 pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
     if instances.is_empty() || has_upright_stud(instances) {
         return None;
     }
-    let (aabb_min, aabb_max) = bounds(instances);
+    let [aabb_min, aabb_max] = instances_aabb(instances);
     Some(ModelLattice {
         phase: ORIGIN_ON_CELL_CORNER,
         phase_layer_y: 0.0,
@@ -376,7 +387,7 @@ pub fn model_lattice_by(
     if instances.is_empty() {
         return Err(LatticeError::NoInstances);
     }
-    let (aabb_min, aabb_max) = bounds(instances);
+    let [aabb_min, aabb_max] = instances_aabb(instances);
     let mut studs = PhaseLayers::new();
     for instance in instances {
         count_vertical(&mut studs, instance.matrix, instance.studs, phases);

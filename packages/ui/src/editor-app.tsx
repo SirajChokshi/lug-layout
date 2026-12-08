@@ -163,6 +163,7 @@ function editStateJson(editor: IEditor): string {
       held: heldItem(snapshot),
       hover: snapshot.hover,
       engine: snapshot.engine,
+      trainClearance: snapshot.trainClearance,
       placementMode: snapshot.placementMode,
       placementModeOverride: snapshot.placementModeOverride,
       latencies: snapshot.latencies,
