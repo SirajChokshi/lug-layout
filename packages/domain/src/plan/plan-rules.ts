@@ -84,6 +84,7 @@ export type PlanRuleId =
   | "trackUnverified"
   | "trackUnidentified"
   | "trackReversing"
+  | "trackMixedPower"
   | "trackOffTable"
   | "trackSeam";
 export type IssueSeverity = "error" | "warning";
