@@ -321,6 +321,7 @@ import {
   mateCounts,
   type SeatModels,
   refusalText,
+  type Unsupported,
 } from "./placement-hover-view.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
@@ -5748,6 +5749,7 @@ export class Editor implements IEditor, IEditedWorld {
         placeable.label,
         this.refusalHit(choice.overlap),
         null,
+        this.unsupportedOf(choice),
         pose.yPlates,
       );
       return check;
@@ -6034,6 +6036,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.search
           .restingOn(connected.volumes, pose, null)
           .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
@@ -6051,6 +6054,26 @@ export class Editor implements IEditor, IEditedWorld {
         this.targetHeldJoins(pose);
       },
     };
+  }
+
+  private unsupportedOf(choice: PlacementChoice): Unsupported | null {
+    switch (choice.footing) {
+      case "tips": {
+        const under = this.placedViewOf(choice.footedBy);
+        return { kind: "tips", off: under ? under.label || under.item : "what it touches" };
+      }
+      case "below-table":
+        return { kind: "below-table" };
+      case "mated":
+      case "table":
+      case "loose":
+      case "nothing":
+        return null;
+      default: {
+        const unhandled: never = choice.footing;
+        throw new Error(`unhandled footing ${String(unhandled)}`);
+      }
+    }
   }
 
   private targetHeldJoins(pose: LatticePose): void {
@@ -12100,7 +12123,11 @@ export class Editor implements IEditor, IEditedWorld {
       const base = members[index]?.placeable;
       const basePose = poses[index];
       if (components.supported(component) || !base || !basePose) continue;
-      return refusedAt(base.id, basePose, refusalText(base.label, null, null, basePose.yPlates));
+      return refusedAt(
+        base.id,
+        basePose,
+        refusalText(base.label, null, null, null, basePose.yPlates),
+      );
     }
     return null;
   }
