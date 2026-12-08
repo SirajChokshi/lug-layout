@@ -25,17 +25,46 @@ interface Compiled {
   readonly sha256: string;
 }
 
+const FIRST_SERVER_ERROR = 500;
+
+export class EngineModuleUnreachable extends Error {
+  constructor(name: EngineModuleName, url: string, why: string) {
+    super(`the ${name} module at ${url} couldn't be fetched: ${why}`);
+    this.name = "EngineModuleUnreachable";
+  }
+}
+
+function unreachable(name: EngineModuleName, url: string, error: unknown): EngineModuleUnreachable {
+  return new EngineModuleUnreachable(
+    name,
+    url,
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+async function fetched(
+  name: EngineModuleName,
+  url: string,
+  fetchUrl: (url: string) => Promise<Response>,
+): Promise<ArrayBuffer> {
+  const response = await fetchUrl(url).catch((error: unknown) => {
+    throw unreachable(name, url, error);
+  });
+  if (response.status >= FIRST_SERVER_ERROR) {
+    throw new EngineModuleUnreachable(name, url, `it answered ${response.status}`);
+  }
+  if (!response.ok) throw new Error(`the ${name} module at ${url} answered ${response.status}`);
+  return response.arrayBuffer().catch((error: unknown) => {
+    throw unreachable(name, url, error);
+  });
+}
+
 async function sourceBytes(
   name: EngineModuleName,
   source: Exclude<EngineModuleSource, null>,
   fetchUrl: (url: string) => Promise<Response>,
 ): Promise<ArrayBuffer | Uint8Array<ArrayBuffer>> {
-  if ("bytes" in source) return source.bytes;
-  const response = await fetchUrl(source.url);
-  if (!response.ok) {
-    throw new Error(`the ${name} module at ${source.url} answered ${response.status}`);
-  }
-  return response.arrayBuffer();
+  return "bytes" in source ? source.bytes : fetched(name, source.url, fetchUrl);
 }
 
 async function compiled(

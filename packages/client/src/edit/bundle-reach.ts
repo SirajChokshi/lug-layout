@@ -4,7 +4,7 @@ const BUNDLE_WAIT_NOTICE_MS = 10_000;
 const FIRST_RETRY_MS = 2_000;
 const RETRY_CAP_MS = 60_000;
 
-export type StartNotice = "waiting" | "unreachable" | "engine";
+export type StartNotice = "waiting" | "unreachable" | "engine-waiting" | "engine";
 
 export function retryDelayMs(attempt: number): number {
   return Math.min(FIRST_RETRY_MS * 2 ** attempt, RETRY_CAP_MS);

@@ -1,5 +1,6 @@
 import {
   ASSET_FETCHER,
+  AssetStalledError,
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
@@ -223,6 +224,7 @@ import {
   CONNECTOR_TABLES,
   CONTRIBUTOR_ROSTER,
   EDITOR,
+  ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
@@ -952,6 +954,50 @@ it("waits for the layout module's fetch before it opens the world, then opens it
     statusWhenAnswered: ["loading"],
     status: "ready",
     layout: expect.objectContaining({ state: "loaded", protocol: LAYOUT_PROTOCOL }),
+  });
+}, 120_000);
+
+it("keeps waiting for a layout module whose fetch stalls, saying so, and opens the world once it arrives, never stopping on an error", async () => {
+  const layoutUrl = "/assets/brick-layout-stalled.wasm";
+  const STALLED_FOR_MS = 55_000;
+  const bytes = await engineModuleBytes("layout");
+  const stalls = 3;
+  let fetches = 0;
+  const seen = new Set<string>();
+  const { editor } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+      bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async (url: string) => {
+        fetches++;
+        if (fetches <= stalls) throw new AssetStalledError(url, STALLED_FOR_MS);
+        return new Response(bytes);
+      });
+      const starting = bound.get(EDITOR);
+      starting.subscribe(() => {
+        const { status, startNotice } = starting.snapshot();
+        seen.add(`${status} ${startNotice ?? "none"}`);
+        if (startNotice === "engine-waiting") starting.retryStart();
+      });
+    },
+  );
+
+  expect({
+    fetches,
+    stoppedOnError: [...seen].some((state) => state.startsWith("error")),
+    saidItsWaiting: seen.has("loading engine-waiting"),
+    status: editor.snapshot().status,
+    layout: editor.snapshot().engine.layout.state,
+  }).toEqual({
+    fetches: stalls + 1,
+    stoppedOnError: false,
+    saidItsWaiting: true,
+    status: "ready",
+    layout: "loaded",
   });
 }, 120_000);
 

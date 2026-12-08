@@ -1039,11 +1039,27 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   };
 }
 
+function stillWaitingFor(snapshot: EditorSnapshot): string | null {
+  const notice = snapshot.startNotice;
+  switch (notice) {
+    case "waiting":
+      return "Still waiting for the part library…";
+    case "engine-waiting":
+      return "Still waiting for the layout engine…";
+    case "unreachable":
+    case "engine":
+    case null:
+      return null;
+    default: {
+      const unhandled: never = notice;
+      throw new Error(`unhandled start notice ${String(unhandled)}`);
+    }
+  }
+}
+
 function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "loading") {
-    const waiting =
-      snapshot.startNotice === "waiting" ? "Still waiting for the part library…" : null;
-    return { tone: "idle", title: "Loading…", detail: waiting, hints: [] };
+    return { tone: "idle", title: "Loading…", detail: stillWaitingFor(snapshot), hints: [] };
   }
   if (snapshot.status === "error" && snapshot.startNotice === "unreachable") {
     return {

@@ -1,5 +1,6 @@
 import { LAYOUT_PROTOCOL, type LayoutKernel, type LayoutPluginInfo } from "@brr/domain";
 import { inject, injectable } from "inversify";
+import { EngineModuleUnreachable } from "../engine/engine-modules.ts";
 import type { RestFaces } from "../connect/rest-faces.ts";
 import type { BodyIndex } from "../connect/body-index.ts";
 import type { SparseFinder } from "../connect/sparse-finder.ts";
@@ -21,6 +22,7 @@ export type LayoutModuleStatus =
       readonly protocol: number;
       readonly plugins: ReadonlyArray<LayoutPluginInfo>;
     }
+  | { readonly state: "unreachable"; readonly reason: string }
   | { readonly state: "failed"; readonly reason: string };
 
 export interface ILayoutKernelInstaller {
@@ -33,6 +35,7 @@ export function layoutModuleError(status: LayoutModuleStatus): string {
   switch (status.state) {
     case "absent":
       return "this build ships no layout module";
+    case "unreachable":
     case "failed":
       return status.reason;
     case "loading":
@@ -76,7 +79,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     const installing = this.installOnce();
     this.installing = installing;
     void installing.then((status) => {
-      if (status.state === "failed" && this.installing === installing) this.installing = null;
+      if (status.state === "unreachable" && this.installing === installing) this.installing = null;
     });
     return installing;
   }
@@ -95,10 +98,11 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
       this.loaded = kernel;
       this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: kernel.plugins };
     } catch (error) {
-      this.current = {
-        state: "failed",
-        reason: error instanceof Error ? error.message : String(error),
-      };
+      const reason = error instanceof Error ? error.message : String(error);
+      this.current =
+        error instanceof EngineModuleUnreachable
+          ? { state: "unreachable", reason }
+          : { state: "failed", reason };
     }
     return this.current;
   }
