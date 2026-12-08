@@ -355,6 +355,7 @@ import {
   layoutPieceSubject,
   ledBy,
   memberSubject,
+  sameReason,
   modelSubject,
   oldPartSubject,
   partSubject,
@@ -835,6 +836,12 @@ export interface QueuedPlacement {
   readonly x: number;
   readonly z: number;
   readonly rot: number;
+}
+
+interface LedMemberCause {
+  readonly cause: Reason;
+  readonly member: string;
+  readonly told: Reason;
 }
 
 interface QueuedClick extends QueuedPlacement {
@@ -3259,6 +3266,7 @@ export class Editor implements IEditor, IEditedWorld {
   private boxedPlaced = -1;
   private boxedTrack = -1;
   private boxedBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
+  private ledMemberCause: LedMemberCause | null = null;
   private readonly blockerModels = new Map<string, PlacedModel>();
   private state: EditorSnapshot = {
     status: "loading",
@@ -9158,8 +9166,21 @@ export class Editor implements IEditor, IEditedWorld {
     fit: RoadCellCounts = NO_ROAD_CELLS,
     subject: string | null = null,
   ): RefusedClick {
-    const told = subject === null ? cause : ledBy(cause, memberSubject(subject));
-    return refusedAt(item, at, reasonLine(told, this.heldContext()), fit, told);
+    if (subject === null) {
+      return refusedAt(item, at, reasonLine(cause, this.heldContext()), fit, cause);
+    }
+    const told = this.memberCause(cause, subject);
+    return refusedAt(item, at, reasonLine(told), fit, told);
+  }
+
+  private memberCause(cause: Reason, member: string): Reason {
+    const known = this.ledMemberCause;
+    if (known !== null && known.member === member && sameReason(known.cause, cause)) {
+      return known.told;
+    }
+    const told = ledBy(cause, memberSubject(member));
+    this.ledMemberCause = { cause, member, told };
+    return told;
   }
 
   private shownCause(): Reason | null {

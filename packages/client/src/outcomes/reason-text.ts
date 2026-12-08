@@ -417,31 +417,30 @@ function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray
 
 const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);
 
-interface Led {
-  readonly lead: string | null;
-  readonly reason: Reason;
-  readonly context: ReasonContext;
-}
-
 function isLead(subject: Subject): boolean {
   return LEAD_KINDS.has(subject.kind);
 }
 
-function led(reason: Reason, context: ReasonContext): Led {
-  const lead = reason.subjects.find(isLead);
-  if (lead === undefined) return { lead: null, reason, context };
-  const rest = { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
-  if (lead.kind === SUBJECT.member) {
-    const held = builderName(lead.name ?? lead.id);
-    return { lead: held, reason: rest, context: { held } };
-  }
-  return { lead: lead.name ?? lead.id, reason: rest, context };
+const MEMBER_LED_TEXT = new WeakMap<Reason, string>();
+
+function unled(reason: Reason, lead: Subject): Reason {
+  return { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
+}
+
+function memberLedText(reason: Reason, lead: Subject): string {
+  const known = MEMBER_LED_TEXT.get(reason);
+  if (known !== undefined) return known;
+  const held = builderName(lead.name ?? lead.id);
+  const text = `${held}: ${phrased(unled(reason, lead), { held })}`;
+  MEMBER_LED_TEXT.set(reason, text);
+  return text;
 }
 
 export function reasonText(reason: Reason, context: ReasonContext = {}): string {
-  const { lead, reason: rest, context: leadContext } = led(reason, context);
-  const text = phrased(rest, leadContext);
-  return lead === null ? text : `${lead}: ${text}`;
+  const lead = reason.subjects.find(isLead);
+  if (lead === undefined) return phrased(reason, context);
+  if (lead.kind === SUBJECT.member) return memberLedText(reason, lead);
+  return `${lead.name ?? lead.id}: ${phrased(unled(reason, lead), context)}`;
 }
 
 function phrased(reason: Reason, context: ReasonContext): string {
