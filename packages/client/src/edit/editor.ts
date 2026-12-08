@@ -4400,7 +4400,8 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async installLayoutModule(install: Promise<LayoutModuleStatus>): Promise<boolean> {
-    const layout = await install;
+    const first = await install;
+    const layout = first.state === "failed" ? await this.layoutKernel.install() : first;
     this.update({ engine: { layout } });
     const kernel = this.layoutKernel.kernel;
     if (kernel === null) {

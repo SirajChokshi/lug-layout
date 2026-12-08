@@ -4,7 +4,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { EngineModuleSources } from "../engine/engine-modules.ts";
-import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const NO_SUCH_SPARSE_FINDER = 99;
@@ -147,5 +147,28 @@ describe("the brick-layout module through its driver", () => {
       ],
     });
     expect(await installer().install()).toEqual({ state: "absent" });
+  });
+
+  it("loads the module again on the next install after a load that failed, and keeps it once loaded", async () => {
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    const loaded = await kernel();
+    let loads = 0;
+    container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({
+      load: async () => {
+        loads++;
+        if (loads === 1) throw new TypeError("Failed to fetch");
+        return loaded;
+      },
+    });
+    const engine = container.get(LAYOUT_KERNEL_INSTALLER);
+    const states = [];
+    for (let attempt = 0; attempt < 3; attempt++) states.push((await engine.install()).state);
+
+    expect({ states, loads, kernel: engine.kernel === loaded }).toEqual({
+      states: ["failed", "loaded", "loaded"],
+      loads: 2,
+      kernel: true,
+    });
   });
 });

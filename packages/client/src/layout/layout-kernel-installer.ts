@@ -72,8 +72,13 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
   }
 
   install(): Promise<LayoutModuleStatus> {
-    this.installing ??= this.installOnce();
-    return this.installing;
+    if (this.installing) return this.installing;
+    const installing = this.installOnce();
+    this.installing = installing;
+    void installing.then((status) => {
+      if (status.state === "failed" && this.installing === installing) this.installing = null;
+    });
+    return installing;
   }
 
   private async installOnce(): Promise<LayoutModuleStatus> {

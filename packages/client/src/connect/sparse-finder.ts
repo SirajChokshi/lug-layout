@@ -44,7 +44,7 @@ export class SparseFinder implements PartNamingFinder {
   }
 
   placedChanged(): void {
-    this.finder.placedChanged();
+    this.installed?.placedChanged();
   }
 
   reach(): number {
@@ -52,7 +52,7 @@ export class SparseFinder implements PartNamingFinder {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
-    this.finder.pinModels(models);
+    this.installed?.pinModels(models);
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
