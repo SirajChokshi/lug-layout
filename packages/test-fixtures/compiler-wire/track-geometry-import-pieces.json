@@ -10,6 +10,7 @@
             {
               "coefficients": ["0","0","0","0","0","0","0","0"],
               "heading": 8,
+              "railColor": 16,
               "railPart": "ldraw:53401",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -17,6 +18,7 @@
             {
               "coefficients": ["16","0","0","0","0","0","0","0"],
               "heading": 0,
+              "railColor": 16,
               "railPart": "ldraw:53401",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -42,6 +44,7 @@
             {
               "coefficients": ["0","0","0","0","0","0","0","0"],
               "heading": 8,
+              "railColor": 494,
               "railPart": "ldraw:74746",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -49,6 +52,7 @@
             {
               "coefficients": ["16","0","0","0","0","0","0","0"],
               "heading": 0,
+              "railColor": 494,
               "railPart": "ldraw:74746",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -61,6 +65,42 @@
           ],
           "status": "unverified",
           "title": "Compiler wire corpus my-9v-straight.dat"
+        },
+        "placed": [],
+        "system": {"catalog":"ldraw:74746"}
+      },
+      {
+        "faceEnds": 2,
+        "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
+        "part": "my-two-colour-straight",
+        "piece": {
+          "connectors": [
+            {
+              "coefficients": ["0","0","0","0","0","0","0","0"],
+              "heading": 8,
+              "railColor": null,
+              "railColorReason": {"colors":[16,72],"kind":"mixed-heads"},
+              "railPart": "ldraw:74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            },
+            {
+              "coefficients": ["16","0","0","0","0","0","0","0"],
+              "heading": 0,
+              "railColor": null,
+              "railColorReason": {"colors":[16,72],"kind":"mixed-heads"},
+              "railPart": "ldraw:74746",
+              "residualLdu": 0.0,
+              "status": "unverified"
+            }
+          ],
+          "kind": "straight",
+          "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "routes": [
+            {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
+          ],
+          "status": "unverified",
+          "title": "Compiler wire corpus my-two-colour-straight.dat"
         },
         "placed": [],
         "system": {"catalog":"ldraw:74746"}
@@ -101,6 +141,7 @@
                 "to": {"denominator":"4","numerator":"319"}
               },
               "heading": 8,
+              "railColor": 72,
               "railPart": null,
               "residualLdu": 0.2494016874374649,
               "status": "unverified"
@@ -113,6 +154,7 @@
                 "to": {"denominator":"4","numerator":"319"}
               },
               "heading": 1,
+              "railColor": 72,
               "railPart": null,
               "residualLdu": 0.2327221236074024,
               "status": "unverified"
@@ -176,6 +218,7 @@
           "3240bc01",
           "3241ac01"
         ],
+        "contactColors": [494,495],
         "interlock": {
           "ends": [
             {
@@ -953,7 +996,15 @@
           ]
         },
         "op": "import-pieces",
-        "parts": ["my-straight","my-9v-straight","my-siding","my-tee","my-missing","FxTrackR56"],
+        "parts": [
+          "my-straight",
+          "my-9v-straight",
+          "my-two-colour-straight",
+          "my-siding",
+          "my-tee",
+          "my-missing",
+          "FxTrackR56"
+        ],
         "rails": [
           {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:74746"},
           {"heads":[["-53.625","-47.375"],["47.375","53.625"]],"part":"ldraw:75541-f1"},

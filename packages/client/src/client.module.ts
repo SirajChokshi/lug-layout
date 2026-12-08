@@ -46,6 +46,7 @@ import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
 import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
@@ -77,6 +78,7 @@ import {
 } from "./engine/engine-modules.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -91,17 +93,15 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
-import { ImportScene } from "./scene/import-scene.ts";
-import { ModelScene } from "./scene/model-scene.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { TrackScene } from "./scene/track-scene.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
 import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
+import { HolePins } from "./edit/hole-pins.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
@@ -116,6 +116,7 @@ import {
   COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
+  HOLE_PINS,
   LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
   STUD_CLEARANCE,
@@ -124,13 +125,14 @@ import {
   SNAP_SHAPES,
   BODY_INDEX,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
+  TRACK_NETWORK,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
   TABLE_GROUND,
-  IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
   ENGINE_MODULE_FETCH,
@@ -150,7 +152,6 @@ import {
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
-  MODEL_SCENE,
   PALETTE,
   PALETTE_CATALOG,
   PALETTE_DRAG,
@@ -174,7 +175,6 @@ import {
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
   SIM_WORKER_PORT,
-  TRACK_SCENE,
   TRAIN_PLAY,
   RAIL_YARD,
   SWITCH_ROUTES,
@@ -221,7 +221,6 @@ function catalogSearch(context: ResolutionContext): CatalogSearch {
 const clientModule = new ContainerModule(({ bind }) => {
   bind(RETRIED_ASSET_FETCHER).to(CachingAssetFetcher).inSingletonScope();
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
-  bind(MODEL_SCENE).to(ModelScene).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
@@ -234,9 +233,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
-  bind(IMPORT_SCENE).to(ImportScene).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
-  bind(TRACK_SCENE).to(TrackScene).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
   bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
@@ -264,6 +261,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(HOLE_PINS).to(HolePins).inSingletonScope();
   bind(ENGINE_MODULE_FETCH)
     .toDynamicValue((context) =>
       retryingFetch(
@@ -274,6 +272,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
   bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
@@ -291,8 +290,11 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
+    .inSingletonScope();
   bind(TRACK_END_FINDER)
-    .toDynamicValue(() => new TrackEndFinder())
+    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
     .inSingletonScope();
   bind(CONNECTION_SOLVER)
     .toDynamicValue(

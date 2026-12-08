@@ -355,6 +355,23 @@ impl ModelLattice {
     }
 }
 
+pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
+    if instances.is_empty() || has_upright_stud(instances) {
+        return None;
+    }
+    let [aabb_min, aabb_max] = instances_aabb(instances);
+    Some(ModelLattice {
+        phase: ORIGIN_ON_CELL_CORNER,
+        phase_layer_y: 0.0,
+        phase_layer_votes: 0,
+        phase_layer_agreeing: 0,
+        aabb_min: aabb_min.map(|v| v + 0.0),
+        aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: true,
+        seat_offset: [0.0, 0.0],
+    })
+}
+
 pub fn model_lattice(
     instances: &[LatticeInstance],
     collides: impl FnMut([u32; 2], f64) -> bool,
@@ -392,20 +409,8 @@ pub fn model_lattice_by(
             Some(receptors) if !collides(receptors.phase.phase, receptors.floor_y) => {
                 Ok(lattice(receptors.floor_y, receptors.phase))
             }
-            None if !has_upright_stud(instances)
-                && !underside.is_some_and(|underside| faces_down_at(instances, underside)) =>
-            {
-                Ok(ModelLattice {
-                    framed: true,
-                    ..lattice(
-                        0.0,
-                        LayerPhase {
-                            phase: ORIGIN_ON_CELL_CORNER,
-                            votes: 0,
-                            agreeing: 0,
-                        },
-                    )
-                })
+            None if !underside.is_some_and(|underside| faces_down_at(instances, underside)) => {
+                framed_by_origin(instances).ok_or(LatticeError::NoIntegerPhase)
             }
             _ => Err(LatticeError::NoIntegerPhase),
         };
@@ -449,6 +454,33 @@ pub fn lattice_receptors(extraction: &Extraction) -> Vec<LatticeReceptor> {
             })
         })
         .collect()
+}
+
+pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, LatticeError> {
+    if instances.is_empty() {
+        return Err(LatticeError::NoInstances);
+    }
+    let mut aabb_min = [f64::INFINITY; 3];
+    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            let p = instance.matrix.apply(corner);
+            for axis in 0..3 {
+                aabb_min[axis] = aabb_min[axis].min(p[axis]);
+                aabb_max[axis] = aabb_max[axis].max(p[axis]);
+            }
+        }
+    }
+    Ok(ModelLattice {
+        phase: ORIGIN_ON_CELL_CORNER,
+        phase_layer_y: 0.0,
+        phase_layer_votes: 0,
+        phase_layer_agreeing: 0,
+        aabb_min: aabb_min.map(|v| v + 0.0),
+        aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: true,
+        seat_offset: [0.0, 0.0],
+    })
 }
 
 #[cfg(test)]

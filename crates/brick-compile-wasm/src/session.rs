@@ -7,6 +7,7 @@ use brick_compile::bake::{
     known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
 };
 use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::relay;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
@@ -46,7 +47,7 @@ use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
 };
 use crate::request::{
     GlyphInputs, InlineCheck, Operation, Range, RationalInput, RecordedIdentificationInput,
@@ -100,6 +101,7 @@ struct BakeInputs<'a> {
     glyph: bool,
     piece: Option<Vec<bool>>,
     seat_offset: Option<[f64; 2]>,
+    framed_by_origin: bool,
 }
 
 struct PartGlyphs {
@@ -182,6 +184,15 @@ impl Session {
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
+            Operation::RelayBlueBrick { query } => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => match relay(&map, query) {
+                        Ok(relay) => Reply::BlueBrickRelayed { relay },
+                        Err(message) => Reply::Error { message },
+                    },
                     Err(error) => Reply::from(error),
                 })
             }
@@ -281,7 +292,8 @@ impl Session {
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
-                )?;
+                )?
+                .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
                 let closure = BakeClosure {
                     stud_primitives,
@@ -314,7 +326,10 @@ impl Session {
                     .as_ref()
                     .map(recorded_rows)
                     .transpose()?;
-                let drawn = drawn_instances(
+                let Drawn {
+                    instances: drawn,
+                    framed_by_origin,
+                } = drawn_instances(
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
@@ -347,6 +362,7 @@ impl Session {
                     glyph: *glyph,
                     piece,
                     seat_offset: *seat_offset,
+                    framed_by_origin,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -480,6 +496,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
     body.blob(wire::blob::INSTANCE_SUBMODEL, &holders);
     body.blob(wire::blob::SUBMODEL_PARENT, &parents);
     body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
+    body.blob(wire::blob::INSTANCE_LSYNTH, &model.lsynth.instance_element);
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
         submodel_names: model.submodel_names(),
@@ -503,6 +520,16 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             })
             .collect(),
         instances: count,
+        lsynth: model
+            .lsynth
+            .labels
+            .iter()
+            .zip(&model.lsynth.colors)
+            .map(|(label, &color)| LsynthGroup {
+                label: label.clone(),
+                color,
+            })
+            .collect(),
         authored_identification: model
             .authored_identification
             .as_ref()
@@ -704,11 +731,12 @@ fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
     Ok(piece)
 }
 
-fn drawn_instances(
-    source: &str,
-    mask: &[u8],
-    options: BakeOptions,
-) -> Result<Vec<ModelInstance>, String> {
+struct Drawn {
+    instances: Vec<ModelInstance>,
+    framed_by_origin: bool,
+}
+
+fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
     let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
     if mask.len() != model.instances.len() {
         return Err(format!(
@@ -717,13 +745,16 @@ fn drawn_instances(
             model.instances.len()
         ));
     }
-    Ok(model
-        .instances
-        .into_iter()
-        .zip(mask)
-        .filter(|(_, &drawn)| drawn != 0)
-        .map(|(instance, _)| instance)
-        .collect())
+    Ok(Drawn {
+        framed_by_origin: model.framed_by_origin,
+        instances: model
+            .instances
+            .into_iter()
+            .zip(mask)
+            .filter(|(_, &drawn)| drawn != 0)
+            .map(|(instance, _)| instance)
+            .collect(),
+    })
 }
 
 struct BakeClosure<'a> {
@@ -889,9 +920,12 @@ fn bake_drawn(
         .collect();
     let latticing = Stopwatch::start();
     let seated = inputs.faces.as_ref().map(|_| {
-        baker
-            .seated(drawn, &drawn_shapes)
-            .map_err(|error| error.to_string())
+        if inputs.framed_by_origin {
+            baker.framed_by_origin(drawn, &drawn_shapes)
+        } else {
+            baker.seated(drawn, &drawn_shapes)
+        }
+        .map_err(|error| error.to_string())
     });
     let seated_lattice_ms = latticing.elapsed_ms();
     let moved_for_visibility = match (&seated, inputs.seat_offset) {

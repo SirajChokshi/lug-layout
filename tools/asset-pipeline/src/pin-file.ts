@@ -12,7 +12,7 @@ export function decodeJsonFile<const TSchema extends v.GenericSchema>(
   return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), label);
 }
 
-export function pinText(pin: unknown): string {
+function pinText(pin: unknown): string {
   return `${JSON.stringify(pin, null, 2)}\n`;
 }
 

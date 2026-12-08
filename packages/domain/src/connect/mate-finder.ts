@@ -7,6 +7,7 @@ interface CommonMateFinder {
   readonly proposesEveryPose: boolean;
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void;
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void;
+  withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void;
   clear(): void;
   placedChanged(): void;
   pinModels(models: ReadonlySet<ModelConnectors>): void;

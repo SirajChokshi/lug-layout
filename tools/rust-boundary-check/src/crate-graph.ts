@@ -15,7 +15,7 @@ export interface CrateGraph {
   readonly trees: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
-export type PolicyList = "kernel" | "other";
+type PolicyList = "kernel" | "other";
 
 export type GraphViolation =
   | { readonly kind: "unclassified"; readonly crate: string }

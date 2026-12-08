@@ -23,9 +23,11 @@ import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
+import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 
 interface BomPanelProps {
   readonly service: IBomService;
@@ -521,6 +523,24 @@ export function BomPanel({
                 </p>
               </details>
             )}
+            {bom.lsynth.length > 0 && (
+              <details data-kind="lsynth" open>
+                <summary title="Each listed once, rather than per segment">
+                  Hoses and strings ({integer.format(bom.lsynth.length)})
+                </summary>
+                <ul>
+                  {bom.lsynth.map((line) => (
+                    <li
+                      key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
+                      data-lsynth={line.label}
+                    >
+                      {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                      {integer.format(line.segmentsNotCounted)} segments not counted
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {bom.rebrickable.thirdParty.length > 0 && (
               <details data-kind="thirdPartyParts" open>
                 <summary>
@@ -537,6 +557,9 @@ export function BomPanel({
                   ))}
                 </ul>
               </details>
+            )}
+            {bom.scope.kind === "plan" && plans !== null && (
+              <PlanCheckRows plans={plans} planId={bom.scope.planId} rules={PARTS_LIST_FLAGS} />
             )}
             <UnmappedLines catalog={bom.rebrickable} name="Rebrickable" names={bom.names} />
             <UnmappedLines catalog={bom.bricklink} name="BrickLink" names={bom.names} />

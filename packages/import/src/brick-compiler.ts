@@ -50,6 +50,12 @@ export interface InlinePart {
   readonly official: string;
 }
 
+export interface ModelLsynth {
+  readonly labels: ReadonlyArray<string>;
+  readonly colors: ReadonlyArray<number>;
+  readonly instanceElement: Int32Array;
+}
+
 export interface ModelRead {
   readonly sections: ReadonlyArray<LdrawHeader>;
   readonly parts: ReadonlyArray<string>;
@@ -62,6 +68,7 @@ export interface ModelRead {
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
   readonly submodelNames: ReadonlyArray<string>;
+  readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
@@ -99,7 +106,7 @@ type RawInlineOutcome = RawCompile["inline"][number];
 
 export type Failure = Omit<Extract<RawPartOutcome, { status: "failed" }>, "reference">;
 export type FailureKind = Failure["kind"];
-export type Need = Omit<Extract<RawPartOutcome, { status: "need" }>, "reference">;
+type Need = Omit<Extract<RawPartOutcome, { status: "need" }>, "reference">;
 
 export type PartOutcome =
   | Exclude<RawPartOutcome, { status: "compiled" }>
@@ -163,12 +170,17 @@ export interface BakedModel {
   readonly glyphIssue: string | null;
 }
 
-export interface BakeFailure {
+interface BakeFailure {
   readonly status: "failed";
   readonly message: string;
 }
 
 export type BakeOutcome = BakedModel | Need | BakeFailure;
+
+export interface BakeReply {
+  readonly outcome: BakeOutcome;
+  readonly reply: Uint8Array;
+}
 
 export type BakeNeedsRequest = Pick<
   BakeInputs,
@@ -238,6 +250,72 @@ class RequestPayload {
       offset += part.length;
     }
     return request;
+  }
+}
+
+function framed(reply: Uint8Array): Response {
+  const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+  const headerEnd = HEADER_LENGTH_BYTES + view.getUint32(0, true);
+  const header: unknown = JSON.parse(
+    new TextDecoder().decode(reply.subarray(HEADER_LENGTH_BYTES, headerEnd)),
+  );
+  return { header, body: reply.subarray(headerEnd) };
+}
+
+function answered(reply: Uint8Array): Response {
+  const response = framed(reply);
+  const error = decode(CompilerError, response.header);
+  if (error.ok) throw new Error(`brick-compile: ${error.value.message}`);
+  return response;
+}
+
+function bakeHeader(request: BakeRequest): CompilerRequest {
+  const { drawn: _drawn, source: _source, faces: _faces, piece: _piece, ...rest } = request;
+  return { op: "bake", ...rest };
+}
+
+function bakeSegments(request: BakeRequest): Segments {
+  return {
+    [SEGMENT.source]: utf8.encode(request.source),
+    [SEGMENT.drawn]: request.drawn,
+    ...(request.piece === undefined ? {} : { [SEGMENT.piece]: request.piece }),
+    ...(request.faces === undefined ? {} : faceSegments(request.faces)),
+  };
+}
+
+export function bakeIdentity(
+  request: BakeRequest,
+  library: LibraryFiles,
+  records: RecordFiles | null,
+): Uint8Array {
+  const payload = new RequestPayload();
+  const segments: Record<string, Range> = {};
+  for (const [name, bytes] of Object.entries(bakeSegments(request))) {
+    segments[name] = payload.add(bytes);
+  }
+  return payload.frame({
+    request: bakeHeader(request),
+    segments,
+    library: { key: library.key, files: [], absent: [] },
+    ...(records === null
+      ? {}
+      : {
+          records: {
+            key: records.key,
+            files: [],
+            references: [...records.files.keys()].toSorted(),
+          },
+        }),
+  });
+}
+
+export function storedBake(reply: Uint8Array): BakedModel | null {
+  try {
+    const { header, body } = framed(reply);
+    const outcome = decode(CompilerReplies.bake, header);
+    return outcome.ok && outcome.value.status === "baked" ? bakedModel(outcome.value, body) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -367,12 +445,21 @@ export class BrickCompiler {
     library: LibraryFiles | null = null,
     records: RecordFiles | null = null,
   ): Response {
+    return this.exchange(request, segments, library, records).response;
+  }
+
+  private exchange(
+    request: CompilerRequest,
+    segments: Segments,
+    library: LibraryFiles | null,
+    records: RecordFiles | null,
+  ): { readonly reply: Uint8Array; readonly response: Response } {
     const payload = new RequestPayload();
     const ranges: Record<string, Range> = {};
     for (const [name, bytes] of Object.entries(segments)) ranges[name] = payload.add(bytes);
     const delta = library === null ? null : this.libraryDelta(library, payload);
     const shelved = records === null ? null : this.recordDelta(records, payload);
-    const response = this.send(
+    const reply = this.reactor.call(
       payload.frame({
         request,
         segments: ranges,
@@ -380,13 +467,14 @@ export class BrickCompiler {
         ...(shelved === null ? {} : { records: shelved.header }),
       }),
     );
+    const response = answered(reply);
     for (const path of delta?.files ?? []) this.sentFiles.add(path);
     for (const path of delta?.absent ?? []) this.sentAbsent.add(path);
     if (records !== null) {
       this.sentRecords.clear();
       for (const reference of records.files.keys()) this.sentRecords.add(reference);
     }
-    return response;
+    return { reply, response };
   }
 
   private recordDelta(
@@ -404,18 +492,6 @@ export class BrickCompiler {
       files.push({ reference, bytes: payload.add(bytes) });
     }
     return { header: { key: records.key, files, references: [...records.files.keys()] } };
-  }
-
-  private send(request: Uint8Array): Response {
-    const response = this.reactor.call(request);
-    const view = new DataView(response.buffer, response.byteOffset, response.byteLength);
-    const headerEnd = HEADER_LENGTH_BYTES + view.getUint32(0, true);
-    const parsed: unknown = JSON.parse(
-      new TextDecoder().decode(response.subarray(HEADER_LENGTH_BYTES, headerEnd)),
-    );
-    const error = decode(CompilerError, parsed);
-    if (error.ok) throw new Error(`brick-compile: ${error.value.message}`);
-    return { header: parsed, body: response.subarray(headerEnd) };
   }
 
   private libraryDelta(library: LibraryFiles, payload: RequestPayload): LibraryDelta {
@@ -463,6 +539,11 @@ export class BrickCompiler {
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
       submodelNames: read.submodelNames,
+      lsynth: {
+        labels: read.lsynth.map((group) => group.label),
+        colors: read.lsynth.map((group) => group.color),
+        instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
+      },
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }
@@ -546,19 +627,27 @@ export class BrickCompiler {
     library: LibraryFiles,
     records: RecordFiles | null = null,
   ): BakeOutcome {
-    const { drawn, source, faces, piece, ...rest } = request;
-    const { header, body } = this.call(
-      { op: "bake", ...rest },
-      {
-        [SEGMENT.source]: utf8.encode(source),
-        [SEGMENT.drawn]: drawn,
-        ...(piece === undefined ? {} : { [SEGMENT.piece]: piece }),
-        ...(faces === undefined ? {} : faceSegments(faces)),
-      },
+    return this.bakeWithReply(request, library, records).outcome;
+  }
+
+  bakeWithReply(
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null = null,
+  ): BakeReply {
+    const { reply, response } = this.exchange(
+      bakeHeader(request),
+      bakeSegments(request),
       library,
       records,
     );
-    const outcome = decodedOrThrow(decode(CompilerReplies.bake, header), "brick-compile bake");
-    return outcome.status === "baked" ? bakedModel(outcome, body) : outcome;
+    const outcome = decodedOrThrow(
+      decode(CompilerReplies.bake, response.header),
+      "brick-compile bake",
+    );
+    return {
+      outcome: outcome.status === "baked" ? bakedModel(outcome, response.body) : outcome,
+      reply,
+    };
   }
 }

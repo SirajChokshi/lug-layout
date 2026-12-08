@@ -1,12 +1,10 @@
 import {
   InstancedBufferGeometry,
-  InstancedMesh,
   Mesh,
   Sphere,
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
-  type Object3D,
 } from "three/webgpu";
 import { fitStudSphere } from "./instance-spheres.ts";
 import type { StudBasisTable } from "./stud-basis-table.ts";
@@ -18,22 +16,24 @@ function bindStudInstances(
   geometry: InstancedBufferGeometry,
   studTranslations: InstancedBufferAttribute,
   studBasisAndColorIndex: InstancedBufferAttribute,
+  count: number,
 ): void {
   geometry.setAttribute(STUD_TRANSLATIONS, studTranslations);
   geometry.setAttribute(STUD_BASIS_AND_COLOR_INDEX, studBasisAndColorIndex);
-  geometry.instanceCount = studBasisAndColorIndex.count;
+  geometry.instanceCount = count;
 }
 
 export function studGeometry(
   primitive: BufferGeometry,
   studTranslations: InstancedBufferAttribute,
   studBasisAndColorIndex: InstancedBufferAttribute,
+  count = studBasisAndColorIndex.count,
 ): InstancedBufferGeometry {
   const geometry = new InstancedBufferGeometry();
   geometry.setIndex(primitive.index);
   geometry.setAttribute("position", primitive.getAttribute("position"));
   geometry.setAttribute("normal", primitive.getAttribute("normal"));
-  bindStudInstances(geometry, studTranslations, studBasisAndColorIndex);
+  bindStudInstances(geometry, studTranslations, studBasisAndColorIndex, count);
   geometry.boundingSphere = primitive.boundingSphere?.clone() ?? null;
   return geometry;
 }
@@ -53,19 +53,23 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     super(near, material);
   }
 
-  bindInstances(
-    studTranslations: InstancedBufferAttribute,
-    studBasisAndColorIndex: InstancedBufferAttribute,
-  ): void {
-    this.studTranslations = studTranslations;
-    this.studBasisAndColorIndex = studBasisAndColorIndex;
-    bindStudInstances(this.near, studTranslations, studBasisAndColorIndex);
-    if (this.shell) bindStudInstances(this.shell, studTranslations, studBasisAndColorIndex);
+  get capacity(): number {
+    return this.studBasisAndColorIndex.count;
+  }
+
+  setInstanceCount(count: number): void {
+    this.near.instanceCount = count;
+    if (this.shell) this.shell.instanceCount = count;
   }
 
   shellOf(source: BufferGeometry): InstancedBufferGeometry {
     if (this.shell && this.shellSource === source) return this.shell;
-    this.shell = studGeometry(source, this.studTranslations, this.studBasisAndColorIndex);
+    this.shell = studGeometry(
+      source,
+      this.studTranslations,
+      this.studBasisAndColorIndex,
+      this.near.instanceCount,
+    );
     this.shellSource = source;
     return this.shell;
   }
@@ -79,8 +83,4 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     this.studTranslations.dispose();
     this.studBasisAndColorIndex.dispose();
   }
-}
-
-export function isInstanced(object: Object3D): object is InstancedMesh | StudMesh {
-  return object instanceof InstancedMesh || object instanceof StudMesh;
 }

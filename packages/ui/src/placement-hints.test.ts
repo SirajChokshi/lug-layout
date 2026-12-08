@@ -64,6 +64,7 @@ const REFUSED: PlacementHover = {
   },
   mates: [],
   joints: 0,
+  bridges: [],
   lifted: false,
   restsOn: [],
   lifts: [],
@@ -139,6 +140,7 @@ function hintScene(
       Fragment,
       null,
       createElement(ToolStatus, {
+        editor,
         snapshot,
         play,
         shellMode: "build",

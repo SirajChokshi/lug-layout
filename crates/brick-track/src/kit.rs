@@ -1,8 +1,8 @@
 use crate::polygon::{edge_normals, Polygon};
+use brick_math::units::STUD_LDU;
 
 pub const HEADINGS: usize = 16;
 pub const COEFFICIENTS: usize = 8;
-pub const STUD_LDU: f64 = 20.0;
 
 pub struct Frame {
     pub delta: [f64; COEFFICIENTS],
@@ -87,6 +87,7 @@ impl KitFrames {
             x += coefficients[k] * self.basis_x[k];
             z += coefficients[k] * self.basis_z[k];
         }
-        (x * STUD_LDU, z * STUD_LDU)
+        let stud = f64::from(STUD_LDU);
+        (x * stud, z * stud)
     }
 }

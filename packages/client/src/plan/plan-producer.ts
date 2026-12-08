@@ -75,7 +75,7 @@ function readHeights(delta: PlanDelta, at: number, box: WorldBox): unknown {
   }
 }
 
-export function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSource): void {
+function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSource): void {
   const { handle, placeable, box } = model;
   const named = handle.name;
   const entry = delta.write(

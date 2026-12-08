@@ -24,6 +24,7 @@ const MIRRORED_CONST = /^(?:export )?const ([A-Z][A-Z0-9_]*) = (-(?:0x[0-9a-f]+|
 const IMPORT =
   /^use (crate|brick_layout)::([a-z_]+)::(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*));$/gmu;
 const INPUT_SENTINEL = /^NO_/u;
+const MIRROR_PREFIX_OF_MODULE = new Map([["lattice.rs", "LATTICE_"]]);
 
 function rustValue(text: string): number {
   return text === "i32::MIN" ? I32_MIN : Number(text);
@@ -173,4 +174,18 @@ test("input sentinels, result sentinels and internal markers are read from Rust,
     .filter((marker) => mirrored.some(({ name }) => pairs(name, marker.name)))
     .map(({ file, name }) => `${file} ${name}`);
   expect(mirroredMarkers).toEqual([]);
+});
+
+test("an error code the TypeScript mirror names after a layout module error code has that code's value", () => {
+  const valuesByName = new Map<string, number[]>();
+  for (const { file, name, value } of errors) {
+    const mirroredName = `${MIRROR_PREFIX_OF_MODULE.get(file) ?? ""}${name}`;
+    valuesByName.set(mirroredName, [...(valuesByName.get(mirroredName) ?? []), value]);
+  }
+  expect(
+    mirroredErrors.filter(({ name, value }) => {
+      const values = valuesByName.get(name);
+      return values !== undefined && (values.length !== 1 || values[0] !== value);
+    }),
+  ).toEqual([]);
 });
