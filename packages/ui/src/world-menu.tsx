@@ -21,6 +21,7 @@ import { downloadBlob } from "./download.ts";
 import { ModelImportReport } from "./model-import-report.tsx";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
+import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -380,6 +381,13 @@ export function WorldMenu({
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
+    const map = blueBrickFile([file]);
+    if (map) {
+      void openBlueBrickFile(editor, map).finally(() => {
+        input.value = "";
+      });
+      return;
+    }
     const replacesUnsaved = storageError !== null && snapshot.placements > 0;
     if (replacesUnsaved && !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)) {
       input.value = "";
@@ -534,7 +542,7 @@ export function WorldMenu({
           ref={importInput}
           className="world-import"
           type="file"
-          accept=".zip,application/zip"
+          accept={`.zip,application/zip,${BLUEBRICK_FILE_ACCEPT}`}
           aria-label="Import a .brr.zip world"
           onChange={onImport}
         />
@@ -568,6 +576,13 @@ export function WorldMenu({
           onClick={() => picker.pickLayout()}
         >
           Import as layout
+        </button>
+        <button
+          type="button"
+          disabled={!ready || modelImport?.status === "importing"}
+          onClick={() => picker.pickBlueBrick()}
+        >
+          Import BlueBrick map
         </button>
       </div>
       {pictureStatus !== null && (
