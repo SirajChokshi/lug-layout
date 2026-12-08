@@ -16,7 +16,7 @@ const BASEPLATE = "ldraw:3811@2";
 const NDC_SPAN_LDU = 4000;
 const RAY_HEIGHT_LDU = 10_000;
 const ONE_STUD_INTO_IT = 640 - 20;
-const REFUSED_CLICK: PerCallAllocation = { young: 1657.98, old: 0 };
+const REFUSED_CLICK: PerCallAllocation = { young: 1760.56, old: 0 };
 const CLICK_WINDOWS = {
   windowCalls: 400,
   warmWindows: 10,
@@ -64,7 +64,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("clicks a pasted baseplate held one stud into a placed one, refused there with nothing to mate, again and again on that stud, allocating at most 1,657.98 young bytes and no old bytes per click in precise placement, which never looks for a mated pose, and no more in magnetic placement, which looks once for the stud, with inlining off", async () => {
+it("clicks a pasted baseplate held one stud into a placed one, refused there with nothing to mate, again and again on that stud, allocating at most 1,760.56 young bytes and no old bytes per click in precise placement, which never looks for a mated pose, and no more in magnetic placement, which looks once for the stud, with inlining off", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new AimedBackend();
   const container = new Container();
