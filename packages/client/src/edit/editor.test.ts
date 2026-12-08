@@ -39861,7 +39861,7 @@ it("reopens a world saved before unenclosed cells joined the footprint with a us
   const saving = await startStoringConnectingEditor();
   const wall = await importUserFile(saving.editor, MY_WALL_TURNED_FILE, MY_WALL_TURNED);
   const cap = await importUserFile(saving.editor, MY_CAP_FILE, MY_CAP);
-  const place = placer(saving.editor, saving.backend);
+  const place = settledPlacer(saving.editor, saving.backend);
   expect((await place(wall, WALL_POSE.x, WALL_POSE.z)).reason).toBeNull();
   const capped = await place(cap, WALL_CENTRE.x, WALL_CENTRE.z);
   saving.editor.chooseItem(null);
@@ -39874,12 +39874,15 @@ it("reopens a world saved before unenclosed cells joined the footprint with a us
 
   const reopening = await startStoringConnectingEditor();
   expect(await reopening.editor.importWorld(repository.packArchive(archive.value))).toBe(true);
+  await vi.waitFor(() => expect(reopening.editor.snapshot().opening).toBeNull(), {
+    timeout: 60_000,
+  });
   await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
     timeout: 60_000,
   });
   const reopened = placedBoxes(reopening.container);
   const reopenedWall = reopened.find(({ ref }) => ref === wall)?.box;
-  const reopenedCap = reopened.find(({ ref }) => ref === cap)?.box;
+  const reopenedCap = reopened.find(({ label }) => label.startsWith(`${MY_CAP_FILE} `))?.box;
 
   expect({
     capped: capped.reason,
