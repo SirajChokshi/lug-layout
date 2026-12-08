@@ -106,6 +106,7 @@ export const REASON = {
   worldFile: "lug:world-file",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
+  importCancelled: "lug:import-cancelled",
   studioLineNotRead: "lug:studio-line-not-read",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",

@@ -195,10 +195,12 @@ function ModelImportStatus({
   editor,
   view,
   readOnly,
+  retry,
 }: {
   readonly editor: IEditor;
   readonly view: ModelImportView;
   readonly readOnly: boolean;
+  readonly retry: ReadonlyArray<string> | null;
 }) {
   const { item, replaces, replaced } = view;
   return (
@@ -211,6 +213,21 @@ function ModelImportStatus({
       data-kept={replaced?.kept.length}
     >
       <ImportLine view={view} />
+      {view.status === "importing" && (
+        <button type="button" className="model-import-cancel" onClick={() => editor.cancelImport()}>
+          Cancel
+        </button>
+      )}
+      {view.status !== "importing" && retry !== null && (
+        <button
+          type="button"
+          className="model-import-retry"
+          title={`Import ${retry.join(", ")} again`}
+          onClick={() => void editor.retryImport()}
+        >
+          Try again
+        </button>
+      )}
       {replaces && item !== null && (
         <button
           type="button"
@@ -292,7 +309,8 @@ export function WorldMenu({
     storageError !== null ||
     storageWarnings.length > 0 ||
     heldByAnotherTab ||
-    world?.save === "failed";
+    world?.save === "failed" ||
+    snapshot.importRetry !== null;
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
 
@@ -541,9 +559,26 @@ export function WorldMenu({
         </p>
       )}
       {modelImport && importCurrent && (
-        <ModelImportStatus editor={editor} view={modelImport} readOnly={readOnly} />
+        <ModelImportStatus
+          editor={editor}
+          view={modelImport}
+          readOnly={readOnly}
+          retry={snapshot.importRetry}
+        />
       )}
       {latest !== null && !importCurrent && <DocumentOutcome reported={latest} />}
+      {!modelImport && snapshot.importRetry !== null && (
+        <p className="world-note">
+          {snapshot.importRetry.join(", ")} didn&apos;t finish importing.{" "}
+          <button
+            type="button"
+            className="model-import-retry"
+            onClick={() => void editor.retryImport()}
+          >
+            Try again
+          </button>
+        </p>
+      )}
       {snapshot.catalogError !== null && <p className="error">{snapshot.catalogError}</p>}
     </details>
   );
