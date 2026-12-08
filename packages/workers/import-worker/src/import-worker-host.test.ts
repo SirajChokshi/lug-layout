@@ -199,6 +199,9 @@ it(
     });
     expect(requested).toContain(`${BUNDLE_BASE}/${listing.file}`);
     expect(requested.filter((url) => url.endsWith(`/${BRICK_PATH}`))).toEqual([]);
+    expect(
+      reply.layout.parts.filter(({ entry }) => reply.layout.mapping[entry]?.id === BRICK_ID),
+    ).toEqual([]);
   },
   LAYOUT_TIMEOUT_MS,
 );
