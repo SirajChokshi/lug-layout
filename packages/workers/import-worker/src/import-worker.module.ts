@@ -7,14 +7,16 @@ import {
 } from "@brr/catalog/link-progress";
 import { LdrawMirror, ModelImportEngine } from "@brr/import";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
-import { assetCacheModule } from "@brr/storage";
+import { assetCacheModule, BAKE_CACHE } from "@brr/storage";
 import { ContainerModule } from "inversify";
 import { BakeHelperRegistry } from "./bake-helper-registry.ts";
 import { CompilerLoader } from "./compiler-loader.ts";
+import { HeldWrites } from "./held-writes.ts";
 import { ImportWorkerHost } from "./import-worker-host.ts";
 import { ImportWorkerService } from "./import-worker-service.ts";
 import {
   BAKE_HELPER_REGISTRY,
+  BAKE_WRITES,
   COMPILER_LOADER,
   IMPORT_CLOCK,
   IMPORT_FETCH,
@@ -47,7 +49,7 @@ function importWorkerModule(port: RpcPort): ContainerModule {
     bind(MODEL_IMPORT_ENGINE_FACTORY)
       .toDynamicValue((context) => {
         const now = context.get(IMPORT_CLOCK);
-        return (compiler, mirror, connectors, records, helpers, shadowLibrary, glyphs) =>
+        return (compiler, mirror, connectors, records, helpers, shadowLibrary, glyphs, bakes) =>
           new ModelImportEngine(
             compiler,
             mirror,
@@ -57,10 +59,14 @@ function importWorkerModule(port: RpcPort): ContainerModule {
             helpers,
             shadowLibrary,
             glyphs,
+            bakes,
           );
       })
       .inSingletonScope();
     bind(BAKE_HELPER_REGISTRY).to(BakeHelperRegistry).inSingletonScope();
+    bind(BAKE_WRITES)
+      .toDynamicValue((context) => new HeldWrites(context.get(BAKE_CACHE)))
+      .inSingletonScope();
     bind(IMPORT_WORKER_SERVICE).to(ImportWorkerService).inSingletonScope();
     bind(IMPORT_WORKER_HOST).to(ImportWorkerHost).inSingletonScope();
   });

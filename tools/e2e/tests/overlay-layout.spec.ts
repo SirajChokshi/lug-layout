@@ -49,6 +49,44 @@ const SINGLE_ROW_BARS = [".menubar", ".toolstrip", ".editor-footer"] as const;
 const WHEEL_PX = 120;
 const SCROLL_REST_FRAMES = 10;
 
+const OPENED_NOTICE = 'Imported world "Station Street"';
+const UNDRAWN_FILE = {
+  name: "nothing-drawn.ldr",
+  mimeType: "text/plain",
+  buffer: Buffer.from("0 Nothing drawn\n"),
+};
+
+interface NoticeOverDrawer {
+  readonly painted: boolean;
+  readonly noticeBottom: number;
+  readonly drawerTop: number;
+}
+
+function noticeOverDrawer(drawerSelector: string): NoticeOverDrawer {
+  const notice = document.querySelector(".toasts .toast");
+  const drawer = document.querySelector(drawerSelector);
+  if (!notice || !drawer) throw new Error("the notice or the drawer is not mounted");
+  const rect = notice.getBoundingClientRect();
+  const inside = (box: DOMRect): boolean =>
+    rect.left >= box.left &&
+    rect.top >= box.top &&
+    rect.right <= box.right &&
+    rect.bottom <= box.bottom;
+  let painted =
+    notice.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+    inside(new DOMRect(0, 0, innerWidth, innerHeight));
+  for (let clip = notice.parentElement; painted && clip !== null; clip = clip.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(clip);
+    if (
+      (overflowX !== "visible" || overflowY !== "visible") &&
+      !inside(clip.getBoundingClientRect())
+    ) {
+      painted = false;
+    }
+  }
+  return { painted, noticeBottom: rect.bottom, drawerTop: drawer.getBoundingClientRect().top };
+}
+
 interface Viewport {
   readonly width: number;
   readonly height: number;
@@ -471,6 +509,38 @@ for (const viewport of PHONE_VIEWPORTS) {
         await expect(button).toHaveAttribute("aria-expanded", "false");
       }
       expect(tipsShown).toEqual({ "toggle-library": false, "toggle-side-drawer": false });
+    });
+
+    test("a notice shown while a drawer is open stays painted whole above the drawer's top edge and keeps announcing in the Notices region", async ({
+      page,
+    }) => {
+      await openEditor(page, "station-street");
+      const notices = page.getByRole("region", { name: "Notices" });
+      await expect(notices.getByRole("status")).toContainText(OPENED_NOTICE);
+      await expect(notices).toHaveCount(0);
+      const notice = notices.getByRole("alert");
+      for (const [toggle, drawer] of [
+        ["toggle-library", ".library"],
+        ["toggle-side-drawer", ".side-panel"],
+      ] as const) {
+        await showDrawer(page, toggle);
+        await settle(page);
+        await page.locator("input.model-file-import").setInputFiles(UNDRAWN_FILE);
+        await expect(notice).toContainText(UNDRAWN_FILE.name);
+        await settle(page);
+        const placed = await page.evaluate(noticeOverDrawer, drawer);
+        expect({
+          painted: placed.painted,
+          aboveDrawer: placed.noticeBottom <= placed.drawerTop,
+        }).toEqual({
+          painted: true,
+          aboveDrawer: true,
+        });
+        await expectOverlaysApart(page, viewport);
+        await notice.getByRole("button", { name: "Dismiss" }).click();
+        await expect(notices).toHaveCount(0);
+        await closeDrawers(page);
+      }
     });
 
     test("an open drawer covers the canvas key with the rest of the canvas, so no overlay overlaps it", async ({

@@ -13,6 +13,7 @@ import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
@@ -43,7 +44,7 @@ class ChunkRecorder implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);

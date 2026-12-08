@@ -3,6 +3,7 @@ export const SUBJECT = {
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
+  vehicle: "lug:vehicle",
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
@@ -14,6 +15,8 @@ export const SUBJECT = {
   kit: "lug:kit",
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
+  studioLine: "lug:studio-line",
+  table: "lug:table",
 } as const;
 
 export const CHANGE = {
@@ -28,6 +31,9 @@ export const CHANGE = {
   held: "lug:held",
   opened: "lug:opened",
   saved: "lug:saved",
+  loopClosed: "lug:loop-closed",
+  tableResized: "lug:table-resized",
+  tableTurned: "lug:table-turned",
 } as const;
 
 export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
@@ -43,6 +49,10 @@ export const REASON = {
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
+  leftOffTables: "lug:left-off-tables",
+  dragToLay: "lug:drag-to-lay",
+  alreadyThereMove: "lug:already-at-position",
+  outsideWorld: "lug:outside-world",
   historyPerWorld: "lug:history-per-world",
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
@@ -51,6 +61,7 @@ export const REASON = {
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",
@@ -90,6 +101,13 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  importRefused: "lug:import-refused",
+  notAModelFile: "lug:not-a-model-file",
+  worldFile: "lug:world-file",
+  heldOfImported: "lug:held-of-imported",
+  importRunning: "lug:import-running",
+  importCancelled: "lug:import-cancelled",
+  studioLineNotRead: "lug:studio-line-not-read",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",

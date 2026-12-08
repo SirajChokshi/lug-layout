@@ -35,17 +35,19 @@ import {
   type BundleLod,
   type BundleModelEntry,
   type NotDrawnSection,
+  type Vec3,
 } from "@brr/schema/bundle";
 import { IMPORT_REF_PREFIX, importRef, type ImportedFile } from "@brr/schema/world";
 import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
-import type { FrameSource } from "../edit/frame-variant.ts";
+import { originFramedOffsetLdu, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
 import {
   IDENTITY_MATRIX,
+  NO_VARIANT_OFFSET,
   modelPlaceable,
   partOfItem,
   partPlaceable,
@@ -180,10 +182,11 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
-  itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
-  instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail>;
+  itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null>;
+  instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
+  cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
@@ -442,6 +445,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly modelNames = new Map<Placeable, string>();
   private readonly notDrawnSections = new Map<Placeable, ReadonlyArray<NotDrawnSection>>();
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
+  private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
@@ -672,6 +676,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       palette.parts,
       colors,
       null,
+      NO_VARIANT_OFFSET,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
@@ -696,12 +701,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.backend.setColors(colors.toPaletteColors());
   }
 
-  async itemThumbnail(itemId: string): Promise<ItemThumbnail | null> {
+  async itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
     const refId = this.itemRefId(itemId);
-    if (refId === null) return this.partThumbnail(itemId);
-    const placeable = await this.load(refId).catch(() => null);
-    if (!placeable) return null;
-    await this.meshes?.whenLoaded(new Set(placeable.parts.partIndex));
+    if (refId === null) return this.partThumbnail(itemId, retry);
+    const placeable = await this.load(refId);
+    await this.thumbnailMeshes(new Set(placeable.parts.partIndex), retry);
     return itemThumbnail(
       { ...placeable.parts, studs: placeable.studs },
       this.requirePalette().parts,
@@ -711,9 +715,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  async instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail> {
+  async instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail> {
     const { parts } = this.requirePalette();
-    await this.meshes?.whenLoaded(new Set(model.partIndex.subarray(0, model.count)));
+    await this.thumbnailMeshes(new Set(model.partIndex.subarray(0, model.count)), retry);
     return itemThumbnail(
       model,
       parts,
@@ -723,13 +727,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
+  private async partThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
     const item = partOfItem(itemId) ?? this.trackPieceParts.get(itemId) ?? null;
     const palette = this.requirePalette();
     const partIndex = item ? palette.indexOf(item.partId) : -1;
     const part = palette.parts[partIndex];
     if (!item || !part) return null;
-    await this.meshes?.whenLoaded(new Set([partIndex]));
+    await this.thumbnailMeshes(new Set([partIndex]), retry);
     const colors = this.colors();
     const instance = {
       originX: 0,
@@ -746,6 +750,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       colors,
       { min: part.boundsMin, max: part.boundsMax },
     );
+  }
+
+  private async thumbnailMeshes(partIndices: ReadonlySet<number>, retry: boolean): Promise<void> {
+    const meshes = this.meshes;
+    if (!meshes) return;
+    if (retry) meshes.retryFailed(partIndices);
+    await meshes.whenLoaded(partIndices);
+    const failed = meshes.failedPart(partIndices);
+    if (failed !== null) throw new Error(`the mesh of ${failed} didn't load`);
   }
 
   private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
@@ -808,6 +821,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
+  }
+
+  cancelImports(): void {
+    this.nextPrepared = null;
+    this.importer.cancelImports();
   }
 
   prepareImport(file: ImportedFile): void {
@@ -965,7 +983,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const listing = this.listingOf(file, model, parts, set, { label, officialSet });
     const { numbered } = listing;
     const listed = numbered === null ? listing.label : numberedText(numbered);
-    const placeable = this.importedPlaceable(importRef(file.sha256), listed, remapped, credit);
+    const id = importRef(file.sha256);
+    const variantOffset = STUDIO_FILE.test(file.name)
+      ? null
+      : originFramedOffsetLdu(new TextDecoder().decode(file.bytes));
+    if (variantOffset !== null) this.variantOffsets.set(id, variantOffset);
+    const placeable = this.importedPlaceable(id, listed, remapped, credit);
     if (model.vehicles.length > 0) {
       const identity = { name: file.name, label: listed, sha256: file.sha256 };
       this.playModels.set(
@@ -1072,7 +1095,17 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     credit: ModelCredit,
   ): Placeable {
     const palette = this.requirePalette();
-    return modelPlaceable(id, name, name, model, credit, palette.parts, this.colors(), null);
+    return modelPlaceable(
+      id,
+      name,
+      name,
+      model,
+      credit,
+      palette.parts,
+      this.colors(),
+      null,
+      this.variantOffsets.get(id) ?? NO_VARIANT_OFFSET,
+    );
   }
 
   private checkStuds(
@@ -1161,7 +1194,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async loadPartSolids(partIndices: ReadonlySet<number>): Promise<void> {
-    await this.meshes?.whenLoaded(partIndices);
+    await this.meshes?.whenLoadedFirst(partIndices);
   }
 
   async rollingStock(): Promise<ReadonlyArray<PlayModel>> {

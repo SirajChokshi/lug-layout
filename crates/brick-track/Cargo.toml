@@ -12,6 +12,7 @@ layout = ["dep:brick-layout", "dep:brick-plugin"]
 brick-rolling.workspace = true
 libm.workspace = true
 brick-layout = { workspace = true, optional = true }
+brick-math.workspace = true
 brick-plugin = { workspace = true, optional = true }
 rustc-hash.workspace = true
 

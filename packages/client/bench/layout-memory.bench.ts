@@ -1,5 +1,6 @@
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
+  INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -241,14 +242,16 @@ function bytesOf(view: ArrayBufferView): Uint8Array {
 function chunkDigest(chunk: ChunkInstances): string {
   const hash = createHash("sha256");
   hash.update(Float64Array.of(chunk.originX, chunk.originZ, chunk.count, chunk.studs.count));
+  const parts = chunk.count;
+  const studs = chunk.studs.count;
   for (const array of [
-    chunk.partIndex,
-    chunk.colorIndex,
-    chunk.matrices,
-    chunk.voxelized ?? new Uint8Array(0),
-    chunk.studs.primitiveIndex,
-    chunk.studs.colorIndex,
-    chunk.studs.matrices,
+    chunk.partIndex.subarray(0, parts),
+    chunk.colorIndex.subarray(0, parts),
+    chunk.matrices.subarray(0, parts * INSTANCE_MATRIX_FLOATS),
+    chunk.voxelized?.subarray(0, parts) ?? new Uint8Array(0),
+    chunk.studs.primitiveIndex.subarray(0, studs),
+    chunk.studs.colorIndex.subarray(0, studs),
+    chunk.studs.matrices.subarray(0, studs * INSTANCE_MATRIX_FLOATS),
   ]) {
     hash.update(bytesOf(array));
   }

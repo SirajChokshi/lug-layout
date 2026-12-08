@@ -1,6 +1,9 @@
 import {
   SHELL_MODES,
+  commandBlocker,
   enterShellMode,
+  isImportCommand,
+  reportBlockedCommand,
   heldItem,
   leavePlayForTool,
   meshesSettled,
@@ -53,6 +56,7 @@ import {
 } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -207,7 +211,13 @@ function NoteState({ annotations }: { readonly annotations: IAnnotationService }
   );
 }
 
-function CameraState({ camera }: { readonly camera: IEditorCamera }) {
+function CameraState({
+  camera,
+  editor,
+}: {
+  readonly camera: IEditorCamera;
+  readonly editor: IEditor;
+}) {
   const dump = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const element = dump.current;
@@ -216,6 +226,10 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
     element.textContent = JSON.stringify(view);
     let glideSettled = camera.glideSettled();
     element.dataset["glideSettled"] = glideSettled ? "true" : "false";
+    let renderedFrames = editor.renderedFrames();
+    element.dataset["renderedFrames"] = String(renderedFrames);
+    let frameOwed = editor.frameOwed();
+    element.dataset["frameOwed"] = frameOwed ? "true" : "false";
     camera.onGlideStart(() => {
       if (!glideSettled) return;
       glideSettled = false;
@@ -231,6 +245,14 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
         glideSettled = !glideSettled;
         element.dataset["glideSettled"] = glideSettled ? "true" : "false";
       }
+      if (editor.renderedFrames() !== renderedFrames) {
+        renderedFrames = editor.renderedFrames();
+        element.dataset["renderedFrames"] = String(renderedFrames);
+      }
+      if (editor.frameOwed() !== frameOwed) {
+        frameOwed = !frameOwed;
+        element.dataset["frameOwed"] = frameOwed ? "true" : "false";
+      }
       frame = requestAnimationFrame(publish);
     };
     frame = requestAnimationFrame(publish);
@@ -238,7 +260,7 @@ function CameraState({ camera }: { readonly camera: IEditorCamera }) {
       cancelAnimationFrame(frame);
       camera.onGlideStart(null);
     };
-  }, [camera]);
+  }, [camera, editor]);
   return <pre id="camera-state" ref={dump} />;
 }
 
@@ -340,6 +362,7 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
   const [deferred, retryDeferred] = useDeferredPanels();
   const layout = useEditorLayout();
@@ -349,6 +372,14 @@ export function EditorApp({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (isImportCommand(id)) {
+        setOverlay(null);
+        const block = commandBlocker(id, editor.snapshot());
+        if (block !== null) reportBlockedCommand(outcomes, id, block);
+        else if (id === "import-model") picker.pickModels();
+        else picker.pickLayout();
+        return;
+      }
       if (id === "show-layers") {
         setOverlay(null);
         showcase.setOn(false);
@@ -367,7 +398,7 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode, mode, narrow, panels, showcase],
+    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
@@ -430,6 +461,9 @@ export function EditorApp({
       data-road-mismatch={snapshot.roads.mismatchedCells}
       data-world={snapshot.world?.id ?? ""}
       data-save={snapshot.world?.save ?? ""}
+      data-opening={
+        snapshot.opening === null ? "" : `${snapshot.opening.imported}/${snapshot.opening.models}`
+      }
       data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
       data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
@@ -510,11 +544,13 @@ export function EditorApp({
             snapshot={snapshot}
             starters={starters}
             outcomes={outcomes}
+            picker={picker}
             showcase={showcase}
           />
           <LayersPanel
             layers={layers}
             readOnly={snapshot.readOnly}
+            opening={snapshot.opening !== null}
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
@@ -608,6 +644,7 @@ export function EditorApp({
                 snapshot={snapshot}
                 panels={panels}
                 plans={plans}
+                thumbnails={palette.thumbnails}
               />
             ) : (
               <DeferredPanelsFallback
@@ -622,7 +659,7 @@ export function EditorApp({
       {showState && <EditorState editor={editor} />}
       {showState && <PlanState plans={plans} />}
       {showState && <NoteState annotations={annotations} />}
-      {showState && <CameraState camera={camera} />}
+      {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
         <ToolStatus
@@ -632,7 +669,10 @@ export function EditorApp({
           onTryAgain={() => editor.retryStart()}
         />
       </EditorFooter>
-      {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
+      {fileInputs}
+      {welcome.open && (
+        <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
+      )}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <CommandPalette

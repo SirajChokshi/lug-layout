@@ -413,7 +413,12 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
+    await editor.worldOpened();
     return editor;
+  }
+
+  async worldOpened(): Promise<void> {
+    await expect(this.root).toHaveAttribute("data-opening", "", { timeout: READY_TIMEOUT_MS });
   }
 
   private async settle(): Promise<void> {
@@ -436,6 +441,7 @@ export class EditorPage {
       timeout: READY_TIMEOUT_MS,
     });
     expect(await this.root.getAttribute("data-status")).toBe("ready");
+    await this.worldOpened();
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
@@ -1002,6 +1008,12 @@ export class EditorPage {
   }
 
   async layoutModule(): Promise<LayoutModuleState> {
+    await expect
+      .poll(async () => (await this.editState()).engine.layout.state, {
+        message: "the layout module finishes loading",
+        timeout: READY_TIMEOUT_MS,
+      })
+      .not.toBe("loading");
     return (await this.editState()).engine.layout;
   }
 
@@ -1078,7 +1090,15 @@ export class EditorPage {
     return {
       status: (await status.getAttribute("data-status")) ?? "",
       item: (await status.getAttribute("data-item")) ?? "",
-      text: (await status.locator("p").first().textContent()) ?? "",
+      text: await status
+        .locator("p")
+        .first()
+        .evaluate((line) => {
+          const headline = line.querySelector(":scope > strong")?.textContent ?? null;
+          const detail = line.querySelector(":scope > span")?.textContent ?? null;
+          if (headline === null) return line.textContent ?? "";
+          return detail === null ? headline : `${headline}: ${detail}`;
+        }),
     };
   }
 

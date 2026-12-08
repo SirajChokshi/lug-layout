@@ -29,9 +29,50 @@ const X = 0;
 const Y = 1;
 const Z = 2;
 const RAY_DIRECTION = 3;
+const NO_SKIPPED_MALE = (): boolean => false;
+const RAY_INTS = 6;
+
+export interface SeatSight {
+  seen(placed: number, x16: number, y16: number, z16: number): boolean;
+}
+
+export function sightThrough(
+  ray: Float64Array,
+  x16: number,
+  y16: number,
+  z16: number,
+  out: Float64Array,
+): number {
+  const dx = ray[RAY_DIRECTION + X] ?? 0;
+  const dy = ray[RAY_DIRECTION + Y] ?? 0;
+  const dz = ray[RAY_DIRECTION + Z] ?? 0;
+  const squared = dx * dx + dy * dy + dz * dz;
+  if (squared === 0) return Number.NaN;
+  const x = x16 / SIXTEENTHS_PER_LDU;
+  const y = y16 / SIXTEENTHS_PER_LDU;
+  const z = z16 / SIXTEENTHS_PER_LDU;
+  const depth =
+    ((x - (ray[X] ?? 0)) * dx + (y - (ray[Y] ?? 0)) * dy + (z - (ray[Z] ?? 0)) * dz) / squared;
+  out[X] = x - dx * depth;
+  out[Y] = y - dy * depth;
+  out[Z] = z - dz * depth;
+  out[RAY_DIRECTION + X] = dx;
+  out[RAY_DIRECTION + Y] = dy;
+  out[RAY_DIRECTION + Z] = dz;
+  return depth;
+}
+
+export function sightRay(): Float64Array {
+  return new Float64Array(RAY_INTS);
+}
 
 function lattice(value: number, step: number): number {
   return ((value % step) + step) % step;
+}
+
+function nearestToZero(value: number, step: number): number {
+  const remainder = lattice(value, step);
+  return remainder > step / 2 ? remainder - step : remainder;
 }
 
 function stepAlong(axis: number, dimension: number): number {
@@ -65,27 +106,106 @@ export function frameOffsetKey(offset: ArrayLike<number>): string {
 
 export function addFrameOffsets(a: ArrayLike<number>, b: ArrayLike<number>, out: Int32Array): void {
   for (let d = 0; d < VECTOR_INTS; d++) {
-    out[d] = lattice((a[d] ?? 0) + (b[d] ?? 0), LATTICE_SIXTEENTHS[d] ?? 1);
+    out[d] = nearestToZero((a[d] ?? 0) + (b[d] ?? 0), LATTICE_SIXTEENTHS[d] ?? 1);
   }
 }
 
 export class FrameSnap {
   private readonly turned = new Int32Array(VECTOR_INTS);
+  private readonly candidate = new Int32Array(VECTOR_INTS);
+  private readonly candidateSeat = new Int32Array(VECTOR_INTS);
+  private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
 
   constructor(private readonly mating: SnapMating) {}
 
   nearest(
     held: ModelConnectors,
     rot: Rot90,
-    models: ReadonlyArray<ModelConnectors>,
-    poses: ReadonlyArray<LatticePose>,
+    models: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
+    partUnderCursorEnd: Float64Array,
+    sight: SeatSight,
     reachLdu: number,
+    tableYPlates: number,
     out: Int32Array,
     seat: Int32Array,
+    skipsMale: (shape: number) => boolean = NO_SKIPPED_MALE,
   ): boolean {
-    let best = reachLdu;
+    const tableSixteenths = tableYPlates * PLATE_SIXTEENTHS;
+    return (
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        partUnderCursorEnd,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        true,
+        out,
+        seat,
+        skipsMale,
+      ) ||
+      this.scan(
+        held,
+        rot,
+        models,
+        poses,
+        count,
+        ray,
+        partUnderCursorEnd,
+        sight,
+        reachLdu,
+        tableSixteenths,
+        false,
+        out,
+        seat,
+        skipsMale,
+      )
+    );
+  }
+
+  private scan(
+    held: ModelConnectors,
+    rot: Rot90,
+    models: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
+    count: number,
+    ray: Float64Array,
+    partUnderCursorEnd: Float64Array,
+    sight: SeatSight,
+    reachLdu: number,
+    tableSixteenths: number,
+    skipsBelowTable: boolean,
+    out: Int32Array,
+    seat: Int32Array,
+    skipsMale: (shape: number) => boolean,
+  ): boolean {
+    const heldSeatsMale = hasSeatingMale(held, skipsMale);
+    const heldSeatsFemale = hasFemale(held);
+    if (!heldSeatsMale && !heldSeatsFemale) return false;
+    const directionX = ray[RAY_DIRECTION + X] ?? 0;
+    const directionY = ray[RAY_DIRECTION + Y] ?? 0;
+    const directionZ = ray[RAY_DIRECTION + Z] ?? 0;
+    const length = Math.sqrt(
+      directionX * directionX + directionY * directionY + directionZ * directionZ,
+    );
+    if (length === 0) return false;
+    const unitX = directionX / length;
+    const unitY = directionY / length;
+    const unitZ = directionZ / length;
+    const rayX = ray[X] ?? 0;
+    const rayY = ray[Y] ?? 0;
+    const rayZ = ray[Z] ?? 0;
+    const frontDepthLdu = (partUnderCursorEnd[0] ?? Number.POSITIVE_INFINITY) * length;
+    const reachSquared = reachLdu * reachLdu;
+    let bestSquared = reachSquared;
+    let bestFront = false;
     let found = false;
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
@@ -97,45 +217,143 @@ export class FrameSnap {
       const pc = rot90Cos(placedRot);
       const ps = rot90Sin(placedRot);
       for (let j = 0; j < model.count; j++) {
+        const placedMale = model.gender[j] === GENDER_MALE;
+        if (placedMale ? !heldSeatsFemale || skipsMale(model.shape[j] ?? -1) : !heldSeatsMale) {
+          continue;
+        }
         const o = j * VECTOR_INTS;
         const mx = model.origin[o + X] ?? 0;
         const mz = model.origin[o + Z] ?? 0;
         const sx = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
         const sy = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
         const sz = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
-        const distance = rayDistanceLdu(ray, sx, sy, sz);
-        if (distance >= best) continue;
-        const wanted = oppositeAxis(rotatedAxis(model.axis[j] ?? 0, placedRot));
+        const px = sx / SIXTEENTHS_PER_LDU - rayX;
+        const py = sy / SIXTEENTHS_PER_LDU - rayY;
+        const pz = sz / SIXTEENTHS_PER_LDU - rayZ;
+        const along = px * unitX + py * unitY + pz * unitZ;
+        const squared = Math.max(0, px * px + py * py + pz * pz - along * along);
+        const front = along <= frontDepthLdu;
+        if (bestFront && !front) continue;
+        if (squared >= (front === bestFront ? bestSquared : reachSquared)) continue;
+        const facing = rotatedAxis(model.axis[j] ?? 0, placedRot);
+        if (facesAwayFrom(ray, facing)) continue;
+        const wanted = oppositeAxis(facing);
+        let candidates = 0;
+        let candidateEngaged = 0;
         for (let i = 0; i < held.count; i++) {
           if (held.gender[i] === model.gender[j]) continue;
           if (rotatedAxis(held.axis[i] ?? 0, rot) !== wanted) continue;
-          const heldMale = held.gender[i] === GENDER_MALE;
-          const ranges = this.mating.ranges(
-            heldMale ? (held.shape[i] ?? 0) : (model.shape[j] ?? 0),
-            heldMale ? (model.shape[j] ?? 0) : (held.shape[i] ?? 0),
-          );
-          const offset = seatedOffset(ranges);
+          const offset = this.seatedOffsetOf(held, i, model, j, skipsMale);
           if (Number.isNaN(offset)) continue;
           this.turn(held, i, cos, sin);
           const tx = sx - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0);
           const ty = sy - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0);
+          if (skipsBelowTable && ty < tableSixteenths) continue;
           const tz = sz - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0);
-          const ox = lattice(cos * tx - sin * tz, STUD_SIXTEENTHS);
-          const oy = lattice(ty, PLATE_SIXTEENTHS);
-          const oz = lattice(sin * tx + cos * tz, STUD_SIXTEENTHS);
-          out[X] = ox;
-          out[Y] = oy;
-          out[Z] = oz;
-          seat[X] = (tx - (cos * ox + sin * oz)) / SIXTEENTHS_PER_LDU;
-          seat[Y] = (ty - oy) / PLATE_SIXTEENTHS;
-          seat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
-          best = distance;
-          found = true;
+          candidates++;
+          if (candidates === 2) {
+            candidateEngaged = this.engaged(
+              held,
+              rot,
+              model,
+              pose,
+              this.candidateOrigin[X] ?? 0,
+              this.candidateOrigin[Y] ?? 0,
+              this.candidateOrigin[Z] ?? 0,
+              skipsMale,
+            );
+          }
+          if (candidates > 1) {
+            const engaged = this.engaged(held, rot, model, pose, tx, ty, tz, skipsMale);
+            if (engaged <= candidateEngaged) continue;
+            candidateEngaged = engaged;
+          }
+          this.candidateOrigin[X] = tx;
+          this.candidateOrigin[Y] = ty;
+          this.candidateOrigin[Z] = tz;
+          const ox = nearestToZero(cos * tx - sin * tz, STUD_SIXTEENTHS);
+          const oy = nearestToZero(ty, PLATE_SIXTEENTHS);
+          const oz = nearestToZero(sin * tx + cos * tz, STUD_SIXTEENTHS);
+          this.candidate[X] = ox;
+          this.candidate[Y] = oy;
+          this.candidate[Z] = oz;
+          this.candidateSeat[X] = (tx - (cos * ox + sin * oz)) / SIXTEENTHS_PER_LDU;
+          this.candidateSeat[Y] = (ty - oy) / PLATE_SIXTEENTHS;
+          this.candidateSeat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
+        }
+        if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
+        out.set(this.candidate);
+        seat.set(this.candidateSeat);
+        bestSquared = squared;
+        bestFront = front;
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  private seatedOffsetOf(
+    held: ModelConnectors,
+    i: number,
+    model: ModelConnectors,
+    j: number,
+    skipsMale: (shape: number) => boolean,
+  ): number {
+    const heldMale = held.gender[i] === GENDER_MALE;
+    if (skipsMale(heldMale ? (held.shape[i] ?? -1) : (model.shape[j] ?? -1))) return Number.NaN;
+    return seatedOffset(
+      this.mating.ranges(
+        heldMale ? (held.shape[i] ?? 0) : (model.shape[j] ?? 0),
+        heldMale ? (model.shape[j] ?? 0) : (held.shape[i] ?? 0),
+      ),
+    );
+  }
+
+  private engaged(
+    held: ModelConnectors,
+    rot: Rot90,
+    model: ModelConnectors,
+    pose: LatticePose,
+    tx: number,
+    ty: number,
+    tz: number,
+    skipsMale: (shape: number) => boolean,
+  ): number {
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const placedRot = pose.rot as Rot90;
+    const pc = rot90Cos(placedRot);
+    const ps = rot90Sin(placedRot);
+    let engaged = 0;
+    for (let k = 0; k < held.count; k++) {
+      this.turn(held, k, cos, sin);
+      const hx = tx + (this.turned[X] ?? 0);
+      const hy = ty + (this.turned[Y] ?? 0);
+      const hz = tz + (this.turned[Z] ?? 0);
+      const heldAxis = rotatedAxis(held.axis[k] ?? 0, rot);
+      for (let m = 0; m < model.count; m++) {
+        if (held.gender[k] === model.gender[m]) continue;
+        const wanted = oppositeAxis(rotatedAxis(model.axis[m] ?? 0, placedRot));
+        if (heldAxis !== wanted) continue;
+        const o = m * VECTOR_INTS;
+        const mx = model.origin[o + X] ?? 0;
+        const mz = model.origin[o + Z] ?? 0;
+        const offset = this.seatedOffsetOf(held, k, model, m, skipsMale);
+        if (Number.isNaN(offset)) continue;
+        const placedX = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
+        const placedY = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+        const placedZ = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
+        if (
+          placedX === hx + stepAlong(wanted, X) * offset &&
+          placedY === hy + stepAlong(wanted, Y) * offset &&
+          placedZ === hz + stepAlong(wanted, Z) * offset
+        ) {
+          engaged++;
           break;
         }
       }
     }
-    return found;
+    return engaged;
   }
 
   private turn(held: ModelConnectors, i: number, cos: number, sin: number): void {
@@ -148,16 +366,24 @@ export class FrameSnap {
   }
 }
 
-function rayDistanceLdu(ray: Float64Array, x16: number, y16: number, z16: number): number {
-  const px = x16 / SIXTEENTHS_PER_LDU - (ray[X] ?? 0);
-  const py = y16 / SIXTEENTHS_PER_LDU - (ray[Y] ?? 0);
-  const pz = z16 / SIXTEENTHS_PER_LDU - (ray[Z] ?? 0);
-  const dx = ray[RAY_DIRECTION + X] ?? 0;
-  const dy = ray[RAY_DIRECTION + Y] ?? 0;
-  const dz = ray[RAY_DIRECTION + Z] ?? 0;
-  const length = Math.hypot(dx, dy, dz);
-  if (length === 0) return Number.POSITIVE_INFINITY;
-  const along = (px * dx + py * dy + pz * dz) / length;
-  const squared = px * px + py * py + pz * pz - along * along;
-  return Math.sqrt(Math.max(0, squared));
+function hasSeatingMale(model: ModelConnectors, skipsMale: (shape: number) => boolean): boolean {
+  for (let i = 0; i < model.count; i++) {
+    if (model.gender[i] === GENDER_MALE && !skipsMale(model.shape[i] ?? -1)) return true;
+  }
+  return false;
+}
+
+function hasFemale(model: ModelConnectors): boolean {
+  for (let i = 0; i < model.count; i++) {
+    if (model.gender[i] !== GENDER_MALE) return true;
+  }
+  return false;
+}
+
+function facesAwayFrom(ray: Float64Array, axis: number): boolean {
+  const along =
+    stepAlong(axis, X) * (ray[RAY_DIRECTION + X] ?? 0) +
+    stepAlong(axis, Y) * (ray[RAY_DIRECTION + Y] ?? 0) +
+    stepAlong(axis, Z) * (ray[RAY_DIRECTION + Z] ?? 0);
+  return along > 0;
 }
