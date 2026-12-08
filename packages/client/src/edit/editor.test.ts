@@ -31207,6 +31207,50 @@ it("marks every open end, a user's own track file's among them, while a straight
   });
 }, 120_000);
 
+const MY_REPEATED_STRAIGHT = new URL(
+  "../../../import/test-data/my-repeated-straight.ldr",
+  import.meta.url,
+);
+
+const WEST_OF_THE_FILE: PlanPoint = [-20 * STUD, 0];
+
+it("offers a held straight no end of a user's file that repeats one 9V straight, where the file's two coincident ends crowd each point, neither as the end it attaches to nor as its snap, and offers the ends of the same file with the straight written once", async () => {
+  const offered = async (name: string, bytes: Uint8Array) => {
+    const { editor, backend, frame } = await startImportingEditor();
+    const file = await importUserFile(editor, name, bytes);
+    await placer(editor, backend)(file, 0, 0);
+    await chosen(editor, `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+    const marked = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await frame();
+      editor.pointerMove(0, 0);
+      return backend.trackEnds
+        .filter(({ kind }) => kind === "joinable" || kind === "target")
+        .map(({ kind, xLdu, zLdu }) => `${kind} ${xLdu},${zLdu}`);
+    };
+    const beyondTheEast = await marked(ONE_STRAIGHT_LDU, 0);
+    return { beyondTheEast, west: await marked(...WEST_OF_THE_FILE) };
+  };
+
+  const once = await offered(
+    "my-straight-once.ldr",
+    userRoadFile("my-straight-once.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+  );
+  const repeated = await offered(
+    "my-repeated-straight.ldr",
+    new Uint8Array(await readFile(MY_REPEATED_STRAIGHT)),
+  );
+
+  expect({ once, repeated }).toEqual({
+    once: {
+      beyondTheEast: [`target ${ONE_STRAIGHT_LDU / 2},0`],
+      west: [`joinable ${-ONE_STRAIGHT_LDU / 2},0`],
+    },
+    repeated: { beyondTheEast: [], west: [] },
+  });
+}, 120_000);
+
 const NINE_VOLT_CROSSING_PART = "32087";
 
 it("gives every open end of a user's own 9V crossing, a track system with no straight, the width its track measures", async () => {

@@ -4249,6 +4249,18 @@ function carriedAt(layout: TrackDrawing, track: ModelTrackEnds, westEndAt: Pose1
   layout.syncHeld(pieces, [carrierAtOrigin(pieces.length)]);
 }
 
+function ownerOfOpenEnd(layout: TrackDrawing, index: number): number {
+  const owners: number[] = [];
+  layout.forEachPlacedEnds((placement, ends) => {
+    ends.forEach((_, connector) => {
+      if (layout.openEndAt(placement, connector) === index) owners.push(placement);
+    });
+  });
+  const [owner] = owners;
+  if (owner === undefined) throw new Error(`open end ${index} has no placement`);
+  return owner;
+}
+
 function extendsFrom(layout: TrackDrawing, end: Pose16 | undefined): boolean {
   layout.extension.continueFrom(end ?? null);
   layout.extension.focusOn(null);
@@ -4293,7 +4305,14 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
         pose.position.every((coefficient, k) => coefficient === gap.position[k]),
       );
     const far = toward.openEnds()[beyond];
+    const facing = [{ pose: gap, yPlates: LAID_STRAIGHT_PLATES, frame: WORLD_TRACK_FRAME }];
     return {
+      meets: toward.meetsOpenEnd(gap, LAID_STRAIGHT_PLATES),
+      joining: toward.openEndsJoining(facing).length,
+      joiningWithItsPieceLifted: toward.openEndsJoining(
+        facing,
+        new Set([ownerOfOpenEnd(toward, beyond)]),
+      ).length,
       joined: toward.joinedEnd(from, toward.kit.straight) !== null,
       fits: toward.pieceFit(from, toward.kit.straight).joins !== null,
       closes: beyond >= 0 && toward.closure(from, beyond).kind === "exact",
@@ -4324,6 +4343,9 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
   }).toEqual({
     pieces: [1, 2],
     alone: {
+      meets: true,
+      joining: 1,
+      joiningWithItsPieceLifted: 0,
       joined: true,
       fits: true,
       closes: true,
@@ -4332,6 +4354,9 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
       extendsFrom: true,
     },
     crowded: {
+      meets: false,
+      joining: 0,
+      joiningWithItsPieceLifted: 1,
       joined: false,
       fits: false,
       closes: false,
