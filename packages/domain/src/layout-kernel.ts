@@ -1813,8 +1813,9 @@ export class LayoutKernel {
     joints: number,
   ): number {
     this.stageLeadingWords(words, rows * VOLUME_ROW_WORDS);
-    const at = this.stageFloats(rows * VOLUME_ROW_FLOATS);
-    this.floatView.set(floats.subarray(0, rows * VOLUME_ROW_FLOATS), at);
+    const length = rows * VOLUME_ROW_FLOATS;
+    const at = this.stageFloats(length);
+    for (let f = 0; f < length; f++) this.floatView[at + f] = floats[f] ?? 0;
     return this.volumes(
       this.exports.brr_layout_volumes_zones(
         world,

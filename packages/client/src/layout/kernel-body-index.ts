@@ -99,6 +99,10 @@ export class KernelBodyIndex implements IBodyIndex {
   private zoned = false;
   private hintWords = new Uint32Array(0);
   private withheldWords = new Uint32Array(0);
+  private withheldCount = 0;
+  private readonly stageWithheld = (placement: number): void => {
+    this.withheldWords[this.withheldCount++] = placement;
+  };
   private rowWords = new Uint32Array(0);
   private rowFloats = new Float64Array(0);
   private readonly hitWords = new Int32Array(VOLUME_HIT_WORDS);
@@ -131,9 +135,9 @@ export class KernelBodyIndex implements IBodyIndex {
     if (this.withheldWords.length < placements.size) {
       this.withheldWords = new Uint32Array(placements.size);
     }
-    let at = 0;
-    for (const placement of placements) this.withheldWords[at++] = placement;
-    this.kernel.volumesWithhold(this.world, this.withheldWords, at);
+    this.withheldCount = 0;
+    placements.forEach(this.stageWithheld);
+    this.kernel.volumesWithhold(this.world, this.withheldWords, this.withheldCount);
   }
 
   firstOverlapAtHints(
