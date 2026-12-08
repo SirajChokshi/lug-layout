@@ -1,4 +1,11 @@
-import { expect, test, type CDPSession, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type CDPSession,
+  type Download,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { EditorPage, TRACK_ITEM, chooseShellMode } from "./editor-page.ts";
 
@@ -137,12 +144,39 @@ function lookAt(page: Page, png: Buffer): Promise<PictureLook> {
   );
 }
 
+async function pictureFile(download: Download): Promise<PictureFile> {
+  return { name: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+}
+
 async function savedPicture(page: Page, button: string): Promise<PictureFile> {
   const download = page.waitForEvent("download");
   await page.locator(button).click();
-  const file = await download;
-  const path = await file.path();
-  return { name: file.suggestedFilename(), bytes: await readFile(path) };
+  return pictureFile(await download);
+}
+
+async function savedRightAfterSelectingAll(page: Page, action: string): Promise<PictureFile> {
+  const download = page.waitForEvent("download");
+  await page.evaluate((selector) => {
+    const save = document.querySelector<HTMLElement>(selector);
+    if (!save) throw new Error(`no ${selector} to click`);
+    const selectAll = new KeyboardEvent("keydown", {
+      key: "a",
+      code: "KeyA",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    return new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        (document.activeElement ?? document.body).dispatchEvent(selectAll);
+        requestAnimationFrame(() => {
+          save.click();
+          resolve();
+        });
+      });
+    });
+  }, `.world-menu ${action}`);
+  return pictureFile(await download);
 }
 
 async function tableRects(built: EditorPage) {
@@ -253,6 +287,32 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
     },
   ]);
   expect(await canvasSize(page)).toEqual(canvas);
+});
+
+test("Save picture leaves out of the 3D view a selection the editor drew in the same animation frame as the click, at either size", async ({
+  page,
+}) => {
+  await EditorPage.openStarter(page, "train-loop");
+  await page.locator(".world-menu > summary").click();
+  const canvas = await canvasSize(page);
+  const picture = await savedRightAfterSelectingAll(page, '[data-action="save-picture"]');
+  const doubled = await savedRightAfterSelectingAll(page, '[data-action="save-picture-2x"]');
+  await settled(page);
+  const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
+
+  expect(onScreen.selectionPixels).toBeGreaterThan(0);
+  expect([
+    { name: picture.name, ...(await lookAt(page, picture.bytes)) },
+    { name: doubled.name, ...(await lookAt(page, doubled.bytes)) },
+  ]).toEqual([
+    { name: "Train-loop.3d.png", ...canvas, selectionPixels: 0 },
+    {
+      name: "Train-loop.3d.2x.png",
+      widthPx: canvas.widthPx * 2,
+      heightPx: canvas.heightPx * 2,
+      selectionPixels: 0,
+    },
+  ]);
 });
 
 test("while a train runs, Space in the showcase stops it, and after a click on the bar's Save picture it stops the train rather than saving a second picture", async ({
