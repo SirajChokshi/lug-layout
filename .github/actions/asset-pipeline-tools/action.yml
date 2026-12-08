@@ -1,0 +1,24 @@
+name: Asset pipeline tools
+description: Sets up what the bundle job's builds run on, pnpm with the asset pipeline's packages, the Rust toolchain with its cache and the pinned LDraw inputs, for whichever of those builds needs them first, and does nothing when a later step in the same job uses it again.
+runs:
+  using: composite
+  steps:
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      uses: pnpm/action-setup@v4
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: 1.100.0
+        targets: wasm32-wasip1
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ env.SAVE_CACHES == 'true' }}
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      shell: bash
+      run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      uses: ./.github/actions/ldraw-inputs
+    - if: ${{ env.ASSET_PIPELINE_TOOLS != 'ready' }}
+      shell: bash
+      run: echo "ASSET_PIPELINE_TOOLS=ready" >> "$GITHUB_ENV"

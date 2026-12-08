@@ -76,6 +76,11 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: ./.github/actions/library-prebuild
+        with:
+          records: ${{ steps.scope.outputs.e2e == 'true' || (steps.scope.outputs.verify == 'true' && steps.scope.outputs.verify-code == 'true') }}
+          bake: ${{ steps.scope.outputs.e2e == 'true' }}
 
   verify:
     needs: bundle
