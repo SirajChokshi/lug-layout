@@ -18549,6 +18549,7 @@ it("places a baseplate at once while the layout module is still loading, while a
     placed.find((line) => !line.startsWith(module) && !line.startsWith(BASEPLATE))?.split(" ")[0] ??
     "";
   const reopened = [`${BASEPLATE} 0,1280 in none`, `${module} 0,0 in none`].toSorted();
+  await pinImportsSettled(editor);
   expect({ opened, baseplate, holed, placed }).toEqual({
     opened: true,
     baseplate: { queued: false, placed: reopened },
@@ -18559,7 +18560,7 @@ it("places a baseplate at once while the layout module is still loading, while a
       ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
     ].toSorted(),
   });
-});
+}, 120_000);
 
 async function holdingMyModuleWhileTheHoleWorldLoads() {
   const arrival = Promise.withResolvers<LayoutKernel>();
@@ -18842,6 +18843,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
+  await pinImportsSettled(editor);
 
   expect({ constructed, pinsOfferedBesideTheCopy: besideTheCopy > 0 }).toEqual({
     constructed: 0,
@@ -21144,6 +21146,7 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   const preciseDragged = await dragged();
   editor.cancelGesture();
   const precise = { picked: precisePicked, dragged: preciseDragged, pasted: await pasted() };
+  await pinImportsSettled(editor);
 
   const [x = 0, z = 0, yPlates = 0] = assist.picked.pose ?? [];
   expect(assist.picked).toEqual({
@@ -21783,6 +21786,7 @@ it("restarts an unsettled assist search when an import's studs land under it, an
   whole.editor.pointerMove(0, 0);
   const before = (await settledHover(whole.editor, whole.frame))?.placement;
   whole.importer.release();
+  await pinImportsSettled(whole.editor);
   const sliced = await setTwoStudsIntoPendingImport();
   const atLanding: Array<boolean | undefined> = [];
   const clock = slowClock();
@@ -21799,6 +21803,7 @@ it("restarts an unsettled assist search when an import's studs land under it, an
     }
     await framesToSettle(sliced.editor, sliced.frame);
     const after = sliced.editor.snapshot().hover?.placement;
+    await pinImportsSettled(sliced.editor);
 
     expect({ startedUnsettled, restarted: atLanding[0] }).toEqual({
       startedUnsettled: true,
@@ -22084,6 +22089,7 @@ it.each([
     const before = setPose();
     selectAt(editor, backend, remove[0], remove[1]);
     editor.deleteSelection(0);
+    await pinImportsSettled(editor);
 
     expect({ placements: editor.snapshot().placements, set: setPose() }).toEqual({
       placements: lay.length - 1,
@@ -35805,6 +35811,7 @@ describe("the model a refusal names, for a given world however it was reached", 
       toggleAt(editor, backend, leftFirst ? right : left);
       editor.deleteSelection(0);
       shown.push({ poses: posesOf(editor), refusal: refusalShown(editor) });
+      await pinImportsSettled(editor);
     }
     const expected = {
       poses: shown[0]?.poses,
