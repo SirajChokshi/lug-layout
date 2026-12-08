@@ -20,8 +20,6 @@ export {
   TrackPosition,
   WORLD_FORMAT,
   WORLD_NAME_MAX_LENGTH,
-  WORLD_SCHEMA_VERSION,
-  WORLD_SCHEMA_VERSIONS,
   WorldName,
   YPlates,
   canonicalJson,
@@ -56,7 +54,7 @@ export {
   TrackRecordV1,
   WorldManifestV1,
   WorldShardV1,
-  worldShardV1,
+  rollingStockCount,
   worldShardsV1,
 } from "./v1.ts";
 export {
@@ -82,7 +80,6 @@ export {
   GroupTableV2,
   LABEL_MAX_LENGTH,
   LAYER_ID_MAX,
-  LAYER_KINDS,
   LONG_TEXT_MAX_LENGTH,
   Label,
   LayerId,
@@ -108,7 +105,6 @@ export {
   WorldDocument,
   WorldDocumentEntries,
   WorldDocumentIndex,
-  END_MARKS,
   compareEndPoints,
   compareIsolatedLoops,
   comparePieceBoxes,
@@ -118,7 +114,6 @@ export {
   worldDocument,
   type AisleSide,
   type EndMark,
-  type IsolatedLoopV2,
   type LayerKind,
   type MarkedEndV2,
   type PieceBoxV2,
@@ -145,12 +140,10 @@ export {
   ZoneNoteV2,
   canonicalOutline,
   noteAnchor,
-  noteShard,
   noteShardEntry,
   noteShards,
   worldNotes,
   type NoteAnchor,
-  type NoteKind,
 } from "./notes.ts";
 export {
   ConsistListV2,
@@ -176,7 +169,6 @@ export {
 } from "./v2.ts";
 export {
   CarriedPieceV3,
-  ConsistListV3,
   ConsistPieceV3,
   ConsistRecordV3,
   LaidPieceV3,
@@ -193,13 +185,10 @@ export {
   decodeWorldManifestV3,
   decodeWorldShard,
   decodeWorldShardV3,
-  manifestFromV3,
   manifestToV3,
-  placementFromV3,
   placementToV3,
   poseOfRecord,
   recordOfPose,
-  shardFromV3,
   shardToV3,
   trackFromV3,
   trackToV3,
@@ -207,7 +196,6 @@ export {
 export {
   decodeShardV1,
   decodeShardV2,
-  decodeShardV3,
   importPath,
   importRef,
   importedSha256,
@@ -220,7 +208,6 @@ export {
   type PieceSpec,
   manifestJson,
   parseImportPath,
-  readNoteShardFiles,
   readShardFiles,
   readWorldArchive,
   readWorldFiles,
@@ -234,7 +221,7 @@ export {
   type WorldArchive,
   type WorldFiles,
 } from "./archive.ts";
-export { KIT_LIBRARIES, KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
+export { KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
 export {
   PlanSheetsListV2,
   PlanSheetsV2,

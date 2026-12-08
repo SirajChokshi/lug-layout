@@ -1,7 +1,7 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -147,3 +147,26 @@ it.for([
     expect((await readFile(published)).equals(MODULE)).toBe(true);
   },
 );
+
+it("refuses a module that names this machine's cargo home, which would make it differ between machines", async ({
+  onTestFinished,
+}) => {
+  const work = await mkdtemp(join(tmpdir(), "engine-wasm-publish-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const cargoHome = join(work, "cargo-home-of-this-machine");
+  const built = join(work, "built.wasm");
+  const published = join(work, "dist", "brick-compile.wasm");
+  const panicLocation = `${cargoHome}/registry/src/index.crates.io-0/serde_json-1/src/de.rs`;
+  await writeFile(built, Buffer.concat([Buffer.from(MODULE), Buffer.from(panicLocation)]));
+
+  const run = (env: NodeJS.ProcessEnv) =>
+    spawnSync(process.execPath, [PUBLISH, built, published], { env, encoding: "utf8" });
+  const naming = run({ ...process.env, CARGO_HOME: cargoHome });
+  const elsewhere = run({ ...process.env, CARGO_HOME: join(homedir(), "another-cargo-home") });
+
+  expect({
+    naming: naming.status,
+    says: naming.stderr.includes("names this machine's cargo home"),
+    elsewhere: elsewhere.status,
+  }).toEqual({ naming: 1, says: true, elsewhere: 0 });
+});

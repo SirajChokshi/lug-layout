@@ -9,7 +9,12 @@ import type {
 } from "./groups/group-table.ts";
 import type { LayerAction, LayerChange } from "./layers/layer-table.ts";
 import type { PlanState } from "./plan/plan-region.ts";
-import { ConsistLayout, type ConsistHandle, type ConsistPose } from "./rail/consist-layout.ts";
+import {
+  ConsistLayout,
+  consistPoseProblem,
+  type ConsistHandle,
+  type ConsistPose,
+} from "./rail/consist-layout.ts";
 import { INT8_MAX, INT8_MIN } from "./track/track-layout.ts";
 import {
   checkLabels,
@@ -114,7 +119,7 @@ export interface PlacementPose {
   readonly rot: number;
 }
 
-export interface PlacementTags extends PlacementLabels {
+interface PlacementTags extends PlacementLabels {
   readonly layer: number;
   readonly group: number | null;
 }
@@ -141,7 +146,7 @@ export interface PlacementRequest {
   readonly to: TaggedPose | null;
 }
 
-export interface AppliedChange {
+interface AppliedChange {
   readonly placement: PlacementRef;
   readonly from: TaggedPose | null;
   readonly to: TaggedPose | null;
@@ -153,12 +158,19 @@ export interface ConsistRef {
   readonly handle: ConsistHandle | null;
 }
 
+export interface ConsistRequest {
+  readonly consist: ConsistRef | null;
+  readonly to: ConsistPose | null;
+  readonly ridesAlong?: boolean;
+}
+
 export interface AppliedConsistChange {
   readonly consist: ConsistRef;
   readonly from: ConsistPose | null;
   readonly to: ConsistPose | null;
   readonly removed: ConsistHandle | null;
   readonly added: ConsistHandle | null;
+  readonly ridesAlong: boolean;
 }
 
 export interface AppliedEdit {
@@ -199,6 +211,7 @@ interface ConsistChange {
   readonly ref: TrainRef;
   readonly before: ConsistPose | null;
   readonly after: ConsistPose | null;
+  readonly ridesAlong: boolean;
 }
 
 interface Edit {
@@ -419,7 +432,7 @@ export class EditHistory {
     return this.record({
       kind: "place",
       changes: [],
-      consists: [{ ref: new TrainRef(this), before: null, after: pose }],
+      consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -439,7 +452,7 @@ export class EditHistory {
     return this.record({
       kind,
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: pose }],
+      consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -455,7 +468,7 @@ export class EditHistory {
     return this.record({
       kind: "remove",
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: null }],
+      consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -539,6 +552,7 @@ export class EditHistory {
     plan: PlanChange | null = null,
     groups: GroupTableChange | null = null,
     leftOut: LeftOutChange | null = null,
+    consists: ReadonlyArray<ConsistRequest> = [],
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -561,7 +575,7 @@ export class EditHistory {
     return this.record({
       kind,
       changes,
-      consists: [],
+      consists: this.consistChanges(consists),
       track,
       plan,
       notes: this.follower.follow(changes),
@@ -628,6 +642,25 @@ export class EditHistory {
       throw new Error("placement belongs to another edit history");
     }
     return placement;
+  }
+
+  private consistChanges(requests: ReadonlyArray<ConsistRequest>): ConsistChange[] {
+    const seen = new Set<TrainRef>();
+    return requests.map(({ consist, to, ridesAlong = false }) => {
+      if (to) {
+        const problem = consistPoseProblem(to);
+        if (problem) throw new RangeError(`a consist can't stand there: ${problem}`);
+      }
+      if (consist === null) {
+        if (!to) throw new Error("a new consist needs a pose");
+        return { ref: new TrainRef(this), before: null, after: to, ridesAlong };
+      }
+      const ref = this.ownConsist(consist);
+      if (seen.has(ref)) throw new Error("an edit names the same consist twice");
+      seen.add(ref);
+      if (!ref.handle?.live) throw new Error("consist is not on the layout");
+      return { ref, before: ref.handle.pose, after: to, ridesAlong };
+    });
   }
 
   private ownConsist(consist: ConsistRef): TrainRef {
@@ -743,7 +776,14 @@ export class EditHistory {
       }
       const added = to === null ? null : this.trains.add(to);
       if (added) change.ref.handle = added;
-      applied.push({ consist: change.ref, from, to, removed, added });
+      applied.push({
+        consist: change.ref,
+        from,
+        to,
+        removed,
+        added,
+        ridesAlong: change.ridesAlong,
+      });
     }
     return applied;
   }

@@ -91,20 +91,19 @@ async function restoreInputs(lock: InputLock): Promise<ReturnType<typeof pinnedS
   return shadow;
 }
 
-async function precompute(check: boolean): Promise<void> {
-  const lock = await readLock();
-  const shadow = await restoreInputs(lock);
+function buildReleaseBinaries(...binaries: ReadonlyArray<string>): void {
   runCargo([
     "build",
     "--release",
     "--quiet",
     "-p",
     "brick-compile-cli",
-    "--bin",
-    "library-connectors",
-    "--bin",
-    "track-geometry",
+    ...binaries.flatMap((name) => ["--bin", name]),
   ]);
+}
+
+async function precomputeRecords(lock: InputLock, check: boolean): Promise<void> {
+  const shadow = await restoreInputs(lock);
   const shards = availableParallelism();
   const started = performance.now();
   const pin = await withRunDirectory(buildPrefix, async (build) => {
@@ -156,7 +155,13 @@ async function precompute(check: boolean): Promise<void> {
   } else {
     process.stdout.write(`${LIBRARY_CONNECTORS_PIN} matches: ${summary}\n`);
   }
-  await surveyOrCheckEndFaces(lock, shards, check);
+}
+
+async function precompute(check: boolean): Promise<void> {
+  const lock = await readLock();
+  buildReleaseBinaries("library-connectors", "track-geometry");
+  await precomputeRecords(lock, check);
+  await surveyOrCheckEndFaces(lock, availableParallelism(), check);
   await surveyOrCheckMoves(lock, check);
 }
 
@@ -247,7 +252,8 @@ async function builtRecordsArePinned(): Promise<string | null> {
 async function ensureRecords(): Promise<void> {
   const pinned = await builtRecordsArePinned();
   if (pinned === null) {
-    await precompute(true);
+    buildReleaseBinaries("library-connectors");
+    await precomputeRecords(await readLock(), true);
     return;
   }
   process.stdout.write(

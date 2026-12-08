@@ -20,7 +20,7 @@ export interface KeyTable {
   column(from: number, to: number, continuing: boolean): Block;
 }
 
-export const KEY_ROW_MM = 5;
+const KEY_ROW_MM = 5;
 const RULE_LIFT_MM = 3.5;
 const BASELINE_LIFT_MM = 1;
 const COLUMN_GAP_CHARACTERS = 2;

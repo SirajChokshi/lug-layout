@@ -1,0 +1,162 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { EditorPage, STUD } from "./editor-page.ts";
+
+const MODULE_FILE = "pin-hole-module.ldr";
+const MODULE = [
+  "0 Module with empty Technic holes at two edges",
+  `0 Name: ${MODULE_FILE}`,
+  "0 Author: Brick Railroad e2e",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "",
+].join("\n");
+const MODULE_LDU = 640;
+const SEAM_LDU = MODULE_LDU / 2;
+const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
+const ADDS_PINS = new RegExp(`Adds 6 × (.+) to join ${MODULE_FILE.replaceAll(".", "\\.")}`, "u");
+const HINT_TIMEOUT_MS = 60_000;
+const FINDING_PINS = `Finding pins to join ${MODULE_FILE}`;
+const PIN_RECORDS = "**/library-bake/records/**";
+const LAYOUT_MODULE = "**/brick-layout*.wasm";
+
+async function heldRequests(page: Page, url: string): Promise<() => void> {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>();
+  await page.context().route(url, async (route) => {
+    await released;
+    await route.fallback();
+  });
+  return release;
+}
+
+async function placedFirstCopy(page: Page): Promise<{ editor: EditorPage; module: string }> {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(MODULE_FILE);
+  await writeFile(file, MODULE);
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  await editor.zoom(500);
+  await editor.placeAt(imported.item, { x: 0, z: 0 });
+  await editor.escape();
+  return { editor, module: imported.item };
+}
+
+test("a user's module with empty Technic holes held beside a placed copy snaps where the holes line up, and the click adds the top-ranked part that fits both holes in each pair, listed as loose parts and undone with it in one step", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(MODULE_FILE);
+  await writeFile(file, MODULE);
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const module = imported.item;
+  await editor.zoom(500);
+  await editor.placeAt(module, { x: 0, z: 0 });
+  await editor.escape();
+
+  await editor.choose(module);
+  const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
+  await page.mouse.move(aim.sx, aim.sy);
+  await expect.poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS }).toMatch(ADDS_PINS);
+  const pin = ADDS_PINS.exec(await editor.toolHint())?.[1] ?? "";
+  const held = (await editor.hoverIn("assist")).placement;
+  await page.mouse.click(aim.sx, aim.sy);
+  await editor.escape();
+  const placed = await editor.poses();
+
+  await editor.chooseMode("plan");
+  await page.locator('input[name="bom-scope"][value="world"]').check();
+  await expect(page.getByRole("region", { name: "Parts list" })).toHaveAttribute(
+    "data-parts-list",
+    "current",
+  );
+  const looseParts = page.locator('.shopping-group[data-section="parts"] .shopping-line');
+  await expect(looseParts).toHaveCount(1);
+  const listed = (await looseParts.innerText()).replaceAll("\n", " ");
+  await page.screenshot({ path: test.info().outputPath("hole-pins-parts-list.png") });
+  await editor.chooseMode("build");
+  await editor.undo();
+
+  expect({
+    pose: held?.pose,
+    modules: placed.filter((pose) => pose.item === module).map(({ x, z }) => [x, z]),
+    pins: placed
+      .filter((pose) => pose.item !== module)
+      .map(({ x, z }) => [x, z])
+      .toSorted((a, b) => (a[1] ?? 0) - (b[1] ?? 0)),
+    pin,
+    listed,
+    hintedPartListed: listed.includes(pin),
+    undone: (await editor.poses()).map(({ item, x, z }) => [item, x, z]),
+  }).toEqual({
+    pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
+    modules: [
+      [0, 0],
+      [MODULE_LDU, 0],
+    ],
+    pins: PIN_COLUMNS.map((z) => [SEAM_LDU, z]),
+    pin: expect.stringMatching(/\S/u),
+    listed: expect.stringMatching(/× 6/u),
+    hintedPartListed: true,
+    undone: [[module, 0, 0]],
+  });
+});
+
+test("while the pins that fit a held module's lined-up empty holes are still loading, the hint says it's finding pins to join the placed copy, then names the pins", async ({
+  page,
+}) => {
+  const { editor, module } = await placedFirstCopy(page);
+  const release = await heldRequests(page, PIN_RECORDS);
+  await editor.choose(module);
+  const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
+  await page.mouse.move(aim.sx, aim.sy);
+  await expect.poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS }).toContain(FINDING_PINS);
+  await page.screenshot({ path: test.info().outputPath("hole-pins-finding-pins.png") });
+  release();
+  await expect.poll(() => editor.toolHint(), { timeout: HINT_TIMEOUT_MS }).toMatch(ADDS_PINS);
+  await page.screenshot({ path: test.info().outputPath("hole-pins-pins-named.png") });
+});
+
+test("a click while the layout module is still loading after a reload waits for hole pins, then places the module with the pins that fit both holes", async ({
+  page,
+}) => {
+  const { editor, module } = await placedFirstCopy(page);
+  await editor.saved();
+  const release = await heldRequests(page, LAYOUT_MODULE);
+  await editor.reload();
+  await editor.serveLdrawLibrary();
+  await editor.choose(module);
+  const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
+  await page.mouse.move(aim.sx, aim.sy);
+  await page.mouse.click(aim.sx, aim.sy);
+  const whileLoading = (await editor.poses()).length;
+  await page.screenshot({ path: test.info().outputPath("hole-pins-click-while-loading.png") });
+  release();
+  await expect
+    .poll(async () => (await editor.poses()).length, { timeout: HINT_TIMEOUT_MS })
+    .toBe(8);
+  await editor.escape();
+  await page.screenshot({ path: test.info().outputPath("hole-pins-click-placed-with-pins.png") });
+  const placed = await editor.poses();
+
+  expect({
+    whileLoading,
+    modules: placed.filter((pose) => pose.item === module).map(({ x, z }) => [x, z]),
+    pins: placed
+      .filter((pose) => pose.item !== module)
+      .map(({ x, z }) => [x, z])
+      .toSorted((a, b) => (a[1] ?? 0) - (b[1] ?? 0)),
+  }).toEqual({
+    whileLoading: 1,
+    modules: [
+      [0, 0],
+      [MODULE_LDU, 0],
+    ],
+    pins: PIN_COLUMNS.map((z) => [SEAM_LDU, z]),
+  });
+});

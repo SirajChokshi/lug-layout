@@ -1,3 +1,4 @@
+use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
@@ -10,7 +11,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 8;
+pub const PROTOCOL: u32 = 10;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -50,6 +51,8 @@ pub struct State {
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
     pub(crate) tracks: Tracks,
+    pub(crate) network: Network,
+    pub(crate) rests: crate::rest::Rests,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
@@ -133,6 +136,8 @@ impl State {
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
             tracks: Tracks::default(),
+            network: Network::default(),
+            rests: crate::rest::Rests::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
@@ -746,12 +751,14 @@ pub struct Aim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
     };
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
+    use brick_layout::units::STUD_LDU;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
         Section, Shape, WorldView,
@@ -1392,6 +1399,27 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
     fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
@@ -1555,7 +1583,8 @@ mod tests {
         let pose = lattice_pose(40, -20, 3, 1);
         let proposed = state.propose_held(9, part, pose, near);
         assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
-        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        let stud = STUD_LDU.unsigned_abs();
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [stud * k, 0, k, k % 4]).collect();
         stage(&mut state, "repeats", &poses);
         let batch = poses.len() / POSE_WORDS;
         assert_eq!(state.count_held(9, part, pose, near), proposed);
@@ -1683,6 +1712,48 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;
+
+    fn piece_staged_in(words: usize) -> Insert {
+        Insert {
+            owner: 0,
+            piece: 0,
+            instance: 0,
+            frame: 0,
+            y_plates: 0,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_network_staging_counting_more_ends_than_it_holds_without_reserving_and_keeps_staging(
+    ) {
+        let mut state = State::new(None);
+        let staged = PIECE_POSES_WORDS + 1;
+        state.words(staged);
+        for ends in [0x0100_0000, u32::MAX] {
+            state.words[..PIECE_POSES_WORDS].fill(0);
+            state.words[PIECE_POSES_WORDS] = ends;
+            let (status, bytes) =
+                bytes_allocated_by(|| state.network_insert(piece_staged_in(staged)));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a piece counting {ends} ends"
+            );
+            state.words[0] = ends;
+            let (status, bytes) = bytes_allocated_by(|| state.network_hold(1));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a held part counting {ends} ends"
+            );
+        }
+        state.words[..staged].fill(0);
+        assert_eq!(state.network_insert(piece_staged_in(staged)), 0);
+        assert_eq!(state.network_hold(1), 0);
     }
 
     const KIT_FRAMES: usize = 1;

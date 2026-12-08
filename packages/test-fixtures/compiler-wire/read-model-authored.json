@@ -31,6 +31,7 @@
     },
     "blobs": {
       "instanceColor": [8,8],
+      "instanceLsynth": [316,8],
       "instancePart": [0,8],
       "instanceSubmodel": [208,8],
       "instanceTransform": [16,192],
@@ -40,6 +41,7 @@
     "inlineParts": [],
     "instances": 2,
     "looseGeometry": [],
+    "lsynth": [],
     "parts": ["3001.dat"],
     "sections": [
       {

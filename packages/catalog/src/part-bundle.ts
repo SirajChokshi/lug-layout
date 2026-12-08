@@ -101,7 +101,7 @@ export interface StudPrimitiveAsset {
   readonly mesh: MeshArrays;
 }
 
-export interface ModelVoxels {
+interface ModelVoxels {
   readonly origin: Vec3;
   readonly cellLdu: Vec3;
   readonly dims: Vec3;
@@ -154,7 +154,7 @@ export interface ModelStudCover {
   readonly visibleBits: Uint32Array;
 }
 
-export interface PartModelSubmodels {
+interface PartModelSubmodels {
   readonly count: number;
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
@@ -199,7 +199,7 @@ export type PartBundle = Pick<
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 };
 
-export type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
+type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
 
 export type PartFilter = (part: FilterablePart) => boolean;
 
@@ -258,12 +258,12 @@ export interface CompiledPartGlb {
   readonly glb: Uint8Array;
 }
 
-export interface CatalogPartComponent {
+interface CatalogPartComponent {
   readonly part: string;
   readonly color: number;
 }
 
-export interface CatalogPartIds {
+interface CatalogPartIds {
   readonly rebrickable: string | null;
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
@@ -272,7 +272,7 @@ export interface CatalogPartIds {
   readonly notSoldAlone?: boolean;
 }
 
-export interface CatalogColorIds {
+interface CatalogColorIds {
   readonly rebrickable: number | null;
   readonly bricklink: number | null;
 }

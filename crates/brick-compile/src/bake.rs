@@ -21,8 +21,8 @@ use brick_solid::cover::{
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
 };
 use brick_solid::lattice::{
-    seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError, LatticeInstance,
-    LatticeReceptor, ModelLattice, StudPhases,
+    origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
+    LatticeInstance, LatticeReceptor, ModelLattice, StudPhases,
 };
 use brick_solid::mesh::Mesh;
 use brick_solid::seat::{seat_by, Seating};
@@ -511,6 +511,32 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             }
             Err(_) => Ok(unmoved(seating)),
         }
+    }
+
+    pub fn framed_by_origin<'d>(
+        &mut self,
+        drawn: &'d [ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> Result<SeatedModel<'d>, BakeError> {
+        self.slots(drawn)?;
+        let instances: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .map(|(instance, &shape)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors: &[],
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        Ok(SeatedModel {
+            instances: Cow::Borrowed(drawn),
+            seating: Seating {
+                lattice: origin_frame(&instances),
+                refused: Vec::new(),
+            },
+        })
     }
 
     pub fn seating(
