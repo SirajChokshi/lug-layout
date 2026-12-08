@@ -1,7 +1,7 @@
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { NO_OVERLAP, type CellVolumes, type LatticePose, type OverlapHit } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { GCProfiler, getHeapSpaceStatistics } from "node:v8";
 import { expect, it } from "vitest";
 import {
   TsBodyIndex,
@@ -15,17 +15,8 @@ import { PosedCells } from "../connect/posed-cells.ts";
 import { cellVolumes } from "./boxed-volumes.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
-const MEASURING_FLAGS: ReadonlyArray<string> = [
-  "--expose-gc",
-  "--no-turbo-inlining",
-  "--no-maglev-inlining",
-];
-const YOUNG_SPACES: ReadonlySet<string> = new Set(["new_space", "new_large_object_space"]);
-const UNCOUNTED_SPACES: ReadonlySet<string> = new Set(["read_only_space"]);
-const QUERIES_PER_WINDOW = 2_000;
-const WARM_WINDOWS = 10;
-const MEASURED_WINDOWS = 12;
-const EMPTY_WINDOWS = 3;
+const QUERY_WINDOWS = { windowCalls: 2_000, warmWindows: 2, windows: 12 };
+const QUIET: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const STANDING = 1;
 const BENEATH = 2;
 const OVERLAPPED = 3;
@@ -35,47 +26,6 @@ const TABLE_LDU = 0;
 const BRICK_STUDS_LONG = 4;
 const BRICK_STUDS_WIDE = 2;
 const ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
-
-interface WindowBytes {
-  readonly young: number;
-  readonly old: number;
-  readonly collections: number;
-}
-
-function minorCollector(): (options: { type: "minor" }) => void {
-  const collect = (globalThis as { gc?: (options: { type: "minor" }) => void }).gc;
-  const missing = MEASURING_FLAGS.filter((flag) => !process.execArgv.includes(flag));
-  if (!collect || missing.length > 0) {
-    throw new Error(
-      `run the allocation tests with ${MEASURING_FLAGS.join(" ")}; missing ${missing.join(" ") || "gc"}`,
-    );
-  }
-  return collect;
-}
-
-function spaceBytes(young: boolean): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (UNCOUNTED_SPACES.has(space.space_name)) continue;
-    if (YOUNG_SPACES.has(space.space_name) === young) bytes += space.space_used_size;
-  }
-  return bytes;
-}
-
-function windowBytes(collect: (options: { type: "minor" }) => void, run: () => void): WindowBytes {
-  collect({ type: "minor" });
-  const profiler = new GCProfiler();
-  profiler.start();
-  const young = spaceBytes(true);
-  const old = spaceBytes(false);
-  run();
-  const youngAfter = spaceBytes(true);
-  const oldAfter = spaceBytes(false);
-  const collections = profiler.stop().statistics.length;
-  return { young: youngAfter - young, old: oldAfter - old, collections };
-}
-
-function nothing(): void {}
 
 function brickOnAHalfPlate(): { readonly brick: CellVolumes; readonly plate: CellVolumes } {
   const long = BRICK_STUDS_LONG * STUD_LDU;
@@ -112,33 +62,18 @@ function heldAtOrigin(local: CellVolumes): HeldCells {
   return { local, pose: ORIGIN, posed: new PosedCells(0).place(local, ORIGIN) };
 }
 
-function quietWindows(queries: () => void) {
-  const collect = minorCollector();
-  for (let w = 0; w < WARM_WINDOWS; w++) queries();
-  const empty = Array.from({ length: EMPTY_WINDOWS }, () => windowBytes(collect, nothing));
-  const readOverhead = empty[EMPTY_WINDOWS - 1]?.young ?? 0;
-  const measured = Array.from({ length: MEASURED_WINDOWS }, () => windowBytes(collect, queries));
-  return {
-    young: measured.map((window) => window.young - readOverhead),
-    old: measured.map((window) => window.old),
-    collections: measured.map((window) => window.collections),
-  };
-}
-
-const QUERIES_RUN = (WARM_WINDOWS + MEASURED_WINDOWS) * QUERIES_PER_WINDOW;
-
 function standingQueries(index: IBodyIndex) {
   const { brick, plate } = brickOnAHalfPlate();
   index.add(STANDING, brick, ORIGIN);
   index.add(BENEATH, plate, ORIGIN);
   const held = heldAtOrigin(brick);
+  let queries = 0;
   let stood = 0;
-  const queries = (): void => {
-    for (let q = 0; q < QUERIES_PER_WINDOW; q++) {
-      if (index.standsOnTable(held, STANDING, TABLE_LDU, coveredOnOddColumns)) stood++;
-    }
-  };
-  return { ...quietWindows(queries), stoodEveryQuery: stood === QUERIES_RUN };
+  const windows = allocationWindows(() => {
+    queries++;
+    if (index.standsOnTable(held, STANDING, TABLE_LDU, coveredOnOddColumns)) stood++;
+  }, QUERY_WINDOWS);
+  return { windows, stoodEveryQuery: stood === queries };
 }
 
 function overlapQueries(index: IBodyIndex) {
@@ -163,48 +98,45 @@ function overlapQueries(index: IBodyIndex) {
     candidateBottomLdu: 0,
     candidateTopLdu: 0,
   };
+  let queries = 0;
   let fromCells = 0;
   let fromHints = 0;
-  const queries = (): void => {
-    for (let q = 0; q < QUERIES_PER_WINDOW; q++) {
-      if (index.firstOverlapFrom(held, exempt, hit) !== NO_OVERLAP && hit.owner === OVERLAPPED) {
-        fromCells++;
-      }
-      if (
-        index.firstOverlapAtHints(held, hints, exempt, hit) === FIRST_CELL &&
-        hit.owner === OVERLAPPED
-      ) {
-        fromHints++;
-      }
+  const windows = allocationWindows(() => {
+    queries++;
+    if (index.firstOverlapFrom(held, exempt, hit) !== NO_OVERLAP && hit.owner === OVERLAPPED) {
+      fromCells++;
     }
-  };
+    if (
+      index.firstOverlapAtHints(held, hints, exempt, hit) === FIRST_CELL &&
+      hit.owner === OVERLAPPED
+    ) {
+      fromHints++;
+    }
+  }, QUERY_WINDOWS);
   return {
-    ...quietWindows(queries),
-    blockedFromCellsEveryQuery: fromCells === QUERIES_RUN,
-    blockedFromHintsEveryQuery: fromHints === QUERIES_RUN,
+    windows,
+    blockedFromCellsEveryQuery: fromCells === queries,
+    blockedFromHintsEveryQuery: fromHints === queries,
   };
 }
 
 it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath, in the TypeScript volumes and the layout module alike", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const none = Array.from({ length: MEASURED_WINDOWS }, () => 0);
+  const quiet = Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET);
 
   expect({
     typescript: standingQueries(new TsBodyIndex()),
     module: standingQueries(new KernelBodyIndex(kernel)),
   }).toEqual({
-    typescript: { young: none, old: none, collections: none, stoodEveryQuery: true },
-    module: { young: none, old: none, collections: none, stoodEveryQuery: true },
+    typescript: { windows: quiet, stoodEveryQuery: true },
+    module: { windows: quiet, stoodEveryQuery: true },
   });
 });
 
 it("finds what blocks a held brick, from its own cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm, in the TypeScript volumes and the layout module alike", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const none = Array.from({ length: MEASURED_WINDOWS }, () => 0);
   const quietAndBlocked = {
-    young: none,
-    old: none,
-    collections: none,
+    windows: Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET),
     blockedFromCellsEveryQuery: true,
     blockedFromHintsEveryQuery: true,
   };

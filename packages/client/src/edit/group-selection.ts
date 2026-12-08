@@ -19,6 +19,7 @@ export class GroupSelection {
       case "track":
         return this.host.track()?.pieceGroup(member.placement) ?? null;
       case "train":
+      case "vehicle":
         return null;
       default: {
         const unhandled: never = member;

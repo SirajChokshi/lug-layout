@@ -1,6 +1,10 @@
+import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
-import { EDITOR } from "../tokens.ts";
+import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { spokenText } from "../outcomes/outcome-text.ts";
+import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
   EditorSnapshot,
   IEditor,
@@ -20,15 +24,7 @@ export interface Notice {
   readonly text: string;
 }
 
-type NoticeSource =
-  | "model-import"
-  | "catalog"
-  | "file"
-  | "file-note"
-  | "frame"
-  | "load"
-  | "unloaded"
-  | "smart-track";
+type NoticeSource = "model-import" | "outcome" | "catalog" | "frame" | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -48,21 +44,7 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
-const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
-  "checking",
-  "check-failed",
-]);
-
-export function modelImportText(view: ModelImportView): string {
-  const { replaced, numbered, ...unnumbered } = view;
-  if (replaced === undefined) return importStatusText(view);
-  const replacedLine = replacedText(replaced, numbered);
-  return STATUSES_SAID_WITH_REPLACED.has(view.status)
-    ? `${importStatusText(unnumbered)}. ${replacedLine}`
-    : replacedLine;
-}
-
-function importStatusText(view: ModelImportView): string {
+function statusText(view: ModelImportView): string {
   switch (view.status) {
     case "importing":
       return `Importing ${view.file}…`;
@@ -83,6 +65,29 @@ function importStatusText(view: ModelImportView): string {
       throw new Error(`unhandled ${String(unhandled)}`);
     }
   }
+}
+
+function settled(view: ModelImportView): boolean {
+  return view.status !== "importing" && view.status !== "checking";
+}
+
+function importText(view: ModelImportView): string {
+  if (view.outcome !== undefined && settled(view)) return spokenText(view.outcome.text);
+  return statusText(view);
+}
+
+const STATUSES_SAID_WITH_REPLACED: ReadonlySet<ModelImportStatus> = new Set([
+  "checking",
+  "check-failed",
+]);
+
+export function modelImportText(view: ModelImportView): string {
+  const { replaced, numbered, ...unnumbered } = view;
+  if (replaced === undefined) return importText(view);
+  const replacedLine = replacedText(replaced, numbered);
+  return STATUSES_SAID_WITH_REPLACED.has(view.status)
+    ? `${statusText(unnumbered)}. ${replacedLine}`
+    : replacedLine;
 }
 
 function placedCopies(count: number): string {
@@ -110,17 +115,49 @@ function replacedText(
 }
 
 export function modelImportWarns(view: ModelImportView): boolean {
+  if ((view.replaced?.kept.length ?? 0) > 0) return true;
+  if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
+    const { tone } = view.outcome.text;
+    return tone === "partial" || tone === "refused";
+  }
   return (
-    (view.replaced?.kept.length ?? 0) > 0 ||
     view.status === "refused" ||
     view.status === "check-failed" ||
     ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 
-function modelImportTone(view: ModelImportView): NoticeTone {
-  if (modelImportWarns(view)) return "warn";
-  return view.status === "importing" || view.status === "checking" ? "progress" : "note";
+function subjectsOf({ changes, reasons }: Outcome): ReadonlyArray<Subject> {
+  const changed = changes.flatMap((change) => {
+    if ("subjects" in change) return change.subjects;
+    return change.subject === undefined ? [] : [change.subject];
+  });
+  return [...changed, ...reasons.flatMap((reason) => reason.subjects)];
+}
+
+function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
+  return subjectsOf(outcome).some((subject) =>
+    view.item === null
+      ? subject.name === view.file
+      : subject.kind === SUBJECT.catalogItem && subject.id === view.item,
+  );
+}
+
+export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
+  switch (text.tone) {
+    case "done":
+      return outcome.reasons.some((reason) => reason.code === REASON.copyCleared) ? "warn" : "note";
+    case "unchanged":
+      return "note";
+    case "partial":
+      return "warn";
+    case "refused":
+      return outcome.reasons.some((reason) => reason.code === REASON.failed) ? "error" : "warn";
+    default: {
+      const unhandled: never = text.tone;
+      throw new Error(`unhandled tone ${String(unhandled)}`);
+    }
+  }
 }
 
 @injectable()
@@ -130,15 +167,17 @@ export class NoticeService implements INotices {
   private serial = 0;
   private modelImport: ModelImportView | null = null;
   private catalogError: string | null = null;
-  private fileError: string | null = null;
-  private fileNote: string | null = null;
   private frameRefusal: string | null = null;
-  private loadNote: string | null = null;
-  private unloadedNote: string | null = null;
+  private toldOutcome = 0;
+  private errorBeforeImport = false;
   private smartTrack: boolean | null = null;
 
-  constructor(@inject(EDITOR) editor: IEditor) {
+  constructor(
+    @inject(EDITOR) editor: IEditor,
+    @inject(OUTCOMES) private readonly outcomes: IOutcomes,
+  ) {
     editor.subscribe(() => this.notice(editor.snapshot()));
+    outcomes.subscribe(() => this.outcomeReported());
   }
 
   subscribe(listener: () => void): () => void {
@@ -151,21 +190,38 @@ export class NoticeService implements INotices {
   }
 
   dismiss(id: number): void {
-    if (!this.shown.some((notice) => notice.id === id)) return;
+    const dismissed = this.shown.find((notice) => notice.id === id);
+    if (dismissed === undefined) return;
+    if (dismissed.source === "outcome") this.errorBeforeImport = false;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
 
-  private notice({
-    modelImport,
-    catalogError,
-    fileError,
-    fileNote,
-    frameRefusal,
-    loadNote,
-    unloadedNote,
-    track,
-  }: EditorSnapshot): void {
+  private outcomeReported(): void {
+    const latest = this.outcomes.latest();
+    if (latest === null || latest.serial === this.toldOutcome || latest.surface !== "document") {
+      return;
+    }
+    this.toldOutcome = latest.serial;
+    const tone = outcomeTone(latest);
+    if (this.errorBeforeImport && tone !== "error" && this.reportsCurrentImport(latest.outcome)) {
+      this.errorBeforeImport = false;
+      return;
+    }
+    this.errorBeforeImport = tone === "error" && this.importUnreported();
+    this.show("outcome", { tone, text: spokenText(latest.text) });
+    this.changed();
+  }
+
+  private importUnreported(): boolean {
+    return this.modelImport !== null && this.modelImport.outcome === undefined;
+  }
+
+  private reportsCurrentImport(outcome: Outcome): boolean {
+    return this.modelImport !== null && reportsImport(outcome, this.modelImport);
+  }
+
+  private notice({ modelImport, catalogError, frameRefusal, track }: EditorSnapshot): void {
     const before = this.shown;
     const smartTrack = track?.smart ?? this.smartTrack;
     if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
@@ -173,35 +229,27 @@ export class NoticeService implements INotices {
     }
     this.smartTrack = smartTrack;
     if (modelImport !== this.modelImport) {
+      const started =
+        modelImport?.status === "importing" &&
+        (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
+      const progress = modelImport !== null && !settled(modelImport);
+      if (started) {
+        this.errorBeforeImport = false;
+        this.show("outcome", null);
+      }
       this.show(
         "model-import",
-        modelImport && { tone: modelImportTone(modelImport), text: modelImportText(modelImport) },
+        progress ? { tone: "progress", text: modelImportText(modelImport) } : null,
       );
     }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
       this.show("catalog", catalogError === null ? null : { tone: "error", text: catalogError });
     }
-    if (fileError !== this.fileError) {
-      this.fileError = fileError;
-      this.show("file", fileError === null ? null : { tone: "error", text: fileError });
-    }
-    if (fileNote !== this.fileNote) {
-      this.fileNote = fileNote;
-      this.show("file-note", fileNote === null ? null : { tone: "note", text: fileNote });
-    }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;
       this.show("frame", frameRefusal === null ? null : { tone: "warn", text: frameRefusal });
-    }
-    if (loadNote !== this.loadNote) {
-      this.loadNote = loadNote;
-      this.show("load", loadNote === null ? null : { tone: "note", text: loadNote });
-    }
-    if (unloadedNote !== this.unloadedNote) {
-      this.unloadedNote = unloadedNote;
-      this.show("unloaded", unloadedNote === null ? null : { tone: "warn", text: unloadedNote });
     }
     if (this.shown !== before) this.changed();
   }

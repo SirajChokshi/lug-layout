@@ -20,6 +20,7 @@ import type {
 import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
 import { readFile } from "node:fs/promises";
 import type { ViewCamera } from "../camera/view-camera.ts";
+import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 export const RAY_HEIGHT_LDU = 10_000;
@@ -90,7 +91,7 @@ export class HeadlessBackend implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
     this.chunksSet.push(key);
   }
   deleteChunk(key: number): void {

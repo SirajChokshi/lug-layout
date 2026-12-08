@@ -74,10 +74,11 @@ test("a world file saved when the baseplate and the 9V straight had their older 
 
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
-  await expect(page.locator(".toast p")).toHaveText(
-    "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
-  );
   await expect(root).not.toHaveAttribute("data-world", open);
+  const imported = await page.locator(".world-glance strong").textContent();
+  await expect(page.locator(".toast p")).toHaveText(
+    `Imported world "${imported}": undo history starts again in each world you open; your changes there are saved; Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
+  );
   expect(await editor.poses()).toEqual(placed);
   expect(await editor.laidTrack()).toEqual(laid);
 });

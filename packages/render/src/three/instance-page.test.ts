@@ -217,6 +217,29 @@ it("page groups follow chunk instance order whatever palette indices its parts h
   }
 });
 
+const MANY_SHAPES = 40;
+const COPIES_OF_EACH = 3;
+
+it("groups a chunk of many distinct parts, interleaved, into one run per part in the order each part first appears, every run in chunk order", () => {
+  const parts = Array.from({ length: MANY_SHAPES * COPIES_OF_EACH }, (_, i) => ({
+    shape: (i * 7) % MANY_SHAPES,
+    colorIndex: 0,
+    voxelized: 0,
+    matrix: at(UPRIGHT, i, 0, 0),
+  }));
+  const firstSeen = [...new Set(parts.map((p) => p.shape))];
+
+  const page = pageOf(chunkOf(parts, []), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
+
+  expect({
+    shapes: [...page.partRuns.shape],
+    translations: translationsIn(page, page.partRuns),
+  }).toEqual({
+    shapes: firstSeen,
+    translations: firstSeen.map((shape) => parts.flatMap((p, i) => (p.shape === shape ? [i] : []))),
+  });
+});
+
 it("a regrouped page under a slot renumbering has the group order of a fresh page", () => {
   const regrouped = regroupedPage(
     pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable()),
