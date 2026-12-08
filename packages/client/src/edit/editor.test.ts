@@ -20596,7 +20596,7 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
