@@ -10982,7 +10982,12 @@ export class Editor implements IEditor, IEditedWorld {
     placement: GroupPlacement,
     cursor: { readonly dx: number; readonly dz: number },
   ): GroupPlacement {
-    if (placement.refusal === null || held.kind !== "paste" || this.placementMode() !== "assist") {
+    if (
+      placement.refusal === null ||
+      placement.waits ||
+      held.kind !== "paste" ||
+      this.placementMode() !== "assist"
+    ) {
       return placement;
     }
     if (this.query.searching && placement === this.query.group) return placement;

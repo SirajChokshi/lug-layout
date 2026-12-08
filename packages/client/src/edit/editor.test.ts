@@ -23942,11 +23942,18 @@ async function straightMeshPath(): Promise<string> {
   return path;
 }
 
+const RUN_EAST_OF_THE_SIDING: readonly [PlanPoint, PlanPoint] = [
+  [ONE_STRAIGHT_LDU, 0],
+  [4 * ONE_STRAIGHT_LDU, 0],
+];
+
 async function sidingBesideRun(
   name: string,
   bytes: Uint8Array,
   fetcher: IAssetFetcher,
   imported: () => void,
+  placeFirst: (editor: IEditor, backend: AimedBackend) => Promise<void> = async () => undefined,
+  runs: ReadonlyArray<readonly [PlanPoint, PlanPoint]> = [RUN_EAST_OF_THE_SIDING],
 ) {
   const started = await startEditor([], fetcher, [], (bound) => {
     bound
@@ -23954,19 +23961,26 @@ async function sidingBesideRun(
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
   });
   const { editor, backend } = started;
+  await placeFirst(editor, backend);
   const file = await importUserFile(editor, name, bytes);
   imported();
-  trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+  for (const [from, to] of runs) trackDrawer(editor, backend)(from, to);
   editor.chooseItem(null);
   return { ...started, file, runJoins: editor.snapshot().track?.joins ?? 0 };
 }
 
-async function sidingBesideWithheldRun(name: string, bytes: Uint8Array) {
+async function sidingBesideWithheldRun(
+  name: string,
+  bytes: Uint8Array,
+  placeFirst?: (editor: IEditor, backend: AimedBackend) => Promise<void>,
+  runs?: ReadonlyArray<readonly [PlanPoint, PlanPoint]>,
+) {
   const straight = await straightMeshPath();
   const gate = new PathGate(new BundleDirectoryFetcher(), new Set());
-  const started = await sidingBesideRun(name, bytes, gate, () => {
+  const withheld = () => {
     gate.close((path) => path === straight);
-  });
+  };
+  const started = await sidingBesideRun(name, bytes, gate, withheld, placeFirst, runs);
   return { ...started, gate };
 }
 
@@ -24080,19 +24094,41 @@ function sidingAtJoin(file: string): string {
 describe("a paste or a move of a user's file onto laid track whose straight's shape is still loading", () => {
   const FAR_Z = 40 * STUD;
 
+  interface Surroundings {
+    readonly baseplatesAt: ReadonlyArray<Ground>;
+    readonly runs: ReadonlyArray<readonly [PlanPoint, PlanPoint]>;
+    readonly heldAt: Ground;
+  }
+
   const outcome = async (
     action: "paste" | "move",
     name = ARCH_SIDING,
     bytes = archSidingFile(),
+    surroundings: Surroundings | null = null,
   ) => {
-    const { editor, backend, file, gate } = await sidingBesideWithheldRun(name, bytes);
+    const baseplatesFirst = async (editor: IEditor, backend: AimedBackend) => {
+      if (surroundings === null) return;
+      const baseplate = await importUserFile(
+        editor,
+        "my-baseplate.ldr",
+        userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+      );
+      for (const [x, z] of surroundings.baseplatesAt)
+        await placer(editor, backend)(baseplate, x, z);
+    };
+    const { editor, backend, file, gate } = await sidingBesideWithheldRun(
+      name,
+      bytes,
+      baseplatesFirst,
+      surroundings?.runs,
+    );
     await placer(editor, backend)(file, 0, FAR_Z);
     const before = groupOutcome(editor);
     selectAt(editor, backend, 0, FAR_Z);
     if (action === "paste") {
       editor.copySelection();
       editor.pasteClipboard();
-      backend.aim(STUD, STUD);
+      backend.aim(...(surroundings?.heldAt ?? [STUD, STUD]));
       editor.pointerMove(0, 0);
       editor.click(0, 0, 0);
     } else {
@@ -24137,6 +24173,45 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       refusedClicks: 0,
     });
   }, 240_000);
+
+  it("keeps a paste waiting at its join for that shape on a user's baseplates, where another run's open end in reach offers a join clear of the first run, and lands it joined at the pose it was clicked at once the shape arrives", async () => {
+    const runWestOfTheSiding: readonly [PlanPoint, PlanPoint] = [
+      [-ONE_STRAIGHT_LDU - 3 * STUD - 2 * ONE_STRAIGHT_LDU, 0],
+      [-ONE_STRAIGHT_LDU - 3 * STUD, 0],
+    ];
+    const { file, before, meanwhile, landed } = await outcome(
+      "paste",
+      ARCH_SIDING,
+      archSidingFile(),
+      {
+        baseplatesAt: [
+          [0, 0],
+          [2 * ONE_STRAIGHT_LDU, 0],
+          [4 * ONE_STRAIGHT_LDU, 0],
+          [0, FAR_Z],
+          [-2 * ONE_STRAIGHT_LDU, 0],
+          [-4 * ONE_STRAIGHT_LDU, 0],
+        ],
+        runs: [RUN_EAST_OF_THE_SIDING, runWestOfTheSiding],
+        heldAt: [0, 0],
+      },
+    );
+
+    expect(meanwhile).toEqual({
+      poses: before.poses,
+      joins: before.joins,
+      refusal: WAITING_FOR_STRAIGHT,
+      undoDepth: before.undoDepth,
+      refusedClicks: 0,
+    });
+    expect(landed).toEqual({
+      poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      joins: (before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 120_000);
 
   it("lands a paste of a user's file whose plate rests beside the laid straight's rails at once, joined, without waiting for that straight's shape, since the straight's exact outline clears the plate", async () => {
     const { file, before, meanwhile } = await outcome("paste", GANTRY_SIDING, gantrySidingFile());
