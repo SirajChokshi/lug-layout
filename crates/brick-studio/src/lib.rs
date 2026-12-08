@@ -389,6 +389,24 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_entry_asks_for_a_new_copy_and_an_archive_without_a_model_asks_for_a_resave() {
+        let mut damaged = archive(
+            &[("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],
+            0,
+        );
+        let first_data_byte = 30 + "model.ldr".len();
+        damaged[first_data_byte] = 0xff;
+        let without_model = archive(&[("thumbnail.png", "png")], 0);
+        assert_eq!(
+            [damaged, without_model].map(|bytes| read_io(&bytes).unwrap_err().reason()),
+            [
+                Reason::new(DAMAGED).remedied(Remedy::new(COPY_AGAIN)),
+                Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
+            ]
+        );
+    }
+
+    #[test]
     fn unreadable_files_say_whether_they_are_empty_cut_short_ldraw_text_or_something_else() {
         let whole = archive(
             &[("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],

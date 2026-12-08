@@ -177,4 +177,39 @@ mod tests {
             )
         );
     }
+
+    #[test]
+    fn submodels_nested_past_the_limit_name_the_section_where_the_nesting_stops() {
+        let depth = MAX_SUBMODEL_DEPTH + 2;
+        let source: String = (0..depth)
+            .map(|level| {
+                let line = if level + 1 < depth {
+                    format!("1 16 0 0 0 1 0 0 0 1 0 0 0 1 level{}.ldr", level + 1)
+                } else {
+                    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat".to_string()
+                };
+                format!("0 FILE level{level}.ldr\n{line}\n")
+            })
+            .collect();
+        let reason = bake_model(&source)
+            .err()
+            .and_then(|error| model_reason(&error));
+        assert_eq!(
+            reason.map(|reason| (
+                reason.code().to_string(),
+                reason
+                    .subjects()
+                    .iter()
+                    .filter_map(Subject::name)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+                reason.count()
+            )),
+            Some((
+                "core:submodel-too-deep".to_string(),
+                vec![format!("level{}.ldr", MAX_SUBMODEL_DEPTH + 1)],
+                Some(MAX_SUBMODEL_DEPTH as u32)
+            ))
+        );
+    }
 }

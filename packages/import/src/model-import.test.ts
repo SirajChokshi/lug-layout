@@ -2730,6 +2730,24 @@ it(
   BAKE_TIMEOUT_MS,
 );
 
+it("refuses a user's file whose only part the library doesn't have as one that draws nothing, and lists that part", async () => {
+  const result = await importWith(
+    nothingFound,
+    "my-own-part-only.ldr",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-own-part.dat",
+  );
+
+  expect({
+    bake: result.bake,
+    bakeIssue: result.report.bakeIssue,
+    parts: result.report.parts.map((part) => [part.kind, part.reference]),
+  }).toEqual({
+    bake: null,
+    bakeIssue: { code: "core:nothing-drawn", subjects: [] },
+    parts: [["notInLibrary", "my-own-part.dat"]],
+  });
+});
+
 const MY_STAMPED_PARTS = [
   "0 FILE my-stamped-parts.ldr",
   "0 My stamped parts",

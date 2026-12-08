@@ -150,6 +150,17 @@ it.each<[Reason, string]>([
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
   [
+    reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
+    "the Studio file is damaged · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.noModel, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
+  ],
+  [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
+  [
     reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),
     "a Studio file imports as one model · export it from Studio as LDraw (.mpd) to import its submodels as a layout",
   ],
