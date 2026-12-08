@@ -160,13 +160,10 @@ pub fn generate(
     groups: &[Group],
     distinct_together: &[&[&str]],
 ) -> Table {
-    let manifest =
-        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let path = manifest.join(table_file);
-    println!("cargo:rerun-if-changed={}", path.display());
-    let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    println!("cargo:rerun-if-changed={table_file}");
+    let bytes = fs::read(table_file).unwrap_or_else(|e| panic!("{table_file}: {e}"));
     let table: Table =
-        serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{table_file}: {e}"));
     let generated = render(&table, groups, distinct_together);
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(generated_file);
     fs::write(&out, generated).unwrap_or_else(|e| panic!("{}: {e}", out.display()));

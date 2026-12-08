@@ -75,6 +75,8 @@ const inputs: CrosswalkInputs = {
       facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
     ],
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
+    ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
+    ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -116,7 +118,7 @@ const inputs: CrosswalkInputs = {
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
-  stickers: new Set(["4174735a", "4125165i"]),
+  stickers: new Set(["4174735a", "4125165i", "4188571a"]),
   inventoryColors: new Map([
     [
       "43822",
@@ -156,6 +158,14 @@ describe("crosswalk derivation", () => {
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
     expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+  });
+
+  it("marks a sticker that neither catalog has an id for as not sold alone, and no other part", () => {
+    const unsold = Object.entries(crosswalk.parts)
+      .filter(([, part]) => part.notSoldAlone === true)
+      .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
+    expect(unsold).toEqual([["ldraw:4188571a", null, null]]);
+    expect(crosswalk.parts["ldraw:4188571z"]).toBeUndefined();
   });
 
   it("records the colour Rebrickable's inventories list the marked sheets in, and BrickLink's id for that colour, as the sheets' own colour", () => {

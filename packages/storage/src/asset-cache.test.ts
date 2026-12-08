@@ -2,16 +2,22 @@ import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
-import { ASSET_CACHE, ASSET_CACHE_BUDGET, INDEXED_DB } from "./tokens.ts";
+import type { StorageEstimator } from "./storage-estimate.ts";
+import { ASSET_CACHE, ASSET_CACHE_BUDGET, INDEXED_DB, STORAGE_ESTIMATE } from "./tokens.ts";
 
 const ASSET_BYTES = 10;
 
-function session(factory: IDBFactory, budget?: number) {
+function session(factory: IDBFactory, budget?: number, storage?: StorageEstimator) {
   const container = new Container();
   container.load(storageModule);
   container.rebind(INDEXED_DB).toConstantValue(factory);
   if (budget !== undefined) container.rebind(ASSET_CACHE_BUDGET).toConstantValue(budget);
+  if (storage !== undefined) container.rebind(STORAGE_ESTIMATE).toConstantValue(storage);
   return container.get(ASSET_CACHE);
+}
+
+function quotaOf(quota: number): StorageEstimator {
+  return { estimate: async () => ({ quota, usage: 0 }) };
 }
 
 function asset(fill: number, bytes = ASSET_BYTES): Uint8Array {
@@ -47,6 +53,28 @@ describe("IndexedDB asset cache", () => {
     await cache.get("a");
     await cache.put("d", asset(4));
     expect(await stored(cache, ["a", "b", "c", "d"])).toEqual(["a", "c", "d"]);
+  });
+
+  it("keeps within a tenth of the site's quota when that's less than its budget, and within its budget otherwise", async () => {
+    const keys = ["a", "b", "c", "d", "e"];
+    const kept = async (storage: StorageEstimator) => {
+      const cache = session(new IDBFactory(), 4 * ASSET_BYTES, storage);
+      for (const [index, key] of keys.entries()) await cache.put(key, asset(index));
+      return stored(cache, keys);
+    };
+    const unknown: StorageEstimator = {
+      estimate: () => Promise.reject(new Error("no estimate")),
+    };
+
+    expect({
+      smallQuota: await kept(quotaOf(20 * ASSET_BYTES)),
+      largeQuota: await kept(quotaOf(1_000_000 * ASSET_BYTES)),
+      unknownQuota: await kept(unknown),
+    }).toEqual({
+      smallQuota: ["d", "e"],
+      largeQuota: ["b", "c", "d", "e"],
+      unknownQuota: ["b", "c", "d", "e"],
+    });
   });
 
   it("empties on clear, and counts what it stores afterwards against the budget from zero", async () => {

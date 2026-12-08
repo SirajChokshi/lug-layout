@@ -1,3 +1,4 @@
+export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
@@ -38,12 +39,7 @@ export {
   type LdrawPartResolver,
   type ResolvedPart,
 } from "./bluebrick-mapping.ts";
-export {
-  blueBrickNotes,
-  type BlueBrickNoteAnchor,
-  type BlueBrickNoteIssue,
-  type BlueBrickNotes,
-} from "./bluebrick-notes.ts";
+export { blueBrickNotes, type BlueBrickNoteIssue, type BlueBrickNotes } from "./bluebrick-notes.ts";
 export {
   importStudioFile,
   MirrorPartExists,
@@ -66,7 +62,12 @@ export {
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
-export { layoutParts, type LayoutPart } from "./layout-parts.ts";
+export {
+  layoutParts,
+  type AuthoredPlacement,
+  type AuthoredTurn,
+  type LayoutPart,
+} from "./layout-parts.ts";
 export {
   blueBrickLayout,
   blueBrickParts,
@@ -91,6 +92,8 @@ export {
   type ImportJob,
   type ImportReport,
   type ImportTimings,
+  type LsynthElementLine,
+  type LsynthSegment,
   type ModelBake,
   type PlacedImport,
   type PlacementBake,
@@ -116,7 +119,6 @@ export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-fil
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
-  type ImportedTrackRow,
   type ImportTrackInputs,
   type PlacedTrackPart,
   type TrackPartOutcome,
@@ -126,6 +128,7 @@ export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
   transferablesOf,
+  type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
@@ -135,6 +138,7 @@ export {
   type LayoutPartsRequest,
   type StudioSourceRequest,
   type PostedCompiler,
+  type ThumbnailRequest,
   type UseCompilerRequest,
   type LdrawTextInput,
   type LibraryBakeSource,

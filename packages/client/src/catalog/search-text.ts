@@ -1,8 +1,11 @@
 const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)/gu;
 const SPACE = " ";
 
+const BEYOND_ASCII = /\P{ASCII}/u;
+
 export function normalizedSearchText(text: string): string {
-  return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(SIZE_PATTERN, "$1x$2");
+  const unmarked = BEYOND_ASCII.test(text) ? text.normalize("NFKD").replace(/\p{M}/gu, "") : text;
+  return unmarked.toLowerCase().replace(SIZE_PATTERN, "$1x$2");
 }
 
 export function searchWords(text: string): ReadonlyArray<string> {
@@ -19,10 +22,13 @@ const SPELLINGS: ReadonlyMap<string, string> = new Map([
 ]);
 
 export function withSpellings(words: ReadonlyArray<string>): ReadonlyArray<string> {
-  return words.flatMap((word) => {
+  const spelt: string[] = [];
+  for (const word of words) {
+    spelt.push(word);
     const other = SPELLINGS.get(word);
-    return other ? [word, other] : [word];
-  });
+    if (other !== undefined) spelt.push(other);
+  }
+  return spelt;
 }
 
 export function spaced(words: ReadonlyArray<string>): string {
@@ -58,4 +64,59 @@ export function phraseScore(
   scores: MatchScores,
 ): number {
   return textScore(text, words.join(SPACE), scores) * words.length;
+}
+
+export type MatchQuality = "exact" | "prefix" | "fuzzy";
+
+const QUALITY_RANK: Readonly<Record<MatchQuality, number>> = { exact: 2, prefix: 1, fuzzy: 0 };
+
+export function qualityRank(quality: MatchQuality): number {
+  return QUALITY_RANK[quality];
+}
+
+export function weaker(a: MatchQuality, b: MatchQuality): MatchQuality {
+  return QUALITY_RANK[a] <= QUALITY_RANK[b] ? a : b;
+}
+
+export function scoredQuality(
+  perWord: number,
+  exactFrom: number,
+  prefixFrom: number,
+): MatchQuality {
+  if (perWord >= exactFrom) return "exact";
+  return perWord >= prefixFrom ? "prefix" : "fuzzy";
+}
+
+const MIN_STEMMED_LENGTH = 4;
+const SIBILANT_PLURAL = /(?:ss|x|z|ch|sh)es$/u;
+const KEPT_FINAL_S = /(?:ss|us|is)$/u;
+
+export function stem(word: string): string {
+  if (word.length < MIN_STEMMED_LENGTH || DIGIT.test(word)) return word;
+  if (word.endsWith("ies") && word.length > MIN_STEMMED_LENGTH) return `${word.slice(0, -3)}y`;
+  if (SIBILANT_PLURAL.test(word)) return word.slice(0, -2);
+  if (word.endsWith("s") && !KEPT_FINAL_S.test(word)) return word.slice(0, -1);
+  return word;
+}
+
+function pushWithStem(into: string[], word: string): void {
+  into.push(word);
+  const stemmed = stem(word);
+  if (stemmed !== word) into.push(stemmed);
+}
+
+export function withStems(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  const stemmed: string[] = [];
+  for (const word of words) pushWithStem(stemmed, word);
+  return stemmed;
+}
+
+export function withSpellingsAndStems(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  const forms: string[] = [];
+  for (const word of words) {
+    pushWithStem(forms, word);
+    const other = SPELLINGS.get(word);
+    if (other !== undefined) pushWithStem(forms, other);
+  }
+  return forms;
 }

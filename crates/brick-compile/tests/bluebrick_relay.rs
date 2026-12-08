@@ -8,13 +8,14 @@ use brick_compile::bluebrick::relay::{
 };
 use brick_compile::bluebrick::BrickRef;
 use brick_math::trig::{cos, sin};
+use brick_math::units;
 use brick_math::zeta16::{
     attach_pose16, compose_pose16, connector_pose, inverse_pose16, rotate, step_radians, to_studs,
     PlaneStuds, Pose16, Zeta16,
 };
 use serde_json::Value;
 
-const STUD_LDU: f64 = 20.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const DEGREES_PER_STEP: f64 = 22.5;
 const STRAIGHT: usize = 0;
 const CURVE: usize = 1;

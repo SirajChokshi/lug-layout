@@ -12,8 +12,10 @@
     "./glb": "./src/glb.ts",
     "./import-track-context": "./src/import-track-context.ts",
     "./link-progress": "./src/link-progress/index.ts",
+    "./link-silence-limit": "./src/link-progress/silence-limit.ts",
     "./model-part-cells": "./src/model-part-cells.ts",
-    "./part-library-failures": "./src/part-library-failures.ts"
+    "./part-library-failures": "./src/part-library-failures.ts",
+    "./thumbnail": "./src/thumbnail/index.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

@@ -18,8 +18,8 @@ export type PlanOutline = v.InferOutput<typeof PlanOutline>;
 export const PlanAxis = v.picklist(["x", "z"]);
 export type PlanAxis = v.InferOutput<typeof PlanAxis>;
 
-export const RampRise = v.object({ axis: PlanAxis, toward: v.picklist([-1, 1]) });
-export type RampRise = v.InferOutput<typeof RampRise>;
+const RampRise = v.object({ axis: PlanAxis, toward: v.picklist([-1, 1]) });
+type RampRise = v.InferOutput<typeof RampRise>;
 
 export const PlanBox = v.object({ minX: Finite, minZ: Finite, maxX: Finite, maxZ: Finite });
 export type PlanBox = v.InferOutput<typeof PlanBox>;

@@ -1,7 +1,12 @@
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import { GROUP_ID_MAX, GroupRecordV2, GroupTableV2 } from "@brr/schema/world";
 
-export type GroupAction = "group" | "ungroup";
+export type GroupAction = "group" | "ungroup" | "label";
+
+export interface GroupLabels {
+  readonly name: string;
+  readonly owner: number | null;
+}
 
 export interface GroupTagged<M> {
   readonly member: M;
@@ -49,7 +54,8 @@ function groupPath(id: number): string {
 }
 
 function withParent(record: GroupRecordV2, parent: number | undefined): GroupRecordV2 {
-  return parent === undefined ? { id: record.id, name: record.name } : { ...record, parent };
+  const { parent: _previous, ...unnested } = record;
+  return parent === undefined ? unnested : { ...unnested, parent };
 }
 
 function outermostIds(groups: ReadonlyArray<GroupRecordV2>): ReadonlyMap<number, number> {
@@ -115,6 +121,27 @@ export class GroupTable {
     rows.push(record.value);
     rows.sort((a, b) => a.id - b.id);
     return { ok: true, value: { table: new GroupTable(rows), id } };
+  }
+
+  relabelled(id: number, labels: GroupLabels): Decoded<GroupTable> {
+    const record = this.byId.get(id);
+    if (!record) return this.unlisted(id);
+    const { owner: _owner, ...unowned } = record;
+    const relabelled = decode(
+      GroupRecordV2,
+      {
+        ...unowned,
+        name: labels.name.trim(),
+        ...(labels.owner === null ? {} : { owner: labels.owner }),
+      },
+      groupPath(id),
+    );
+    if (!relabelled.ok) return relabelled;
+    const next = relabelled.value;
+    return {
+      ok: true,
+      value: new GroupTable(this.groups.map((row) => (row.id === id ? next : row))),
+    };
   }
 
   dissolved(id: number): Decoded<GroupTable> {
@@ -222,6 +249,26 @@ export function ungroupingChange<P>(
       after,
       placements: retagged(members.placements, outOf),
       pieces: retagged(members.pieces, outOf),
+    },
+  };
+}
+
+export function relabellingChange<P>(
+  table: GroupTable,
+  id: number,
+  labels: GroupLabels,
+): Decoded<GroupChange<P>> {
+  const after = table.relabelled(id, labels);
+  if (!after.ok) return after;
+  return {
+    ok: true,
+    value: {
+      action: "label",
+      groups: [id],
+      before: table,
+      after: after.value,
+      placements: [],
+      pieces: [],
     },
   };
 }

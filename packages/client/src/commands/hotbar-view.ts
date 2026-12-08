@@ -1,3 +1,4 @@
+import { catalogView } from "../catalog/catalog-listing.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { canPin, type Hotbar } from "./hotbar.ts";
@@ -11,11 +12,13 @@ export interface HotbarFootprint {
 
 export interface HotbarSlotView {
   readonly item: string;
+  readonly pick: string;
   readonly label: string;
   readonly caption: string;
   readonly captionNumber: number | null;
   readonly footprint: HotbarFootprint | null;
   readonly color: string | null;
+  readonly sketch: string | null;
   readonly pinned: boolean;
   readonly pinnable: boolean;
 }
@@ -27,6 +30,7 @@ interface SlotItem {
   readonly studsWide: number;
   readonly studsDeep: number;
   readonly color: string | null;
+  readonly sketch: string | null;
 }
 
 export interface ItemCaption {
@@ -50,6 +54,7 @@ function catalogSlot(item: CatalogItemView): SlotItem {
     studsWide: item.studsWide,
     studsDeep: item.studsDeep,
     color: item.color?.rgb ?? null,
+    sketch: item.planSketch ?? null,
   };
 }
 
@@ -59,8 +64,11 @@ function longestSide(item: SlotItem | undefined): number {
     : 0;
 }
 
-function slotItem(id: string, catalog: ReadonlyArray<CatalogItemView>): SlotItem | undefined {
-  const item = catalog.find((entry) => entry.id === id);
+function slotItem(
+  { item: id, pick }: Hotbar["slots"][number],
+  catalog: ReadonlyArray<CatalogItemView>,
+): SlotItem | undefined {
+  const item = catalogView(catalog, id, pick);
   return item ? catalogSlot(item) : undefined;
 }
 
@@ -68,13 +76,14 @@ export function hotbarView(
   hotbar: Hotbar,
   catalog: ReadonlyArray<CatalogItemView>,
 ): ReadonlyArray<HotbarSlotView> {
-  const items = hotbar.slots.map(({ item }) => slotItem(item, catalog));
-  const longest = Math.max(0, ...items.map(longestSide));
+  const items = hotbar.slots.map((slot) => slotItem(slot, catalog));
+  const longest = Math.max(0, ...items.map((item) => (item?.sketch ? 0 : longestSide(item))));
   const pinsLeft = canPin(hotbar);
-  return hotbar.slots.map(({ item: id, pinned }, slot) => {
+  return hotbar.slots.map(({ item: id, pick, pinned }, slot) => {
     const item = items[slot];
     return {
       item: id,
+      pick,
       label: (item?.label ?? id).replaceAll("_", " "),
       caption: item?.caption ?? id,
       captionNumber: item?.captionNumber ?? null,
@@ -88,6 +97,7 @@ export function hotbarView(
             }
           : null,
       color: item?.color ?? null,
+      sketch: item?.sketch ?? null,
       pinned,
       pinnable: pinned || pinsLeft,
     };

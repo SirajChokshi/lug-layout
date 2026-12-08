@@ -25,6 +25,12 @@ interface Candidate {
   readonly lostArea: number;
 }
 
+function spansMiddleOf(side: Side, widthPx: number, heightPx: number, panel: ScreenRect): boolean {
+  return side === "left" || side === "right"
+    ? panel.top < heightPx / 2 && panel.bottom > heightPx / 2
+    : panel.left < widthPx / 2 && panel.right > widthPx / 2;
+}
+
 function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidate {
   const candidates: ReadonlyArray<Candidate> = [
     {
@@ -52,8 +58,10 @@ function sideFor(widthPx: number, heightPx: number, panel: ScreenRect): Candidat
       lostArea: (heightPx - panel.top + PANEL_GAP_PX) * widthPx,
     },
   ];
-  const nearest = Math.min(...candidates.map((candidate) => candidate.edgeDistance));
-  return candidates
+  const spanning = candidates.filter(({ side }) => spansMiddleOf(side, widthPx, heightPx, panel));
+  const sides = spanning.length > 0 ? spanning : candidates;
+  const nearest = Math.min(...sides.map((candidate) => candidate.edgeDistance));
+  return sides
     .filter((candidate) => candidate.edgeDistance <= nearest + SAME_EDGE_DISTANCE_PX)
     .reduce((best, candidate) => (candidate.lostArea < best.lostArea ? candidate : best));
 }

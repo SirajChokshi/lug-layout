@@ -100,7 +100,7 @@ pnpm --filter @brr/asset-pipeline ldraw-library prune [--dry-run]
 1. Apply `infra/cloudflare`, which creates `brr-ldraw-library`, its CORS and its r2.dev domain (*LDraw library bucket* in its README). After a merge, the catalog deploy workflow plans and applies it.
 2. Run the part bundle workflow (*Actions → Part bundle → Run workflow*), approving `library-publish` if `production` asks. It publishes the library and points `index/latest.json` at it; the bundle's jobs in the same run skip what's already published.
 3. Check the bucket: `LDRAW_LIBRARY_BASE_URL=<ldraw_library_base_url> pnpm --filter @brr/asset-pipeline ldraw-library verify-served`. The publish job already ran this if the URL was known to it.
-4. Commit the Terraform output `ldraw_library_base_url` as `public_base_url` in `infra/cloudflare/ldraw-library.json`. That commit is the switch to R2. `ignoreCommand` skips commits that touch only `infra/`, so redeploy Vercel Production by hand after it.
+4. Commit the Terraform output `ldraw_library_base_url` as `public_base_url` in `infra/cloudflare/ldraw-library.json`. That commit is the switch to R2, and its push to `main` deploys Production with it.
 
 Until step 4, deployed builds keep reading GitHub raw, and nothing in steps 1 to 3 affects them. To move to a custom domain later, follow the part bundle's three steps with `ldraw_library_domain` and `ldraw_library_r2_dev`.
 

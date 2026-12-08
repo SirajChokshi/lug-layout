@@ -1,22 +1,22 @@
 use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
-use crate::cover::{part_cover_fits, CellsTooLarge};
-use crate::flatten::{
-    ExactTriangle, FlattenError, Flattened, Flattener, Library, Lod, RoundReference, StudReference,
-    Triangle,
-};
 use crate::glb;
-use crate::lattice::{describe_malformed, MalformedGeometry};
-use crate::mesh::{self, Mesh};
-use crate::occlusion;
 use crate::rolling::{read_rolling, PartRolling, Roundness};
-use crate::round::{place, PlacedRound, RoundShape};
-use crate::technic::{self, TechnicPart, TechnicPrimitives};
-use crate::top_surface::{ExactCorners, TopSurface};
-use crate::voxel::VOXEL_NOTE;
 use crate::wheelset::{wheelsets, WheelsetProfile};
+use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
+use brick_ldraw::flatten::{
+    ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
+};
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
+use brick_ldraw::round::{place, PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
+use brick_solid::cover::{part_cover_fits, CellsTooLarge};
+use brick_solid::mesh::{self, Mesh};
+use brick_solid::occlusion;
+use brick_solid::top_surface::{ExactCorners, TopSurface};
+use brick_solid::voxel::VOXEL_NOTE;
 
 pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";
@@ -128,7 +128,7 @@ pub struct CompiledPart {
     pub mesh: Mesh,
     pub studs: Vec<StudReference>,
     pub rounds: Vec<PlacedRound>,
-    pub flattened_files: Vec<crate::flatten::VisitedFile>,
+    pub flattened_files: Vec<brick_ldraw::flatten::VisitedFile>,
     pub technic: Option<TechnicPart>,
     pub rolling: Option<PartRolling>,
     pub top_surface: Option<TopSurface>,
