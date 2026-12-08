@@ -523,7 +523,7 @@ export function BomPanel({
             )}
             {bom.lsynth.length > 0 && (
               <details data-kind="lsynth" open>
-                <summary title="Each counted once, rather than per segment">
+                <summary title="Each listed once, rather than per segment">
                   Hoses and strings ({integer.format(bom.lsynth.length)})
                 </summary>
                 <ul>

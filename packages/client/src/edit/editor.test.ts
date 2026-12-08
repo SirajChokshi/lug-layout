@@ -7236,7 +7236,7 @@ it("lists a user's own LSynth hose once, rather than counting its segments as pa
     segmentsCounted: [],
     customParts: [],
     plainCsvRows: [
-      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, counted once rather than per segment: its 100 segments aren't counted"`,
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, listed once rather than per segment: its 100 segments aren't counted"`,
     ],
     myModels: [["my-fuel-pump.ldr", 5, 2]],
   });

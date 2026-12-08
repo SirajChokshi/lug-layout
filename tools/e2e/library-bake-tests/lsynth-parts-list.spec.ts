@@ -83,8 +83,8 @@ test("lists 4557-1's LSynth string and a user's own LSynth hose once each, rathe
     customParts: 0,
     segmentsCounted: [],
     notCounted: [
-      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, counted once rather than per segment: its 89 segments aren't counted"`,
-      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, counted once rather than per segment: its 100 segments aren't counted"`,
+      `Short Straight String Segment,0,1,,,,,,"not counted (4557-1 Freight Loading Station (1999)): LSynth hose or string, listed once rather than per segment: its 89 segments aren't counted"`,
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, listed once rather than per segment: its 100 segments aren't counted"`,
     ],
   });
 
