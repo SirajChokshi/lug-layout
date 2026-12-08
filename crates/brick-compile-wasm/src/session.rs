@@ -23,7 +23,7 @@ use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, ModelInstance,
-    RecordedIdentification, RecordedRow,
+    RecordedIdentification, RecordedRow, UndrawnSections,
 };
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -696,7 +696,8 @@ fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentifi
             },
         ));
     }
-    RecordedIdentification::new(&input.model, keyed)
+    Ok(RecordedIdentification::new(&input.model, keyed)?
+        .published_without(UndrawnSections::new(&input.undrawn_sections)))
 }
 
 fn recorded_rational(input: &RationalInput) -> Result<Rational, String> {

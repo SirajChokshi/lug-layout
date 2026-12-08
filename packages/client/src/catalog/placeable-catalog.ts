@@ -941,7 +941,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       identification:
         record.identification === null
           ? undefined
-          : recordedIdentification(entry.name, record.identification),
+          : recordedIdentification(entry.name, record.identification, entry.notDrawn ?? []),
     };
   }
 

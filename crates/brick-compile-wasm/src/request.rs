@@ -121,6 +121,7 @@ pub struct RecordedIdentificationInput {
     pub axis: Vec<u8>,
     pub printed: Vec<String>,
     pub identified: Vec<Option<RationalInput>>,
+    pub undrawn_sections: Vec<String>,
 }
 
 #[derive(Deserialize)]

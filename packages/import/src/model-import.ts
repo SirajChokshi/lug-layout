@@ -100,6 +100,17 @@ function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentif
   return recordedIdentification === undefined ? {} : { recordedIdentification };
 }
 
+function recordedInBakeSource(
+  { recordedIdentification }: Pick<ImportJob, "recordedIdentification">,
+  renames: ReadonlyMap<string, string>,
+): { readonly recordedIdentification?: RecordedIdentification } {
+  if (recordedIdentification === undefined) return {};
+  const undrawnSections = recordedIdentification.undrawnSections.map(
+    (section) => renames.get(normalizeReference(section)) ?? section,
+  );
+  return { recordedIdentification: { ...recordedIdentification, undrawnSections } };
+}
+
 export interface ModelPiece {
   readonly instances: ReadonlyArray<number>;
   readonly drawn: number;
@@ -544,6 +555,7 @@ interface CustomPass {
   readonly compiled: ReadonlyMap<string, CustomCompiled>;
   readonly paths: ReadonlyMap<string, string>;
   readonly bakeSource: string;
+  readonly renames: ReadonlyMap<string, string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly rounds: number;
 }
@@ -962,6 +974,7 @@ export class ModelImportEngine {
         compiled: new Map(),
         paths: new Map(),
         bakeSource: job.text,
+        renames: new Map(),
         unofficialAllowlist: job.unofficialAllowlist,
         rounds: 0,
       };
@@ -1053,6 +1066,7 @@ export class ModelImportEngine {
       compiled,
       paths,
       bakeSource: renameReferences(job.text, renames),
+      renames,
       unofficialAllowlist,
       rounds: outcomes.rounds,
     };
@@ -1116,7 +1130,11 @@ export class ModelImportEngine {
     library: ImportLibrary,
     drawn: DrawnInstances,
     records: RecordFiles | null,
-    { bakeSource, unofficialAllowlist }: Pick<CustomPass, "bakeSource" | "unofficialAllowlist">,
+    {
+      bakeSource,
+      renames,
+      unofficialAllowlist,
+    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist">,
     spent: TimeSpent,
     announce: (placement: BakedModel) => Promise<void>,
   ): Promise<BakeRounds> {
@@ -1139,7 +1157,7 @@ export class ModelImportEngine {
       source: bakeSource,
       drawn: drawn.mask,
       ...(drawn.piece === null ? {} : { piece: drawn.piece }),
-      ...recordedOf(job),
+      ...recordedInBakeSource(job, renames),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
       translucentColors: job.translucentColors,

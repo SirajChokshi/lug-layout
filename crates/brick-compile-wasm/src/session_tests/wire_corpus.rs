@@ -1379,6 +1379,7 @@ fn recorded_identification(authored: &Value) -> Value {
     for column in RECORDED_ROW_COLUMNS {
         recorded.insert(column.to_string(), rows[column].clone());
     }
+    recorded.insert("undrawnSections".to_string(), json!([]));
     Value::Object(recorded)
 }
 

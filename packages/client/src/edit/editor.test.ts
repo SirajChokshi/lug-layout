@@ -5805,6 +5805,64 @@ async function placedChange(editor: IEditor, before: string): Promise<void> {
   });
 }
 
+const MY_SHED_AND_FIGURE = "my-shed-and-figure.mpd";
+const COLOUR_NO_LDCONFIG_NAMES = 4321;
+
+function myShedAndFigure(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_SHED_AND_FIGURE}`,
+      "0 A builder's shed with its top brick in a colour no LDConfig names, and a figure beside it",
+      `0 Name: ${MY_SHED_AND_FIGURE}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr",
+      "1 16 60 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "0 FILE shed.ldr",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 ${COLOUR_NO_LDCONFIG_NAMES} 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      "0 FILE figure.ldr",
+      new TextDecoder().decode(myFigure()),
+    ].join("\n"),
+  );
+}
+
+it("takes a figure out of a builder's own file whose earlier sub-model holds a brick it doesn't draw, so that the figure and the rest stand where the file stood and between them hold every instance the file draws, none twice", async () => {
+  const { editor, backend, catalog } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
+  const sha256 = importedSha256(item);
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
+  const file = await catalog.load(catalog.itemRefId(item) ?? -1);
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const whole = editor.snapshot().selection?.primary;
+  const figure = whole?.kind === "model" ? whole.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const after = placedRefs(editor);
+  const [pieceRows = [], restRows = []] = await Promise.all(
+    after.map(async ({ ref }) => instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1))),
+  );
+  expect({
+    tookOut,
+    refusal: editor.snapshot().selectionRefusal,
+    refs: after.map(({ ref }) => ref),
+    poses: after.map(poseOfPlacement),
+    rows: [...pieceRows, ...restRows].toSorted(),
+    inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+  }).toEqual({
+    tookOut: true,
+    refusal: null,
+    refs: [`piece:s1.${sha256}`, `piece:w-s1.${sha256}`],
+    poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+    rows: instanceRows(file),
+    inBoth: [],
+  });
+});
+
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
@@ -5981,6 +6039,7 @@ const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
 const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "2150-1": ["ldraw:73435"],
   "10264-1": ["ldraw:30041", "ldraw:64798"],
+  "10218-1": ["ldraw:3852a"],
 };
 
 function declarePinnedSetParts(set: string): void {
@@ -6235,6 +6294,15 @@ async function ownImportOfPinnedSet(set: string) {
   return { own, differences: differencesFromSet(catalog, user, copy) };
 }
 
+function rowsWithout(rows: ReadonlyArray<string>, taken: ReadonlyArray<string>): string[] {
+  const left = [...rows];
+  for (const row of taken) {
+    const at = left.indexOf(row);
+    if (at >= 0) left.splice(at, 1);
+  }
+  return left;
+}
+
 function poseOfPlacement({
   x,
   z,
@@ -6359,6 +6427,58 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     },
     480_000,
   );
+
+  it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
+    const set = "10218-1";
+    declarePinnedSetParts(set);
+    const pinned = servingPinnedOmrFiles();
+    try {
+      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+      const item = `omr:${set}`;
+      await loadCatalogItem(catalog, item);
+      await settledPlacer(editor, backend)(item, 0, 0);
+      editor.chooseItem(null);
+      const [placed] = placedRefs(editor);
+      if (!placed) throw new Error(`${set} wasn't placed`);
+      const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+      clickGround(editor, backend, placed.x, placed.z);
+      if (editor.snapshot().selection?.primary.kind !== "model") {
+        clickGround(editor, backend, placed.x, placed.z);
+      }
+      const whole = editor.snapshot().selection?.primary;
+      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+      editor.selectInAssembly(first ?? -1);
+
+      const tookOut = await editor.takeOutSelected(0);
+
+      const after = placedRefs(editor);
+      const [pieceRows = [], restRows = []] = await Promise.all(
+        after.map(async ({ ref }) =>
+          instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1)),
+        ),
+      );
+      const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+      expect({
+        tookOut,
+        refusal: editor.snapshot().selectionRefusal,
+        refs: after.map(({ ref }) => ref),
+        poses: after.map(poseOfPlacement),
+        pieceHoldsSome: pieceRows.length > 0,
+        inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+        missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+      }).toEqual({
+        tookOut: true,
+        refusal: null,
+        refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+        poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+        pieceHoldsSome: true,
+        inBoth: [],
+        missing: [],
+      });
+    } finally {
+      pinned.mockRestore();
+    }
+  }, 480_000);
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
     const set = "10264-1";
