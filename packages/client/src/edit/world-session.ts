@@ -370,8 +370,8 @@ export interface UnloadedCounts {
 }
 
 export interface WorldLoadReport {
-  readonly moved: string | null;
-  readonly unloaded: { readonly counts: UnloadedCounts; readonly text: string } | null;
+  readonly moved: Reason | null;
+  readonly unloaded: { readonly counts: UnloadedCounts; readonly reason: Reason } | null;
 }
 
 export interface UnloadedItems {
@@ -613,6 +613,10 @@ const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
 
 function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
+}
+
+function saveRefusal(error: unknown, detail: string): Reason {
+  return storageIsFull(error) ? reasonFor(REASON.storageFull) : failedBecause(detail);
 }
 
 function quotedName(name: string): string {
@@ -1090,9 +1094,9 @@ export class WorldSession implements IWorldSession {
     const { moved, unloaded } = this.editedWorld().loadReport();
     const reasons: Reason[] = [...base];
     const changes: Change[] = [this.worldSubject()];
-    if (moved !== null) reasons.push({ code: REASON.partsMoved, subjects: [], detail: moved });
+    if (moved !== null) reasons.push(moved);
     if (unloaded !== null) {
-      reasons.push({ code: REASON.partsUnloaded, subjects: [], detail: unloaded.text });
+      reasons.push(unloaded.reason);
       const reason = reasons.length - 1;
       const { placements, trackPieces, trains } = unloaded.counts;
       const skipped = [
@@ -1495,7 +1499,7 @@ export class WorldSession implements IWorldSession {
           ? error.message
           : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
       this.update({ fileError });
-      this.reportSavePending(fileError);
+      this.reportSavePending(saveRefusal(error, fileError));
     } finally {
       this.worldSavesInFlight -= 1;
     }
@@ -1569,9 +1573,9 @@ export class WorldSession implements IWorldSession {
     });
   }
 
-  private reportSavePending(fileError: string): void {
+  private reportSavePending(cause: Reason): void {
     this.savePending = true;
-    reportRefused(this.outcomes, SAVE, failedBecause(fileError), "document");
+    reportRefused(this.outcomes, SAVE, cause, "document");
   }
 
   private reportSavedOnceStored(): void {
@@ -1706,7 +1710,7 @@ export class WorldSession implements IWorldSession {
       this.setWorldView(current, { save: "failed" });
       const fileError = failureText(current.name, error);
       this.update({ fileError });
-      this.reportSavePending(fileError);
+      this.reportSavePending(saveRefusal(error, fileError));
       this.watchStoredCopy();
       return null;
     }
@@ -2064,7 +2068,7 @@ export class WorldSession implements IWorldSession {
     this.unstoredSheetSets = { worldId, reason, fileError, fileErrorOnceStored: notice };
     if (this.current) this.setWorldView(this.current, { save: "failed" });
     this.update({ fileError });
-    this.reportSavePending(fileError);
+    this.reportSavePending(failedBecause(fileError));
   }
 
   private restoredText(name: string): string {

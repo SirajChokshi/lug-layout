@@ -199,6 +199,7 @@ export interface GhostSideMarks {
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
+  readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
 }
 
@@ -284,6 +285,11 @@ export interface NotePath {
   readonly rgb: number;
 }
 
+export interface EnvelopeShape {
+  readonly y: number;
+  readonly segments: Float64Array;
+}
+
 export interface NoteShapes {
   readonly y: number;
   readonly areas: ReadonlyArray<NoteArea>;
@@ -359,6 +365,7 @@ export interface ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
   setNoteShapes(shapes: NoteShapes): void;
+  setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
   rayThroughNdc(ndc: Float64Array, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;

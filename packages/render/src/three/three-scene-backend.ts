@@ -84,6 +84,7 @@ import {
   type PaletteColors,
   type PartPalette,
   type NoteShapes,
+  type EnvelopeShape,
   type PlanOverlay,
   type RebaseEvent,
   type SceneBackendConfig,
@@ -118,6 +119,7 @@ import {
 import { GuideLines } from "./guide-lines.ts";
 import { grownCapacity, slimCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
+import { EnvelopeLines } from "./envelope-lines.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
   MATRIX4_FLOATS,
@@ -372,6 +374,30 @@ const CREW_AISLE_COLOR = 0x27ae60;
 const AISLE_OPACITY = 0.4;
 const AISLE_THICKNESS_LDU = 2;
 const ISSUE_COLOR = 0xe0115f;
+const BLOCKER_COLOR = 0xe0202a;
+const NO_BLOCKER_BOXES: ReadonlyArray<WorldBox> = [];
+
+function sameWorldBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      !x ||
+      !y ||
+      x.minX !== y.minX ||
+      x.minY !== y.minY ||
+      x.minZ !== y.minZ ||
+      x.maxX !== y.maxX ||
+      x.maxY !== y.maxY ||
+      x.maxZ !== y.maxZ
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 const WITHIN_REACH_COLOR = 0x56b4e9;
 const WITHIN_REACH_OPACITY = 0.2;
 const BEYOND_REACH_COLOR = 0xff5a00;
@@ -1329,6 +1355,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostRowOrder: Array<InstancedMesh | StudMesh | undefined> = [];
   private readonly planOverlayGroup = addContainerGroup(this.scene);
   private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
+  private readonly blockerGroup = addContainerGroup(this.overlayRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU);
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
@@ -1440,6 +1467,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private planObjects: Anchored[] = [];
   private reachBands: Mesh[] = [];
   private issueObjects: Anchored[] = [];
+  private blockerObjects: Anchored[] = [];
+  private shownBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
+  private readonly blockerEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
+  private readonly blockerMaterial = new LineBasicNodeMaterial({
+    color: BLOCKER_COLOR,
+    depthTest: false,
+  });
   private readonly issueEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
   private readonly issueMaterial = new LineBasicNodeMaterial({
     color: ISSUE_COLOR,
@@ -1450,6 +1484,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly projected = new Vector3();
   private readonly guides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
+  private readonly envelope = new EnvelopeLines();
   private detailedLevel: LevelGeometries = emptyLevel();
   private farLevel: LevelGeometries = emptyLevel();
   private paletteCounts: PaletteCounts | undefined;
@@ -2787,6 +2822,17 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
+    const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
+    if (sameWorldBoxes(blockers, this.shownBlockers)) return;
+    this.shownBlockers = blockers;
+    this.blockerObjects = this.outlineBoxes(
+      this.blockerGroup,
+      this.blockerObjects,
+      blockers,
+      this.blockerEdges,
+      this.blockerMaterial,
+      ISSUE_RENDER_ORDER,
+    );
   }
 
   private outlineGhost(ghost: Group, page: InstancePage): void {
@@ -3162,6 +3208,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.changed = true;
     this.noteShapes.set(shapes);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
+  }
+
+  setEnvelope(shape: EnvelopeShape | null): void {
+    this.changed = true;
+    this.envelope.set(shape);
+    this.envelope.place(this.renderOriginX, this.renderOriginZ);
   }
 
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void {
@@ -3626,8 +3678,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.positionTrackEnds();
     for (const anchored of this.planObjects) this.positionAnchored(anchored);
     for (const anchored of this.issueObjects) this.positionAnchored(anchored);
+    for (const anchored of this.blockerObjects) this.positionAnchored(anchored);
     this.guides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
+    this.envelope.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
     this.sunPlacementDue = true;
     this.placeSun();
@@ -3899,6 +3953,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.guides.lines,
       this.noteShapes.fills,
       this.noteShapes.lines,
+      this.envelope.ribbons,
     );
     this.scene.add(this.plan.root);
   }
@@ -3907,6 +3962,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
+    this.envelope.show(flat);
     this.selectionGroup.visible = !flat;
     this.planSelection.show(flat);
     this.plan.root.visible = flat;

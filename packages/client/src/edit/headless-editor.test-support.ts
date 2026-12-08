@@ -4,6 +4,7 @@ import type {
   BufferMemory,
   ChunkInstances,
   EdgeMarker,
+  EnvelopeShape,
   FarModelPlacement,
   GhostGlyphs,
   GhostSideMarks,
@@ -181,6 +182,10 @@ export class HeadlessBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  envelope: EnvelopeShape | null = null;
+  setEnvelope(shape: EnvelopeShape | null): void {
+    this.envelope = shape;
+  }
   projectToNdc(x: number, _y: number, z: number, out: Float64Array, offset: number): void {
     out[offset] = (x - this.aimX) / this.viewHalfWidthLdu;
     out[offset + 1] = (this.aimZ + this.aimSlope * RAY_HEIGHT_LDU - z) / NDC_SPAN_LDU;

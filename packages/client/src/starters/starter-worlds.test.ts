@@ -58,6 +58,7 @@ import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
 import {
@@ -171,6 +172,7 @@ class HeadlessBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
@@ -530,6 +532,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function unloadedWarning(editor: IEditor): string | null {
+  const { unloadedParts } = editor.snapshot();
+  return unloadedParts === null ? null : reasonText(unloadedParts);
+}
+
 it("offers the shelf's starters on a fresh profile and opens one as a new world in place of the profile's untouched empty World 1, holding exactly the exported world, a synthetic brick model, drawn track and a train standing on it included", async () => {
   const { editor, repository, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
@@ -595,7 +602,7 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     world: editor.snapshot().world?.name,
     stored: (await repository.list()).map((entry) => entry.name).toSorted(),
     placed: placed(editor),
-    note: editor.snapshot().unloadedNote,
+    note: unloadedWarning(editor),
   }).toEqual({
     opened: true,
     welcome: false,
