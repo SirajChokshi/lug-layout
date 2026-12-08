@@ -28,11 +28,17 @@ function wait(ms: number): Promise<void> {
 class RetryBackoff {
   private retries = 0;
   private waitedMs = 0;
+  private networkFailures = 0;
+
+  constructor(private readonly networkRetries: number) {}
 
   afterError(error: unknown): number | null {
     if (error instanceof AssetResponseError)
       return this.afterStatus(error.status, error.retryAfterMs);
-    return error instanceof TypeError && !offline() ? this.next(null) : null;
+    if (!(error instanceof TypeError) || offline()) return null;
+    if (this.networkFailures >= this.networkRetries) return null;
+    this.networkFailures += 1;
+    return this.next(null);
   }
 
   afterStatus(status: number, retryAfter: number | null): number | null {
@@ -50,7 +56,7 @@ class RetryBackoff {
 }
 
 export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
-  const backoff = new RetryBackoff();
+  const backoff = new RetryBackoff(ATTEMPTS - 1);
   for (;;) {
     try {
       return await attempt();
@@ -64,9 +70,10 @@ export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
 
 export function retryingFetch(
   fetchUrl: (url: string) => Promise<Response>,
+  networkRetries: number = ATTEMPTS - 1,
 ): (url: string) => Promise<Response> {
   return async (url) => {
-    const backoff = new RetryBackoff();
+    const backoff = new RetryBackoff(networkRetries);
     for (;;) {
       let waitMs: number | null;
       try {

@@ -663,6 +663,7 @@ export function EditorApp({
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
         <ToolStatus
+          editor={editor}
           snapshot={snapshot}
           play={playSnapshot}
           shellMode={mode}

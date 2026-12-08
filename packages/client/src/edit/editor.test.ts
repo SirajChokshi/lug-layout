@@ -58,6 +58,7 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import {
+  BomCounter,
   CandidatePoses,
   MateReport,
   modelEnd,
@@ -186,6 +187,7 @@ import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
+import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
@@ -272,7 +274,7 @@ import {
   type PlanDelta,
 } from "@brr/domain";
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
-import type { BomScope } from "../bom/bom-service.ts";
+import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -4943,7 +4945,7 @@ describe("a reopened world whose own models are still importing", () => {
         surface: "document",
         headline: "Reopen the world",
         why: [
-          '"World 1" couldn\'t finish opening once its models were in (the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
+          '"World 1" couldn\'t finish opening once its models were in (my-cottage.mpd: the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
         ],
       },
       noticed: 1,
@@ -6047,6 +6049,7 @@ const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const PLATE_NORTH = "1 4 0 16 20 1 0 0 0 1 0 0 0 1 3020.dat";
+const BRICK_EAST = "1 4 80 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 
 function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
   return new TextEncoder().encode(
@@ -6139,7 +6142,7 @@ describe("replacing an updated module", () => {
         ? pose.replace(old, updated)
         : pose;
     expect(offered).toEqual({ name: MODULE_FILE, copies: 8, authorStated: true });
-    expect(outcome?.replaces).toBeUndefined();
+    expect(outcome?.replaces).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
     const floating = expect.stringMatching(
       /rests on it or connects through it, and the new .* wouldn't hold/u,
     );
@@ -6155,7 +6158,7 @@ describe("replacing an updated module", () => {
     });
     expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: the copy at stud 20, 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
@@ -6326,6 +6329,136 @@ describe("replacing an updated module", () => {
       held: editor.snapshot().activeItem,
       pending: editor.snapshot().pendingItem,
     }).toEqual({ held: null, pending: null });
+  }, 240_000);
+});
+
+describe("replacing a module after the first attempt", () => {
+  it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const notices = container.get(NOTICES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 120]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const wider = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]),
+    );
+    const toastOffer = () => notices.notices().find((notice) => notice.action)?.action?.label;
+    await vi.waitFor(() => expect(toastOffer()).toBeDefined());
+    const offered = {
+      replaces: editor.snapshot().modelImport?.replaces,
+      held: editor.snapshot().activeItem === wider,
+      toast: toastOffer(),
+    };
+
+    editor.replacePlacedCopies(wider, 0);
+    const afterFirst = editor.snapshot().modelImport;
+    const first = {
+      replaces: afterFirst?.replaces,
+      text: afterFirst && modelImportText(afterFirst),
+      toast: toastOffer(),
+    };
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionBy(0, -200, 0);
+    editor.replacePlacedCopies(wider, 0);
+    const afterSecond = editor.snapshot().modelImport;
+
+    expect(offered).toEqual({
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+      held: true,
+      toast: `Replace 2 placed copies of ${MODULE_FILE}`,
+    });
+    expect(first).toEqual({
+      replaces: { name: MODULE_FILE, copies: 1, authorStated: true },
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example. Left 1 as it was: the copy at stud 0, 0: the new ${MODULE_FILE} (2) · Alice Example would overlap the ${MODULE_FILE} at stud 6, 0. Replace stays offered for it.`,
+      ),
+      toast: `Replace 1 placed copy of ${MODULE_FILE}`,
+    });
+    expect({
+      replaces: afterSecond?.replaces,
+      text: afterSecond && modelImportText(afterSecond),
+      poses: posesOf(editor).map((pose) => pose.split(" ")[0]),
+    }).toEqual({
+      replaces: undefined,
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`,
+      ),
+      poses: [wider, wider],
+    });
+  }, 240_000);
+
+  it("says why no replace was offered for a file of the same name by another author, or a renamed one with the same title, and replaces every placed copy with either when chosen from a selected copy", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const outcomes = container.get(OUTCOMES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const saidAbout = async (item: string) => {
+      await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+      expect(editor.snapshot().modelImport?.item).toBe(item);
+      return { offered: editor.snapshot().modelImport?.replaces, said: saidLast(outcomes)?.detail };
+    };
+    const bobs = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Bob Example", [BRICK_SOUTH, BRICK_ON_SOUTH, BRICK_NORTH]),
+    );
+    const otherAuthor = await saidAbout(bobs);
+    const renamedName = "my-module-v2.ldr";
+    const renamed = await importUserFile(
+      editor,
+      renamedName,
+      new TextEncoder().encode(
+        [
+          `0 ${MODULE_FILE}, a club member's own module`,
+          `0 Name: ${renamedName}`,
+          "0 Author: Alice Example",
+          `0 !LICENSE ${CC_BY_4}`,
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          PLATE_NORTH,
+          "",
+        ].join("\n"),
+      ),
+    );
+    const otherName = await saidAbout(renamed);
+    const choices = replaceChoices(editor.snapshot().catalog, old).map((choice) => choice.id);
+
+    editor.replaceCopiesWith(old, bobs, 0);
+    const withBobs = posesOf(editor);
+    editor.replaceCopiesWith(bobs, renamed, 0);
+
+    expect({ otherAuthor, otherName }).toEqual({
+      otherAuthor: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table is by Alice Example, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+      otherName: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+    });
+    expect(choices).toEqual(expect.arrayContaining([bobs, renamed]));
+    expect(choices).not.toContain(old);
+    expect(withBobs).toEqual(before.map((pose) => pose.replace(old, bobs)));
+    expect(posesOf(editor)).toEqual(before.map((pose) => pose.replace(old, renamed)));
   }, 240_000);
 });
 
@@ -7182,10 +7315,12 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
   const archive = await saving.container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes);
-  const printable = saving.container.get(PLAN_SHEET_SERVICE).printable(saving.editor, planId);
   const partsList = await saving.container
     .get(BOM_SERVICE)
     .billOfMaterials(saving.editor, { kind: "plan", planId });
+  const printable = saving.container
+    .get(PLAN_SHEET_SERVICE)
+    .printable(saving.editor, planId, partsList);
   const fresh = await startImportingEditor();
   const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const errorAfterOpen = fresh.editor.snapshot().fileError;
@@ -7239,6 +7374,215 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ ...undone, plans: undonePlans }).toEqual({ poses: [], track: [], plans: 0 });
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
+
+const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
+  "../../../import/test-data/my-fuel-pump.ldr",
+  import.meta.url,
+);
+const LSYNTH_SEGMENT_PARTS = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?$/u;
+
+it("lists a user's own LSynth hose once, rather than counting its segments as parts", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const place = placer(editor, backend);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  const segmentsCounted = bom.ldraw
+    .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+    .map((line) => `${line.quantity}× ${line.part}`);
+  const plainCsvRows = bom.files.plainCsv.split("\r\n").filter((row) => row.includes("LSynth"));
+
+  expect(editor.snapshot().placements).toBe(2);
+  expect({
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.colorName,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
+    segmentsCounted,
+    customParts: bom.rebrickable.custom.map((line) => line.part),
+    plainCsvRows,
+    myModels: (bom.shopping?.asSets ?? [])
+      .flatMap((group) => group.lines)
+      .map((line) => [line.label, line.partsEach, line.quantity]),
+    segmentsAsParts: (bom.shopping?.asParts ?? [])
+      .flatMap((group) => group.lines)
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.id.replace(/@\d+$/u, "")))
+      .map((line) => `${line.quantity}× ${line.id}`),
+  }).toEqual({
+    segmentsAsParts: [],
+    hosesAndStrings: [[2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100]],
+    segmentsCounted: [],
+    customParts: [],
+    plainCsvRows: [
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, listed once rather than per segment: its 100 segments aren't counted"`,
+    ],
+    myModels: [["my-fuel-pump.ldr", 5, 2]],
+  });
+}, 240_000);
+
+it("lists a user's own LSynth hose once, never its segments, in a parts list built while the model it was placed from is still being checked", async () => {
+  const importer = new GatedModelImporter();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  const text = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText("my-fuel-pump.ldr", text));
+  await editor.importModelFile({ name: "my-fuel-pump.ldr", bytes: new TextEncoder().encode(text) });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  const status = editor.snapshot().modelImport?.status;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    status,
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
+    segmentsCounted: bom.ldraw
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+      .map((line) => `${line.quantity}× ${line.part}`),
+  }).toEqual({
+    status: "checking",
+    hosesAndStrings: [[1, "HOSE_FLEXIBLE_8.5L", "my-fuel-pump.ldr", 50]],
+    segmentsCounted: [],
+  });
+}, 240_000);
+
+function partsLine(svg: string): string | undefined {
+  return sheetTexts(svg).find((text) => text.startsWith("Parts list:"));
+}
+
+const NOT_COUNTED_ROW = "not counted (";
+
+function notCountedRows(csv: string | undefined): number {
+  return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
+}
+
+it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1920, minZ: -1920, maxX: 3840, maxZ: 1920 });
+  const place = placer(editor, backend);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const downloaded = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+    selection: WHOLE_PLAN_SELECTION,
+    layout: { kind: "whole" },
+    format: "svg",
+  });
+  const saved = await editor.exportPlan(planId);
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+  const csvNotCounted = notCountedRows(bom.files.plainCsv);
+  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 2 placements, and 1 item it can't count`;
+
+  expect({
+    csvNotCounted,
+    downloaded: partsLine(new TextDecoder().decode(written(downloaded).bytes)),
+    planFile: archive?.ok
+      ? {
+          sheet: partsLine(archive.value.outputs["plan.svg"]),
+          csvNotCounted: notCountedRows(archive.value.outputs["parts.csv"]),
+        }
+      : archive,
+  }).toEqual({
+    csvNotCounted: 1,
+    downloaded: listed,
+    planFile: { sheet: listed, csvNotCounted: 1 },
+  });
+}, 240_000);
+
+it("keeps the real parts an LSynth band is built from in the parts list, such as Technic chain links, and leaves out only segments no catalog sells", async () => {
+  const { container } = await startEditor([]);
+  const chainLink = "ldraw:3711";
+  const hoseSegment = "custom:0123456789ab/my-hoses - ls51.dat";
+  const counter = new BomCounter([chainLink, hoseSegment], [0]);
+  counter.add(0, 0, 40);
+  counter.add(1, 0, 30);
+  const source: IBomSource = {
+    bomInput: () => ({
+      name: "my-chain-and-hose",
+      lod: "standard",
+      placements: 1,
+      vehicles: 0,
+      counter,
+      uncounted: [],
+      lsynth: [
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
+          label: "TECHNIC_CHAIN",
+          ldrawColor: 0,
+          colorName: "Black",
+          quantity: 1,
+          segments: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+        },
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
+          label: "Hose middle piece",
+          ldrawColor: 0,
+          colorName: "Black",
+          quantity: 1,
+          segments: [{ part: hoseSegment, ldrawColor: 0, quantity: 30 }],
+        },
+      ],
+      unloaded: [],
+      leftOut: [],
+      shopping: null,
+      tables: null,
+      names: NO_PART_NAMES,
+    }),
+    bomRevision: () => 0,
+  };
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
+
+  expect({ parts: bom.parts, ldraw: bom.ldraw, lsynth: bom.lsynth }).toEqual({
+    parts: 40,
+    ldraw: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+    lsynth: [
+      {
+        sourceId: "import:my-chain-and-hose",
+        source: "my-chain-and-hose.ldr",
+        shortSource: "my-chain-and-hose.ldr",
+        label: "Hose middle piece",
+        ldrawColor: 0,
+        colorName: "Black",
+        quantity: 1,
+        segmentsNotCounted: 30,
+      },
+    ],
+  });
+}, 120_000);
 
 it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its size and the ways to print it, and lets the same sheet tiled at 1:1 or as SVG through", async () => {
   const { editor, container } = await startImportingEditor();
@@ -9667,6 +10011,19 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 class FileRefusingRepository extends MemoryRepository {
   override async putImportedFiles(): Promise<void> {
     throw new DOMException("", "QuotaExceededError");
+  }
+}
+
+class FileRefusingFromNowRepository extends MemoryRepository {
+  private refusing = false;
+
+  refuseFiles(): void {
+    this.refusing = true;
+  }
+
+  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (this.refusing) throw new DOMException("", "QuotaExceededError");
+    await super.putImportedFiles(files);
   }
 }
 
@@ -12647,6 +13004,7 @@ function refusedBake(fileName: string): ImportResult {
     connectors: [],
     bake: null,
     track: { parts: [], pieces: [], placed: [] },
+    lsynth: [],
   };
 }
 
@@ -13227,6 +13585,84 @@ it("clears one file's import failure as soon as the next import starts, shows th
   });
 }, 120_000);
 
+function startStoringEditor(mirror?: FetchFunction) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+it("opens a shared world whose model needs the part library with a progress notice naming the world file and the model, and when the library doesn't answer, says which model and part in an import's words and offers Try again, which opens it once the library answers", async () => {
+  const sharing = await startStoringEditor();
+  const signalBox = await importUserFile(
+    sharing.editor,
+    "my-signal-box.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+  await placer(sharing.editor, sharing.backend)(signalBox, 0, 0);
+  const shared = (await sharing.editor.exportWorld()).bytes;
+  let reachable = false;
+  const { promise: askedForThePart, resolve: asked } = Promise.withResolvers<void>();
+  const { promise: refused, resolve: refuse } = Promise.withResolvers<void>();
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) {
+      asked();
+      await refused;
+      throw new TypeError("Failed to fetch");
+    }
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startStoringEditor(mirror);
+  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
+  const shown = () =>
+    notices.notices().map(({ tone, text, action }) => [tone, text, action?.label]);
+
+  const opening = editor.importWorld(shared, "club-loop.brr.zip");
+  await askedForThePart;
+  const whileOpening = { openingFile: editor.snapshot().openingFile, shown: shown() };
+  refuse();
+  const opened = await opening;
+  const failed = {
+    opened,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().worldRetry?.file,
+    shown: shown(),
+    placements: editor.snapshot().placements,
+  };
+  reachable = true;
+  const retried = await editor.retryWorldImport();
+
+  expect(whileOpening).toEqual({
+    openingFile: { file: "club-loop.brr.zip", model: "my-signal-box.ldr" },
+    shown: [["progress", "Opening club-loop.brr.zip: reading my-signal-box.ldr…", undefined]],
+  });
+  expect(failed).toEqual({
+    opened: false,
+    said: {
+      status: "refused",
+      headline: "Import club-loop.brr.zip",
+      detail: "my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+    },
+    retry: "club-loop.brr.zip",
+    shown: [
+      [
+        "warn",
+        "Import club-loop.brr.zip: my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+        "Try again",
+      ],
+    ],
+    placements: 0,
+  });
+  expect({
+    retried,
+    placements: editor.snapshot().placements,
+    retry: editor.snapshot().worldRetry,
+  }).toEqual({ retried: true, placements: 1, retry: null });
+}, 240_000);
+
 function pickedFile(name: string, text: string) {
   return { name, read: () => Promise.resolve(new TextEncoder().encode(text)) };
 }
@@ -13497,6 +13933,96 @@ it("still shows an export that lands after a failed save while an import is chec
       `note: Exported "World 1" to ${exported.fileName}`,
     ],
     afterImport: ["note: my-wall.ldr added"],
+  });
+}, 120_000);
+
+it("shows an export that lands after a failed save while an updated module checks its studs, then the module's outcome with its Replace offer, and keeps a later version's outcome and Replace offer off its own failed save, judged against the import as it stands once its studs land, offering Replace on the World card instead", async () => {
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(loader, servedConnectors(loader)),
+      );
+      importer.release();
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      const archives = bound.get(WORLD_REPOSITORY);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new FileRefusingFromNowRepository(archives));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  const repository = container.get(WORLD_REPOSITORY);
+  if (!(importer instanceof StudsLandLaterImporter))
+    throw new Error("the held importer isn't bound");
+  if (!(repository instanceof FileRefusingFromNowRepository)) {
+    throw new Error("the refusing repository isn't bound");
+  }
+  const notices = container.get(NOTICES);
+  const shown = () =>
+    notices
+      .notices()
+      .map(({ tone, text, action }) => `${tone}: ${text}${action ? ` [${action.label}]` : ""}`);
+  const saveErrors = () => shown().filter((line) => line.startsWith("error: Save: "));
+  const importHeld = async (parts: ReadonlyArray<string>): Promise<void> => {
+    importer.holdAgain();
+    const bytes = membersModule(MODULE_FILE, "Alice Example", parts);
+    expect(await editor.importModelFile({ name: MODULE_FILE, bytes })).toBe(true);
+    await vi.waitFor(() => expect(saveErrors()).toHaveLength(1));
+  };
+  const studsLand = async (): Promise<void> => {
+    importer.release();
+    await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+  };
+  const old = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+  );
+  const place = placer(editor, backend);
+  for (const x of [0, 400]) await place(old, x, 0);
+  editor.chooseItem(null);
+  repository.refuseFiles();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]);
+  const exported = await editor.exportWorld();
+  exported.delivered();
+  const afterExport = shown();
+  await studsLand();
+  const afterFirst = shown();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, PLATE_NORTH]);
+  const [saveError] = saveErrors();
+  const whileChecking = editor.snapshot().modelImport;
+  await studsLand();
+  const landed = editor.snapshot().modelImport;
+  const afterSecond = shown();
+
+  const replaceOffer = `[Replace 2 placed copies of ${MODULE_FILE}]`;
+  expect({
+    afterExport: afterExport.filter((line) => !line.startsWith("progress: ")),
+    firstOffered: afterFirst.filter((line) => line.endsWith(replaceOffer)).length,
+    saveError,
+    whileChecking: { status: whileChecking?.status, outcome: whileChecking?.outcome },
+    landed: { status: landed?.status, replaces: landed?.replaces },
+    afterSecond,
+  }).toEqual({
+    afterExport: [`note: Exported "World 1" to ${exported.fileName}`],
+    firstOffered: 1,
+    saveError: expect.stringMatching(
+      new RegExp(
+        `^error: Save: ${MODULE_FILE} was added, but it couldn't be stored on this device`,
+        "u",
+      ),
+    ),
+    whileChecking: { status: "checking", outcome: undefined },
+    landed: {
+      status: "placeable",
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+    },
+    afterSecond: [saveError],
   });
 }, 120_000);
 
@@ -16018,6 +16544,7 @@ class BakedRecordImporter implements IModelImporter {
       compiled: [],
       connectors: [],
       track: { parts: [], pieces: [], placed: [] },
+      lsynth: [],
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
@@ -27607,7 +28134,10 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
     .toSorted();
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.filter((issue) => issue.severity === "warning").length;
-  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  const partsList = await container
+    .get(BOM_SERVICE)
+    .billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, partsList));
 
   expect(ends).toEqual([
     ["error", "Open end on Train Track 9V Straight #1"],
@@ -28541,8 +29071,8 @@ it("marks each joined track run, and identical placements laid side by side, onc
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
   const rows = Array.from({ length: 4 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
@@ -28816,7 +29346,8 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
 
@@ -28877,7 +29408,8 @@ it("marks two different user models that share a name and are laid edge to edge 
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
 
@@ -28915,7 +29447,8 @@ it("marks two laid strings as two track runs on a plan sheet when they join only
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
   const rows = Array.from({ length: 3 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
@@ -28966,8 +29499,8 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan, by table") + 4);
 
@@ -31499,12 +32032,16 @@ class StudsLandLaterImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
-  private readonly gate = Promise.withResolvers<void>();
+  private gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
 
   release(): void {
     this.gate.resolve();
+  }
+
+  holdAgain(): void {
+    this.gate = Promise.withResolvers<void>();
   }
 
   async importText(
@@ -35443,7 +35980,10 @@ it("a placement keeps its number on the plan's sheet when a user's model is move
   editor.chooseItem(null);
   const reading = async () => {
     await supportChecked(editor);
-    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const partsList = await container
+      .get(BOM_SERVICE)
+      .billOfMaterials(editor, { kind: "plan", planId });
+    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, partsList));
   };
   const placed = await reading();
 
@@ -36175,10 +36715,15 @@ describe("notes on sheets", () => {
         color: "#c62828",
       }),
     ];
-    const printed = () => sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
-    const shown = printed();
+    const printed = async () => {
+      const bom = await container
+        .get(BOM_SERVICE)
+        .billOfMaterials(editor, { kind: "plan", planId });
+      return sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
+    };
+    const shown = await printed();
     layers.setVisible(NOTES_LAYER.id, false);
-    const hidden = printed();
+    const hidden = await printed();
     const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
 
     expect(added.map((note) => note.ok)).toEqual([true, true, true]);
@@ -36251,7 +36796,8 @@ describe("notes on sheets", () => {
       }),
     ];
     const withNotes = await perTable();
-    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
     const priyasNameOnHerZone = (await setPages(container, editor, planId, "Table setup sheets"))
       .filter((page) => page.table === "Table 1")
       .some((page) => zoneNameOnItsZone(page.svg, "Station · Priya"));
