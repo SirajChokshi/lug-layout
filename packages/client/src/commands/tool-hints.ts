@@ -88,6 +88,7 @@ const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
 const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
+const OPENING_DETAIL = "look around while it opens; editing starts once every model is in";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -235,9 +236,9 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       return {
         tone: drag.refusal === null ? "select" : "warn",
         title: `Moving ${tallyText(drag)}`,
-        detail: drag.refusal ?? (drag.onRails ? railDetail(null) : null),
+        detail: drag.refusal ?? (drag.onRails ? railDetail(drag.couples) : null),
         hints: [
-          gesture("Release", drops ? "drop" : "leave it"),
+          gesture("Release", drops ? (drag.couples ? "couple" : "drop") : "leave it"),
           key("rotate", "turn round"),
           key("cancel", "cancel"),
         ],
@@ -1066,6 +1067,15 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "stopped") {
     return { tone: "warn", title: STOPPED_TITLE, detail: snapshot.error, hints: [] };
   }
+  if (snapshot.opening !== null) {
+    const { imported, models } = snapshot.opening;
+    return {
+      tone: "idle",
+      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      detail: OPENING_DETAIL,
+      hints: [],
+    };
+  }
   switch (snapshot.mode) {
     case "place": {
       const held = heldItem(snapshot);
@@ -1189,15 +1199,33 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
       const { selection } = snapshot;
       if (snapshot.gesture) return gestureView(snapshot.gesture, placementFeedback(snapshot)?.tone);
       const primary = selection?.primary;
-      if (primary?.kind === "train") {
+      const single = selection?.members.length === 1;
+      if (primary?.kind === "train" && single) {
         return {
           tone: snapshot.selectionRefusal === null ? "select" : "warn",
           title: primary.label,
           detail: snapshot.selectionRefusal ?? snapshot.selectionNote ?? "on the rails",
           hints: [
             gesture("Drag", "move"),
+            gesture("Click a vehicle", "pick it"),
+            key("rotate", "turn round"),
             key("delete", "delete"),
             key("duplicate", "place more"),
+            key("focus", "frame"),
+            key("select-tool", "deselect"),
+          ],
+        };
+      }
+      if (primary?.kind === "vehicle") {
+        return {
+          tone: snapshot.selectionRefusal === null ? "select" : "warn",
+          title: primary.label,
+          detail:
+            snapshot.selectionRefusal ??
+            `${primary.position} of ${primary.count} in ${primary.train}`,
+          hints: [
+            key("rotate", "turn round"),
+            key("delete", "take out"),
             key("focus", "frame"),
             key("select-tool", "deselect"),
           ],
@@ -1231,7 +1259,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           detail:
             snapshot.selectionRefusal ??
             snapshot.selectionNote ??
-            `${primary.kind === "track" ? "laid track" : `${primary.rot * DEGREES_PER_QUARTER_TURN}°`}${opensText(snapshot.selectionOpensJoins)}`,
+            `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${opensText(snapshot.selectionOpensJoins)}`,
           hints: [
             gesture("Drag", "move"),
             gesture("Shift-click", "add more"),

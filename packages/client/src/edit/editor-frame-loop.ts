@@ -49,6 +49,8 @@ export interface IEditorFrameLoop {
   subscribe(listener: () => void): () => void;
   stats(): EditorStats | null;
   subscribeStats(listener: () => void): () => void;
+  renderedFrames(): number;
+  frameOwed(): boolean;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
   start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
@@ -108,6 +110,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
   private framesSinceStats = 0;
   private statsSinceMs = 0;
+  private rendered = 0;
+  private awaitingGpu = false;
 
   constructor(
     @inject(SCENE_BACKEND)
@@ -136,6 +140,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   subscribeStats(listener: () => void): () => void {
     this.statsListeners.add(listener);
     return () => this.statsListeners.delete(listener);
+  }
+
+  renderedFrames(): number {
+    return this.rendered;
+  }
+
+  frameOwed(): boolean {
+    return this.awaitingGpu || this.awaitsGpu() || this.backend.needsFrame();
+  }
+
+  private awaitsGpu(): boolean {
+    return this.onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
   }
 
   private update(patch: Partial<FrameLoopView>): void {
@@ -185,10 +201,14 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.scaleBar.refresh();
       this.session.pollCamera();
       const onPresented = this.onPresented;
-      const awaitsGpu = onPresented !== null || this.measureIndex >= 0 || this.firstFrame;
-      if (awaitsGpu || this.backend.needsFrame()) this.backend.renderFrame(this.frameStats);
+      const awaitsGpu = this.awaitsGpu();
+      if (awaitsGpu || this.backend.needsFrame()) {
+        this.backend.renderFrame(this.frameStats);
+        this.rendered++;
+      }
       this.frameWork?.(startMs);
       if (awaitsGpu) {
+        this.awaitingGpu = true;
         void this.finishAwaitedFrame(startMs, onPresented);
         return;
       }
@@ -220,6 +240,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
         this.update({ coldStartMs: performance.now() });
       }
       this.tallyStats(startMs);
+      this.awaitingGpu = false;
       requestAnimationFrame(this.step);
     } catch (error) {
       this.fail(error);

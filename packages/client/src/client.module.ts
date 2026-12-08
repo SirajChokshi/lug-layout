@@ -46,6 +46,7 @@ import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
 import { SparseFinder } from "./connect/sparse-finder.ts";
 import { StudFinder } from "./connect/stud-finder.ts";
@@ -77,6 +78,7 @@ import {
 } from "./engine/engine-modules.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -126,7 +128,9 @@ import {
   SNAP_SHAPES,
   BODY_INDEX,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
+  TRACK_NETWORK,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
@@ -277,6 +281,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
   bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
@@ -294,8 +299,11 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SPARSE_CONNECTOR_FINDER)
     .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
+    .inSingletonScope();
   bind(TRACK_END_FINDER)
-    .toDynamicValue(() => new TrackEndFinder())
+    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
     .inSingletonScope();
   bind(CONNECTION_SOLVER)
     .toDynamicValue(

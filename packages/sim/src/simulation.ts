@@ -494,6 +494,8 @@ export class Simulation {
       poseStart,
       this.trainBodyLength,
       train,
+      null,
+      0,
     );
     this.trainSolvedTick[train] = this.tickCount;
   }

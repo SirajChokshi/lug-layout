@@ -1,9 +1,10 @@
-import type { CatalogItemView, IPaletteThumbnails } from "@brr/client";
+import type { CatalogItemView, IPaletteThumbnails, PaletteThumbnailsView } from "@brr/client";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 const THUMBNAIL_SLOT_PX = 52;
 const THUMBNAIL_LOOKAHEAD = "200px";
-const NO_THUMBNAILS: ReadonlyMap<string, string> = new Map();
+const NO_THUMBNAILS: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
+const NOT_DRAWN = "Couldn't draw a preview";
 
 type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail">;
 
@@ -31,7 +32,7 @@ function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined })
   const thumbnails = useContext(ThumbnailsContext);
   const [node, setNode] = useState<HTMLElement | null>(null);
   const seen = useScrolledIntoView(node);
-  const urls = useSyncExternalStore(
+  const drawn = useSyncExternalStore(
     (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
     () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
   );
@@ -39,12 +40,21 @@ function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined })
   useEffect(() => {
     if (seen && id !== undefined) thumbnails?.request(id);
   }, [thumbnails, id, seen]);
-  const url = id === undefined ? undefined : urls.get(id);
-  return url ? (
-    <img ref={setNode} className="palette-thumb" src={url} alt="" data-thumb={id} />
-  ) : (
-    <span ref={setNode} className="palette-thumb palette-thumb-empty" aria-hidden="true" />
-  );
+  const url = id === undefined ? undefined : drawn.urls.get(id);
+  if (url) return <img ref={setNode} className="palette-thumb" src={url} alt="" data-thumb={id} />;
+  if (id !== undefined && drawn.failed.has(id)) {
+    return (
+      <span
+        ref={setNode}
+        className="palette-thumb palette-thumb-empty palette-thumb-failed"
+        role="img"
+        aria-label={NOT_DRAWN}
+        title={NOT_DRAWN}
+        data-thumb-failed={id}
+      />
+    );
+  }
+  return <span ref={setNode} className="palette-thumb palette-thumb-empty" aria-hidden="true" />;
 }
 
 export function Thumbnail({ item }: { readonly item: Thumbnailed | undefined }) {

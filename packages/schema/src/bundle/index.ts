@@ -2049,6 +2049,7 @@ export const CompilerModelRead = v.strictObject({
     v.strictObject({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
   instances: Count,
+  lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),
   authoredIdentification: v.optional(CompilerAuthoredIdentification),
   blobs: CompilerBlobs,
 });

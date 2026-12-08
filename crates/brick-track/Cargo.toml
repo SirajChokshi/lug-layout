@@ -10,6 +10,7 @@ layout = ["dep:brick-layout", "dep:brick-plugin"]
 
 [dependencies]
 brick-layout = { workspace = true, optional = true }
+brick-math.workspace = true
 brick-plugin = { workspace = true, optional = true }
 rustc-hash.workspace = true
 

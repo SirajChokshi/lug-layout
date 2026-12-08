@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
-import { allocationWindows, INLINED_PROJECT_MARKER, measureSteady } from "./allocation.ts";
+import {
+  allocationWindows,
+  INLINED_PROJECT_MARKER,
+  measureSteady,
+  TIERS_UP_WITHIN_THE_WARM_UP,
+} from "./allocation.ts";
 
 const LONG_MEASUREMENT_WINDOWS = 4_000;
 const WINDOW_CALLS = 100;
@@ -69,7 +74,14 @@ function benchRun(env: NodeJS.ProcessEnv) {
 process.stdout.write(JSON.stringify(allocationWindows(() => {}, ${JSON.stringify({ ...SHORT, windows: BENCH_WINDOWS, inlining: "on" })})));`;
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ["--expose-gc", "--no-concurrent-recompilation", "--input-type=module", "--eval", bench],
+    [
+      "--expose-gc",
+      "--no-concurrent-recompilation",
+      ...TIERS_UP_WITHIN_THE_WARM_UP,
+      "--input-type=module",
+      "--eval",
+      bench,
+    ],
     { env, encoding: "utf8" },
   );
   return {
