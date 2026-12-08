@@ -301,10 +301,13 @@ export {
   type CarriedTrack,
   type HeldPlanFacts,
   type ConnectionCheck,
+  type TrainBlock,
+  type TrainClearanceGap,
   type PlanRegionContext,
   type PlanRuleId,
   type TableTop,
 } from "./plan/plan-rules.ts";
+export { IdTable, NO_ID } from "./id-table.ts";
 export {
   BOX_PLAN_UNREADABLE,
   BOX_READ,
@@ -579,6 +582,19 @@ export {
 } from "./connect/kernel-rest-faces.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
+  ENVELOPE_BOX_FLOATS,
+  ENVELOPE_SEGMENT_FLOATS,
+  LAYOUT_EXPORT_NAMES,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  type KernelBogie,
+  type KernelClearance,
+  type KernelGuide,
+  type KernelGuideway,
+  type KernelRoute,
+  type KernelSegment,
+  type KernelTrackPose,
+  type KernelTrainSection,
   CANDIDATE_GAP,
   CANDIDATE_HEADING,
   CANDIDATE_HEIGHT,
@@ -594,9 +610,6 @@ export {
   CONNECTOR_KIND,
   CONNECTOR_POSITION,
   CONNECTOR_WORDS,
-  LAYOUT_EXPORT_NAMES,
-  LAYOUT_PROTOCOL,
-  LayoutKernel,
   VOLUME_CELL_WORDS,
   VOLUME_HIT_WORDS,
   VOLUME_PAIR_WORDS,

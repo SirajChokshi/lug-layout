@@ -115,6 +115,7 @@ dependencies = [
  "brick-layout",
  "brick-math",
  "brick-plugin",
+ "brick-rolling",
  "brick-track",
  "lug-engine",
 ]
@@ -165,6 +166,13 @@ name = "brick-plugin"
 version = "0.1.0"
 
 [[package]]
+name = "brick-rolling"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "brick-solid"
 version = "0.1.0"
 dependencies = [
@@ -201,6 +209,8 @@ dependencies = [
  "brick-layout",
  "brick-math",
  "brick-plugin",
+ "brick-rolling",
+ "libm",
  "rustc-hash",
  "serde_json",
 ]
