@@ -23,7 +23,7 @@ import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
-import { PlanCheckRows, type CheckedRule } from "./plan-panel.tsx";
+import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
 import { ShoppingLines } from "./shopping-list.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
