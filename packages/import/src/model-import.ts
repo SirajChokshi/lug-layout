@@ -99,9 +99,9 @@ interface Counted {
   readonly instances: number;
 }
 
-export type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
+type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
 
-export interface InlineDifference {
+interface InlineDifference {
   readonly colorsMatch: boolean;
   readonly inlineColors: ReadonlyArray<number>;
   readonly officialColors: ReadonlyArray<number>;
@@ -110,9 +110,9 @@ export interface InlineDifference {
   readonly weldEpsilonLdu: number;
 }
 
-export type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
+type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
 
-export interface CustomConnectorCounts {
+interface CustomConnectorCounts {
   readonly total: number;
   readonly bySource: Readonly<Record<ConnectorSourceName, number>>;
   readonly unverified: number;
@@ -223,7 +223,7 @@ export interface RecordReport {
   readonly bytes: number;
 }
 
-export interface ImportedSubmodels extends SubmodelInstances {
+interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
 }

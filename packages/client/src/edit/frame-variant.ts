@@ -2,7 +2,7 @@ import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { ImportedFile } from "@brr/schema/world";
 import type { ModelFileInput } from "./world-session.ts";
 
-export interface FrameSourceFile {
+interface FrameSourceFile {
   readonly name: string;
   readonly text: string;
 }

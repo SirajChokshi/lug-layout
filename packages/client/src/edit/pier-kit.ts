@@ -10,7 +10,7 @@ const QUARTER_TURN_ABOUT_Y = "0 0 1 0 1 0 -1 0 0";
 
 export type { PierCourse };
 
-export interface PierFootprint {
+interface PierFootprint {
   readonly narrow: number;
   readonly wide: number;
 }
@@ -147,7 +147,7 @@ export function flatPierStack(
   return null;
 }
 
-export function flatTopped(kit: PierKit, stack: ReadonlyArray<PierCourse>): boolean {
+function flatTopped(kit: PierKit, stack: ReadonlyArray<PierCourse>): boolean {
   const top = stack.at(-1);
   return top !== undefined && kit.caps.includes(top);
 }

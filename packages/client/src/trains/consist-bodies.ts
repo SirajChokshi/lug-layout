@@ -61,7 +61,7 @@ function rigidChunk(
   );
 }
 
-export function bodyPoseAt(v: number, body: number): number {
+function bodyPoseAt(v: number, body: number): number {
   const o = v * VEHICLE_POSE_FLOATS;
   if (body === FRONT_BOGIE) return o + VEHICLE_POSE_FRONT_BOGIE;
   if (body === REAR_BOGIE) return o + VEHICLE_POSE_REAR_BOGIE;

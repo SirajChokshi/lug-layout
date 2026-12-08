@@ -5,7 +5,7 @@ import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
 export const NO_TRAIN = -1;
 export const BLOCK_CLEARANCE_LDU = STUD_LDU;
-export const ARRIVAL_WINDOW_LDU = STUD_LDU;
+const ARRIVAL_WINDOW_LDU = STUD_LDU;
 
 export type TrainRouteState = "manual" | "waiting" | "routed" | "arrived" | "reversing";
 

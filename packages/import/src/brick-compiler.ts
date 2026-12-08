@@ -106,7 +106,7 @@ type RawInlineOutcome = RawCompile["inline"][number];
 
 export type Failure = Omit<Extract<RawPartOutcome, { status: "failed" }>, "reference">;
 export type FailureKind = Failure["kind"];
-export type Need = Omit<Extract<RawPartOutcome, { status: "need" }>, "reference">;
+type Need = Omit<Extract<RawPartOutcome, { status: "need" }>, "reference">;
 
 export type PartOutcome =
   | Exclude<RawPartOutcome, { status: "compiled" }>
@@ -171,7 +171,7 @@ export interface BakedModel {
   readonly keptAuthored: KeptAuthored | null;
 }
 
-export interface BakeFailure {
+interface BakeFailure {
   readonly status: "failed";
   readonly message: string;
 }
