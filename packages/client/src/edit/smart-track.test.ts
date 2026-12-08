@@ -57,7 +57,12 @@ import type { SupportBandAt } from "./track-bands.ts";
 import type { RailHeadSource } from "./rail-heads.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount, RailMismatch } from "./track-drag.ts";
-import { TrackDrawing, type PreviewGhost, type SmartDragOptions } from "./track-drawing.ts";
+import {
+  TrackDrawing,
+  type PreviewGhost,
+  type SmartDragOptions,
+  type TrackEndView,
+} from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -116,6 +121,8 @@ const SLOW_SPIRAL = {
   steps: 682,
   movesDrawn: 150,
 } as const;
+const SLOW_SEMICIRCLE = { radiusStuds: 40, stepStuds: 0.4, turns: 0.5 } as const;
+const NORMAL_SPEED_EVERY = 3;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -445,6 +452,33 @@ async function importedInstances(name: string, text: string): Promise<TrackInsta
     );
   });
   return { count: kept.length, partIndex, matrices };
+}
+
+function slowSemicircle(end: TrackEndView): StudPoint[] {
+  const { radiusStuds, stepStuds, turns } = SLOW_SEMICIRCLE;
+  const x = end.xLdu / STUD_LDU;
+  const z = end.zLdu / STUD_LDU;
+  const centreX = x - radiusStuds * Math.sin(end.headingRadians);
+  const centreZ = z + radiusStuds * Math.cos(end.headingRadians);
+  const from = Math.atan2(z - centreZ, x - centreX);
+  const sweep = 2 * Math.PI * turns;
+  const steps =
+    NORMAL_SPEED_EVERY * Math.ceil((sweep * radiusStuds) / stepStuds / NORMAL_SPEED_EVERY);
+  return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
+    const angle = from + (sweep * i) / steps;
+    return [centreX + radiusStuds * Math.cos(angle), centreZ + radiusStuds * Math.sin(angle)];
+  });
+}
+
+function atNormalSpeed(points: ReadonlyArray<StudPoint>): StudPoint[] {
+  return points.filter((_point, i) => i % NORMAL_SPEED_EVERY === 0);
+}
+
+function stepsOf(points: ReadonlyArray<StudPoint>): number[] {
+  return points.slice(1).map((point, i) => {
+    const before = points[i] ?? point;
+    return planeHypot(point[0] - before[0], point[1] - before[1]);
+  });
 }
 
 async function usersYardInstances(): Promise<TrackInstances> {
@@ -1877,28 +1911,50 @@ it(
 );
 
 it(
-  "leaves the user's yard through the same switch after a slow spiral as after one move to where it got to",
+  "leaves the user's yard through the same switch after a slow spiral as after the same spiral drawn at normal speed",
   async () => {
     const points = slowSpiral();
-    const first = points[0];
-    const last = points.at(-1);
-    if (!first || !last) throw new Error("the spiral has points");
-    const steps = points.slice(1).map((point, i) => {
-      const before = points[i] ?? point;
-      return planeHypot(point[0] - before[0], point[1] - before[1]);
-    });
+    const quickPoints = atNormalSpeed(points);
     const slow = drawing(true);
     const quick = drawing(true);
     await usersYardLaid(slow);
     await usersYardLaid(quick);
 
     const drawnSlowly = stroke(slow, points);
-    const drawnAtOnce = stroke(quick, [first, last]);
+    const drawnQuickly = stroke(quick, quickPoints);
 
-    expect(Math.max(...steps)).toBeLessThan(SLOW_STEP_STUDS);
+    expect(Math.max(...stepsOf(points))).toBeLessThan(SLOW_STEP_STUDS);
+    expect(Math.min(...stepsOf(quickPoints))).toBeGreaterThanOrEqual(SLOW_STEP_STUDS);
     expect(drawnSlowly.laid.filter(isTurnout)).toHaveLength(1);
-    expect(drawnSlowly.outcome.change.lift).toEqual(drawnAtOnce.outcome.change.lift);
-    expect(drawnSlowly.laid).toEqual(drawnAtOnce.laid);
+    expect(drawnSlowly.outcome.change.lift).toEqual(drawnQuickly.outcome.change.lift);
+    expect(drawnSlowly.laid).toEqual(drawnQuickly.laid);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "follows a slow semicircle drawn from the user's yard's open end, with Smart track on or off, laying what the same curve drawn at normal speed lays",
+  async () => {
+    const drawn = [];
+    for (const smart of [false, true]) {
+      const slow = drawing(smart);
+      const quick = drawing(smart);
+      await usersYardLaid(slow);
+      await usersYardLaid(quick);
+      const end = slow.openEnds()[0];
+      if (!end) throw new Error("the user's yard has an open end");
+      const points = slowSemicircle(end);
+      drawn.push({
+        steps: stepsOf(points),
+        slowly: stroke(slow, points).laid,
+        quickly: stroke(quick, atNormalSpeed(points)).laid,
+      });
+    }
+
+    for (const { steps, slowly, quickly } of drawn) {
+      expect(Math.max(...steps)).toBeLessThan(SLOW_STEP_STUDS);
+      expect(slowly).toEqual(quickly);
+    }
   },
   TIMEOUT_MS,
 );
