@@ -154,18 +154,12 @@ async function savedPicture(page: Page, button: string): Promise<PictureFile> {
   return pictureFile(await download);
 }
 
-async function savedRightAfterSelectingAll(page: Page, action: string): Promise<PictureFile> {
+async function savedRightAfterSelectingAll(page: Page, button: string): Promise<PictureFile> {
   const download = page.waitForEvent("download");
   await page.evaluate((selector) => {
     const save = document.querySelector<HTMLElement>(selector);
     if (!save) throw new Error(`no ${selector} to click`);
-    const selectAll = new KeyboardEvent("keydown", {
-      key: "a",
-      code: "KeyA",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
+    const selectAll = new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true });
     return new Promise<void>((resolve) => {
       requestAnimationFrame(() => {
         (document.activeElement ?? document.body).dispatchEvent(selectAll);
@@ -175,7 +169,7 @@ async function savedRightAfterSelectingAll(page: Page, action: string): Promise<
         });
       });
     });
-  }, `.world-menu ${action}`);
+  }, button);
   return pictureFile(await download);
 }
 
@@ -295,8 +289,14 @@ test("Save picture leaves out of the 3D view a selection the editor drew in the 
   await EditorPage.openStarter(page, "train-loop");
   await page.locator(".world-menu > summary").click();
   const canvas = await canvasSize(page);
-  const picture = await savedRightAfterSelectingAll(page, '[data-action="save-picture"]');
-  const doubled = await savedRightAfterSelectingAll(page, '[data-action="save-picture-2x"]');
+  const picture = await savedRightAfterSelectingAll(
+    page,
+    '.world-menu [data-action="save-picture"]',
+  );
+  const doubled = await savedRightAfterSelectingAll(
+    page,
+    '.world-menu [data-action="save-picture-2x"]',
+  );
   await settled(page);
   const onScreen = await lookAt(page, await page.screenshot({ clip: LAYOUT_CLIP }));
 
