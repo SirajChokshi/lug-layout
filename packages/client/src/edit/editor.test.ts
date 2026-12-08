@@ -127,6 +127,9 @@ import {
   worldArchiveFiles,
   worldHeader,
   worldManifest,
+  type PieceSeat,
+  pieceOfRef,
+  setCopyRef,
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
@@ -305,6 +308,7 @@ import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import { assemblyLabel } from "./assembly-labels.ts";
 import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
@@ -6412,6 +6416,364 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     }
   }, 480_000);
 });
+
+const MY_BRICK_PLATFORM = "my-brick-platform.mpd";
+
+function myBrickPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_BRICK_PLATFORM}`,
+      "0 !LDRAW_ORG Model",
+      "1 4 -40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 40 0 -20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 -40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 40 0 20 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 7 0 -8 0 1 0 0 0 1 0 0 0 1 3035.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+const MY_WAITING_FIGURES = "my-waiting-figures.mpd";
+
+function myWaitingFigures(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_WAITING_FIGURES}`,
+      "0 !LDRAW_ORG Model",
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 bench.ldr",
+      "1 16 0 -24 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "1 16 40 -24 10 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "0 FILE bench.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE figure.ldr",
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+async function pieceItem(
+  catalog: IPlaceableCatalog,
+  item: string,
+  label: string,
+  seat: PieceSeat,
+): Promise<string> {
+  const whole = await catalog.load(catalog.itemRefId(item) ?? -1);
+  const assembly = catalog.assembly(whole);
+  const node = Array.from({ length: assembly.size }, (_, n) => n).find(
+    (n) => assemblyLabel(assembly, n, whole.label) === label,
+  );
+  if (node === undefined) throw new Error(`${whole.label} has no ${label}`);
+  const piece = await catalog.piece(whole, { keep: assembly.tokenOf(node), without: [], seat });
+  if (piece.kind !== "piece") throw new Error(`${label} of ${whole.label} isn't a piece`);
+  return piece.placeable.id;
+}
+
+it("stands a set's minifig and a user's figure, each picked as a piece seated by its own connectors, on a user's brick platform where the same pieces in their files' frames have nothing to rest on, and reopens with the same refs and poses", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, container } = await startSeatingEditor(repository);
+  const catalog = container.get(PLACEABLE_CATALOG);
+  declarePinnedSetParts("2150-1");
+  const station = await importUserFile(
+    editor,
+    "2150-1.mpd",
+    new Uint8Array(await readFile(new URL("2150-1.mpd", PINNED_OMR_FILES))),
+  );
+  const figures = await importUserFile(editor, MY_WAITING_FIGURES, myWaitingFigures());
+  const platform = await importUserFile(editor, MY_BRICK_PLATFORM, myBrickPlatform());
+  const [ownMinifig, setMinifig, ownFigure, setFigure] = await Promise.all([
+    pieceItem(catalog, station, "Minifig 2", "own"),
+    pieceItem(catalog, station, "Minifig 2", "set"),
+    pieceItem(catalog, figures, "Figure (1)", "own"),
+    pieceItem(catalog, figures, "Figure (1)", "set"),
+  ]);
+  const place = placer(editor, backend);
+  await place(platform, 0, 0);
+  editor.chooseItem(null);
+  clickGround(editor, backend, 0, 0);
+  const top = editor.snapshot().selection?.box;
+  if (!top) throw new Error(`${MY_BRICK_PLATFORM} wasn't placed`);
+  const middle = (top.minZ + top.maxZ) / 2;
+  const left = top.minX + 2 * STUD;
+  const right = top.maxX - 2 * STUD;
+  const inFileFrame = [];
+  for (const [item, x] of [
+    [setMinifig, left],
+    [setFigure, right],
+  ] as const) {
+    const { placements, reason } = await place(item, x, middle);
+    inFileFrame.push({ placements, reason });
+  }
+  const onOwnSeat = [
+    (await place(ownMinifig, left, middle)).placements,
+    (await place(ownFigure, right, middle)).placements,
+  ];
+  editor.chooseItem(null);
+  const standing = placedRefs(editor);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(3),
+  );
+  const reopened = await startSeatingEditor(repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(3), {
+    timeout: 120_000,
+  });
+
+  const platformTopPlates = 4;
+  expect({
+    inFileFrame,
+    onOwnSeat,
+    refs: [ownMinifig, ownFigure].map((ref) => pieceOfRef(ref)?.seat),
+    heights: [ownMinifig, ownFigure].map(
+      (ref) => standing.find((placed) => placed.ref === ref)?.yPlates,
+    ),
+    reopened: placedRefs(reopened.editor),
+  }).toEqual({
+    inFileFrame: [
+      { placements: 1, reason: "Nothing here to rest on" },
+      { placements: 1, reason: "Nothing here to rest on" },
+    ],
+    onOwnSeat: [2, 3],
+    refs: ["own", "own"],
+    heights: [platformTopPlates, platformTopPlates],
+    reopened: standing,
+  });
+}, 480_000);
+
+const MY_PIN_KIT_FILE = "my-pin-kit.mpd";
+const MY_PIN_KIT = [
+  "0 FILE my-pin-kit.mpd",
+  "0 A builder's kit: a 1 x 1 brick, and the same Technic pin beside it",
+  "0 Name: my-pin-kit.mpd",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 brick.ldr",
+  "1 16 60 -12 20 1 0 0 0 1 0 0 0 1 pin.ldr",
+  "0 FILE brick.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "0 FILE pin.ldr",
+  "1 0 0 0 0 1 0 0 0 1 0 0 0 1 2780.dat",
+  "",
+].join("\n");
+const OUT_OF_THE_HOLE_LDU = 10;
+
+async function seatedInTheHole(
+  editor: IEditor,
+  backend: AimedBackend,
+  hole: ReturnType<typeof selectedBox>,
+  item: string,
+  turn: number,
+) {
+  const holeZ = (hole.minZ + hole.maxZ) / 2;
+  await chosen(editor, item);
+  for (let press = 0; press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== turn; press++) {
+    editor.rotate(0, 1);
+  }
+  backend.aim(hole.maxX, holeZ);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(
+    () =>
+      expect(editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null).toBe(
+        true,
+      ),
+    { timeout: 60_000 },
+  );
+  const refusal = editor.snapshot().frameRefusal;
+  if (refusal !== null) {
+    editor.chooseItem(null);
+    return { copy: null, refusal, placed: null, box: null };
+  }
+  await settledChoice(editor);
+  const copy = editor.snapshot().activeItem;
+  const before = editor.dump().placements;
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before.x.length + 1));
+  const after = editor.dump().placements;
+  const at = after.x.length - 1;
+  const placed = { x: after.x[at], z: after.z[at], yPlates: after.yPlates[at], rot: after.rot[at] };
+  selectAt(editor, backend, hole.maxX + OUT_OF_THE_HOLE_LDU, holeZ);
+  const box = selectedBox(editor);
+  editor.undo(0);
+  await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before.x.length));
+  return { copy, refusal, placed, box };
+}
+
+it("seats a pin picked on its own seat from a user's kit in a builder's own Technic post through a seating copy, exactly where the same pin imported as a file of its own seats", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const pin = await importUserFile(editor, "my-pin.ldr", encoder.encode(MY_PIN));
+  const kit = await importUserFile(editor, MY_PIN_KIT_FILE, encoder.encode(MY_PIN_KIT));
+  const kitPin = await pieceItem(catalog, kit, "Pin", "own");
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+
+  const ownFile = await seatedInTheHole(editor, backend, hole, pin, HALF_TURN);
+  const ownSeatPiece = await seatedInTheHole(editor, backend, hole, kitPin, HALF_TURN);
+
+  expect(ownFile).toEqual({
+    copy: expect.stringMatching(/^import:/u),
+    refusal: null,
+    placed: expect.any(Object),
+    box: expect.any(Object),
+  });
+  expect(ownSeatPiece).toEqual({
+    copy: expect.stringMatching(/^piece:[a-z0-9-]+\.own\./u),
+    refusal: null,
+    placed: ownFile.placed,
+    box: ownFile.box,
+  });
+}, 240_000);
+
+const GARAGE = "10264-1";
+const GARAGE_PIN_CONNECTOR = "10264 - 77.ldr";
+const MY_TALL_TECHNIC_POST = [
+  "0 A 1 x 2 Technic brick on two 1 x 2 bricks and a 1 x 2 plate, its hole facing east and west",
+  "0 Name: my-tall-technic-post.ldr",
+  "1 4 0 -8 0 0 0 1 0 1 0 -1 0 0 3023.dat",
+  "1 4 0 -32 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 4 0 -56 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 4 0 -80 0 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "",
+].join("\n");
+const MY_PIN_CONNECTOR = [
+  "0 A builder's own circular connector with a towball pin and an axle pin, where 10264-1 puts it",
+  "0 Name: my-pin-connector.ldr",
+  "1 71 126 -220 110 -1 0 0 0 1 0 0 0 -1 98585.dat",
+  "1 0 106 -220 120 0 -1 0 0 0 1 -1 0 0 6628.dat",
+  "1 1 146 -220 120 0 -1 0 0 0 -1 1 0 0 43093.dat",
+  "",
+].join("\n");
+
+async function setCopyPieceItem(
+  catalog: IPlaceableCatalog,
+  file: string,
+  set: string,
+  submodel: string,
+): Promise<string> {
+  const pinned = await catalog.load(catalog.itemRefId(file) ?? -1);
+  const copy = await catalog.wholeFile(setCopyRef(importedSha256(file), set), pinned.worldColor);
+  if (typeof copy === "string") throw new Error(copy);
+  const assembly = catalog.assembly(copy);
+  const node = Array.from({ length: assembly.size }, (_, n) => n).find(
+    (n) => assembly.nameOf(n).toLowerCase() === submodel.toLowerCase(),
+  );
+  if (node === undefined) throw new Error(`${set} has no ${submodel}`);
+  const piece = await catalog.piece(copy, {
+    keep: assembly.tokenOf(node),
+    without: [],
+    seat: "own",
+  });
+  if (piece.kind !== "piece") throw new Error(`${submodel} of ${set} isn't a piece`);
+  return piece.placeable.id;
+}
+
+it("seats a pin connector picked on its own seat from a palette set's corrected copy in a builder's own tall Technic post through a seating copy of that copy, where the same parts as a builder's own file seat", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const encoder = new TextEncoder();
+  const post = await importUserFile(
+    editor,
+    "my-tall-technic-post.ldr",
+    encoder.encode(MY_TALL_TECHNIC_POST),
+  );
+  const connector = await importUserFile(
+    editor,
+    "my-pin-connector.ldr",
+    encoder.encode(MY_PIN_CONNECTOR),
+  );
+  declarePinnedSetParts(GARAGE);
+  const garage = await importUserFile(
+    editor,
+    `${GARAGE}.mpd`,
+    new Uint8Array(await readFile(new URL(`${GARAGE}.mpd`, PINNED_OMR_FILES))),
+  );
+  const fromCopy = await setCopyPieceItem(catalog, garage, GARAGE, GARAGE_PIN_CONNECTOR);
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+
+  const ownFile = await seatedInTheHole(editor, backend, hole, connector, QUARTER_TURN);
+  const copyPiece = await seatedInTheHole(editor, backend, hole, fromCopy, QUARTER_TURN);
+
+  expect(ownFile).toEqual({
+    copy: expect.stringMatching(/^import:/u),
+    refusal: null,
+    placed: expect.any(Object),
+    box: expect.any(Object),
+  });
+  expect(copyPiece).toEqual({
+    copy: expect.stringMatching(new RegExp(`^piece:[a-z0-9-]+\\.of\\.${GARAGE}\\.own\\.`, "u")),
+    refusal: null,
+    placed: ownFile.placed,
+    box: ownFile.box,
+  });
+}, 480_000);
+
+it("names a piece picked on its own seat from a user's kit by its label, never its ref, when its seating copy over a builder's own Technic post can't be made", async () => {
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new CrashingImporter(new InThreadModelImporter(loader, servedConnectors(loader))),
+        );
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof CrashingImporter)) throw new Error("the crashing importer isn't bound");
+  const encoder = new TextEncoder();
+  const post = await importUserFile(editor, "my-technic-post.ldr", encoder.encode(MY_TECHNIC_POST));
+  const kit = await importUserFile(editor, MY_PIN_KIT_FILE, encoder.encode(MY_PIN_KIT));
+  const kitPin = await pieceItem(catalog, kit, "Pin", "own");
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+  const overTheHole = () => {
+    backend.aim(hole.maxX, (hole.minZ + hole.maxZ) / 2);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().frameRefusal;
+  };
+  importer.hang();
+  await chosen(editor, kitPin);
+  overTheHole();
+  importer.crash();
+  let refusal: string | null = null;
+  await vi.waitFor(() => {
+    refusal = overTheHole();
+    expect(refusal).not.toBeNull();
+  });
+  editor.chooseItem(null);
+
+  expect(refusal).toMatch(
+    /^Pin \(.+\) can't seat where its connectors meet that partner: .*the import worker crashed/u,
+  );
+  expect(refusal).not.toContain("piece:");
+}, 180_000);
 
 describe("a user's own import of a palette set's pinned file", () => {
   it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
