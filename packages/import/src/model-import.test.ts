@@ -885,6 +885,31 @@ describe.each([
   }, 240_000);
 });
 
+const MY_CRANE_ARM_ON_A_BRICK = [
+  "0 FILE my-crane-arm-on-a-brick.ldr",
+  "0 !LDRAW_ORG Model",
+  "1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 2780.dat",
+  "1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+].join("\n");
+const CRANE_ARM = 1;
+
+it("takes my crane arm out of a model that keeps it as authored beside its turned pin, landing it on the whole model's row at x 216.937", async () => {
+  const name = "my-crane-arm-on-a-brick.ldr";
+  const whole = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK);
+  const arm = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK, {
+    piece: { instances: [CRANE_ARM], drawn: whole.instanceCount },
+  });
+
+  expect({
+    wholeArmX: translation(whole.partTransforms, CRANE_ARM)[0],
+    piece: Array.from(arm.partTransforms),
+  }).toEqual({
+    wholeArmX: 216.937,
+    piece: rows(whole.partTransforms, [CRANE_ARM]),
+  });
+}, 240_000);
+
 const myFuelPumpFile = new URL("../test-data/my-fuel-pump.ldr", import.meta.url);
 const FUEL_PUMP_FIRST_PART_LINE = 5;
 const BASE_BRICKS = 2;

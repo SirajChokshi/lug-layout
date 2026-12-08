@@ -1401,18 +1401,38 @@ fn recorded_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     let source = RECORDED_MODEL.as_bytes().to_vec();
     let mut compiler = inputs.compiler();
     let authored = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "keptAuthored": {
+                "line": [0],
+                "lineKind": ["instance"],
+                "axis": [2],
+                "carried": { "part": [1], "via": [1], "onto": [0] },
+            },
+        }),
         &[(wire::segment::SOURCE, source.clone())],
         None,
     );
     assert_eq!(authored.status(), "read", "{}", authored.header);
     corpus.record("read-model-authored", &compiler, &authored);
     let recorded = recorded_identification(&authored.header["authoredIdentification"]);
+    let identified = recorded["identified"].as_array();
     assert!(
-        recorded["identified"]
-            .as_array()
-            .is_some_and(|identified| identified.iter().any(Value::is_object)),
+        identified.is_some_and(|identified| identified.iter().any(Value::is_object)),
         "the authoring walk identifies a line of {RECORDED_MODEL_NAME}: {}",
+        authored.header
+    );
+    assert!(
+        identified.is_some_and(|identified| identified.iter().any(Value::is_null)),
+        "the authoring walk keeps a coordinate of {RECORDED_MODEL_NAME} as authored: {}",
+        authored.header
+    );
+    assert!(
+        recorded["carried"]["part"]
+            .as_array()
+            .is_some_and(|parts| !parts.is_empty()),
+        "the authoring walk carries a part of {RECORDED_MODEL_NAME}: {}",
         authored.header
     );
 

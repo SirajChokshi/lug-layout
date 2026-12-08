@@ -1,18 +1,18 @@
 {
   "reply": {
     "authoredIdentification": {
-      "carried": {"onto":[],"part":[],"via":[]},
+      "carried": {"onto":[0],"part":[1],"via":[1]},
       "excludedRotated": {"line":[],"lineKind":[]},
       "excludedTrack": {"line":[],"lineKind":[]},
       "rows": {
         "axis": [0,2,0,1,2,0,2],
-        "grid": ["whole","whole","whole","whole","whole","whole","whole"],
+        "grid": ["whole","whole","whole","whole","unidentified","whole","whole"],
         "identified": [
           {"denominator":"1","numerator":"10"},
           {"denominator":"1","numerator":"-7"},
           {"denominator":"1","numerator":"10"},
           {"denominator":"1","numerator":"-24"},
-          {"denominator":"1","numerator":"4"},
+          null,
           {"denominator":"1","numerator":"3"},
           {"denominator":"1","numerator":"0"}
         ],
@@ -24,7 +24,7 @@
           {"denominator":"20","numerator":"1"},
           {"denominator":"50","numerator":"-1"},
           {"denominator":"100","numerator":"3"},
-          {"denominator":"10","numerator":"-1"},
+          null,
           {"denominator":"100","numerator":"-13"},
           {"denominator":"200","numerator":"-37"}
         ]
@@ -60,7 +60,16 @@
   },
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
-    "request": {"omrAuthoringIdentification":true,"op":"readModel"},
+    "request": {
+      "keptAuthored": {
+        "axis": [2],
+        "carried": {"onto":[0],"part":[1],"via":[1]},
+        "line": [0],
+        "lineKind": ["instance"]
+      },
+      "omrAuthoringIdentification": true,
+      "op": "readModel"
+    },
     "segments": {"source":[0,340]}
   }
 }
