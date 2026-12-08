@@ -62,7 +62,7 @@ pub fn seating_reason(seating: &Seating) -> Option<Reason> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_ldraw::model::bake_model;
+    use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry};
 
     #[test]
     fn a_file_that_draws_nothing_says_whether_it_is_empty_not_ldraw_or_only_comments() {
@@ -140,6 +140,40 @@ mod tests {
             (
                 Some("core:submodel-loop".to_string()),
                 Some(vec!["a.ldr", "b.ldr"])
+            )
+        );
+    }
+
+    #[test]
+    fn a_recorded_carry_naming_an_instance_the_model_lacks_carries_no_reason() {
+        let source = "0 FILE main.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let carried = vec![Carry {
+            parts: vec![5],
+            via: 1,
+            onto: 0,
+        }];
+        let error = bake_model_with(
+            source,
+            BakeOptions {
+                carried,
+                ..BakeOptions::default()
+            },
+        )
+        .err();
+        assert_eq!(
+            (
+                error.clone(),
+                error
+                    .as_ref()
+                    .and_then(model_reason)
+                    .map(|r| r.code().to_string())
+            ),
+            (
+                Some(ModelError::CarriedInstanceMissing {
+                    instance: 5,
+                    instances: 2
+                }),
+                None
             )
         );
     }
