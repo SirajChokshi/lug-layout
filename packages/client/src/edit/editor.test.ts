@@ -16529,7 +16529,7 @@ async function setTwoStudsIntoPendingImport() {
   );
   const { editor, backend } = started;
   const item = await importChecking(editor);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
@@ -18231,6 +18231,25 @@ it("runs clicks made on my own module while one waits for the hole world in orde
   });
 }, 120_000);
 
+it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  editor.chooseItem(null);
+  const meanwhile = {
+    held: editor.snapshot().activeItem,
+    queued: editor.snapshot().queuedPlacement,
+  };
+  await holeWorldLoaded();
+
+  expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
+    meanwhile: { held: module, queued: { item: module, x: 1280, z: 0, rot: 0 } },
+    placed: [`${module} 1280,0 y0`],
+    held: null,
+  });
+}, 120_000);
+
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -18365,7 +18384,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
     PIN_HOLE_MODULE,
     new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
   );
-  await placer(editor, backend)(module, 0, 0);
+  await settledPlacer(editor, backend)(module, 0, 0);
   await container.get(HOLE_PINS).start();
   await chosen(editor, module);
   const sweep = async (fromX: number, z: number) => {
@@ -20635,7 +20654,7 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
@@ -20717,7 +20736,7 @@ async function pasteTwoStudsIntoSet(sliced: boolean) {
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
@@ -21620,7 +21639,7 @@ it.each([
     const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
-    const place = placer(editor, backend);
+    const place = settledPlacer(editor, backend);
     for (const [item, x, z] of lay) await place(item, x, z);
     const setPose = () => posesOf(editor).find((pose) => pose.startsWith(SET));
     const before = setPose();
@@ -24800,7 +24819,7 @@ describe.each([
         "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     );
-    await placer(editor, backend)(file, 0, 0);
+    await settledPlacer(editor, backend)(file, 0, 0);
     trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
     editor.chooseItem(null);
     expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
@@ -35337,7 +35356,7 @@ describe("the model a refusal names, for a given world however it was reached", 
       const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
       await loadCatalogItem(catalog, PLAIN_MODULE);
       await loadCatalogItem(catalog, SET);
-      const place = placer(editor, backend);
+      const place = settledPlacer(editor, backend);
       await place(PLAIN_MODULE, 320, 320);
       await place(PLAIN_MODULE, 960, 320);
       await place(SET, 640, 320);

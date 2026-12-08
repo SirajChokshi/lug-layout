@@ -5667,9 +5667,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseItem(id: string | null): void {
-    if (id === null) {
-      this.afterQueuedClick.length = 0;
-    } else if (this.queuedClick !== null) {
+    if (id === null && this.queuedClick !== null) {
+      this.queueClick(null);
+      this.settleQueuedClick();
+    }
+    if (this.queuedClick !== null) {
       this.afterQueuedClick.push(() => this.chooseItem(id));
       return;
     }
