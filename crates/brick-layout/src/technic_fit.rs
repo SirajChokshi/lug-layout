@@ -84,10 +84,6 @@ impl TechnicSet {
         let item = *self.item_of_instance.get(usize::try_from(instance).ok()?)?;
         usize::try_from(item).ok()
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.kind.is_empty()
-    }
 }
 
 pub fn first_other_axis(axis: usize) -> usize {

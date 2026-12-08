@@ -38,7 +38,7 @@ const CONNECTOR_WORDS: usize = 6;
 const ROW_WORDS: usize = 6;
 const ROW_FLOATS: usize = 5;
 const NO_AXIS: u32 = u32::MAX;
-const NOT_ENGAGED: i32 = -1;
+const NOT_ENGAGED: u32 = u32::MAX;
 const KIND_HOLE: u32 = 1;
 const KIND_SHAFT: u32 = 2;
 const NO_MOVING: i32 = i32::MIN;
@@ -351,10 +351,10 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
     let rows = words.as_chunks::<ROW_WORDS>().0;
     let engaged = floats.as_chunks::<ROW_FLOATS>().0;
     for (row, &[u, v, from, to, radius]) in rows.iter().zip(engaged) {
-        let [partner, instance, partner_instance, joint, gender, along] = row.map(|w| w as i32);
-        let engaged = match along {
+        let [partner, instance, partner_instance, joint, gender, _] = row.map(|w| w as i32);
+        let engaged = match row[5] {
             NOT_ENGAGED => None,
-            0..=2 => Some(Engagement {
+            along @ 0..=2 => Some(Engagement {
                 along: along as usize,
                 u,
                 v,

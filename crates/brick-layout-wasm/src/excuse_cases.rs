@@ -111,26 +111,16 @@ fn replay(state: &mut State, call: &Call) -> i32 {
         "body" => state.volumes_body(world, key(a, 1), key(a, 3), a[5] as usize),
         "body_unload" => state.volumes_body_unload(world, key(a, 1)),
         "item" => state.volumes_item(world, a[1] as u32, a[2] as usize),
-        "classes" => {
-            state.volumes_classes(world, a[1] as usize, a[2] as usize, a[3] as usize)
-        }
+        "classes" => state.volumes_classes(world, a[1] as usize, a[2] as usize, a[3] as usize),
         "add" => state.volumes_add(world, a[1], held(&a[2..]), a[8] as u32),
         "remove" => state.volumes_remove(world, a[1]),
         "clear" => state.volumes_clear(world),
         "withhold" => state.volumes_withhold(world, a[1] as usize),
-        "first_overlap" => {
-            state.volumes_first_overlap(world, held(&a[1..]), a[7], a[8] as usize)
-        }
-        "overlap_at" => {
-            state.volumes_overlap_at(world, held(&a[1..]), [a[7], a[8]], a[9], a[10])
-        }
-        "zones" => {
-            state.volumes_zones(world, held(&a[1..]), a[7] as usize, a[8] as u32)
-        }
+        "first_overlap" => state.volumes_first_overlap(world, held(&a[1..]), a[7], a[8] as usize),
+        "overlap_at" => state.volumes_overlap_at(world, held(&a[1..]), [a[7], a[8]], a[9], a[10]),
+        "zones" => state.volumes_zones(world, held(&a[1..]), a[7] as usize, a[8] as u32),
         "blocking" => state.volumes_blocking(world, held(&a[1..]), a[7]),
-        "name_blocker" => {
-            state.volumes_name_blocker(world, held(&a[1..]), a[7], a[8] != 0, a[9])
-        }
+        "name_blocker" => state.volumes_name_blocker(world, held(&a[1..]), a[7], a[8] != 0, a[9]),
         "pushes_in" => state.volumes_pushes_in(world, held(&a[1..]), a[7]),
         other => panic!("the recorded cases call {other}, which the replay doesn't know"),
     }

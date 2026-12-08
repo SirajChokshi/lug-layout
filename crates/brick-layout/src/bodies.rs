@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
@@ -177,10 +177,6 @@ impl BodyWorld {
         self.exemptions.withheld.extend(owners);
     }
 
-    pub fn withheld(&self) -> &FxHashSet<i32> {
-        &self.exemptions.withheld
-    }
-
     fn body(&self, key: u64) -> Result<Rc<Body>, BodyError> {
         self.bodies
             .get(&key)
@@ -205,11 +201,10 @@ impl BodyWorld {
             .cloned()
             .ok_or(BodyError::UnknownItem(item))?;
         let row = self.volumes.add(owner, parts.volumes, pose)?;
-        let reaches = !parts.studs.is_empty()
-            && self
-                .reach
-                .volumes(body)
-                .is_some_and(|cells| cells.count() > 0);
+        let reaches = self
+            .reach
+            .volumes(body)
+            .is_some_and(|cells| cells.count() > 0);
         if reaches {
             self.reach.add(owner, body, pose)?;
             self.reaching += 1;
@@ -270,11 +265,6 @@ impl BodyWorld {
         self.studs.place(local, pose);
         self.studs_as = Some((body, pose));
         Ok(())
-    }
-
-    pub fn posed_held(&mut self, volumes: u64, pose: VolumePose) -> Result<&PosedCells, BodyError> {
-        self.pose_held(volumes, pose)?;
-        Ok(&self.held)
     }
 
     pub fn split_held(

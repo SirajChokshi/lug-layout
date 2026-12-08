@@ -52,14 +52,6 @@ impl StudSolids {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.instance.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.instance.is_empty()
-    }
-
     pub fn reach_cells(&self) -> LocalVolumes {
         let mut reach = ReachCells::default();
         for (stud, solid) in self.solid.iter().enumerate() {

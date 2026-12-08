@@ -200,18 +200,6 @@ pub struct MateZones {
 }
 
 impl MateZones {
-    pub fn clear(&mut self) {
-        self.zones.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.zones.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.zones.is_empty()
-    }
-
     pub fn collect<'a>(
         &mut self,
         rows: &[MateRow],
