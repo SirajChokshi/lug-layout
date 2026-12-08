@@ -792,19 +792,33 @@ function hitBox(hit: HoverRefusalHit): WorldBox | null {
   };
 }
 
-export function ghostVerdict(view: PlacementView): GhostVerdict | null {
+const NO_BLOCKERS: ReadonlyArray<WorldBox> = [];
+
+export function ghostVerdict(
+  view: PlacementView,
+  blockers: ReadonlyArray<WorldBox> = NO_BLOCKERS,
+): GhostVerdict | null {
   const group = heldGroup(view);
   if (group) {
     const placement = groupPlacement(group);
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
+    const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
     if (placement) {
       const placed = placementTone({ refusal: group.refusal, placement });
-      if (placed === "pending" || placed === "waiting") return { tone: null, hit: null, precise };
-      return { tone: warnedTone(placed, groupPlan(group).length > 0), hit: null, precise };
+      if (placed === "pending" || placed === "waiting") {
+        return { tone: null, hit: null, blockers: shownBlockers, precise };
+      }
+      return {
+        tone: warnedTone(placed, groupPlan(group).length > 0),
+        hit: null,
+        blockers: shownBlockers,
+        precise,
+      };
     }
     return {
       tone: warnedTone(group.refusal === null ? "fits" : "refused", groupPlan(group).length > 0),
       hit: null,
+      blockers: shownBlockers,
       precise,
     };
   }
@@ -813,10 +827,15 @@ export function ghostVerdict(view: PlacementView): GhostVerdict | null {
   const precise = shownMode(view) === "precise";
   const tone = heldTone(view, hover);
   if (view.ghostSettled || tone === "pending" || tone === "waiting") {
-    return { tone: null, hit: null, precise };
+    return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
   }
   const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
-  return { tone, hit: hit ? hitBox(hit) : null, precise };
+  return {
+    tone,
+    hit: hit ? hitBox(hit) : null,
+    blockers: tone === "refused" ? blockers : NO_BLOCKERS,
+    precise,
+  };
 }
 
 function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
@@ -831,7 +850,20 @@ function sameBox(a: WorldBox | null, b: WorldBox | null): boolean {
   );
 }
 
+function sameBoxes(a: ReadonlyArray<WorldBox>, b: ReadonlyArray<WorldBox>): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!sameBox(a[i] ?? null, b[i] ?? null)) return false;
+  }
+  return true;
+}
+
 export function sameVerdict(a: GhostVerdict | null, b: GhostVerdict | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.tone === b.tone && a.precise === b.precise && sameBox(a.hit, b.hit);
+  return (
+    a.tone === b.tone &&
+    a.precise === b.precise &&
+    sameBox(a.hit, b.hit) &&
+    sameBoxes(a.blockers, b.blockers)
+  );
 }

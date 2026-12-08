@@ -21,12 +21,12 @@ export interface EditSubjectNames {
   trainId(handle: ConsistHandle): string;
 }
 
+export function placementSubjectId(handle: PlacementHandle): string {
+  return `${handle.chunkKey}:${handle.slot}:${handle.generation}`;
+}
+
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
-  return {
-    kind: SUBJECT.placement,
-    id: `${handle.chunkKey}:${handle.slot}:${handle.generation}`,
-    name,
-  };
+  return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {
@@ -198,6 +198,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Move", done: "Moved" };
     case "remove":
       return { name: "Delete", done: "Deleted" };
+    case "take-out":
+      return { name: "Take out", done: "Took out" };
     case "lay-track":
       return { name: "Lay", done: "Laid" };
     case "throw-switch":

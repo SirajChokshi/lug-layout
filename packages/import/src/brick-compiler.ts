@@ -3,6 +3,7 @@ import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
+  type RecordedIdentification,
   type CompilerCompile,
   type BakeShard,
   COMPILER_PROTOCOL,
@@ -28,7 +29,7 @@ import {
   type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
-import type { BlueBrickRead } from "@brr/schema/bluebrick";
+import type { BlueBrickRead, BlueBrickRelayed, BlueBrickRelayQuery } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -67,6 +68,7 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly submodelNames: ReadonlyArray<string>;
   readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
@@ -75,6 +77,7 @@ export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
   readonly authoredPoseParts?: ReadonlyArray<string>;
   readonly keptAuthored?: KeptAuthored;
+  readonly recordedIdentification?: RecordedIdentification;
 }
 
 export interface LibraryFiles {
@@ -127,6 +130,7 @@ export interface CompileOutput {
 export interface BakeInputs {
   readonly source: string;
   readonly drawn: Uint8Array;
+  readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly translucentColors: ReadonlyArray<number>;
@@ -136,6 +140,7 @@ export interface BakeInputs {
   readonly omrAuthoringIdentification?: boolean;
   readonly authoredPoseParts?: ReadonlyArray<string>;
   readonly keptAuthored?: KeptAuthored;
+  readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }
@@ -272,7 +277,7 @@ function answered(reply: Uint8Array): Response {
 }
 
 function bakeHeader(request: BakeRequest): CompilerRequest {
-  const { drawn: _drawn, source: _source, faces: _faces, ...rest } = request;
+  const { drawn: _drawn, source: _source, faces: _faces, piece: _piece, ...rest } = request;
   return { op: "bake", ...rest };
 }
 
@@ -280,6 +285,7 @@ function bakeSegments(request: BakeRequest): Segments {
   return {
     [SEGMENT.source]: utf8.encode(request.source),
     [SEGMENT.drawn]: request.drawn,
+    ...(request.piece === undefined ? {} : { [SEGMENT.piece]: request.piece }),
     ...(request.faces === undefined ? {} : faceSegments(request.faces)),
   };
 }
@@ -521,6 +527,9 @@ export class BrickCompiler {
         omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
         authoredPoseParts: options.authoredPoseParts ?? [],
         ...(options.keptAuthored === undefined ? {} : { keptAuthored: options.keptAuthored }),
+        ...(options.recordedIdentification === undefined
+          ? {}
+          : { recordedIdentification: options.recordedIdentification }),
       },
       { [SEGMENT.source]: utf8.encode(source) },
     );
@@ -539,6 +548,7 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      submodelNames: read.submodelNames,
       lsynth: {
         labels: read.lsynth.map((group) => group.label),
         colors: read.lsynth.map((group) => group.color),
@@ -577,6 +587,14 @@ export class BrickCompiler {
     return decodedOrThrow(
       decode(CompilerReplies.readBlueBrick, header),
       "brick-compile readBlueBrick",
+    );
+  }
+
+  relayBlueBrick(bbm: Uint8Array, query: BlueBrickRelayQuery): BlueBrickRelayed {
+    const { header } = this.call({ op: "relayBlueBrick", query }, { [SEGMENT.bbm]: bbm });
+    return decodedOrThrow(
+      decode(CompilerReplies.relayBlueBrick, header),
+      "brick-compile relayBlueBrick",
     );
   }
 

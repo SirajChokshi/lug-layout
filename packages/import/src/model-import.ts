@@ -49,6 +49,7 @@ import {
   type LibraryBakePart,
   type MalformedFinding,
   type PrimitiveConnectorTable,
+  type RecordedIdentification,
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
@@ -91,6 +92,19 @@ export interface ImportJob {
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
+  readonly piece?: ModelPiece;
+  readonly recordedIdentification?: RecordedIdentification;
+}
+
+function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
+  readonly recordedIdentification?: RecordedIdentification;
+} {
+  return recordedIdentification === undefined ? {} : { recordedIdentification };
+}
+
+export interface ModelPiece {
+  readonly instances: ReadonlyArray<number>;
+  readonly drawn: number;
 }
 
 interface Counted {
@@ -226,6 +240,7 @@ export interface RecordReport {
 interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export type CompiledSource = "library-bake" | "import";
@@ -444,7 +459,75 @@ interface Assembled {
 
 interface DrawnInstances {
   readonly mask: Uint8Array;
+  readonly piece: Uint8Array | null;
   readonly faces: Promise<BakeFaces>;
+}
+
+function readInstancesInPiece(drawn: Uint8Array, piece: Uint8Array | null): Uint8Array | null {
+  if (piece === null) return null;
+  const inPiece = new Uint8Array(drawn.length);
+  let at = 0;
+  drawn.forEach((isDrawn, instance) => {
+    if (isDrawn !== 1) return;
+    inPiece[instance] = piece[at] ?? 0;
+    at++;
+  });
+  return inPiece;
+}
+
+function pieceMask(job: ImportJob, drawn: number): Uint8Array | null {
+  const { piece } = job;
+  if (piece === undefined) return null;
+  if (piece.drawn !== drawn) {
+    throw new Error(
+      `${job.fileName}: the piece names ${piece.drawn} drawn instances, but the file draws ${drawn}`,
+    );
+  }
+  const mask = new Uint8Array(drawn);
+  for (const instance of piece.instances) {
+    if (!Number.isInteger(instance) || instance < 0 || instance >= drawn) {
+      throw new RangeError(
+        `${job.fileName}: piece instance ${instance} isn't one of the ${drawn} drawn`,
+      );
+    }
+    mask[instance] = 1;
+  }
+  if (!mask.includes(1)) throw new Error(`${job.fileName}: the piece holds no instance`);
+  return mask;
+}
+
+type InstanceArrays = Pick<
+  ImportResult,
+  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+>;
+
+function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
+  if (piece === null) return result;
+  const kept: number[] = [];
+  piece.forEach((inPiece, instance) => {
+    if (inPiece !== 0) kept.push(instance);
+  });
+  const rows = <A extends Float32Array | Float64Array>(from: A, to: A): A => {
+    kept.forEach((instance, at) =>
+      to.set(
+        from.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
+        at * MATRIX_FLOATS,
+      ),
+    );
+    return to;
+  };
+  return {
+    ...result,
+    instanceCount: kept.length,
+    partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
+    matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
+    partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
+    submodels: {
+      ...result.submodels,
+      ofPart: Int32Array.from(kept, (instance) => result.submodels.ofPart[instance] ?? MODEL_ROOT),
+    },
+  };
 }
 
 interface BakeRounds {
@@ -625,6 +708,7 @@ export class ModelImportEngine {
     const identification = {
       omrAuthoringIdentification: true,
       authoredPoseParts: trackPoseParts(job.track),
+      ...recordedOf(job),
     };
     const read = this.compiler.readModel(job.text, identification);
     const readAt = this.now();
@@ -657,9 +741,14 @@ export class ModelImportEngine {
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
+    const piece = pieceMask(job, assembled.result.instanceCount);
+    const inPiece = readInstancesInPiece(assembled.drawn, piece);
     const lsynth = lsynthElementLines(
       read.lsynth,
-      (instance) => drawnPartId(read, custom.parts, assembled.drawn, instance),
+      (instance) =>
+        inPiece === null || inPiece[instance] === 1
+          ? drawnPartId(read, custom.parts, assembled.drawn, instance)
+          : null,
       read.instanceColor,
     );
     const loading = Promise.all(
@@ -692,7 +781,7 @@ export class ModelImportEngine {
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
-        ...seatedShape(keptPositions(shape, placement.keptAuthored), placement),
+        ...narrowed(seatedShape(keptPositions(shape, placement.keptAuthored), placement), piece),
         lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
@@ -704,7 +793,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, faces },
+      { mask: assembled.drawn, piece, faces },
       recordFiles,
       custom,
       spent,
@@ -716,7 +805,10 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
+      ...narrowed(
+        seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
+        piece,
+      ),
       connectors,
       bake: baked.bake,
       track,
@@ -1085,6 +1177,8 @@ export class ModelImportEngine {
     const inputs: BakeInputs = {
       source: bakeSource,
       drawn: drawn.mask,
+      ...(drawn.piece === null ? {} : { piece: drawn.piece }),
+      ...recordedOf(job),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
       translucentColors: job.translucentColors,
@@ -1634,6 +1728,7 @@ function assemble(
     parent: read.submodelParent,
     matrices: read.submodelMatrix,
     ofPart: ofPart.slice(0, drawn),
+    names: read.submodelNames,
   };
   if (!submodelTreeFits(submodels, drawn)) {
     throw new Error(`${job.fileName}: the bake returned an inconsistent sub-model tree`);

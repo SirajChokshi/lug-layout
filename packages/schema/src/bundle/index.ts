@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
@@ -2051,6 +2052,44 @@ function carriedPartsFit(carried: CarriedPartColumns | undefined, instanceCount:
   );
 }
 
+export const RecordedIdentification = v.pipe(
+  v.strictObject({
+    model: v.string(),
+    line: v.pipe(v.array(Count), v.readonly()),
+    lineKind: v.pipe(v.array(AuthoredLineKind), v.readonly()),
+    axis: v.pipe(v.array(v.picklist(AUTHORED_AXES)), v.readonly()),
+    printed: v.pipe(v.array(v.string()), v.readonly()),
+    identified: v.pipe(v.array(v.nullable(ExactRationalText)), v.readonly()),
+    carried: CompilerCarriedParts,
+  }),
+  v.check(
+    (rows) =>
+      [rows.lineKind, rows.axis, rows.printed, rows.identified].every(
+        (column) => column.length === rows.line.length,
+      ),
+    "recorded identification columns must have equal lengths",
+  ),
+  v.description(
+    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it, then carry the recorded carried parts (carried) as the pipeline did: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value",
+  ),
+);
+export type RecordedIdentification = v.InferOutput<typeof RecordedIdentification>;
+
+export function recordedIdentification(
+  model: string,
+  { rows, carried }: AuthoredIdentification,
+): RecordedIdentification {
+  return {
+    model,
+    line: rows.line,
+    lineKind: rows.lineKind,
+    axis: rows.axis,
+    printed: rows.printed,
+    identified: rows.identified,
+    carried: carried ?? { part: [], via: [], onto: [] },
+  };
+}
+
 export function authoredLinesFit(
   lines: AuthoredLines,
   instanceCount: number,
@@ -2081,9 +2120,11 @@ export const CompilerRequest = v.variant("op", [
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     authoredPoseParts: v.exactOptional(StringList),
     keptAuthored: v.exactOptional(KeptAuthored),
+    recordedIdentification: v.exactOptional(RecordedIdentification),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,
@@ -2121,6 +2162,7 @@ export const CompilerRequest = v.variant("op", [
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
     authoredPoseParts: v.exactOptional(StringList),
     keptAuthored: v.exactOptional(KeptAuthored),
+    recordedIdentification: v.exactOptional(RecordedIdentification),
     glyph: v.exactOptional(v.boolean()),
     seatOffset: v.pipe(
       v.exactOptional(v.pipe(v.tuple([Finite, Finite]), v.readonly())),
@@ -2162,6 +2204,7 @@ export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 export const CompilerModelRead = v.strictObject({
   status: v.literal("read"),
   sections: v.array(CompilerSection),
+  submodelNames: v.array(v.string()),
   parts: v.array(v.string()),
   inlineParts: v.array(v.strictObject({ inline: v.string(), official: v.string() })),
   looseGeometry: v.array(
@@ -2456,6 +2499,7 @@ export interface SubmodelTreeArrays {
   readonly parent: ArrayLike<number>;
   readonly matrices: ArrayLike<number>;
   readonly ofPart: ArrayLike<number>;
+  readonly names: ReadonlyArray<string>;
 }
 
 function isInstanceIndex(value: number | undefined, below: number): boolean {
@@ -2464,7 +2508,11 @@ function isInstanceIndex(value: number | undefined, below: number): boolean {
 
 export function submodelTreeFits(tree: SubmodelTreeArrays, instanceCount: number): boolean {
   const count = tree.parent.length;
-  if (tree.matrices.length !== count * MATRIX_FLOATS || tree.ofPart.length !== instanceCount) {
+  if (
+    tree.matrices.length !== count * MATRIX_FLOATS ||
+    tree.names.length !== count ||
+    tree.ofPart.length !== instanceCount
+  ) {
     return false;
   }
   for (let n = 0; n < count; n++) {
@@ -2480,6 +2528,7 @@ const SubmodelTree = v.object({
   parent: v.array(Integer),
   matrices: v.array(Finite),
   ofPart: v.array(Integer),
+  names: v.array(v.string()),
 });
 
 export const ModelFile = v.pipe(

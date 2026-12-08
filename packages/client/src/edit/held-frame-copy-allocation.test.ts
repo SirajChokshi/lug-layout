@@ -1,6 +1,9 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   ImportResult,
   LayoutPart,
   PlacementListener,
@@ -88,6 +91,10 @@ class RestCopyImporter implements IModelImporter {
     }
   }
 
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+  }
+
   importStudio(
     fileName: string,
     bytes: Uint8Array,
@@ -110,6 +117,17 @@ class RestCopyImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 

@@ -48,7 +48,7 @@ pub struct KeptJoints {
 }
 
 impl KeptJoints {
-    pub fn options(self, options: &BakeOptions) -> BakeOptions {
+    pub fn options<'a>(self, options: &BakeOptions<'a>) -> BakeOptions<'a> {
         BakeOptions {
             kept_authored: self.kept_authored,
             carried: self.carried,

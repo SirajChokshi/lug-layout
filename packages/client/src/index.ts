@@ -60,6 +60,10 @@ export type {
   EditorMode,
   EditorOptions,
   EditorSnapshot,
+  AssemblyChildView,
+  AssemblyStepView,
+  AssemblyView,
+  ChildSelectionView,
   EditorStatus,
   FillResult,
   GestureView,
@@ -543,6 +547,9 @@ export {
   type HotbarSlotView,
   type ItemCaption,
 } from "./commands/hotbar-view.ts";
+export { reasonLine, subjectLine, type ReasonContext } from "./outcomes/reason-text.ts";
+export { builderName } from "./outcomes/builder-name.ts";
+export { TRACK_REASON, type TrackReasonCode } from "./edit/track-reasons.ts";
 export {
   canvasKey,
   heldModelJoin,
@@ -550,7 +557,7 @@ export {
   type CanvasKeyEntry,
   type CanvasKeyGroup,
 } from "./commands/canvas-key.ts";
-export { noFitText, trackBlockText } from "./edit/track-drag.ts";
+export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
@@ -607,7 +614,7 @@ export type {
 } from "./camera/editor-camera.ts";
 export type {
   ClosureState,
-  TrackBlockView,
+  TrackBlock,
   TrackDragView,
   SwitchLeverView,
   TrackEndView,

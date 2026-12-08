@@ -87,7 +87,7 @@ import {
   type LowClearance,
   type PlacedTrackPiece,
   type PlayTrack,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackEndView,
   type TrackRouteView,
@@ -109,7 +109,7 @@ const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: number;
 }
 

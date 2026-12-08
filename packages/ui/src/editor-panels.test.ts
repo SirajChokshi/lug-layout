@@ -28,6 +28,7 @@ const SELECTED: ModelSelectionView = {
   yPlates: 0,
   rot: 0,
   box: { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 },
+  assembly: null,
 };
 
 function services(): {
@@ -190,6 +191,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,
@@ -240,6 +242,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
           dx: 0,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: null,

@@ -1,6 +1,5 @@
 import {
   GENDER_MALE,
-  LABEL_AT,
   NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
@@ -12,11 +11,21 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  placementLabel,
+  type LatticePose,
   type MateReport,
   type ModelConnectors,
   type SnapShapes,
 } from "@brr/domain";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  CORE_REASON,
+  PLACEMENT_SUBJECT,
+  reasonFor,
+  type Place,
+  type Reason,
+  type Subject,
+} from "@brr/schema/outcome";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -27,7 +36,8 @@ import type {
 } from "./placement-hover.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { countsSeats } from "./placement-feedback.ts";
-import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
+
+const HALF_STUD_LDU = STUD_LDU / 2;
 
 function sectionProfile(code: number): SectionProfile {
   switch (code) {
@@ -568,28 +578,18 @@ function hoverCounts(
 }
 
 export type Unsupported =
-  | { readonly kind: "tips"; readonly off: string }
+  | { readonly kind: "tips"; readonly off: Subject | null }
   | { readonly kind: "below-table" };
 
-function belowTableText(heldLabel: string): string {
-  return `${heldLabel} would go below the table`;
-}
-
-function unsupportedText(
-  heldLabel: string,
-  unsupported: Unsupported | null,
-  yPlates: number,
-): string {
+function unsupportedReason(unsupported: Unsupported | null, yPlates: number): Reason {
   if (unsupported === null) {
-    return yPlates < RESTS_ON_TABLE_Y_PLATES
-      ? belowTableText(heldLabel)
-      : `${heldLabel}: nothing to rest on`;
+    return reasonFor(yPlates < RESTS_ON_TABLE_Y_PLATES ? REASON.belowTable : CORE_REASON.noSupport);
   }
   switch (unsupported.kind) {
     case "tips":
-      return `${heldLabel}: would tip off ${unsupported.off}, its weight isn't over what it stands on`;
+      return reasonFor(REASON.tipsOff, unsupported.off ? [unsupported.off] : []);
     case "below-table":
-      return belowTableText(heldLabel);
+      return reasonFor(REASON.belowTable);
     default: {
       const unhandled: never = unsupported;
       throw new Error(`unhandled support ${String(unhandled)}`);
@@ -597,34 +597,42 @@ function unsupportedText(
   }
 }
 
-export function refusalText(
-  heldLabel: string,
+export function hitReason(
   hit: HoverRefusalHit | null,
-  liftWithheld: string | null = null,
-  unsupported: Unsupported | null = null,
   yPlates: number = RESTS_ON_TABLE_Y_PLATES,
-): string {
-  if (!hit) return unsupportedText(heldLabel, unsupported, yPlates);
-  const model = overlappedModelName(hit);
-  const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
-  return withLiftWithheld(`${heldLabel} overlaps ${overlapped}`, liftWithheld);
+  unsupported: Unsupported | null = null,
+): Reason {
+  if (!hit) return unsupportedReason(unsupported, yPlates);
+  return {
+    code: CORE_REASON.collides,
+    subjects: [overlappedModel(hit)],
+    at: {
+      x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+      y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
+      z: (hit.cellZ * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+    },
+  };
 }
 
-export function withLiftWithheld(refusal: string, liftWithheld: string | null): string {
-  return liftWithheld === null ? refusal : `${refusal} · ${liftWithheld}`;
+function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
+  const model: Subject = {
+    kind: PLACEMENT_SUBJECT,
+    id: placed.id,
+    name: placed.label || placed.item,
+  };
+  return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
 }
 
-function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
-  const label = placed.label || placed.item;
-  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
+function placeOf({ x, yPlates, z }: LatticePose): Place {
+  return {
+    x: x * SIXTEENTHS_PER_LDU,
+    y: yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU,
+    z: z * SIXTEENTHS_PER_LDU,
+  };
 }
 
-export function liftWithheldText(piece: string): string {
-  return `lift strands ${piece}`;
-}
-
-export function blockRefusalText(label: string, block: TrackBlockView): string {
-  return `${label} would ${trackBlockText(block)}`;
+export function liftStrandsReason(stranded: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, [stranded]);
 }
 
 function connectorsOfKind(

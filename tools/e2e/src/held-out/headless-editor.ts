@@ -12,12 +12,18 @@ import {
   type LayoutModuleStatus,
 } from "@brr/client";
 import {
+  blueBrickLayout,
+  blueBrickParts,
   BrickCompiler,
   importStudioFile,
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
   studioSource,
+  type BlueBrickLayout,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartsRequest,
   type FetchFunction,
   type IBakeHelper,
   type ImportResult,
@@ -132,6 +138,7 @@ export class AimedBackend implements ISceneBackend {
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
@@ -412,6 +419,25 @@ class InProcessImportPool implements IImportWorkerPool {
       new LdrawMirror(this.bundle.source, this.fetchUrl),
       input,
     );
+  }
+
+  blueBrickLayout({
+    bytes,
+    bundle,
+  }: Omit<BlueBrickLayoutRequest, "kind">): Promise<BlueBrickLayout> {
+    return blueBrickLayout(
+      new BrickCompiler(this.bundle.compiler),
+      new LdrawMirror(bundle.source, this.fetchUrl),
+      bytes,
+      bundle,
+    );
+  }
+
+  async blueBrickParts({
+    bytes,
+    targets,
+  }: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements> {
+    return blueBrickParts(new BrickCompiler(this.bundle.compiler), bytes, targets);
   }
 
   async thumbnail(): Promise<string> {

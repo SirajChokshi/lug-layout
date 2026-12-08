@@ -7,6 +7,7 @@ use brick_compile::bake::{
     known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
 };
 use brick_compile::bluebrick::read_bbm;
+use brick_compile::bluebrick::relay::relay;
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
@@ -18,11 +19,16 @@ use brick_compile::vehicle::{
 };
 use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart};
 use brick_extract::TechnicPrimitives;
+use brick_ldraw::authored::Rational;
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::Library;
-use brick_ldraw::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
+use brick_ldraw::model::{
+    bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, ModelInstance,
+    RecordedIdentification, RecordedRow,
+};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
+use brick_solid::lattice::LatticeInstance;
 use brick_solid::mesh::WELD_EPSILON_LDU;
 #[cfg(feature = "studio")]
 use brick_studio::read_io;
@@ -44,7 +50,10 @@ use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
     Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
 };
-use crate::request::{GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, VehicleInputs};
+use crate::request::{
+    GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
+    RecordedIdentificationInput, VehicleInputs,
+};
 use crate::tracking::TrackingLibrary;
 use crate::wire;
 
@@ -91,6 +100,7 @@ struct BakeInputs<'a> {
     shard: CoverShard,
     faces: Option<DrawnFaces>,
     glyph: bool,
+    piece: Option<Vec<bool>>,
     seat_offset: Option<[f64; 2]>,
     framed_by_origin: bool,
 }
@@ -150,20 +160,28 @@ impl Session {
                 omr_authoring_identification,
                 authored_pose_parts,
                 kept_authored,
-            } => read_model(
-                &request.text(wire::segment::SOURCE)?,
-                kept_authored
+                recorded_identification,
+            } => {
+                let recorded = recorded_identification
                     .as_ref()
-                    .map(KeptAuthored::joints)
-                    .transpose()?
-                    .unwrap_or_default()
-                    .options(&BakeOptions {
-                        omr_authoring_identification: *omr_authoring_identification,
-                        authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
-                        ..BakeOptions::default()
-                    }),
-                body,
-            ),
+                    .map(recorded_rows)
+                    .transpose()?;
+                read_model(
+                    &request.text(wire::segment::SOURCE)?,
+                    kept_authored
+                        .as_ref()
+                        .map(KeptAuthored::joints)
+                        .transpose()?
+                        .unwrap_or_default()
+                        .options(&BakeOptions {
+                            omr_authoring_identification: *omr_authoring_identification,
+                            authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
+                            recorded: recorded.as_ref(),
+                            ..BakeOptions::default()
+                        }),
+                    body,
+                )
+            }
             #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
@@ -176,6 +194,15 @@ impl Session {
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
+                    Err(error) => Reply::from(error),
+                })
+            }
+            Operation::RelayBlueBrick { query } => {
+                Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
+                    Ok(map) => match relay(&map, query) {
+                        Ok(relay) => Reply::BlueBrickRelayed { relay },
+                        Err(message) => Reply::Error { message },
+                    },
                     Err(error) => Reply::from(error),
                 })
             }
@@ -303,11 +330,16 @@ impl Session {
                 omr_authoring_identification,
                 authored_pose_parts,
                 kept_authored,
+                recorded_identification,
                 glyph,
                 seat_offset,
             } => {
                 let source = request.text(wire::segment::SOURCE)?;
                 let mask = request.segment(wire::segment::DRAWN)?;
+                let recorded = recorded_identification
+                    .as_ref()
+                    .map(recorded_rows)
+                    .transpose()?;
                 let visibility_only = shard.is_some_and(|shard| shard.visibility_only);
                 let faces = if visibility_only {
                     None
@@ -320,6 +352,7 @@ impl Session {
                 let identification = BakeOptions {
                     omr_authoring_identification: *omr_authoring_identification,
                     authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
+                    recorded: recorded.as_ref(),
                     ..BakeOptions::default()
                 };
                 let given = kept_authored
@@ -327,8 +360,8 @@ impl Session {
                     .map(KeptAuthored::joints)
                     .transpose()?
                     .unwrap_or_default();
-                let kept_joints = match (kept_authored, &faces) {
-                    (None, Some(faces)) => keep_authored_joints(
+                let kept_joints = match (kept_authored, &faces, &recorded) {
+                    (None, Some(faces), None) => keep_authored_joints(
                         &source,
                         &identification,
                         &mask.iter().map(|&drawn| drawn != 0).collect::<Vec<_>>(),
@@ -341,6 +374,14 @@ impl Session {
                     instances: drawn,
                     framed_by_origin,
                 } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
+                let piece = if request.has_segment(wire::segment::PIECE) {
+                    Some(piece_mask(
+                        request.segment(wire::segment::PIECE)?,
+                        drawn.len(),
+                    )?)
+                } else {
+                    None
+                };
                 let inputs = BakeInputs {
                     stud_primitives,
                     unofficial_allowlist,
@@ -350,6 +391,7 @@ impl Session {
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
                     faces,
                     glyph: *glyph,
+                    piece,
                     seat_offset: *seat_offset,
                     framed_by_origin,
                 };
@@ -497,6 +539,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
     body.blob(wire::blob::INSTANCE_LSYNTH, &model.lsynth.instance_element);
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
+        submodel_names: model.submodel_names(),
         parts: part_ids,
         inline_parts: model
             .inline_parts
@@ -654,6 +697,78 @@ fn compile(
         inline,
         weld_epsilon_ldu: WELD_EPSILON_LDU,
     })
+}
+
+fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentification, String> {
+    let rows = input;
+    let count = rows.line.len();
+    if [
+        rows.line_kind.len(),
+        rows.axis.len(),
+        rows.printed.len(),
+        rows.identified.len(),
+    ]
+    .iter()
+    .any(|&len| len != count)
+    {
+        return Err("the recorded identification's columns have different lengths".to_string());
+    }
+    let mut keyed = Vec::with_capacity(count);
+    for row in 0..count {
+        let kind = match rows.line_kind[row].as_str() {
+            "instance" => AuthoredLineKind::Instance,
+            "placement" => AuthoredLineKind::Placement,
+            other => {
+                return Err(format!(
+                    "the recorded identification names a {other} line, not an instance or placement"
+                ))
+            }
+        };
+        let identified = rows.identified[row]
+            .as_ref()
+            .map(recorded_rational)
+            .transpose()?;
+        keyed.push((
+            (kind, rows.line[row], rows.axis[row]),
+            RecordedRow {
+                printed: rows.printed[row].clone(),
+                identified,
+            },
+        ));
+    }
+    RecordedIdentification::new(&input.model, keyed, input.carried.groups()?)
+}
+
+fn recorded_rational(input: &RationalInput) -> Result<Rational, String> {
+    let parse = |text: &str| {
+        text.parse::<i128>().map_err(|e| {
+            format!("the recorded identification has a value {text} that isn't an integer: {e}")
+        })
+    };
+    let denominator = parse(&input.denominator)?;
+    if denominator <= 0 {
+        return Err(format!(
+            "the recorded identification has a denominator {denominator} that isn't positive"
+        ));
+    }
+    Ok(Rational {
+        numerator: parse(&input.numerator)?,
+        denominator,
+    })
+}
+
+fn piece_mask(mask: &[u8], drawn: usize) -> Result<Vec<bool>, String> {
+    if mask.len() != drawn {
+        return Err(format!(
+            "bake got a piece mask for {} instances, but {drawn} are drawn",
+            mask.len()
+        ));
+    }
+    let piece: Vec<bool> = mask.iter().map(|&kept| kept != 0).collect();
+    if !piece.contains(&true) {
+        return Err("bake got a piece mask that keeps no drawn instance".to_string());
+    }
+    Ok(piece)
 }
 
 struct Drawn {
@@ -862,11 +977,24 @@ fn bake_drawn(
         (_, Some(moved)) => moved,
         _ => drawn,
     };
+    let kept_piece: Vec<ModelInstance>;
+    let geometry: &[ModelInstance] = match &inputs.piece {
+        Some(mask) => {
+            kept_piece = drawn
+                .iter()
+                .zip(mask)
+                .filter(|(_, &kept)| kept)
+                .map(|(instance, _)| instance.clone())
+                .collect();
+            &kept_piece
+        }
+        None => drawn,
+    };
     let (glyph, glyph_issue) = placed_glyph(
         body,
         inputs.glyph.then(|| {
             baker
-                .glyph(drawn)
+                .glyph(geometry)
                 .map(|glyph| glyph.encode())
                 .map_err(|e| e.to_string())
         }),
@@ -874,13 +1002,13 @@ fn bake_drawn(
     let Some(faces) = &inputs.faces else {
         let covering = Stopwatch::start();
         let cover = baker
-            .cover(drawn, None, inputs.shard)
+            .cover(geometry, None, inputs.shard)
             .map_err(|e| e.to_string())?;
         phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
         let reply = Reply::Baked {
             kept_authored: None,
-            instances: drawn.len(),
+            instances: geometry.len(),
             recorded_parts: baker.recorded_parts(),
             resumed_parts,
             lattice: None,
@@ -911,16 +1039,48 @@ fn bake_drawn(
         None => (None, None, Vec::new()),
     };
     phases.lattice_ms = seated_lattice_ms;
+    let (lattice, underside) = match &inputs.piece {
+        Some(_) => {
+            let around: Vec<LatticeInstance> = geometry
+                .iter()
+                .map(|instance| {
+                    let shape = &shapes[instance.part.as_str()].1;
+                    LatticeInstance {
+                        matrix: &instance.matrix,
+                        studs: &shape.studs,
+                        receptors: &[],
+                        bounds_min: shape.bounds[0],
+                        bounds_max: shape.bounds[1],
+                    }
+                })
+                .collect();
+            (
+                lattice.map(|whole| whole.around(&around)),
+                Some(baker.underside(drawn).map_err(|e| e.to_string())?),
+            )
+        }
+        None => (lattice, None),
+    };
     let covering = Stopwatch::start();
     let cover = baker
-        .cover(drawn, lattice.as_ref(), inputs.shard)
+        .cover_resting_on(geometry, lattice.as_ref(), underside, inputs.shard)
         .map_err(|e| e.to_string())?;
     phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
     let detecting = Stopwatch::start();
+    let drawn_faces = faces.of_instances();
+    let geometry_faces: Vec<&[PartFace]> = match &inputs.piece {
+        Some(mask) => drawn_faces
+            .iter()
+            .zip(mask)
+            .filter(|(_, &kept)| kept)
+            .map(|(faces, _)| *faces)
+            .collect(),
+        None => drawn_faces,
+    };
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => match baker.vehicles(drawn, &faces.of_instances(), &vehicles.rails()?) {
+        Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
             Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
             Err(error) => (None, Some(error.to_string())),
         },
@@ -928,7 +1088,7 @@ fn bake_drawn(
     phases.vehicles_ms = detecting.elapsed_ms();
     let reply = Reply::Baked {
         kept_authored: None,
-        instances: drawn.len(),
+        instances: geometry.len(),
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),

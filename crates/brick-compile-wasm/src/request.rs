@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use brick_compile::bluebrick::relay::RelayQuery;
 use brick_compile::kept_joints::KeptJoints;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
@@ -65,9 +66,14 @@ pub enum Operation {
         authored_pose_parts: Vec<String>,
         #[serde(default)]
         kept_authored: Option<KeptAuthored>,
+        #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
     },
     ReadStudio {},
     ReadBlueBrick {},
+    RelayBlueBrick {
+        query: RelayQuery,
+    },
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,
@@ -108,10 +114,32 @@ pub enum Operation {
         #[serde(default)]
         kept_authored: Option<KeptAuthored>,
         #[serde(default)]
+        recorded_identification: Option<RecordedIdentificationInput>,
+        #[serde(default)]
         glyph: bool,
         #[serde(default)]
         seat_offset: Option<[f64; 2]>,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RecordedIdentificationInput {
+    pub model: String,
+    pub line: Vec<usize>,
+    pub line_kind: Vec<String>,
+    pub axis: Vec<u8>,
+    pub printed: Vec<String>,
+    pub identified: Vec<Option<RationalInput>>,
+    #[serde(default)]
+    pub carried: CarriedParts,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RationalInput {
+    pub numerator: String,
+    pub denominator: String,
 }
 
 #[derive(Deserialize)]
@@ -247,7 +275,7 @@ impl KeptAuthored {
 }
 
 impl CarriedParts {
-    fn groups(&self) -> Result<Vec<Carry>, String> {
+    pub fn groups(&self) -> Result<Vec<Carry>, String> {
         if self.via.len() != self.part.len() || self.onto.len() != self.part.len() {
             return Err("keptAuthored's carried columns differ in length".to_string());
         }

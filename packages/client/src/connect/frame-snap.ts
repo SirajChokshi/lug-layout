@@ -18,8 +18,14 @@ import {
   rot90Sin,
   type Rot90,
 } from "@brr/math";
+import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 
 export const FRAME_OFFSET_INTS = 3;
+
+export interface LinedConnectors {
+  readonly model: ModelConnectors;
+  readonly lines: ConnectorLines;
+}
 
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const PLATE_SIXTEENTHS = PLATE_LDU * SIXTEENTHS_PER_LDU;
@@ -31,6 +37,7 @@ const Z = 2;
 const RAY_DIRECTION = 3;
 const NO_SKIPPED_MALE = (): boolean => false;
 const RAY_INTS = 6;
+const QUARTER_TURNS = 4;
 
 export interface SeatSight {
   seen(placed: number, x16: number, y16: number, z16: number): boolean;
@@ -115,13 +122,14 @@ export class FrameSnap {
   private readonly candidate = new Int32Array(VECTOR_INTS);
   private readonly candidateSeat = new Int32Array(VECTOR_INTS);
   private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
+  private readonly local = new Float64Array(VECTOR_INTS);
 
   constructor(private readonly mating: SnapMating) {}
 
   nearest(
     held: ModelConnectors,
     rot: Rot90,
-    models: ReadonlyArray<ModelConnectors | undefined>,
+    placed: ReadonlyArray<LinedConnectors | undefined>,
     poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
@@ -138,7 +146,7 @@ export class FrameSnap {
       this.scan(
         held,
         rot,
-        models,
+        placed,
         poses,
         count,
         ray,
@@ -154,7 +162,7 @@ export class FrameSnap {
       this.scan(
         held,
         rot,
-        models,
+        placed,
         poses,
         count,
         ray,
@@ -173,7 +181,7 @@ export class FrameSnap {
   private scan(
     held: ModelConnectors,
     rot: Rot90,
-    models: ReadonlyArray<ModelConnectors | undefined>,
+    placed: ReadonlyArray<LinedConnectors | undefined>,
     poses: ReadonlyArray<LatticePose | undefined>,
     count: number,
     ray: Float64Array,
@@ -210,9 +218,10 @@ export class FrameSnap {
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
     for (let p = 0; p < count; p++) {
-      const model = models[p];
+      const target = placed[p];
       const pose = poses[p];
-      if (!model || !pose) continue;
+      if (!target || !pose) continue;
+      const model = target.model;
       const placedRot = pose.rot as Rot90;
       const pc = rot90Cos(placedRot);
       const ps = rot90Sin(placedRot);
@@ -255,7 +264,7 @@ export class FrameSnap {
             candidateEngaged = this.engaged(
               held,
               rot,
-              model,
+              target,
               pose,
               this.candidateOrigin[X] ?? 0,
               this.candidateOrigin[Y] ?? 0,
@@ -264,7 +273,7 @@ export class FrameSnap {
             );
           }
           if (candidates > 1) {
-            const engaged = this.engaged(held, rot, model, pose, tx, ty, tz, skipsMale);
+            const engaged = this.engaged(held, rot, target, pose, tx, ty, tz, skipsMale);
             if (engaged <= candidateEngaged) continue;
             candidateEngaged = engaged;
           }
@@ -282,6 +291,7 @@ export class FrameSnap {
           this.candidateSeat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
         }
         if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
+        if (this.studSeatEngagesMore(held, rot, target, pose, j, skipsMale)) continue;
         out.set(this.candidate);
         seat.set(this.candidateSeat);
         bestSquared = squared;
@@ -290,6 +300,73 @@ export class FrameSnap {
       }
     }
     return found;
+  }
+
+  private studSeatEngagesMore(
+    held: ModelConnectors,
+    rot: Rot90,
+    target: LinedConnectors,
+    pose: LatticePose,
+    anchor: number,
+    skippedMale: (shape: number) => boolean,
+  ): boolean {
+    const model = target.model;
+    const lines = target.lines;
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const placedRot = pose.rot as Rot90;
+    const pc = rot90Cos(placedRot);
+    const ps = rot90Sin(placedRot);
+    const axis = model.axis[anchor] ?? 0;
+    const wanted = oppositeAxis(rotatedAxis(axis, placedRot));
+    const dimension = axisDimension(axis);
+    const at = anchor * VECTOR_INTS;
+    const u = model.origin[at + acrossU(dimension)] ?? 0;
+    const v = model.origin[at + acrossV(dimension)] ?? 0;
+    let seatEngaged = Number.NaN;
+    for (let e = lines.first(dimension, u, v); lines.holds(e, dimension, u, v); e++) {
+      const m = lines.connector[e] ?? 0;
+      if (model.axis[m] !== axis) continue;
+      const o = m * VECTOR_INTS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const ax = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
+      const ay = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const az = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
+      const placedMale = model.gender[m] === GENDER_MALE;
+      for (let k = 0; k < held.count; k++) {
+        if (held.gender[k] === model.gender[m]) continue;
+        if (rotatedAxis(held.axis[k] ?? 0, rot) !== wanted) continue;
+        if (!skippedMale(placedMale ? (model.shape[m] ?? -1) : (held.shape[k] ?? -1))) continue;
+        const offset = this.seatedOffsetOf(held, k, model, m, NO_SKIPPED_MALE);
+        if (Number.isNaN(offset)) continue;
+        if (Number.isNaN(seatEngaged)) {
+          seatEngaged = this.engaged(
+            held,
+            rot,
+            target,
+            pose,
+            this.candidateOrigin[X] ?? 0,
+            this.candidateOrigin[Y] ?? 0,
+            this.candidateOrigin[Z] ?? 0,
+            NO_SKIPPED_MALE,
+          );
+        }
+        this.turn(held, k, cos, sin);
+        const engaged = this.engaged(
+          held,
+          rot,
+          target,
+          pose,
+          ax - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0),
+          ay - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0),
+          az - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0),
+          NO_SKIPPED_MALE,
+        );
+        if (engaged > seatEngaged) return true;
+      }
+    }
+    return false;
   }
 
   private seatedOffsetOf(
@@ -312,37 +389,49 @@ export class FrameSnap {
   private engaged(
     held: ModelConnectors,
     rot: Rot90,
-    model: ModelConnectors,
+    target: LinedConnectors,
     pose: LatticePose,
     tx: number,
     ty: number,
     tz: number,
     skipsMale: (shape: number) => boolean,
   ): number {
+    const model = target.model;
+    const lines = target.lines;
     const cos = rot90Cos(rot);
     const sin = rot90Sin(rot);
     const placedRot = pose.rot as Rot90;
     const pc = rot90Cos(placedRot);
     const ps = rot90Sin(placedRot);
+    const toPlaced = (QUARTER_TURNS - placedRot) % QUARTER_TURNS;
+    const poseX = pose.x * SIXTEENTHS_PER_LDU;
+    const poseY = pose.yPlates * PLATE_SIXTEENTHS;
+    const poseZ = pose.z * SIXTEENTHS_PER_LDU;
     let engaged = 0;
     for (let k = 0; k < held.count; k++) {
       this.turn(held, k, cos, sin);
       const hx = tx + (this.turned[X] ?? 0);
       const hy = ty + (this.turned[Y] ?? 0);
       const hz = tz + (this.turned[Z] ?? 0);
-      const heldAxis = rotatedAxis(held.axis[k] ?? 0, rot);
-      for (let m = 0; m < model.count; m++) {
-        if (held.gender[k] === model.gender[m]) continue;
-        const wanted = oppositeAxis(rotatedAxis(model.axis[m] ?? 0, placedRot));
-        if (heldAxis !== wanted) continue;
+      const wanted = rotatedAxis(held.axis[k] ?? 0, rot);
+      const axis = rotatedAxis(oppositeAxis(wanted), toPlaced);
+      const dimension = axisDimension(axis);
+      this.local[X] = pc * (hx - poseX) - ps * (hz - poseZ);
+      this.local[Y] = hy - poseY;
+      this.local[Z] = ps * (hx - poseX) + pc * (hz - poseZ);
+      const u = this.local[acrossU(dimension)] ?? 0;
+      const v = this.local[acrossV(dimension)] ?? 0;
+      for (let e = lines.first(dimension, u, v); lines.holds(e, dimension, u, v); e++) {
+        const m = lines.connector[e] ?? 0;
+        if (held.gender[k] === model.gender[m] || model.axis[m] !== axis) continue;
         const o = m * VECTOR_INTS;
         const mx = model.origin[o + X] ?? 0;
         const mz = model.origin[o + Z] ?? 0;
         const offset = this.seatedOffsetOf(held, k, model, m, skipsMale);
         if (Number.isNaN(offset)) continue;
-        const placedX = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
-        const placedY = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
-        const placedZ = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
+        const placedX = pc * mx + ps * mz + poseX;
+        const placedY = (model.origin[o + Y] ?? 0) + poseY;
+        const placedZ = -ps * mx + pc * mz + poseZ;
         if (
           placedX === hx + stepAlong(wanted, X) * offset &&
           placedY === hy + stepAlong(wanted, Y) * offset &&
