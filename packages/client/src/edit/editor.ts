@@ -225,6 +225,7 @@ import {
   WHOLE_FILE_PIECE,
   worldShards,
   worldTrack,
+  type PieceOfFile,
   type PieceSpec,
   type ConsistPieceV1,
   type ConsistRecordV1,
@@ -342,6 +343,7 @@ import {
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -3867,7 +3869,7 @@ export class Editor implements IEditor, IEditedWorld {
   private carriedJoin: LatticePose | null = null;
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
-    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -5811,8 +5813,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.catalog.prepareImport(file);
   }
 
-  frameSource(file: ImportedFile): Promise<FrameSource> {
-    return this.catalog.frameSource(file);
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource> {
+    return this.catalog.frameSource(file, copyOf);
   }
 
   warmModelImports(): void {
@@ -9067,6 +9069,9 @@ export class Editor implements IEditor, IEditedWorld {
     node: number,
     action: PieceAction,
   ): Promise<PiecesOut | string> {
+    if (pieceSpecOf(model.placeable.id).seat === "own") {
+      return "it stands on its own seat, so its pieces only come out of a set placed whole";
+    }
     const file = await this.wholeFileOf(model.placeable);
     if (typeof file === "string") return file;
     const { whole, offset } = file;
@@ -9719,7 +9724,74 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private labelOf(id: string): string {
-    return this.catalogItems.find((item) => item.id === id)?.label ?? id;
+    const listed = this.catalogItems.find((item) => item.id === id)?.label;
+    if (listed !== undefined) return listed;
+    const refId = this.catalog.itemRefId(id);
+    return (refId === null ? undefined : this.catalog.placeables()[refId]?.label) ?? id;
+  }
+
+  private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
+    const piece = pieceOfRef(source);
+    if (piece === null) return this.session.addFrameVariant(source, offset, null);
+    const label = this.labelOf(source);
+    if (piece.seat !== "own") {
+      return { kind: "refused", reason: `${label} sits in its set's frame` };
+    }
+    const variant = await this.session.addFrameVariant(
+      importRef(piece.sha256),
+      offset,
+      piece.copyOf,
+    );
+    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    const files = await this.pieceAndVariantWholes(source, piece, variant.item);
+    if (typeof files === "string") return { kind: "refused", reason: files };
+    const [whole, shifted] = files;
+    const spec = pieceInVariant(
+      this.catalog.assembly(whole),
+      this.catalog.assembly(shifted),
+      piece,
+    );
+    if (spec === null) return { kind: "refused", reason: `${label} isn't in its file's copy` };
+    const cut = await this.catalog.piece(shifted, spec);
+    switch (cut.kind) {
+      case "piece":
+        return { kind: "added", item: cut.placeable.id };
+      case "refused":
+        return { kind: "refused", reason: cut.reason };
+      case "empty":
+        return { kind: "refused", reason: `${label}'s copy draws nothing` };
+      default: {
+        const unhandled: never = cut;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private async pieceAndVariantWholes(
+    source: string,
+    piece: PieceOfFile,
+    variantItem: string,
+  ): Promise<readonly [Placeable, Placeable] | string> {
+    const label = this.labelOf(source);
+    const set = piece.copyOf;
+    if (set === null) {
+      const [whole, shifted] = await Promise.all(
+        [importRef(piece.sha256), variantItem].map((item) =>
+          this.catalog.load(this.catalog.itemRefId(item) ?? -1),
+        ),
+      );
+      if (!whole || !shifted) return `${label}'s file isn't open`;
+      return [whole, shifted];
+    }
+    const color = this.catalog.placeables()[this.catalog.itemRefId(source) ?? -1]?.worldColor;
+    const variantSha256 = importedSha256(variantItem);
+    if (color === undefined || variantSha256 === null) return `${label}'s file isn't open`;
+    const [whole, shifted] = await Promise.all([
+      this.catalog.wholeFile(setCopyRef(piece.sha256, set), color),
+      this.catalog.wholeFile(setCopyRef(variantSha256, set), color),
+    ]);
+    if (typeof whole === "string") return whole;
+    return typeof shifted === "string" ? shifted : [whole, shifted];
   }
 
   private liftedFor(
