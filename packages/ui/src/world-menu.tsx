@@ -569,6 +569,13 @@ export function WorldMenu({
         >
           Import as layout
         </button>
+        <button
+          type="button"
+          disabled={!ready || readOnly || modelImport?.status === "importing"}
+          onClick={() => picker.pickBlueBrick()}
+        >
+          Import BlueBrick map
+        </button>
       </div>
       {pictureStatus !== null && (
         <p

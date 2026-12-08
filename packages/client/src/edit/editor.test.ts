@@ -611,6 +611,10 @@ class ModelSubsetLoader implements IPartBundleLoader {
     return this.loader.loadBricklinkParts(lod);
   }
 
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return this.loader.loadBlueBrickParts(lod);
+  }
+
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null> {
     return this.loader.loadRollingDiagnostics(lod);
   }
@@ -26862,22 +26866,24 @@ describe.each([
   }, 240_000);
 });
 
+const GANTRY_SIDING = "my-gantry-siding.ldr";
+
+function gantrySidingFile(): Uint8Array {
+  return userRoadFile(GANTRY_SIDING, [
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+    "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+  ]);
+}
+
 it("extends the open ends of a user's file of 9V straights by the parts' real solids: a straight runs on past a plate resting beside the rails over the next sleeper, by click and by drag, and stays blocked by a brick standing on the rail line", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
   });
-  const file = await importUserFile(
-    editor,
-    "my-gantry-siding.ldr",
-    userRoadFile("my-gantry-siding.ldr", [
-      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
-      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
-      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
-    ]),
-  );
+  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
   await placer(editor, backend)(file, 0, 0);
   const ends = editor.dump().trackEnds;
   const east = ends.find((end) => end.heading === EAST_HEADING);
@@ -26913,6 +26919,475 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   expect(clicked).toBe(1);
   expect(dragged).toBe(3);
 }, 120_000);
+
+it("places a user's file of 9V straights onto laid track by the parts' real solids: its end joins a run when its plate rests beside that run's rails, and it's refused where its brick stands on the run's rail line", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(editor, GANTRY_SIDING, gantrySidingFile());
+  const drawTrack = trackDrawer(editor, backend);
+  const westRunZ = 64 * STUD;
+  drawTrack([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
+  drawTrack([-2 * ONE_STRAIGHT_LDU, westRunZ], [-ONE_STRAIGHT_LDU, westRunZ]);
+  editor.chooseItem(null);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await vi.waitFor(() => {
+      const { detailedPartMeshes } = editor.snapshot().meshes;
+      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+    });
+    const hover = await settledHover(editor, frame);
+    return {
+      pose: hover?.placement?.pose,
+      accepted: hover?.placement?.accepted,
+      joints: hover?.placement?.joints,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+
+  const besideRails = await offered(STUD, STUD);
+  const onRailLine = await offered(-STUD, westRunZ + STUD);
+  editor.click(0, 0, 0);
+  const clicked = editor.dump().placements.refId.length;
+
+  expect(besideRails).toEqual({
+    pose: { x: 0, z: 0, yPlates: 0, rot: 0 },
+    accepted: true,
+    joints: 1,
+    refusal: null,
+  });
+  expect(onRailLine).toMatchObject({
+    accepted: false,
+    refusal: "Crosses the track laid there",
+  });
+  expect(clicked).toBe(0);
+}, 120_000);
+
+const ARCH_SIDING = "my-arch-siding.ldr";
+
+function archSidingFile(): Uint8Array {
+  return userRoadFile(ARCH_SIDING, [
+    "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    "1 4 350 -8 20 1 0 0 0 1 0 0 0 1 3024.dat",
+    "1 4 350 -8 80 1 0 0 0 1 0 0 0 1 3024.dat",
+    "1 4 350 -32 50 0 0 1 0 1 0 -1 0 0 3659.dat",
+  ]);
+}
+
+const STRAIGHT_NAME = "Train Track 9V Straight";
+const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
+const SIDING_WAITING_FOR_STRAIGHT = `my-arch-siding: waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
+const STRAIGHT_DID_NOT_LOAD = `Can't check it against ${STRAIGHT_NAME}: the shape of ${STRAIGHT_NAME} didn't load`;
+const SHAPE_ARRIVES_MS = 10_000;
+const SIDING_OWN_JOINT = 1;
+const SIDING_RUN_JOINT = 1;
+
+async function straightMeshPath(): Promise<string> {
+  const path = (await partMeshPaths("standard")).get(TRACK_SYSTEM);
+  if (path === undefined) throw new Error(`${TRACK_SYSTEM} has no standard mesh`);
+  return path;
+}
+
+const RUN_EAST_OF_THE_SIDING: readonly [PlanPoint, PlanPoint] = [
+  [ONE_STRAIGHT_LDU, 0],
+  [4 * ONE_STRAIGHT_LDU, 0],
+];
+
+class HeldPartMeshLoader extends ModelSubsetLoader {
+  private held: (path: string) => boolean = () => false;
+  private readonly released = new Gate();
+
+  close(held: (path: string) => boolean): void {
+    this.held = held;
+  }
+
+  open(): void {
+    this.held = () => false;
+    this.released.open();
+  }
+
+  override async loadPartMesh(
+    lod: BundleLod,
+    file: string,
+    priority: FetchPriority,
+  ): Promise<PartMesh> {
+    const mesh = await super.loadPartMesh(lod, file, priority);
+    if (this.held(`${lod}/${file}`)) await this.released.opened;
+    return mesh;
+  }
+}
+
+async function sidingBesideRun(
+  name: string,
+  bytes: Uint8Array,
+  fetcher: IAssetFetcher,
+  imported: () => void,
+  placeFirst: (editor: IEditor, backend: AimedBackend) => Promise<void> = async () => undefined,
+  runs: ReadonlyArray<readonly [PlanPoint, PlanPoint]> = [RUN_EAST_OF_THE_SIDING],
+  loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
+) {
+  const started = await startEditor([], fetcher, [], (bound) => {
+    const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+  });
+  const { editor, backend } = started;
+  await placeFirst(editor, backend);
+  const file = await importUserFile(editor, name, bytes);
+  imported();
+  for (const [from, to] of runs) trackDrawer(editor, backend)(from, to);
+  editor.chooseItem(null);
+  return { ...started, file, runJoins: editor.snapshot().track?.joins ?? 0 };
+}
+
+async function sidingBesideWithheldRun(
+  name: string,
+  bytes: Uint8Array,
+  placeFirst?: (editor: IEditor, backend: AimedBackend) => Promise<void>,
+  runs?: ReadonlyArray<readonly [PlanPoint, PlanPoint]>,
+) {
+  const straight = await straightMeshPath();
+  const holder: { held: HeldPartMeshLoader | null } = { held: null };
+  const holding = (loader: IPartBundleLoader) => (holder.held = new HeldPartMeshLoader(loader, []));
+  const withheld = () => {
+    holder.held?.close((path) => path === straight);
+  };
+  const started = await sidingBesideRun(
+    name,
+    bytes,
+    new BundleDirectoryFetcher(),
+    withheld,
+    placeFirst,
+    runs,
+    holding,
+  );
+  const { held } = holder;
+  if (held === null) throw new Error("the editor didn't take the held part mesh loader");
+  return { ...started, gate: held };
+}
+
+async function framesUntil(frame: () => Promise<void>, done: () => boolean): Promise<void> {
+  for (let frames = 0; !done(); frames++) {
+    if (frames >= SETTLE_FRAMES) throw new Error(`still waiting after ${SETTLE_FRAMES} frames`);
+    await frame();
+  }
+}
+
+function heldAtJoin(editor: IEditor): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.pose.x === 0 && placement.pose.z === 0 && placement.joints === 1;
+}
+
+it("places a user's file held onto laid track whose straight's shape is still loading from the click made meanwhile, once, when the shape arrives, and says until then that it waits for that shape", async () => {
+  const { editor, backend, frame, file, runJoins, gate } = await sidingBesideWithheldRun(
+    ARCH_SIDING,
+    archSidingFile(),
+  );
+  await chosen(editor, file);
+  backend.aim(STUD, STUD);
+  editor.pointerMove(0, 0);
+  await framesUntil(frame, () => heldAtJoin(editor));
+  const meanwhile = { accepted: editor.snapshot().hover?.placement?.accepted };
+  const waiting = editor.snapshot().hover?.refusal;
+  editor.click(0, 0, 0);
+  const clicked = { poses: posesOf(editor), queued: editor.snapshot().queuedPlacement !== null };
+  gate.open();
+  await vi.waitFor(() => expect(posesOf(editor)).not.toEqual([]), { timeout: SHAPE_ARRIVES_MS });
+  const { refusedClicks, queuedPlacement, track } = editor.snapshot();
+
+  expect({ ...meanwhile, waiting }).toEqual({ accepted: false, waiting: WAITING_FOR_STRAIGHT });
+  expect(clicked).toEqual({ poses: [], queued: true });
+  expect({ poses: posesOf(editor), refusedClicks, queuedPlacement, joins: track?.joins }).toEqual({
+    poses: [`${file} 0,0 y0`],
+    refusedClicks: 0,
+    queuedPlacement: null,
+    joins: runJoins + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+  });
+}, 120_000);
+
+it("refuses a user's file held onto laid track whose straight's shape didn't load, saying so, and a click places nothing", async () => {
+  const straight = await straightMeshPath();
+  let lost = false;
+  const { editor, backend, frame, file } = await sidingBesideRun(
+    ARCH_SIDING,
+    archSidingFile(),
+    new InFlightFetcher(new BundleDirectoryFetcher(), (path) => lost && path === straight),
+    () => {
+      lost = true;
+    },
+  );
+  await chosen(editor, file);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hover = await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  const { refusedClicks, lastRefusal } = editor.snapshot();
+
+  expect({ accepted: hover?.placement?.accepted, refusal: hover?.refusal }).toEqual({
+    accepted: false,
+    refusal: STRAIGHT_DID_NOT_LOAD,
+  });
+  expect({ poses: posesOf(editor), refusedClicks, reason: lastRefusal?.reason }).toEqual({
+    poses: [],
+    refusedClicks: 1,
+    reason: STRAIGHT_DID_NOT_LOAD,
+  });
+}, 120_000);
+
+it("constructs no typed array once warm while a user's file is held joined to laid track and judged against it by the parts' solids", async () => {
+  const { editor, backend, frame, file } = await sidingBesideRun(
+    ARCH_SIDING,
+    archSidingFile(),
+    new BundleDirectoryFetcher(),
+    () => undefined,
+  );
+  await chosen(editor, file);
+  await vi.waitFor(() => {
+    const { detailedPartMeshes } = editor.snapshot().meshes;
+    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+  });
+  const nearJoin: ReadonlyArray<readonly [number, number]> = [
+    [STUD, STUD],
+    [2 * STUD, 0],
+    [0, STUD],
+    [STUD, -STUD],
+    [-STUD, STUD],
+  ];
+  let joined = 0;
+  const sweep = async () => {
+    for (const [x, z] of nearJoin) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      if (heldAtJoin(editor)) joined++;
+    }
+  };
+  await sweep();
+  joined = 0;
+  const constructed = await typedArraysConstructedDuring(sweep);
+
+  expect({ constructed, joined }).toEqual({ constructed: 0, joined: nearJoin.length });
+}, 120_000);
+
+function sidingAtJoin(file: string): string {
+  return `${file} 0 0 0 0`;
+}
+
+describe("a paste or a move of a user's file onto laid track whose straight's shape is still loading", () => {
+  const FAR_Z = 40 * STUD;
+
+  interface Surroundings {
+    readonly baseplatesAt: ReadonlyArray<Ground>;
+    readonly runs: ReadonlyArray<readonly [PlanPoint, PlanPoint]>;
+    readonly heldAt: Ground;
+  }
+
+  const outcome = async (
+    action: "paste" | "move",
+    name = ARCH_SIDING,
+    bytes = archSidingFile(),
+    surroundings: Surroundings | null = null,
+  ) => {
+    const baseplatesFirst = async (editor: IEditor, backend: AimedBackend) => {
+      if (surroundings === null) return;
+      const baseplate = await importUserFile(
+        editor,
+        "my-baseplate.ldr",
+        userRoadFile("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
+      );
+      for (const [x, z] of surroundings.baseplatesAt)
+        await placer(editor, backend)(baseplate, x, z);
+    };
+    const { editor, backend, file, gate } = await sidingBesideWithheldRun(
+      name,
+      bytes,
+      baseplatesFirst,
+      surroundings?.runs,
+    );
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = groupOutcome(editor);
+    selectAt(editor, backend, 0, FAR_Z);
+    if (action === "paste") {
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(...(surroundings?.heldAt ?? [STUD, STUD]));
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    } else {
+      dragGroup(editor, backend, [0, FAR_Z], [STUD, STUD]);
+    }
+    const state = () => {
+      const { poses, joins, refusal, undoDepth } = groupOutcome(editor);
+      return { poses, joins, refusal, undoDepth, refusedClicks: editor.snapshot().refusedClicks };
+    };
+    const meanwhile = state();
+    gate.open();
+    await vi.waitFor(() => expect(state().undoDepth).toBe(before.undoDepth + 1), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+    return { file, before, meanwhile, landed: state() };
+  };
+
+  it("lands once, joined, from the click or drop made meanwhile, once the shape arrives, and says until then that it waits for that shape", async () => {
+    const [paste, move] = [await outcome("paste"), await outcome("move")];
+
+    for (const { before, meanwhile } of [paste, move]) {
+      expect(meanwhile).toEqual({
+        poses: before.poses,
+        joins: before.joins,
+        refusal: SIDING_WAITING_FOR_STRAIGHT,
+        undoDepth: before.undoDepth,
+        refusedClicks: 0,
+      });
+    }
+    expect(paste.landed).toEqual({
+      poses: [...paste.before.poses, sidingAtJoin(paste.file)].toSorted(),
+      joins: (paste.before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: paste.before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+    expect(move.landed).toEqual({
+      poses: [sidingAtJoin(move.file)],
+      joins: (move.before.joins ?? 0) + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: move.before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 240_000);
+
+  it("keeps a paste waiting at its join for that shape on a user's baseplates, where another run's open end in reach offers a join clear of the first run, and lands it joined at the pose it was clicked at once the shape arrives", async () => {
+    const runWestOfTheSiding: readonly [PlanPoint, PlanPoint] = [
+      [-ONE_STRAIGHT_LDU - 3 * STUD - 2 * ONE_STRAIGHT_LDU, 0],
+      [-ONE_STRAIGHT_LDU - 3 * STUD, 0],
+    ];
+    const { file, before, meanwhile, landed } = await outcome(
+      "paste",
+      ARCH_SIDING,
+      archSidingFile(),
+      {
+        baseplatesAt: [
+          [0, 0],
+          [2 * ONE_STRAIGHT_LDU, 0],
+          [4 * ONE_STRAIGHT_LDU, 0],
+          [0, FAR_Z],
+          [-2 * ONE_STRAIGHT_LDU, 0],
+          [-4 * ONE_STRAIGHT_LDU, 0],
+        ],
+        runs: [RUN_EAST_OF_THE_SIDING, runWestOfTheSiding],
+        heldAt: [0, 0],
+      },
+    );
+
+    expect(meanwhile).toEqual({
+      poses: before.poses,
+      joins: before.joins,
+      refusal: SIDING_WAITING_FOR_STRAIGHT,
+      undoDepth: before.undoDepth,
+      refusedClicks: 0,
+    });
+    expect(landed).toEqual({
+      poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      joins: (before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 120_000);
+
+  const behindAWaitingPaste = async (behind: "pick" | "paste") => {
+    const { editor, backend, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const state = () => {
+      const { poses, joins, refusal, undoDepth } = groupOutcome(editor);
+      return { poses, joins, refusal, undoDepth };
+    };
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = state();
+    selectAt(editor, backend, 0, FAR_Z);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(STUD, STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    if (behind === "pick") editor.chooseItem(file);
+    else editor.pasteClipboard();
+    backend.aim(0, -FAR_Z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    return { editor, file, gate, before, state };
+  };
+
+  it("lands a paste waiting at its join for that shape first, then the library pick and click or the second paste and click made behind it, once the shape arrives", async () => {
+    for (const behind of ["pick", "paste"] as const) {
+      const { editor, file, gate, before, state } = await behindAWaitingPaste(behind);
+      const meanwhile = state();
+      gate.open();
+      await vi.waitFor(() => expect(state().undoDepth).toBe(before.undoDepth + 2), {
+        timeout: SHAPE_ARRIVES_MS,
+      });
+      const landed = state();
+      editor.undo(0);
+
+      expect({ behind, meanwhile }).toEqual({
+        behind,
+        meanwhile: { ...before, refusal: SIDING_WAITING_FOR_STRAIGHT },
+      });
+      expect({ behind, landed }).toEqual({
+        behind,
+        landed: {
+          poses: [...before.poses, sidingAtJoin(file), `${file} 0 ${-FAR_Z} 0 0`].toSorted(),
+          joins: (before.joins ?? 0) + 2 * SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+          refusal: null,
+          undoDepth: before.undoDepth + 2,
+        },
+      });
+      expect({ behind, poses: state().poses }).toEqual({
+        behind,
+        poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      });
+    }
+  }, 240_000);
+
+  it("drops a paste waiting at its join for that shape, and the library pick and click made behind it, on Escape", async () => {
+    const { editor, gate, before, state } = await behindAWaitingPaste("pick");
+    editor.cancelGesture();
+    gate.open();
+    await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+
+    expect({ ...state(), activeItem: editor.snapshot().activeItem }).toEqual({
+      ...before,
+      refusal: null,
+      activeItem: null,
+    });
+  }, 120_000);
+
+  it("lands a paste of a user's file whose plate rests beside the laid straight's rails at once, joined, without waiting for that straight's shape, since the straight's exact outline clears the plate", async () => {
+    const { file, before, meanwhile } = await outcome("paste", GANTRY_SIDING, gantrySidingFile());
+
+    expect(meanwhile).toEqual({
+      poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      joins: (before.joins ?? 0) + SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+      refusal: null,
+      undoDepth: before.undoDepth + 1,
+      refusedClicks: 0,
+    });
+  }, 120_000);
+});
 
 const MY_CRANE_YARD = new URL(
   "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
@@ -31896,6 +32371,106 @@ it.each([
   },
   120_000,
 );
+
+const MY_GANTRY_SIDING = "my-gantry-siding.ldr";
+const MY_GANTRY_SIDING_FILE = moduleFile(MY_GANTRY_SIDING, [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 160 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+  "1 4 -190 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+]);
+const MY_PLAIN_SIDING = "my-plain-siding.ldr";
+const MY_PLAIN_SIDING_FILE = moduleFile(MY_PLAIN_SIDING, [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 4 160 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+]);
+const JOINED_SIDINGS = [MY_GANTRY_SIDING, MY_PLAIN_SIDING];
+const GANTRY_JOINING_THE_EAST_END = { x: 640, z: 0, yPlates: 0 };
+const PLAIN_JOINING_THE_WEST_END = { x: -640, z: 0, yPlates: 0 };
+const SIDINGS_PARKED_Z = 640;
+
+async function joinedSidingsHeldAndReopened() {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const gantrySiding = await importUserFile(editor, MY_GANTRY_SIDING, MY_GANTRY_SIDING_FILE);
+  const plain = await importUserFile(editor, MY_PLAIN_SIDING, MY_PLAIN_SIDING_FILE);
+  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  editor.setPlacementMode("precise");
+  const heldRefusal = async (
+    item: string,
+    { x, z }: { readonly x: number; readonly z: number },
+  ) => {
+    await chosen(editor, item);
+    await settledAt(editor, backend, frame, x, z);
+    return editor.snapshot().hover?.refusal ?? null;
+  };
+  const held = {
+    gantry: await heldRefusal(gantrySiding, GANTRY_JOINING_THE_EAST_END),
+    plain: await heldRefusal(plain, PLAIN_JOINING_THE_WEST_END),
+  };
+  const place = placer(editor, backend);
+  await place(gantrySiding, GANTRY_JOINING_THE_EAST_END.x, SIDINGS_PARKED_Z);
+  await place(plain, PLAIN_JOINING_THE_WEST_END.x, SIDINGS_PARKED_Z);
+  editor.chooseItem(null);
+  const reopenedAt = new Map([
+    [gantrySiding, GANTRY_JOINING_THE_EAST_END],
+    [plain, PLAIN_JOINING_THE_WEST_END],
+  ]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const shards = archive.value.shards.map((shard) => ({
+    ...shard,
+    placements: shard.placements.map((placement) => ({
+      ...placement,
+      ...reopenedAt.get(placement.ref),
+    })),
+  }));
+  const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  return {
+    held,
+    reopened,
+    placed: editor.dump().placements.refId.length,
+    overlaps: plans
+      .issues(planId)
+      .filter(
+        (issue) =>
+          issue.rule === "overlap" && JOINED_SIDINGS.some((name) => issue.message.startsWith(name)),
+      )
+      .map((issue) => [issue.severity, issue.message]),
+  };
+}
+
+it("judges a user's siding joined to laid track by its parts' real solids the same way held and placed: with a brick standing on the laid straight it's refused when held and listed under No overlaps when a reopened world places it there, and without the brick it's neither", async () => {
+  expect(await joinedSidingsHeldAndReopened()).toEqual({
+    held: {
+      gantry: "Crosses the Train Track 9V Straight laid there",
+      plain: null,
+    },
+    reopened: true,
+    placed: JOINED_SIDINGS.length,
+    overlaps: [
+      [
+        "error",
+        expect.stringMatching(
+          /^my-gantry-siding\.ldr at stud 32, 0 overlaps Train Track 9V Straight #\d\.$/u,
+        ),
+      ],
+    ],
+  });
+}, 180_000);
 
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
@@ -38457,6 +39032,251 @@ it("names the same model in a stud refusal however the world was reached: a user
   };
   expect([asBuilt, await shown()]).toEqual([expected, expected]);
 }, 180_000);
+const BLUEBRICK_FIXTURES = new URL("../../../test-fixtures/bluebrick/", import.meta.url);
+
+async function blueBrickMap(name: string): Promise<ModelFileInput> {
+  return { name, bytes: new Uint8Array(await readFile(new URL(name, BLUEBRICK_FIXTURES))) };
+}
+
+const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
+const HELD_NOTES_DONT_TURN =
+  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
+
+async function heldBlueBrickSquare() {
+  return heldBlueBrickMap(await blueBrickMap("club-square.bbm"));
+}
+
+async function heldBlueBrickMap(map: ModelFileInput) {
+  const started = await startImportingEditor();
+  const { editor, backend } = started;
+  const held = await editor.importBlueBrickFile(map);
+  backend.aim(OPEN_TABLE_X, 400);
+  await vi.waitFor(
+    () => {
+      editor.pointerMove(0, 0);
+      const gesture = editor.snapshot().gesture;
+      expect(gesture?.kind === "paste" ? gesture.refusal : "not held").toBeNull();
+    },
+    { timeout: 60_000 },
+  );
+  return { ...started, held, notice: editor.snapshot().modelImport };
+}
+
+function laidTrackColors(editor: IEditor) {
+  return editor.dump().laidTrack.map(({ ref, color }) => ({ ref, color }));
+}
+
+async function drop(editor: IEditor): Promise<void> {
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+}
+
+function landedAsDrawn(editor: IEditor, container: Container) {
+  const layers = container.get(LAYER_SERVICE).table();
+  const annotations = container.get(ANNOTATION_SERVICE);
+  const { refs, placements, laidTrack } = editor.dump();
+  const town = placements.refId.findIndex((refId) => refs[refId]?.startsWith("import:"));
+  const dx = (placements.x[town] ?? 0) - BLUEBRICK_TOWN_BRICK[0];
+  const dz = (placements.z[town] ?? 0) - BLUEBRICK_TOWN_BRICK[1];
+  const layerName = (id: number | undefined) => layers.layer(id ?? -1)?.name;
+  const point = (x: number, z: number) => [x - dx, z - dz];
+  return {
+    shiftStuds: [dx / STUD, dz / STUD],
+    placements: placements.refId.map((refId, i) => [
+      refs[refId]?.startsWith("import:") ? "imported 3001" : refs[refId],
+      ...point(placements.x[i] ?? 0, placements.z[i] ?? 0),
+      placements.rot[i],
+      layerName(placements.layer[i]),
+    ]),
+    track: laidTrack.map(({ ref, position, heading, layer }) => [
+      ref,
+      Number(position[0]) - dx / STUD,
+      Number(position[4]) - dz / STUD,
+      heading,
+      layerName(layer),
+    ]),
+    notes: annotations.notes().map(({ id, note }) => {
+      const span = annotations.rulerSpan(id);
+      const at =
+        note.kind === "zone"
+          ? note.outline.map(([x, z]) => point(x, z))
+          : note.kind === "ruler" && span
+            ? [point(span.ax, span.az), point(span.bx, span.bz)]
+            : note.kind === "text" || note.kind === "legend"
+              ? [point(note.x, note.z)]
+              : [];
+      return [note.kind, layerName(note.layer), at];
+    }),
+  };
+}
+
+const CLUB_SQUARE_AS_DRAWN = {
+  placements: [
+    ["ldraw:3811@2", 320, 320, 0, "Baseplates"],
+    ["ldraw:3811@2", 960, 320, 0, "Baseplates"],
+    ["imported 3001", 760, 100, 0, "Town"],
+  ],
+  track: [
+    ["ldraw:74746", 0, 16, 0, "Track"],
+    ["ldraw:74746", 16, 16, 0, "Track"],
+  ],
+  notes: [
+    [
+      "zone",
+      "Platform zone",
+      [
+        [800, 0],
+        [960, 0],
+        [960, 320],
+        [800, 320],
+      ],
+    ],
+    ["text", "Labels", [[920, 440]]],
+    [
+      "ruler",
+      "Measures",
+      [
+        [760, 100],
+        [1120, 100],
+      ],
+    ],
+  ],
+};
+
+describe("BlueBrick maps", () => {
+  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and a straight in a colour no track brush offers is reported and left out", async () => {
+    const square = await heldBlueBrickSquare();
+    await drop(square.editor);
+    const bom = await square.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(square.editor, { kind: "world" });
+    const drawn = await blueBrickMap("club-square.bbm");
+    const recoloured = new TextDecoder()
+      .decode(drawn.bytes)
+      .replace("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>");
+    const red = await heldBlueBrickMap({
+      name: "club-square-red-straight.bbm",
+      bytes: new TextEncoder().encode(recoloured),
+    });
+    await drop(red.editor);
+
+    expect({
+      laid: laidTrackColors(square.editor),
+      bought: bom.ldraw
+        .filter(({ part }) => part === "ldraw:74746")
+        .map(({ part, ldrawColor, quantity }) => ({ part, ldrawColor, quantity })),
+      redLaid: laidTrackColors(red.editor),
+      redReport: red.notice?.reason,
+    }).toEqual({
+      laid: [
+        { ref: "ldraw:74746", color: DARK_GREY },
+        { ref: "ldraw:74746", color: DARK_GREY },
+      ],
+      bought: [{ part: "ldraw:74746", ldrawColor: DARK_GREY, quantity: 2 }],
+      redLaid: [{ ref: "ldraw:74746", color: DARK_GREY }],
+      redReport:
+        "Left out: 3811.14 (1): colour not offered (Yellow); 2865.4 (1): colour not offered (Red). The map's event details weren't applied: Station square, Example LUG, 2026-12-02.",
+    });
+  }, 240_000);
+
+  it("hold a map as one paste: parts and track on the map's own new layers, every note moved by exactly the drop's whole-stud shift, a palette part in a colour it isn't offered in reported and never imported, and one undo takes it all back", async () => {
+    const { editor, container, held, notice } = await heldBlueBrickSquare();
+    const layersBefore = container
+      .get(LAYER_SERVICE)
+      .table()
+      .layers.map(({ name }) => name);
+    const depth = editor.snapshot().history.undoDepth;
+
+    await drop(editor);
+    const landed = landedAsDrawn(editor, container);
+    const imports = editor.dump().refs.filter((ref) => ref.startsWith("import:"));
+    const steps = editor.snapshot().history.undoDepth - depth;
+    editor.undo(0);
+
+    expect(held).toBe(true);
+    expect(notice?.reason).toBe(
+      "Left out: 3811.14 (1): colour not offered (Yellow). The map's event details weren't applied: Station square, Example LUG, 2026-12-02.",
+    );
+    expect(landed).toEqual({ shiftStuds: [96, 4], ...CLUB_SQUARE_AS_DRAWN });
+    expect(imports).toHaveLength(1);
+    expect(steps).toBe(1);
+    expect(editor.dump().placements.refId).toEqual([]);
+    expect(editor.dump().laidTrack).toEqual([]);
+    expect(container.get(ANNOTATION_SERVICE).notes()).toEqual([]);
+    expect(
+      container
+        .get(LAYER_SERVICE)
+        .table()
+        .layers.map(({ name }) => name),
+    ).toEqual(layersBefore);
+  }, 240_000);
+
+  it("show the notes' own refusal, with no cause, when a held map that carries notes is turned while its placement is refused for a cause of its own: held over its own dropped copy", async () => {
+    const { editor, backend } = await heldBlueBrickSquare();
+    await drop(editor);
+    await editor.importBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    backend.aim(OPEN_TABLE_X, 400);
+    await vi.waitFor(
+      () => {
+        editor.pointerMove(0, 0);
+        const gesture = editor.snapshot().gesture;
+        expect(gesture?.kind === "paste" ? gesture.cause : null).not.toBeNull();
+      },
+      { timeout: 60_000 },
+    );
+    const before = editor.snapshot().gesture;
+    editor.rotate(0);
+    const turned = editor.snapshot().gesture;
+
+    expect(before?.kind === "paste" ? before.cause : null).not.toBeNull();
+    expect(turned).toEqual({ ...before, refusal: HELD_NOTES_DONT_TURN, cause: null });
+  }, 240_000);
+
+  it("refuse to turn a held map that carries notes, with the reason, and change nothing", async () => {
+    const { editor, container } = await heldBlueBrickSquare();
+    const before = editor.snapshot().gesture;
+
+    editor.rotate(0);
+    const turned = editor.snapshot().gesture;
+    await drop(editor);
+
+    expect(turned).toEqual({ ...before, refusal: HELD_NOTES_DONT_TURN });
+    expect(landedAsDrawn(editor, container)).toEqual({
+      shiftStuds: [96, 4],
+      ...CLUB_SQUARE_AS_DRAWN,
+    });
+  }, 240_000);
+
+  it("attach a ruler end drawn on a part to that part, so it follows the part after the drop", async () => {
+    const { editor, backend, container } = await heldBlueBrickSquare();
+    await drop(editor);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const dropped = landedAsDrawn(editor, container).notes.find(([kind]) => kind === "ruler")?.[2];
+    const brick = editor.dump().placements;
+    const town = brick.refId.findIndex((refId) => editor.dump().refs[refId]?.startsWith("import:"));
+
+    selectAt(editor, backend, brick.x[town] ?? 0, brick.z[town] ?? 0);
+    editor.moveSelectionBy(200, 0, 0);
+    const moved = rulerSpans(annotations);
+
+    expect(dropped).toEqual([
+      [760, 100],
+      [1120, 100],
+    ]);
+    expect(moved).toEqual([
+      {
+        from: "model",
+        to: "point",
+        span: {
+          ax: (brick.x[town] ?? 0) + 200,
+          az: brick.z[town] ?? 0,
+          bx: (brick.x[town] ?? 0) + 360,
+          bz: brick.z[town] ?? 0,
+        },
+      },
+    ]);
+  }, 240_000);
+});
 
 const MY_SIDING_RUN = [
   "0 My siding, one 9V straight",
