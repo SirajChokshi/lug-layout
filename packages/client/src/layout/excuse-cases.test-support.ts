@@ -18,7 +18,7 @@ import {
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { readFile, writeFile } from "node:fs/promises";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import type { Placeable } from "../edit/placeable.ts";
 import {
   TsBodyIndex,
@@ -39,11 +39,11 @@ import { HolePins } from "../edit/hole-pins.ts";
 import { importUsersBricks, startAimedEditor } from "../edit/aimed-editor.test-support.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { KernelBodyIndex } from "./kernel-body-index.ts";
-import { layoutExportsOf } from "./layout-kernel-instance.ts";
+import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const CASES = new URL("../../../test-fixtures/excuse-cases.json", import.meta.url);
 const TERRAIN = new URL("../../../import/test-data/terrain-module.ldr", import.meta.url);
-const SEEDS = Array.from({ length: 24 }, (_, s) => s + 1);
+export const RECORDED_SEEDS: ReadonlyArray<number> = Array.from({ length: 24 }, (_, s) => s + 1);
 const PLACED_PER_WORLD = 10;
 const CHECKS_PER_WORLD = 120;
 const WALKS_PER_WORLD = 40;
@@ -69,7 +69,6 @@ const GENERATED_PER_SEED = 1;
 const GENERATED_MODELS = 8;
 const TECHNIC_WEIGHT = 3;
 const NOT_FOUND = -1;
-const RECORD_TIMEOUT_MS = 1_800_000;
 const STAGES_WORDS: ReadonlySet<string> = new Set([
   "brr_layout_volumes_load",
   "brr_layout_volumes_body",
@@ -180,7 +179,7 @@ class DualBodyIndex implements IBodyIndex {
   constructor(
     private readonly oracle: TsBodyIndex,
     private readonly kernel: KernelBodyIndex,
-    private readonly recorder: Recorder,
+    private readonly recorder: Recorder | null,
   ) {}
 
   private count(what: string): void {
@@ -193,14 +192,13 @@ class DualBodyIndex implements IBodyIndex {
     kernel: ReadonlyArray<number>,
     kept = true,
   ): void {
-    const call = this.recorder.last;
-    if (!call) throw new Error(`${what} made no layout module call`);
-    call.e = oracle;
     this.count(what);
+    const call = this.recorder?.last ?? null;
+    if (call) call.e = oracle;
     if (JSON.stringify(oracle) !== JSON.stringify(kernel)) {
-      this.differences.push(`${what} ${JSON.stringify(call.a)}: ${kernel} instead of ${oracle}`);
+      this.differences.push(`${what} ${JSON.stringify(call?.a)}: ${kernel} instead of ${oracle}`);
     }
-    if (!kept) this.recorder.forget(call);
+    if (call && !kept) this.recorder?.forget(call);
   }
 
   add(placement: number, body: SearchBody, pose: LatticePose, item: string): void {
@@ -534,111 +532,124 @@ function randomPose(random: Random, around: LatticePose | null): LatticePose {
   };
 }
 
-it(
-  "records the excuse-checked scans of the TypeScript excuses and the layout module over random worlds of official parts and users' models",
-  async () => {
-    const { editor } = await startAimedEditor("layout module");
-    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-    const items: Item[] = [];
-    for (const [name, lines] of USERS_MODELS) {
-      const item = await importUsersBricks(editor, `${name}.ldr`, lines);
+export interface ExcuseRun {
+  readonly differences: ReadonlyArray<string>;
+  readonly counts: ReadonlyMap<string, number>;
+}
+
+async function excuseWorlds(
+  seeds: ReadonlyArray<number>,
+  recorder: Recorder | null,
+): Promise<ExcuseRun> {
+  const { editor } = await startAimedEditor("layout module");
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const items: Item[] = [];
+  for (const [name, lines] of USERS_MODELS) {
+    const item = await importUsersBricks(editor, `${name}.ldr`, lines);
+    items.push({ name, body: await bodyOf(editor, item) });
+  }
+  for (const seed of seeds.slice(0, GENERATED_MODELS)) {
+    const random = seeded(seed * 7919);
+    for (let g = 0; g < GENERATED_PER_SEED; g++) {
+      const name = `my-generated-${seed}-${g}`;
+      const item = await importUsersBricks(editor, `${name}.ldr`, generatedModel(random));
       items.push({ name, body: await bodyOf(editor, item) });
     }
-    for (const seed of SEEDS.slice(0, GENERATED_MODELS)) {
-      const random = seeded(seed * 7919);
-      for (let g = 0; g < GENERATED_PER_SEED; g++) {
-        const name = `my-generated-${seed}-${g}`;
-        const item = await importUsersBricks(editor, `${name}.ldr`, generatedModel(random));
-        items.push({ name, body: await bodyOf(editor, item) });
-      }
-    }
-    const terrain = await readFile(TERRAIN);
-    expect(await editor.importModelFile({ name: "terrain-module.ldr", bytes: terrain })).toBe(true);
-    await expect
-      .poll(() => editor.snapshot().modelImport?.item ?? null, { timeout: 120_000 })
-      .not.toBeNull();
-    const terrainItem = editor.snapshot().modelImport?.item;
-    if (!terrainItem) throw new Error("terrain-module.ldr didn't import");
-    items.push({ name: "terrain-module", body: await bodyOf(editor, terrainItem) });
-    items.push({ name: "baseplate-3811", body: await bodyOf(editor, "ldraw:3811@2") });
-    const weighted = items.flatMap((item) =>
-      Array.from({ length: item.body.technic.count > 0 ? TECHNIC_WEIGHT : 1 }, () => item),
-    );
+  }
+  const terrain = await readFile(TERRAIN);
+  expect(await editor.importModelFile({ name: "terrain-module.ldr", bytes: terrain })).toBe(true);
+  await expect
+    .poll(() => editor.snapshot().modelImport?.item ?? null, { timeout: 120_000 })
+    .not.toBeNull();
+  const terrainItem = editor.snapshot().modelImport?.item;
+  if (!terrainItem) throw new Error("terrain-module.ldr didn't import");
+  items.push({ name: "terrain-module", body: await bodyOf(editor, terrainItem) });
+  items.push({ name: "baseplate-3811", body: await bodyOf(editor, "ldraw:3811@2") });
+  const weighted = items.flatMap((item) =>
+    Array.from({ length: item.body.technic.count > 0 ? TECHNIC_WEIGHT : 1 }, () => item),
+  );
 
-    const recorder = new Recorder();
-    const instance = await WebAssembly.instantiate(
-      new WebAssembly.Module(await engineModuleBytes("layout")),
-      {},
-    );
-    const kernel = new LayoutKernel(recordingExports(layoutExportsOf(instance), recorder));
-    const mating = (editor["search"] as PlacementSearch)["mating"];
-    const dual = new DualBodyIndex(
-      new TsBodyIndex(mating),
-      new KernelBodyIndex(kernel, mating),
-      recorder,
-    );
-    const search = freshSearch(editor, dual);
-    const choice = placementChoice();
-    for (const seed of SEEDS) {
-      const random = seeded(seed);
-      search.clear();
-      const placed: Array<{ readonly id: number; readonly pose: LatticePose }> = [];
-      let nextId = 1;
-      for (let p = 0; p < PLACED_PER_WORLD; p++) {
-        const item = pick(random, weighted);
-        const around = placed.length > 0 ? pick(random, placed).pose : null;
-        const pose = randomPose(random, around);
-        const id = nextId++;
-        search.add(id, item.body, pose, item.name);
-        placed.push({ id, pose });
-      }
-      for (let c = 0; c < CHECKS_PER_WORLD; c++) {
-        const item = pick(random, weighted);
-        const around = pick(random, placed).pose;
-        const pose = randomPose(random, around);
-        const roll = random();
-        if (roll < 0.1) {
-          const target = pick(random, placed);
-          search.overlapOf(target.id);
-        } else if (roll < 0.2) {
-          const withheld = new Set(placed.filter(() => random() < 0.2).map(({ id }) => id));
-          search.withdrawn(withheld, () => search.check(item.body, pose, 0, choice));
-        } else {
-          search.check(item.body, pose, 0, choice);
-        }
-      }
-      for (let w = 0; w < WALKS_PER_WORLD; w++) {
-        const item = pick(random, weighted);
-        const around = pick(random, placed).pose;
-        const pose = randomPose(random, around);
-        const moving = random() < 0.3 ? pick(random, placed).id : null;
-        search.search(
-          item.body,
-          { ...pose, cells: 2, plates: 3, turns: 4, radiusLdu: 60, firstTurn: 0 },
-          0,
-          moving,
-          choice,
-        );
-        if (!choice.accepted || choice.votes === 0) continue;
-        const mated = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
-        for (const [dx, dy, dz] of NEIGHBOURS) {
-          const near = { ...mated, x: mated.x + dx, z: mated.z + dz, yPlates: mated.yPlates + dy };
-          if (near.yPlates >= 0) search.check(pick(random, weighted).body, near, 0, choice);
-          if (near.yPlates >= 0) search.check(item.body, near, 0, choice);
-        }
-        if (random() < 0.6) {
-          const id = nextId++;
-          search.add(id, item.body, mated, item.name);
-          placed.push({ id, pose: mated });
-          search.overlapOf(id);
-        }
-      }
-      const removed = pick(random, placed);
-      search.remove(removed.id);
+  const module = new WebAssembly.Module(await engineModuleBytes("layout"));
+  const kernel = recorder
+    ? new LayoutKernel(
+        recordingExports(layoutExportsOf(await WebAssembly.instantiate(module, {})), recorder),
+      )
+    : await layoutKernelOf(module);
+  const mating = (editor["search"] as PlacementSearch)["mating"];
+  const dual = new DualBodyIndex(
+    new TsBodyIndex(mating),
+    new KernelBodyIndex(kernel, mating),
+    recorder,
+  );
+  const search = freshSearch(editor, dual);
+  const choice = placementChoice();
+  for (const seed of seeds) {
+    const random = seeded(seed);
+    search.clear();
+    const placed: Array<{ readonly id: number; readonly pose: LatticePose }> = [];
+    let nextId = 1;
+    for (let p = 0; p < PLACED_PER_WORLD; p++) {
+      const item = pick(random, weighted);
+      const around = placed.length > 0 ? pick(random, placed).pose : null;
+      const pose = randomPose(random, around);
+      const id = nextId++;
+      search.add(id, item.body, pose, item.name);
+      placed.push({ id, pose });
     }
-    await writeFile(CASES, `${JSON.stringify({ calls: recorder.calls })}\n`);
-    process.stdout.write(`${JSON.stringify(Object.fromEntries(dual.counts))}\n`);
-    expect(dual.differences.slice(0, 5)).toEqual([]);
-  },
-  RECORD_TIMEOUT_MS,
-);
+    for (let c = 0; c < CHECKS_PER_WORLD; c++) {
+      const item = pick(random, weighted);
+      const around = pick(random, placed).pose;
+      const pose = randomPose(random, around);
+      const roll = random();
+      if (roll < 0.1) {
+        const target = pick(random, placed);
+        search.overlapOf(target.id);
+      } else if (roll < 0.2) {
+        const withheld = new Set(placed.filter(() => random() < 0.2).map(({ id }) => id));
+        search.withdrawn(withheld, () => search.check(item.body, pose, 0, choice));
+      } else {
+        search.check(item.body, pose, 0, choice);
+      }
+    }
+    for (let w = 0; w < WALKS_PER_WORLD; w++) {
+      const item = pick(random, weighted);
+      const around = pick(random, placed).pose;
+      const pose = randomPose(random, around);
+      const moving = random() < 0.3 ? pick(random, placed).id : null;
+      search.search(
+        item.body,
+        { ...pose, cells: 2, plates: 3, turns: 4, radiusLdu: 60, firstTurn: 0 },
+        0,
+        moving,
+        choice,
+      );
+      if (!choice.accepted || choice.votes === 0) continue;
+      const mated = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
+      for (const [dx, dy, dz] of NEIGHBOURS) {
+        const near = { ...mated, x: mated.x + dx, z: mated.z + dz, yPlates: mated.yPlates + dy };
+        if (near.yPlates >= 0) search.check(pick(random, weighted).body, near, 0, choice);
+        if (near.yPlates >= 0) search.check(item.body, near, 0, choice);
+      }
+      if (random() < 0.6) {
+        const id = nextId++;
+        search.add(id, item.body, mated, item.name);
+        placed.push({ id, pose: mated });
+        search.overlapOf(id);
+      }
+    }
+    const removed = pick(random, placed);
+    search.remove(removed.id);
+  }
+  return { differences: dual.differences, counts: dual.counts };
+}
+
+export function compareExcuses(seeds: ReadonlyArray<number>): Promise<ExcuseRun> {
+  return excuseWorlds(seeds, null);
+}
+
+export async function recordExcuseCases(seeds: ReadonlyArray<number>): Promise<ExcuseRun> {
+  const recorder = new Recorder();
+  const run = await excuseWorlds(seeds, recorder);
+  await writeFile(CASES, `${JSON.stringify({ calls: recorder.calls })}\n`);
+  return run;
+}
