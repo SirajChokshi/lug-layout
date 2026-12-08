@@ -217,7 +217,6 @@ import {
   type SmartPieces,
   type SmartSkip,
   type SupportedPiece,
-  type TrackBlockView,
   type TrackDragView,
 } from "./track-drag.ts";
 import {
@@ -281,6 +280,7 @@ import {
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -290,10 +290,10 @@ export type {
   DragRefusal,
   DragTargetView,
   JoinWithheld,
-  TrackBlockView,
   TrackDragView,
   TrackRefusal,
 } from "./track-drag.ts";
+export type { TrackBlock } from "./track-reasons.ts";
 
 export interface TrackSystemView {
   readonly system: string;
@@ -526,6 +526,10 @@ function crossingOutlineKey(catalogIndex: number, pose: Pose16): string {
   return `${catalogIndex}:${pose.heading}:${pose.position.join(",")}`;
 }
 
+export type BrushColor =
+  | { readonly offered: true; readonly color: number | null }
+  | { readonly offered: false };
+
 export interface KitPart {
   readonly footprints: Float64Array;
   readonly outline: Float64Array;
@@ -587,7 +591,7 @@ interface ModelBlock {
 }
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
-const TRACK_BLOCK: TrackBlockView = { kind: "track" };
+const TRACK_BLOCK: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
 const NO_STUD_SHAPE = -1;
 const NO_RINGS: ReadonlyArray<Float64Array> = [];
 const PLACEMENT_OWNERS: Pick<DragField, "pieceOwner"> = {
@@ -799,7 +803,7 @@ interface RunHeightsResult {
 
 interface RaisedBlock {
   readonly at: number;
-  readonly block: TrackBlockView;
+  readonly block: TrackBlock;
 }
 
 export interface LiftedPiece {
@@ -831,7 +835,7 @@ export interface SupportPart {
 
 export interface UnsupportedPiece {
   readonly piece: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: boolean;
 }
 
@@ -854,7 +858,7 @@ export interface DragOutcome {
   readonly smartSkip: SmartSkip | null;
   readonly mismatched: ReadonlyArray<RailMismatch>;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly noFit: NoFit | null;
 }
@@ -917,13 +921,13 @@ interface PreviewRun {
 interface DragRun extends PreviewRun {
   readonly route: DragRoute;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly replaces: Replacements;
 }
 
 export interface TrackPreviewSupport {
   readonly unsupported: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly piers: number;
 }
 
@@ -1823,6 +1827,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.liftedColor = colors.indexOfCode(LIFTED_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
+      name: (p) => this.pieceTitle(p),
       outline: (p) => this.framed[p] ?? null,
       bottomLdu: (p) => this.spanBottom[p] ?? 0,
       topLdu: (p) => this.spanTop[p] ?? 0,
@@ -1962,6 +1967,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return null;
     }
     return brush.color === this.colors.codeAt(part.color) ? null : brush.color;
+  }
+
+  brushColor(catalogIndex: number, ldraw: number): BrushColor {
+    if (ldraw === this.colors.codeAt(this.pieceByIndex(catalogIndex).color)) {
+      return { offered: true, color: null };
+    }
+    const offered = this.brushList.some(
+      (brush) => brush.color === ldraw && brush.pieces.includes(catalogIndex),
+    );
+    return offered ? { offered: true, color: ldraw } : { offered: false };
   }
 
   private colorIndexOf(part: KitPart, color: number | null): number {
@@ -3221,7 +3236,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     rise = 0,
     moving: ReadonlySet<number> = NO_PLACEMENTS,
     movingOwners: ReadonlySet<number> = NO_OWNERS,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const { field } = this.bandOf(yPlates, rise);
     const part = this.pieceByIndex(catalogIndex);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
@@ -3589,7 +3604,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
     takes: StudTakeProbe | null = null,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false, takes);
     if (block.studs) return TRACK_BLOCK;
     return block.field === null ? null : block.field.describe(block.id);
@@ -4291,7 +4306,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return plan.heights;
   }
 
-  crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null {
+  crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null {
     const start = this.ends[from];
     const placed = start ? layMoves(start, [move]).placed[0] : undefined;
     if (!start || !placed) throw new RangeError(`no open end ${from} to lay ${move.piece.id} on`);
@@ -4875,7 +4890,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private judgedPreview(support: TrackSupport, change: TrackChange): TrackPreviewSupport | null {
     let unsupported = 0;
-    let block: TrackBlockView | null = null;
+    let block: TrackBlock | null = null;
     let piers = 0;
     const heldOnTable: TrackPieceAt[] = [];
     for (const at of change.lay) {
@@ -5883,7 +5898,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     placement: Pose16,
     yPlates: number,
     replaces: ReadonlySet<number>,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     for (const { piece, placement: local } of pieces) {
       const pose = composePose16(placement, local);
       const block = this.pieceBlock(piece, pose, yPlates, 0, replaces);
@@ -6695,6 +6710,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         z: crossing.z,
       };
     });
+  }
+
+  private pieceTitle(index: number): string | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    return this.byCatalogIndex.get(layout.piece(index))?.piece.title ?? null;
+  }
+
+  blockerPiece(index: number): { readonly label: string; readonly box: WorldBox | null } | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    const part = this.byCatalogIndex.get(layout.piece(index));
+    if (!part) return null;
+    const label = part.piece.title;
+    if (layout.frame(index).id !== WORLD_TRACK_FRAME.id) return { label, box: null };
+    const placed = {
+      part,
+      placement: layout.pose(index),
+      yPlates: layout.yPlates(index),
+      rise: layout.rise(index),
+    };
+    return { label, box: partBox(placed) };
   }
 
   footprintAt(piece: number): TrackFootprint {

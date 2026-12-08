@@ -1,0 +1,49 @@
+import type { PlacementHandle } from "@brr/domain";
+import { PART_SUBJECT, type Subject } from "@brr/schema/outcome";
+import { placementSubject } from "./edit-outcome.ts";
+import { SUBJECT } from "./outcome-codes.ts";
+
+export const HELD_ID = "held";
+
+export interface SubjectModel {
+  readonly handle?: PlacementHandle;
+  readonly placeable: { readonly label: string };
+}
+
+export function heldSubject(name: string): Subject {
+  return { kind: SUBJECT.held, id: HELD_ID, name };
+}
+
+export function modelSubject({ handle, placeable }: SubjectModel): Subject {
+  return handle ? placementSubject(handle, placeable.label) : heldSubject(placeable.label);
+}
+
+export function trackPieceSubject(index: number, name: string | null): Subject {
+  const subject = { kind: SUBJECT.trackPiece, id: String(index) };
+  return name === null ? subject : { ...subject, name };
+}
+
+export function trainSubject(label: string): Subject {
+  return { kind: SUBJECT.train, id: label, name: label };
+}
+
+export function layerSubject(id: number, name: string): Subject {
+  return { kind: SUBJECT.layer, id: String(id), name };
+}
+
+export function partSubject(id: string, name: string): Subject {
+  return { kind: PART_SUBJECT, id, name };
+}
+
+export function oldPartSubject(id: string, name: string): Subject {
+  return { kind: SUBJECT.oldPart, id, name };
+}
+
+export function colourSubject(code: number, name: string): Subject {
+  return { kind: SUBJECT.colour, id: String(code), name };
+}
+
+export function sameSubject(a: Subject | undefined, b: Subject | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.kind === b.kind && a.id === b.id && a.name === b.name;
+}
