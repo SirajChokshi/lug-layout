@@ -4,12 +4,17 @@ import {
   type ImportContext,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import type {
+  BlueBrickBundle,
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   ImportInput,
   ImportJob,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   LibraryFilesSource,
   PlacementListener,
   RollingDiagnosticsRows,
@@ -38,13 +43,50 @@ export interface IModelImporter {
     lod?: BundleLod,
     onPlaced?: PlacementListener,
   ): Promise<ImportResult>;
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult>;
   rollingDiagnostics(
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  cancelImports(): void;
+}
+
+const STUDIO_FILE = /\.io$/iu;
+
+function recordedJob(recorded: RecordedIdentification | undefined): {
+  readonly recordedIdentification?: RecordedIdentification;
+} {
+  return recorded === undefined ? {} : { recordedIdentification: recorded };
+}
+
+const BLUEBRICK_LOD: BundleLod = "standard";
+
+export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBrickBundle> {
+  const [index, bricklinkParts] = await Promise.all([
+    loader.loadIndex(BLUEBRICK_LOD),
+    loader.loadBricklinkParts(BLUEBRICK_LOD),
+  ]);
+  return {
+    source: index.source,
+    colors: index.colors.map((color) => color.code),
+    omrModels: index.models.filter((model) => model.origin === "omr").map((model) => model.name),
+    bricklinkParts,
+    track: { trackCatalog: index.trackCatalog, trackShapes: index.trackShapes },
+  };
 }
 
 @injectable()
@@ -67,6 +109,30 @@ export class WorkerModelImporter implements IModelImporter {
   ): Promise<ImportResult> {
     const job = { ...(await this.job(fileName, lod)), text };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced);
+  }
+
+  async importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    if (STUDIO_FILE.test(fileName)) {
+      const [job, bricklinkParts] = await Promise.all([
+        this.job(fileName, lod),
+        this.loader.loadBricklinkParts(lod),
+      ]);
+      const input = { kind: "studio", job: { ...job, piece }, bytes, bricklinkParts } as const;
+      return this.request(lod, input, [bytes.buffer], undefined);
+    }
+    const job = {
+      ...(await this.job(fileName, lod)),
+      text: new TextDecoder().decode(bytes),
+      piece,
+      ...recordedJob(recorded),
+    };
+    return this.request(lod, { kind: "ldraw", job }, [], undefined);
   }
 
   async importStudio(
@@ -114,6 +180,30 @@ export class WorkerModelImporter implements IModelImporter {
       ...this.libraryFiles(context),
       input: { kind: "studio", job, bytes, bricklinkParts },
     });
+  }
+
+  async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    const [context, bundle] = await Promise.all([
+      this.loader.importContext(BLUEBRICK_LOD),
+      blueBrickBundle(this.loader),
+    ]);
+    return this.workers.blueBrickLayout({
+      ...(this.ldrawLibraryBaseUrl === null ? {} : { ldrawLibraryUrl: this.ldrawLibraryBaseUrl }),
+      ...this.libraryFiles(context),
+      bytes,
+      bundle,
+    });
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.workers.blueBrickParts({ bytes, targets });
+  }
+
+  cancelImports(): void {
+    this.workers.cancelImports();
   }
 
   async warmCompiler(): Promise<void> {

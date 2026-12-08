@@ -14,7 +14,9 @@ export default defineConfig({
   ...(process.env["CI"] ? { workers: 2 } : {}),
   retries: 0,
   forbidOnly: Boolean(process.env["CI"]),
-  reporter: process.env["CI"] ? [["list"], ["html", { open: "never" }]] : "list",
+  reporter: process.env["CI"]
+    ? [["list"], ["html", { open: "never" }], ["json", { outputFile: "test-results/report.json" }]]
+    : "list",
   outputDir: "test-results",
   use: {
     baseURL: BASE_URL,

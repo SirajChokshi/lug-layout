@@ -1,22 +1,16 @@
-import type { IEditor } from "@brr/client";
+import type { ChosenFile, IEditor, ImportedFiles } from "@brr/client";
 
-export const MODEL_FILE_ACCEPT = ".io,.ldr,.mpd";
-export const LAYOUT_FILE_ACCEPT = ".ldr,.mpd";
-const MODEL_FILE = /\.(?:io|ldr|mpd)$/iu;
+export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 
-export function modelFiles(files: Iterable<File>): File[] {
-  return [...files].filter((file) => MODEL_FILE.test(file.name));
+function chosenFiles(files: Iterable<File>): ChosenFile[] {
+  return [...files].map((file) => ({
+    name: file.name,
+    read: async () => new Uint8Array(await file.arrayBuffer()),
+  }));
 }
 
-export async function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<boolean> {
-  let imported = false;
-  for (const file of modelFiles(files)) {
-    imported = await editor.importModelFile({
-      name: file.name,
-      bytes: new Uint8Array(await file.arrayBuffer()),
-    });
-  }
-  return imported;
+export function importModelFiles(editor: IEditor, files: Iterable<File>): Promise<ImportedFiles> {
+  return editor.importModelFiles(chosenFiles(files));
 }
 
 export function carriesFiles(event: globalThis.DragEvent): boolean {

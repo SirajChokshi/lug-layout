@@ -2,6 +2,7 @@ import { CHUNK_LDU, STUD_LDU, ZETA16_ORDER, zeta16 } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { decode } from "../decode/index.ts";
 import {
+  CatalogRef,
   CREDITS_FILE,
   DEFAULT_WORLD_DOCUMENT,
   SUPER_CHUNK_CHUNKS,
@@ -11,9 +12,13 @@ import {
   canonicalJson,
   encodeTrackPosition,
   importRef,
+  importedSha256,
+  pieceOfRef,
+  pieceRef,
   readWorldArchive,
   readWorldFiles,
   referencedImports,
+  setCopyRef,
   shardEntry,
   superChunkOfTrack,
   worldShard,
@@ -126,8 +131,29 @@ describe("world schema", () => {
     );
   });
 
+  it("keeps a placement and a consist's carrier off the stud lattice at whole LDU unchanged", () => {
+    const offLattice = withPlacement({ x: 30, z: 65 });
+    const carried = withConsist({
+      track: {
+        on: "model",
+        ref: "omr:7936-1",
+        color: 0,
+        x: 30,
+        z: -5,
+        yPlates: 0,
+        rot: 0,
+        piece: 2,
+      },
+    });
+    const decodedShard = decode(WorldShardV1, offLattice);
+    const decodedManifest = decode(WorldManifestV1, carried);
+
+    expect(decodedShard.ok && canonicalJson(decodedShard.value)).toBe(canonicalJson(offLattice));
+    expect(decodedManifest.ok && canonicalJson(decodedManifest.value)).toBe(canonicalJson(carried));
+  });
+
   it.each([
-    ["an x off the 20-LDU lattice", withPlacement({ x: 30 }), "$.placements.0.x"],
+    ["an x between whole LDU", withPlacement({ x: 30.5 }), "$.placements.0.x"],
     ["a fractional height", withPlacement({ yPlates: 0.5 }), "$.placements.0.yPlates"],
     ["a non-quarter turn", withPlacement({ rot: 4 }), "$.placements.0.rot"],
     ["a placement outside its super-chunk", withPlacement({ x: 5120 }), "$.placements"],
@@ -205,13 +231,13 @@ describe("world schema", () => {
       "$.consists.0.coupled.0.ref",
     ],
     [
-      "a consist on a model off the lattice",
+      "a consist on a model between whole LDU",
       withConsist({
         track: {
           on: "model",
           ref: "omr:7936-1",
           color: 0,
-          x: 30,
+          x: 30.5,
           z: 0,
           yPlates: 0,
           rot: 0,
@@ -363,6 +389,49 @@ describe("world schema", () => {
       new Set([sha256, wagonSha256]),
     );
     expect(referencedImports(loaded.shards, [])).toEqual(new Set());
+  });
+
+  it("names a piece of an imported file, or of a palette set's take-out copy with the set it was copied from, with a ref the world saves, reads each ref back to the same piece of the same file, and refuses a copy that names no set", () => {
+    const sha256 = "c".repeat(64);
+    const refs = [
+      pieceRef(sha256, { keep: "s2", without: [] }),
+      pieceRef(sha256, { keep: "w", without: ["s2", "s1"] }),
+      pieceRef(sha256, { keep: "s2", without: [] }, "10264-1"),
+      setCopyRef(sha256, "2150-1"),
+    ];
+    const refused = [
+      `piece:s2.mine.${sha256}`,
+      `piece:s2.of.${sha256}`,
+      `piece:s2.of.10264-1.10264-1.${sha256}`,
+      `piece:s2.of.10264+1.${sha256}`,
+      `piece:.of.10264-1.${sha256}`,
+      `piece:s2.of.10264-1.${"z".repeat(64)}`,
+      `piece:s2.of.10264-1`,
+    ];
+
+    expect({
+      refs,
+      read: refs.map(pieceOfRef),
+      files: refs.map(importedSha256),
+      saved: refs.map((ref) => decode(CatalogRef, ref).ok),
+      refused: refused.map(pieceOfRef),
+    }).toEqual({
+      refs: [
+        `piece:s2.${sha256}`,
+        `piece:w-s1-s2.${sha256}`,
+        `piece:s2.of.10264-1.${sha256}`,
+        `piece:w.of.2150-1.${sha256}`,
+      ],
+      read: [
+        { sha256, keep: "s2", without: [], copyOf: null },
+        { sha256, keep: "w", without: ["s1", "s2"], copyOf: null },
+        { sha256, keep: "s2", without: [], copyOf: "10264-1" },
+        { sha256, keep: "w", without: [], copyOf: "2150-1" },
+      ],
+      files: [sha256, sha256, sha256, sha256],
+      saved: [true, true, true, true],
+      refused: refused.map(() => null),
+    });
   });
 
   it("writes the same bytes whatever order the placements arrive in", () => {

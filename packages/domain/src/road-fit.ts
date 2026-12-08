@@ -2,7 +2,7 @@ const MEMO_SHIFT = 12;
 const MEMO_SLOTS = 1 << MEMO_SHIFT;
 const MEMO_MASK = MEMO_SLOTS - 1;
 
-export const UNKNOWN_FIT = 0;
+const UNKNOWN_FIT = 0;
 export const COMPLETE_FIT = 1;
 export const CLASHED_FIT = 2;
 

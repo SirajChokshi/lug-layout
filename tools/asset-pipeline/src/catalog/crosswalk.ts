@@ -3,6 +3,7 @@ import {
   type CrosswalkColor,
   type CrosswalkFile,
   type CrosswalkPart,
+  type CrosswalkSheetColor,
   type CrosswalkSourcePin,
   type RebrickableVia,
   type RejectedAssemblyIds,
@@ -19,6 +20,8 @@ const VARIANT_LETTER = /^[a-z]$/u;
 const MIN_AGREEING_VARIANTS = 2;
 const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
+const LDRAW_KEYWORD_VIA = "ldraw-keyword";
+const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
 
 export interface ApiPart {
   readonly r: string;
@@ -53,6 +56,8 @@ export interface CrosswalkInputs {
   readonly apiColors: ReadonlyArray<ApiColor>;
   readonly rebrickableParts: ReadonlySet<string>;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly stickers: ReadonlySet<string>;
+  readonly inventoryColors: ReadonlyMap<string, ReadonlyMap<number, number>>;
   readonly ldrawColors: ReadonlyArray<{ readonly code: number; readonly name: string }>;
 }
 
@@ -364,19 +369,46 @@ class PartResolver {
     const bricklinkAlternatives = sortedUnique(bricklinkCandidates).filter(
       (other) => other !== bricklink,
     );
+    const via: CrosswalkPart["via"] = {
+      rebrickable: found?.via ?? null,
+      bricklink:
+        bricklink === null ? null : apiBrickLink.length > 0 ? "rebrickable-api" : "ldraw-keyword",
+    };
     return {
       rebrickable,
       bricklink,
-      via: {
-        rebrickable: found?.via ?? null,
-        bricklink:
-          bricklink === null ? null : apiBrickLink.length > 0 ? "rebrickable-api" : "ldraw-keyword",
-      },
+      via,
       ...(rebrickableAlternatives.length > 0 ? { rebrickableAlternatives } : {}),
       ...(bricklinkAlternatives.length > 0 ? { bricklinkAlternatives } : {}),
       ...rejections.summary(),
       ...this.components(id, rebrickable, bricklink),
+      ...(this.namesItsSheet(id, via, rebrickable, bricklink)
+        ? { stickerSheet: true as const }
+        : {}),
+      ...(this.isUnsoldSticker(id, rebrickable, bricklink) ? { notSoldAlone: true as const } : {}),
     };
+  }
+
+  private isUnsoldSticker(
+    id: string,
+    rebrickable: string | null,
+    bricklink: string | null,
+  ): boolean {
+    return this.inputs.stickers.has(id) && rebrickable === null && bricklink === null;
+  }
+
+  private namesItsSheet(
+    id: string,
+    via: CrosswalkPart["via"],
+    rebrickable: string | null,
+    bricklink: string | null,
+  ): boolean {
+    if (!this.inputs.stickers.has(id)) return false;
+    const bothFromItsKeywords =
+      via.rebrickable === LDRAW_KEYWORD_VIA && via.bricklink === LDRAW_KEYWORD_VIA;
+    const onlyBrickLinksSheet =
+      rebrickable === null && bricklink !== null && BRICKLINK_STICKER_SHEET.test(bricklink);
+    return bothFromItsKeywords || onlyBrickLinksSheet;
   }
 
   private components(
@@ -512,6 +544,29 @@ function reverseBrickLinkColors(colors: Record<string, CrosswalkColor>): Record<
   );
 }
 
+function sheetColor(
+  parts: ReadonlyArray<CrosswalkPart>,
+  inputs: CrosswalkInputs,
+): CrosswalkSheetColor | null {
+  const sheets = new Set(
+    parts.flatMap((part) =>
+      part.stickerSheet === true && part.rebrickable !== null ? [part.rebrickable] : [],
+    ),
+  );
+  const lines = new Map<number, number>();
+  for (const sheet of sheets) {
+    for (const [color, count] of inputs.inventoryColors.get(sheet) ?? []) {
+      lines.set(color, (lines.get(color) ?? 0) + count);
+    }
+  }
+  const [mostListed] = [...lines].toSorted(([a, many], [b, more]) => more - many || a - b);
+  if (mostListed === undefined) return null;
+  const [rebrickable] = mostListed;
+  const color = inputs.apiColors.find((candidate) => candidate.id === rebrickable);
+  const bricklink = color ? sortedUnique(colorIds(color, BRICKLINK_KEYWORD)) : [];
+  return { rebrickable, bricklink: bricklink.length === 1 ? (bricklink[0] ?? null) : null };
+}
+
 export function deriveCrosswalk(
   inputs: CrosswalkInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
@@ -530,12 +585,25 @@ export function deriveCrosswalk(
         part.bricklink !== null ||
         part.components !== undefined ||
         part.rebrickableAlternatives !== undefined ||
-        part.rejectedAssemblyIds !== undefined;
+        part.rejectedAssemblyIds !== undefined ||
+        part.notSoldAlone !== undefined;
       return listed ? [[LDRAW_NAMESPACE + id, part] as const] : [];
     }),
   );
   const colors = deriveColors(inputs);
   const reverse = reverseBrickLinkParts(inputs, assemblyIds);
+  const stickerSheetColor = sheetColor(Object.values(parts), inputs);
+  const sheets = Object.values(parts).filter((part) => part.stickerSheet === true).length;
+  if (
+    sheets > 0 &&
+    (stickerSheetColor === null ||
+      stickerSheetColor.rebrickable === null ||
+      stickerSheetColor.bricklink === null)
+  ) {
+    throw new Error(
+      `${sheets} parts are marked as sticker sheets, but the pinned inventories give no sheet colour for ${stickerSheetColor === null ? "either catalog" : stickerSheetColor.rebrickable === null ? "Rebrickable" : "BrickLink"}`,
+    );
+  }
   return {
     format: CROSSWALK_FORMAT,
     sources,
@@ -544,5 +612,6 @@ export function deriveCrosswalk(
     bricklinkParts: reverse.candidates,
     bricklinkPartVariants: reverse.variants,
     bricklinkColors: reverseBrickLinkColors(colors),
+    ...(stickerSheetColor ? { stickerSheetColor } : {}),
   };
 }

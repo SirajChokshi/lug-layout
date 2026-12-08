@@ -1,0 +1,26 @@
+{
+  "reply": {
+    "blobs": {"visibleBits":[0,4]},
+    "cover": {"cells":null,"coveredStuds":0,"keptOpenBelow":0,"studs":1},
+    "instances": 1,
+    "lattice": null,
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "status": "baked"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "bake",
+      "seatOffset": [-0.25,0.0],
+      "shard": {"from":0,"of":2,"to":1,"visibilityOnly":true},
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "translucentColors": [36,47],
+      "unofficialAllowlist": [],
+      "vehicles": null
+    },
+    "segments": {"drawn":[89,1],"source":[0,89]}
+  }
+}

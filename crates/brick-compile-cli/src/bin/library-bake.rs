@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
-use brick_compile::cover::PartSolid;
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::record::BakeRecord;
 use brick_compile::vehicle::part_bounds;
-use brick_compile::{compile_part, CompileOptions, Lod, TechnicPrimitives};
+use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::{library_parts, strings, DirectoryLibrary, PART_EXTENSION};
+use brick_extract::TechnicPrimitives;
+use brick_ldraw::Lod;
+use brick_solid::cover::PartSolid;
 use serde_json::{json, Value};
 
 const PART_ID_PREFIX: &str = "ldraw:";
@@ -94,7 +96,7 @@ fn bake_part(
         .encode()
         .map_err(|e| format!("{reference}: {e}"))?;
     let rebuilt = BakeRecord::decode(&record)
-        .and_then(|decoded| PartSolid::from_record(&decoded))
+        .and_then(|decoded| decoded.part_solid())
         .map_err(|e| format!("{reference}: {e}"))?;
     if !rebuilt.same_bits(&PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds)) {
         return Err(format!(

@@ -11,7 +11,7 @@ import {
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
 } from "@brr/client";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -72,6 +72,7 @@ function renderPanel(container: Container, held: HeldItemView | null = null): vo
       camera: container.get(EDITOR_CAMERA),
       editor: container.get(EDITOR),
       drawing: false,
+      drawingAisles: false,
       held,
       fillGridStuds: 8,
       plans: container.get(PLAN_SERVICE),
@@ -255,6 +256,43 @@ it("renames the plan in place on Enter or blur, and keeps its name on Escape or 
   ]);
 });
 
+function addTableHint(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.textContent;
+}
+
+it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+  });
+  renderPanel(container);
+  const tables = () => plans.plans()[0]?.footprint.tables.length;
+  const before = { hint: addTableHint(), tables: tables() };
+  fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+  const pressed = { hint: addTableHint(), tables: tables() };
+  act(() => {
+    plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 640 });
+  });
+
+  expect({ before, pressed, drawn: { hint: addTableHint(), tables: tables() } }).toEqual({
+    before: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 1,
+    },
+    pressed: {
+      hint: "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).",
+      tables: 1,
+    },
+    drawn: {
+      hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+      tables: 2,
+    },
+  });
+});
+
 it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -334,6 +372,50 @@ it("names the plan picker that appears once there are two plans", () => {
   ).toEqual(plans.plans().map((plan) => plan.name));
 });
 
+it("turns an issue about a table, room, obstacle or aisle into a button that focuses that item's group, and leaves an issue about the plan's own fields as text", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "aisles", {
+    name: "Crew",
+    rect: { x: 0, z: 0, width: 400, depth: 400 },
+    side: "crew",
+  });
+  const flat = { x: 0, z: 0, width: 0, depth: 400 };
+  plans.addVenueItem(planId, "obstacles", {
+    name: "Pillar",
+    rect: flat,
+    kind: UNSTATED_OBSTACLE_KIND,
+  });
+  plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
+  plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
+  renderPanel(container);
+  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const focusedBy = (message: string) => {
+    fireEvent.click(within(checks).getByRole("button", { name: message }));
+    return document.activeElement?.getAttribute("aria-labelledby")
+      ? document.getElementById(document.activeElement.getAttribute("aria-labelledby") ?? "")
+          ?.textContent
+      : null;
+  };
+
+  expect({
+    table: focusedBy('Error Table "Table 1" is not inside the room.'),
+    aisle: focusedBy('Error Aisle "Crew" is not inside the room.'),
+    obstacle: focusedBy('Error Obstacle "Pillar" has no area.'),
+    room: focusedBy('Error Room "Annex" has no area.'),
+    reachLimit: within(checks).queryByRole("button", {
+      name: "Error The reach limit must be zero or more whole mm.",
+    }),
+  }).toEqual({
+    table: "1 · Table 1",
+    aisle: "Crew",
+    obstacle: "Pillar",
+    room: "Annex",
+    reachLimit: null,
+  });
+});
+
 it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 open, and opens a folded one on demand", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -359,6 +441,35 @@ it("folds a plan list of more than 8 behind its count, keeps a list of up to 8 o
     folded: { widths: 0, aisles: 8 },
     opened: 9,
   });
+});
+
+it("opens a folded list of tables to focus the one an issue names", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  for (let i = 0; i < 8; i += 1) {
+    plans.addTable(planId, {
+      name: `Table ${i + 2}`,
+      rect: { x: 0, z: 0, width: 400, depth: 400 },
+      heightMm: 750,
+    });
+  }
+  plans.updatePlan(planId, { roomWidthMm: 100 });
+  renderPanel(container);
+  const folded = shownFields("spinbutton", "Width in studs");
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+      name: 'Error Table "Table 9" is not inside the room.',
+    }),
+  );
+
+  await waitFor(() => expect(document.activeElement?.getAttribute("data-table")).not.toBeNull());
+  expect({
+    folded,
+    focused: document.getElementById(document.activeElement?.getAttribute("aria-labelledby") ?? "")
+      ?.textContent,
+    opened: shownFields("spinbutton", "Width in studs"),
+  }).toEqual({ folded: 0, focused: "9 · Table 9", opened: 9 });
 });
 
 it("repeats a changed verdict line as polite status once it has held for a second, and not before", () => {

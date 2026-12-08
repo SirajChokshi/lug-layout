@@ -1,12 +1,17 @@
 import {
+  blueBrickParts,
   layoutParts,
   transferablesOf,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartsRequest,
+  type FlushBakesRequest,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
+  type ThumbnailRequest,
   type UseCompilerRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
@@ -15,9 +20,12 @@ import { inject, injectable } from "inversify";
 import { serveBakes } from "./bake-helper-host.ts";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import type { IHeldWrites } from "./held-writes.ts";
 import type { IImportWorkerService } from "./import-worker-service.ts";
+import { thumbnailDataUrl } from "./thumbnail-png.ts";
 import {
   BAKE_HELPER_REGISTRY,
+  BAKE_WRITES,
   COMPILER_LOADER,
   IMPORT_PORT,
   IMPORT_WORKER_SERVICE,
@@ -34,10 +42,11 @@ function failureOf(error: unknown): FailedReply {
     };
   }
   if (error instanceof PartLibraryUnserved) {
+    const status = error.status === null ? {} : { status: error.status };
     return {
       kind: "failed",
       message: error.message,
-      libraryFailure: { kind: "unserved", part: error.part },
+      libraryFailure: { kind: "unserved", part: error.part, ...status },
     };
   }
   return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
@@ -51,7 +60,11 @@ export class ImportWorkerHost {
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
     | StudioSourceRequest
+    | BlueBrickLayoutRequest
+    | BlueBrickPartsRequest
+    | ThumbnailRequest
     | UseCompilerRequest
+    | FlushBakesRequest
     | BakeHelperHandoff
   >;
 
@@ -60,6 +73,7 @@ export class ImportWorkerHost {
     @inject(IMPORT_WORKER_SERVICE) private readonly service: IImportWorkerService,
     @inject(BAKE_HELPER_REGISTRY) private readonly bakeHelpers: IBakeHelperRegistry,
     @inject(COMPILER_LOADER) private readonly compilers: ICompilerLoader,
+    @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {
     this.endpoint = new RpcEndpoint(port, IMPORT_PROTOCOL);
   }
@@ -93,9 +107,30 @@ export class ImportWorkerHost {
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
+        case "blueBrickLayout":
+          this.service.blueBrickLayout(message).then(
+            (layout) => this.endpoint.reply(id, { kind: "blueBrickLayout", layout }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "blueBrickParts":
+          this.compilers
+            .load()
+            .then(({ compiler }) => blueBrickParts(compiler, message.bytes, message.targets))
+            .then(
+              (placements) => this.endpoint.reply(id, { kind: "blueBrickParts", placements }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
         case "studioSource":
           this.service.studioSource(message).then(
             (source) => this.endpoint.reply(id, { kind: "studioSource", source }),
+            (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+          );
+          return;
+        case "thumbnail":
+          thumbnailDataUrl(message).then(
+            (url) => this.endpoint.reply(id, { kind: "thumbnail", url }),
             (error: unknown) => this.endpoint.reply(id, failureOf(error)),
           );
           return;
@@ -106,7 +141,10 @@ export class ImportWorkerHost {
           this.bakeHelpers.use(message.ports);
           return;
         case "serveBakes":
-          serveBakes(message.port, () => this.compilers.load().then(({ compiler }) => compiler));
+          serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "flushBakes":
+          void this.bakeWrites.flush();
           return;
         default: {
           const unhandled: never = message;

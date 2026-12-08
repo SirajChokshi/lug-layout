@@ -54,6 +54,7 @@ import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { SparseConnectorFinder } from "./sparse-connector-finder.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
+import { TrackNetwork } from "../track/track-network.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -1063,6 +1064,40 @@ describe("ConnectionSolver with sparse connectors", () => {
     expect(candidates.votes[0]).toBe(0);
   });
 
+  it("answers a model's pins the same, lattice proposals included, whether it was queried before or after a neighbour's insert registered the holes' class, sparse alone and with every family", () => {
+    const probe = window(pose(-NEIGHBOUR_WIDTH_LDU + STUD_LDU, 0, 0), 2, 1);
+    const answersFor = (solver: ConnectionSolver, pins: ModelConnectors) => {
+      const ranked = new CandidatePoses();
+      solver.rank(pins, probe, ranked);
+      return {
+        lattice: proposedOnLattice(solver, pins, probe),
+        rankedTop: [ranked.x[0], ranked.z[0], ranked.votes[0]],
+        mates: matesAt(solver, pins, pose(-NEIGHBOUR_WIDTH_LDU, 0, 0)),
+      };
+    };
+    const orders = [sparseOnly, allFamilies].map((make) => {
+      const pins = single(edgePins());
+      const holes = single(edgeHoles());
+      const holesFirst = make();
+      holesFirst.insert(holes, pose(0, 0, 0), 1);
+      const pinsFirst = make();
+      pinsFirst.rank(pins, probe, new CandidatePoses());
+      proposedOnLattice(pinsFirst, pins, probe);
+      pinsFirst.insert(holes, pose(0, 0, 0), 1);
+      return { holesFirst: answersFor(holesFirst, pins), pinsFirst: answersFor(pinsFirst, pins) };
+    });
+
+    const holesFirstAnswer = {
+      lattice: [[-NEIGHBOUR_WIDTH_LDU, 0, 0, 0]],
+      rankedTop: [-NEIGHBOUR_WIDTH_LDU, 0, EDGE_ROWS.length],
+      mates: EDGE_ROWS.length,
+    };
+    expect(orders).toEqual([
+      { holesFirst: holesFirstAnswer, pinsFirst: holesFirstAnswer },
+      { holesFirst: holesFirstAnswer, pinsFirst: holesFirstAnswer },
+    ]);
+  });
+
   it("never mates or proposes sparse connectors that point the same way or sit off whole plates", () => {
     const solver = allFamilies();
     solver.insert(single(edgeHoles()), pose(0, 0, 0), 22);
@@ -2041,7 +2076,7 @@ describe("ConnectionSolver with track ends", () => {
   });
 
   it("joins track ends exactly where their ℤ[ζ₁₆] poses meet, including off-lattice curve ends", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const curveExit = [0, 0, 0, 40, -40, 0, 0, 0];
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end(curveExit, 2)]),
@@ -2089,7 +2124,7 @@ describe("ConnectionSolver with track ends", () => {
       );
     const randomPose = (): LatticePose =>
       pose((next(7) - 3) * STUD_LDU, (next(7) - 3) * STUD_LDU, next(2), next(4) as QuarterTurn);
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const placed: TrackEnd[] = [];
     for (let m = 0; m < 40; m++) {
       const local = [randomEnd(), randomEnd()];
@@ -2246,7 +2281,7 @@ describe("ConnectionSolver mate partners", () => {
     const solver = new ConnectionSolver([
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
-      new TrackEndFinder(),
+      new TrackEndFinder(new TrackNetwork()),
     ]);
     const holes = single(edgeHoles());
     const elsewhere = 40 * STUD_LDU;
@@ -2330,7 +2365,7 @@ describe("ConnectionSolver mate partners", () => {
   });
 
   it("joins a held track piece to the placed piece whose end it meets, and not to another placed piece", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder()]);
+    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
     const laid = trackModel([{ ...end([10, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 }]);
     solver.insert(laid, pose(0, 0, 0), 28);
     solver.insert(laid, pose(0, 40 * STUD_LDU, 0), 29);
@@ -3161,7 +3196,7 @@ function solverOfThreeFamilies(): ConnectionSolver {
   return new ConnectionSolver([
     new LatticeStudFinder(mating),
     new SparseConnectorFinder(mating),
-    new TrackEndFinder(),
+    new TrackEndFinder(new TrackNetwork()),
   ]);
 }
 

@@ -1,8 +1,9 @@
-import table from "./wire-constants.json" with { type: "json" };
+import wire from "../../../../crates/brick-compile-wasm/constants.json" with { type: "json" };
+import brickConnect from "../../../../crates/brick-connect/constants.json" with { type: "json" };
+import brickMath from "../../../../crates/brick-math/constants.json" with { type: "json" };
 
 type ReadonlyTable<T> = { readonly [K in keyof T]: ReadonlyTable<T[K]> };
 
-export const COMPILER_WIRE: ReadonlyTable<typeof table> = table;
+const table = { ...brickMath, ...brickConnect, ...wire };
 
-export type FaceSegmentField = keyof typeof table.faceSegment;
-export type CompilerBlobName = keyof typeof table.blob;
+export const COMPILER_WIRE: ReadonlyTable<typeof table> = table;

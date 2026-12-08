@@ -9,6 +9,7 @@ import {
   BundleLod,
   type BundleIndex,
   type BundleManifest,
+  type AuthoredIdentification,
   type BundleModelEntry,
   type CatalogPart,
   type BundleSource,
@@ -91,6 +92,7 @@ export interface ModelRecord {
   readonly entry: BundleModelEntry;
   readonly model: PartModel;
   readonly parts: ReadonlyArray<PartShapeRecord>;
+  readonly identification: AuthoredIdentification | null;
 }
 
 export type FetchPriority = "high" | "low";
@@ -99,7 +101,7 @@ export interface StudPrimitiveAsset {
   readonly mesh: MeshArrays;
 }
 
-export interface ModelVoxels {
+interface ModelVoxels {
   readonly origin: Vec3;
   readonly cellLdu: Vec3;
   readonly dims: Vec3;
@@ -118,7 +120,10 @@ export interface PartModelLattice {
   readonly aabbMin: Vec3;
   readonly aabbMax: Vec3;
   readonly framed: boolean;
+  readonly seatOffset: readonly [number, number];
 }
+
+export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
 
 export { EMPTY_COLUMN } from "@brr/schema/bundle";
 
@@ -149,11 +154,12 @@ export interface ModelStudCover {
   readonly visibleBits: Uint32Array;
 }
 
-export interface PartModelSubmodels {
+interface PartModelSubmodels {
   readonly count: number;
   readonly parent: Int32Array;
   readonly matrices: Float64Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export interface PartModel {
@@ -180,13 +186,20 @@ export type PartVehicle = Omit<ModelVehicle, "body" | "bogies"> & {
 
 export type PartBundle = Pick<
   BundleManifest,
-  "bundleVersion" | "colors" | "credits" | "models" | "trackCatalog" | "trackShapes" | "tablePlane"
+  | "bundleVersion"
+  | "colors"
+  | "credits"
+  | "models"
+  | "trackCatalog"
+  | "trackBrushes"
+  | "trackShapes"
+  | "tablePlane"
 > & {
   readonly parts: ReadonlyArray<PartAsset>;
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 };
 
-export type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
+type FilterablePart = Pick<ManifestPart, "id" | "role" | "displayColor">;
 
 export type PartFilter = (part: FilterablePart) => boolean;
 
@@ -209,6 +222,7 @@ export interface ImportTrackRail {
 
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
+  readonly contactColors: ReadonlyArray<number>;
   readonly rails: ReadonlyArray<ImportTrackRail>;
   readonly railwayWheelsets: ReadonlyArray<{
     readonly reference: string;
@@ -245,19 +259,21 @@ export interface CompiledPartGlb {
   readonly glb: Uint8Array;
 }
 
-export interface CatalogPartComponent {
+interface CatalogPartComponent {
   readonly part: string;
   readonly color: number;
 }
 
-export interface CatalogPartIds {
+interface CatalogPartIds {
   readonly rebrickable: string | null;
   readonly bricklink: string | null;
   readonly bricklinkFromKeywordOnly?: boolean;
   readonly components?: ReadonlyArray<CatalogPartComponent>;
+  readonly stickerSheet?: boolean;
+  readonly notSoldAlone?: boolean;
 }
 
-export interface CatalogColorIds {
+interface CatalogColorIds {
   readonly rebrickable: number | null;
   readonly bricklink: number | null;
 }
@@ -266,6 +282,7 @@ export interface CatalogCrosswalk {
   readonly parts: ReadonlyMap<string, CatalogPartIds>;
   readonly colors: ReadonlyMap<number, CatalogColorIds>;
   readonly thirdParty: ReadonlyMap<string, string>;
+  readonly stickerSheetColor?: CatalogColorIds;
 }
 
 export type BricklinkPartCandidates = Readonly<Record<string, ReadonlyArray<string>>>;
@@ -274,7 +291,10 @@ export interface IPartBundleLoader {
   loadManifestFile(): Promise<string>;
   loadIndex(lod: BundleLod): Promise<BundleIndex>;
   loadStudPrimitives(lod: BundleLod): Promise<ReadonlyArray<StudPrimitiveAsset>>;
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord>;
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>>;
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord>;
   loadPartMesh(lod: BundleLod, file: string, priority: FetchPriority): Promise<PartMesh>;
   setPartMeshPriority(lod: BundleLod, file: string, priority: FetchPriority): void;
