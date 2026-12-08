@@ -66,19 +66,21 @@ const HEADLESS: BackendInfo = {
   look: NO_LOOK,
   shadows: false,
 };
-const REFUSED: GhostVerdict = { tone: "refused", hit: null, precise: true };
+const REFUSED: GhostVerdict = { tone: "refused", hit: null, blockers: [], precise: true };
 const REFUSED_ON_THE_PLACED_WALL: GhostVerdict = {
   tone: "refused",
   hit: { minX: 120, minY: 0, minZ: -20, maxX: 160, maxY: 72, maxZ: 20 },
+  blockers: [],
   precise: true,
 };
 const REFUSED_ON_A_SIXTEENTHS_BAND_OF_THE_PLACED_WALL: GhostVerdict = {
   tone: "refused",
   hit: { minX: 140, minY: 0.5, minZ: 0, maxX: 160, maxY: 9, maxZ: 20 },
+  blockers: [],
   precise: true,
 };
-const WARNS: GhostVerdict = { tone: "warns", hit: null, precise: true };
-const FITS: GhostVerdict = { tone: "fits", hit: null, precise: false };
+const WARNS: GhostVerdict = { tone: "warns", hit: null, blockers: [], precise: true };
+const FITS: GhostVerdict = { tone: "fits", hit: null, blockers: [], precise: false };
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {

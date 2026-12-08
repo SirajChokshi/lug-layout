@@ -6,9 +6,11 @@ import { mainThreadModules } from "../client.module.ts";
 import { HeldTrackTurn, type HeldTrackPose } from "../connect/held-track-turn.ts";
 import { modelTrackEnds } from "../connect/model-track-ends.ts";
 import { catalogPieceOf, instancesAt } from "../connect/track-instances.test-support.ts";
+import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 
 const STRAIGHT = "ldraw:74746";
 const PELL_NUMERATOR = 14_398_739_476_117_879n;
@@ -59,5 +61,12 @@ it("checks a held straight against a laid straight whose ends sit on a Pell conv
     pellPastExactNumbers: PELL_DENOMINATOR > BigInt(ZETA16_EXACT_NUMBER_BOUND),
     heldOnIt: drawing.modelBlocker(noSolids, heldAt(0), NO_PLACEMENTS, NO_PLACEMENTS),
     heldAway: drawing.modelBlocker(noSolids, heldAt(FAR_STUDS), NO_PLACEMENTS, NO_PLACEMENTS),
-  }).toEqual({ pellPastExactNumbers: true, heldOnIt: { kind: "track" }, heldAway: null });
+  }).toEqual({
+    pellPastExactNumbers: true,
+    heldOnIt: {
+      code: TRACK_REASON.crossesPiece,
+      subjects: [trackPieceSubject(0, "Train Track 9V Straight")],
+    },
+    heldAway: null,
+  });
 });
