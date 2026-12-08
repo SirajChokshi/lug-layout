@@ -106,8 +106,9 @@ export class ConnectionSolver {
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
     const { kernel, handle, keys } = this.engine;
+    const key = keys.keyOf(model);
     this.withdrawal.restore();
-    kernel.solverInsert(handle, keys.keyOf(model), pose, owner);
+    kernel.solverInsert(handle, key, pose, owner);
     for (let p = 0; p < this.plugins.length; p++) this.plugins[p]?.insert(model, pose, owner);
   }
 
@@ -149,15 +150,16 @@ export class ConnectionSolver {
     try {
       afresh = kernel.solverWithdraw(handle, placements, count, keys);
     } catch (error) {
+      kernel.solverRestore(handle);
       this.withdrawal.restore();
       throw error;
     }
-    if (afresh) {
-      this.withdrawal.restore();
-      this.withdrawal.withdraw(placements, count);
-    }
-    this.withdrawal.owed = false;
     try {
+      if (afresh) {
+        this.withdrawal.restore();
+        this.withdrawal.withdraw(placements, count);
+      }
+      this.withdrawal.owed = false;
       return during();
     } finally {
       kernel.solverWithdrawn(handle);
@@ -175,8 +177,8 @@ export class ConnectionSolver {
   rank(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
     checkWindow(window);
     const { kernel, handle, keys } = this.engine;
-    this.withdrawal.restore();
     const key = keys.keyOf(model);
+    this.withdrawal.restore();
     const plugged = this.plugins.length > 0;
     if (plugged) {
       out.clear();
@@ -219,8 +221,8 @@ export class ConnectionSolver {
       progress.started = true;
     }
     if (progress.finder < this.families.length) {
-      this.withdrawal.restore();
       const key = keys.keyOf(model);
+      this.withdrawal.restore();
       kernel.solverProposeFrom(handle, key, window, progress, slotBudget, out);
       if (progress.finder < this.families.length) return false;
     } else {
@@ -261,8 +263,8 @@ export class ConnectionSolver {
   ): boolean {
     checkPose(pose);
     const { kernel, handle, keys } = this.engine;
-    this.withdrawal.restore();
     const key = keys.keyOf(model);
+    this.withdrawal.restore();
     if (kernel.solverJoins(handle, key, pose, instance, partner, partnerInstance)) return true;
     for (let p = 0; p < this.plugins.length; p++) {
       if (this.plugins[p]?.joinsPart(model, pose, instance, partner, partnerInstance)) return true;
@@ -284,8 +286,9 @@ export class ConnectionSolver {
   private counted(model: ModelConnectors, pose: LatticePose, which: number): number {
     checkPose(pose);
     const { kernel, handle, keys } = this.engine;
+    const key = keys.keyOf(model);
     this.withdrawal.restore();
-    const votes = kernel.solverVotes(handle, keys.keyOf(model), pose, which);
+    const votes = kernel.solverVotes(handle, key, pose, which);
     return which === SOLVER_VOTES.dense ? votes : votes + this.pluginVotes(model, pose);
   }
 
@@ -300,8 +303,9 @@ export class ConnectionSolver {
     const { kernel, handle, keys } = this.engine;
     out.clear();
     if (which < this.families.length) {
+      const key = keys.keyOf(model);
       this.withdrawal.restore();
-      const rows = kernel.solverMates(handle, keys.keyOf(model), pose, which);
+      const rows = kernel.solverMates(handle, key, pose, which);
       const view = kernel.rows(rows * SOLVER_MATE_WORDS);
       for (let r = 0; r < rows; r++) this.push(model, view, r * SOLVER_MATE_WORDS, out);
     } else {

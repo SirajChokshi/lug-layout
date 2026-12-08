@@ -15,14 +15,11 @@ function samePose(a: LatticePose, b: LatticePose): boolean {
 
 export class PluginWithdrawal {
   owed = false;
+  count = 0;
   private readonly owners: number[] = [];
   private readonly placed: Placed[] = [];
 
   constructor(private readonly plugins: ReadonlyArray<PluginMateFinder>) {}
-
-  get count(): number {
-    return this.owners.length;
-  }
 
   withdraw(placements: ReadonlyArray<WithdrawnPlacement>, count: number): void {
     this.drop();
@@ -33,39 +30,50 @@ export class PluginWithdrawal {
       const { model, pose } = entry[1];
       for (let p = 0; p < this.plugins.length; p++)
         this.plugins[p]?.withdraw(model, pose, entry[0]);
-      this.owners.push(entry[0]);
-      this.placed.push(entry[1]);
+    }
+    for (let k = 0; k < count; k++) {
+      const entry = placements[k];
+      if (!entry) continue;
+      this.owners[this.count] = entry[0];
+      this.placed[this.count] = entry[1];
+      this.count++;
     }
   }
 
   drop(): void {
     this.owed = false;
+    this.count = 0;
     this.owners.length = 0;
     this.placed.length = 0;
   }
 
   forget(owner: number, model: ModelConnectors, pose: LatticePose): void {
-    for (let k = 0; k < this.owners.length; k++) {
+    for (let k = 0; k < this.count; k++) {
       const placed = this.placed[k];
       if (this.owners[k] !== owner || placed?.model !== model || !samePose(placed.pose, pose)) {
         continue;
       }
       this.owners.splice(k, 1);
       this.placed.splice(k, 1);
-      this.owed = this.owners.length > 0;
+      this.count--;
+      this.owed = this.count > 0;
       return;
     }
   }
 
   restore(): void {
     if (!this.owed) return;
-    for (let k = 0; k < this.owners.length; k++) {
+    const count = this.count;
+    this.owed = false;
+    this.count = 0;
+    for (let k = 0; k < count; k++) {
       const placed = this.placed[k];
       if (!placed) continue;
       for (let p = 0; p < this.plugins.length; p++) {
         this.plugins[p]?.insert(placed.model, placed.pose, this.owners[k] ?? 0);
       }
     }
-    this.drop();
+    this.owners.length = 0;
+    this.placed.length = 0;
   }
 }
