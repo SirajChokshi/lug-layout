@@ -25722,6 +25722,77 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     });
   }, 120_000);
 
+  const behindAWaitingPaste = async (behind: "pick" | "paste") => {
+    const { editor, backend, file, gate } = await sidingBesideWithheldRun(
+      ARCH_SIDING,
+      archSidingFile(),
+    );
+    const state = () => {
+      const { poses, joins, refusal, undoDepth } = groupOutcome(editor);
+      return { poses, joins, refusal, undoDepth };
+    };
+    await placer(editor, backend)(file, 0, FAR_Z);
+    const before = state();
+    selectAt(editor, backend, 0, FAR_Z);
+    editor.copySelection();
+    editor.pasteClipboard();
+    backend.aim(STUD, STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    if (behind === "pick") editor.chooseItem(file);
+    else editor.pasteClipboard();
+    backend.aim(0, -FAR_Z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    return { editor, file, gate, before, state };
+  };
+
+  it("lands a paste waiting at its join for that shape first, then the library pick and click or the second paste and click made behind it, once the shape arrives", async () => {
+    for (const behind of ["pick", "paste"] as const) {
+      const { editor, file, gate, before, state } = await behindAWaitingPaste(behind);
+      const meanwhile = state();
+      gate.open();
+      await vi.waitFor(() => expect(state().undoDepth).toBe(before.undoDepth + 2), {
+        timeout: SHAPE_ARRIVES_MS,
+      });
+      const landed = state();
+      editor.undo(0);
+
+      expect({ behind, meanwhile }).toEqual({
+        behind,
+        meanwhile: { ...before, refusal: WAITING_FOR_STRAIGHT },
+      });
+      expect({ behind, landed }).toEqual({
+        behind,
+        landed: {
+          poses: [...before.poses, sidingAtJoin(file), `${file} 0 ${-FAR_Z} 0 0`].toSorted(),
+          joins: (before.joins ?? 0) + 2 * SIDING_OWN_JOINT + SIDING_RUN_JOINT,
+          refusal: null,
+          undoDepth: before.undoDepth + 2,
+        },
+      });
+      expect({ behind, poses: state().poses }).toEqual({
+        behind,
+        poses: [...before.poses, sidingAtJoin(file)].toSorted(),
+      });
+    }
+  }, 240_000);
+
+  it("drops a paste waiting at its join for that shape, and the library pick and click made behind it, on Escape", async () => {
+    const { editor, gate, before, state } = await behindAWaitingPaste("pick");
+    editor.cancelGesture();
+    gate.open();
+    await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
+
+    expect({ ...state(), activeItem: editor.snapshot().activeItem }).toEqual({
+      ...before,
+      refusal: null,
+      activeItem: null,
+    });
+  }, 120_000);
+
   it("lands a paste of a user's file whose plate rests beside the laid straight's rails at once, joined, without waiting for that straight's shape, since the straight's exact outline clears the plate", async () => {
     const { file, before, meanwhile } = await outcome("paste", GANTRY_SIDING, gantrySidingFile());
 

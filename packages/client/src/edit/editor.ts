@@ -5229,7 +5229,7 @@ export class Editor implements IEditor, IEditedWorld {
     frame: ModelMember,
     omitted: ReadonlyArray<LeftOutMember>,
   ): void {
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.holdLayout(layout, members, frame, omitted));
       return;
     }
@@ -5705,7 +5705,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueClick(null);
       this.settleQueuedClick();
     }
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.chooseItem(id));
       return;
     }
@@ -7697,8 +7697,18 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleQueuedClick();
   }
 
+  private clickQueued(): boolean {
+    return this.queuedClick !== null || this.queuedGroup !== null;
+  }
+
+  private dropQueuedGroup(): void {
+    if (this.queuedGroup === null) return;
+    this.queuedGroup = null;
+    queueMicrotask(() => this.settleQueuedClick());
+  }
+
   private settleQueuedClick(): void {
-    while (this.queuedClick === null) {
+    while (!this.clickQueued()) {
       const next = this.afterQueuedClick.shift();
       if (next === undefined) return;
       next();
@@ -7990,7 +8000,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
     }
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       if (hit()) this.clickAfterQueued(pick, eventTimeMs);
       return;
     }
@@ -8110,7 +8120,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void {
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.selectPlacements(keys));
       return;
     }
@@ -8800,7 +8810,7 @@ export class Editor implements IEditor, IEditedWorld {
     used: string | null = this.state.activeItem,
     extra: EditExtra | null = null,
   ): ViewUpdate {
-    this.queuedGroup = null;
+    this.dropQueuedGroup();
     this.tracks.edited(edit.step === "redo" ? edit.track : null);
     this.hoverStale = true;
     if (edit.plan) this.plans.restore(edit.plan.after);
@@ -9168,7 +9178,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.setMeasuring(true));
       return;
     }
@@ -9187,7 +9197,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready" || this.state.readOnly) return;
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.setTableTool(true));
       return;
     }
@@ -9201,7 +9211,7 @@ export class Editor implements IEditor, IEditedWorld {
   armTableType(typeId: number | null): void {
     const tables = this.tables;
     if (!tables) return;
-    if (typeId !== null && this.queuedClick !== null) {
+    if (typeId !== null && this.clickQueued()) {
       this.afterQueuedClick.push(() => this.armTableType(typeId));
       return;
     }
@@ -9220,7 +9230,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (tables.drawingAisles) this.setTableTool(false);
       return;
     }
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.armAisles(true));
       return;
     }
@@ -9257,7 +9267,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.setNoteTool(tool));
       return;
     }
@@ -10708,7 +10718,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   pasteClipboard(): void {
-    if (this.copied) this.holdCopied(this.copied, null);
+    const copied = this.copied;
+    if (!copied) return;
+    if (this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.holdCopied(copied, null));
+      return;
+    }
+    this.holdCopied(copied, null);
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
@@ -10766,7 +10782,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }
-    if (this.queuedClick !== null) {
+    if (this.clickQueued()) {
       this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
       return [];
     }
@@ -10901,7 +10917,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
-    this.queuedGroup = null;
+    this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
     if (
       grabbed &&
@@ -11080,9 +11096,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();
     if (this.gesture) this.endGesture();
     this.cancelFill();
-    if (this.queuedClick !== null) this.afterQueuedClick.length = 0;
+    if (this.clickQueued()) this.afterQueuedClick.length = 0;
     this.queueClick(null);
-    this.queuedGroup = null;
+    if (this.queuedGroup !== null) {
+      this.queuedGroup = null;
+      this.update({ selectionRefusal: null });
+    }
     this.releaseKeyboard();
   }
 
@@ -11115,7 +11134,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdGroup(held: HeldGroup): void {
-    this.queuedGroup = null;
+    this.dropQueuedGroup();
     this.keptHeldAim.models = null;
     this.gesture = held;
     const ghost = this.heldGhost(held);
@@ -12469,11 +12488,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replayQueuedGroup(): void {
     const queued = this.queuedGroup;
+    if (!queued) return;
     this.queuedGroup = null;
-    if (!queued || this.state.readOnly || this.gesture) return;
-    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName } = queued;
-    const placement = this.placeGroup(edit, targets, false);
-    this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName);
+    if (!this.state.readOnly && !this.gesture) {
+      const { kind, edit, targets, eventTimeMs, refused, pivot, kitName } = queued;
+      const placement = this.placeGroup(edit, targets, false);
+      this.commitGroup(kind, edit, placement, eventTimeMs, refused, pivot, kitName);
+    }
+    this.settleQueuedClick();
   }
 
   private keepsJoints(edit: GroupEdit, targets: GroupTargets, snapped: GroupTargets): boolean {
@@ -12876,9 +12898,11 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
-    this.queuedGroup = placement.waits
-      ? { kind, edit, targets, eventTimeMs, refused, pivot, kitName }
-      : null;
+    if (placement.waits) {
+      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName };
+    } else {
+      this.dropQueuedGroup();
+    }
     if (placement.refusal) {
       this.showSelection();
       if (placement.waits) this.update({ selectionRefusal: placement.refusal.reason });
