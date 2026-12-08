@@ -242,6 +242,7 @@ import {
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
+  TRACK_END_FINDER,
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
@@ -23929,6 +23930,457 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
     undoDepth: 0,
   });
 }, 120_000);
+
+it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
+  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  const copyAt = () => {
+    const { placements } = editor.dump();
+    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  const pasteAt = (x: number, z: number) => {
+    editor.pasteClipboard();
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const gesture = editor.snapshot().gesture;
+    const refusal = gesture?.kind === "paste" ? gesture.refusal : null;
+    editor.click(0, 0, 0);
+    return { copy: copyAt(), joins: groupOutcome(editor).joins, refusal };
+  };
+
+  editor.setPlacementMode("precise");
+  const probeAim = { x: target.x, z: target.z + 40 * STUD };
+  const probe = pasteAt(probeAim.x, probeAim.z);
+  editor.undo(0);
+  const aim = {
+    x: probeAim.x + target.x - (probe.copy?.x ?? 0) + 2 * STUD,
+    z: probeAim.z + target.z - (probe.copy?.z ?? 0) + STUD,
+  };
+  const precise = pasteAt(aim.x, aim.z);
+  editor.undo(0);
+  editor.setPlacementMode("assist");
+  const magnetic = pasteAt(aim.x, aim.z);
+  editor.undo(0);
+  editor.setPlacementMode("precise");
+  pasteAt(aim.x, aim.z);
+  editor.setPlacementMode("assist");
+  dragGroup(editor, backend, [aim.x, aim.z], [aim.x - STUD, aim.z]);
+  const dragged = { copy: copyAt(), joins: groupOutcome(editor).joins };
+
+  expect({ precise: { copy: precise.copy, refusal: precise.refusal }, magnetic, dragged }).toEqual({
+    precise: { copy: { x: target.x + 2 * STUD, z: target.z + STUD }, refusal: null },
+    magnetic: { copy: target, joins: (precise.joins ?? 0) + 1, refusal: null },
+    dragged: { copy: target, joins: (precise.joins ?? 0) + 1 },
+  });
+  expect(precise.joins).toBeGreaterThan(laid.joins ?? 0);
+}, 120_000);
+
+it("keeps a pasted copy of a user's crane yard aimed on moves within a stud, joining a laid 9V run's open end exactly where a fresh aim joins it, and aims it again when the run's end straight is lifted under the held copy", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  const west = ends.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
+  const farEastX = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [farEastX, east.zLdu]);
+  editor.chooseItem(null);
+  const target = { x: placed.x + farEastX - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  const copyAt = () => {
+    const { placements } = editor.dump();
+    const at = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  const aimAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return backend.ghost;
+  };
+  const placedCopy = () => {
+    editor.click(0, 0, 0);
+    return { copy: copyAt(), joins: groupOutcome(editor).joins };
+  };
+
+  editor.setPlacementMode("precise");
+  editor.pasteClipboard();
+  const probeAim = { x: target.x, z: target.z + 40 * STUD };
+  aimAt(probeAim.x, probeAim.z);
+  const probe = placedCopy();
+  editor.undo(0);
+  const aim = {
+    x: probeAim.x + target.x - (probe.copy?.x ?? 0) + 2 * STUD,
+    z: probeAim.z + target.z - (probe.copy?.z ?? 0) + STUD,
+  };
+  editor.setPlacementMode("assist");
+  editor.pasteClipboard();
+  aimAt(aim.x, aim.z);
+  const fresh = placedCopy();
+  editor.undo(0);
+
+  editor.pasteClipboard();
+  aimAt(probeAim.x, probeAim.z);
+  const joinedGhost = aimAt(aim.x, aim.z);
+  const shown = editor.snapshot();
+  const withinStud = [
+    aimAt(aim.x + STUD / 4, aim.z),
+    aimAt(aim.x, aim.z - STUD / 4),
+    aimAt(aim.x, aim.z),
+  ];
+  const keptShown = editor.snapshot() === shown;
+  const kept = placedCopy();
+  editor.undo(0);
+
+  editor.pasteClipboard();
+  const beforeLift = aimAt(aim.x, aim.z);
+  const world = container.get(TRACK_WORLD);
+  const drawing = world.drawing();
+  if (!drawing) throw new Error("the editor has no track drawing");
+  world.apply(drawing.removal(drawing.pieceCount - 1));
+  const runEnds = world.openEnds().map((end) => end.xLdu);
+  const afterLift = aimAt(aim.x, aim.z);
+  const lifted = placedCopy();
+
+  expect({
+    fresh,
+    kept,
+    keptShown,
+    withinStud,
+    runEnds: {
+      far: runEnds.includes(farEastX),
+      shortened: runEnds.includes(farEastX - ONE_STRAIGHT_LDU),
+    },
+    beforeLift,
+    afterLift,
+    lifted: lifted.copy,
+  }).toEqual({
+    fresh: { copy: target, joins: fresh.joins },
+    kept: fresh,
+    keptShown: true,
+    withinStud: [joinedGhost, joinedGhost, joinedGhost],
+    runEnds: { far: false, shortened: true },
+    beforeLift: joinedGhost,
+    afterLift: {
+      ...joinedGhost,
+      x: (joinedGhost?.x ?? 0) + 2 * STUD,
+      z: (joinedGhost?.z ?? 0) + STUD,
+    },
+    lifted: { x: target.x + 2 * STUD, z: target.z + STUD },
+  });
+}, 120_000);
+
+it("drags a pasted copy of a user's coal siding and signal hut, grabbed by the hut that carries no track, onto a laid 9V run's open end in magnetic placement, joining the siding's own track exactly", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+  });
+  const siding = await importUserFile(
+    editor,
+    "my-coal-siding.ldr",
+    userRoadFile("my-coal-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 0 -200 -16 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 -120 -16 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 72 -160 -40 -130 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 19 -160 -64 -130 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const hut = await importUserFile(
+    editor,
+    "my-signal-hut.ldr",
+    userRoadFile("my-signal-hut.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const sidingAt = { x: -24 * STUD, z: 0 };
+  const hutOffset = -16 * STUD;
+  await placer(editor, backend)(siding, sidingAt.x, sidingAt.z);
+  await placer(editor, backend)(hut, sidingAt.x, sidingAt.z + hutOffset);
+  const ends = editor.dump().trackEnds;
+  const east = ends.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-coal-siding.ldr has no open end facing east");
+  const runWest = { x: 20 * STUD, z: 24 * STUD };
+  trackDrawer(editor, backend)(
+    [runWest.x, runWest.z],
+    [runWest.x + 2 * ONE_STRAIGHT_LDU, runWest.z],
+  );
+  editor.chooseItem(null);
+  const target = { x: sidingAt.x + runWest.x - east.xLdu, z: sidingAt.z + runWest.z - east.zLdu };
+  const originals = boxSelect(
+    editor,
+    backend,
+    [sidingAt.x - 24 * STUD, sidingAt.z + hutOffset - 8 * STUD],
+    [sidingAt.x + 20 * STUD, sidingAt.z + 8 * STUD],
+  );
+  editor.copySelection();
+  const sidingCopyAt = () => {
+    const { refs, placements } = editor.dump();
+    const at = placements.refId.findIndex(
+      (ref, i) =>
+        refs[ref] === siding && (placements.x[i] !== sidingAt.x || placements.z[i] !== sidingAt.z),
+    );
+    return at < 0 ? null : { x: placements.x[at], z: placements.z[at] };
+  };
+  editor.setPlacementMode("precise");
+  const probeAim = { x: target.x, z: target.z + 20 * STUD };
+  editor.pasteClipboard();
+  backend.aim(probeAim.x, probeAim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const probe = sidingCopyAt();
+  editor.undo(0);
+  const aim = {
+    x: probeAim.x + target.x - (probe?.x ?? 0) - 2 * STUD,
+    z: probeAim.z + target.z - (probe?.z ?? 0) + STUD,
+  };
+  editor.pasteClipboard();
+  backend.aim(aim.x, aim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const pasted = { copy: sidingCopyAt(), ...groupOutcome(editor) };
+  editor.setPlacementMode("assist");
+  const hutGrab = { x: pasted.copy?.x ?? 0, z: (pasted.copy?.z ?? 0) + hutOffset };
+  const grabbed = selectAt(editor, backend, hutGrab.x, hutGrab.z);
+  boxSelect(
+    editor,
+    backend,
+    [hutGrab.x - 24 * STUD, hutGrab.z - 8 * STUD],
+    [hutGrab.x + 20 * STUD, hutGrab.z - hutOffset + 8 * STUD],
+  );
+  const group = selectedItems(editor);
+  dragGroup(editor, backend, [hutGrab.x, hutGrab.z], [hutGrab.x + STUD, hutGrab.z]);
+  const dragged = { copy: sidingCopyAt(), ...groupOutcome(editor) };
+
+  expect({
+    originals: originals.selected.toSorted(),
+    pasted: pasted.copy,
+    grabbed: grabbed?.item,
+    group: group.toSorted(),
+    dragged: dragged.copy,
+    joined: (dragged.joins ?? 0) - (pasted.joins ?? 0),
+    closedEnds: (pasted.openEnds ?? 0) - (dragged.openEnds ?? 0),
+  }).toEqual({
+    originals: [hut, siding].toSorted(),
+    pasted: { x: target.x - 2 * STUD, z: target.z + STUD },
+    grabbed: hut,
+    group: [hut, siding].toSorted(),
+    dragged: target,
+    joined: 1,
+    closedEnds: 2,
+  });
+}, 120_000);
+
+it("keeps a laid straight joined to the run it came from when it's dragged a stud along its line in magnetic placement, and moves it the stud in precise placement", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.chooseItem(null);
+  const laid = groupOutcome(editor);
+  expect(selectAt(editor, backend, 8 * STUD, 0)?.item).toBe(STRAIGHT_PIECE);
+  const selected = groupOutcome(editor);
+  dragGroup(editor, backend, [8 * STUD, 0], [9 * STUD, 0]);
+  const magnetic = groupOutcome(editor);
+  editor.setPlacementMode("precise");
+  dragGroup(editor, backend, [8 * STUD, 0], [9 * STUD, 0]);
+  const precise = groupOutcome(editor);
+
+  expect({ laid: { joins: laid.joins, openEnds: laid.openEnds }, magnetic, precise }).toEqual({
+    laid: { joins: 1, openEnds: 2 },
+    magnetic: selected,
+    precise: {
+      ...selected,
+      joins: 0,
+      openEnds: 4,
+      undo: "move",
+      undoDepth: selected.undoDepth + 1,
+      pieces: [`${9 * STUD},0`],
+    },
+  });
+}, 120_000);
+
+const ASSIST_MOVE_STEPS = 24;
+const ASSIST_FAR_STUDS = 120;
+const ASSIST_CHECKED_SWEEPS = 16;
+
+it("asks the placement search and the track ends the same assist question on every pointer move, holding a user's crane yard over a laid run it can join and away from it, building nothing per move", async () => {
+  const exemptPerDuring = new Map<unknown, Set<unknown>>();
+  const movesPerDuring = new Map<unknown, number>();
+  const countsPerDuring = new Map<unknown, number>();
+  const proposalsPerDuring = new Map<unknown, number>();
+  let activeDuring: unknown = null;
+  const seen = { windows: new Set<unknown>(), poses: new Set<unknown>(), proposals: 0, counts: 0 };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    const search = bound.get(PLACEMENT_SEARCH);
+    const withdrawn = search.withdrawn.bind(search);
+    search.withdrawn = (placements, during) => {
+      const exempt = exemptPerDuring.get(during) ?? new Set<unknown>();
+      exempt.add(placements);
+      exemptPerDuring.set(during, exempt);
+      movesPerDuring.set(during, (movesPerDuring.get(during) ?? 0) + 1);
+      const outer = activeDuring;
+      activeDuring = during;
+      try {
+        return withdrawn(placements, during);
+      } finally {
+        activeDuring = outer;
+      }
+    };
+    const finder = bound.get(TRACK_END_FINDER);
+    const propose = finder.propose.bind(finder);
+    const count = finder.count.bind(finder);
+    finder.propose = (model, window, out) => {
+      seen.windows.add(window);
+      seen.proposals++;
+      proposalsPerDuring.set(activeDuring, (proposalsPerDuring.get(activeDuring) ?? 0) + 1);
+      propose(model, window, out);
+    };
+    finder.count = (model, pose) => {
+      seen.poses.add(pose);
+      seen.counts++;
+      countsPerDuring.set(activeDuring, (countsPerDuring.get(activeDuring) ?? 0) + 1);
+      return count(model, pose);
+    };
+  });
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const yardEnds = editor.dump().trackEnds;
+  const east = yardEnds.find((end) => end.heading === EAST_HEADING);
+  const west = yardEnds.find((end) => end.heading === WEST_HEADING);
+  if (!east || !west) {
+    throw new Error("my-wagon-in-a-crane-yard.ldr has no open ends facing east and west");
+  }
+  const runEnd = east.xLdu + 3 * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([east.xLdu, east.zLdu], [runEnd, east.zLdu]);
+  editor.chooseItem(null);
+  const joined = { x: placed.x + runEnd - west.xLdu, z: placed.z + east.zLdu - west.zLdu };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  editor.copySelection();
+  editor.setPlacementMode("precise");
+  const probeAim = { x: joined.x, z: joined.z + 40 * STUD };
+  editor.pasteClipboard();
+  backend.aim(probeAim.x, probeAim.z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const { placements } = editor.dump();
+  const probed = placements.x.findIndex((x, i) => x !== placed.x || placements.z[i] !== placed.z);
+  const nearAim = {
+    x: probeAim.x + joined.x - (placements.x[probed] ?? 0) + 2 * STUD,
+    z: probeAim.z + joined.z - (placements.z[probed] ?? 0) + STUD,
+  };
+  editor.undo(0);
+  editor.pasteClipboard();
+  editor.setPlacementMode("assist");
+  const sweepAt = (x: number, z: number) => {
+    for (let step = 0; step <= ASSIST_MOVE_STEPS; step++) {
+      backend.aim(x + (step % 5) * STUD, z + ((step % 3) - 1) * STUD);
+      editor.pointerMove(0, 0);
+    }
+  };
+  const nearTheRun = () => sweepAt(nearAim.x, nearAim.z);
+  const awayFromIt = () =>
+    sweepAt(runEnd + ASSIST_FAR_STUDS * STUD, east.zLdu + ASSIST_FAR_STUDS * STUD);
+  const tally = () => ({
+    windows: seen.windows.size,
+    poses: seen.poses.size,
+    counted: new Map(countsPerDuring),
+  });
+  nearTheRun();
+  const pasteHeld = editor.snapshot().gesture?.kind === "paste";
+  const afterFirstSweep = tally();
+  for (let sweep = 0; sweep < ASSIST_CHECKED_SWEEPS; sweep++) nearTheRun();
+  const afterNearSweeps = tally();
+  for (let sweep = 0; sweep < ASSIST_CHECKED_SWEEPS; sweep++) awayFromIt();
+  const moves = (1 + 2 * ASSIST_CHECKED_SWEEPS) * (ASSIST_MOVE_STEPS + 1);
+  const joinSearchCalls = [...movesPerDuring].filter(([during]) => proposalsPerDuring.has(during));
+  const joinSearches = joinSearchCalls.reduce((most, [, n]) => Math.max(most, n), 0);
+  const asked = joinSearchCalls.find(([, n]) => n === joinSearches)?.[0];
+  const everyMove = [...movesPerDuring].filter(([, n]) => n >= moves).map(([during]) => during);
+  const countedBetween = (from: ReturnType<typeof tally>, to: ReturnType<typeof tally>) =>
+    everyMove.reduce<number>(
+      (sum, during) => sum + (to.counted.get(during) ?? 0) - (from.counted.get(during) ?? 0),
+      0,
+    );
+
+  expect({
+    joinSearchesInOneCallback: joinSearches >= moves,
+    exemptSetsItSaw: exemptPerDuring.get(asked)?.size,
+    windowsNewNearTheRunAgain: afterNearSweeps.windows - afterFirstSweep.windows,
+    posesNewNearTheRunAgain: afterNearSweeps.poses - afterFirstSweep.poses,
+    countedMoreNearTheRunThanAwayFromIt:
+      countedBetween(afterFirstSweep, afterNearSweeps) > countedBetween(afterNearSweeps, tally()),
+    windowsNewAwayFromIt: seen.windows.size - afterNearSweeps.windows,
+    posesNewAwayFromIt: seen.poses.size - afterNearSweeps.poses,
+    proposedEveryMove: seen.proposals >= moves,
+    pasteHeld,
+  }).toEqual({
+    joinSearchesInOneCallback: true,
+    exemptSetsItSaw: 1,
+    windowsNewNearTheRunAgain: 0,
+    posesNewNearTheRunAgain: 0,
+    countedMoreNearTheRunThanAwayFromIt: true,
+    windowsNewAwayFromIt: 0,
+    posesNewAwayFromIt: 0,
+    proposedEveryMove: true,
+    pasteHeld: true,
+  });
+}, 240_000);
 
 const HOVER_SWEEP_STEPS = 24;
 
