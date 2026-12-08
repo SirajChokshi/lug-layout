@@ -193,6 +193,9 @@ import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.t
 import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   FetchFunction,
   ImportResult,
   LayoutPart,
@@ -4540,6 +4543,17 @@ class HeldImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 
@@ -13887,6 +13901,14 @@ class RefusingModelImporter implements IModelImporter {
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
 }
 
 function withUnreadRecord(record: ModelRecord): (fileName: string) => ImportResult {
@@ -15458,6 +15480,17 @@ class FailsLaterStudCheckImporter implements IModelImporter {
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
   }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
+  }
 }
 
 class FailingStudCheckImporter implements IModelImporter {
@@ -15506,6 +15539,14 @@ class FailingStudCheckImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(): Promise<never> {
+    return Promise.reject(new Error("this test opens no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<never> {
+    return Promise.reject(new Error("this test opens no BlueBrick maps"));
   }
 }
 
@@ -16059,6 +16100,17 @@ class CrashingImporter implements IModelImporter {
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
   }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
+  }
 }
 
 it("warns that a builder's own pin can't be copied to seat in their own post's hole only while the pin is held over that hole: not for a pin let go before its copy failed, not once the pointer leaves the hole, again back over it, and not once the pin is let go", async () => {
@@ -16474,6 +16526,14 @@ class GatedModelImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
@@ -17881,6 +17941,14 @@ class BakedRecordImporter implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
@@ -25364,6 +25432,14 @@ class ImporterBringing implements IModelImporter {
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
+  }
+
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
@@ -34614,6 +34690,17 @@ class StudsLandLaterImporter implements IModelImporter {
 
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.inner.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 
