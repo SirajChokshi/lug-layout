@@ -79,6 +79,11 @@ function stepAlong(axis: number, dimension: number): number {
   return axisDimension(axis) === dimension ? axisSign(axis) : 0;
 }
 
+function sharesAxisLine(axis: number, dx: number, dy: number, dz: number): boolean {
+  const along = axisDimension(axis);
+  return (along === X || dx === 0) && (along === Y || dy === 0) && (along === Z || dz === 0);
+}
+
 function seatedOffset(ranges: Int32Array): number {
   let best = Number.NaN;
   for (let r = 0; r + 1 < ranges.length; r += 2) {
@@ -282,6 +287,12 @@ export class FrameSnap {
           this.candidateSeat[Z] = (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU;
         }
         if (candidates === 0 || !sight.seen(p, sx, sy, sz)) continue;
+        if (
+          skipsMale !== NO_SKIPPED_MALE &&
+          this.studSeatEngagesMore(held, rot, model, pose, facing, sx, sy, sz, skipsMale)
+        ) {
+          continue;
+        }
         out.set(this.candidate);
         seat.set(this.candidateSeat);
         bestSquared = squared;
@@ -290,6 +301,66 @@ export class FrameSnap {
       }
     }
     return found;
+  }
+
+  private studSeatEngagesMore(
+    held: ModelConnectors,
+    rot: Rot90,
+    model: ModelConnectors,
+    pose: LatticePose,
+    facing: number,
+    sx: number,
+    sy: number,
+    sz: number,
+    isStud: (shape: number) => boolean,
+  ): boolean {
+    const seatEngaged = this.engaged(
+      held,
+      rot,
+      model,
+      pose,
+      this.candidateOrigin[X] ?? 0,
+      this.candidateOrigin[Y] ?? 0,
+      this.candidateOrigin[Z] ?? 0,
+      NO_SKIPPED_MALE,
+    );
+    const cos = rot90Cos(rot);
+    const sin = rot90Sin(rot);
+    const placedRot = pose.rot as Rot90;
+    const pc = rot90Cos(placedRot);
+    const ps = rot90Sin(placedRot);
+    const wanted = oppositeAxis(facing);
+    for (let m = 0; m < model.count; m++) {
+      if (rotatedAxis(model.axis[m] ?? 0, placedRot) !== facing) continue;
+      const o = m * VECTOR_INTS;
+      const mx = model.origin[o + X] ?? 0;
+      const mz = model.origin[o + Z] ?? 0;
+      const ax = pc * mx + ps * mz + pose.x * SIXTEENTHS_PER_LDU;
+      const ay = (model.origin[o + Y] ?? 0) + pose.yPlates * PLATE_SIXTEENTHS;
+      const az = -ps * mx + pc * mz + pose.z * SIXTEENTHS_PER_LDU;
+      if (!sharesAxisLine(facing, ax - sx, ay - sy, az - sz)) continue;
+      const placedMale = model.gender[m] === GENDER_MALE;
+      for (let k = 0; k < held.count; k++) {
+        if (held.gender[k] === model.gender[m]) continue;
+        if (rotatedAxis(held.axis[k] ?? 0, rot) !== wanted) continue;
+        if (!isStud(placedMale ? (model.shape[m] ?? -1) : (held.shape[k] ?? -1))) continue;
+        const offset = this.seatedOffsetOf(held, k, model, m, NO_SKIPPED_MALE);
+        if (Number.isNaN(offset)) continue;
+        this.turn(held, k, cos, sin);
+        const engaged = this.engaged(
+          held,
+          rot,
+          model,
+          pose,
+          ax - stepAlong(wanted, X) * offset - (this.turned[X] ?? 0),
+          ay - stepAlong(wanted, Y) * offset - (this.turned[Y] ?? 0),
+          az - stepAlong(wanted, Z) * offset - (this.turned[Z] ?? 0),
+          NO_SKIPPED_MALE,
+        );
+        if (engaged > seatEngaged) return true;
+      }
+    }
+    return false;
   }
 
   private seatedOffsetOf(

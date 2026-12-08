@@ -6892,6 +6892,75 @@ it("places a user's whole minifig, and its legs, head and torso on their own, wh
   );
 }, 300_000);
 
+const MY_WALL_AT = { x: 320, z: 320 };
+const TURNED_HALF_ROUND = "0 0 0 -1 0 0 0 1 0 0 0 -1";
+const NOT_TURNED = "0 0 0 1 0 0 0 1 0 0 0 1";
+const STUDS_UNDER_A_1X6_PLATE = 6;
+
+function poseOfPlaced(editor: IEditor, ref: string) {
+  const [, at, height] = posesOf(editor)
+    .find((pose) => pose.startsWith(`${ref} `))
+    ?.split(" ") ?? ["", "", ""];
+  const [x, z] = (at ?? "").split(",").map(Number);
+  return { x, z, yPlates: Number((height ?? "").slice(1)), rot: 0 };
+}
+
+it.each([
+  ["hollow studs, its file turned half round", "3754.dat", TURNED_HALF_ROUND],
+  ["hollow studs, its file not turned", "3754.dat", NOT_TURNED],
+  ["solid studs, its file turned half round", "3009.dat", TURNED_HALF_ROUND],
+])(
+  "seats the user's own 1 x 6 plate on all six studs of the user's own 1 x 6 wall (%s) when aimed at the wall's centre, where it lands and where the placed plate seats again at the same aim",
+  async (_studs, wallPart, turn) => {
+    const { editor, backend, frame } = await startServedEditor(new IDBFactory());
+    const wall = await importUserFile(
+      editor,
+      "my-wall.ldr",
+      moduleFile("my-wall.ldr", [`1 4 ${turn} ${wallPart}`]),
+    );
+    const plate = await importUserFile(
+      editor,
+      "my-plate.ldr",
+      moduleFile("my-plate.ldr", [`1 15 ${turn} 3666.dat`]),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(wall, MY_WALL_AT.x, MY_WALL_AT.z)).reason).toBeNull();
+    const wallSelected = selectAt(editor, backend, MY_WALL_AT.x, MY_WALL_AT.z);
+    if (wallSelected?.kind !== "model") throw new Error("the user's wall isn't selectable");
+    const wallBox = wallSelected.box;
+    const centre = { x: (wallBox.minX + wallBox.maxX) / 2, z: (wallBox.minZ + wallBox.maxZ) / 2 };
+
+    const placed = await place(plate, centre.x, centre.z);
+    editor.chooseItem(null);
+    const plateSelected = selectAt(editor, backend, centre.x, centre.z);
+    const placedItem = plateSelected?.kind === "model" ? plateSelected.item : "";
+    const placedPose = poseOfPlaced(editor, placedItem);
+    editor.undo(0);
+    await chosen(editor, placedItem);
+    backend.aim(centre.x, centre.z);
+    editor.pointerMove(0, 0);
+    const again = (await settledHover(editor, frame))?.placement;
+
+    expect({
+      placed: placed.reason,
+      plateBox: plateSelected?.kind === "model" ? plateSelected.box : null,
+      seatsAgain: { pose: again?.pose, joints: again?.joints, mates: again?.mates.length },
+    }).toEqual({
+      placed: null,
+      plateBox: {
+        minX: wallBox.minX,
+        minY: wallBox.maxY,
+        minZ: wallBox.minZ,
+        maxX: wallBox.maxX,
+        maxY: wallBox.maxY + PLATE_LDU,
+        maxZ: wallBox.maxZ,
+      },
+      seatsAgain: { pose: placedPose, joints: STUDS_UNDER_A_1X6_PLATE, mates: 1 },
+    });
+  },
+  240_000,
+);
+
 it.each([
   {
     file: "my-mixed-yard.mpd",
