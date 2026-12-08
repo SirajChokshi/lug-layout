@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "part-faces-parity": "node --experimental-transform-types --no-warnings src/part-faces-parity.ts",
     "fetch-ldraw": "node src/cli.ts fetch",
     "restore-ldraw": "node src/cli.ts restore && node src/starter-inputs/cli.ts restore",
     "attribution": "node src/cli.ts attribution",
