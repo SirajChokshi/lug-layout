@@ -756,6 +756,7 @@ export class ModelImportEngine {
       op: "import-pieces" as const,
       parts: [...candidates.keys()],
       catalogParts: inputs.catalogParts,
+      contactColors: inputs.contactColors,
       rails: inputs.rails.map((rail) => ({
         part: rail.part,
         heads: rail.heads.map(([from, to]): [string, string] => [from, to]),

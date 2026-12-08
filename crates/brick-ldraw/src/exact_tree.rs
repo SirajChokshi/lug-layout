@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 
+use crate::flatten::INHERIT_COLOR;
+use crate::ldraw::parse_color;
 use crate::library::Library;
 use brick_math::exact::{Decimal, Exact, ExactRational};
 
@@ -37,6 +39,7 @@ impl std::fmt::Display for TreeError {
 #[derive(Clone, Debug)]
 pub struct PlacementNode {
     pub file: String,
+    pub color: Option<u32>,
     pub parent: Option<usize>,
     pub depth: usize,
     pub local: ExactMatrix,
@@ -48,6 +51,7 @@ pub struct PlacementNode {
 #[derive(Clone, Debug)]
 pub struct TreePolygon {
     pub node: usize,
+    pub color: Option<u32>,
     pub local: Vec<ExactPoint>,
     pub local_units: Vec<[f64; 3]>,
     pub vertices: Vec<ExactPoint>,
@@ -68,6 +72,7 @@ pub struct PlanPoint {
 #[derive(Clone, Debug)]
 pub struct FlatPolygon {
     pub y: Exact,
+    pub color: Option<u32>,
     pub outline: Vec<PlanPoint>,
     pub sloped: bool,
     pub node: usize,
@@ -76,6 +81,7 @@ pub struct FlatPolygon {
 #[derive(Clone, Debug)]
 enum TreeLine {
     Polygon {
+        color: Option<u32>,
         local: Vec<ExactPoint>,
         units: Vec<[f64; 3]>,
     },
@@ -84,6 +90,7 @@ enum TreeLine {
 
 #[derive(Clone, Debug)]
 struct SubfileLine {
+    color: Option<u32>,
     reference: String,
     local: ExactMatrix,
     units: [f64; 12],
@@ -149,7 +156,11 @@ fn polygon_line(rest: &[&str], count: usize) -> Result<TreeLine, TreeError> {
             printed_unit(vertex[2]),
         ]);
     }
-    Ok(TreeLine::Polygon { local, units })
+    Ok(TreeLine::Polygon {
+        color: rest.first().and_then(|token| parse_color(token)),
+        local,
+        units,
+    })
 }
 
 fn subfile_line(rest: &[&str]) -> Result<TreeLine, TreeError> {
@@ -163,6 +174,7 @@ fn subfile_line(rest: &[&str]) -> Result<TreeLine, TreeError> {
     let units: [f64; 12] = std::array::from_fn(|k| printed_unit(numbers[reorder(k)]));
     let float: FloatMatrix = std::array::from_fn(|k| float_token(numbers[reorder(k)]));
     Ok(TreeLine::Subfile(Box::new(SubfileLine {
+        color: rest.first().and_then(|token| parse_color(token)),
         reference: normalized_reference(&rest[SUBFILE_HEADER_TOKENS..].join(" ")),
         local,
         units,
@@ -250,6 +262,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         let mut tree = PlacementTree::default();
         tree.nodes.push(PlacementNode {
             file: format!("{part}{PART_EXTENSION}").to_lowercase(),
+            color: Some(INHERIT_COLOR),
             parent: None,
             depth: 0,
             local: exact_identity(),
@@ -271,11 +284,19 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         let lines = self.lines(&file)?;
         for line in lines.iter() {
             match line {
-                TreeLine::Polygon { local, units } => {
-                    let world = &tree.nodes[index].world;
-                    let vertices = local.iter().map(|vertex| apply(world, vertex)).collect();
+                TreeLine::Polygon {
+                    color,
+                    local,
+                    units,
+                } => {
+                    let node = &tree.nodes[index];
+                    let vertices = local
+                        .iter()
+                        .map(|vertex| apply(&node.world, vertex))
+                        .collect();
                     tree.polygons.push(TreePolygon {
                         node: index,
+                        color: resolved_color(*color, node.color),
                         local: local.clone(),
                         local_units: units.clone(),
                         vertices,
@@ -283,6 +304,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
                 }
                 TreeLine::Subfile(subfile) => {
                     let SubfileLine {
+                        color,
                         reference,
                         local,
                         units,
@@ -294,6 +316,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
                     let parent = &tree.nodes[index];
                     let node = PlacementNode {
                         file: reference.clone(),
+                        color: resolved_color(*color, parent.color),
                         parent: Some(index),
                         depth: parent.depth + 1,
                         local: local.clone(),
@@ -312,6 +335,14 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
 
     pub fn flat_polygons(&mut self, part: &str) -> Result<Vec<FlatPolygon>, TreeError> {
         Ok(flat_polygons_of(&self.placement_tree(part, true)?))
+    }
+}
+
+fn resolved_color(color: Option<u32>, inherited: Option<u32>) -> Option<u32> {
+    if color == Some(INHERIT_COLOR) {
+        inherited
+    } else {
+        color
     }
 }
 
@@ -426,6 +457,7 @@ pub fn flat_polygons_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
         .filter(|polygon| is_level(&polygon.vertices))
         .map(|polygon| FlatPolygon {
             y: polygon.vertices[0][1].clone(),
+            color: polygon.color,
             outline: polygon.vertices.iter().map(plan_point).collect(),
             sloped: false,
             node: polygon.node,
@@ -451,6 +483,7 @@ pub fn rail_surfaces_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
             Some(FlatPolygon {
                 y,
                 outline,
+                color: polygon.color,
                 sloped: !level,
                 node: polygon.node,
             })

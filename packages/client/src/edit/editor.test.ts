@@ -3,6 +3,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
+  LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -201,6 +202,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ImportCancelled } from "../import/import-cancelled.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
@@ -325,6 +327,7 @@ import {
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback, placementVerdict, showsLate } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import type { PinChoice } from "./hole-pins.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -13437,6 +13440,382 @@ it("cancels an import the part library never answers, with the rest of the files
   });
 }, 120_000);
 
+const MY_PLATE_HUT = [
+  "0 My plate hut",
+  "0 Name: my-plate-hut.ldr",
+  "0 Author: Siraj Example",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -24 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+const PLATE_MESH = /^standard\/3020\.[0-9a-f]+\.glb$/u;
+const PLATE_UNSENT = "the part bundle didn't send the mesh of 3020 Plate 2 x 4. Try again";
+const DETAILED_MESH = /^standard\/[^/]+\.glb$/u;
+
+class PlateMeshFetcher extends BundleDirectoryFetcher {
+  refusing = true;
+  held: PromiseWithResolvers<void> | null = null;
+  plateFetches = 0;
+  readonly meshFetches: string[] = [];
+  readonly heldElsewhere = Promise.withResolvers<void>();
+  holdingElsewhere: RegExp | null = null;
+  heldHits = 0;
+
+  override async text(path: string): Promise<string> {
+    await this.holdIfAsked(path);
+    return super.text(path);
+  }
+
+  override async bytes(path: string): Promise<ArrayBuffer> {
+    await this.holdIfAsked(path);
+    if (DETAILED_MESH.test(path)) this.meshFetches.push(path);
+    if (PLATE_MESH.test(path)) {
+      this.plateFetches++;
+      await this.held?.promise;
+      if (this.refusing) throw new TypeError("Failed to fetch");
+    }
+    return super.bytes(path);
+  }
+
+  private async holdIfAsked(path: string): Promise<void> {
+    if (!this.holdingElsewhere?.test(path)) return;
+    this.heldHits++;
+    await this.heldElsewhere.promise;
+  }
+}
+
+class WorkerLikeImporter extends InThreadModelImporter {
+  imports = 0;
+  placements = 0;
+  placesFirst = true;
+  finishing: PromiseWithResolvers<void> | null = null;
+  cancelsLate: PromiseWithResolvers<void> | null = null;
+  private readonly unfinished = new Set<(error: Error) => void>();
+
+  override async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    this.imports++;
+    const cancelled = Promise.withResolvers<never>();
+    this.unfinished.add(cancelled.reject);
+    try {
+      const result = await Promise.race([super.importText(fileName, text, lod), cancelled.promise]);
+      if (this.placesFirst) {
+        this.placements++;
+        onPlaced?.(placementOf(result));
+      }
+      if (this.finishing !== null) await Promise.race([this.finishing.promise, cancelled.promise]);
+      return result;
+    } finally {
+      this.unfinished.delete(cancelled.reject);
+    }
+  }
+
+  override cancelImports(): void {
+    const doomed = [...this.unfinished];
+    const reject = (): void => {
+      for (const cancel of doomed) cancel(new ImportCancelled());
+    };
+    if (this.cancelsLate === null) reject();
+    else void this.cancelsLate.promise.then(reject);
+  }
+}
+
+async function startPlateHutEditor(fetcher: PlateMeshFetcher) {
+  const started = await startEditor([], fetcher, [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new WorkerLikeImporter(bound.get(PART_BUNDLE_LOADER)));
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository(archives));
+  });
+  const importer = started.container.get(MODEL_IMPORTER);
+  if (!(importer instanceof WorkerLikeImporter)) {
+    throw new Error("the worker-like importer isn't bound");
+  }
+  return { ...started, importer };
+}
+
+function plateHut() {
+  return [pickedFile("my-plate-hut.ldr", MY_PLATE_HUT)];
+}
+
+function causeOf(outcomes: IOutcomes) {
+  const reason = outcomes.latest()?.outcome.reasons[0];
+  return reason && { code: reason.code, subjects: reason.subjects };
+}
+
+it("names the part whose mesh the part bundle doesn't send while a builder's own model imports, offers Try again, says so again when Try again fails, and once the mesh is served Try again finishes the import without importing the file again", async () => {
+  const fetcher = new PlateMeshFetcher();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
+
+  await (
+    await editor.importModelFiles(plateHut())
+  ).reported;
+  const refused = {
+    said: saidLast(outcomes),
+    cause: causeOf(outcomes),
+    toast: notices.notices().map((notice) => [notice.tone, notice.text]),
+    reason: editor.snapshot().modelImport?.reason,
+    retry: editor.snapshot().importRetry,
+  };
+  const fetchedBeforeRetry = fetcher.meshFetches.length;
+  await (
+    await editor.retryImport()
+  ).reported;
+  const refusedAgain = {
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+    fetched: fetcher.meshFetches.slice(fetchedBeforeRetry),
+  };
+  fetcher.refusing = false;
+  const fetchedBeforeServed = fetcher.meshFetches.length;
+  const served = await editor.retryImport();
+  await served.reported;
+
+  const unsent = { status: "refused", headline: "Import my-plate-hut.ldr", detail: PLATE_UNSENT };
+  expect({ refused, refusedAgain }).toEqual({
+    refused: {
+      said: unsent,
+      cause: {
+        code: "lug:part-mesh-unloaded",
+        subjects: [{ kind: "core:part", id: "ldraw:3020", name: "3020 Plate 2 x 4" }],
+      },
+      toast: [["warn", `Import my-plate-hut.ldr: ${PLATE_UNSENT}`]],
+      reason: `Couldn't import my-plate-hut.ldr: ${PLATE_UNSENT}.`,
+      retry: ["my-plate-hut.ldr"],
+    },
+    refusedAgain: {
+      said: unsent,
+      retry: ["my-plate-hut.ldr"],
+      fetched: [expect.stringMatching(PLATE_MESH)],
+    },
+  });
+  expect({
+    offered: served.offered,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+    fetched: fetcher.meshFetches.slice(fetchedBeforeServed),
+    plateFetches: fetcher.plateFetches,
+    imports: importer.imports,
+  }).toEqual({
+    offered: 1,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    retry: null,
+    fetched: [expect.stringMatching(PLATE_MESH)],
+    plateFetches: 3,
+    imports: 1,
+  });
+}, 120_000);
+
+it("cancels an import still waiting on a part mesh from the part bundle once its file is imported, says so with Try again, and Try again finishes it from the mesh that arrived since, without importing the file again", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.placesFirst = false;
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  fetcher.held.resolve();
+  const resumed = await editor.retryImport();
+  await resumed.reported;
+
+  expect({
+    cancelled,
+    afterCancel,
+    offered: resumed.offered,
+    said: saidLast(outcomes),
+    plateFetches: fetcher.plateFetches,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: {
+      said: {
+        status: "no-change",
+        headline: "Import my-plate-hut.ldr",
+        detail: "you cancelled the import",
+      },
+      retry: ["my-plate-hut.ldr"],
+    },
+    offered: 1,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    plateFetches: 1,
+    imports: 1,
+  });
+}, 120_000);
+
+it("imports the file again on Try again after a Cancel that stopped its import before it finished, while a part mesh it was placed with first was still loading, and the stud check of the fresh import passes", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = { said: saidLast(outcomes)?.detail, retry: editor.snapshot().importRetry };
+  importer.finishing = null;
+  fetcher.held.resolve();
+  const retried = await editor.retryImport();
+  await retried.reported;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    afterCancel,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: { said: "you cancelled the import", retry: ["my-plate-hut.ldr"] },
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
+  });
+}, 120_000);
+
+it("cancels an import placed first whose model is still waiting for its name to be looked up among the official sets, and Try again imports it again instead of leaving it added with a failed stud check", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.holdingElsewhere = /^standard\/omr-sets\./u;
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() =>
+    expect({ named: fetcher.heldHits, placed: importer.placements }).toEqual({
+      named: 1,
+      placed: 1,
+    }),
+  );
+  const cancelled = editor.cancelImport();
+  fetcher.heldElsewhere.resolve();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = {
+    said: saidLast(outcomes)?.detail,
+    listed: editor.snapshot().catalog.some((item) => item.label === "my-plate-hut.ldr"),
+  };
+  importer.finishing = null;
+  const retried = await editor.retryImport();
+  await retried.reported;
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    afterCancel,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    afterCancel: { said: "you cancelled the import", listed: false },
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
+  });
+}, 120_000);
+
+it("starts a fresh import on a Try again pressed before a cancelled import has stopped, instead of resuming the doomed one", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const cancelsLate = Promise.withResolvers<void>();
+  importer.cancelsLate = cancelsLate;
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  importer.finishing = null;
+  importer.cancelsLate = null;
+  fetcher.held.resolve();
+  const retried = await editor.retryImport();
+  await retried.reported;
+  cancelsLate.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    cancelled,
+    said: saidLast(outcomes),
+    status: editor.snapshot().modelImport?.status,
+    imports: importer.imports,
+  }).toEqual({
+    cancelled: true,
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+    status: "placeable",
+    imports: 2,
+  });
+}, 120_000);
+
+const MY_HUT_LAYOUT = [
+  "0 FILE my-hut-layout.ldr",
+  "0 My hut layout: a wall with a roof plate beside it",
+  "0 Author: Siraj Example",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 hut-wall.ldr",
+  "1 16 100 0 0 1 0 0 0 1 0 0 0 1 hut-roof.ldr",
+  "0 FILE hut-wall.ldr",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE hut-roof.ldr",
+  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  "",
+].join("\n");
+
+it("says Try again in the outcome of a builder's own layout piece whose mesh the part bundle doesn't send, and holds the rest of the layout", async () => {
+  const fetcher = new PlateMeshFetcher();
+  const { editor, container } = await startPlateHutEditor(fetcher);
+  const outcomes = container.get(OUTCOMES);
+
+  const held = await editor.importLayoutFile({
+    name: "my-hut-layout.ldr",
+    bytes: new TextEncoder().encode(MY_HUT_LAYOUT),
+  });
+
+  expect({
+    held,
+    told: outcomes.recent().map(({ outcome, text }) => ({
+      status: outcome.status,
+      headline: text.headline,
+      detail: text.detail,
+    })),
+  }).toEqual({
+    held: true,
+    told: [
+      { status: "refused", headline: "Import hut-roof.ldr", detail: PLATE_UNSENT },
+      {
+        status: "partly-applied",
+        headline: "Holding my-hut-layout.ldr as a layout: hut-wall.ldr, skipped 1 item",
+        detail: `hut-roof.ldr: ${PLATE_UNSENT}`,
+      },
+    ],
+  });
+}, 120_000);
+
 const signalBoxStalls: FetchFunction = async (url) => {
   if (url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
   return pinnedMirror(url);
@@ -16555,7 +16934,7 @@ async function setTwoStudsIntoPendingImport() {
   );
   const { editor, backend } = started;
   const item = await importChecking(editor);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
@@ -18018,6 +18397,66 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
+async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
+  const library = await container.get(LIBRARY_PART_CATALOG).load();
+  if (!library) throw new Error("the bundle ships no library parts file");
+  const { id, inventoryCount } = library.file.parts;
+  return (part) => inventoryCount[id.indexOf(part.replace("ldraw:", ""))] ?? 0;
+}
+
+function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<ReadonlyArray<string>> {
+  const runs: string[][] = [];
+  choices.forEach((choice, k) => {
+    const previous = choices[k - 1];
+    const sameRank =
+      previous !== undefined &&
+      choice.completion.rank.every((key, at) => key === previous.completion.rank[at]);
+    if (sameRank) runs.at(-1)?.push(choice.pin.part);
+    else runs.push([choice.pin.part]);
+  });
+  return runs.filter((run) => run.length > 1);
+}
+
+it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), module);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const pairs = container.get(HOLE_PINS).pairs(model, pose);
+  const lines = await pinnedInventoryLines(container);
+  const byLinesThenId = (run: ReadonlyArray<string>) =>
+    run.toSorted((a, b) => lines(b) - lines(a) || (a < b ? -1 : a > b ? 1 : 0));
+  const runs = pairs.flatMap((pair) => equalRankRuns(pair.choices));
+  const [offered] = pairs.map((pair) => pair.choices[0]?.pin);
+
+  expect({
+    pairs: pairs.length,
+    runsInInventoryOrder: runs.every((run) => run.join() === byLinesThenId(run).join()),
+    aRunInventoryReorders: runs.some((run) => byLinesThenId(run).join() !== run.toSorted().join()),
+    sameOfferForEveryPair: pairs.every((pair) => pair.choices[0]?.pin.part === offered?.part),
+  }).toEqual({
+    pairs: 6,
+    runsInInventoryOrder: true,
+    aRunInventoryReorders: true,
+    sameOfferForEveryPair: true,
+  });
+  expect(hint).toBe(
+    `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × ${offered?.title} to join ${PIN_HOLE_MODULE} · ${GROWS_THE_TABLE}`,
+  );
+}, 120_000);
+
 const MY_LOOSE_TECHNIC_BRICK = moduleFile("my-loose-technic-brick.ldr", [
   "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
@@ -18192,6 +18631,134 @@ it("places a baseplate at once while the layout module is still loading, while a
   });
 });
 
+async function holdingMyModuleWhileTheHoleWorldLoads() {
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+  });
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await chosen(editor, module);
+  const clickAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const holeWorldLoaded = async () => {
+    arrival.resolve(await new TestLayoutKernelLoader().load());
+    await queueSettled(editor);
+  };
+  return { editor, module, clickAt, holeWorldLoaded };
+}
+
+async function afterQueuedClick(next: (editor: IEditor) => void) {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  next(editor);
+  const heldMeanwhile = editor.snapshot().activeItem;
+  await holeWorldLoaded();
+  const { activeItem, mode, placementModeOverride, refusedClicks } = editor.snapshot();
+  return {
+    module,
+    queued,
+    heldMeanwhile,
+    placed: posesOf(editor),
+    refusedClicks,
+    after: { activeItem, mode, placementModeOverride },
+  };
+}
+
+it("finishes a click on my own module queued while the hole world loads before a part picked from the library, a tool or the other placement mode takes over, exactly as a click the builder waited on, and drops it only when the builder puts the module down", async () => {
+  const waited = await afterQueuedClick(() => undefined);
+  const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
+  const measuring = await afterQueuedClick((editor) => editor.setMeasuring(true));
+  const otherMode = await afterQueuedClick((editor) => editor.setPlacementModeOverride(true));
+  const putDown = await afterQueuedClick((editor) => editor.chooseItem(null));
+
+  const { module } = waited;
+  const finished = (after: (typeof waited)["after"]) => ({
+    module,
+    queued: true,
+    heldMeanwhile: module,
+    placed: [`${module} 0,0 y0`],
+    refusedClicks: 0,
+    after,
+  });
+  expect({ waited, picked, measuring, otherMode, putDown }).toEqual({
+    waited: finished({ activeItem: module, mode: "place", placementModeOverride: false }),
+    picked: finished({ activeItem: BASEPLATE, mode: "place", placementModeOverride: false }),
+    measuring: finished({ activeItem: null, mode: "measure", placementModeOverride: false }),
+    otherMode: finished({ activeItem: module, mode: "place", placementModeOverride: true }),
+    putDown: {
+      module,
+      queued: true,
+      heldMeanwhile: null,
+      placed: [],
+      refusedClicks: 0,
+      after: { activeItem: null, mode: "select", placementModeOverride: false },
+    },
+  });
+}, 240_000);
+
+it("runs clicks made on my own module while one waits for the hole world in order once it loads, each placing or refused as a click made then: the queue shows the first until it resolves, a second click on the same spot is refused against the module the first placed, and the third places last", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  editor.setPlacementMode("precise");
+  clickAt(0, 0);
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  const shownQueued = editor.snapshot().queuedPlacement;
+  await holeWorldLoaded();
+  const { refusedClicks, lastRefusal, queuedPlacement } = editor.snapshot();
+  const placed = posesOf(editor);
+  editor.undo(0);
+
+  expect({
+    shownQueued,
+    placed,
+    refusedClicks,
+    refusal: lastRefusal?.reason,
+    queuedPlacement,
+    afterOneUndo: posesOf(editor),
+  }).toEqual({
+    shownQueued: { item: module, x: 0, z: 0, rot: 0 },
+    placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
+    refusedClicks: 1,
+    refusal: expect.stringContaining(`${PIN_HOLE_MODULE} ${OVERLAP}`),
+    queuedPlacement: null,
+    afterOneUndo: [`${module} 0,0 y0`],
+  });
+}, 120_000);
+
+it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  editor.chooseItem(null);
+  const meanwhile = {
+    held: editor.snapshot().activeItem,
+    queued: editor.snapshot().queuedPlacement,
+  };
+  await holeWorldLoaded();
+
+  expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
+    meanwhile: { held: module, queued: { item: module, x: 1280, z: 0, rot: 0 } },
+    placed: [`${module} 1280,0 y0`],
+    held: null,
+  });
+}, 120_000);
+
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -18326,7 +18893,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
     PIN_HOLE_MODULE,
     new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
   );
-  await placer(editor, backend)(module, 0, 0);
+  await settledPlacer(editor, backend)(module, 0, 0);
   await container.get(HOLE_PINS).start();
   await chosen(editor, module);
   const sweep = async (fromX: number, z: number) => {
@@ -20680,7 +21247,7 @@ async function pasteTwoStudsIntoSet(sliced: boolean) {
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
@@ -21583,7 +22150,7 @@ it.each([
     const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
-    const place = placer(editor, backend);
+    const place = settledPlacer(editor, backend);
     for (const [item, x, z] of lay) await place(item, x, z);
     const setPose = () => posesOf(editor).find((pose) => pose.startsWith(SET));
     const before = setPose();
@@ -24792,7 +25359,7 @@ describe.each([
         "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     );
-    await placer(editor, backend)(file, 0, 0);
+    await settledPlacer(editor, backend)(file, 0, 0);
     trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
     editor.chooseItem(null);
     expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
@@ -35327,7 +35894,7 @@ describe("the model a refusal names, for a given world however it was reached", 
       const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
       await loadCatalogItem(catalog, PLAIN_MODULE);
       await loadCatalogItem(catalog, SET);
-      const place = placer(editor, backend);
+      const place = settledPlacer(editor, backend);
       await place(PLAIN_MODULE, 320, 320);
       await place(PLAIN_MODULE, 960, 320);
       await place(SET, 640, 320);
@@ -35899,11 +36466,17 @@ describe("track read from a part's own geometry at import", () => {
     const catalogFaces = trackCatalogFacts.pieces
       .find(({ id }) => id === WIDE_CURVE)
       ?.connectors.map((connector) => ("endFace" in connector ? connector.endFace : null));
+    const catalogRailColors = trackCatalogFacts.pieces
+      .find(({ id }) => id === WIDE_CURVE)
+      ?.connectors.map((connector) => ("railColor" in connector ? connector.railColor : null));
 
     expect({
       report: report.map(({ partId, outcome, kind }) => [partId, outcome, kind]),
       endFaces: imported.track.pieces.map(({ connectors }) =>
         connectors.map(({ endFace }) => endFace),
+      ),
+      railColors: imported.track.pieces.map(({ connectors }) =>
+        connectors.map(({ railColor }) => railColor),
       ),
       state: { derived: state.derived, openEnds: state.openEnds },
       widths: backend.trackEnds.map(({ widthLdu }) => widthLdu),
@@ -35915,11 +36488,13 @@ describe("track read from a part's own geometry at import", () => {
           provenance: expect.stringContaining(`measured at import from ${part}`),
         })),
       ],
+      railColors: [catalogRailColors],
       state: { derived: 1, openEnds: 2 },
       widths: measuredFaceWidths(WIDE_CURVE),
     });
     expect(part).toMatch(/^custom:/u);
     expect(catalogFaces).toHaveLength(2);
+    expect(catalogRailColors).toEqual([expect.any(Number), expect.any(Number)]);
   }, 240_000);
 
   it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {
