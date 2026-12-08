@@ -72,6 +72,7 @@ const RESTS = 1;
 const RESTS_PRESSING_UP = 2;
 const RESTS_ON_ADDED_PINS = 3;
 const NO_PLACEMENT = -1;
+const NO_CONNECTOR_FACING_DOWN = 0x3fff_ffff;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_CONNECTOR_TABLES: ReadonlyArray<ConnectorTable | null> = [];
 const NO_PART_INSTANCES: PartInstances = {
@@ -435,7 +436,7 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly withdrawing: Array<[number, PosedConnectors]> = [];
   private withdrawingCount = 0;
   private lowestModel: ModelConnectors | null = null;
-  private lowestY = Number.POSITIVE_INFINITY;
+  private lowestY = NO_CONNECTOR_FACING_DOWN;
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -1030,7 +1031,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   private lowestFacingDown(model: ModelConnectors): number {
     if (model === this.lowestModel) return this.lowestY;
-    let lowest = Number.POSITIVE_INFINITY;
+    let lowest = NO_CONNECTOR_FACING_DOWN;
     for (let c = 0; c < model.count; c++) {
       if (model.axis[c] !== AXIS_NEG_Y) continue;
       lowest = Math.min(lowest, model.origin[c * ORIGIN_INTS + Y] ?? lowest);

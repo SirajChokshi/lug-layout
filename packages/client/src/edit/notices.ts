@@ -1,7 +1,8 @@
+import type { Outcome, Subject } from "@brr/schema/outcome";
 import { inject, injectable } from "inversify";
 import { NO_LATTICE_REASON } from "../catalog/placeable-catalog.ts";
 import type { IOutcomes, ReportedOutcome } from "../outcomes/outcome-channel.ts";
-import { REASON } from "../outcomes/outcome-codes.ts";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import { EDITOR, OUTCOMES } from "../tokens.ts";
 import type {
@@ -126,6 +127,22 @@ export function modelImportWarns(view: ModelImportView): boolean {
   );
 }
 
+function subjectsOf({ changes, reasons }: Outcome): ReadonlyArray<Subject> {
+  const changed = changes.flatMap((change) => {
+    if ("subjects" in change) return change.subjects;
+    return change.subject === undefined ? [] : [change.subject];
+  });
+  return [...changed, ...reasons.flatMap((reason) => reason.subjects)];
+}
+
+function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
+  return subjectsOf(outcome).some((subject) =>
+    view.item === null
+      ? subject.name === view.file
+      : subject.kind === SUBJECT.catalogItem && subject.id === view.item,
+  );
+}
+
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
   switch (text.tone) {
     case "done":
@@ -152,6 +169,7 @@ export class NoticeService implements INotices {
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
+  private errorBeforeImport = false;
   private smartTrack: boolean | null = null;
 
   constructor(
@@ -172,7 +190,9 @@ export class NoticeService implements INotices {
   }
 
   dismiss(id: number): void {
-    if (!this.shown.some((notice) => notice.id === id)) return;
+    const dismissed = this.shown.find((notice) => notice.id === id);
+    if (dismissed === undefined) return;
+    if (dismissed.source === "outcome") this.errorBeforeImport = false;
     this.shown = this.shown.filter((notice) => notice.id !== id);
     this.changed();
   }
@@ -183,8 +203,22 @@ export class NoticeService implements INotices {
       return;
     }
     this.toldOutcome = latest.serial;
-    this.show("outcome", { tone: outcomeTone(latest), text: spokenText(latest.text) });
+    const tone = outcomeTone(latest);
+    if (this.errorBeforeImport && tone !== "error" && this.reportsCurrentImport(latest.outcome)) {
+      this.errorBeforeImport = false;
+      return;
+    }
+    this.errorBeforeImport = tone === "error" && this.importUnreported();
+    this.show("outcome", { tone, text: spokenText(latest.text) });
     this.changed();
+  }
+
+  private importUnreported(): boolean {
+    return this.modelImport !== null && this.modelImport.outcome === undefined;
+  }
+
+  private reportsCurrentImport(outcome: Outcome): boolean {
+    return this.modelImport !== null && reportsImport(outcome, this.modelImport);
   }
 
   private notice({ modelImport, catalogError, frameRefusal, track }: EditorSnapshot): void {
@@ -200,7 +234,10 @@ export class NoticeService implements INotices {
         (this.modelImport?.status !== "importing" || this.modelImport.file !== modelImport.file);
       this.modelImport = modelImport;
       const progress = modelImport !== null && !settled(modelImport);
-      if (started) this.show("outcome", null);
+      if (started) {
+        this.errorBeforeImport = false;
+        this.show("outcome", null);
+      }
       this.show(
         "model-import",
         progress ? { tone: "progress", text: modelImportText(modelImport) } : null,

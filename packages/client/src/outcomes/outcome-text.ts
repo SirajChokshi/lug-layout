@@ -1,5 +1,5 @@
 import type { Change, Outcome, Subject } from "@brr/schema/outcome";
-import { SUBJECT } from "./outcome-codes.ts";
+import { CHANGE, SUBJECT } from "./outcome-codes.ts";
 import { reasonText } from "./reason-text.ts";
 
 export interface OutcomeAction {
@@ -21,6 +21,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.part]: ["part", "parts"],
   [SUBJECT.trackPiece]: ["track piece", "track pieces"],
   [SUBJECT.train]: ["train", "trains"],
+  [SUBJECT.vehicle]: ["vehicle", "vehicles"],
   [SUBJECT.layer]: ["layer", "layers"],
   [SUBJECT.group]: ["group", "groups"],
   [SUBJECT.selection]: ["item", "items"],
@@ -32,6 +33,12 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.kit]: ["kit", "kits"],
   [SUBJECT.eventDetails]: ["event details", "event details"],
   [SUBJECT.tableType]: ["table type", "table types"],
+  [SUBJECT.studioLine]: ["Studio part line", "Studio part lines"],
+  [SUBJECT.table]: ["table", "tables"],
+};
+
+const CHANGE_PHRASES: Readonly<Record<string, string>> = {
+  [CHANGE.loopClosed]: "closed the loop",
 };
 
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];
@@ -112,13 +119,24 @@ function objectText(action: OutcomeAction, changes: ReadonlyArray<Change>): stri
   return subjectsText(primary.length > 0 ? primary : removed);
 }
 
+function consequences(changes: ReadonlyArray<Change>): string[] {
+  const phrases: string[] = [];
+  for (const change of changes) {
+    if (change.kind !== "extension") continue;
+    const phrase = CHANGE_PHRASES[change.code];
+    if (phrase !== undefined && !phrases.includes(phrase)) phrases.push(phrase);
+  }
+  return phrases;
+}
+
 function doneText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
   const head = joined(action.done, objectText(action, changes));
-  if (action.object !== undefined) return head;
-  const { primary, removed } = changedSubjects(changes);
-  return primary.length > 0 && removed.length > 0
-    ? `${head}, removed ${subjectsText(removed)}`
-    : head;
+  const after = consequences(changes);
+  if (action.object === undefined) {
+    const { primary, removed } = changedSubjects(changes);
+    if (primary.length > 0 && removed.length > 0) after.unshift(`removed ${subjectsText(removed)}`);
+  }
+  return [head, ...after].join(", ");
 }
 
 function joined(head: string, tail: string): string {

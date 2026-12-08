@@ -80,6 +80,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
+  rayHitRange(ray: Float64Array, out: Float64Array): void;
   aimedTop(
     ray: Float64Array,
     ground: Float64Array,
@@ -131,6 +132,7 @@ function slab(
 }
 
 const rayRange = new Float64Array(2);
+const firstBoxHit = new Float64Array(2);
 const rayBounds = new Float64Array(BOX_FLOATS);
 
 function rayEntersBounds(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
@@ -1061,16 +1063,23 @@ class PlacedEntry implements PlacedModel {
   }
 
   rayHit(ray: Float64Array): number {
+    this.rayHitRange(ray, firstBoxHit);
+    return firstBoxHit[0] ?? Number.POSITIVE_INFINITY;
+  }
+
+  rayHitRange(ray: Float64Array, out: Float64Array): void {
+    out[0] = Number.POSITIVE_INFINITY;
+    out[1] = Number.POSITIVE_INFINITY;
     const box = this.box;
-    if (
-      rayBoxDistance(ray, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ) ===
-      Number.POSITIVE_INFINITY
-    ) {
-      return Number.POSITIVE_INFINITY;
-    }
+    rayBounds[0] = box.minX;
+    rayBounds[1] = box.minY;
+    rayBounds[2] = box.minZ;
+    rayBounds[3] = box.maxX;
+    rayBounds[4] = box.maxY;
+    rayBounds[5] = box.maxZ;
+    if (!rayEntersBounds(ray, rayBounds, rayRange)) return;
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
-    let nearest = Number.POSITIVE_INFINITY;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
@@ -1080,18 +1089,19 @@ class PlacedEntry implements PlacedModel {
       const az = this.z - sin * loX + cos * loZ;
       const bx = this.x + cos * hiX + sin * hiZ;
       const bz = this.z - sin * hiX + cos * hiZ;
-      const t = rayBoxDistance(
-        ray,
-        Math.min(ax, bx),
-        this.yLdu + (boxes[b + 1] ?? 0),
-        Math.min(az, bz),
-        Math.max(ax, bx),
-        this.yLdu + (boxes[b + 4] ?? 0),
-        Math.max(az, bz),
-      );
-      if (t < nearest) nearest = t;
+      rayBounds[0] = Math.min(ax, bx);
+      rayBounds[1] = this.yLdu + (boxes[b + 1] ?? 0);
+      rayBounds[2] = Math.min(az, bz);
+      rayBounds[3] = Math.max(ax, bx);
+      rayBounds[4] = this.yLdu + (boxes[b + 4] ?? 0);
+      rayBounds[5] = Math.max(az, bz);
+      if (!rayEntersBounds(ray, rayBounds, rayRange)) continue;
+      const entry = rayRange[0] ?? Number.POSITIVE_INFINITY;
+      if (entry < (out[0] ?? Number.POSITIVE_INFINITY)) {
+        out[0] = entry;
+        out[1] = rayRange[1] ?? Number.POSITIVE_INFINITY;
+      }
     }
-    return nearest;
   }
 
   private restTop(ldu: number): number {

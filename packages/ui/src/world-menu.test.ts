@@ -37,6 +37,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
       outcomes,
       showcase: container.get(SHOWCASE),
       starters: container.get(STARTER_WORLDS),
+      picker: { pickModels: () => undefined, pickLayout: () => undefined },
       snapshot: { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] },
     }),
   );
