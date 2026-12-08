@@ -6850,6 +6850,37 @@ it("seats a pin connector picked on its own seat from a palette set's corrected 
   });
 }, 480_000);
 
+it("places a minifig of 10218-1 picked on its own seat from the set's corrected copy, whose recorded identification counts only the instances its bundle draws", async () => {
+  const set = "10218-1";
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  declarePinnedSetParts(set);
+  const pinned = await importUserFile(
+    editor,
+    `${set}.mpd`,
+    new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES))),
+  );
+  const minifig = await setCopyPieceItem(catalog, pinned, set, "10218 - minifig1.ldr");
+
+  const placed = await placer(editor, backend)(minifig, 0, 0);
+
+  expect({ placed, refs: placedRefs(editor).map(({ ref }) => ref) }).toEqual({
+    placed: { placements: 1, refusedClicks: 0, reason: null },
+    refs: [
+      expect.stringMatching(new RegExp(`^piece:s[0-9]+\\.of\\.${set}\\.own\\.[0-9a-f]{64}$`, "u")),
+    ],
+  });
+}, 480_000);
+
 it("names a piece picked on its own seat from a user's kit by its label, never its ref, when its seating copy over a builder's own Technic post can't be made", async () => {
   const { editor, backend, catalog, container } = await startEditor(
     [],

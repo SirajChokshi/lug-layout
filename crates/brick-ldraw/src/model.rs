@@ -1393,8 +1393,8 @@ mod tests {
             bake_model_with(
                 HOSED,
                 BakeOptions {
-                    omr_authoring_identification: false,
                     recorded: Some(recorded),
+                    ..BakeOptions::default()
                 },
             )
             .map(|model| {
@@ -1417,6 +1417,59 @@ mod tests {
         assert_eq!(
             replay(&published.clone().published_without(UndrawnSections::default())),
             Err("hosed.mpd's recorded identification of instance 0's x was made from 3.13, but the file has 10.02 there".to_string())
+        );
+    }
+
+    const HOSED_SUBMODEL: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+        1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 hose.ldr\n\
+        1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 sub.ldr\n\
+        0 FILE sub.ldr\n\
+        1 16 10.02 24.03 4.1 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        0 FILE hose.ldr\n\
+        4 16 0 0 0 10 0 0 10 0 10 0 0 10\n";
+
+    #[test]
+    fn a_framed_wrapper_of_the_file_replays_its_published_rows_with_each_placement_row_one_further_down(
+    ) {
+        let identified =
+            bake_model_with(HOSED_SUBMODEL, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let published = published_without(&identified, &UndrawnSections::new(["hose.ldr"]));
+        let wrapped = RecordedIdentification {
+            rows: published
+                .rows
+                .iter()
+                .map(|(&(kind, line, axis), row)| {
+                    let line = match kind {
+                        AuthoredLineKind::Placement => line + 1,
+                        AuthoredLineKind::Instance => line,
+                    };
+                    ((kind, line, axis), row.clone())
+                })
+                .collect(),
+            ..published.clone()
+        };
+        let wrapper = format!(
+            "0 FILE wrapper.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 main.ldr\n{HOSED_SUBMODEL}"
+        );
+        let replayed = bake_model_with(
+            &wrapper,
+            BakeOptions {
+                recorded: Some(&wrapped),
+                ..BakeOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("replays: {e}"));
+        let plain = bake_model(HOSED_SUBMODEL).unwrap_or_else(|e| panic!("bakes plain: {e}"));
+        assert_eq!(
+            replayed
+                .instances
+                .iter()
+                .map(|i| i.matrix.m)
+                .collect::<Vec<_>>(),
+            vec![
+                plain.instances[0].matrix.m,
+                identified.instances[1].matrix.m
+            ]
         );
     }
 
