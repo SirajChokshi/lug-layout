@@ -9,9 +9,13 @@ pub struct Seat {
     pub to: i32,
 }
 
-pub fn seats(snaps: &Snaps, male: Snap, hole: Snap) -> Vec<Seat> {
+pub fn deepest(snaps: &Snaps, male: Snap, hole: Snap) -> i32 {
     let spare = (snaps.length(male) - snaps.length(hole)) * f64::from(SIXTEENTHS_PER_LDU);
-    let deepest = spare.floor() as i32;
+    spare.floor() as i32
+}
+
+pub fn seats(snaps: &Snaps, male: Snap, hole: Snap) -> Vec<Seat> {
+    let deepest = deepest(snaps, male, hole);
     Mate::new(snaps.snap(male), snaps.snap(hole))
         .offsets()
         .ranges()
