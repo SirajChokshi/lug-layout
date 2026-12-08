@@ -18175,7 +18175,7 @@ it("assist never lifts or moves a held module to a pose that stands only on the 
     placed.find((line) => !line.startsWith(oneRow) && !line.startsWith(twoRows))?.split(" ")[0] ??
     "";
 
-  const overlap = `${ONE_ROW_HOLE_MODULE} overlaps Brick 1 x 2 in ${TWO_ROW_HOLE_MODULE}`;
+  const overlap = "Overlaps two-row-hole-module";
   const refusedAt = (z: number, pins: number) => ({
     pose: { x: flushX, z, yPlates: 0, rot: 0 },
     accepted: false,
