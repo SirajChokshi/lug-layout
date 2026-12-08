@@ -29,7 +29,7 @@ export interface InventoryErrataInputs {
   readonly inventorySets: ReadonlyArray<CsvRecord>;
 }
 
-export interface SkippedPair {
+interface SkippedPair {
   readonly model: string;
   readonly part: string;
   readonly ldrawColor: number;

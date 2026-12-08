@@ -28,6 +28,7 @@ import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
 import type { IStudClearance } from "./connect/stud-clearance.ts";
+import type { RestFaces } from "./connect/rest-faces.ts";
 import type { BodyIndex } from "./connect/body-index.ts";
 import type { SparseFinder } from "./connect/sparse-finder.ts";
 import type { StudFinder } from "./connect/stud-finder.ts";
@@ -68,23 +69,19 @@ import type { IBomService } from "./bom/bom-service.ts";
 import type { IOwnedParts } from "./bom/owned-parts-service.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import type { IRunningGear } from "./running-gear/running-gear-editor.ts";
-import type { IImportScene } from "./scene/import-scene.ts";
-import type { IModelScene } from "./scene/model-scene.ts";
-import type { ITrackScene } from "./scene/track-scene.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
 import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
 import type { ITallestTrain } from "./trains/tallest-train.ts";
 import type { ITrackPiers } from "./edit/track-piers.ts";
+import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
 import type { IShowcase } from "./showcase/showcase.ts";
 
-export const MODEL_SCENE: ServiceIdentifier<IModelScene> = Symbol.for("brr.client.ModelScene");
-export const TRACK_SCENE: ServiceIdentifier<ITrackScene> = Symbol.for("brr.client.TrackScene");
 export const EDITOR: ServiceIdentifier<IEditor> = Symbol.for("brr.client.Editor");
 export const WORLD_SESSION: ServiceIdentifier<IWorldSession> =
   Symbol.for("brr.client.WorldSession");
@@ -184,7 +181,6 @@ export const IMPORT_WORKER_POOL: ServiceIdentifier<IImportWorkerPool> = Symbol.f
 export const MODEL_IMPORTER: ServiceIdentifier<IModelImporter> = Symbol.for(
   "brr.client.ModelImporter",
 );
-export const IMPORT_SCENE: ServiceIdentifier<IImportScene> = Symbol.for("brr.client.ImportScene");
 export const SIM_CLIENT: ServiceIdentifier<ISimClient> = Symbol.for("brr.client.SimClient");
 export const SIM_WORKER_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.client.SimWorkerPort");
 export const PLAN_SERVICE: ServiceIdentifier<IPlanService> = Symbol.for("brr.client.PlanService");
@@ -288,6 +284,7 @@ export const BODY_INDEX: ServiceIdentifier<BodyIndex> = Symbol.for("brr.client.B
 export const SPARSE_CONNECTOR_FINDER: ServiceIdentifier<SparseFinder> = Symbol.for(
   "brr.client.SparseConnectorFinder",
 );
+export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
 export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
   "brr.client.TrackEndFinder",
 );
@@ -297,6 +294,7 @@ export const CONNECTION_SOLVER: ServiceIdentifier<ConnectionSolver> = Symbol.for
 export const STUD_CLEARANCE: ServiceIdentifier<IStudClearance> = Symbol.for(
   "brr.client.StudClearance",
 );
+export const HOLE_PINS: ServiceIdentifier<IHolePins> = Symbol.for("brr.client.HolePins");
 export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
   "brr.client.PlacementSearch",
 );

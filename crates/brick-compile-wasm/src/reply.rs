@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
@@ -113,10 +114,12 @@ pub enum Reply {
     #[serde(rename = "read")]
     ModelRead {
         sections: Vec<Section>,
+        submodel_names: Vec<String>,
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
         instances: usize,
+        lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,
         blobs: Blobs,
@@ -140,6 +143,8 @@ pub enum Reply {
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
     BlueBrickRejected { kind: &'static str, message: String },
+    #[serde(rename = "relayed")]
+    BlueBrickRelayed { relay: Relay },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
@@ -215,6 +220,12 @@ impl From<&Header> for Section {
 pub struct CustomFileReply {
     name: String,
     text: String,
+}
+
+#[derive(Serialize)]
+pub struct LsynthGroup {
+    pub label: String,
+    pub color: u32,
 }
 
 #[derive(Serialize)]

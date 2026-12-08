@@ -9,7 +9,7 @@ import type {
   PlacementMode,
 } from "@brr/client";
 import { distinctJoints } from "@brr/client/placement-hover";
-import { collisions, translated, type Assembly, type AssemblyPart } from "./assembly.ts";
+import { type Assembly, type AssemblyPart } from "./assembly.ts";
 import type { ModulePair } from "./generator.ts";
 import {
   jointsAbove,
@@ -29,7 +29,7 @@ import {
 
 const QUARTER_TURNS_AWAY = 2;
 const QUARTER_TURNS = 4;
-const MODEL_IDENTITY_KEYS = new Set(["item", "label"]);
+const MODEL_IDENTITY_KEYS = new Set(["id", "item", "label"]);
 const MODE_DEPENDENT_KEYS = new Set(["mode", "turnBlocksSnap", "turnMates", "turnJoints"]);
 const EVALUATION_SCOPED_KEYS = new Set(["jointIds"]);
 const LISTED_FAILURES = 4;
@@ -183,6 +183,8 @@ function unsettledFlags(flags: SettleFlags | null): ReadonlyArray<string> {
 }
 
 export class EditorPath {
+  private heldItem: string | null = null;
+
   constructor(
     readonly editor: IEditor,
     private readonly backend: AimedBackend,
@@ -241,6 +243,7 @@ export class EditorPath {
   }
 
   async hold(item: string, turns = 0): Promise<void> {
+    this.heldItem = item;
     this.editor.pointerLeave();
     this.editor.dropTrackEnd();
     this.editor.chooseItem(item);
@@ -280,7 +283,12 @@ export class EditorPath {
 
   private async settle(x: number, z: number): Promise<void> {
     for (let frames = 0; ; frames++) {
-      const unsettled = unsettledFlags(this.placementFlags());
+      const waiting =
+        this.editor.snapshot().hover?.placement?.bridges.some((bridge) => bridge.waiting) === true;
+      const unsettled = [
+        ...unsettledFlags(this.placementFlags()),
+        ...(waiting ? ["bridgesWaiting"] : []),
+      ];
       if (unsettled.length === 0) return;
       if (frames >= SETTLE_FRAME_LIMIT) {
         throw new Error(
@@ -340,6 +348,7 @@ export class EditorPath {
         refusal: null,
       };
     this.editor.click(0, 0, NO_TIME);
+    await this.clickSettled(x, z);
     const after = this.editor.snapshot();
     const refused = after.refusedClicks > before.refusedClicks;
     const committed = after.placements > before.placements ? this.lastPlacement() : null;
@@ -361,9 +370,26 @@ export class EditorPath {
     this.editor.undo(NO_TIME);
   }
 
+  private async clickSettled(x: number, z: number): Promise<void> {
+    for (let frames = 0; this.editor.snapshot().queuedPlacement !== null; frames++) {
+      if (frames >= SETTLE_FRAME_LIMIT) {
+        throw new Error(
+          `the click at (${x}, ${z}) is still queued after ${SETTLE_FRAME_LIMIT} frames`,
+        );
+      }
+      await this.frame();
+    }
+  }
+
   lastPlacement(): Pose {
-    const { placements } = this.editor.dump();
-    const last = placements.x.length - 1;
+    const { placements, refs } = this.editor.dump();
+    let last = placements.x.length - 1;
+    while (last >= 0 && refs[placements.refId[last] ?? -1] !== this.heldItem) last--;
+    if (last < 0) {
+      throw new Error(
+        `no placement in the world is of the held item ${this.heldItem ?? "(nothing held)"}`,
+      );
+    }
     return {
       x: placements.x[last] ?? 0,
       z: placements.z[last] ?? 0,
@@ -485,23 +511,6 @@ function overlapsHit(part: AssemblyPart, origin: Vec3, box: HitBox): boolean {
   );
 }
 
-export interface PosedPair {
-  readonly placed: PosedAssembly;
-  readonly held: PosedAssembly;
-}
-
-function inFrameOf(base: PosedAssembly, other: PosedAssembly): Assembly {
-  return translated(other.parts, [
-    other.origin[0] - base.origin[0],
-    base.origin[1] - other.origin[1],
-    base.origin[2] - other.origin[2],
-  ]);
-}
-
-export function partsCollide({ placed, held }: PosedPair): boolean {
-  return collisions(placed.parts, inFrameOf(placed, held)) > 0;
-}
-
 export function hitIsReal(
   hit: HoverRefusalHit | null,
   placedItem: string,
@@ -523,7 +532,7 @@ export function hitIsReal(
   );
 }
 
-export interface SweepOffset {
+interface SweepOffset {
   readonly along: number;
   readonly across: number;
 }
@@ -535,7 +544,7 @@ const ONE_STUD_ALONG: SweepOffset = { along: 1, across: 0 };
 const ONE_STUD_BACK_ALONG: SweepOffset = { along: -1, across: 0 };
 const NO_NEIGHBOURHOOD: AssistNeighbourhood = { ldu: 0, cells: 0, plates: 0 };
 
-export function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<SweepOffset> {
+function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<SweepOffset> {
   const outer = reachCells + 1;
   const offsets = new Map<string, SweepOffset>();
   const add = (along: number, across: number): void => {
@@ -558,7 +567,7 @@ export function sweepOffsets(reachCells: number, full: boolean): ReadonlyArray<S
   return [...offsets.values()];
 }
 
-function cursorAt(seam: Seam, at: SweepOffset): Pose {
+export function cursorAt(seam: Seam, at: SweepOffset): Pose {
   return offset(offset(seam.flush, seam.along, at.along), seam.toward, at.across);
 }
 
@@ -765,10 +774,19 @@ async function matedPoses(
   );
 }
 
-interface PredictedMate {
+export interface PredictedMate {
   readonly along: number;
   readonly joints: number;
   readonly pose: Pose;
+}
+
+export function predictedMates(
+  predictions: ReadonlyArray<SeamPrediction>,
+  seam: Seam,
+): ReadonlyArray<PredictedMate> {
+  return predictions
+    .filter(({ fit }) => fit === "mated")
+    .map(({ along, joints }) => ({ along, joints, pose: offset(seam.flush, seam.along, along) }));
 }
 
 interface PredictedSnap {
@@ -777,7 +795,7 @@ interface PredictedSnap {
   readonly target: PredictedMate;
 }
 
-function nearestPredicted(
+export function nearestPredicted(
   at: SweepOffset,
   mates: ReadonlyArray<PredictedMate>,
   neighbourhood: AssistNeighbourhood,
@@ -795,7 +813,7 @@ function nearestPredicted(
   return ranked[0] ?? null;
 }
 
-function snapsToPredicted(step: Step, target: PredictedMate): boolean {
+export function snapsToPredicted(step: Step, target: PredictedMate): boolean {
   const { hover, cursor } = step;
   return (
     hover !== null &&
@@ -1018,9 +1036,7 @@ export async function pinnedPairChecks(
   const precisely = await seamPoses(log, seamSpan);
   const predictions = seamPredictions(pair, seamSpan);
   const assistPredictions = predictions.filter(({ along }) => Math.abs(along) <= assistSpan);
-  const predictedMates: ReadonlyArray<PredictedMate> = assistPredictions
-    .filter(({ fit }) => fit === "mated")
-    .map(({ along, joints }) => ({ along, joints, pose: offset(poses.flush, poses.along, along) }));
+  const mates = predictedMates(assistPredictions, poses);
   const seatedAbove = new Map<string, number>();
   const jointsAt = (lift: Lift): number => {
     const key = `${lift.along},${lift.across},${lift.upPlates}`;
@@ -1035,7 +1051,7 @@ export async function pinnedPairChecks(
   const beyond: Compared[] = [];
   for (const at of sweepOffsets(neighbourhood.cells, full)) {
     const assist = await log.at("assist", at, false);
-    const target = nearestPredicted(at, predictedMates, neighbourhood);
+    const target = nearestPredicted(at, mates, neighbourhood);
     const above = target ? null : nearestAbove(at, poses, neighbourhood, jointsAt);
     if (target) snapped.push({ at, step: assist, target });
     else if (above) lifted.push({ at, step: assist, target: above });

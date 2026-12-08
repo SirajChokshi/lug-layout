@@ -12,6 +12,9 @@ const SPARSE_CONNECTOR_WORDS = 8;
 const SPARSE_PART = 3;
 const TWO_CONNECTORS = 2;
 const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const REST_PART = 5;
+const PAST_REACH_LDU = 2 ** 30;
+const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
 
 function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
   const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
@@ -38,12 +41,15 @@ function installer(engine?: EngineModuleSources) {
 describe("the brick-layout module through its driver", () => {
   it("lists the plugins the module registers and answers a load for any other id as unknown", async () => {
     const layout = await kernel();
-    expect(layout.plugins).toEqual([{ id: "track", format: 1 }]);
-    expect(layout.pluginLoad("pins", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
+    expect(layout.plugins).toEqual([
+      { id: "pins", format: 1 },
+      { id: "track", format: 1 },
+    ]);
+    expect(layout.pluginLoad("tracks", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
       kind: "unknown",
     });
     expect(layout.pluginLoad("pins-2", 1, new Uint32Array(0), 1)).toEqual({ kind: "unknown" });
-    expect(layout.pluginUnload("pins", 0)).toBe(false);
+    expect(layout.pluginUnload("tracks", 0)).toBe(false);
   });
 
   it("refuses an id PluginId can't register, and a part key past 2^53 - 1, before the module sees them", async () => {
@@ -117,12 +123,28 @@ describe("the brick-layout module through its driver", () => {
     expect(layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toBe(0);
   });
 
+  it("refuses a rest pose past the module's reach, where a part at the origin is placed and rested on", async () => {
+    const layout = await kernel();
+    const index = layout.restNew();
+    const far = { x: PAST_REACH_LDU, z: 0, yPlates: 1, rot: 0 };
+    const refusal = "the layout module's rest faces refused a pose past their reach";
+    layout.restLoad(index, REST_PART, ONE_PLATE_TOP_AND_BLOCK, 1, 1);
+
+    expect(() => layout.restInsert(index, 1, REST_PART, far)).toThrow(refusal);
+    expect(() => layout.restQuery(index, REST_PART, far, -1)).toThrow(refusal);
+    layout.restInsert(index, 1, REST_PART, ORIGIN);
+    expect(layout.restQuery(index, REST_PART, { ...ORIGIN, yPlates: 1 }, -1)).toBe(1);
+  });
+
   it("instantiates the module the composition root passes, and none when it passes none", async () => {
     const bytes = await engineModuleBytes("layout");
     expect(await installer({ layout: { bytes }, compiler: null }).install()).toEqual({
       state: "loaded",
       protocol: LAYOUT_PROTOCOL,
-      plugins: [{ id: "track", format: 1 }],
+      plugins: [
+        { id: "pins", format: 1 },
+        { id: "track", format: 1 },
+      ],
     });
     expect(await installer().install()).toEqual({ state: "absent" });
   });

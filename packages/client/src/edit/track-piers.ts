@@ -118,7 +118,7 @@ function heightOf(bottomLdu: number): number | null {
   return bottomLdu > 0 && bottomLdu % PLATE_LDU === 0 ? bottomLdu / PLATE_LDU : null;
 }
 
-export function pierPose(refId: number, x: number, z: number, rot: number): PlacementPose {
+function pierPose(refId: number, x: number, z: number, rot: number): PlacementPose {
   return { refId, colorId: PIER_COLOR_ID, x, z, yPlates: ON_THE_TABLE, rot };
 }
 

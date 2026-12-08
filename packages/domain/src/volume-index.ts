@@ -842,7 +842,7 @@ function firstPartContact(
 
 export const NO_OVERLAP = -1;
 
-export function overlapsAt(
+function overlapsAt(
   volumes: CellVolumes,
   index: VolumeIndex,
   ignore: OwnerFilter,

@@ -34,6 +34,7 @@ const EndsRows = v.array(
 const CatalogReport = v.object({
   pieces: v.array(v.looseObject({ part: v.string() })),
   interlock: TrackInterlock,
+  contactColors: v.array(v.number()),
 });
 const GatePool = v.object({ pool: v.object({ railway: v.array(v.string()) }) });
 const GeometryRails = v.object({
@@ -219,6 +220,7 @@ async function importRequest(
   values: { readonly bake: string; readonly gate: string; readonly geometry: string },
   catalogParts: ReadonlyArray<string>,
   interlock: TrackInterlock,
+  contactColors: ReadonlyArray<number>,
 ): Promise<ImportRequest> {
   const pool = v
     .parse(GatePool, JSON.parse(await readFile(values.gate, "utf8")))
@@ -241,6 +243,7 @@ async function importRequest(
     }));
   return {
     catalogParts: [...catalogParts],
+    contactColors: [...contactColors],
     rails,
     wheelsets,
     interlock,
@@ -360,7 +363,11 @@ async function main(): Promise<void> {
     .map((piece) => piece.part)
     .filter((part) => part.startsWith(BUNDLE_PART_PREFIX))
     .map((part) => part.slice(BUNDLE_PART_PREFIX.length));
-  const catalogQuery = { op: "catalog", parts: catalogParts } as const;
+  const catalogQuery = {
+    op: "catalog",
+    parts: catalogParts,
+    contactColors: catalogReport.contactColors,
+  } as const;
 
   const nativeStarted = performance.now();
   const endsRows = await inBatches(parts, NATIVE_BATCH_PARTS, workers, async (batch) =>
@@ -393,7 +400,12 @@ async function main(): Promise<void> {
     "library-survey": surveyRows,
   };
   const nativeCatalog = await native(values.native, { ...catalogQuery, roots, curves: [] });
-  const request = await importRequest(values, catalogParts, catalogReport.interlock);
+  const request = await importRequest(
+    values,
+    catalogParts,
+    catalogReport.interlock,
+    catalogReport.contactColors,
+  );
   const catalog = new Set(catalogParts);
   const importParts = surveyRows.map((row) => row.part).filter((part) => !catalog.has(part));
   const importBatches = batchesOf(importParts, WASM_BATCH_PARTS);

@@ -1,6 +1,8 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import {
+  blueBrickLayout,
+  blueBrickParts,
   BrickCompiler,
   LdrawMirror,
   LibraryConnectorStore,
@@ -8,25 +10,31 @@ import {
   ModelImportEngine,
   NO_BYTE_CACHE,
   layoutParts,
+  type BlueBrickLayout,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartTarget,
   type FetchFunction,
+  type ImportJob,
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
   type LayoutPart,
+  type ModelPiece,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
+import { ImportCancelled } from "./import-cancelled.ts";
 import {
   archiveLibrary,
   missingTestLibrary,
   pinnedArchive,
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
-import type { IModelImporter } from "./worker-model-importer.ts";
+import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -163,8 +171,8 @@ async function unpinnedClosure(
 }
 
 interface ServedLibrary {
-  readonly listed: ListedFiles;
-  readonly pinned: ReadonlySet<string>;
+  readonly served: ListedFiles;
+  readonly dropped: ReadonlySet<string>;
   readonly declared: ReadonlySet<string>;
 }
 
@@ -191,22 +199,23 @@ class PinnedLibraryListing implements ILibraryListing {
         this.scope === WHOLE_LIBRARY
           ? new Set([...listed.files].filter((path) => !pinned.has(path)))
           : await unpinnedClosure(this.declaredParts, listed.files, pinned, this.readLibrary);
-      return { listed, pinned, declared };
+      const servable = (path: string) => pinned.has(path) || declared.has(path);
+      const files = [...listed.files];
+      return {
+        served: { source: listed.source, files: new Set(files.filter(servable)) },
+        dropped: new Set(files.filter((path) => !servable(path))),
+        declared,
+      };
     })();
     return this.servedRead;
   }
 
   async read(): Promise<ListedFiles> {
-    const { listed, pinned, declared } = await this.served();
-    return {
-      source: listed.source,
-      files: new Set([...listed.files].filter((path) => pinned.has(path) || declared.has(path))),
-    };
+    return (await this.served()).served;
   }
 
   async dropped(): Promise<ReadonlySet<string>> {
-    const { listed, pinned, declared } = await this.served();
-    return new Set([...listed.files].filter((path) => !pinned.has(path) && !declared.has(path)));
+    return (await this.served()).dropped;
   }
 
   mirror(pinnedFiles: FetchFunction): FetchFunction {
@@ -453,10 +462,25 @@ interface CompiledImport {
   readonly dropped: ReadonlySet<string>;
 }
 
+type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
+
 export class InThreadModelImporter implements IModelImporter {
+  private readonly cancels = new Set<(reason: ImportCancelled) => void>();
+
   async warmCompiler(): Promise<void> {}
 
   private readonly listings = new Map<string, PinnedLibraryListing>();
+
+  cancelImports(): void {
+    for (const cancel of this.cancels) cancel(new ImportCancelled());
+    this.cancels.clear();
+  }
+
+  private cancellable<T>(work: Promise<T>): Promise<T> {
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.cancels.add(reject);
+    return Promise.race([work, cancelled]).finally(() => this.cancels.delete(reject));
+  }
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -536,17 +560,44 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
-    return keptInItsTest(this.imported(fileName, text, lod), fileName, this.recordFailure);
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    const job = {
+      piece,
+      ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
+    };
+    return keptInItsTest(
+      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
+      fileName,
+      this.recordFailure,
+    );
   }
 
-  private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return keptInItsTest(
+      this.cancellable(this.imported(fileName, text, lod, {})),
+      fileName,
+      this.recordFailure,
+    );
+  }
+
+  private async imported(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+  ): Promise<ImportResult> {
     const declarations = testDeclarations();
     const startedIn = TestRunner.getCurrentTest();
     const record: OutsidePartFailure = (issues, help) => {
       if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
     };
-    const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
+    const { context, result, dropped } = await this.compiled(fileName, text, lod, piece).catch(
       (error: unknown) => {
         declarations?.failed.add(fileName);
         const missing = missingTestLibrary(error);
@@ -576,7 +627,12 @@ export class InThreadModelImporter implements IModelImporter {
     return result;
   }
 
-  private async compiled(fileName: string, text: string, lod: BundleLod): Promise<CompiledImport> {
+  private async compiled(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+  ): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
     const engine = new ModelImportEngine(
@@ -609,6 +665,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }
@@ -627,6 +684,23 @@ export class InThreadModelImporter implements IModelImporter {
 
   async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return layoutParts(await this.compiler(), fileName, text);
+  }
+
+  async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    const bundle = await blueBrickBundle(this.loader);
+    return blueBrickLayout(
+      await this.compiler(),
+      new LdrawMirror(bundle.source, this.mirror),
+      bytes,
+      bundle,
+    );
+  }
+
+  async blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return blueBrickParts(await this.compiler(), bytes, targets);
   }
 
   private async compiler(): Promise<BrickCompiler> {

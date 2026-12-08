@@ -93,7 +93,7 @@ async function drawnFrames(page: Page): Promise<void> {
   );
 }
 
-test("turning and nudging a selected group of imported models compiles no shader program, and undoing both gives back every GPU buffer they took", async ({
+test("turning and nudging a selected group of imported models compiles no shader program and creates no GPU buffer once warm, and undoing both gives back every GPU buffer they took", async ({
   page,
 }) => {
   await page.addInitScript(countGlCalls, [...COUNTED_CALLS]);
@@ -138,6 +138,7 @@ test("turning and nudging a selected group of imported models compiles no shader
     ),
     programsLinked: afterEdits.linkProgram - before.linkProgram,
     shadersCompiled: afterEdits.compileShader - before.compileShader,
+    buffersCreated: afterEdits.createBuffer - before.createBuffer,
     restored: await editor.poses(),
     buffersKept:
       afterUndo.createBuffer - before.createBuffer - (afterUndo.deleteBuffer - before.deleteBuffer),
@@ -145,6 +146,7 @@ test("turning and nudging a selected group of imported models compiles no shader
     turnedAndNudged: [true, true],
     programsLinked: 0,
     shadersCompiled: 0,
+    buffersCreated: 0,
     restored: placed,
     buffersKept: 0,
   });

@@ -89,7 +89,7 @@ import {
   type LowClearance,
   type PlacedTrackPiece,
   type PlayTrack,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackEndView,
   type TrackRouteView,
@@ -111,7 +111,7 @@ const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 
 export interface TrackUnsupportedView {
   readonly pieces: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: number;
 }
 
@@ -147,7 +147,7 @@ export interface ModelTrackCounts {
   readonly derived: number;
 }
 
-export interface CrossingRampView {
+interface CrossingRampView {
   readonly part: string;
   readonly title: string;
   readonly count: number;
@@ -249,6 +249,7 @@ export interface ITrackWorld extends PlanTrackSource {
   records(): TrackRecordV2[];
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
+  closedCircuits(): number;
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
@@ -988,6 +989,10 @@ export class TrackWorld implements ITrackWorld {
 
   openEnds(): ReadonlyArray<TrackEndView> {
     return this.track?.openEnds() ?? [];
+  }
+
+  closedCircuits(): number {
+    return this.track?.closedCircuits() ?? 0;
   }
 
   get pieceCount(): number {
