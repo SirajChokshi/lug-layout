@@ -782,7 +782,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:3228bc01"
+          "railPart": "ldraw:3228bc01",
+          "railColor": 16
         },
         {
           "coefficients": [
@@ -798,7 +799,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:3228bc01"
+          "railPart": "ldraw:3228bc01",
+          "railColor": 16
         }
       ],
       "routes": [
@@ -843,7 +845,8 @@
           "heading": 8,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:3228bc01"
+          "railPart": "ldraw:3228bc01",
+          "railColor": null
         },
         {
           "coefficients": [
@@ -859,7 +862,8 @@
           "heading": 0,
           "status": "certified",
           "residualLdu": 0,
-          "railPart": "ldraw:3228bc01"
+          "railPart": "ldraw:3228bc01",
+          "railColor": null
         }
       ],
       "routes": [
@@ -904,7 +908,8 @@
           "heading": 8,
           "status": "unverified",
           "residualLdu": 0,
-          "railPart": null
+          "railPart": null,
+          "railColor": null
         },
         {
           "coefficients": [
@@ -920,7 +925,8 @@
           "heading": 1,
           "status": "unverified",
           "residualLdu": 0.0003146213782301288,
-          "railPart": null
+          "railPart": null,
+          "railColor": null
         }
       ],
       "routes": [
@@ -5369,6 +5375,30 @@
           494
         ],
         "rails": "powered"
+      },
+      {
+        "id": "ldraw:3228bc01",
+        "railColors": [
+          16,
+          16
+        ],
+        "rails": "unpowered"
+      },
+      {
+        "id": "ldraw:3240bc01",
+        "railColors": [
+          null,
+          null
+        ],
+        "rails": "neither"
+      },
+      {
+        "id": "ldraw:3241ac01",
+        "railColors": [
+          null,
+          null
+        ],
+        "rails": "neither"
       },
       {
         "id": "fxbricks:FxTrackR56",
