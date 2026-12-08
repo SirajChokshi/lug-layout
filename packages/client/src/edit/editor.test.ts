@@ -25567,7 +25567,7 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   });
   expect(onRailLine).toMatchObject({
     accepted: false,
-    refusal: expect.stringContaining("my-gantry-siding.ldr would cross the track laid there"),
+    refusal: "Crosses the track laid there",
   });
   expect(clicked).toBe(0);
 }, 120_000);
@@ -25584,9 +25584,10 @@ function archSidingFile(): Uint8Array {
   ]);
 }
 
-const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check ${ARCH_SIDING} against the track laid there…`;
-const STRAIGHT_DID_NOT_LOAD =
-  /^my-arch-siding\.ldr can't be checked against the track laid there: 74746 .+'s shape didn't load\.$/u;
+const STRAIGHT_NAME = "Train Track 9V Straight";
+const WAITING_FOR_STRAIGHT = `Waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
+const SIDING_WAITING_FOR_STRAIGHT = `my-arch-siding: waiting for part shapes to check it against ${STRAIGHT_NAME}…`;
+const STRAIGHT_DID_NOT_LOAD = `Can't check it against ${STRAIGHT_NAME}: the shape of ${STRAIGHT_NAME} didn't load`;
 const SHAPE_ARRIVES_MS = 10_000;
 const SIDING_OWN_JOINT = 1;
 const SIDING_RUN_JOINT = 1;
@@ -25734,12 +25735,12 @@ it("refuses a user's file held onto laid track whose straight's shape didn't loa
 
   expect({ accepted: hover?.placement?.accepted, refusal: hover?.refusal }).toEqual({
     accepted: false,
-    refusal: expect.stringMatching(STRAIGHT_DID_NOT_LOAD),
+    refusal: STRAIGHT_DID_NOT_LOAD,
   });
   expect({ poses: posesOf(editor), refusedClicks, reason: lastRefusal?.reason }).toEqual({
     poses: [],
     refusedClicks: 1,
-    reason: expect.stringMatching(STRAIGHT_DID_NOT_LOAD),
+    reason: STRAIGHT_DID_NOT_LOAD,
   });
 }, 120_000);
 
@@ -25844,7 +25845,7 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
       expect(meanwhile).toEqual({
         poses: before.poses,
         joins: before.joins,
-        refusal: WAITING_FOR_STRAIGHT,
+        refusal: SIDING_WAITING_FOR_STRAIGHT,
         undoDepth: before.undoDepth,
         refusedClicks: 0,
       });
@@ -25891,7 +25892,7 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     expect(meanwhile).toEqual({
       poses: before.poses,
       joins: before.joins,
-      refusal: WAITING_FOR_STRAIGHT,
+      refusal: SIDING_WAITING_FOR_STRAIGHT,
       undoDepth: before.undoDepth,
       refusedClicks: 0,
     });
@@ -25942,7 +25943,7 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
 
       expect({ behind, meanwhile }).toEqual({
         behind,
-        meanwhile: { ...before, refusal: WAITING_FOR_STRAIGHT },
+        meanwhile: { ...before, refusal: SIDING_WAITING_FOR_STRAIGHT },
       });
       expect({ behind, landed }).toEqual({
         behind,
@@ -31055,7 +31056,7 @@ async function joinedSidingsHeldAndReopened() {
 it("judges a user's siding joined to laid track by its parts' real solids the same way held and placed: with a brick standing on the laid straight it's refused when held and listed under No overlaps when a reopened world places it there, and without the brick it's neither", async () => {
   expect(await joinedSidingsHeldAndReopened()).toEqual({
     held: {
-      gantry: `${MY_GANTRY_SIDING} would cross the track laid there`,
+      gantry: "Crosses the Train Track 9V Straight laid there",
       plain: null,
     },
     reopened: true,
