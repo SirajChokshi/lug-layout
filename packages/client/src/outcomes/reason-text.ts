@@ -1,5 +1,5 @@
 import type { Reason, Subject } from "@brr/schema/outcome";
-import { REASON, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
 type Phrase = string | ((reason: Reason) => string);
 
@@ -18,30 +18,58 @@ function isAre(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 1 ? "is" : "are";
 }
 
+function fileName({ subjects }: Reason): string {
+  return subjects[0]?.name ?? "the file";
+}
+
+function itOrNames(subjects: ReadonlyArray<Subject>): string {
+  return subjects.length === 0 ? "it" : namesOf(subjects);
+}
+
+function inFile(phrase: (reason: Reason) => string): (reason: Reason) => string {
+  return (reason) => {
+    const files = reason.subjects.filter((subject) => subject.kind === SUBJECT.file);
+    if (files.length === 0) return phrase(reason);
+    const subjects = reason.subjects.filter((subject) => subject.kind !== SUBJECT.file);
+    return `${namesOf(files)}: ${phrase({ ...reason, subjects })}`;
+  };
+}
+
 const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
-  [REASON.partNotInLibrary]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
-  [REASON.partSubfileMissing]: ({ subjects, detail }) =>
-    `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
-  [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
-  [REASON.partRefused]: ({ subjects, detail }) =>
-    `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
-  [REASON.unknownColour]: ({ subjects }) =>
-    `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
-  [REASON.looseGeometry]: ({ subjects }) =>
-    `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
-  [REASON.alreadyImported]: "it's already in Your models, so it's held again",
+  [REASON.partNotInLibrary]: inFile(
+    ({ subjects }) => `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
+  ),
+  [REASON.partSubfileMissing]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
+  ),
+  [REASON.partUnofficial]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+  ),
+  [REASON.partRefused]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
+  ),
+  [REASON.unknownColour]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
+  ),
+  [REASON.looseGeometry]: inFile(
+    ({ subjects }) => `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  ),
+  [REASON.alreadyImported]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
     `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
   [REASON.outsideWorld]: "that's outside the world's range",
-  [REASON.numberedName]: ({ detail }) =>
-    `the library already has a different ${detail ?? "model with that name"}`,
+  [REASON.numberedName]: (reason) =>
+    `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
   [REASON.historyPerWorld]:
     "undo history starts again in each world you open; your changes there are saved",
   [REASON.historyAfterLoad]:
@@ -98,6 +126,20 @@ const PHRASES: Readonly<Record<ReasonCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
+  [REASON.importRefused]: inFile(({ detail }) => detail ?? "it can't be imported"),
+  [REASON.notAModelFile]: ({ subjects }) =>
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+  [REASON.worldFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
+  [REASON.importRunning]: "an import is still running",
+  [REASON.studioLineNotRead]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
+  ),
+  [REASON.heldOfImported]: ({ subjects }) => {
+    const others = subjects.slice(1);
+    return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
+  },
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.copyCleared]: ({ detail }) =>
     detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",

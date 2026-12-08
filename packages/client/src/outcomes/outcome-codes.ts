@@ -3,6 +3,7 @@ export const SUBJECT = {
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
+  vehicle: "lug:vehicle",
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
@@ -14,6 +15,7 @@ export const SUBJECT = {
   kit: "lug:kit",
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
+  studioLine: "lug:studio-line",
   table: "lug:table",
 } as const;
 
@@ -99,6 +101,12 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  importRefused: "lug:import-refused",
+  notAModelFile: "lug:not-a-model-file",
+  worldFile: "lug:world-file",
+  heldOfImported: "lug:held-of-imported",
+  importRunning: "lug:import-running",
+  studioLineNotRead: "lug:studio-line-not-read",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
