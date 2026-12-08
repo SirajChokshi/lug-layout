@@ -220,6 +220,7 @@ export interface ImportTrackRail {
 
 export interface ImportTrackContext {
   readonly catalogParts: ReadonlyArray<string>;
+  readonly contactColors: ReadonlyArray<number>;
   readonly rails: ReadonlyArray<ImportTrackRail>;
   readonly railwayWheelsets: ReadonlyArray<{
     readonly reference: string;

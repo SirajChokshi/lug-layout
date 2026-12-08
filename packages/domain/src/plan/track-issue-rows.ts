@@ -12,6 +12,7 @@ export const TRACK_UNIDENTIFIED = 3;
 export const TRACK_LAID_UNVERIFIED = 4;
 export const TRACK_REVERSING = 5;
 export const TRACK_SIDING_END = 6;
+export const TRACK_MIXED_POWER = 7;
 
 const NO_HEADING_OFFSET = -1;
 const INITIAL_ISSUES = 8;
@@ -353,6 +354,14 @@ export function trackIssue(
         message: `Reversing loop through ${listed(names)}, ${at}`,
         ...fit,
         loop: { pieces: loopPieces(rows, issue), isolated },
+      };
+    case TRACK_MIXED_POWER:
+      return {
+        rule: "trackMixedPower",
+        severity: "warning",
+        placements,
+        message: `Powered and unpowered rails in one loop through ${listed(names)}, ${at}`,
+        ...fit,
       };
     default:
       throw new Error(`track issue ${issue} has an unknown kind ${String(kind)}`);

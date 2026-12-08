@@ -20,6 +20,7 @@ import {
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { nativeTrack, rootsOf } from "./native-track.ts";
 import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
+import { trackPowerReport, type ContactColor, type TrackPowerReport } from "./track-power.ts";
 
 type PathFamily = "straight" | "arc" | "arc-then-straight" | "straight-then-arc" | "reversed-arcs";
 
@@ -105,6 +106,8 @@ export interface TrackCatalogReport {
   readonly checks: ReadonlyArray<PieceChecks>;
   readonly systems: TrackSystemsReport;
   readonly interlock: v.InferInput<typeof TrackInterlock>;
+  readonly contactColors: ReadonlyArray<number>;
+  readonly power: TrackPowerReport;
   readonly thirdParty: ReadonlyArray<ThirdPartyTrackReport>;
 }
 
@@ -122,8 +125,22 @@ interface NativeRailReason {
   readonly nearest?: { readonly part: string; readonly deviation: unknown } | null;
 }
 
+interface NativeRailColorReason {
+  readonly kind: "mixed-heads";
+  readonly colors: ReadonlyArray<number | null>;
+}
+
+function railColorReasonOf(reason: NativeRailColorReason): {
+  readonly kind: "mixed-heads";
+  readonly colors: Array<number | null>;
+} {
+  return { kind: reason.kind, colors: [...reason.colors] };
+}
+
 interface NativeRail {
   readonly railPart: string | null;
+  readonly color: number | null;
+  readonly colorReason?: NativeRailColorReason;
   readonly deviation: unknown;
   readonly reason: NativeRailReason;
 }
@@ -173,6 +190,8 @@ interface NativePiece {
     readonly certified: boolean;
     readonly residualLdu: number;
     readonly railPart: string | null;
+    readonly railColor: number | null;
+    readonly railColorReason?: NativeRailColorReason;
   }>;
   readonly routes: ReadonlyArray<{
     readonly from: number;
@@ -496,6 +515,10 @@ function officialPiece(
       status: connector.certified ? "certified" : "unverified",
       residualLdu: connector.residualLdu,
       railPart: connector.railPart === null ? null : bundlePartId(connector.railPart),
+      railColor: connector.railColor,
+      ...(connector.railColorReason === undefined
+        ? {}
+        : { railColorReason: railColorReasonOf(connector.railColorReason) }),
     })),
     routes: native.routes.map(({ from, to, path }) => ({
       from,
@@ -624,6 +647,10 @@ function measuredPiece(
         status: "unverified" as const,
         residualLdu: end.residualLdu,
         railPart: railPartId(end.rail),
+        railColor: end.rail.color,
+        ...(end.rail.colorReason === undefined
+          ? {}
+          : { railColorReason: railColorReasonOf(end.rail.colorReason) }),
         ...(across === null
           ? {}
           : { endFace: { from: across[0], to: across[1], status: "unverified" as const } }),
@@ -658,11 +685,13 @@ export function buildTrackCatalog(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
   thirdParty: ReadonlyArray<MeasuredCurveSource> = [],
+  contacts: ReadonlyArray<ContactColor> = [],
 ): TrackCatalogReport {
   const native = nativeTrack({
     op: "catalog",
     roots: rootsOf(library),
     parts,
+    contactColors: contacts.map(({ code }) => code),
     curves: thirdParty.map((source) => ({
       id: source.id,
       namespace: source.namespace,
@@ -685,13 +714,16 @@ export function buildTrackCatalog(
     };
   });
   const offered = measured.flatMap(({ offered: pieces }) => pieces);
+  const pieces = [...built, ...offered].map(({ piece }) => piece);
   return {
     frame: "bundle +Y up (z = −z_LDraw); x → Re, z → Im; connector 0 at the origin facing −x",
     n: ZETA16_ORDER,
-    pieces: [...built, ...offered].map(({ piece }) => piece),
+    pieces,
     checks: [...built, ...offered].map(({ checks }) => checks),
     systems: systemsReport(native.systems),
     interlock: interlockReport(native.interlock),
+    contactColors: contacts.map(({ code }) => code),
+    power: trackPowerReport(pieces, contacts),
     thirdParty: measured.map(({ source, reports }) => ({ source, curves: reports })),
   };
 }

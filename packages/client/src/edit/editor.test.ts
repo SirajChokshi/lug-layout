@@ -16908,7 +16908,7 @@ async function setTwoStudsIntoPendingImport() {
   );
   const { editor, backend } = started;
   const item = await importChecking(editor);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
@@ -18561,6 +18561,134 @@ it("places a baseplate at once while the layout module is still loading, while a
   });
 });
 
+async function holdingMyModuleWhileTheHoleWorldLoads() {
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+  });
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await chosen(editor, module);
+  const clickAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const holeWorldLoaded = async () => {
+    arrival.resolve(await new TestLayoutKernelLoader().load());
+    await queueSettled(editor);
+  };
+  return { editor, module, clickAt, holeWorldLoaded };
+}
+
+async function afterQueuedClick(next: (editor: IEditor) => void) {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  next(editor);
+  const heldMeanwhile = editor.snapshot().activeItem;
+  await holeWorldLoaded();
+  const { activeItem, mode, placementModeOverride, refusedClicks } = editor.snapshot();
+  return {
+    module,
+    queued,
+    heldMeanwhile,
+    placed: posesOf(editor),
+    refusedClicks,
+    after: { activeItem, mode, placementModeOverride },
+  };
+}
+
+it("finishes a click on my own module queued while the hole world loads before a part picked from the library, a tool or the other placement mode takes over, exactly as a click the builder waited on, and drops it only when the builder puts the module down", async () => {
+  const waited = await afterQueuedClick(() => undefined);
+  const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
+  const measuring = await afterQueuedClick((editor) => editor.setMeasuring(true));
+  const otherMode = await afterQueuedClick((editor) => editor.setPlacementModeOverride(true));
+  const putDown = await afterQueuedClick((editor) => editor.chooseItem(null));
+
+  const { module } = waited;
+  const finished = (after: (typeof waited)["after"]) => ({
+    module,
+    queued: true,
+    heldMeanwhile: module,
+    placed: [`${module} 0,0 y0`],
+    refusedClicks: 0,
+    after,
+  });
+  expect({ waited, picked, measuring, otherMode, putDown }).toEqual({
+    waited: finished({ activeItem: module, mode: "place", placementModeOverride: false }),
+    picked: finished({ activeItem: BASEPLATE, mode: "place", placementModeOverride: false }),
+    measuring: finished({ activeItem: null, mode: "measure", placementModeOverride: false }),
+    otherMode: finished({ activeItem: module, mode: "place", placementModeOverride: true }),
+    putDown: {
+      module,
+      queued: true,
+      heldMeanwhile: null,
+      placed: [],
+      refusedClicks: 0,
+      after: { activeItem: null, mode: "select", placementModeOverride: false },
+    },
+  });
+}, 240_000);
+
+it("runs clicks made on my own module while one waits for the hole world in order once it loads, each placing or refused as a click made then: the queue shows the first until it resolves, a second click on the same spot is refused against the module the first placed, and the third places last", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  editor.setPlacementMode("precise");
+  clickAt(0, 0);
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  const shownQueued = editor.snapshot().queuedPlacement;
+  await holeWorldLoaded();
+  const { refusedClicks, lastRefusal, queuedPlacement } = editor.snapshot();
+  const placed = posesOf(editor);
+  editor.undo(0);
+
+  expect({
+    shownQueued,
+    placed,
+    refusedClicks,
+    refusal: lastRefusal?.reason,
+    queuedPlacement,
+    afterOneUndo: posesOf(editor),
+  }).toEqual({
+    shownQueued: { item: module, x: 0, z: 0, rot: 0 },
+    placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
+    refusedClicks: 1,
+    refusal: expect.stringContaining(`${PIN_HOLE_MODULE} ${OVERLAP}`),
+    queuedPlacement: null,
+    afterOneUndo: [`${module} 0,0 y0`],
+  });
+}, 120_000);
+
+it("putting my own module down while a click on it waits for the hole world cancels that click, but a click made after it still runs before the module is put down", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  editor.chooseItem(null);
+  const meanwhile = {
+    held: editor.snapshot().activeItem,
+    queued: editor.snapshot().queuedPlacement,
+  };
+  await holeWorldLoaded();
+
+  expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
+    meanwhile: { held: module, queued: { item: module, x: 1280, z: 0, rot: 0 } },
+    placed: [`${module} 1280,0 y0`],
+    held: null,
+  });
+}, 120_000);
+
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -18695,7 +18823,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
     PIN_HOLE_MODULE,
     new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
   );
-  await placer(editor, backend)(module, 0, 0);
+  await settledPlacer(editor, backend)(module, 0, 0);
   await container.get(HOLE_PINS).start();
   await chosen(editor, module);
   const sweep = async (fromX: number, z: number) => {
@@ -20965,7 +21093,7 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
@@ -21047,7 +21175,7 @@ async function pasteTwoStudsIntoSet(sliced: boolean) {
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(PLAIN_MODULE, SET_AWAY_X, 320);
@@ -21950,7 +22078,7 @@ it.each([
     const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
-    const place = placer(editor, backend);
+    const place = settledPlacer(editor, backend);
     for (const [item, x, z] of lay) await place(item, x, z);
     const setPose = () => posesOf(editor).find((pose) => pose.startsWith(SET));
     const before = setPose();
@@ -25130,7 +25258,7 @@ describe.each([
         "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     );
-    await placer(editor, backend)(file, 0, 0);
+    await settledPlacer(editor, backend)(file, 0, 0);
     trackDrawer(editor, backend)([ONE_STRAIGHT_LDU, 0], [4 * ONE_STRAIGHT_LDU, 0]);
     editor.chooseItem(null);
     expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
@@ -35667,7 +35795,7 @@ describe("the model a refusal names, for a given world however it was reached", 
       const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
       await loadCatalogItem(catalog, PLAIN_MODULE);
       await loadCatalogItem(catalog, SET);
-      const place = placer(editor, backend);
+      const place = settledPlacer(editor, backend);
       await place(PLAIN_MODULE, 320, 320);
       await place(PLAIN_MODULE, 960, 320);
       await place(SET, 640, 320);
@@ -36239,11 +36367,17 @@ describe("track read from a part's own geometry at import", () => {
     const catalogFaces = trackCatalogFacts.pieces
       .find(({ id }) => id === WIDE_CURVE)
       ?.connectors.map((connector) => ("endFace" in connector ? connector.endFace : null));
+    const catalogRailColors = trackCatalogFacts.pieces
+      .find(({ id }) => id === WIDE_CURVE)
+      ?.connectors.map((connector) => ("railColor" in connector ? connector.railColor : null));
 
     expect({
       report: report.map(({ partId, outcome, kind }) => [partId, outcome, kind]),
       endFaces: imported.track.pieces.map(({ connectors }) =>
         connectors.map(({ endFace }) => endFace),
+      ),
+      railColors: imported.track.pieces.map(({ connectors }) =>
+        connectors.map(({ railColor }) => railColor),
       ),
       state: { derived: state.derived, openEnds: state.openEnds },
       widths: backend.trackEnds.map(({ widthLdu }) => widthLdu),
@@ -36255,11 +36389,13 @@ describe("track read from a part's own geometry at import", () => {
           provenance: expect.stringContaining(`measured at import from ${part}`),
         })),
       ],
+      railColors: [catalogRailColors],
       state: { derived: 1, openEnds: 2 },
       widths: measuredFaceWidths(WIDE_CURVE),
     });
     expect(part).toMatch(/^custom:/u);
     expect(catalogFaces).toHaveLength(2);
+    expect(catalogRailColors).toEqual([expect.any(Number), expect.any(Number)]);
   }, 240_000);
 
   it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {
