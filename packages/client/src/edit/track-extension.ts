@@ -21,7 +21,6 @@ import { joinTargets } from "./join-targets.ts";
 import type { TrackBlockView, TrackRefusal } from "./track-drag.ts";
 
 export type ExtensionTurn = "straight" | "left" | "right";
-export type ExtensionKind = ExtensionTurn | "piece" | "join";
 type PreferredKind = ExtensionTurn | "piece";
 
 export interface PieceFit {
@@ -99,7 +98,7 @@ export interface UnjoinedEndView {
 
 const ALONG = 0;
 
-export function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
+function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
   if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
   const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
   const ahead = local[ALONG] ?? 0n;

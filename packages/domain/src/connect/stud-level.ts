@@ -10,6 +10,7 @@ const TILE_CELLS = WORD_BITS * TILE_ROWS;
 const MAX_STACKED = 255;
 const GROWTH_MARGIN_TILES = 4;
 const NO_TILE = -1;
+const NO_WORD = -1;
 const MIXED_TILE = -2;
 const INITIAL_STACK_ENTRIES = 16;
 
@@ -17,7 +18,7 @@ export const NO_OWNER = -1;
 export const STACKED_OWNERS = -2;
 export const MOST_STACKED_OWNERS = MAX_STACKED;
 
-export function popcount32(value: number): number {
+function popcount32(value: number): number {
   let v = value - ((value >>> 1) & 0x55555555);
   v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
   return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
@@ -136,6 +137,7 @@ export class StudLevel {
     if (firstRow > lastRow || firstWord > lastWord) return 0;
     const shift = cellX & WORD_MASK;
     const column = (cellX >> WORD_SHIFT) - this.tileX0;
+    const bits = this.bits;
     let n = 0;
     for (let j = firstRow; j <= lastRow; j++) {
       const row = cellZ + j;
@@ -144,9 +146,11 @@ export class StudLevel {
       const slotRow = tileRow * this.tilesW;
       const r = row & TILE_ROW_MASK;
       const from = offset + j * words;
-      let current = this.word(slotRow, column + firstWord, r);
+      const first = this.wordAt(slotRow, column + firstWord, r);
+      let current = first === NO_WORD ? 0 : (bits[first] ?? 0);
       for (let w = firstWord; w <= lastWord; w++) {
-        const next = this.word(slotRow, column + w + 1, r);
+        const following = this.wordAt(slotRow, column + w + 1, r);
+        const next = following === NO_WORD ? 0 : (bits[following] ?? 0);
         const window = shift === 0 ? current : (current >>> shift) | (next << (WORD_BITS - shift));
         n += popcount32(window & (raster[from + w] ?? 0));
         current = next;
@@ -271,10 +275,10 @@ export class StudLevel {
     this.stackNext = next;
   }
 
-  private word(slotRow: number, column: number, row: number): number {
-    if (column < 0 || column >= this.tilesW) return 0;
+  private wordAt(slotRow: number, column: number, row: number): number {
+    if (column < 0 || column >= this.tilesW) return NO_WORD;
     const slot = this.slotOf[slotRow + column] ?? NO_TILE;
-    return slot === NO_TILE ? 0 : (this.bits[slot * TILE_ROWS + row] ?? 0);
+    return slot === NO_TILE ? NO_WORD : slot * TILE_ROWS + row;
   }
 
   private slotAt(tileX: number, tileZ: number): number {

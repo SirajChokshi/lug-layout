@@ -1,4 +1,13 @@
-import type { PlanRegion, PlanState, PlanVenue, VenueList } from "@brr/domain";
+import type {
+  IsolatedLoop,
+  MarkedEnd,
+  PlanFootprint,
+  PlanRegion,
+  PlanState,
+  PlanVenue,
+  TablePair,
+  VenueList,
+} from "@brr/domain";
 import type { Decoded, Issue } from "@brr/schema/decode";
 import {
   BASE_LAYER_ID,
@@ -16,6 +25,55 @@ export const NO_PLANS: PlanState = { regions: [], activePlanId: null, tableTypes
 const PLAN_ID_PREFIX = "plan";
 const PLAN_LAYERS_UNKEPT =
   "lies on another plan layer than the first plan, which this editor can't keep yet";
+
+type PlanMarks = Pick<PlanFootprint, "joinedTables" | "markedEnds" | "isolatedLoops">;
+
+type PieceBoxRecord = [number, number, number, number, number, number];
+
+interface MarksRecord {
+  joinedTables?: [number, number][];
+  markedEnds?: MarkedEnd[];
+  isolatedLoops?: { pieces: PieceBoxRecord[] }[];
+}
+
+function marksRecord(
+  pairs: ReadonlyArray<TablePair>,
+  ends: ReadonlyArray<MarkedEnd>,
+  loops: ReadonlyArray<IsolatedLoop>,
+): MarksRecord {
+  return {
+    ...(pairs.length === 0 ? {} : { joinedTables: pairs.map(([low, high]) => [low, high]) }),
+    ...(ends.length === 0 ? {} : { markedEnds: [...ends] }),
+    ...(loops.length === 0
+      ? {}
+      : {
+          isolatedLoops: loops.map((loop) => ({
+            pieces: loop.pieces.map((box): PieceBoxRecord => [...box]),
+          })),
+        }),
+  };
+}
+
+export function marksOf(footprint: PlanMarks): PlanMarks {
+  return {
+    ...(footprint.joinedTables ? { joinedTables: footprint.joinedTables } : {}),
+    ...(footprint.markedEnds ? { markedEnds: footprint.markedEnds } : {}),
+    ...(footprint.isolatedLoops ? { isolatedLoops: footprint.isolatedLoops } : {}),
+  };
+}
+
+function pairsByPosition(region: PlanRegion): ReadonlyArray<TablePair> {
+  const { tables, joinedTables = [] } = region.footprint;
+  const position = new Map(tables.map((table, i) => [table.number, i + 1]));
+  return joinedTables
+    .flatMap(([a, b]): TablePair[] => {
+      const first = position.get(a);
+      const second = position.get(b);
+      if (first === undefined || second === undefined) return [];
+      return [first < second ? [first, second] : [second, first]];
+    })
+    .toSorted((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
 
 export function planIdAt(index: number): string {
   return `${PLAN_ID_PREFIX}-${index}`;
@@ -72,6 +130,11 @@ export function planRecord(region: PlanRegion): PlanRecordV2 {
       ...(aisles.length === 0
         ? {}
         : { aisles: aisles.map(({ name, rect, side }) => ({ name, rect, side })) }),
+      ...marksRecord(
+        pairsByPosition(region),
+        region.footprint.markedEnds ?? [],
+        region.footprint.isolatedLoops ?? [],
+      ),
     },
   };
 }
@@ -94,14 +157,20 @@ export function venueOf(
 
 function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2 {
   const record = planRecord(region);
+  const { joinedTables: _byPosition, ...footprint } = record.footprint;
   return {
     ...record,
     footprint: {
-      ...record.footprint,
+      ...footprint,
       tables: region.footprint.tables.map(({ id: _id, typeId, ...table }) => ({
         ...table,
         ...(typeId === undefined ? {} : { type: typeId }),
       })),
+      ...marksRecord(
+        region.footprint.joinedTables ?? [],
+        region.footprint.markedEnds ?? [],
+        region.footprint.isolatedLoops ?? [],
+      ),
     },
     layer,
   };
@@ -124,6 +193,7 @@ function savedRegion(record: PlanRegionRecordV2, index: number): PlanRegion {
         ...(type === undefined ? {} : { typeId: type }),
       })),
       ...venueOf(footprint, (list, i) => venueItemIdOf(id, list, i)),
+      ...marksOf(footprint),
     },
     maxOverhangMm: record.maxOverhangMm,
     maxReachMm: record.maxReachMm,
