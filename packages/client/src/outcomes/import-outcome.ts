@@ -140,8 +140,10 @@ export type ImportedFileResult =
       readonly kind: "refused";
       readonly file: string;
       readonly reason: string;
+      readonly retry: boolean;
       readonly skips: ImportSkips;
     }
+  | { readonly kind: "cancelled"; readonly file: string }
   | { readonly kind: "not-a-model"; readonly file: string; readonly world: boolean };
 
 function plural(count: number, one: string, many: string): string {
@@ -229,6 +231,9 @@ export function importOutcome(
         });
         outcome.addSkips(several ? inFile(result.skips, result.file) : result.skips);
         break;
+      case "cancelled":
+        outcome.skipFile(file, { code: REASON.importCancelled, subjects: scoped });
+        break;
       case "not-a-model":
         outcome.skipFile(file, {
           code: result.world ? REASON.worldFile : REASON.notAModelFile,
@@ -250,6 +255,8 @@ export function importOutcome(
       subjects: [heldFile, ...others].map(fileSubject),
     });
   }
-  const unchanged = results.every((result) => result.kind === "already");
+  const unchanged = results.every(
+    (result) => result.kind === "already" || result.kind === "cancelled",
+  );
   return settleOutcome(outcome.changes, outcome.reasons, unchanged ? "no-change" : "refused");
 }

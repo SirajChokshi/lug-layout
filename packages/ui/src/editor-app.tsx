@@ -643,6 +643,7 @@ export function EditorApp({
                 snapshot={snapshot}
                 panels={panels}
                 plans={plans}
+                thumbnails={palette.thumbnails}
               />
             ) : (
               <DeferredPanelsFallback

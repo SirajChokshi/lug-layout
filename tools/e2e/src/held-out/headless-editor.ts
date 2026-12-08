@@ -363,6 +363,8 @@ class MemoryWorldRepository implements IWorldRepository {
 }
 
 class InProcessImportPool implements IImportWorkerPool {
+  cancelImports(): void {}
+
   constructor(
     private readonly bundle: Bundle,
     private readonly fetchUrl: FetchFunction,

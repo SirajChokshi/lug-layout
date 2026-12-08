@@ -1255,7 +1255,8 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.armedTable !== null ||
     snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
-    snapshot.noteTool?.selected != null;
+    snapshot.noteTool?.selected != null ||
+    snapshot.modelImport?.status === "importing";
   return cancellable ? null : nothingToDo(REASON.nothingToCancel);
 }
 
@@ -1563,7 +1564,7 @@ export function runEditorAction(
   editor.dismissSelectionNotes();
   switch (id) {
     case "cancel":
-      editor.cancelGesture();
+      if (!editor.cancelImport()) editor.cancelGesture();
       return;
     case "select-tool": {
       if (editor.dropTrackEnd()) return;

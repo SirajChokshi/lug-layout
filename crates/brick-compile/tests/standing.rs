@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::{sink, Read};
 use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
@@ -20,6 +21,8 @@ use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, LatticeReceptor, ModelLattice};
 use brick_solid::seat::Seating;
 use brick_solid::table::{table_footing, TableFooting};
+use miniz_oxide::inflate::stream::{inflate, InflateState};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 
 struct Pinned(HashMap<String, String>);
 
@@ -63,6 +66,229 @@ fn under(root: &Path) -> Pinned {
         }
     }
     Pinned(files)
+}
+
+const TAR_BLOCK: usize = 512;
+const GZIP_MAGIC: [u8; 3] = [0x1f, 0x8b, 8];
+const GZIP_HEADER_LEN: usize = 10;
+const GZIP_HEADER_CRC: u8 = 2;
+const GZIP_EXTRA: u8 = 4;
+const GZIP_NAME: u8 = 8;
+const GZIP_COMMENT: u8 = 16;
+const INFLATE_CHUNK: usize = 1 << 20;
+
+struct Gunzip {
+    compressed: Vec<u8>,
+    at: usize,
+    state: Box<InflateState>,
+    out: Vec<u8>,
+    start: usize,
+    end: usize,
+    done: bool,
+}
+
+impl Gunzip {
+    fn open(path: &Path) -> Gunzip {
+        let compressed = fs::read(path).unwrap_or_else(|e| {
+            panic!(
+                "{} is a pinned input; run `pnpm --filter @brr/asset-pipeline restore-ldraw`: {e}",
+                path.display()
+            )
+        });
+        let at = gzip_body_start(&compressed);
+        Gunzip {
+            compressed,
+            at,
+            state: InflateState::new_boxed(DataFormat::Raw),
+            out: vec![0; INFLATE_CHUNK],
+            start: 0,
+            end: 0,
+            done: false,
+        }
+    }
+}
+
+fn gzip_body_start(bytes: &[u8]) -> usize {
+    assert!(bytes.starts_with(&GZIP_MAGIC), "a gzip stream");
+    let flags = bytes[3];
+    let mut at = GZIP_HEADER_LEN;
+    if flags & GZIP_EXTRA != 0 {
+        at += 2 + usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    }
+    for field in [GZIP_NAME, GZIP_COMMENT] {
+        if flags & field != 0 {
+            at += bytes[at..]
+                .iter()
+                .position(|byte| *byte == 0)
+                .expect("a terminated field")
+                + 1;
+        }
+    }
+    if flags & GZIP_HEADER_CRC != 0 {
+        at += 2;
+    }
+    at
+}
+
+impl Read for Gunzip {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        while self.start == self.end && !self.done {
+            let result = inflate(
+                &mut self.state,
+                &self.compressed[self.at..],
+                &mut self.out,
+                MZFlush::None,
+            );
+            self.at += result.bytes_consumed;
+            self.start = 0;
+            self.end = result.bytes_written;
+            match result.status {
+                Ok(MZStatus::StreamEnd) => self.done = true,
+                Ok(_) => {}
+                Err(error) => return Err(std::io::Error::other(format!("{error:?}"))),
+            }
+            if result.bytes_consumed == 0 && result.bytes_written == 0 {
+                self.done = true;
+            }
+        }
+        let count = buffer.len().min(self.end - self.start);
+        buffer[..count].copy_from_slice(&self.out[self.start..self.start + count]);
+        self.start += count;
+        Ok(count)
+    }
+}
+
+fn tar_text(field: &[u8]) -> String {
+    let end = field
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
+}
+
+fn tar_size(header: &[u8; TAR_BLOCK]) -> usize {
+    let digits = tar_text(&header[124..136]);
+    usize::from_str_radix(digits.trim(), 8).expect("an octal tar size")
+}
+
+fn tar_name(header: &[u8; TAR_BLOCK]) -> String {
+    let name = tar_text(&header[0..100]);
+    let prefix = tar_text(&header[345..500]);
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{prefix}/{name}")
+    }
+}
+
+fn pax_path(records: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(records).lines().find_map(|record| {
+        record
+            .split_once(" path=")
+            .map(|(_, path)| path.to_string())
+    })
+}
+
+fn each_archive_file(archive: &Path, mut visit: impl FnMut(&str, Option<String>) -> bool) {
+    let mut reader = Gunzip::open(archive);
+    let mut header = [0u8; TAR_BLOCK];
+    let mut long_name: Option<String> = None;
+    while reader.read_exact(&mut header).is_ok() && header.iter().any(|byte| *byte != 0) {
+        let size = tar_size(&header);
+        let padded = size.div_ceil(TAR_BLOCK) * TAR_BLOCK;
+        let kind = header[156];
+        let name = long_name.take().unwrap_or_else(|| tar_name(&header));
+        let regular = kind == b'0' || kind == 0;
+        if kind == b'x' || (regular && visit(&name, None)) {
+            let mut body = vec![0; padded];
+            reader.read_exact(&mut body).expect("a whole tar member");
+            body.truncate(size);
+            if kind == b'x' {
+                long_name = pax_path(&body);
+            } else {
+                visit(&name, Some(String::from_utf8_lossy(&body).into_owned()));
+            }
+        } else {
+            let skipped = std::io::copy(&mut (&mut reader).take(padded as u64), &mut sink())
+                .expect("a skippable tar member");
+            assert_eq!(skipped, padded as u64, "{name} is whole");
+        }
+    }
+}
+
+fn references(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            (fields.first() == Some(&"1") && fields.len() >= 15)
+                .then(|| fields[14..].join(" ").replace('\\', "/").to_lowercase())
+        })
+        .collect()
+}
+
+fn search_paths(name: &str) -> [String; 2] {
+    [format!("parts/{name}"), format!("p/{name}")]
+}
+
+fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
+    let pinned = &json("tools/asset-pipeline/ldraw.lock.json")["catalog"]["ldraw-library"];
+    let root = format!(
+        "{}/",
+        pinned["source"]["root"].as_str().expect("the library root")
+    );
+    let file = pinned["files"]
+        .as_object()
+        .and_then(|files| files.keys().next())
+        .expect("the pinned library archive");
+    let archive = repo(".cache/catalog/ldraw-library").join(file);
+    let mut names: Vec<String> = parts.iter().map(|part| part.to_lowercase()).collect();
+    loop {
+        let unresolved: Vec<String> = names
+            .iter()
+            .filter(|name| {
+                !search_paths(name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+            })
+            .cloned()
+            .collect();
+        if unresolved.is_empty() {
+            return library;
+        }
+        let mut wanted: HashSet<String> = unresolved
+            .iter()
+            .flat_map(|name| search_paths(name))
+            .collect();
+        let mut fetched = 0;
+        each_archive_file(&archive, |member, text| {
+            let Some(path) = member
+                .split_once('/')
+                .and_then(|(_, inside)| inside.strip_prefix(root.as_str()))
+                .map(str::to_lowercase)
+            else {
+                return false;
+            };
+            let Some(text) = text else {
+                return wanted.contains(&path) && !library.0.contains_key(&path);
+            };
+            for name in references(&text) {
+                if !search_paths(&name)
+                    .iter()
+                    .any(|path| library.0.contains_key(path))
+                {
+                    wanted.extend(search_paths(&name));
+                    names.push(name);
+                }
+            }
+            library.0.insert(path, text);
+            fetched += 1;
+            true
+        });
+        assert!(
+            fetched > 0,
+            "the pinned library has none of {unresolved:?}, which {parts:?} refer to"
+        );
+    }
 }
 
 fn json(path: &str) -> serde_json::Value {
@@ -125,6 +351,13 @@ impl Bench {
                 ["depthBelowTopLdu"]
                 .as_f64()
                 .expect("the table plane depth"),
+        }
+    }
+
+    fn with_library_parts(self, parts: &[&str]) -> Bench {
+        Bench {
+            library: with_library_closure(self.library, parts),
+            ..self
         }
     }
 
@@ -820,6 +1053,79 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
         (lattice.seat_offset[0] + 0.25).abs() < 1e-12 && lattice.seat_offset[1] == 0.0,
         "{:?}",
         lattice.seat_offset
+    );
+}
+
+#[test]
+fn new_style_minifig_legs_and_a_whole_figure_on_them_seat_on_both_foot_sockets_a_quarter_ldu_from_the_files_frame(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let legs = bench.seated(&one("73200bpn7.dat"), BakeOptions::default());
+    let figure = bench.seated(
+        "0 A figure on new-style legs
+1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 32 0 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+",
+        BakeOptions::default(),
+    );
+
+    assert!(
+        figure.exact.is_ok(),
+        "the stud between the legs frames the figure by today's phases"
+    );
+    for (name, summary) in [("legs", &legs), ("figure", &figure)] {
+        let lattice = summary.lattice.as_ref().expect("its feet seat it");
+        assert_eq!(
+            (
+                lattice.seat_offset,
+                lattice.phase_layer_votes,
+                lattice.phase_layer_agreeing
+            ),
+            ([0.0, -0.25], 2, 2),
+            "{name} stands on both foot sockets"
+        );
+        assert_eq!(lattice.phase_layer_y, lattice.aabb_min[1], "{name}");
+    }
+}
+
+const MY_FIGURE_STATION: &str = "0 My figure station: a 6 x 6 plate and four bricks
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 -40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 -40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 4 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+";
+
+fn figure_on_new_style_legs_at(z: &str) -> String {
+    format!(
+        "0 A figure on new-style legs where a user's layout puts it beside the station
+1 14 0 -96 {z} 1 0 0 0 1 0 0 0 1 3626c.dat
+1 1 0 -72 {z} 1 0 0 0 1 0 0 0 1 973.dat
+1 4 0 -40 {z} 1 0 0 0 1 0 0 0 1 73200bpn7.dat
+"
+    )
+}
+
+#[test]
+fn a_figure_on_new_style_legs_standing_on_a_stations_studs_in_a_users_layout_seats_as_the_station_does(
+) {
+    let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
+    let seat_offset = |text: &str| {
+        bench
+            .seated(text, BakeOptions::default())
+            .lattice
+            .expect("it seats")
+            .seat_offset
+    };
+
+    assert_eq!(
+        (
+            seat_offset(MY_FIGURE_STATION),
+            seat_offset(&figure_on_new_style_legs_at("11.25")),
+        ),
+        ([0.0, 0.0], [0.0, 0.0]),
+        "the station, and the figure with its foot sockets on the station's studs"
     );
 }
 
