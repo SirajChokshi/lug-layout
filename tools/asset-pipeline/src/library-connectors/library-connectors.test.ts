@@ -30,6 +30,7 @@ import { CA_LICENSE_LINES } from "../verify/license-audit.ts";
 const [PART_LICENSE = ""] = CA_LICENSE_LINES;
 const NON_CA_LICENSE = "Not redistributable : see NonCAreadme.txt";
 const VOCABULARY = "a".repeat(64);
+const RACING_PARTS = 1000;
 const ldraw = { kind: "github-mirror" as const, repo: "owner/ldraw", commit: "abc", root: "ldraw" };
 const shadow = { kind: "github-archive" as const, repo: "owner/shadow", commit: "def", root: "" };
 const directories: string[] = [];
@@ -114,6 +115,79 @@ async function assembled(
   });
   return { out, pin };
 }
+
+async function recordsBuild(parts: number): Promise<string> {
+  const build = await mkdtemp(join(tmpdir(), "brr-library-build-"));
+  directories.push(build);
+  for (const pkg of ["connectivity", "connectors"]) await mkdir(join(build, pkg));
+  const listing = [];
+  for (let part = 0; part < parts; part++) {
+    const stem = `p${part}`;
+    const id = `ldraw:${stem}`;
+    await writeFile(
+      join(build, "connectivity", `${stem}.json`),
+      JSON.stringify(record(id, CONNECTIVITY_LICENSE, CONNECTOR_SOURCE.shadow, 0)),
+    );
+    await writeFile(
+      join(build, "connectors", `${stem}.json`),
+      JSON.stringify(record(id, PART_LICENSE, CONNECTOR_SOURCE.inferred, 0)),
+    );
+    listing.push({
+      part: id,
+      path: `parts/${stem}.dat`,
+      license: PART_LICENSE,
+      connectivity: `connectivity/${stem}.json`,
+      connectors: `connectors/${stem}.json`,
+    });
+  }
+  await writeFile(
+    join(build, "parts-0-of-1.jsonl"),
+    listing.map((line) => JSON.stringify(line)).join("\n"),
+  );
+  return build;
+}
+
+it("leaves one whole set of records when two assemblies into the same directory run at once", async () => {
+  const build = await recordsBuild(RACING_PARTS);
+  const parent = await mkdtemp(join(tmpdir(), "brr-library-race-"));
+  directories.push(parent);
+  const out = join(parent, "library-connectors");
+  const assemble = () =>
+    assembleLibraryConnectors({ build, out, ldraw, shadow, sectionVocabulary: VOCABULARY });
+
+  const firstRun = assemble();
+  const settled = { first: false };
+  void firstRun.finally(() => (settled.first = true)).catch(() => undefined);
+  while (!settled.first && (await filesUnder(parent).catch(() => [])).length < RACING_PARTS / 4) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  const [first, second] = await Promise.all([firstRun, assemble()]);
+
+  const index = JSON.parse(await readFile(join(out, LIBRARY_CONNECTORS_INDEX_FILE), "utf8"));
+  const packageFiles = await Promise.all(
+    (["connectivity", "connectors"] as const).map(async (pkg) => {
+      const packageIndex = JSON.parse(await readFile(join(out, index[pkg].file), "utf8"));
+      return Object.values<{ file: string }>(packageIndex.parts).map(({ file }) => file);
+    }),
+  );
+  expect({
+    second,
+    records: first.records,
+    files: (await filesUnder(out)).toSorted(),
+    beside: await readdir(parent),
+  }).toEqual({
+    second: first,
+    records: { connectivity: RACING_PARTS, connectors: RACING_PARTS },
+    files: [
+      LIBRARY_CONNECTORS_INDEX_FILE,
+      contentAddressedName(LIBRARY_CONNECTORS_INDEX_FILE, first.index.sha256),
+      index.connectivity.file,
+      index.connectors.file,
+      ...packageFiles.flat(),
+    ].toSorted(),
+    beside: ["library-connectors"],
+  });
+});
 
 it("publishes each part's records under their content addresses, whatever licence the part names, and stamps the connector records with the section vocabulary", async () => {
   const { out, pin } = await assembled();

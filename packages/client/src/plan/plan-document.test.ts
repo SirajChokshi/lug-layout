@@ -55,6 +55,16 @@ const SHOW_FLOOR = {
   },
 };
 
+function table(id: string, number: number, x: number) {
+  return {
+    id,
+    number,
+    name: `Table ${number}`,
+    rect: { x, z: 0, width: 768, depth: 768 },
+    heightMm: 750,
+  };
+}
+
 function venueLists({ rooms, obstacles, aisles }: PlanRecordV2["footprint"]) {
   return { rooms, obstacles, aisles };
 }
@@ -152,6 +162,62 @@ describe("plan document", () => {
       "power",
     ]);
     expect(venueLists(planRecord(region).footprint)).toEqual(venueLists(stored));
+  });
+
+  it("keeps a world's joined tables by number, its marked ends and its isolated loops, and gives a plan file, whose tables carry no number, the same pairs by each table's place in its list", () => {
+    const isolatedLoops = [
+      {
+        pieces: [
+          [-1279.9517464892579, 0, -160, -480.0482535107422, 56, 640],
+          [-480, 0, -160, 320, 56, 640],
+        ] as const,
+      },
+    ];
+    const markedEnds = [
+      { x: -1280, z: 1920.2843137254902, kind: "continues" as const },
+      { x: -640, z: 1920, kind: "dead-end" as const },
+    ];
+    const corner = {
+      ...SHOW_FLOOR,
+      footprint: {
+        ...SHOW_FLOOR.footprint,
+        tables: [table("a", 1, 0), table("b", 4, 768), table("c", 2, 1536)],
+        joinedTables: [
+          [1, 4],
+          [2, 4],
+        ] as const,
+        markedEnds,
+        isolatedLoops,
+      },
+    };
+
+    const world = withPlanState({ layers: [BASE_LAYER] }, { ...NO_PLANS, regions: [corner] });
+    const reopened = planStateOf(world);
+    const file = planRecord(corner).footprint;
+
+    expect({
+      world: world.plans?.[0]?.footprint.joinedTables,
+      reopened: reopened.ok && reopened.value.regions[0]?.footprint,
+      file: [file.joinedTables, file.markedEnds, file.isolatedLoops],
+    }).toEqual({
+      world: [
+        [1, 4],
+        [2, 4],
+      ],
+      reopened: expect.objectContaining({
+        joinedTables: corner.footprint.joinedTables,
+        markedEnds,
+        isolatedLoops,
+      }),
+      file: [
+        [
+          [1, 2],
+          [2, 3],
+        ],
+        markedEnds,
+        isolatedLoops,
+      ],
+    });
   });
 
   it("refuses plans that lie on more than one plan layer, which the editor would merge on its next save", () => {

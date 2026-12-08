@@ -1,6 +1,7 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
+import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
 import type {
   BlueBrickBundle,
@@ -101,6 +102,16 @@ export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
 
+export interface FlushBakesRequest {
+  readonly kind: "flushBakes";
+}
+
+export interface ThumbnailRequest {
+  readonly kind: "thumbnail";
+  readonly scene: ThumbnailScene;
+  readonly colors: ReadonlyArray<ThumbnailColor>;
+}
+
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
@@ -108,6 +119,7 @@ export type ImportWorkerResponse =
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
+  | { readonly kind: "thumbnail"; readonly url: string }
   | {
       readonly kind: "failed";
       readonly message: string;
@@ -117,6 +129,7 @@ export type ImportWorkerResponse =
 export interface PartLibraryFailure {
   readonly kind: "unanswered" | "unserved";
   readonly part: string;
+  readonly status?: number;
 }
 
 export interface ImportWorkerPlaced {

@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { exactRationalFromSixteenths, formatExactRational, SIXTEENTHS_PER_LDU } from "@brr/math";
 import { LdrawLibrary } from "../ldraw/library.ts";
 import { buildTrackCatalog, type MeasuredCurveSource } from "./track-catalog.ts";
 
@@ -20,6 +21,7 @@ type Point = readonly [number, number, number];
 interface CurveSpec {
   readonly radiusLdu: number;
   readonly turnDegrees: number;
+  readonly bedHalfWidthLdu?: number;
 }
 
 function text(value: number): string {
@@ -31,7 +33,11 @@ function quad(points: ReadonlyArray<Point>): string {
   return `4 16 ${points.map((point) => point.map(text).join(" ")).join(" ")}`;
 }
 
-function curveFile({ radiusLdu, turnDegrees }: CurveSpec): string {
+function curveFile({
+  radiusLdu,
+  turnDegrees,
+  bedHalfWidthLdu = BED_HALF_WIDTH,
+}: CurveSpec): string {
   const centre = -radiusLdu;
   const halfTurn = (turnDegrees * Math.PI) / 360;
   const at = (radius: number, angle: number, y: number): Point => [
@@ -91,7 +97,7 @@ function curveFile({ radiusLdu, turnDegrees }: CurveSpec): string {
     "0 Name: TestCurve.dat",
     "0 Author: measured-curve.test.ts",
     "0 !LDRAW_ORG Unofficial_Part",
-    ...sweep(radiusLdu - BED_HALF_WIDTH, radiusLdu + BED_HALF_WIDTH, 0, BED_TOP),
+    ...sweep(radiusLdu - bedHalfWidthLdu, radiusLdu + bedHalfWidthLdu, 0, BED_TOP),
     ...rails,
     "",
   ].join("\n");
@@ -159,5 +165,41 @@ describe("a curve measured from its own mesh", () => {
     expect(piece).toBeNull();
     expect(report.offered).toBe(false);
     expect(report.reason).toContain("no whole number of studs");
+  });
+});
+
+function ldu(value: number) {
+  return formatExactRational(exactRationalFromSixteenths(value * SIXTEENTHS_PER_LDU));
+}
+
+describe("a measured curve's end faces", () => {
+  it("give each connector the extent its own end-face polygons reach across the end, identified to sixteenths from the centreline, unverified, whatever width the bed is", () => {
+    const halves = [BED_HALF_WIDTH, 70];
+    const faces = halves.map((bedHalfWidthLdu) =>
+      measured({
+        radiusLdu: 72 * LDU_PER_STUD,
+        turnDegrees: 22.5,
+        bedHalfWidthLdu,
+      }).piece?.connectors.map(({ endFace }) => endFace ?? null),
+    );
+
+    expect(faces).toEqual(
+      halves.map((half) => {
+        const face = { from: ldu(-half), to: ldu(half), status: "unverified" };
+        return [face, face];
+      }),
+    );
+  });
+
+  it("are reported, and give no connector a face, when their extent across the end is off the sixteenth grid by more than the residual", () => {
+    const { piece, report } = measured({
+      radiusLdu: 56 * LDU_PER_STUD,
+      turnDegrees: 22.5,
+      bedHalfWidthLdu: BED_HALF_WIDTH + 0.01,
+    });
+
+    expect(piece?.connectors.map(({ endFace }) => endFace ?? null)).toEqual([null, null]);
+    expect(report.endFaces.map(({ across: identified }) => identified)).toEqual([null, null]);
+    expect(report.endFaces[0]?.reason).toContain("don't identify to sixteenths within 0.0005 LDU");
   });
 });

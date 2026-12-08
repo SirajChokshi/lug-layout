@@ -13,6 +13,7 @@ import { contentAddressedName } from "../publish.ts";
 import type { PinnedShadowArchive } from "../section-vocabulary.ts";
 
 export const SHADOW_LIBRARY_PIN = "tools/asset-pipeline/shadow-library.json";
+export const SHADOW_LIBRARY_OUT = "tools/asset-pipeline/dist/shadow-library";
 const PATCH_MANIFEST = "manifest.json";
 const PATCH_LICENSE = "LICENSE.md";
 const LIBRARY_FILE_EXTENSION = ".dat";

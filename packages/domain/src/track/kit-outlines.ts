@@ -33,11 +33,13 @@ export interface MoveFrame {
   readonly boxes: Float64Array;
 }
 
-const BASIS_X = Float64Array.from({ length: ZETA16_COEFFICIENT_COUNT }, (_v, k) =>
-  Math.cos(k * HEADING_RADIANS),
+export const BASIS_X: Readonly<Float64Array> = Float64Array.from(
+  { length: ZETA16_COEFFICIENT_COUNT },
+  (_v, k) => Math.cos(k * HEADING_RADIANS),
 );
-const BASIS_Z = Float64Array.from({ length: ZETA16_COEFFICIENT_COUNT }, (_v, k) =>
-  Math.sin(k * HEADING_RADIANS),
+export const BASIS_Z: Readonly<Float64Array> = Float64Array.from(
+  { length: ZETA16_COEFFICIENT_COUNT },
+  (_v, k) => Math.sin(k * HEADING_RADIANS),
 );
 
 export function coefficientNumbers(value: Zeta16): Float64Array {
@@ -169,6 +171,8 @@ export class KitOutlines {
     z: number,
     exceptA: number,
     exceptB: number,
+    skipped?: ArrayLike<number>,
+    skippedCount?: number,
   ): number {
     return clearance.blocker(
       this.outline(frame, heading),
@@ -178,6 +182,8 @@ export class KitOutlines {
       z,
       exceptA,
       exceptB,
+      skipped,
+      skippedCount,
     );
   }
 

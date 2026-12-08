@@ -59,7 +59,7 @@ async function downloaded(page: Page, button: Locator): Promise<string> {
   return readFile(await file.path(), "utf8");
 }
 
-test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids, and the owned parts survive a reload", async ({
+test("parts owned in a CSV split a plan's parts list, holding an imported custom model, into own and buy, the shortfall downloads in Rebrickable and BrickLink ids and lists by name, the list follows undo and redo with nothing to rebuild, and the owned parts survive a reload", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -83,29 +83,53 @@ test("parts owned in a CSV split a plan's parts list, holding an imported custom
   await expect(ownVsBuy).toHaveAttribute("data-owned", "17");
   await expect(ownVsBuy).toHaveAttribute("data-rejected", "2");
   await page.locator('input[name="bom-scope"][value="plan"]').check();
-  await page.getByRole("button", { name: "Build parts list" }).click();
 
   await expect(ownVsBuy).toHaveAttribute("data-buy", "3");
   await expect(ownVsBuy).toHaveAttribute("data-own", "8");
   await expect(ownVsBuy).toHaveAttribute("data-unknown", "2");
+  const perLine = ownVsBuy.locator("details.own-buy-details");
+  await perLine.locator("> summary").click();
+  await perLine.getByLabel("Only parts to buy").check();
+  const toBuyRows = await perLine.locator("tbody tr").evaluateAll((rows) =>
+    rows.map((row) => ({
+      buy: row.getAttribute("data-buy"),
+      part: row.querySelector("td")?.firstChild?.textContent ?? "",
+    })),
+  );
+  expect({
+    buy: toBuyRows.map((row) => row.buy),
+    parts: toBuyRows.map((row) => row.part.split(" ")[0]),
+    named: toBuyRows.every((row) => /^\d+ \S/u.test(row.part)),
+  }).toEqual({ buy: ["1", "1", "1"], parts: ["3003", "3700", "3811"], named: true });
   const toBuy = page.getByRole("group", { name: "To buy" });
   const rebrickable = await downloaded(
     page,
-    toBuy.getByRole("button", { name: "Rebrickable CSV" }),
+    toBuy.getByRole("button", { name: "Rebrickable part list (.csv)" }),
   );
   expect(rebrickable).toBe("Part,Color,Quantity\r\n3003,1,1\r\n3700,14,1\r\n3811,2,1\r\n");
-  const bricklink = await downloaded(page, toBuy.getByRole("button", { name: "BrickLink XML" }));
+  const bricklink = await downloaded(
+    page,
+    toBuy.getByRole("button", { name: "BrickLink wanted list (.xml)" }),
+  );
   expect([...bricklink.matchAll(WANTED_ITEM)].map((item) => item.slice(1))).toEqual([
     ["3003", "7", "1"],
     ["3700", "3", "1"],
     ["3811", "6", "1"],
   ]);
-  const plain = await downloaded(page, toBuy.getByRole("button", { name: "Plain CSV" }));
+  const plain = await downloaded(page, toBuy.getByRole("button", { name: "Spreadsheet (.csv)" }));
   expect(plain.trimEnd().split("\r\n").slice(1, -1)).toEqual([
     "ldraw:3003,1,1,3003,1,3003,7,,",
     "ldraw:3700,14,1,3700,14,3700,3,,",
     "ldraw:3811,2,1,3811,2,3811,6,,",
   ]);
+  const placedParts = page.locator(".bom dd[data-parts]");
+  await expect(placedParts).toHaveAttribute("data-parts", "11");
+  await editor.undo();
+  await expect(placedParts).toHaveAttribute("data-parts", "0");
+  await expect(ownVsBuy).toHaveAttribute("data-buy", "0");
+  await editor.redo();
+  await expect(placedParts).toHaveAttribute("data-parts", "11");
+  await expect(ownVsBuy).toHaveAttribute("data-buy", "3");
 
   await page.reload();
   await expect(editor.root).toHaveAttribute("data-status", "ready", {

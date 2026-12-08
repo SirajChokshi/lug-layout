@@ -8,7 +8,7 @@ import {
 import type { CsvRecord } from "./csv.ts";
 import type { InventoryColorCounts } from "./library-parts.ts";
 
-export const RELAXED_RELATIONS = ["P", "M"] as const;
+const RELAXED_RELATIONS = ["P", "M"] as const;
 type RelaxedRelation = (typeof RELAXED_RELATIONS)[number];
 
 export interface ElementExistenceInputs {
@@ -18,7 +18,7 @@ export interface ElementExistenceInputs {
   readonly relationships: ReadonlyArray<CsvRecord>;
 }
 
-export interface ElementExistenceReport {
+interface ElementExistenceReport {
   readonly parts: number;
   readonly produced: number;
   readonly elementsOnly: number;
@@ -42,7 +42,7 @@ function isRelaxed(type: string): type is RelaxedRelation {
   return RELAXED_RELATIONS.some((relation) => relation === type);
 }
 
-class RelaxedFamilies {
+export class RelaxedFamilies {
   private readonly parent = new Map<string, string>();
   private readonly nodes = new Set<string>();
 

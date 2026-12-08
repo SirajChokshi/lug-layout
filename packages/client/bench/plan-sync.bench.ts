@@ -70,6 +70,12 @@ const JIT_WARMUP_PASSES = 2;
 const JIT_WARMUP_CYCLES = 1000;
 const WARMUP_CYCLES = 200;
 const CYCLES = 200;
+const CONTROL_WINDOW_LIMIT = 16;
+const PROBE_FLAGS: ReadonlyArray<string> = [
+  "--no-turbo-inlining",
+  "--no-maglev-inlining",
+  "--no-concurrent-recompilation",
+];
 const COST_WINDOWS = 11;
 const REGION_EDITS = 21;
 const SETTLE_MS = 50;
@@ -253,6 +259,7 @@ function brick(i: number, id: number, shiftZ: number): BenchModel {
       slot: i,
       x,
       z,
+      name: null,
     },
     placeable: BRICK,
     shape: BRICK_SHAPE,
@@ -299,6 +306,7 @@ function road(k: number, id: number): BenchModel {
       slot: k,
       x,
       z,
+      name: null,
     },
     placeable: ROAD,
     shape: ROAD_SHAPE,
@@ -527,6 +535,23 @@ function windowOf(cycles: number, scenario: Scenario, work: boolean): Span {
   return { bytes: heapBytes() - before, start, end };
 }
 
+interface Control {
+  readonly span: Span;
+  readonly windows: number;
+}
+
+function settledControl(scenario: Scenario): Control {
+  let previous = windowOf(CYCLES, scenario, false);
+  for (let windows = 2; windows <= CONTROL_WINDOW_LIMIT; windows++) {
+    const span = windowOf(CYCLES, scenario, false);
+    if (span.bytes === previous.bytes) return { span, windows };
+    previous = span;
+  }
+  throw new Error(
+    `the skipped loop of "${scenario.name}" never read the same bytes in two windows running, in ${CONTROL_WINDOW_LIMIT} windows`,
+  );
+}
+
 async function counted(span: Span): Promise<Window> {
   await settle();
   return { bytes: span.bytes, ms: span.end - span.start, gcs: gcsBetween(span.start, span.end) };
@@ -537,16 +562,19 @@ interface ProbeRow {
   readonly scenario: string;
   readonly times: Float64Array;
   readonly beyond: number;
+  readonly controlWindows: number;
   readonly gcs: number;
   readonly mismatches: number;
   readonly endSandbox: number;
   readonly endIssues: number;
+  readonly expectedIssues: number | null;
 }
 
 interface ShortRow {
   readonly variant: string;
   readonly scenario: string;
   readonly beyond: number;
+  readonly controlWindows: number;
   readonly gcs: number;
   readonly mismatches: number;
 }
@@ -560,14 +588,15 @@ async function shortProbe(
   warm(scenario, WARMUP_CYCLES);
   if (needsUndoState(scenario)) scenario.inverse();
   await quiet();
-  const control = windowOf(CYCLES, scenario, false);
+  const control = settledControl(scenario);
   await quiet();
   const measured = await counted(windowOf(CYCLES, scenario, true));
   if (needsUndoState(scenario)) scenario.edit();
   return {
     variant,
     scenario: scenario.name,
-    beyond: measured.bytes - control.bytes,
+    beyond: measured.bytes - control.span.bytes,
+    controlWindows: control.windows,
     gcs: measured.gcs,
     mismatches: reads.mismatches - mismatchesBefore,
   };
@@ -575,10 +604,11 @@ async function shortProbe(
 
 function shortTable(rows: ReadonlyArray<ShortRow>): string[] {
   return [
-    "| Variant | Edit | Bytes beyond the skipped loop | GCs in the window | Reference mismatches |",
-    "|---|---|---|---|---|",
+    "| Variant | Edit | Bytes beyond the skipped loop | Control windows | GCs in the window | Reference mismatches |",
+    "|---|---|---|---|---|---|",
     ...rows.map(
-      (r) => `| ${r.variant} | ${r.scenario} | ${r.beyond} | ${r.gcs} | ${r.mismatches} |`,
+      (r) =>
+        `| ${r.variant} | ${r.scenario} | ${r.beyond} | ${r.controlWindows} | ${r.gcs} | ${r.mismatches} |`,
     ),
   ];
 }
@@ -595,12 +625,13 @@ async function probe(
   built: Built,
   scenario: Scenario,
   reads: PanelReads,
+  expectedIssues: number | null,
 ): Promise<ProbeRow> {
   warm(scenario, WARMUP_CYCLES);
   if (needsUndoState(scenario)) scenario.inverse();
   const mismatchesBefore = reads.mismatches;
   await quiet();
-  const control = windowOf(CYCLES, scenario, false);
+  const control = settledControl(scenario);
   await quiet();
   const measured = await counted(windowOf(CYCLES, scenario, true));
   const times = new Float64Array(CYCLES);
@@ -615,12 +646,28 @@ async function probe(
     variant,
     scenario: scenario.name,
     times,
-    beyond: measured.bytes - control.bytes,
+    beyond: measured.bytes - control.span.bytes,
+    controlWindows: control.windows,
     gcs: measured.gcs,
     mismatches: reads.mismatches - mismatchesBefore,
     endSandbox: built.plans.sandboxCount(),
     endIssues: built.planId === null ? 0 : built.plans.issueCount(built.planId),
+    expectedIssues,
   };
+}
+
+function gateFailures(row: ProbeRow): string[] {
+  const reasons: string[] = [];
+  if (row.beyond !== 0) reasons.push(`${row.beyond} bytes beyond the skipped loop`);
+  if (row.gcs !== 0) reasons.push(`${row.gcs} GCs in the window`);
+  if (row.mismatches !== 0) reasons.push(`${row.mismatches} reference mismatches`);
+  if (row.expectedIssues !== null && row.endSandbox !== 0) {
+    reasons.push(`${row.endSandbox} rows in the sandbox after, where 0 are expected`);
+  }
+  if (row.expectedIssues !== null && row.endIssues !== row.expectedIssues) {
+    reasons.push(`${row.endIssues} issues after, where ${row.expectedIssues} are expected`);
+  }
+  return reasons;
 }
 
 interface LoadedTrack {
@@ -662,6 +709,7 @@ function planLaid(
         rise: 0,
         layer: 0,
         group: null,
+        color: null,
       };
     }),
   };
@@ -902,7 +950,7 @@ function carriedRun({ drawing, catalog }: LoadedTrack): BenchModel {
   return {
     id: CARRIED_RUN_ID,
     order: CARRIED_RUN_ID,
-    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0 },
+    handle: { chunkKey: chunkKey(0, 0), slot: 0, x: 0, z: 0, name: null },
     placeable: { id: "user:carried-run.ldr", label: "carried-run.ldr" },
     shape: null,
     carried: { outlines, bodyBox: null },
@@ -1195,7 +1243,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
     const model: BenchModel = {
       id,
       order: id,
-      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15 },
+      handle: { chunkKey: 0, slot: 0, x: origin + 15, z: 15, name: null },
       placeable: BRICK,
       shape: null,
       carried: null,
@@ -1262,6 +1310,7 @@ function openStraight(straight: number, slot: number): TrackPieceAt {
     rise: 0,
     layer: 0,
     group: null,
+    color: null,
   };
 }
 
@@ -1564,16 +1613,22 @@ async function memoryPerRow(ids: Ids, lines: string[]): Promise<void> {
 
 function probeTable(rows: ReadonlyArray<ProbeRow>): string[] {
   return [
-    "| Variant | Edit | p50 µs | p95 µs | worst µs | Bytes beyond the skipped loop | GCs in the window | Reference mismatches | Sandbox after | Issues after |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| Variant | Edit | p50 µs | p95 µs | worst µs | Bytes beyond the skipped loop | Control windows | GCs in the window | Reference mismatches | Sandbox after | Issues after | Issues expected |",
+    "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ...rows.map((r) => {
       const times = Array.from(r.times);
-      return `| ${r.variant} | ${r.scenario} | ${(percentile(times, 0.5) * 1000).toFixed(1)} | ${(percentile(times, 0.95) * 1000).toFixed(1)} | ${(Math.max(...times) * 1000).toFixed(1)} | ${r.beyond} | ${r.gcs} | ${r.mismatches} | ${r.endSandbox.toLocaleString("en-US")} | ${r.endIssues} |`;
+      return `| ${r.variant} | ${r.scenario} | ${(percentile(times, 0.5) * 1000).toFixed(1)} | ${(percentile(times, 0.95) * 1000).toFixed(1)} | ${(Math.max(...times) * 1000).toFixed(1)} | ${r.beyond} | ${r.controlWindows} | ${r.gcs} | ${r.mismatches} | ${r.endSandbox.toLocaleString("en-US")} | ${r.endIssues} | ${r.expectedIssues ?? "not checked"} |`;
     }),
   ];
 }
 
 const mode = process.argv[2] ?? "all";
+const missingFlags = PROBE_FLAGS.filter((flag) => !process.execArgv.includes(flag));
+if ((mode === "all" || mode === "probe") && missingFlags.length > 0) {
+  throw new Error(
+    `the allocation probe measures with inlining off and every optimizing compile on the main thread, so it needs node ${missingFlags.join(" ")}; run it through pnpm --filter @brr/client bench:plan-sync`,
+  );
+}
 const ids = new Ids();
 const track = await loadTrack();
 const { drawing } = track;
@@ -1582,7 +1637,7 @@ const lines: string[] = [
   `cpu: ${cpus()[0]?.model ?? "unknown"} x${cpus().length}, node ${process.version}, mode ${mode}`,
   `bytes summed over ${[...COUNTED_SPACES].join(", ")}; times include any GC in the window, bytes come only from GC-free windows`,
 ];
-let failed = false;
+const failures: string[] = [];
 if (mode === "all" || mode === "probe") {
   const rows: ProbeRow[] = [];
   const variants: ProbeVariant[] = [false, true].map((withRegion) => {
@@ -1608,13 +1663,13 @@ if (mode === "all" || mode === "probe") {
       for (const scenario of scenarios) warm(scenario, JIT_WARMUP_CYCLES);
     }
   }
-  const endIssues = new Map<string, number | null>();
-  for (const { variant, built, reads, scenarios, endRows, endIssues: issues } of variants) {
-    for (const scenario of scenarios) rows.push(await probe(variant, built, scenario, reads));
+  for (const { variant, built, reads, scenarios, endRows, endIssues } of variants) {
+    for (const scenario of scenarios) {
+      rows.push(await probe(variant, built, scenario, reads, endIssues));
+    }
     if (built.plans.placementCount() !== endRows) {
       throw new Error(`the probe ended with ${built.plans.placementCount()} rows`);
     }
-    endIssues.set(variant, issues);
   }
   lines.push(
     "",
@@ -1622,19 +1677,26 @@ if (mode === "all" || mode === "probe") {
     "",
     ...shortTable(shortRows),
   );
-  for (const row of shortRows) if (row.mismatches !== 0) failed = true;
+  for (const row of shortRows) {
+    if (row.mismatches === 0) continue;
+    failures.push(
+      `short protocol, ${row.variant} | ${row.scenario}: ${row.mismatches} reference mismatches`,
+    );
+  }
   lines.push(
     "",
     `### Allocation probe, JIT protocol (the gate), the plan path at ${ROWS.toLocaleString("en-US")} dense bricks plus ${drawing.pieceCount} track pieces with no open end: a passing loop with two switches and an R40 circle; and a region holding ${KEPT_OPEN_STRAIGHTS} separate open straights and an L of two straights meeting without joining, whose ${2 * KEPT_OPEN_STRAIGHTS + KEPT_L_ROWS} rows (one with two owners) must stay as they are while a straight is laid and lifted outside it; and the same track in a region of three tables whose seam passes through two joints of the circle facing across it, so laying the circle runs the outline rows, the off-table cut and the exact joint test, and a model carrying two straights whose run ends exactly on that seam runs its own track's outlines through the same tests, beside direct calls of the outline predicate on a 22.5° curve (certified floats) and on a straight with rectangles flush to its edges (exact integers)`,
     "",
-    `Each edit is the real producer (writeViewUpdate, or a delta filled by writeTrackLay and writeTrackThrow before the window) plus PlanService.apply plus one subscribed listener making the production reader path's reads: what PlanPanel reads on each version (version(), plans(), activePlanId(), sandboxCount(), and for the active region insideCount(), issues() and regionView().tables) and the minimap legend's placementCount(), plus issueCount() and issueVersion(), checking with Object.is that each reference is unchanged unless its own version bumped. The two TrackOutline rows time the predicate calls themselves, with no apply and so no reads. First every edit of every variant runs ${JIT_WARMUP_PASSES} passes of ${JIT_WARMUP_CYCLES} cycles of edit plus inverse through the same window loop, so V8 has optimized the plan path and the loop; then each edit runs another ${WARMUP_CYCLES} warm-up cycles; then, after gc() and ${SETTLE_MS} ms, ${CYCLES} cycles with the work skipped and ${CYCLES} with it; times are the edit alone over another ${CYCLES} cycles.`,
+    `Each edit is the real producer (writeViewUpdate, or a delta filled by writeTrackLay and writeTrackThrow before the window) plus PlanService.apply plus one subscribed listener making the production reader path's reads: what PlanPanel reads on each version (version(), plans(), activePlanId(), sandboxCount(), and for the active region insideCount(), issues() and regionView().tables) and the minimap legend's placementCount(), plus issueCount() and issueVersion(), checking with Object.is that each reference is unchanged unless its own version bumped. The two TrackOutline rows time the predicate calls themselves, with no apply and so no reads. Node runs with inlining off and with --no-concurrent-recompilation, so every optimizing compile runs and installs on the main thread when its function is called, never as a background job finishing inside a window. First every edit of every variant runs ${JIT_WARMUP_PASSES} passes of ${JIT_WARMUP_CYCLES} cycles of edit plus inverse through the same window loop, so V8 has optimized the plan path and the loop; then each edit runs another ${WARMUP_CYCLES} warm-up cycles; then, after gc() and ${SETTLE_MS} ms, windows of ${CYCLES} cycles with the work skipped until two running read the same bytes (at most ${CONTROL_WINDOW_LIMIT}), the second of them the control, and after gc() and ${SETTLE_MS} ms again ${CYCLES} cycles with the work; times are the edit alone over another ${CYCLES} cycles.`,
     "",
     ...probeTable(rows),
+    "",
+    `The skipped loop settled in at most ${Math.max(...rows.map((row) => row.controlWindows))} windows on the gated rows and ${Math.max(...shortRows.map((row) => row.controlWindows))} in the short protocol.`,
   );
   for (const row of rows) {
-    const expected = endIssues.get(row.variant) ?? null;
-    const regionDirty = expected !== null && (row.endSandbox !== 0 || row.endIssues !== expected);
-    if (row.beyond !== 0 || row.gcs !== 0 || row.mismatches !== 0 || regionDirty) failed = true;
+    const reasons = gateFailures(row);
+    if (reasons.length > 0)
+      failures.push(`${row.variant} | ${row.scenario}: ${reasons.join(", ")}`);
   }
 }
 if (mode === "all" || mode === "costs") {
@@ -1648,9 +1710,9 @@ if (mode === "all" || mode === "costs") {
 }
 observer.disconnect();
 process.stdout.write(`${lines.join("\n")}\n`);
-if (failed) {
+if (failures.length > 0) {
   process.stderr.write(
-    "the plan path allocated, collected, changed a stable reference, or left region rows dirty\n",
+    `the plan path allocated, collected, changed a stable reference, or left region rows dirty:\n${failures.map((failure) => `- ${failure}`).join("\n")}\n`,
   );
   process.exitCode = 1;
 }

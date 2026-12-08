@@ -13,6 +13,7 @@ import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
 import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks, type LayerVisibility, type PlacedModel } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { copiedChunk } from "./copied-chunk.test-support.ts";
 
 const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
@@ -43,7 +44,7 @@ class ChunkRecorder implements ISceneBackend {
   setFarModelMesh(): void {}
   setColors(): void {}
   setChunk(key: number, chunk: ChunkInstances): void {
-    this.chunks.set(key, chunk);
+    this.chunks.set(key, copiedChunk(chunk));
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);
@@ -53,9 +54,11 @@ class ChunkRecorder implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -65,6 +68,7 @@ class ChunkRecorder implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -109,7 +113,8 @@ async function baseplateAndCovers(): Promise<ReadonlyArray<Placeable>> {
   const index = await loader.loadIndex("standard");
   const catalogBaseplate = index.catalogParts.find((part) => part.id === BASEPLATE);
   if (!catalogBaseplate) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const baseplate = await loader.loadPartShape("standard", catalogBaseplate);
+  const [baseplate] = await loader.loadPartShapes("standard", [catalogBaseplate]);
+  if (!baseplate) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
   const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
   return [
     partPlaceable(
@@ -158,6 +163,8 @@ function placementHandle(
     rot,
     layer,
     group: null,
+    owner: null,
+    name: null,
     kill() {
       live = false;
     },

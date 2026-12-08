@@ -28,7 +28,7 @@ async function writeMyBlueCaboose(path: string): Promise<void> {
   await writeFile(path, custom);
 }
 
-test("trains set by hand on a hand-drawn oval, imported ones included, couple when held on a standing train, run from where they stand and are still on the rails after a reload", async ({
+test("trains set by hand on a hand-drawn oval, imported ones included, couple when held on a standing train, run from where they stand, are picked to drive from their tags on the table, and are still on the rails after a reload", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -77,10 +77,17 @@ test("trains set by hand on a hand-drawn oval, imported ones included, couple wh
     bogiesOff: 0,
     derailSpeed: 0,
   });
-  await page
-    .getByRole("combobox", { name: "Drive", exact: true })
-    .selectOption({ label: `3. ${basename(MY_WAGONS)}` });
-  await expect(page.locator("section.play-panel")).toHaveAttribute("data-driven", "2");
+  const cab = page.locator("section.play-panel");
+  await cab.locator('[data-camera="free"]').click();
+  await page.locator('[data-action="fit-all"]').click();
+  await editor.restingView();
+  const wagonsTag = page.locator('.train-tag[data-train="2"]');
+  await expect(wagonsTag).toContainText(`3 · ${basename(MY_WAGONS)}`.slice(0, 20));
+  await wagonsTag.locator("text").click();
+  await expect(cab).toHaveAttribute("data-driven", "2");
+  await expect(page.locator('.play-train-list button[aria-pressed="true"]')).toContainText(
+    `3 · ${basename(MY_WAGONS)}`,
+  );
   const standing = await editor.playState();
   for (let press = 0; press < THROTTLE_PRESSES; press++) await editor.press("]");
   await expect

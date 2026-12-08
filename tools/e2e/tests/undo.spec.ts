@@ -67,7 +67,7 @@ test("Ctrl+Z straight after drawing track lifts the track and keeps the baseplat
   const ends = await editor.trackEnds();
   expect(run).toMatchObject({ lastCommit: "laid", pieces: 2, openEnds: 2 });
   expect(laid).toHaveLength(2);
-  await expect(undoButton).toContainText("Undo lay 2 pieces");
+  await expect(undoButton).toContainText("Undo lay 2 track pieces");
 
   await editor.undo();
   expect(await editor.poses()).toEqual(placed);

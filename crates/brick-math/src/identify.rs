@@ -1,18 +1,29 @@
 use crate::constants;
+use crate::units::SIXTEENTHS_PER_LDU;
 
-pub const SIXTEENTHS_PER_LDU: i32 = constants::units::SIXTEENTHS_PER_LDU;
 pub const IDENTIFY_LDU: f64 = constants::identify::LIMIT_LDU;
 pub const JOIN_REPRESENTATION_EPSILON_LDU: f64 = 1e-6;
 pub const IDENTIFY_REPRESENTATION_GUARD_LDU: f64 = 1e-9;
+pub const IDENTIFY_ACCEPTED_LDU: f64 = IDENTIFY_LDU + IDENTIFY_REPRESENTATION_GUARD_LDU;
 
-pub const IDENTIFY_TEN_THOUSANDTHS: i128 = 5;
 pub const TEN_THOUSANDTHS_PER_LDU: i128 = 10_000;
+pub const IDENTIFY_TEN_THOUSANDTHS: i128 = whole_ten_thousandths(IDENTIFY_LDU);
+
+const fn whole_ten_thousandths(ldu: f64) -> i128 {
+    let per_ldu = TEN_THOUSANDTHS_PER_LDU as f64;
+    let whole = (ldu * per_ldu).round();
+    assert!(
+        (whole / per_ldu).to_bits() == ldu.to_bits(),
+        "the identification limit is a whole number of ten-thousandths of an LDU"
+    );
+    whole as i128
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BeyondExactRange;
 
 pub fn identifies(residual: f64) -> bool {
-    residual.abs() <= IDENTIFY_LDU + IDENTIFY_REPRESENTATION_GUARD_LDU
+    residual.abs() <= IDENTIFY_ACCEPTED_LDU
 }
 
 pub fn sixteenths(value: f64) -> Option<i64> {

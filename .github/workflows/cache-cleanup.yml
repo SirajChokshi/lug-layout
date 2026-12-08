@@ -1,23 +1,32 @@
 name: Cache cleanup
 
 on:
+  schedule:
+    - cron: "41 */4 * * *"
   workflow_dispatch:
     inputs:
       pattern:
-        description: Extended regular expression; every Actions cache whose whole key matches it is listed, and deleted unless this is a dry run
-        required: true
-        default: "^ldraw-inputs-(v2-)?[0-9a-f]{64}$"
+        description: Extended regular expression; every Actions cache whose whole key matches it is listed, and deleted unless this is a dry run. Leave it empty to run the standing prune instead
+        required: false
+        default: ""
       dry_run:
-        description: List the matching caches without deleting them
+        description: List what would be deleted without deleting it
         required: true
         type: boolean
         default: true
 
 permissions:
   actions: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
 
 jobs:
   cleanup:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.pattern != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -42,3 +51,83 @@ jobs:
           done < caches.tsv
           verb=$([ "$DRY_RUN" = "true" ] && echo "would delete" || echo "deleted")
           echo "${verb} ${matched} caches, $((bytes / 1048576)) MiB, of $(wc -l < caches.tsv) listed"
+
+  prune:
+    if: ${{ github.event_name == 'schedule' || inputs.pattern == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          KEEP_MAIN_HOURS: "12"
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > caches.json
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number,headRefName,baseRefName > open.json
+          python3 - > doomed.tsv <<'PY'
+          import json, os, re
+          from datetime import datetime, timedelta, timezone
+
+          HASH = re.compile(r"^[0-9a-f]{8,}$")
+          PULL = re.compile(r"^refs/pull/(\d+)/merge$")
+          MAIN = "refs/heads/main"
+          caches = json.load(open("caches.json"))
+          open_pulls = json.load(open("open.json"))
+          open_prs = {p["number"] for p in open_pulls}
+          live_branches = {f"refs/heads/{p[side]}" for p in open_pulls for side in ("headRefName", "baseRefName")}
+          quiet = datetime.now(timezone.utc) - timedelta(hours=int(os.environ["KEEP_MAIN_HOURS"]))
+
+
+          def family(key):
+              parts = key.split("-")
+              while parts and HASH.match(parts[-1]):
+                  parts.pop()
+              return "-".join(parts)
+
+
+          def at(stamp):
+              return datetime.fromisoformat(stamp)
+
+
+          on_main = {c["key"] for c in caches if c["ref"] == MAIN}
+          newest = {}
+          for c in caches:
+              slot = (c["ref"], family(c["key"]))
+              if slot not in newest or at(c["created_at"]) > at(newest[slot]["created_at"]):
+                  newest[slot] = c
+          for c in caches:
+              ref, key = c["ref"], c["key"]
+              pull = PULL.match(ref)
+              branch = not pull and ref != MAIN
+              superseded = newest[(ref, family(key))] is not c
+              if pull and int(pull.group(1)) not in open_prs:
+                  why = "its pull request is closed"
+              elif branch and family(key) != "part-bundle":
+                  why = "only main saves shared caches"
+              elif branch and ref not in live_branches:
+                  why = "no open pull request has its branch as head or base"
+              elif ref != MAIN and key in on_main:
+                  why = "main holds the same key"
+              elif ref != MAIN and superseded:
+                  why = "a newer key replaced it on the same pull request or branch"
+              elif ref == MAIN and superseded and at(c["last_accessed_at"]) < quiet:
+                  why = "a newer key replaced it on main and nothing has read it since"
+              else:
+                  continue
+              print(f"{c['id']}\t{c['size_in_bytes']}\t{key}\t{ref}\t{why}")
+          PY
+          while IFS=$'\t' read -r id size key ref why; do
+            echo "${key}  ${ref}  $((size / 1048576)) MiB: ${why}"
+            if [ "$DRY_RUN" != "true" ]; then
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/caches/${id}" > /dev/null || echo "already gone: ${key} on ${ref}"
+            fi
+          done < doomed.tsv
+          before=$(jq '[.[].size_in_bytes] | add // 0' caches.json)
+          freed=$(awk -F'\t' '{ total += $2 } END { print total + 0 }' doomed.tsv)
+          verb=$([ "$DRY_RUN" = "true" ] && echo "Would delete" || echo "Deleted")
+          {
+            echo "${verb} $(wc -l < doomed.tsv) of $(jq length caches.json) caches: $((freed / 1048576)) MiB of $((before / 1048576)) MiB, leaving $(((before - freed) / 1048576)) MiB."
+            echo
+            cut -f5 doomed.tsv | sort | uniq -c | sort -rn | sed 's/^ */- /'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -3,6 +3,7 @@ import { connectorPose } from "@brr/domain";
 import { posesJoin16 } from "@brr/math";
 import { CrosswalkFile, TrackCatalog, TrackShape } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
 import { blueBrickLayout, type BlueBrickBundle } from "./bluebrick-layout.ts";
 import { BrickCompiler } from "./brick-compiler.ts";
@@ -20,7 +21,6 @@ const LAYOUT_TIMEOUT_MS = 60_000;
 
 interface Manifest {
   readonly source: MirrorSource;
-  readonly compiler: { readonly file: string };
   readonly crosswalk: { readonly file: string };
   readonly colors: ReadonlyArray<{ readonly code: number }>;
   readonly models: ReadonlyArray<{ readonly name: string; readonly origin: string }>;
@@ -52,9 +52,7 @@ async function bundleJson(file: string): Promise<unknown> {
 
 async function bundleInputs() {
   const manifest = (await bundleJson("manifest.json")) as Manifest;
-  const compiler = new BrickCompiler(
-    new WebAssembly.Module(await readFile(new URL(manifest.compiler.file, bundleRoot))),
-  );
+  const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
   const crosswalk = decodedOrThrow(
     decode(CrosswalkFile, await bundleJson(manifest.crosswalk.file)),
     manifest.crosswalk.file,

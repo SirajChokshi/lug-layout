@@ -54,6 +54,7 @@ export interface IModelImporter {
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  cancelImports(): void;
 }
 
 const BLUEBRICK_LOD: BundleLod = "standard";
@@ -161,6 +162,10 @@ export class WorkerModelImporter implements IModelImporter {
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements> {
     return this.workers.blueBrickParts({ bytes, targets });
+  }
+
+  cancelImports(): void {
+    this.workers.cancelImports();
   }
 
   async warmCompiler(): Promise<void> {
