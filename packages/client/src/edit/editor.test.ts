@@ -80,6 +80,7 @@ import {
   type LduRect,
   type RampPart,
   type RoadPlacement,
+  type TrackNetworkIndex,
 } from "@brr/domain";
 import {
   decodeCatalogPack,
@@ -235,6 +236,7 @@ import {
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_PIERS,
+  TRACK_NETWORK,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
@@ -17168,6 +17170,84 @@ it("places an import while its studs are checked, offers none of them to the sta
   expect(drawnPending - (editor.snapshot().studs?.drawn ?? 0)).toBe(2 * covered);
   expect(posesOf(editor)).toEqual(posesPending);
 }, 120_000);
+
+const MY_METAL_RAILED_OVAL = new URL(
+  "../../../import/test-data/my-metal-railed-oval.mpd",
+  import.meta.url,
+);
+
+type CheckLanding = "hovered before" | "placed before" | "dragged when";
+
+async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
+  const importer = new GatedModelImporter();
+  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      captured.network = bound.get(TRACK_NETWORK);
+    },
+  );
+  const name = "my-metal-railed-oval.mpd";
+  const text = await readFile(MY_METAL_RAILED_OVAL, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText(name, text));
+  await editor.importModelFile({ name, bytes: new TextEncoder().encode(text) });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  if (landing === "hovered before") {
+    await chosen(editor, item);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+  } else {
+    await place(item, 0, 0);
+    editor.chooseItem(null);
+  }
+  const placedAt = editor.dump().placements;
+  const at = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const placed = posesOf(editor);
+  if (landing === "dragged when") {
+    selectAt(editor, backend, at.x, at.z);
+    backend.aim(at.x, at.z);
+    editor.pointerMove(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(at.x + 4 * STUD, at.z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+  }
+  const during = editor.snapshot().modelImport?.status;
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  if (landing === "dragged when") editor.selectDragEnd(0, 0, 0);
+  if (landing === "hovered before") await place(item, 0, 0);
+  editor.chooseItem(null);
+  const network = captured.network;
+  if (!network) throw new Error("the editor has no track network");
+  const poses = posesOf(editor);
+  return {
+    during,
+    open: network.openEnds().length,
+    placements: poses.length,
+    where:
+      landing === "hovered before" || poses.join("\n") === placed.join("\n") ? "placed" : "moved",
+  };
+}
+
+it.each<CheckLanding>(["hovered before", "placed before", "dragged when"])(
+  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece",
+  async (landing) => {
+    expect(await metalRailedOvalAfterItsCheck(landing)).toEqual({
+      during: "checking",
+      open: 0,
+      placements: 1,
+      where: "placed",
+    });
+  },
+  240_000,
+);
 
 it("counts a kept, unplaced import once across a fill drag of several copies while its reopen stud check is still running, keeping the count through undo and redo", async () => {
   const repository = new MemoryRepository();
