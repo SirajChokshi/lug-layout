@@ -10,6 +10,7 @@ import {
   type Zeta16,
 } from "@brr/math";
 import * as v from "valibot";
+import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
@@ -2037,6 +2038,7 @@ export const CompilerRequest = v.variant("op", [
   }),
   v.strictObject({ op: v.literal("readStudio") }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
+  v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("compile"),
     lod: BundleLod,

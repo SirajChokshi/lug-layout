@@ -2372,6 +2372,9 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model.json` |
 | `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
 | `packages/test-fixtures/compiler-wire/read-studio.json` |
+| `packages/test-fixtures/compiler-wire/relay-bluebrick-not-closing.json` |
+| `packages/test-fixtures/compiler-wire/relay-bluebrick-rejected.json` |
+| `packages/test-fixtures/compiler-wire/relay-bluebrick.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-import-pieces.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |

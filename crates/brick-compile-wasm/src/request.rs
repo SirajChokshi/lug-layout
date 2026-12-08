@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use brick_compile::bluebrick::relay::RelayQuery;
 use brick_compile::vehicle::RailHeadBand;
 use brick_ldraw::Lod;
 use brick_solid::cover::CoverShard;
@@ -64,6 +65,9 @@ pub enum Operation {
     },
     ReadStudio {},
     ReadBlueBrick {},
+    RelayBlueBrick {
+        query: RelayQuery,
+    },
     Compile {
         lod: LodName,
         stud_primitives: Vec<String>,
