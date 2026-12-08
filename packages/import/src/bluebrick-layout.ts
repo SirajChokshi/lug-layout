@@ -38,6 +38,7 @@ export interface BlueBrickBundle {
 
 export interface BlueBrickLaidPiece {
   readonly brick: BlueBrickBrickRef;
+  readonly entry: number;
   readonly catalogIndex: number;
   readonly placement: Pose16;
   readonly shiftStuds: number;
@@ -132,10 +133,15 @@ function sortedBricks(
   map: BlueBrickMap,
   mapping: ReadonlyArray<BlueBrickIdMapping>,
   track: BlueBrickTrackPieces,
-): { readonly targets: BlueBrickRelayTarget[]; readonly parts: BlueBrickPartBrick[] } {
+): {
+  readonly targets: BlueBrickRelayTarget[];
+  readonly trackEntries: Map<string, number>;
+  readonly parts: BlueBrickPartBrick[];
+} {
   const entries = new Map(mapping.map((entry, index) => [entry.id, index]));
   const trackPiece = new Map(track.parts.map((part, index) => [part, index]));
   const targets: BlueBrickRelayTarget[] = [];
+  const trackEntries = new Map<string, number>();
   const parts: BlueBrickPartBrick[] = [];
   map.layers.forEach((layer, layerIndex) => {
     if (layer.kind !== "brick") return;
@@ -147,11 +153,32 @@ function sortedBricks(
       if (outcome.kind === "model") parts.push({ brick: at, entry });
       if (outcome.kind !== "part") return;
       const piece = trackPiece.get(bundlePartId(outcome.part));
-      if (piece === undefined) parts.push({ brick: at, entry });
-      else targets.push({ kind: "track", ...at, piece });
+      if (piece === undefined) {
+        parts.push({ brick: at, entry });
+        return;
+      }
+      targets.push({ kind: "track", ...at, piece });
+      trackEntries.set(brickKey(at), entry);
     });
   });
-  return { targets, parts };
+  return { targets, trackEntries, parts };
+}
+
+function brickKey({ layer, brick }: BlueBrickBrickRef): string {
+  return `${layer}/${brick}`;
+}
+
+function entryOfTrackBrick(
+  trackEntries: ReadonlyMap<string, number>,
+  brick: BlueBrickBrickRef,
+): number {
+  const entry = trackEntries.get(brickKey(brick));
+  if (entry === undefined) {
+    throw new Error(
+      `the re-lay laid brick ${brick.brick} of layer ${brick.layer}, which wasn't a track target`,
+    );
+  }
+  return entry;
 }
 
 export async function blueBrickLayout(
@@ -170,13 +197,14 @@ export async function blueBrickLayout(
   );
   const mapping = await mapper.map(map);
   const track = blueBrickTrackPieces(bundle.track);
-  const { targets, parts } = sortedBricks(map, mapping, track);
+  const { targets, trackEntries, parts } = sortedBricks(map, mapping, track);
   const relay = relayed(compiler, bytes, { targets, pieces: track.pieces, parts: [] });
   return {
     mapping,
     track: relay.components.map((component) => ({
       pieces: component.pieces.map(({ brick, piece, placement, shiftStuds }) => ({
         brick,
+        entry: entryOfTrackBrick(trackEntries, brick),
         catalogIndex: catalogIndexOf(track, piece),
         placement: pose16(decodeZeta16(placement.coefficients), placement.heading),
         shiftStuds,

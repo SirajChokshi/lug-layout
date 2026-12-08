@@ -785,7 +785,7 @@ function markedUp(backend: ThreeSceneBackend): void {
   const box = worldBox(0, 0, 40);
   backend.setGhost(chunkOf(1));
   backend.placeGhost(40, 0, 0, 0);
-  backend.setGhostVerdict({ tone: "refused", hit: box, precise: true });
+  backend.setGhostVerdict({ tone: "refused", hit: box, blockers: [], precise: true });
   backend.setSelectionBoxes([box]);
   backend.setIssueBoxes([worldBox(80, 0, 20)]);
   backend.setMarkers([edgeMarker(0)]);
@@ -1355,7 +1355,7 @@ it("never mixes the past-the-stage amber into a refused ghost, on any of its par
   backend.setGhost(coloured(Uint16Array.of(PLASTIC_RED, GLOW)));
   backend.placeGhost(160, 0, 0, 0);
   const amberWhen = (tone: "fits" | "warns" | "refused") => {
-    backend.setGhostVerdict({ tone, hit: null, precise: false });
+    backend.setGhostVerdict({ tone, hit: null, precise: false, blockers: [] });
     return ghostStageAmber(backend);
   };
 
@@ -1638,6 +1638,9 @@ it("keeps every holder under its own container, and the scene's direct children 
   backend.setIssueBoxes([worldBox(200, 0, 20), worldBox(0, 0, 20)]);
   backend.setSelectionBoxes([worldBox(300, 0, 20)]);
   backend.setSelectionBoxes([worldBox(400, 0, 20), worldBox(500, 0, 20)]);
+  const refused = { tone: "refused", hit: null, precise: false } as const;
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(600, 0, 20), worldBox(700, 0, 20)] });
+  backend.setGhostVerdict({ ...refused, blockers: [worldBox(700, 0, 20)] });
   backend.setHoverBoxes([worldBox(600, 0, 20), worldBox(800, 0, 20)]);
   backend.setHoverBoxes([worldBox(700, 0, 20)]);
   const beforePalette = containerContents(backend);
@@ -1650,6 +1653,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       ["vehicle 0", "vehicle 3"],
       ["ghost"],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["at x 410", "at x 510"],
       ["at x 710"],
       ["at x 1280", "at x 0"],
@@ -1661,6 +1665,7 @@ it("keeps every holder under its own container, and the scene's direct children 
       [],
       [],
       ["at x 210", "at x 10"],
+      ["at x 710"],
       ["at x 410", "at x 510"],
       ["at x 710"],
       ["at x 1280", "at x 0"],
@@ -1821,27 +1826,27 @@ it("shows the ghost in its own colours with its footprint outlined in the verdic
   const plain = ghostLooksAfter((backend) => backend.setGhost(chunkOf(0)));
   const fits = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
   });
   const mates = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "mates", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "mates", hit: null, blockers: [], precise: false });
   });
   const warns = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false });
+    backend.setGhostVerdict({ tone: "warns", hit: null, precise: false, blockers: [] });
   });
   const refusedAfter = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   });
   const refusedBefore = ghostLooksAfter((backend) => {
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
     backend.setGhost(chunkOf(0));
   });
   const cleared = ghostLooksAfter((backend) => {
     backend.setGhost(chunkOf(0));
-    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+    backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
     backend.setGhostVerdict(null);
   });
   const ownColours = ["ffffff 000000"];
@@ -1872,14 +1877,14 @@ it("shows the ghost in its own colours with its footprint outlined in the verdic
 
 it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
   const backend = ghostBackend();
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   backend.setGhost(chunkOf(0));
   const beforePlaced = ghostHitShown(backend);
   backend.placeGhost(320, 0, -140, 0);
   const placed = ghostHitShown(backend);
-  backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+  backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
   const fits = ghostHitShown(backend);
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: false });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: false });
   backend.setGhost(null);
 
   expect({ beforePlaced, placed, fits, cleared: ghostHitShown(backend) }).toEqual({
@@ -1887,6 +1892,41 @@ it("boxes a refused ghost's hit cell only while the ghost is placed", () => {
     placed: { x: 330, y: 16, z: -130, size: [20, 16, 20] },
     fits: null,
     cleared: null,
+  });
+});
+
+function blockersShown(backend: ThreeSceneBackend) {
+  const shown: ReadonlyArray<{ readonly object: Object3D }> = backend["blockerObjects"];
+  return shown.map(({ object }) => ({
+    y: object.position.y,
+    size: [object.scale.x, object.scale.y, object.scale.z],
+    inScene: object.parent !== null,
+  }));
+}
+
+it("outlines each blocker a refused verdict names, and drops the outlines when the verdict clears", () => {
+  const backend = ghostBackend();
+  const plate = { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 };
+  const piece = { minX: -320, minY: 8, minZ: -40, maxX: 0, maxY: 32, maxZ: 40 };
+  backend.setGhost(chunkOf(0));
+  backend.setGhostVerdict({
+    tone: "refused",
+    hit: HIT_CELL,
+    blockers: [plate, piece],
+    precise: false,
+  });
+  const refused = blockersShown(backend);
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [piece], precise: false });
+  const fewer = blockersShown(backend);
+  backend.setGhostVerdict(null);
+
+  expect({ refused, fewer, cleared: blockersShown(backend) }).toEqual({
+    refused: [
+      { y: 4, size: [640, 8, 640], inScene: true },
+      { y: 20, size: [320, 24, 80], inScene: true },
+    ],
+    fewer: [{ y: 20, size: [320, 24, 80], inScene: true }],
+    cleared: [],
   });
 });
 
@@ -1904,12 +1944,12 @@ it("outlines the ghost's bounds in precise mode only, whatever its tone, and kee
   const backend = ghostBackend();
   backend.setGhost(chunkOf(0));
   const magnetic = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, precise: true });
+  backend.setGhostVerdict({ tone: "refused", hit: HIT_CELL, blockers: [], precise: true });
   const refused = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: null, hit: null, precise: true });
+  backend.setGhostVerdict({ tone: null, hit: null, blockers: [], precise: true });
   backend.setGhost(chunkOf(0));
   const rebuilt = ghostOutlineShown(backend);
-  backend.setGhostVerdict({ tone: "fits", hit: null, precise: false });
+  backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: false });
 
   const outlined = { centre: [10, 10, 0], size: [20, 20, 0] };
   expect({ magnetic, refused, rebuilt, back: ghostOutlineShown(backend) }).toEqual({
@@ -3191,7 +3231,7 @@ it("draws a ghost rebuilt through models of more and fewer rows under a precise 
     chunkWith([{ part: 0 }, { part: 0 }, { part: 0, tilted: true }, { part: 4 }, { part: 4 }]),
     chunkWith([{ part: 2, voxelized: true }]),
   ];
-  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true };
+  const preciseWarning: GhostVerdict = { tone: "warns", hit: null, precise: true, blockers: [] };
   const { backend } = tieredBackend();
   backend.setGhostVerdict(preciseWarning);
 
