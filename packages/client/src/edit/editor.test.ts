@@ -38535,6 +38535,58 @@ describe("track read from a part's own geometry at import", () => {
     }
   }, 240_000);
 
+  it("joins a user's own run of 9V straights, two of them its own part, placed while its studs are still being checked, exactly as laid track joins, and the plan lists only the run's two outer ends once the studs land", async () => {
+    const name = "my-straight-run.mpd";
+    const bytes = userPartFile(
+      name,
+      [
+        "1 16 -320 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 320 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      ],
+      [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
+    );
+    let importer: StudsLandLaterImporter | null = null;
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        importer = new StudsLandLaterImporter(
+          new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)),
+        );
+        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const planId = plans.createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: -2,
+      originChunkZ: -2,
+    });
+    expect(await editor.importModelFile({ name, bytes })).toBe(true);
+    const item = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(item, ...MODEL_AT);
+    const placedWhileChecking = editor.snapshot().studChecks;
+    (importer as StudsLandLaterImporter | null)?.release();
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const openEnds = plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackOpenEnd")
+      .map((issue) => issue.message);
+    const { pieces, derived, joins } = modelTrackState(editor);
+
+    expect({ placedWhileChecking, pieces, derived, joins, openEnds }).toEqual({
+      placedWhileChecking: 1,
+      pieces: 3,
+      derived: 2,
+      joins: 2,
+      openEnds: [expect.stringMatching(/^Open end at /u), expect.stringMatching(/^Open end at /u)],
+    });
+  }, 240_000);
+
   it("derives the library switch 2859c00 and a user's own 9V straight at import, both in system 74746 with unverified connectors, and drawn 9V track joins each exactly", async () => {
     const { editor, backend, report, state } = await importedModelTrack(
       "my-junction.mpd",
