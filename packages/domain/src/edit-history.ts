@@ -149,7 +149,7 @@ export interface ConsistRef {
 }
 
 export interface ConsistRequest {
-  readonly consist: ConsistRef;
+  readonly consist: ConsistRef | null;
   readonly to: ConsistPose | null;
   readonly ridesAlong?: boolean;
 }
@@ -636,14 +636,18 @@ export class EditHistory {
   private consistChanges(requests: ReadonlyArray<ConsistRequest>): ConsistChange[] {
     const seen = new Set<TrainRef>();
     return requests.map(({ consist, to, ridesAlong = false }) => {
-      const ref = this.ownConsist(consist);
-      if (seen.has(ref)) throw new Error("an edit names the same consist twice");
-      seen.add(ref);
-      if (!ref.handle?.live) throw new Error("consist is not on the layout");
       if (to) {
         const problem = consistPoseProblem(to);
         if (problem) throw new RangeError(`a consist can't stand there: ${problem}`);
       }
+      if (consist === null) {
+        if (!to) throw new Error("a new consist needs a pose");
+        return { ref: new TrainRef(this), before: null, after: to, ridesAlong };
+      }
+      const ref = this.ownConsist(consist);
+      if (seen.has(ref)) throw new Error("an edit names the same consist twice");
+      seen.add(ref);
+      if (!ref.handle?.live) throw new Error("consist is not on the layout");
       return { ref, before: ref.handle.pose, after: to, ridesAlong };
     });
   }

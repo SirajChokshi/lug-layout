@@ -1,5 +1,5 @@
 import { NO_EDGE, NO_SWITCH } from "@brr/domain";
-import { STUD_LDU } from "@brr/math";
+import { STUD_LDU, UNROUNDED_TOLERANCE_LDU } from "@brr/math";
 import type { RoutePlanner } from "../routing/route-planner.ts";
 import { NO_BLOCK, nextEdge, reverseEdge, type BlockMap } from "./block-map.ts";
 
@@ -34,6 +34,10 @@ const MODE_NAMES: ReadonlyArray<TrainRouteState> = [
   "reversing",
 ];
 
+const SPAN_LO = 0;
+const SPAN_HI = 1;
+const SPAN_EDGE = 2;
+
 export class BlockKeeper {
   readonly placementOwner: Int32Array;
   readonly blockHeldPieces: Int32Array;
@@ -41,7 +45,10 @@ export class BlockKeeper {
   readonly targetBlock: Int32Array;
   readonly clearAheadLdu: Float64Array;
   readonly heldBy: Int32Array;
-  private readonly placementHolds: Int32Array;
+  private readonly placementHolders: Int32Array;
+  private readonly trainHolds: Int32Array;
+  private readonly span = new Float64Array(3);
+  private gapBy = NO_TRAIN;
   private readonly ringCapacity: number;
   private readonly ringEdge: Int32Array;
   private readonly ringStartS: Float64Array;
@@ -64,7 +71,8 @@ export class BlockKeeper {
   ) {
     const { graph } = blocks;
     this.placementOwner = new Int32Array(graph.placementCount).fill(NO_TRAIN);
-    this.placementHolds = new Int32Array(graph.placementCount);
+    this.placementHolders = new Int32Array(graph.placementCount);
+    this.trainHolds = new Int32Array(trainCapacity * graph.placementCount);
     this.blockHeldPieces = new Int32Array(blocks.blockCount);
     this.arrivals = new Uint32Array(trainCapacity);
     this.targetBlock = new Int32Array(trainCapacity).fill(NO_BLOCK);
@@ -107,8 +115,8 @@ export class BlockKeeper {
       covered += edgeLengthLdu[edge] ?? 0;
     }
     for (let i = 0; i < count; i++) {
-      const owner = this.edgeOwner(body[i] ?? 0);
-      if (owner !== NO_TRAIN && owner !== train) {
+      const owner = this.otherHolder(this.placementOf(body[i] ?? 0), train);
+      if (owner !== NO_TRAIN && this.holdsOtherRoute(owner, body[i] ?? 0)) {
         throw new Error(`train ${train} overlaps track held by train ${owner}`);
       }
     }
@@ -121,6 +129,23 @@ export class BlockKeeper {
     this.heldEndS[train] = startS;
     for (let i = count - 1; i >= 0; i--) this.append(train, body[i] ?? 0);
     this.frontSeq[train] = (this.ringNext[train] ?? 1) - 1;
+    for (let i = 0; i < count; i++) this.checkBodiesApart(train, body[i] ?? 0, trains);
+  }
+
+  private checkBodiesApart(train: number, edge: number, trains: KeeperTrainBodies): void {
+    const placement = this.placementOf(edge);
+    if ((this.placementHolders[placement] ?? 0) < 2) return;
+    if (!this.bodyOn(train, edge, trains)) return;
+    const lo = this.span[SPAN_LO] ?? 0;
+    const hi = this.span[SPAN_HI] ?? 0;
+    for (let other = 0; other < this.trainCapacity; other++) {
+      if (other === train || !this.holds(other, placement)) continue;
+      if (!this.bodyOn(other, edge, trains)) continue;
+      const overlap = Math.min(hi, this.span[SPAN_HI] ?? 0) - Math.max(lo, this.span[SPAN_LO] ?? 0);
+      if (overlap > UNROUNDED_TOLERANCE_LDU) {
+        throw new Error(`train ${train} overlaps track held by train ${other}`);
+      }
+    }
   }
 
   reseat(train: number, trains: KeeperTrainBodies, switchStates: Uint8Array): void {
@@ -202,37 +227,144 @@ export class BlockKeeper {
       return;
     }
     const sFront = (this.ringStartS[this.frontSlot(train)] ?? 0) + (trains.trainOffset[train] ?? 0);
-    const clear = (this.heldEndS[train] ?? 0) - BLOCK_CLEARANCE_LDU - sFront;
-    if (this.mode[train] === MODE_ROUTED && speedLduPerS === 0 && clear <= ARRIVAL_WINDOW_LDU) {
+    const toEnd = (this.heldEndS[train] ?? 0) - sFront;
+    const held = toEnd - BLOCK_CLEARANCE_LDU;
+    if (this.mode[train] === MODE_ROUTED && speedLduPerS === 0 && held <= ARRIVAL_WINDOW_LDU) {
       this.mode[train] = MODE_ARRIVED;
       this.arrivals[train] = (this.arrivals[train] ?? 0) + 1;
     }
+    const body = this.bodyGap(train, sFront, trains);
+    const limit = this.endsAtBody(train) ? toEnd : held;
+    if (body <= limit) this.heldBy[train] = this.gapBy;
+    const clear = Math.min(limit, body);
     this.clearAheadLdu[train] = clear > 0 ? clear : 0;
   }
 
-  private edgeOwner(edge: number): number {
-    return this.placementOwner[this.blocks.graph.edgePlacement[edge] ?? 0] ?? NO_TRAIN;
+  private placementOf(edge: number): number {
+    return this.blocks.graph.edgePlacement[edge] ?? 0;
+  }
+
+  private holds(train: number, placement: number): boolean {
+    return (this.trainHolds[train * this.blocks.graph.placementCount + placement] ?? 0) > 0;
+  }
+
+  private otherHolder(placement: number, train: number): number {
+    const owner = this.placementOwner[placement] ?? NO_TRAIN;
+    if (owner !== train) return owner;
+    if ((this.placementHolders[placement] ?? 0) < 2) return NO_TRAIN;
+    for (let other = 0; other < this.trainCapacity; other++) {
+      if (other !== train && this.holds(other, placement)) return other;
+    }
+    return NO_TRAIN;
+  }
+
+  private holdsOtherRoute(train: number, edge: number): boolean {
+    const placement = this.placementOf(edge);
+    const next = this.ringNext[train] ?? 0;
+    for (let seq = this.ringHead[train] ?? 0; seq < next; seq++) {
+      const held = this.ringEdge[this.slot(train, seq)] ?? 0;
+      if (this.placementOf(held) === placement && held >> 1 !== edge >> 1) return true;
+    }
+    return false;
+  }
+
+  private bodyOn(train: number, edge: number, trains: KeeperTrainBodies): boolean {
+    const sFront = (this.ringStartS[this.frontSlot(train)] ?? 0) + (trains.trainOffset[train] ?? 0);
+    const sTail = sFront - (trains.trainBodyLength[train] ?? 0);
+    const front = this.frontSeq[train] ?? 0;
+    for (let seq = this.ringHead[train] ?? 0; seq <= front; seq++) {
+      const at = this.slot(train, seq);
+      const held = this.ringEdge[at] ?? 0;
+      if (held >> 1 !== edge >> 1) continue;
+      const start = this.ringStartS[at] ?? 0;
+      const length = this.blocks.edgeLengthLdu[held] ?? 0;
+      const lo = Math.max(0, sTail - start);
+      const hi = Math.min(length, sFront - start);
+      if (hi <= lo) return false;
+      const same = held === edge;
+      this.span[SPAN_LO] = same ? lo : length - hi;
+      this.span[SPAN_HI] = same ? hi : length - lo;
+      this.span[SPAN_EDGE] = held;
+      return true;
+    }
+    return false;
+  }
+
+  private bodyGap(train: number, sFront: number, trains: KeeperTrains): number {
+    this.gapBy = NO_TRAIN;
+    let gap = Number.POSITIVE_INFINITY;
+    const next = this.ringNext[train] ?? 0;
+    for (let seq = this.frontSeq[train] ?? 0; seq < next; seq++) {
+      const at = this.slot(train, seq);
+      const edge = this.ringEdge[at] ?? 0;
+      const placement = this.placementOf(edge);
+      if ((this.placementHolders[placement] ?? 0) < 2) continue;
+      const start = this.ringStartS[at] ?? 0;
+      for (let other = 0; other < this.trainCapacity; other++) {
+        if (other === train || !this.holds(other, placement)) continue;
+        if (!this.bodyOn(other, edge, trains)) continue;
+        if (start + (this.span[SPAN_HI] ?? 0) <= sFront + UNROUNDED_TOLERANCE_LDU) continue;
+        let apart = start + (this.span[SPAN_LO] ?? 0) - sFront;
+        const speed = trains.trainSpeed[other] ?? 0;
+        if (this.span[SPAN_EDGE] !== edge && speed > 0) {
+          apart -= (speed * speed) / (2 * (trains.trainBraking[other] ?? 1));
+        }
+        if (apart < gap) {
+          gap = apart;
+          this.gapBy = other;
+        }
+      }
+    }
+    return gap;
+  }
+
+  private endsAtBody(train: number): boolean {
+    const last = this.ringEdge[this.slot(train, (this.ringNext[train] ?? 1) - 1)] ?? 0;
+    return (this.placementHolders[this.placementOf(last)] ?? 0) > 1;
+  }
+
+  private sharingBlocker(train: number, edge: number, trains: KeeperTrains): number {
+    const placement = this.placementOf(edge);
+    for (let other = 0; other < this.trainCapacity; other++) {
+      if (other === train || !this.holds(other, placement)) continue;
+      if (this.holdsOtherRoute(other, edge)) return other;
+      if (this.bodyOn(other, edge, trains)) continue;
+      if (this.mode[other] !== MODE_MANUAL || (trains.trainSpeed[other] ?? 0) !== 0) return other;
+      while ((this.ringNext[other] ?? 0) - 1 > (this.frontSeq[other] ?? 0)) this.dropNewest(other);
+      if (this.holds(other, placement) && !this.bodyOn(other, edge, trains)) return other;
+    }
+    return NO_TRAIN;
   }
 
   private hold(train: number, edge: number): void {
-    const placement = this.blocks.graph.edgePlacement[edge] ?? 0;
-    const holds = (this.placementHolds[placement] ?? 0) + 1;
-    this.placementHolds[placement] = holds;
-    this.placementOwner[placement] = train;
-    if (holds === 1) {
+    const placement = this.placementOf(edge);
+    const at = train * this.blocks.graph.placementCount + placement;
+    const holds = (this.trainHolds[at] ?? 0) + 1;
+    this.trainHolds[at] = holds;
+    if (holds !== 1) return;
+    const holders = (this.placementHolders[placement] ?? 0) + 1;
+    this.placementHolders[placement] = holders;
+    if (holders === 1) {
+      this.placementOwner[placement] = train;
       const block = this.blocks.placementBlock[placement] ?? 0;
       this.blockHeldPieces[block] = (this.blockHeldPieces[block] ?? 0) + 1;
     }
   }
 
-  private unhold(edge: number): void {
-    const placement = this.blocks.graph.edgePlacement[edge] ?? 0;
-    const holds = (this.placementHolds[placement] ?? 0) - 1;
-    this.placementHolds[placement] = holds;
-    if (holds === 0) {
+  private unhold(train: number, edge: number): void {
+    const placement = this.placementOf(edge);
+    const at = train * this.blocks.graph.placementCount + placement;
+    const holds = (this.trainHolds[at] ?? 0) - 1;
+    this.trainHolds[at] = holds;
+    if (holds !== 0) return;
+    const holders = (this.placementHolders[placement] ?? 0) - 1;
+    this.placementHolders[placement] = holders;
+    if (holders === 0) {
       this.placementOwner[placement] = NO_TRAIN;
       const block = this.blocks.placementBlock[placement] ?? 0;
       this.blockHeldPieces[block] = (this.blockHeldPieces[block] ?? 0) - 1;
+    } else if (this.placementOwner[placement] === train) {
+      this.placementOwner[placement] = this.otherHolder(placement, train);
     }
   }
 
@@ -271,7 +403,7 @@ export class BlockKeeper {
   private dropOldest(train: number): void {
     const head = this.ringHead[train] ?? 0;
     this.ringHead[train] = head + 1;
-    this.unhold(this.ringEdge[this.slot(train, head)] ?? 0);
+    this.unhold(train, this.ringEdge[this.slot(train, head)] ?? 0);
   }
 
   private dropNewest(train: number): void {
@@ -279,7 +411,7 @@ export class BlockKeeper {
     const at = this.slot(train, last);
     this.ringNext[train] = last;
     this.heldEndS[train] = this.ringStartS[at] ?? 0;
-    this.unhold(this.ringEdge[at] ?? 0);
+    this.unhold(train, this.ringEdge[at] ?? 0);
   }
 
   private releaseBehind(train: number, trains: KeeperTrainBodies): void {
@@ -309,19 +441,20 @@ export class BlockKeeper {
       const last = this.ringEdge[this.slot(train, (this.ringNext[train] ?? 1) - 1)] ?? 0;
       const next = nextEdge(graph, last, switchStates);
       if (next === NO_EDGE) return;
-      const owner = this.edgeOwner(next);
-      if (owner !== NO_TRAIN && owner !== train) {
-        this.heldBy[train] = owner;
+      const blocker = this.sharingBlocker(train, next, trains);
+      if (blocker !== NO_TRAIN) {
+        this.heldBy[train] = blocker;
         return;
       }
       this.append(train, next);
+      if (this.endsAtBody(train)) return;
     }
   }
 
   private routeHolder(train: number, route: Int32Array, count: number): number {
     for (let i = 1; i < count; i++) {
-      const owner = this.edgeOwner(route[i] ?? 0);
-      if (owner !== NO_TRAIN && owner !== train) return owner;
+      const owner = this.otherHolder(this.placementOf(route[i] ?? 0), train);
+      if (owner !== NO_TRAIN) return owner;
     }
     return NO_TRAIN;
   }
@@ -361,8 +494,7 @@ export class BlockKeeper {
 
   private acquireRoute(train: number, frontEdge: number, trains: KeeperTrains): void {
     for (let p = 0; p < this.penalty.length; p++) {
-      const owner = this.placementOwner[p] ?? NO_TRAIN;
-      this.penalty[p] = owner !== NO_TRAIN && owner !== train ? this.occupiedPenaltyLdu : 0;
+      this.penalty[p] = this.otherHolder(p, train) === NO_TRAIN ? 0 : this.occupiedPenaltyLdu;
     }
     const target = this.targetBlock[train] ?? NO_BLOCK;
     const count = this.planner.plan(

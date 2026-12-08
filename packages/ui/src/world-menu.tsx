@@ -18,7 +18,7 @@ import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { downloadBlob } from "./download.ts";
 import { ModelImportReport } from "./model-import-report.tsx";
-import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, importModelFiles } from "./model-files.ts";
+import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { useLatestOutcome } from "./outcome-line.tsx";
 import { pictureStatusText, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
 
@@ -29,6 +29,7 @@ interface WorldMenuProps {
   readonly snapshot: EditorSnapshot;
   readonly starters: IStarterWorlds;
   readonly outcomes: IOutcomes;
+  readonly picker: ModelFilePicker;
   readonly showcase: IShowcase;
 }
 
@@ -104,6 +105,21 @@ function WorldRow({
         Delete
       </button>
     </li>
+  );
+}
+
+function settledOutcome(view: ModelImportView): ReportedOutcome | null {
+  const running = view.status === "importing" || view.status === "checking";
+  return running || view.replaced !== undefined ? null : (view.outcome ?? null);
+}
+
+function ImportLine({ view }: { readonly view: ModelImportView }) {
+  const outcome = settledOutcome(view);
+  if (outcome !== null) return <DocumentOutcome reported={outcome} />;
+  return (
+    <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
+      {modelImportText(view)}
+    </p>
   );
 }
 
@@ -194,9 +210,7 @@ function ModelImportStatus({
       data-replaced={replaced?.replaced}
       data-kept={replaced?.kept.length}
     >
-      <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
-        {modelImportText(view)}
-      </p>
+      <ImportLine view={view} />
       {replaces && item !== null && (
         <button
           type="button"
@@ -248,15 +262,20 @@ function useStoredWorldCheck(editor: IEditor): void {
   }, [editor]);
 }
 
-export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: WorldMenuProps) {
+export function WorldMenu({
+  editor,
+  snapshot,
+  starters,
+  outcomes,
+  picker,
+  showcase,
+}: WorldMenuProps) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
   const [newName, setNewName] = useState("");
   const [open, setOpen] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
-  const modelInput = useRef<HTMLInputElement>(null);
-  const layoutInput = useRef<HTMLInputElement>(null);
   const { world, worlds, storageError, storageWarnings, readOnly } = snapshot;
   const ready = snapshot.status === "ready" && world !== null;
   const stored = ready && storageError === null;
@@ -304,25 +323,6 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
       }
       exported.delivered();
     });
-  };
-
-  const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    void importModelFiles(editor, input.files ?? []).finally(() => {
-      input.value = "";
-    });
-  };
-
-  const onImportLayout = (event: ChangeEvent<HTMLInputElement>): void => {
-    const input = event.currentTarget;
-    const file = input.files?.[0];
-    if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.importLayoutFile({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
   };
 
   const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -519,34 +519,17 @@ export function WorldMenu({ editor, snapshot, starters, outcomes, showcase }: Wo
         <button
           type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
-          onClick={() => modelInput.current?.click()}
+          onClick={() => picker.pickModels()}
         >
           Import model
         </button>
-        <input
-          ref={modelInput}
-          className="world-import model-file-import"
-          type="file"
-          accept={MODEL_FILE_ACCEPT}
-          multiple
-          aria-label="Import a model file (.io, .ldr, .mpd)"
-          onChange={onImportModel}
-        />
         <button
           type="button"
           disabled={!ready || readOnly || modelImport?.status === "importing"}
-          onClick={() => layoutInput.current?.click()}
+          onClick={() => picker.pickLayout()}
         >
           Import as layout
         </button>
-        <input
-          ref={layoutInput}
-          className="world-import layout-file-import"
-          type="file"
-          accept={LAYOUT_FILE_ACCEPT}
-          aria-label="Import an LDraw file's submodels as a layout (.ldr, .mpd)"
-          onChange={onImportLayout}
-        />
       </div>
       {pictureStatus !== null && (
         <p

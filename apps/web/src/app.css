@@ -1521,6 +1521,24 @@ button.plan-issue:hover {
   display: none;
 }
 
+.file-drop-hint {
+  position: fixed;
+  inset: calc(var(--menubar-height) + var(--toolstrip-height) + var(--space-4)) var(--space-4)
+    calc(var(--statusbar-height) + var(--space-4));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--text-heading);
+  font-size: var(--text-display);
+  font-weight: var(--weight-strong);
+  pointer-events: none;
+  z-index: var(--layer-overlay);
+}
+
 .view-segment,
 .mode-switch {
   display: flex;

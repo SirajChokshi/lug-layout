@@ -98,6 +98,8 @@ function posed(mirrored: boolean): Float64Array {
     0,
     new Float64Array(1),
     0,
+    null,
+    0,
   );
   return poses;
 }

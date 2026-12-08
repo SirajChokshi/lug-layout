@@ -135,6 +135,9 @@ export const ConsistRecordV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
+    leadReversed: v.exactOptional(
+      v.literal(true, "is written only when the lead vehicle faces backward"),
+    ),
     track: ConsistPieceV1,
     route: Count,
     reversed: v.boolean(),
