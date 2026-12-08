@@ -1076,10 +1076,11 @@ pub extern "C" fn brr_layout_solver_mates(
     z: i32,
     y_plates: i32,
     rot: u32,
-    which: i32,
+    family: i32,
+    naming: u32,
 ) -> i32 {
     let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.solver_mates(handle, aim, which))
+    STATE.with_borrow_mut(|state| state.solver_mates(handle, aim, family, naming != 0))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]

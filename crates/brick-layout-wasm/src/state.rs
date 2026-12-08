@@ -1387,7 +1387,7 @@ mod tests {
             staged(state, &moved);
             let withdrawal = state.solver_withdraw(solver, 1);
             let votes = state.solver_votes(solver, aim(pins, x, 0), 0);
-            let mates = state.solver_mates(solver, aim(pins, x, 0), -1);
+            let mates = state.solver_mates(solver, aim(pins, x, 0), -59, false);
             staged(state, &fresh_walk);
             let walked = state.solver_propose_from(solver, aim(pins, x, 0), reach, 7);
             assert_eq!(state.solver_withdrawn(solver), 0);

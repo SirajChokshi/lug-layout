@@ -1,9 +1,8 @@
-import { isRot90 } from "@brr/math";
 import { KernelKeys } from "../kernel-keys.ts";
 import {
-  SOLVER_MATES,
   SOLVER_MATE_ROW as ROW,
   SOLVER_MATE_WORDS,
+  SOLVER_NO_FAMILY,
   SOLVER_VOTES,
   type LayoutKernel,
   type SolverFamily,
@@ -28,7 +27,6 @@ import { SPAN_FLOATS, SPAN_FROM, SPAN_TO, SPAN_WIDEST, type SnapMating } from ".
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
 import { ProposalProgress } from "./proposal-progress.ts";
 
-const QUARTER_TURNS = 4;
 const X = 0;
 const Y = 1;
 const Z = 2;
@@ -37,23 +35,6 @@ interface Installed {
   readonly kernel: LayoutKernel;
   readonly handle: number;
   readonly keys: KernelKeys<ModelConnectors>;
-}
-
-function checkWindow(window: SnapWindow): void {
-  const whole =
-    Number.isInteger(window.cells) &&
-    Number.isInteger(window.plates) &&
-    Number.isInteger(window.turns) &&
-    window.cells >= 0 &&
-    window.plates >= 0 &&
-    window.turns >= 1 &&
-    window.turns <= QUARTER_TURNS;
-  if (!whole || !isRot90(window.rot)) {
-    throw new RangeError(
-      `snap window of ${window.cells} cells, ${window.plates} plates and ${window.turns} turns from rotation ${window.rot} is not valid`,
-    );
-  }
-  checkPose(window);
 }
 
 function noLayoutModule(): never {
@@ -175,7 +156,6 @@ export class ConnectionSolver {
   }
 
   rank(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
-    checkWindow(window);
     const { kernel, handle, keys } = this.engine;
     const key = keys.keyOf(model);
     this.withdrawal.restore();
@@ -214,7 +194,6 @@ export class ConnectionSolver {
     progress: ProposalProgress,
     slotBudget: number,
   ): boolean {
-    checkWindow(window);
     const { kernel, handle, keys } = this.engine;
     if (!progress.started) {
       out.clear();
@@ -235,18 +214,22 @@ export class ConnectionSolver {
   }
 
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
-    this.mates(model, pose, out, SOLVER_MATES.all);
+    this.mates(model, pose, out, SOLVER_NO_FAMILY, false);
   }
 
   partMates(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
-    this.mates(model, pose, out, SOLVER_MATES.namingParts);
+    this.mates(model, pose, out, SOLVER_NO_FAMILY, true);
   }
 
   familyMates(family: number, model: ModelConnectors, pose: LatticePose, out: MateReport): void {
-    if (!Number.isInteger(family) || family < 0 || family >= this.familyCount) {
+    if (
+      !Number.isInteger(family) ||
+      family < 0 ||
+      family >= this.families.length + this.plugins.length
+    ) {
       throw new RangeError(`no mate finder for family ${family}`);
     }
-    this.mates(model, pose, out, family);
+    this.mates(model, pose, out, family, false);
   }
 
   reach(): number {
@@ -272,10 +255,6 @@ export class ConnectionSolver {
     return false;
   }
 
-  private get familyCount(): number {
-    return this.families.length + this.plugins.length;
-  }
-
   private settle(): void {
     if (!this.withdrawal.owed) return;
     const { kernel, handle } = this.engine;
@@ -298,25 +277,31 @@ export class ConnectionSolver {
     return votes;
   }
 
-  private mates(model: ModelConnectors, pose: LatticePose, out: MateReport, which: number): void {
+  private mates(
+    model: ModelConnectors,
+    pose: LatticePose,
+    out: MateReport,
+    family: number,
+    naming: boolean,
+  ): void {
     checkPose(pose);
     const { kernel, handle, keys } = this.engine;
     out.clear();
-    if (which < this.families.length) {
+    if (family < this.families.length) {
       const key = keys.keyOf(model);
       this.withdrawal.restore();
-      const rows = kernel.solverMates(handle, key, pose, which);
+      const rows = kernel.solverMates(handle, key, pose, family, naming);
       const view = kernel.rows(rows * SOLVER_MATE_WORDS);
       for (let r = 0; r < rows; r++) this.push(model, view, r * SOLVER_MATE_WORDS, out);
     } else {
       this.settle();
     }
     for (let p = 0; p < this.plugins.length; p++) {
-      const family = this.families.length + p;
-      if (which >= 0 && which !== family) continue;
+      const plugin = this.families.length + p;
+      if (family !== SOLVER_NO_FAMILY && family !== plugin) continue;
       const from = out.count;
       this.plugins[p]?.mates(model, pose, out);
-      out.assignFamily(from, family);
+      out.assignFamily(from, plugin);
     }
   }
 

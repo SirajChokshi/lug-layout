@@ -1,3 +1,4 @@
+import { isRot90 } from "@brr/math";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
@@ -61,6 +62,7 @@ const REST_BAD_BLOCK = -75;
 export const REST_TOP_WORDS = 3;
 export const REST_BLOCK_WORDS = 8;
 export const NO_REST_PLACEMENT = -76;
+const QUARTER_TURNS = 4;
 const SOLVER_UNKNOWN = -100;
 const SOLVER_ALREADY_WITHDRAWN = -101;
 const SOLVER_UNKNOWN_FAMILY = -102;
@@ -70,8 +72,8 @@ const SOLVER_CONNECTOR_WORDS = 9;
 const SOLVER_PLACED_WORDS = 7;
 const SOLVER_RANKED_WORDS = 5;
 const SOLVER_PROGRESS_IN_WORDS = 6;
-const SOLVER_NO_BUDGET = -1;
-const SOLVER_PROPOSES_ITSELF = -1;
+const SOLVER_NO_BUDGET = -57;
+const SOLVER_NO_STAGED_CANDIDATES = -58;
 const SOLVER_FORGOTTEN = 1;
 const SOLVER_AFRESH = 1;
 const SOLVER_PROGRESS_WORDS = 7;
@@ -92,7 +94,7 @@ export const SOLVER_MATE_ROW = {
   at: 11,
   partnerAt: 14,
 } as const;
-export const SOLVER_MATES = { all: -1, namingParts: -2 } as const;
+export const SOLVER_NO_FAMILY = -59;
 export const SOLVER_VOTES = { all: 0, dense: 1, proposed: 2 } as const;
 const VOLUMES_UNKNOWN_WORLD = -60;
 const VOLUMES_UNKNOWN = -61;
@@ -785,6 +787,23 @@ export interface SnapAim {
   riseSixteenths: number;
   targetPlacement: number;
   target: number;
+}
+
+function checkWindow(window: KernelSnapWindow): void {
+  const whole =
+    Number.isInteger(window.x) &&
+    Number.isInteger(window.z) &&
+    Number.isInteger(window.yPlates) &&
+    Number.isInteger(window.cells) &&
+    Number.isInteger(window.plates) &&
+    Number.isInteger(window.turns);
+  const inRange =
+    window.cells >= 0 && window.plates >= 0 && window.turns >= 1 && window.turns <= QUARTER_TURNS;
+  if (!whole || !inRange || !isRot90(window.rot)) {
+    throw new RangeError(
+      `snap window at ${window.x}, ${window.z}, ${window.yPlates} of ${window.cells} cells, ${window.plates} plates and ${window.turns} turns from rotation ${window.rot} is not valid`,
+    );
+  }
 }
 
 export class LayoutKernel {
@@ -1599,7 +1618,13 @@ export class LayoutKernel {
     );
   }
 
-  solverMates(handle: number, part: number, pose: KernelPose, which: number): number {
+  solverMates(
+    handle: number,
+    part: number,
+    pose: KernelPose,
+    family: number,
+    naming: boolean,
+  ): number {
     return this.solver(
       this.exports.brr_layout_solver_mates(
         handle,
@@ -1609,7 +1634,8 @@ export class LayoutKernel {
         pose.z,
         pose.yPlates,
         pose.rot,
-        which,
+        family,
+        naming ? 1 : 0,
       ),
     );
   }
@@ -1646,6 +1672,7 @@ export class LayoutKernel {
     window: KernelSnapWindow,
     out: KernelCandidates,
   ): void {
+    checkWindow(window);
     const proposed = this.solver(
       this.exports.brr_layout_solver_propose(
         handle,
@@ -1670,6 +1697,7 @@ export class LayoutKernel {
     staged: boolean,
     out: KernelCandidates,
   ): void {
+    checkWindow(window);
     if (staged) {
       let w = this.exports.brr_layout_words(out.count * SOLVER_RANKED_WORDS) >>> WORD_SHIFT;
       const words = this.memoryWords();
@@ -1693,7 +1721,7 @@ export class LayoutKernel {
         window.turns,
         window.cells,
         window.plates,
-        staged ? out.count : SOLVER_PROPOSES_ITSELF,
+        staged ? out.count : SOLVER_NO_STAGED_CANDIDATES,
       ),
     );
     out.clear();
@@ -1711,6 +1739,7 @@ export class LayoutKernel {
     slotBudget: number,
     out: KernelCandidates,
   ): void {
+    checkWindow(window);
     const words = this.progressWords;
     words[0] = progress.finder;
     words[1] = progress.turn;

@@ -22,11 +22,11 @@ const PLACED_WORDS: usize = 7;
 const RANKED_WORDS: usize = 5;
 const PROGRESS_WORDS: usize = 6;
 const MATE_WORDS: usize = 17;
-const ALL_FAMILIES: i32 = -1;
-const NAMING_FAMILIES: i32 = -2;
+const NO_BUDGET: i32 = -57;
+const NO_STAGED_CANDIDATES: i32 = -58;
+const NO_FAMILY: i32 = -59;
 const DENSE_VOTES: u32 = 1;
 const PROPOSED_VOTES: u32 = 2;
-const NO_BUDGET: i32 = -1;
 const REVISION_BITS: u32 = 0x7fff_ffff;
 
 #[derive(Default)]
@@ -371,14 +371,14 @@ impl State {
         }
     }
 
-    pub fn solver_mates(&mut self, handle: u32, aim: Aim, which: i32) -> i32 {
+    pub fn solver_mates(&mut self, handle: u32, aim: Aim, family: i32, naming: bool) -> i32 {
         let Some(pose) = aim.pose else {
             return BAD_POSE;
         };
-        let which = match which {
-            ALL_FAMILIES => Mates::All,
-            NAMING_FAMILIES => Mates::NamingParts,
-            family => Mates::Family(family as u32),
+        let which = match (family, naming) {
+            (NO_FAMILY, false) => Mates::All,
+            (NO_FAMILY, true) => Mates::NamingParts,
+            (family, _) => Mates::Family(family as u32),
         };
         let Some(solver) = self.solvers.get(handle) else {
             return UNKNOWN_SOLVER;
@@ -429,7 +429,10 @@ impl State {
             ..
         } = &mut self.solvers;
         from.clear();
-        if let Ok(count) = usize::try_from(staged) {
+        if staged != NO_STAGED_CANDIDATES {
+            let Ok(count) = usize::try_from(staged) else {
+                return BAD_STAGING;
+            };
             let Some(words) = count
                 .checked_mul(RANKED_WORDS)
                 .and_then(|end| self.words.get(..end))
@@ -446,7 +449,7 @@ impl State {
         let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN_SOLVER;
         };
-        let staged = (staged >= 0).then_some(from.as_slice());
+        let staged = (staged != NO_STAGED_CANDIDATES).then_some(from.as_slice());
         match solver.rank(aim.part, &window, staged) {
             Ok(candidates) => {
                 self.out.clear();
