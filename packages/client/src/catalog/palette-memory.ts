@@ -47,7 +47,7 @@ export function readPaletteMemory(raw: string | null): StoredPaletteMemory {
   return decoded.ok ? decoded.value : EMPTY_PALETTE_MEMORY;
 }
 
-export function withoutStaleTrackEntries(
+function withoutStaleTrackEntries(
   memory: StoredPaletteMemory,
   offered: ReadonlySet<string>,
 ): PaletteMemory {

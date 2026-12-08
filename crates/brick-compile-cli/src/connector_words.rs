@@ -34,12 +34,15 @@ fn record_face(connector: usize, face: &MatingFace) -> Option<RecordFace> {
     })
 }
 
-pub fn tier_words(record: &TierRecord) -> Vec<u32> {
-    let faces: Vec<RecordFace> = record
-        .faces
+pub fn face_words(faces: &[MatingFace]) -> Vec<u32> {
+    let kept: Vec<RecordFace> = faces
         .iter()
         .enumerate()
         .filter_map(|(connector, face)| record_face(connector, face))
         .collect();
-    encode(&faces)
+    encode(&kept)
+}
+
+pub fn tier_words(record: &TierRecord) -> Vec<u32> {
+    face_words(&record.faces)
 }

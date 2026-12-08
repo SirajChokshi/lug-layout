@@ -49,7 +49,7 @@ const ROLE_SECTION: Readonly<Record<PartRole, ShoppingSection>> = {
   model: "parts",
 };
 
-export interface ShoppingLine {
+interface ShoppingLine {
   readonly key: string;
   readonly id: string;
   readonly label: string;

@@ -46,7 +46,7 @@ export interface CatalogEnv {
   readonly PART_BUNDLE_BASE_URL: string;
 }
 
-export const DATA_ATTRIBUTION = "Catalog data from Rebrickable (https://rebrickable.com)";
+const DATA_ATTRIBUTION = "Catalog data from Rebrickable (https://rebrickable.com)";
 
 export interface EdgeContext {
   waitUntil(promise: Promise<unknown>): void;

@@ -3,7 +3,7 @@ import { abs, dot, float, length, max, min, normalize, smoothstep } from "three/
 
 export const STUD_PITCH_LDU = 20;
 export const STUD_FLAT_PITCH_PX = 3.5;
-export const STUD_FULL_PITCH_PX = 7;
+const STUD_FULL_PITCH_PX = 7;
 const ROW_PITCH_ALLOWANCE = 2;
 
 export function studDetailAtPitch(pitchPx: Node<"float">, facing: Node<"float">): Node<"float"> {

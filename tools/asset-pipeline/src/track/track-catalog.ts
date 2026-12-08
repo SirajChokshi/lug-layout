@@ -22,14 +22,9 @@ import { nativeTrack, rootsOf } from "./native-track.ts";
 import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
 import { trackPowerReport, type ContactColor, type TrackPowerReport } from "./track-power.ts";
 
-export type PathFamily =
-  | "straight"
-  | "arc"
-  | "arc-then-straight"
-  | "straight-then-arc"
-  | "reversed-arcs";
+type PathFamily = "straight" | "arc" | "arc-then-straight" | "straight-then-arc" | "reversed-arcs";
 
-export interface ConnectorCheck {
+interface ConnectorCheck {
   readonly connector: number;
   readonly marker: string;
   readonly derivation: string;
@@ -41,7 +36,7 @@ export interface ConnectorCheck {
   readonly rail: string;
 }
 
-export interface RouteCheck {
+interface RouteCheck {
   readonly from: number;
   readonly to: number;
   readonly family: PathFamily;
@@ -52,14 +47,14 @@ export interface RouteCheck {
   }>;
 }
 
-export interface PieceChecks {
+interface PieceChecks {
   readonly id: string;
   readonly railTopY: string;
   readonly connectors: ReadonlyArray<ConnectorCheck>;
   readonly routes: ReadonlyArray<RouteCheck>;
 }
 
-export interface MeasuredCurveReport {
+interface MeasuredCurveReport {
   readonly part: string;
   readonly centreLdu: readonly [number, number] | null;
   readonly cleanRings: number;
@@ -73,18 +68,18 @@ export interface MeasuredCurveReport {
   readonly system: string;
 }
 
-export interface MeasuredEndFaceReport {
+interface MeasuredEndFaceReport {
   readonly spanLdu: readonly [number, number];
   readonly across: readonly [ExactRationalText, ExactRationalText] | null;
   readonly reason: string;
 }
 
-export interface ThirdPartyTrackReport {
+interface ThirdPartyTrackReport {
   readonly source: string;
   readonly curves: ReadonlyArray<MeasuredCurveReport>;
 }
 
-export interface TrackSystemsReport {
+interface TrackSystemsReport {
   readonly rule: string;
   readonly classes: ReadonlyArray<{
     readonly system: string;
