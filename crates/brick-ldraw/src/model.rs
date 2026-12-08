@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{self, Header, Line, PrintedDecimal};
+use crate::ldraw::{self, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
+use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use brick_math::affine::Affine;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
@@ -231,6 +232,7 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub authored_identification: Option<AuthoredIdentification>,
+    pub lsynth: LsynthGroups,
     pub framed_by_origin: bool,
 }
 
@@ -295,6 +297,8 @@ struct Section {
     lines: Vec<Line>,
     source_lines: Vec<usize>,
     first_line: usize,
+    synth: Vec<SynthMark>,
+    lsynth: LsynthMeta,
     frames_by_origin: bool,
 }
 
@@ -427,6 +431,8 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 lines: file.lines,
                 source_lines: file.source_lines,
                 first_line,
+                synth: file.synth,
+                lsynth: file.lsynth,
                 frames_by_origin: frames_by_origin(body),
             }
         })
@@ -486,7 +492,18 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         authored,
         authored_pose_parts: _,
         kept_authored: _,
+        lsynth,
     } = out;
+    let lsynth = lsynth.finish(|name| {
+        let section = &sections[*index.get(name)?];
+        (section.is_part() && section.lsynth.keyword).then(|| {
+            section
+                .lsynth
+                .description
+                .clone()
+                .unwrap_or_else(|| name.to_string())
+        })
+    });
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
@@ -519,6 +536,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             })
             .collect(),
         authored_identification: authored,
+        lsynth,
         framed_by_origin: sections
             .get(MAIN_SECTION)
             .is_some_and(|main| main.frames_by_origin),
@@ -541,6 +559,7 @@ struct WalkOutput {
     authored: Option<AuthoredIdentification>,
     authored_pose_parts: BTreeSet<String>,
     kept_authored: BTreeSet<AuthoredCoordinate>,
+    lsynth: LsynthWalk,
 }
 
 impl WalkOutput {
@@ -653,7 +672,8 @@ fn walk(
         *out.loose.entry(section).or_default() += 1;
     }
     model.open(open, section)?;
-    for line in &current.lines {
+    let mut synth = SectionSynth::new(&current.synth);
+    for (at, line) in current.lines.iter().enumerate() {
         let Line::Subfile {
             color: line_color,
             matrix: line_matrix,
@@ -687,6 +707,13 @@ fn walk(
             section == MAIN_SECTION && current.frames_by_origin,
         );
         let child_matrix = matrix.then(&line_matrix);
+        let part_instance = |lsynth_part: bool| SynthInstance {
+            at,
+            reference,
+            lsynth_part,
+            inherited: color,
+            color: child_color,
+        };
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
                 let official = official_reference(&model.names[child]);
@@ -699,9 +726,12 @@ fn walk(
                     matrix: child_matrix,
                     submodel: holder,
                 });
+                let lsynth_part = model.sections[child].lsynth.keyword;
+                synth.classify(&mut out.lsynth, &part_instance(lsynth_part));
             }
             Some(&child) => {
                 model.refuse_loop(open, child)?;
+                synth.end_run();
                 out.submodels.push(SubmodelInstance {
                     parent: holder,
                     matrix: child_matrix,
@@ -717,13 +747,16 @@ fn walk(
                     out,
                 )?;
             }
-            None => out.instances.push(ModelInstance {
-                part: reference.clone(),
-                inline: None,
-                color: child_color,
-                matrix: child_matrix,
-                submodel: holder,
-            }),
+            None => {
+                out.instances.push(ModelInstance {
+                    part: reference.clone(),
+                    inline: None,
+                    color: child_color,
+                    matrix: child_matrix,
+                    submodel: holder,
+                });
+                synth.classify(&mut out.lsynth, &part_instance(false));
+            }
         }
     }
     open.pop();

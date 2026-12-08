@@ -596,6 +596,11 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
 1 16 706.146652 0 0.02 1 0 0 0 1 0 0 0 1 74746.dat
 3 16 0 0 0 20 0 0 0 0 20
+0 SYNTH BEGIN HOSE_FLEXIBLE_8.5L 0
+0 SYNTH SYNTHESIZED BEGIN
+1 0 0 -8 40 1 0 0 0 1 0 0 0 1 3024.dat
+0 SYNTH SYNTHESIZED END
+0 SYNTH END
 0 FILE corpus-sub.ldr
 0 Corpus submodel
 1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat

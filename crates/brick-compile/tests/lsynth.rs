@@ -1,0 +1,146 @@
+use brick_ldraw::lsynth::{LsynthGroups, NO_ELEMENT};
+use brick_ldraw::model::bake_model;
+
+const FREIGHT_LOADING_STATION: &str = include_str!("../../../packages/import/test-data/4557-1.mpd");
+const MY_FUEL_PUMP: &str = include_str!("../../../packages/import/test-data/my-fuel-pump.ldr");
+const BLACK: u32 = 0;
+
+fn placed(color: u32, part: &str) -> String {
+    format!("1 {color} 0 0 0 1 0 0 0 1 0 0 0 1 {part}")
+}
+
+fn lsynth_part(name: &str, title: &str) -> Vec<String> {
+    vec![
+        format!("0 FILE {name}"),
+        format!("0 {title}"),
+        format!("0 Name: {name}"),
+        "0 !LDRAW_ORG Unofficial_Part".to_string(),
+        "0 !KEYWORDS LSynth".to_string(),
+        "3 16 0 0 0 1 0 0 0 0 1".to_string(),
+    ]
+}
+
+fn groups(lines: &[String]) -> LsynthGroups {
+    bake_model(&lines.join("\n"))
+        .expect("the model reads")
+        .lsynth
+}
+
+fn labels(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| name.to_string()).collect()
+}
+
+#[test]
+fn a_closed_synth_block_is_one_hose_however_many_synthesized_runs_it_holds_and_a_block_left_open_counts_nothing(
+) {
+    let found = groups(&[
+        "0 FILE main.ldr".to_string(),
+        placed(4, "3003.dat"),
+        "0 SYNTH BEGIN TECHNIC_RIBBED_HOSE 0".to_string(),
+        "0 SYNTH SYNTHESIZED BEGIN".to_string(),
+        placed(16, "79.dat"),
+        placed(16, "80.dat"),
+        "0 SYNTH SYNTHESIZED END".to_string(),
+        "0 SYNTH SYNTHESIZED BEGIN".to_string(),
+        placed(16, "80.dat"),
+        "0 SYNTH SYNTHESIZED END".to_string(),
+        "0 SYNTH END".to_string(),
+        "0 SYNTH BEGIN HOSE_FLEXIBLE_8.5L 0".to_string(),
+        "0 SYNTH SYNTHESIZED BEGIN".to_string(),
+        placed(16, "756.dat"),
+        placed(4, "3001.dat"),
+    ]);
+
+    assert_eq!(
+        found,
+        LsynthGroups {
+            labels: labels(&["TECHNIC_RIBBED_HOSE"]),
+            colors: vec![BLACK],
+            instance_element: vec![NO_ELEMENT, 0, 0, 0, NO_ELEMENT, NO_ELEMENT],
+        }
+    );
+}
+
+#[test]
+fn a_run_of_the_files_own_lsynth_parts_is_one_string_a_real_part_ends_a_run_and_a_submodel_placed_twice_is_two(
+) {
+    let mut lines = vec![
+        "0 FILE main.ldr".to_string(),
+        placed(16, "crane.ldr"),
+        placed(16, "crane.ldr"),
+        "0 FILE crane.ldr".to_string(),
+        placed(0, "set - ls60.dat"),
+        placed(0, "set - ls60.dat"),
+        placed(7, "3001.dat"),
+        placed(0, "set - ls60.dat"),
+    ];
+    lines.extend(lsynth_part(
+        "set - ls60.dat",
+        "~LSynth Short Straight String Segment",
+    ));
+
+    assert_eq!(
+        groups(&lines),
+        LsynthGroups {
+            labels: labels(&["Short Straight String Segment"; 4]),
+            colors: vec![BLACK; 4],
+            instance_element: vec![0, 0, NO_ELEMENT, 1, 2, 2, NO_ELEMENT, 3],
+        }
+    );
+}
+
+#[test]
+fn a_string_takes_its_label_from_the_quoted_name_in_its_parts_lsynth_description() {
+    let mut lines = vec!["0 FILE main.ldr".to_string(), placed(0, "set - ls51.dat")];
+    lines.extend(lsynth_part(
+        "set - ls51.dat",
+        "LSynth Synthesis Part - \"Hose middle piece\"",
+    ));
+
+    assert_eq!(groups(&lines).labels, labels(&["Hose middle piece"]));
+}
+
+#[test]
+fn the_pinned_4557_1_crane_string_is_one_black_string_of_89_segments() {
+    let found = bake_model(FREIGHT_LOADING_STATION)
+        .expect("4557-1 reads")
+        .lsynth;
+    let segments = found
+        .instance_element
+        .iter()
+        .filter(|&&element| element == 0)
+        .count();
+    let others = found
+        .instance_element
+        .iter()
+        .filter(|&&element| element != 0 && element != NO_ELEMENT)
+        .count();
+
+    assert_eq!(
+        (found.labels, found.colors, segments, others),
+        (
+            labels(&["Short Straight String Segment"]),
+            vec![BLACK],
+            89,
+            0
+        )
+    );
+}
+
+#[test]
+fn my_fuel_pumps_lsynth_hose_is_its_block_of_50_segments_and_its_hose_ends_stay_parts() {
+    let found = bake_model(MY_FUEL_PUMP)
+        .expect("my-fuel-pump.ldr reads")
+        .lsynth;
+    let mut expected = vec![NO_ELEMENT; 5];
+    expected.extend([0; 50]);
+
+    assert_eq!(
+        found,
+        LsynthGroups {
+            labels: labels(&["HOSE_FLEXIBLE_8.5L"]),
+            colors: vec![BLACK],
+            instance_element: expected,
+        }
+    );
+}

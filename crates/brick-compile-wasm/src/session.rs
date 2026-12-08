@@ -42,7 +42,7 @@ use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
 };
 use crate::request::{GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, VehicleInputs};
 use crate::tracking::TrackingLibrary;
@@ -499,6 +499,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
     body.blob(wire::blob::INSTANCE_SUBMODEL, &holders);
     body.blob(wire::blob::SUBMODEL_PARENT, &parents);
     body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
+    body.blob(wire::blob::INSTANCE_LSYNTH, &model.lsynth.instance_element);
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
         parts: part_ids,
@@ -521,6 +522,16 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             })
             .collect(),
         instances: count,
+        lsynth: model
+            .lsynth
+            .labels
+            .iter()
+            .zip(&model.lsynth.colors)
+            .map(|(label, &color)| LsynthGroup {
+                label: label.clone(),
+                color,
+            })
+            .collect(),
         authored_identification: model
             .authored_identification
             .as_ref()

@@ -15,16 +15,18 @@
       "ruleVersion": 5
     },
     "blobs": {
-      "instanceColor": [16,16],
-      "instancePart": [0,16],
-      "instanceSubmodel": [416,16],
-      "instanceTransform": [32,384],
-      "submodelMatrix": [436,96],
-      "submodelParent": [432,4]
+      "instanceColor": [20,20],
+      "instanceLsynth": [640,20],
+      "instancePart": [0,20],
+      "instanceSubmodel": [520,20],
+      "instanceTransform": [40,480],
+      "submodelMatrix": [544,96],
+      "submodelParent": [540,4]
     },
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 4,
+    "instances": 5,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
+    "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
     "parts": ["3001.dat","3024.dat","74746.dat"],
     "sections": [
       {
@@ -46,6 +48,6 @@
       "omrAuthoringIdentification": true,
       "op": "readModel"
     },
-    "segments": {"source":[0,492]}
+    "segments": {"source":[0,628]}
   }
 }
