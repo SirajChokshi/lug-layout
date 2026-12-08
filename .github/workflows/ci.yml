@@ -76,14 +76,18 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
-      - if: ${{ steps.head.outputs.run == 'true' }}
-        uses: ./.github/actions/library-prebuild
-        with:
-          records: ${{ steps.scope.outputs.e2e == 'true' || (steps.scope.outputs.verify == 'true' && steps.scope.outputs.verify-code == 'true') }}
-          bake: ${{ steps.scope.outputs.e2e == 'true' }}
+
+  library-prebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/library-prebuild
 
   verify:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -152,7 +156,7 @@ jobs:
         run: pnpm --filter @brr/client bench:plan-sync probe
 
   client-tests:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -181,7 +185,7 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   e2e:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -273,7 +277,7 @@ jobs:
           retention-days: 7
 
   held-out:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -485,12 +489,21 @@ jobs:
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
-    needs: [bundle, verify, client-tests, e2e, held-out, library-connectors, library-bake]
+    needs:
+      - bundle
+      - library-prebuild
+      - verify
+      - client-tests
+      - e2e
+      - held-out
+      - library-connectors
+      - library-bake
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
+          LIBRARY_PREBUILD: ${{ needs.library-prebuild.result }}
           VERIFY: ${{ needs.verify.result }}
           CLIENT_TESTS: ${{ needs.client-tests.result }}
           E2E: ${{ needs.e2e.result }}
@@ -498,7 +511,7 @@ jobs:
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
+          case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
