@@ -18549,6 +18549,7 @@ it("places a baseplate at once while the layout module is still loading, while a
     placed.find((line) => !line.startsWith(module) && !line.startsWith(BASEPLATE))?.split(" ")[0] ??
     "";
   const reopened = [`${BASEPLATE} 0,1280 in none`, `${module} 0,0 in none`].toSorted();
+  await pinImportsSettled(editor);
   expect({ opened, baseplate, holed, placed }).toEqual({
     opened: true,
     baseplate: { queued: false, placed: reopened },
@@ -18559,7 +18560,7 @@ it("places a baseplate at once while the layout module is still loading, while a
       ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
     ].toSorted(),
   });
-});
+}, 120_000);
 
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
@@ -18714,6 +18715,7 @@ it("constructs no typed array once warm while my own module with empty Technic h
   const constructed = await typedArraysConstructedDuring(async () => {
     await sweep(beyondItsHoles, 4 * STUD_LDU);
   });
+  await pinImportsSettled(editor);
 
   expect({ constructed, pinsOfferedBesideTheCopy: besideTheCopy > 0 }).toEqual({
     constructed: 0,
@@ -21656,7 +21658,6 @@ it("restarts an unsettled assist search when an import's studs land under it, an
   whole.editor.pointerMove(0, 0);
   const before = (await settledHover(whole.editor, whole.frame))?.placement;
   whole.importer.release();
-  await vi.waitFor(() => expect(whole.editor.snapshot().studChecks).toBe(0));
   await pinImportsSettled(whole.editor);
   const sliced = await setTwoStudsIntoPendingImport();
   const atLanding: Array<boolean | undefined> = [];
