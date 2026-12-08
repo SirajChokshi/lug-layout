@@ -445,6 +445,13 @@ function shaftFits(
   return false;
 }
 
+export function hasTechnicHole(technic: TechnicSet): boolean {
+  for (let item = 0; item < technic.count; item++) {
+    if (technic.kind[item] === TECHNIC_HOLE) return true;
+  }
+  return false;
+}
+
 export function technicItemsOverlap(
   a: PosedTechnic,
   ai: number,

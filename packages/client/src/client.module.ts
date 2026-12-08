@@ -104,6 +104,7 @@ import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
+import { HolePins } from "./edit/hole-pins.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
@@ -118,6 +119,7 @@ import {
   COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
+  HOLE_PINS,
   LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
   STUD_CLEARANCE,
@@ -268,6 +270,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(HOLE_PINS).to(HolePins).inSingletonScope();
   bind(ENGINE_MODULE_FETCH)
     .toDynamicValue((context) =>
       retryingFetch(
