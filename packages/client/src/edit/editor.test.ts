@@ -129,6 +129,7 @@ import {
   worldManifest,
   type PieceSeat,
   pieceOfRef,
+  setCopyRef,
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
@@ -6551,6 +6552,48 @@ const MY_PIN_KIT = [
 ].join("\n");
 const OUT_OF_THE_HOLE_LDU = 10;
 
+async function seatedInTheHole(
+  editor: IEditor,
+  backend: AimedBackend,
+  hole: ReturnType<typeof selectedBox>,
+  item: string,
+  turn: number,
+) {
+  const holeZ = (hole.minZ + hole.maxZ) / 2;
+  await chosen(editor, item);
+  for (let press = 0; press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== turn; press++) {
+    editor.rotate(0, 1);
+  }
+  backend.aim(hole.maxX, holeZ);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(
+    () =>
+      expect(editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null).toBe(
+        true,
+      ),
+    { timeout: 60_000 },
+  );
+  const refusal = editor.snapshot().frameRefusal;
+  if (refusal !== null) {
+    editor.chooseItem(null);
+    return { copy: null, refusal, placed: null, box: null };
+  }
+  await settledChoice(editor);
+  const copy = editor.snapshot().activeItem;
+  const before = editor.dump().placements;
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before.x.length + 1));
+  const after = editor.dump().placements;
+  const at = after.x.length - 1;
+  const placed = { x: after.x[at], z: after.z[at], yPlates: after.yPlates[at], rot: after.rot[at] };
+  selectAt(editor, backend, hole.maxX + OUT_OF_THE_HOLE_LDU, holeZ);
+  const box = selectedBox(editor);
+  editor.undo(0);
+  await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before.x.length));
+  return { copy, refusal, placed, box };
+}
+
 it("seats a pin picked on its own seat from a user's kit in a builder's own Technic post through a seating copy, exactly where the same pin imported as a file of its own seats", async () => {
   const { editor, backend, catalog } = await startEditor(
     [],
@@ -6571,57 +6614,117 @@ it("seats a pin picked on its own seat from a user's kit in a builder's own Tech
   await placer(editor, backend)(post, 0, 0);
   selectAt(editor, backend, 0, 0);
   const hole = selectedBox(editor);
-  const holeZ = (hole.minZ + hole.maxZ) / 2;
-  const seated = async (item: string) => {
-    await chosen(editor, item);
-    for (
-      let press = 0;
-      press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== HALF_TURN;
-      press++
-    ) {
-      editor.rotate(0, 1);
-    }
-    backend.aim(hole.maxX, holeZ);
-    editor.pointerMove(0, 0);
-    await vi.waitFor(
-      () =>
-        expect(
-          editor.snapshot().activeItem !== item || editor.snapshot().frameRefusal !== null,
-        ).toBe(true),
-      { timeout: 60_000 },
-    );
-    const refusal = editor.snapshot().frameRefusal;
-    if (refusal !== null) {
-      editor.chooseItem(null);
-      return { copy: null, refusal, box: null };
-    }
-    await settledChoice(editor);
-    const copy = editor.snapshot().activeItem;
-    const before = editor.dump().placements.refId.length;
-    editor.pointerMove(0, 0);
-    editor.click(0, 0, 0);
-    await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before + 1));
-    selectAt(editor, backend, hole.maxX + OUT_OF_THE_HOLE_LDU, holeZ);
-    const box = selectedBox(editor);
-    editor.undo(0);
-    await vi.waitFor(() => expect(editor.dump().placements.refId.length).toBe(before));
-    return { copy, refusal, box };
-  };
 
-  const ownFile = await seated(pin);
-  const ownSeatPiece = await seated(kitPin);
+  const ownFile = await seatedInTheHole(editor, backend, hole, pin, HALF_TURN);
+  const ownSeatPiece = await seatedInTheHole(editor, backend, hole, kitPin, HALF_TURN);
 
   expect(ownFile).toEqual({
     copy: expect.stringMatching(/^import:/u),
     refusal: null,
+    placed: expect.any(Object),
     box: expect.any(Object),
   });
   expect(ownSeatPiece).toEqual({
     copy: expect.stringMatching(/^piece:[a-z0-9-]+\.own\./u),
     refusal: null,
+    placed: ownFile.placed,
     box: ownFile.box,
   });
 }, 240_000);
+
+const GARAGE = "10264-1";
+const GARAGE_PIN_CONNECTOR = "10264 - 77.ldr";
+const MY_TALL_TECHNIC_POST = [
+  "0 A 1 x 2 Technic brick on two 1 x 2 bricks and a 1 x 2 plate, its hole facing east and west",
+  "0 Name: my-tall-technic-post.ldr",
+  "1 4 0 -8 0 0 0 1 0 1 0 -1 0 0 3023.dat",
+  "1 4 0 -32 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 4 0 -56 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 4 0 -80 0 0 0 1 0 1 0 -1 0 0 3700.dat",
+  "",
+].join("\n");
+const MY_PIN_CONNECTOR = [
+  "0 A builder's own circular connector with a towball pin and an axle pin, where 10264-1 puts it",
+  "0 Name: my-pin-connector.ldr",
+  "1 71 126 -220 110 -1 0 0 0 1 0 0 0 -1 98585.dat",
+  "1 0 106 -220 120 0 -1 0 0 0 1 -1 0 0 6628.dat",
+  "1 1 146 -220 120 0 -1 0 0 0 -1 1 0 0 43093.dat",
+  "",
+].join("\n");
+
+async function setCopyPieceItem(
+  catalog: IPlaceableCatalog,
+  file: string,
+  set: string,
+  submodel: string,
+): Promise<string> {
+  const pinned = await catalog.load(catalog.itemRefId(file) ?? -1);
+  const copy = await catalog.wholeFile(setCopyRef(importedSha256(file), set), pinned.worldColor);
+  if (typeof copy === "string") throw new Error(copy);
+  const assembly = catalog.assembly(copy);
+  const node = Array.from({ length: assembly.size }, (_, n) => n).find(
+    (n) => assembly.nameOf(n).toLowerCase() === submodel.toLowerCase(),
+  );
+  if (node === undefined) throw new Error(`${set} has no ${submodel}`);
+  const piece = await catalog.piece(copy, {
+    keep: assembly.tokenOf(node),
+    without: [],
+    seat: "own",
+  });
+  if (piece.kind !== "piece") throw new Error(`${submodel} of ${set} isn't a piece`);
+  return piece.placeable.id;
+}
+
+it("seats a pin connector picked on its own seat from a palette set's corrected copy in a builder's own tall Technic post through a seating copy of that copy, where the same parts as a builder's own file seat", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const encoder = new TextEncoder();
+  const post = await importUserFile(
+    editor,
+    "my-tall-technic-post.ldr",
+    encoder.encode(MY_TALL_TECHNIC_POST),
+  );
+  const connector = await importUserFile(
+    editor,
+    "my-pin-connector.ldr",
+    encoder.encode(MY_PIN_CONNECTOR),
+  );
+  declarePinnedSetParts(GARAGE);
+  const garage = await importUserFile(
+    editor,
+    `${GARAGE}.mpd`,
+    new Uint8Array(await readFile(new URL(`${GARAGE}.mpd`, PINNED_OMR_FILES))),
+  );
+  const fromCopy = await setCopyPieceItem(catalog, garage, GARAGE, GARAGE_PIN_CONNECTOR);
+  await placer(editor, backend)(post, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  const hole = selectedBox(editor);
+
+  const ownFile = await seatedInTheHole(editor, backend, hole, connector, QUARTER_TURN);
+  const copyPiece = await seatedInTheHole(editor, backend, hole, fromCopy, QUARTER_TURN);
+
+  expect(ownFile).toEqual({
+    copy: expect.stringMatching(/^import:/u),
+    refusal: null,
+    placed: expect.any(Object),
+    box: expect.any(Object),
+  });
+  expect(copyPiece).toEqual({
+    copy: expect.stringMatching(new RegExp(`^piece:[a-z0-9-]+\\.of\\.${GARAGE}\\.own\\.`, "u")),
+    refusal: null,
+    placed: ownFile.placed,
+    box: ownFile.box,
+  });
+}, 480_000);
 
 it("names a piece picked on its own seat from a user's kit by its label, never its ref, when its seating copy over a builder's own Technic post can't be made", async () => {
   const { editor, backend, catalog, container } = await startEditor(
