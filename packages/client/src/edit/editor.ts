@@ -5405,21 +5405,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       modelLayers.push(brick.layer);
     }
-    const pieces: PieceMember[] = [];
-    const pieceLayers: number[] = [];
-    for (const piece of layout.track.flatMap((component) => component.pieces)) {
-      pieces.push({
-        index: null,
-        piece: piece.catalogIndex,
-        pose: piece.placement,
-        yPlates: RESTS_ON_TABLE_Y_PLATES,
-        rise: 0,
-        layer: active,
-        group: null,
-        color: null,
-      });
-      pieceLayers.push(piece.brick.layer);
-    }
+    const { pieces, pieceLayers } = this.blueBrickPieces(layout, active, leftOut);
     if (models.length + pieces.length === 0) throw new Error(NOTHING_DRAWN);
     const anchors: RulerAnchor[] = [];
     let unattached = 0;
@@ -5456,6 +5442,43 @@ export class Editor implements IEditor, IEditedWorld {
       },
       reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
     };
+  }
+
+  private blueBrickPieces(
+    layout: BlueBrickLayout,
+    layer: number,
+    leftOut: BlueBrickLeftOut[],
+  ): { readonly pieces: PieceMember[]; readonly pieceLayers: number[] } {
+    const pieces: PieceMember[] = [];
+    const pieceLayers: number[] = [];
+    const laid = layout.track.flatMap((component) => component.pieces);
+    if (laid.length === 0) return { pieces, pieceLayers };
+    const drawing = this.trackWorld.drawing();
+    if (drawing === null) throw new Error("the map has track, but no track catalog is loaded");
+    for (const piece of laid) {
+      const outcome = layout.mapping[piece.entry]?.outcome;
+      if (outcome?.kind !== "part") {
+        throw new Error(`the map's track brick ${piece.brick.brick} maps to no part`);
+      }
+      const brush = drawing.brushColor(piece.catalogIndex, outcome.color);
+      if (!brush.offered) {
+        const colorName = this.catalog.colorName(outcome.color);
+        leftOut.push({ kind: "colorNotOffered", entry: piece.entry, colorName });
+        continue;
+      }
+      pieces.push({
+        index: null,
+        piece: piece.catalogIndex,
+        pose: piece.placement,
+        yPlates: RESTS_ON_TABLE_Y_PLATES,
+        rise: 0,
+        layer,
+        group: null,
+        color: brush.color,
+      });
+      pieceLayers.push(piece.brick.layer);
+    }
+    return { pieces, pieceLayers };
   }
 
   private async catalogTarget(refId: number): Promise<BlueBrickTarget> {

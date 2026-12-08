@@ -526,6 +526,10 @@ function crossingOutlineKey(catalogIndex: number, pose: Pose16): string {
   return `${catalogIndex}:${pose.heading}:${pose.position.join(",")}`;
 }
 
+export type BrushColor =
+  | { readonly offered: true; readonly color: number | null }
+  | { readonly offered: false };
+
 export interface KitPart {
   readonly footprints: Float64Array;
   readonly outline: Float64Array;
@@ -1963,6 +1967,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return null;
     }
     return brush.color === this.colors.codeAt(part.color) ? null : brush.color;
+  }
+
+  brushColor(catalogIndex: number, ldraw: number): BrushColor {
+    if (ldraw === this.colors.codeAt(this.pieceByIndex(catalogIndex).color)) {
+      return { offered: true, color: null };
+    }
+    const offered = this.brushList.some(
+      (brush) => brush.color === ldraw && brush.pieces.includes(catalogIndex),
+    );
+    return offered ? { offered: true, color: ldraw } : { offered: false };
   }
 
   private colorIndexOf(part: KitPart, color: number | null): number {

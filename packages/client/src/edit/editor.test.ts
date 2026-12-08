@@ -36799,9 +36799,13 @@ const HELD_NOTES_DONT_TURN =
   "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
 
 async function heldBlueBrickSquare() {
+  return heldBlueBrickMap(await blueBrickMap("club-square.bbm"));
+}
+
+async function heldBlueBrickMap(map: ModelFileInput) {
   const started = await startImportingEditor();
   const { editor, backend } = started;
-  const held = await editor.importBlueBrickFile(await blueBrickMap("club-square.bbm"));
+  const held = await editor.importBlueBrickFile(map);
   backend.aim(OPEN_TABLE_X, 400);
   await vi.waitFor(
     () => {
@@ -36812,6 +36816,10 @@ async function heldBlueBrickSquare() {
     { timeout: 60_000 },
   );
   return { ...started, held, notice: editor.snapshot().modelImport };
+}
+
+function laidTrackColors(editor: IEditor) {
+  return editor.dump().laidTrack.map(({ ref, color }) => ({ ref, color }));
 }
 
 async function drop(editor: IEditor): Promise<void> {
@@ -36892,6 +36900,41 @@ const CLUB_SQUARE_AS_DRAWN = {
 };
 
 describe("BlueBrick maps", () => {
+  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and a straight in a colour no track brush offers is reported and left out", async () => {
+    const square = await heldBlueBrickSquare();
+    await drop(square.editor);
+    const bom = await square.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(square.editor, { kind: "world" });
+    const drawn = await blueBrickMap("club-square.bbm");
+    const recoloured = new TextDecoder()
+      .decode(drawn.bytes)
+      .replace("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>");
+    const red = await heldBlueBrickMap({
+      name: "club-square-red-straight.bbm",
+      bytes: new TextEncoder().encode(recoloured),
+    });
+    await drop(red.editor);
+
+    expect({
+      laid: laidTrackColors(square.editor),
+      bought: bom.ldraw
+        .filter(({ part }) => part === "ldraw:74746")
+        .map(({ part, ldrawColor, quantity }) => ({ part, ldrawColor, quantity })),
+      redLaid: laidTrackColors(red.editor),
+      redReport: red.notice?.reason,
+    }).toEqual({
+      laid: [
+        { ref: "ldraw:74746", color: DARK_GREY },
+        { ref: "ldraw:74746", color: DARK_GREY },
+      ],
+      bought: [{ part: "ldraw:74746", ldrawColor: DARK_GREY, quantity: 2 }],
+      redLaid: [{ ref: "ldraw:74746", color: DARK_GREY }],
+      redReport:
+        "Left out: 3811.14 (1): colour not offered (Yellow); 2865.4 (1): colour not offered (Red). The map's event details weren't applied: Station square, Example LUG, 2026-12-02.",
+    });
+  }, 240_000);
+
   it("hold a map as one paste: parts and track on the map's own new layers, every note moved by exactly the drop's whole-stud shift, a palette part in a colour it isn't offered in reported and never imported, and one undo takes it all back", async () => {
     const { editor, container, held, notice } = await heldBlueBrickSquare();
     const layersBefore = container
