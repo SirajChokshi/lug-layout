@@ -1,7 +1,19 @@
 import { partConnectors, type PartConnectors } from "@brr/catalog/connector-records";
-import { ConnectorTable, SnapShapes, type KernelShapes } from "@brr/domain";
+import {
+  ConnectorTable,
+  SnapShapes,
+  STAGED_FACE_WORDS,
+  STAGED_SECTION_FLOATS,
+  STAGED_SHAPE_WORDS,
+  stageFaces,
+  stageShapes,
+  stagedFaceCount,
+  stagedShapeCounts,
+  stagedShapeWords,
+  type FaceColumns,
+  type KernelShapes,
+} from "@brr/domain";
 import { ConnectorIndexFile, ConnectorRecordFile } from "@brr/schema/bundle";
-import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile } from "node:fs/promises";
@@ -25,7 +37,6 @@ const CUSTOM_MODELS = [
 const PACKAGES = ["connectivity", "connectors"] as const;
 const MISMATCHES_SHOWN = 10;
 const ORIGIN_INTS = 3;
-const FREE_AXIS = COMPILER_WIRE.free.axis;
 const X = 0;
 const Z = 2;
 
@@ -135,30 +146,60 @@ async function bundleRecords(): Promise<Map<string, ConnectorRecordFile>> {
   return records;
 }
 
-function stagedFaces(table: ConnectorTable, shapes: KernelShapes): Face[] {
-  const faces: Face[] = [];
-  for (let i = 0; i < table.count; i++) {
-    const axis = table.axis[i] ?? FREE_AXIS;
-    if (axis === FREE_AXIS) continue;
-    const shape = table.shape[i] ?? 0;
-    const first = shapes.firstSection(shape);
+interface StagedShape {
+  readonly caps: number;
+  readonly slide: boolean;
+  readonly group: string;
+  readonly sections: Array<[number, number, number]>;
+}
+
+function stagedShapeTable(shapes: KernelShapes): StagedShape[] {
+  const counts = stagedShapeCounts(shapes, 0);
+  const words = new Uint32Array(stagedShapeWords(counts));
+  const floats = new Float64Array(counts.sections * STAGED_SECTION_FLOATS);
+  stageShapes(shapes, 0, counts, words, 0, floats, 0);
+  const table: StagedShape[] = [];
+  let code = counts.shapes * STAGED_SHAPE_WORDS;
+  let unit = code + counts.sections;
+  let float = 0;
+  for (let s = 0; s < counts.shapes; s++) {
+    const head = s * STAGED_SHAPE_WORDS;
+    const sectionCount = words[head + 2] ?? 0;
+    const groupUnits = words[head + 3] ?? 0;
+    const group = String.fromCharCode(...words.subarray(unit, unit + groupUnits));
+    unit += groupUnits;
     const sections: Array<[number, number, number]> = [];
-    for (let s = first; s < first + shapes.sectionCount(shape); s++) {
-      sections.push([shapes.internedCode(s), shapes.internedSize(s), shapes.span(s)]);
+    for (let k = 0; k < sectionCount; k++) {
+      sections.push([words[code++] ?? 0, floats[float++] ?? 0, floats[float++] ?? 0]);
     }
-    const o = i * ORIGIN_INTS;
-    faces.push([
-      i,
-      table.gender[i] ?? 0,
-      axis,
-      [table.origin[o] ?? 0, table.origin[o + 1] ?? 0, table.origin[o + 2] ?? 0],
-      shapes.caps(shape),
-      shapes.slides(shape),
-      shapes.groupName(shape),
-      sections,
+    table.push({ caps: words[head] ?? 0, slide: words[head + 1] === 1, group, sections });
+  }
+  return table;
+}
+
+function stagedFaces(faces: FaceColumns, shapes: KernelShapes): Face[] {
+  const table = stagedShapeTable(shapes);
+  const words = new Uint32Array(stagedFaceCount(faces) * STAGED_FACE_WORDS);
+  stageFaces(faces, words, 0);
+  const staged: Face[] = [];
+  for (let at = 0; at < words.length; at += STAGED_FACE_WORDS) {
+    const named = words[at + 1] ?? 0;
+    const shape = table[named];
+    if (shape === undefined) {
+      throw new Error(`a staged face names snap shape ${named}, past the ${table.length} staged`);
+    }
+    staged.push([
+      words[at] ?? 0,
+      words[at + 2] ?? 0,
+      words[at + 3] ?? 0,
+      [(words[at + 4] ?? 0) | 0, (words[at + 5] ?? 0) | 0, (words[at + 6] ?? 0) | 0],
+      shape.caps,
+      shape.slide,
+      shape.group,
+      shape.sections,
     ]);
   }
-  return faces;
+  return staged;
 }
 
 function typescriptFaces(record: ConnectorRecordFile, swap: Swap | null): Face[] {

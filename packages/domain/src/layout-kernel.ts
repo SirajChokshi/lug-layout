@@ -88,9 +88,9 @@ const PLACED_TWICE = -17;
 const NOT_LOADED = -48;
 const SHAPES_OUT_OF_STEP = -110;
 const PART_LOADED = -111;
-const SHAPE_WORDS = 4;
-const SECTION_FLOATS = 2;
-const FACE_WORDS = 7;
+export const STAGED_SHAPE_WORDS = 4;
+export const STAGED_SECTION_FLOATS = 2;
+export const STAGED_FACE_WORDS = 7;
 const ORIGIN_INTS = 3;
 const FREE_AXIS = COMPILER_WIRE.free.axis;
 const CLEAR = 0;
@@ -419,6 +419,79 @@ export interface KernelShapes {
   span(section: number): number;
 }
 
+export interface StagedShapeCounts {
+  readonly shapes: number;
+  readonly sections: number;
+  readonly groupUnits: number;
+}
+
+export function stagedFaceCount(faces: FaceColumns): number {
+  let kept = 0;
+  for (let i = 0; i < faces.count; i++) if ((faces.axis[i] ?? FREE_AXIS) !== FREE_AXIS) kept++;
+  return kept;
+}
+
+export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number): void {
+  let at = from;
+  for (let i = 0; i < faces.count; i++) {
+    const axis = faces.axis[i] ?? FREE_AXIS;
+    if (axis === FREE_AXIS) continue;
+    const origin = i * ORIGIN_INTS;
+    words[at] = i;
+    words[at + 1] = faces.shape[i] ?? 0;
+    words[at + 2] = faces.gender[i] ?? 0;
+    words[at + 3] = axis;
+    words[at + 4] = faces.origin[origin] ?? 0;
+    words[at + 5] = faces.origin[origin + 1] ?? 0;
+    words[at + 6] = faces.origin[origin + 2] ?? 0;
+    at += STAGED_FACE_WORDS;
+  }
+}
+
+export function stagedShapeCounts(shapes: KernelShapes, first: number): StagedShapeCounts {
+  let sections = 0;
+  let groupUnits = 0;
+  for (let s = first; s < shapes.count; s++) {
+    sections += shapes.sectionCount(s);
+    groupUnits += shapes.groupName(s).length;
+  }
+  return { shapes: shapes.count - first, sections, groupUnits };
+}
+
+export function stagedShapeWords(counts: StagedShapeCounts): number {
+  return counts.shapes * STAGED_SHAPE_WORDS + counts.sections + counts.groupUnits;
+}
+
+export function stageShapes(
+  shapes: KernelShapes,
+  first: number,
+  counts: StagedShapeCounts,
+  words: Uint32Array,
+  wordsFrom: number,
+  floats: Float64Array,
+  floatsFrom: number,
+): void {
+  let head = wordsFrom;
+  let code = head + counts.shapes * STAGED_SHAPE_WORDS;
+  let unit = code + counts.sections;
+  let float = floatsFrom;
+  for (let s = first; s < shapes.count; s++) {
+    const group = shapes.groupName(s);
+    const firstSection = shapes.firstSection(s);
+    const sectionEnd = firstSection + shapes.sectionCount(s);
+    words[head++] = shapes.caps(s);
+    words[head++] = shapes.slides(s) ? 1 : 0;
+    words[head++] = sectionEnd - firstSection;
+    words[head++] = group.length;
+    for (let k = 0; k < group.length; k++) words[unit++] = group.charCodeAt(k);
+    for (let section = firstSection; section < sectionEnd; section++) {
+      words[code++] = shapes.internedCode(section);
+      floats[float++] = shapes.internedSize(section);
+      floats[float++] = shapes.span(section);
+    }
+  }
+}
+
 export type PartLoad =
   | { readonly kind: "loaded"; readonly faces: number }
   | { readonly kind: "refused"; readonly code: number }
@@ -646,23 +719,9 @@ export class LayoutKernel {
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
     const [low, high] = partHalves(part);
     this.mirror(shapes);
-    let kept = 0;
-    for (let i = 0; i < faces.count; i++) if ((faces.axis[i] ?? FREE_AXIS) !== FREE_AXIS) kept++;
-    let at = this.reserveWords(kept * FACE_WORDS);
-    const words = this.wordView;
-    for (let i = 0; i < faces.count; i++) {
-      const axis = faces.axis[i] ?? FREE_AXIS;
-      if (axis === FREE_AXIS) continue;
-      const origin = i * ORIGIN_INTS;
-      words[at] = i;
-      words[at + 1] = faces.shape[i] ?? 0;
-      words[at + 2] = faces.gender[i] ?? 0;
-      words[at + 3] = axis;
-      words[at + 4] = faces.origin[origin] ?? 0;
-      words[at + 5] = faces.origin[origin + 1] ?? 0;
-      words[at + 6] = faces.origin[origin + 2] ?? 0;
-      at += FACE_WORDS;
-    }
+    const kept = stagedFaceCount(faces);
+    const from = this.reserveWords(kept * STAGED_FACE_WORDS);
+    stageFaces(faces, this.wordView, from);
     const status = this.exports.brr_layout_part_load(low, high, kept);
     if (status >= 0) return { kind: "loaded", faces: status };
     if (status === PART_LOADED) return ALREADY_LOADED;
@@ -679,36 +738,17 @@ export class LayoutKernel {
       this.mirrored = shapes;
     }
     const first = this.shapesSent;
-    const count = shapes.count - first;
-    if (count === 0) return;
-    let sections = 0;
-    let units = 0;
-    for (let s = first; s < shapes.count; s++) {
-      sections += shapes.sectionCount(s);
-      units += shapes.groupName(s).length;
-    }
-    let head = this.reserveWords(count * SHAPE_WORDS + sections + units);
-    let float = this.stageFloats(sections * SECTION_FLOATS);
-    const words = this.wordView;
-    const floats = this.floatView;
-    let code = head + count * SHAPE_WORDS;
-    let unit = code + sections;
-    for (let s = first; s < shapes.count; s++) {
-      const group = shapes.groupName(s);
-      const firstSection = shapes.firstSection(s);
-      const sectionEnd = firstSection + shapes.sectionCount(s);
-      words[head++] = shapes.caps(s);
-      words[head++] = shapes.slides(s) ? 1 : 0;
-      words[head++] = sectionEnd - firstSection;
-      words[head++] = group.length;
-      for (let k = 0; k < group.length; k++) words[unit++] = group.charCodeAt(k);
-      for (let section = firstSection; section < sectionEnd; section++) {
-        words[code++] = shapes.internedCode(section);
-        floats[float++] = shapes.internedSize(section);
-        floats[float++] = shapes.span(section);
-      }
-    }
-    const status = this.exports.brr_layout_shapes(first, count, sections, units);
+    if (shapes.count === first) return;
+    const counts = stagedShapeCounts(shapes, first);
+    const wordsFrom = this.reserveWords(stagedShapeWords(counts));
+    const floatsFrom = this.stageFloats(counts.sections * STAGED_SECTION_FLOATS);
+    stageShapes(shapes, first, counts, this.wordView, wordsFrom, this.floatView, floatsFrom);
+    const status = this.exports.brr_layout_shapes(
+      first,
+      counts.shapes,
+      counts.sections,
+      counts.groupUnits,
+    );
     if (status !== shapes.count) throw this.failure(status);
     this.shapesSent = shapes.count;
   }
