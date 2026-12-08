@@ -688,6 +688,16 @@ export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./conn
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export {
+  KernelRestFaces,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
+  restWords,
+  type RestAnswer,
+  type RestModel,
+  type RestVerdict,
+} from "./connect/kernel-rest-faces.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   CANDIDATE_GAP,

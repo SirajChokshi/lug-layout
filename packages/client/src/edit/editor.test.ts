@@ -143,6 +143,7 @@ import {
   WORLD_SAVES,
   INDEXED_DB,
   WORLD_REPOSITORY,
+  contentSha256,
   type IWorldLocks,
   type IWorldRepository,
   type IWorldSaves,
@@ -187,6 +188,7 @@ import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
+import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
@@ -200,6 +202,7 @@ import type {
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
+import type { ModelFileInput } from "./world-session.ts";
 import {
   ANNOTATION_SERVICE,
   BODY_INDEX,
@@ -4466,6 +4469,8 @@ function storingEditor(factory: IDBFactory) {
 const DRAWS_NOTHING = "0 a model this build reads as drawing nothing\n";
 
 class HeldImporter implements IModelImporter {
+  cancelImports(): void {}
+
   constructor(
     private readonly inner: IModelImporter,
     private readonly held: Promise<void>,
@@ -4774,10 +4779,46 @@ describe("a reopened world whose own models are still importing", () => {
       shown: editor.snapshot().modelImport?.status,
     }).toEqual({
       asked: ["my-cottage.mpd"],
-      quietly: { kind: "added", item: `import:${sha256}` },
-      announcing: { kind: "added", item: `import:${sha256}` },
+      quietly: { kind: "added", item: `import:${sha256}`, skips: expect.any(Promise) },
+      announcing: { kind: "added", item: `import:${sha256}`, skips: expect.any(Promise) },
       listed: 1,
       shown: "placeable",
+    });
+  }, 240_000);
+
+  it("reports a file a builder imports once, in the builder's own outcome, when the same file is already importing quietly", async () => {
+    const imports = Promise.withResolvers<void>();
+    const { editor, container } = await heldEditor(new IDBFactory(), imports.promise);
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const outcomes = container.get(OUTCOMES);
+    const bytes = userFileWithOwnPart("my-cottage.mpd", CC_BY_4);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const quiet = editor.addImportedModel(
+      { name: "my-cottage.mpd", sha256, bytes, number: 1 },
+      "quiet",
+    );
+    const picked = editor.importModelFiles([
+      { name: "my-cottage.mpd", read: () => Promise.resolve(bytes) },
+    ]);
+    imports.resolve();
+    await quiet;
+    await (
+      await picked
+    ).reported;
+    const aboutTheFile = outcomes
+      .recent()
+      .filter(
+        ({ surface, text }) => surface === "document" && text.headline.includes("my-cottage.mpd"),
+      );
+
+    expect({
+      told: aboutTheFile.map(({ outcome, text }) => [outcome.status, text.headline]),
+      listed: editor.snapshot().catalog.filter((item) => item.id === `import:${sha256}`).length,
+      line: editor.snapshot().modelImport?.outcome === aboutTheFile[0],
+    }).toEqual({
+      told: [["applied", "my-cottage.mpd added"]],
+      listed: 1,
+      line: true,
     });
   }, 240_000);
 
@@ -4906,7 +4947,7 @@ describe("a reopened world whose own models are still importing", () => {
         surface: "document",
         headline: "Reopen the world",
         why: [
-          '"World 1" couldn\'t finish opening once its models were in (the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
+          '"World 1" couldn\'t finish opening once its models were in (my-cottage.mpd: the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
         ],
       },
       noticed: 1,
@@ -6010,6 +6051,7 @@ const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const PLATE_NORTH = "1 4 0 16 20 1 0 0 0 1 0 0 0 1 3020.dat";
+const BRICK_EAST = "1 4 80 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 
 function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
   return new TextEncoder().encode(
@@ -6102,7 +6144,7 @@ describe("replacing an updated module", () => {
         ? pose.replace(old, updated)
         : pose;
     expect(offered).toEqual({ name: MODULE_FILE, copies: 8, authorStated: true });
-    expect(outcome?.replaces).toBeUndefined();
+    expect(outcome?.replaces).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
     const floating = expect.stringMatching(
       /rests on it or connects through it, and the new .* wouldn't hold/u,
     );
@@ -6118,7 +6160,7 @@ describe("replacing an updated module", () => {
     });
     expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: the copy at stud 20, 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
@@ -6289,6 +6331,136 @@ describe("replacing an updated module", () => {
       held: editor.snapshot().activeItem,
       pending: editor.snapshot().pendingItem,
     }).toEqual({ held: null, pending: null });
+  }, 240_000);
+});
+
+describe("replacing a module after the first attempt", () => {
+  it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const notices = container.get(NOTICES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 120]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const wider = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]),
+    );
+    const toastOffer = () => notices.notices().find((notice) => notice.action)?.action?.label;
+    await vi.waitFor(() => expect(toastOffer()).toBeDefined());
+    const offered = {
+      replaces: editor.snapshot().modelImport?.replaces,
+      held: editor.snapshot().activeItem === wider,
+      toast: toastOffer(),
+    };
+
+    editor.replacePlacedCopies(wider, 0);
+    const afterFirst = editor.snapshot().modelImport;
+    const first = {
+      replaces: afterFirst?.replaces,
+      text: afterFirst && modelImportText(afterFirst),
+      toast: toastOffer(),
+    };
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionBy(0, -200, 0);
+    editor.replacePlacedCopies(wider, 0);
+    const afterSecond = editor.snapshot().modelImport;
+
+    expect(offered).toEqual({
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+      held: true,
+      toast: `Replace 2 placed copies of ${MODULE_FILE}`,
+    });
+    expect(first).toEqual({
+      replaces: { name: MODULE_FILE, copies: 1, authorStated: true },
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example. Left 1 as it was: the copy at stud 0, 0: the new ${MODULE_FILE} (2) · Alice Example would overlap the ${MODULE_FILE} at stud 6, 0. Replace stays offered for it.`,
+      ),
+      toast: `Replace 1 placed copy of ${MODULE_FILE}`,
+    });
+    expect({
+      replaces: afterSecond?.replaces,
+      text: afterSecond && modelImportText(afterSecond),
+      poses: posesOf(editor).map((pose) => pose.split(" ")[0]),
+    }).toEqual({
+      replaces: undefined,
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`,
+      ),
+      poses: [wider, wider],
+    });
+  }, 240_000);
+
+  it("says why no replace was offered for a file of the same name by another author, or a renamed one with the same title, and replaces every placed copy with either when chosen from a selected copy", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const outcomes = container.get(OUTCOMES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const saidAbout = async (item: string) => {
+      await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+      expect(editor.snapshot().modelImport?.item).toBe(item);
+      return { offered: editor.snapshot().modelImport?.replaces, said: saidLast(outcomes)?.detail };
+    };
+    const bobs = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Bob Example", [BRICK_SOUTH, BRICK_ON_SOUTH, BRICK_NORTH]),
+    );
+    const otherAuthor = await saidAbout(bobs);
+    const renamedName = "my-module-v2.ldr";
+    const renamed = await importUserFile(
+      editor,
+      renamedName,
+      new TextEncoder().encode(
+        [
+          `0 ${MODULE_FILE}, a club member's own module`,
+          `0 Name: ${renamedName}`,
+          "0 Author: Alice Example",
+          `0 !LICENSE ${CC_BY_4}`,
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          PLATE_NORTH,
+          "",
+        ].join("\n"),
+      ),
+    );
+    const otherName = await saidAbout(renamed);
+    const choices = replaceChoices(editor.snapshot().catalog, old).map((choice) => choice.id);
+
+    editor.replaceCopiesWith(old, bobs, 0);
+    const withBobs = posesOf(editor);
+    editor.replaceCopiesWith(bobs, renamed, 0);
+
+    expect({ otherAuthor, otherName }).toEqual({
+      otherAuthor: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table is by Alice Example, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+      otherName: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+    });
+    expect(choices).toEqual(expect.arrayContaining([bobs, renamed]));
+    expect(choices).not.toContain(old);
+    expect(withBobs).toEqual(before.map((pose) => pose.replace(old, bobs)));
+    expect(posesOf(editor)).toEqual(before.map((pose) => pose.replace(old, renamed)));
   }, 240_000);
 });
 
@@ -9633,6 +9805,32 @@ class FileRefusingRepository extends MemoryRepository {
   }
 }
 
+class FileRefusingFromNowRepository extends MemoryRepository {
+  private refusing = false;
+
+  refuseFiles(): void {
+    this.refusing = true;
+  }
+
+  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (this.refusing) throw new DOMException("", "QuotaExceededError");
+    await super.putImportedFiles(files);
+  }
+}
+
+class StoredUnderAnotherNameRepository extends FileRefusingRepository {
+  constructor(
+    archives: IWorldRepository,
+    private readonly storedEarlier: StoredImport,
+  ) {
+    super(archives);
+  }
+
+  override async importedFile(sha256: string): Promise<StoredImport | undefined> {
+    return sha256 === this.storedEarlier.sha256 ? this.storedEarlier : super.importedFile(sha256);
+  }
+}
+
 function placerNow(editor: IEditor, backend: AimedBackend) {
   return (item: string, x: number, z: number) => {
     editor.chooseItem(item);
@@ -12601,6 +12799,8 @@ function refusedBake(fileName: string): ImportResult {
 }
 
 class RefusingModelImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(private readonly refused: (fileName: string) => ImportResult) {}
@@ -12692,6 +12892,14 @@ it.each([
   120_000,
 );
 
+async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+  const imported = await editor.importModelFiles([
+    { name: file.name, read: () => Promise.resolve(file.bytes) },
+  ]);
+  await imported.reported;
+  return imported.offered > 0;
+}
+
 it("tells a builder about their own model's import in one notice that follows it into the palette, then shows each later result in its place, a refused import as a warning and a world file that can't open as an error, gone once dismissed", async () => {
   const { editor, container } = await startImportingEditor();
   const notices = container.get(NOTICES);
@@ -12701,10 +12909,11 @@ it("tells a builder about their own model's import in one notice that follows it
 
   await importUserFile(editor, "my-cottage.ldr", new TextEncoder().encode(MY_COTTAGE));
   unsubscribe();
+  await vi.waitFor(() => expect(shown()).toEqual([["note", "my-cottage.ldr added"]]));
   const placeable = shown();
   for (const notice of notices.notices()) notices.dismiss(notice.id);
   const dismissed = shown();
-  await editor.importModelFile({
+  await importedAndSaid(editor, {
     name: "no-parts.ldr",
     bytes: new TextEncoder().encode("0 A model with nothing in it\n"),
   });
@@ -12725,11 +12934,15 @@ it("tells a builder about their own model's import in one notice that follows it
     first: [["progress", "Importing my-cottage.ldr…"]],
     placeable: [["note", "my-cottage.ldr added"]],
     dismissed: [],
-    refused: [["warn", expect.stringMatching(/^Import no-parts\.ldr: /u)]],
+    refused: [["warn", "Import no-parts.ldr: nothing in the file is drawn"]],
     failed: [["error", expect.stringMatching(/^Import the world file: import failed: /u)]],
     afterDismissing: [],
   });
 }, 120_000);
+
+function alreadyText(file: string): string {
+  return `${file} is already in Your models, so it isn't added again`;
+}
 
 it("says when an import leaves parts undrawn, names them and why in a warning the notice and the World panel's import line both carry, and says a file already in Your models is held again under the name just chosen", async () => {
   const { editor, container } = await startImportingEditor();
@@ -12754,16 +12967,16 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
     };
   };
 
-  await importUserFile(editor, "my-holey-wall.ldr", holeyWall);
+  const holeyFile = (name: string) => ({ name, bytes: holeyWall });
+  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
   const partial = imported();
-  await importUserFile(editor, "my-holey-wall.ldr", holeyWall);
+  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
   const again = imported();
-  await importUserFile(editor, "renamed-wall.ldr", holeyWall);
+  await importedAndSaid(editor, holeyFile("renamed-wall.ldr"));
   const renamed = imported();
 
   const skipped = "my-holey-wall.ldr added, skipped 1 part and 1 part in an unknown colour";
   const why = "99999999.dat is not in the LDraw library; colour 9999 isn't an LDraw colour";
-  const heldAgain = "it's already in Your models, so it's held again";
   expect({ partial, again, renamed }).toEqual({
     partial: {
       said: { status: "partly-applied", headline: skipped, detail: why },
@@ -12772,16 +12985,24 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
       panel: `${skipped}: ${why}`,
     },
     again: {
-      said: { status: "no-change", headline: "Import my-holey-wall.ldr", detail: heldAgain },
-      notices: [["note", `Import my-holey-wall.ldr: ${heldAgain}`]],
+      said: {
+        status: "no-change",
+        headline: "Import my-holey-wall.ldr",
+        detail: alreadyText("my-holey-wall.ldr"),
+      },
+      notices: [["note", `Import my-holey-wall.ldr: ${alreadyText("my-holey-wall.ldr")}`]],
       file: "my-holey-wall.ldr",
-      panel: `Import my-holey-wall.ldr: ${heldAgain}`,
+      panel: `Import my-holey-wall.ldr: ${alreadyText("my-holey-wall.ldr")}`,
     },
     renamed: {
-      said: { status: "no-change", headline: "Import renamed-wall.ldr", detail: heldAgain },
-      notices: [["note", `Import renamed-wall.ldr: ${heldAgain}`]],
+      said: {
+        status: "no-change",
+        headline: "Import renamed-wall.ldr",
+        detail: alreadyText("renamed-wall.ldr"),
+      },
+      notices: [["note", `Import renamed-wall.ldr: ${alreadyText("renamed-wall.ldr")}`]],
       file: "renamed-wall.ldr",
-      panel: `Import renamed-wall.ldr: ${heldAgain}`,
+      panel: `Import renamed-wall.ldr: ${alreadyText("renamed-wall.ldr")}`,
     },
   });
 }, 120_000);
@@ -12836,77 +13057,166 @@ it("says what each world action did, saving, exporting once the file is handed o
 const HTTP_SERVER_ERROR = 500;
 const MY_TREE = "0 My tree\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3470.dat\n";
 const failingMirror: FetchFunction = async () => new Response(null, { status: HTTP_SERVER_ERROR });
+const UNSERVED_TRY_AGAIN = /^the part library didn't serve [^ ]+\.dat\. Try again$/u;
 
-it("stops showing a builder's import as in progress once it fails, as when the parts mirror answers HTTP 500, so the failure is the only notice left", async () => {
+it("reports a builder's import the parts mirror fails, as on HTTP 500, as refused with the reason in one warning, keeps it in the World panel and leaves no file error behind", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], failingMirror);
   const notices = container.get(NOTICES);
-  const shown = () => notices.notices().map((notice) => [notice.tone, notice.text]);
-  const told: Array<ReturnType<typeof shown>> = [];
-  const unsubscribe = notices.subscribe(() => told.push(shown()));
+  const outcomes = container.get(OUTCOMES);
 
-  const imported = await editor.importModelFile({
+  const imported = await importedAndSaid(editor, {
     name: "my-tree.ldr",
     bytes: new TextEncoder().encode(MY_TREE),
   });
-  unsubscribe();
+  const { modelImport, fileError } = editor.snapshot();
 
   expect({
     imported,
-    first: told[0],
-    modelImport: editor.snapshot().modelImport,
-    shown: shown(),
+    status: modelImport?.status,
+    reason: modelImport?.reason,
+    fileError,
+    notices: notices.notices().map((notice) => [notice.tone, notice.text]),
+    said: saidLast(outcomes),
   }).toEqual({
     imported: false,
-    first: [["progress", "Importing my-tree.ldr…"]],
-    modelImport: null,
-    shown: [
+    status: "refused",
+    reason: expect.stringMatching(
+      /^Couldn't import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+    ),
+    fileError: null,
+    notices: [
       [
-        "error",
+        "warn",
         expect.stringMatching(
-          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again\.$/u,
+          /^Import my-tree\.ldr: the part library didn't serve [^ ]+\.dat\. Try again$/u,
         ),
       ],
     ],
+    said: {
+      status: "refused",
+      headline: "Import my-tree.ldr",
+      detail: expect.stringMatching(UNSERVED_TRY_AGAIN),
+    },
   });
 }, 120_000);
 
-it("says which part the part library didn't answer for when a builder's import can't reach it, and stops saying so once the same file imports", async () => {
+const TOO_MANY_REQUESTS = 429;
+const SIGNAL_BOX = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+
+it("says the part library is busy when it answers too many requests, names the part instead of its URL, and offers Try again, which imports the same file once the library answers", async () => {
+  let busy = true;
+  const mirror: FetchFunction = async (url) =>
+    busy && url.endsWith("/3001.dat")
+      ? new Response(null, { status: TOO_MANY_REQUESTS })
+      : pinnedMirror(url);
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const outcomes = container.get(OUTCOMES);
+
+  await (
+    await editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)])
+  ).reported;
+  const whileBusy = { said: saidLast(outcomes), retry: editor.snapshot().importRetry };
+  busy = false;
+  const retried = await editor.retryImport();
+  await retried.reported;
+
+  expect(whileBusy).toEqual({
+    said: {
+      status: "refused",
+      headline: "Import my-signal-box.ldr",
+      detail: "the part library is busy and didn't send 3001.dat. Try again in a minute",
+    },
+    retry: ["my-signal-box.ldr"],
+  });
+  expect({
+    offered: retried.offered,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().importRetry,
+  }).toEqual({
+    offered: 1,
+    said: { status: "applied", headline: "my-signal-box.ldr added", detail: null },
+    retry: null,
+  });
+}, 120_000);
+
+it("cancels an import the part library never answers, with the rest of the files picked with it, and Try again imports them all once it answers", async () => {
   let reachable = false;
+  let unanswered = 0;
   const mirror: FetchFunction = async (url) => {
-    if (!reachable && url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+    if (!reachable && url.endsWith("/3001.dat")) {
+      unanswered += 1;
+      await new Promise<never>(() => undefined);
+    }
     return pinnedMirror(url);
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
-  const notices = container.get(NOTICES);
-  const errors = () =>
-    notices
-      .notices()
-      .filter((notice) => notice.tone === "error")
-      .map((notice) => notice.text);
-  const file = {
-    name: "my-signal-box.ldr",
-    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  const outcomes = container.get(OUTCOMES);
+
+  const importing = editor.importModelFiles([
+    pickedFile("my-signal-box.ldr", SIGNAL_BOX),
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  await vi.waitFor(() => expect(unanswered).toBe(1));
+  const cancelled = editor.cancelImport();
+  await (
+    await importing
+  ).reported;
+  const afterCancel = {
+    said: saidLast(outcomes),
+    modelImport: editor.snapshot().modelImport,
+    retry: editor.snapshot().importRetry,
   };
-
-  const whileUnreachable = await editor.importModelFile(file);
-  const told = { fileError: editor.snapshot().fileError, errors: errors() };
   reachable = true;
-  const onceReachable = await editor.importModelFile(file);
+  const retried = await editor.retryImport();
+  await retried.reported;
 
-  const unanswered =
-    "Couldn't import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.";
-  expect({ whileUnreachable, told }).toEqual({
-    whileUnreachable: false,
-    told: {
-      fileError: unanswered,
-      errors: ["Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again."],
+  expect({ cancelled, afterCancel }).toEqual({
+    cancelled: true,
+    afterCancel: {
+      said: {
+        status: "no-change",
+        headline: "Import 2 files",
+        detail:
+          "my-signal-box.ldr: you cancelled its import; my-wall.ldr: you cancelled its import",
+      },
+      modelImport: null,
+      retry: ["my-signal-box.ldr", "my-wall.ldr"],
     },
   });
-  expect({ onceReachable, fileError: editor.snapshot().fileError, errors: errors() }).toEqual({
-    onceReachable: true,
-    fileError: null,
-    errors: [],
+  expect({ offered: retried.offered, said: saidLast(outcomes)?.headline }).toEqual({
+    offered: 2,
+    said: "Imported 2 models",
   });
+}, 120_000);
+
+const signalBoxStalls: FetchFunction = async (url) => {
+  if (url.endsWith("/3001.dat")) await new Promise<never>(() => undefined);
+  return pinnedMirror(url);
+};
+
+it("cancels every import running or waiting when Cancel is pressed: the second of two parts picked while the first stalls, and a file dropped meanwhile, never import", async () => {
+  const { editor } = await startImportingEditor(undefined, [], signalBoxStalls);
+
+  const picked = editor.importModelFiles([
+    pickedFile("my-signal-box.ldr", SIGNAL_BOX),
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.status).toBe("importing"));
+  const dropped = editor.importModelFiles([
+    pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  ]);
+  const cancelled = editor.cancelImport();
+  const batches = await Promise.all([picked, dropped]);
+  await Promise.all(batches.map((batch) => batch.reported));
+
+  expect({
+    cancelled,
+    offered: batches.map((batch) => batch.offered),
+    imported: editor
+      .snapshot()
+      .catalog.filter((item) => item.label.startsWith("my-"))
+      .map((item) => item.label),
+  }).toEqual({ cancelled: true, offered: [0, 0], imported: [] });
 }, 120_000);
 
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
@@ -12915,7 +13225,8 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
     if (!serving && url.endsWith("/parts/3001.dat")) return new Response(null, { status: 404 });
     return pinnedMirror(url);
   };
-  const { editor } = await startImportingEditor(undefined, [], mirror);
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const outcomes = container.get(OUTCOMES);
   const file = {
     name: "my-signal-box.ldr",
     bytes: new TextEncoder().encode(
@@ -12929,23 +13240,28 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
   const listed = () =>
     editor.snapshot().catalog.filter((item) => item.label.startsWith("my-signal-box")).length;
 
-  const whileUnserved = await editor.importModelFile(file);
+  const whileUnserved = await importedAndSaid(editor, file);
   const refused = {
     fileError: editor.snapshot().fileError,
-    modelImport: editor.snapshot().modelImport,
+    status: editor.snapshot().modelImport?.status,
     listed: listed(),
+    said: saidLast(outcomes),
   };
   serving = true;
-  const onceServed = await editor.importModelFile(file);
+  const onceServed = await importedAndSaid(editor, file);
   const report = editor.snapshot().modelImport?.report;
 
   expect({ whileUnserved, refused }).toEqual({
     whileUnserved: false,
     refused: {
-      fileError:
-        "Couldn't import my-signal-box.ldr: the part library didn't serve 3001.dat. Try again.",
-      modelImport: null,
+      fileError: null,
+      status: "refused",
       listed: 0,
+      said: {
+        status: "refused",
+        headline: "Import my-signal-box.ldr",
+        detail: "the part library didn't serve 3001.dat. Try again",
+      },
     },
   });
   expect({
@@ -12954,16 +13270,18 @@ it("refuses a builder's import, storing nothing, when the part library doesn't s
     listed: listed(),
     drawn: [report?.drawnInstanceCount, report?.instanceCount],
     notDrawn: report?.parts.filter((part) => part.kind !== "bundle").map((part) => part.kind),
+    said: saidLast(outcomes)?.status,
   }).toEqual({
     onceServed: true,
     fileError: null,
     listed: 1,
     drawn: [1, 2],
     notDrawn: ["notInLibrary"],
+    said: "partly-applied",
   });
 }, 120_000);
 
-it("clears one file's import failure as soon as the next import starts, shows the next file's result in its place, each naming its file, and keeps the failure among the recent results", async () => {
+it("clears one file's import failure as soon as the next import starts, shows the next file's result in its place, each naming its file, says which part the library didn't answer for, and keeps the failure among the recent results", async () => {
   let reachable = false;
   const wallServed = Promise.withResolvers<void>();
   const mirror: FetchFunction = async (url) => {
@@ -12973,6 +13291,7 @@ it("clears one file's import failure as soon as the next import starts, shows th
   };
   const { editor, container } = await startImportingEditor(undefined, [], mirror);
   const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
   const errors = () =>
     notices
       .notices()
@@ -12986,18 +13305,17 @@ it("clears one file's import failure as soon as the next import starts, shows th
     name: "my-wall.ldr",
     bytes: new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
   };
-
   const recentHeadlines = () =>
-    container
-      .get(OUTCOMES)
+    outcomes
       .recent()
       .filter((reported) => reported.surface === "document")
       .map((reported) => reported.text.headline);
   const shown = () => notices.notices().map((notice) => notice.text);
 
-  const signalBoxFailed = await editor.importModelFile(signalBox);
+  const signalBoxFailed = await importedAndSaid(editor, signalBox);
+  const unanswered = saidLast(outcomes);
   const failedShown = shown();
-  const importingWall = editor.importModelFile(wall);
+  const importingWall = importedAndSaid(editor, wall);
   await vi.waitFor(() =>
     expect(editor.snapshot().modelImport).toMatchObject({
       file: "my-wall.ldr",
@@ -13007,29 +13325,297 @@ it("clears one file's import failure as soon as the next import starts, shows th
   const whileTheWallImports = shown();
   wallServed.resolve();
   const wallImported = await importingWall;
-  const afterTheWall = { errors: errors(), shown: shown(), recent: recentHeadlines() };
+  const afterTheWall = {
+    said: saidLast(outcomes),
+    errors: errors(),
+    shown: shown(),
+    recent: recentHeadlines(),
+  };
   reachable = true;
-  const signalBoxImported = await editor.importModelFile(signalBox);
+  const signalBoxImported = await importedAndSaid(editor, signalBox);
 
-  expect({ signalBoxFailed, failedShown, whileTheWallImports, wallImported, afterTheWall }).toEqual(
-    {
-      signalBoxFailed: false,
-      failedShown: [
-        "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again.",
-      ],
-      whileTheWallImports: ["Importing my-wall.ldr…"],
-      wallImported: true,
-      afterTheWall: {
-        errors: [],
-        shown: ["my-wall.ldr added"],
-        recent: ["Import my-signal-box.ldr", "my-wall.ldr added"],
-      },
+  expect({
+    signalBoxFailed,
+    unanswered,
+    failedShown,
+    whileTheWallImports,
+    wallImported,
+    afterTheWall,
+  }).toEqual({
+    signalBoxFailed: false,
+    unanswered: {
+      status: "refused",
+      headline: "Import my-signal-box.ldr",
+      detail: "the part library didn't answer for 3001.dat. Try again",
     },
-  );
-  expect({ signalBoxImported, errors: errors(), shown: shown() }).toEqual({
+    failedShown: [
+      "Import my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+    ],
+    whileTheWallImports: ["Importing my-wall.ldr…"],
+    wallImported: true,
+    afterTheWall: {
+      said: { status: "applied", headline: "my-wall.ldr added", detail: null },
+      errors: [],
+      shown: ["my-wall.ldr added"],
+      recent: ["Import my-signal-box.ldr", "my-wall.ldr added"],
+    },
+  });
+  expect({
+    signalBoxImported,
+    said: saidLast(outcomes),
+    errors: errors(),
+    shown: shown(),
+    fileError: editor.snapshot().fileError,
+  }).toEqual({
     signalBoxImported: true,
+    said: { status: "applied", headline: "my-signal-box.ldr added", detail: null },
     errors: [],
     shown: ["my-signal-box.ldr added"],
+    fileError: null,
+  });
+}, 120_000);
+
+function startStoringEditor(mirror?: FetchFunction) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+it("opens a shared world whose model needs the part library with a progress notice naming the world file and the model, and when the library doesn't answer, says which model and part in an import's words and offers Try again, which opens it once the library answers", async () => {
+  const sharing = await startStoringEditor();
+  const signalBox = await importUserFile(
+    sharing.editor,
+    "my-signal-box.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+  await placer(sharing.editor, sharing.backend)(signalBox, 0, 0);
+  const shared = (await sharing.editor.exportWorld()).bytes;
+  let reachable = false;
+  const { promise: askedForThePart, resolve: asked } = Promise.withResolvers<void>();
+  const { promise: refused, resolve: refuse } = Promise.withResolvers<void>();
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) {
+      asked();
+      await refused;
+      throw new TypeError("Failed to fetch");
+    }
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startStoringEditor(mirror);
+  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
+  const shown = () =>
+    notices.notices().map(({ tone, text, action }) => [tone, text, action?.label]);
+
+  const opening = editor.importWorld(shared, "club-loop.brr.zip");
+  await askedForThePart;
+  const whileOpening = { openingFile: editor.snapshot().openingFile, shown: shown() };
+  refuse();
+  const opened = await opening;
+  const failed = {
+    opened,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().worldRetry?.file,
+    shown: shown(),
+    placements: editor.snapshot().placements,
+  };
+  reachable = true;
+  const retried = await editor.retryWorldImport();
+
+  expect(whileOpening).toEqual({
+    openingFile: { file: "club-loop.brr.zip", model: "my-signal-box.ldr" },
+    shown: [["progress", "Opening club-loop.brr.zip: reading my-signal-box.ldr…", undefined]],
+  });
+  expect(failed).toEqual({
+    opened: false,
+    said: {
+      status: "refused",
+      headline: "Import club-loop.brr.zip",
+      detail: "my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+    },
+    retry: "club-loop.brr.zip",
+    shown: [
+      [
+        "warn",
+        "Import club-loop.brr.zip: my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+        "Try again",
+      ],
+    ],
+    placements: 0,
+  });
+  expect({
+    retried,
+    placements: editor.snapshot().placements,
+    retry: editor.snapshot().worldRetry,
+  }).toEqual({ retried: true, placements: 1, retry: null });
+}, 240_000);
+
+function pickedFile(name: string, text: string) {
+  return { name, read: () => Promise.resolve(new TextEncoder().encode(text)) };
+}
+
+it("imports several files a builder picks at once and reports every one in one outcome: each model added or refused by name, the parts one couldn't draw, a file that isn't a model, and which one is held", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const wall = "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n";
+  const shed = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 99999zz.dat\n";
+
+  const imported = await editor.importModelFiles([
+    pickedFile("my-wall.ldr", wall),
+    pickedFile("empty.ldr", ""),
+    pickedFile("shopping-list.txt", "2 baseplates\n"),
+    pickedFile("my-shed.ldr", shed),
+    pickedFile("my-world.brr.zip", "PK"),
+  ]);
+  await imported.reported;
+  const latest = outcomes.latest();
+  const reasons = latest?.outcome.reasons.map(({ code, subjects }) => [
+    code,
+    subjects.map((subject) => subject.name ?? subject.id),
+  ]);
+
+  expect({
+    held: imported.held === editor.snapshot().activeItem && imported.held !== null,
+    offered: imported.offered,
+    status: latest?.outcome.status,
+    headline: latest?.text.headline,
+    reasons,
+  }).toEqual({
+    held: true,
+    offered: 2,
+    status: "partly-applied",
+    headline: "Imported 2 models, skipped 3 files and 1 part",
+    reasons: [
+      ["lug:import-refused", ["empty.ldr"]],
+      ["lug:not-a-model-file", ["shopping-list.txt"]],
+      ["lug:part-not-in-library", ["my-shed.ldr", "99999zz.dat"]],
+      ["lug:world-file", ["my-world.brr.zip"]],
+      ["lug:held-of-imported", ["my-shed.ldr", "my-wall.ldr"]],
+    ],
+  });
+  expect(latest?.text.detail).toContain("my-shed.ldr: 99999zz.dat is not in the LDraw library");
+  expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in Your models");
+}, 120_000);
+
+it("puts a batch's one outcome on the World card's import line whichever file a builder picked last, a model or a file that isn't one", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const importLine = async (files: ReadonlyArray<ReturnType<typeof pickedFile>>) => {
+    const imported = await editor.importModelFiles(files);
+    await imported.reported;
+    const line = editor.snapshot().modelImport;
+    return {
+      file: line?.file,
+      carriesTheBatch: line?.outcome !== undefined && line.outcome === outcomes.latest(),
+      said: saidLast(outcomes)?.headline,
+    };
+  };
+
+  expect({
+    textLast: await importLine([
+      pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+      pickedFile("shopping-list.txt", "2 baseplates\n"),
+    ]),
+    modelLast: await importLine([
+      pickedFile("shopping-list.txt", "2 baseplates\n"),
+      pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+    ]),
+  }).toEqual({
+    textLast: {
+      file: "my-wall.ldr",
+      carriesTheBatch: true,
+      said: "Imported my-wall.ldr, skipped 1 file",
+    },
+    modelLast: {
+      file: "my-gate.ldr",
+      carriesTheBatch: true,
+      said: "Imported my-gate.ldr, skipped 1 file",
+    },
+  });
+}, 120_000);
+
+it("says which of six models a builder picks at once is held and that the rest are in Your models, which lists all six, though the hotbar keeps only its last four", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const walls = [1, 2, 3, 4, 5, 6].map((color) =>
+    pickedFile(`my-wall-${color}.ldr`, `1 ${color} 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n`),
+  );
+
+  const imported = await editor.importModelFiles(walls);
+  await imported.reported;
+
+  expect({
+    said: saidLast(outcomes),
+    inYourModels: editor.snapshot().catalog.filter((item) => item.id.startsWith("import:")).length,
+  }).toEqual({
+    said: {
+      status: "applied",
+      headline: "Imported 6 models",
+      detail:
+        "my-wall-6.ldr is held; my-wall-1.ldr, my-wall-2.ldr, my-wall-3.ldr and 2 more are in Your models",
+    },
+    inYourModels: 6,
+  });
+}, 120_000);
+
+it("reports every file of a batch when one of them can't be read: the file before it added, it refused with why, and the file after it imported", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+
+  const imported = await editor.importModelFiles([
+    pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+    {
+      name: "my-shed.ldr",
+      read: () => Promise.reject(new Error("the file was moved after it was picked")),
+    },
+    pickedFile("my-gate.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  ]);
+  await imported.reported;
+  const latest = outcomes.latest();
+
+  expect({
+    offered: imported.offered,
+    status: latest?.outcome.status,
+    headline: latest?.text.headline,
+    reasons: latest?.outcome.reasons.map(({ code, subjects }) => [
+      code,
+      subjects.map((subject) => subject.name ?? subject.id),
+    ]),
+    detail: latest?.text.detail,
+  }).toEqual({
+    offered: 2,
+    status: "partly-applied",
+    headline: "Imported 2 models, skipped 1 file",
+    reasons: [
+      ["lug:import-refused", ["my-shed.ldr"]],
+      ["lug:held-of-imported", ["my-gate.ldr", "my-wall.ldr"]],
+    ],
+    detail: expect.stringContaining(
+      "my-shed.ldr: the file couldn't be read: the file was moved after it was picked",
+    ),
+  });
+}, 120_000);
+
+it("says a file a builder imports again is already in Your models and holds it, instead of saying nothing", async () => {
+  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
+  const outcomes = container.get(OUTCOMES);
+  const wall = pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n");
+
+  const first = await editor.importModelFiles([wall]);
+  await first.reported;
+  const again = await editor.importModelFiles([wall]);
+  await again.reported;
+
+  expect({ again: again.held, said: saidLast(outcomes) }).toEqual({
+    again: first.held,
+    said: {
+      status: "no-change",
+      headline: "Import my-wall.ldr",
+      detail: "my-wall.ldr is already in Your models, so it isn't added again",
+    },
   });
 }, 120_000);
 
@@ -13064,6 +13650,172 @@ it("names a builder's file when it imports but can't be stored on this device, k
   });
 }, 120_000);
 
+it("matches an import whose bytes are already stored under another name by its catalog item: the World card's line carries its outcome, and a failed save before it stays over that outcome but not over a later export", async () => {
+  const bytes = usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]);
+  const stored = { sha256: await contentSha256(bytes), name: "wall.ldr", bytes };
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound
+      .rebind(WORLD_REPOSITORY)
+      .toConstantValue(new StoredUnderAnotherNameRepository(archives, stored));
+  });
+  const outcomes = container.get(OUTCOMES);
+  const notices = container.get(NOTICES);
+  const shown = () => notices.notices().map(({ tone, text }) => `${tone}: ${text}`);
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+
+  expect(await editor.importModelFile({ name: "my-wall.ldr", bytes })).toBe(true);
+  await vi.waitFor(() => expect(shown()).toContain(`error: Save: ${unstored}`));
+  (importer as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(saidLast(outcomes)?.headline).toBe("my-wall.ldr added"));
+  const told = outcomes.latest();
+  const line = editor.snapshot().modelImport;
+  const afterImport = shown();
+  const exported = await editor.exportWorld();
+  exported.delivered();
+
+  expect({
+    line: line?.file,
+    carriesItsOutcome: told !== null && line?.outcome === told,
+    afterImport,
+    afterExport: shown(),
+  }).toEqual({
+    line: "wall.ldr",
+    carriesItsOutcome: true,
+    afterImport: [`error: Save: ${unstored}`],
+    afterExport: [`note: Exported "World 1" to ${exported.fileName}`],
+  });
+}, 120_000);
+
+it("still shows an export that lands after a failed save while an import is checking its studs, so only that import's own outcome waits behind the failed save", async () => {
+  let importer: StudsLandLaterImporter | null = null;
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    importer = new StudsLandLaterImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    const archives = bound.get(WORLD_REPOSITORY);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new FileRefusingRepository(archives));
+  });
+  const notices = container.get(NOTICES);
+  const shown = () => notices.notices().map(({ tone, text }) => `${tone}: ${text}`);
+  const unstored =
+    "my-wall.ldr was added, but it couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with it after a reload. Export the world while this tab holds it.";
+
+  expect(
+    await editor.importModelFile({
+      name: "my-wall.ldr",
+      bytes: usersBricks("my-wall.ldr", ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat"]),
+    }),
+  ).toBe(true);
+  await vi.waitFor(() => expect(shown()).toContain(`error: Save: ${unstored}`));
+  const exported = await editor.exportWorld();
+  exported.delivered();
+  const afterExport = shown();
+  (importer as StudsLandLaterImporter | null)?.release();
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+
+  expect({ afterExport, afterImport: shown() }).toEqual({
+    afterExport: [
+      "progress: my-wall.ldr added, checking studs",
+      `note: Exported "World 1" to ${exported.fileName}`,
+    ],
+    afterImport: ["note: my-wall.ldr added"],
+  });
+}, 120_000);
+
+it("shows an export that lands after a failed save while an updated module checks its studs, then the module's outcome with its Replace offer, and keeps a later version's outcome and Replace offer off its own failed save, judged against the import as it stands once its studs land, offering Replace on the World card instead", async () => {
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(loader, servedConnectors(loader)),
+      );
+      importer.release();
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      const archives = bound.get(WORLD_REPOSITORY);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new FileRefusingFromNowRepository(archives));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  const repository = container.get(WORLD_REPOSITORY);
+  if (!(importer instanceof StudsLandLaterImporter))
+    throw new Error("the held importer isn't bound");
+  if (!(repository instanceof FileRefusingFromNowRepository)) {
+    throw new Error("the refusing repository isn't bound");
+  }
+  const notices = container.get(NOTICES);
+  const shown = () =>
+    notices
+      .notices()
+      .map(({ tone, text, action }) => `${tone}: ${text}${action ? ` [${action.label}]` : ""}`);
+  const saveErrors = () => shown().filter((line) => line.startsWith("error: Save: "));
+  const importHeld = async (parts: ReadonlyArray<string>): Promise<void> => {
+    importer.holdAgain();
+    const bytes = membersModule(MODULE_FILE, "Alice Example", parts);
+    expect(await editor.importModelFile({ name: MODULE_FILE, bytes })).toBe(true);
+    await vi.waitFor(() => expect(saveErrors()).toHaveLength(1));
+  };
+  const studsLand = async (): Promise<void> => {
+    importer.release();
+    await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+  };
+  const old = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+  );
+  const place = placer(editor, backend);
+  for (const x of [0, 400]) await place(old, x, 0);
+  editor.chooseItem(null);
+  repository.refuseFiles();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]);
+  const exported = await editor.exportWorld();
+  exported.delivered();
+  const afterExport = shown();
+  await studsLand();
+  const afterFirst = shown();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, PLATE_NORTH]);
+  const [saveError] = saveErrors();
+  const whileChecking = editor.snapshot().modelImport;
+  await studsLand();
+  const landed = editor.snapshot().modelImport;
+  const afterSecond = shown();
+
+  const replaceOffer = `[Replace 2 placed copies of ${MODULE_FILE}]`;
+  expect({
+    afterExport: afterExport.filter((line) => !line.startsWith("progress: ")),
+    firstOffered: afterFirst.filter((line) => line.endsWith(replaceOffer)).length,
+    saveError,
+    whileChecking: { status: whileChecking?.status, outcome: whileChecking?.outcome },
+    landed: { status: landed?.status, replaces: landed?.replaces },
+    afterSecond,
+  }).toEqual({
+    afterExport: [`note: Exported "World 1" to ${exported.fileName}`],
+    firstOffered: 1,
+    saveError: expect.stringMatching(
+      new RegExp(
+        `^error: Save: ${MODULE_FILE} was added, but it couldn't be stored on this device`,
+        "u",
+      ),
+    ),
+    whileChecking: { status: "checking", outcome: undefined },
+    landed: {
+      status: "placeable",
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+    },
+    afterSecond: [saveError],
+  });
+}, 120_000);
+
 const MY_TRACK_MODULE = "my-track-module.ldr";
 
 function trackModuleIn(color: number): Uint8Array {
@@ -13074,29 +13826,25 @@ function listedLabel(editor: IEditor, id: string): string | undefined {
   return editor.snapshot().catalog.find((item) => item.id === id)?.label;
 }
 
-it("lists each different file a builder imports under one name as that name with the next free number, and says in the import notice which name it took and why", async () => {
+it("lists each different file a builder imports under one name as that name with the next free number, and says in the import's outcome which name it took and why", async () => {
   const { editor, container } = await startImportingEditor();
-  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
   const items: string[] = [];
   for (const color of [2, 4, 1]) {
     items.push(await importUserFile(editor, MY_TRACK_MODULE, trackModuleIn(color)));
   }
   const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
+  const third = `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`;
+  await vi.waitFor(() => expect(saidLast(outcomes)?.detail ?? "").toContain(third));
 
   expect({
     distinct: new Set(items).size,
     labels: items.map(listed),
-    notices: notices.notices().map((notice) => notice.text),
+    said: saidLast(outcomes)?.detail,
   }).toEqual({
     distinct: 3,
-    labels: [
-      MY_TRACK_MODULE,
-      `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`,
-      `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`,
-    ],
-    notices: [
-      `${MY_TRACK_MODULE} added as ${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}: the library already has a different ${MY_TRACK_MODULE}`,
-    ],
+    labels: [MY_TRACK_MODULE, `${MY_TRACK_MODULE} (2) · ${TEST_AUTHOR}`, third],
+    said: `${MY_TRACK_MODULE} is listed as ${third}, because Your models already has a different ${MY_TRACK_MODULE}`,
   });
 }, 120_000);
 
@@ -13215,6 +13963,8 @@ const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
 const MY_FAILS_LATER_FILE = "my-fails-later-brick.ldr";
 
 class FailsLaterStudCheckImporter implements IModelImporter {
+  cancelImports(): void {}
+
   private readonly gate = Promise.withResolvers<void>();
 
   constructor(
@@ -13269,6 +14019,8 @@ class FailsLaterStudCheckImporter implements IModelImporter {
 
 class FailingStudCheckImporter implements IModelImporter {
   constructor(private readonly inner: IModelImporter) {}
+
+  cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
 
@@ -13796,6 +14548,8 @@ function placementOf(result: ImportResult): PlacedImport {
 }
 
 class CrashingImporter implements IModelImporter {
+  cancelImports(): void {}
+
   private hung = false;
   private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
@@ -13807,6 +14561,9 @@ class CrashingImporter implements IModelImporter {
   hang(): void {
     this.hung = true;
   }
+
+  readonly threw = Promise.withResolvers<void>();
+  readonly crashedOn: Array<string> = [];
 
   hangAfterPlacing(): void {
     this.hung = true;
@@ -13826,6 +14583,8 @@ class CrashingImporter implements IModelImporter {
     if (!this.hung) return this.inner.importText(fileName, text, lod, onPlaced);
     if (this.placesFirst) onPlaced?.(placementOf(await this.inner.importText(fileName, text, lod)));
     await this.crashed.promise;
+    this.crashedOn.push(fileName);
+    this.threw.resolve();
     throw new Error(WORKER_CRASH);
   }
 
@@ -13880,7 +14639,7 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
   pointAt(box.maxX);
   editor.chooseItem(null);
   importer.crash();
-  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain(WORKER_CRASH));
+  await importer.threw.promise;
   await new Promise((resolve) => setTimeout(resolve, 0));
   const letGoBeforeItFailed = editor.snapshot().frameRefusal;
   await chosen(editor, pin);
@@ -14186,9 +14945,12 @@ function importedRecord(
 }
 
 class GatedModelImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   private result: ImportResult | null = null;
+  private failure: Error | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
     this.open = resolve;
@@ -14202,6 +14964,11 @@ class GatedModelImporter implements IModelImporter {
     this.open();
   }
 
+  fail(failure: Error): void {
+    this.failure = failure;
+    this.open();
+  }
+
   async importText(
     _fileName: string,
     _text: string,
@@ -14212,6 +14979,7 @@ class GatedModelImporter implements IModelImporter {
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
     onPlaced?.(placementOf(result));
     await this.opened;
+    if (this.failure) throw this.failure;
     return result;
   }
 
@@ -14474,6 +15242,71 @@ it("says a file imported again while its studs are still checked is that same im
     },
   });
 }, 120_000);
+
+async function gatedEditorOn(repository: MemoryRepository) {
+  const importer = new GatedModelImporter();
+  const record = await fixtureBundleLoader().loadModelRecord("standard", PLAIN_MODULE_MODEL);
+  importer.serve(importedRecord("checking.mpd", record, undefined, null));
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  });
+  return { ...started, importer };
+}
+
+async function worldPlacingSignalBox(repository: MemoryRepository, bytes: Uint8Array) {
+  const sharing = await gatedEditorOn(repository);
+  sharing.importer.release();
+  expect(await sharing.editor.importModelFile({ name: "my-signal-box.ldr", bytes })).toBe(true);
+  await vi.waitFor(() => expect(sharing.editor.snapshot().studChecks).toBe(0));
+  await placer(sharing.editor, sharing.backend)(
+    sharing.editor.snapshot().modelImport?.item ?? "",
+    0,
+    0,
+  );
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1), { timeout: 30_000 });
+}
+
+it.each([
+  ["lands", (importer: GatedModelImporter) => importer.release(), "my-signal-box-v2.ldr added"],
+  [
+    "fails",
+    (importer: GatedModelImporter) => importer.fail(new Error("the bake worker stopped")),
+    "my-signal-box-v2.ldr added: stud check failed: the bake worker stopped",
+  ],
+])(
+  "tells a file imported again while the world that places it still checks its studs once, under the name just chosen, when the check %s, and says nothing for the world's own load",
+  async (_ending, end, said) => {
+    const repository = new MemoryRepository();
+    const bytes = new TextEncoder().encode("0 checked while placed\n");
+    await worldPlacingSignalBox(repository, bytes);
+    const { editor, importer, container } = await gatedEditorOn(repository);
+    const outcomes = container.get(OUTCOMES);
+    const told = () =>
+      outcomes
+        .recent()
+        .filter((reported) => reported.surface === "document")
+        .map((reported) => spokenText(reported.text));
+    await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 30_000 });
+    const opened = told();
+
+    expect(await editor.importModelFile({ name: "my-signal-box-v2.ldr", bytes })).toBe(true);
+    const whileChecking = {
+      told: told(),
+      line: [editor.snapshot().modelImport?.status, editor.snapshot().modelImport?.file],
+    };
+    end(importer);
+    await vi.waitFor(() => expect(told()).toHaveLength(1));
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+    expect({ opened, whileChecking, landed: told() }).toEqual({
+      opened: [],
+      whileChecking: { told: [], line: ["checking", "my-signal-box-v2.ldr"] },
+      landed: [said],
+    });
+  },
+  120_000,
+);
 
 const IMPORTED_GLYPH_COLOR = 4;
 
@@ -15480,6 +16313,8 @@ it("keeps a click queued while the held item's tables load through another impor
 }, 120_000);
 
 class BakedRecordImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(private readonly record: ModelRecord) {}
@@ -17077,7 +17912,7 @@ const MY_LEDGE = "my-tile-and-plate-ledge.ldr";
 const MY_LEDGE_AT = 80;
 const MY_ONE_BY_ONE = "my-one-by-one-plate.ldr";
 
-it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and nothing holds it, takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
+it("ranks an aim from the level aimed at: a user's held 1 x 1 plate aimed onto the far cell of a user's 2 x 2 tile, where it overlaps nothing and rests loose on the tile's flat top, takes the stud mate on the tile's level 2 studs along, on the plate beside the tile, not a table mate a stud off the tile that's nearer in space", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const ledge = await importUserFile(
     editor,
@@ -17107,7 +17942,7 @@ it("ranks an unsupported aim from the level aimed at: a user's held 1 x 1 plate 
   }).toEqual({
     preciseAtTheAim: {
       pose: { x: MY_LEDGE_AT - STUD_LDU, z: 0, yPlates: 1, rot: 0 },
-      accepted: false,
+      accepted: true,
       joints: 0,
       hits: false,
     },
@@ -21950,6 +22785,8 @@ it("lists an import's own parts without records, with the import's reasons, whil
 }, 120_000);
 
 class ImporterBringing implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
   constructor(
@@ -22818,6 +23655,74 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   });
   expect(clicked).toBe(1);
   expect(dragged).toBe(3);
+}, 120_000);
+
+const MY_CRANE_YARD = new URL(
+  "../../../import/test-data/my-wagon-in-a-crane-yard.ldr",
+  import.meta.url,
+);
+
+it("places a user's crane yard, whose own 6-wide track carries a wagon, as track and not as a train: over a laid 9V run it's refused for crossing that track, and held 2 studs off the run's open end it snaps back onto the end and joins it", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const placedAt = editor.dump().placements;
+  const placed = {
+    x: placedAt.x[0],
+    z: placedAt.z[0],
+    yPlates: placedAt.yPlates[0],
+    rot: placedAt.rot[0],
+  };
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  trackDrawer(editor, backend)(
+    [east.xLdu, east.zLdu],
+    [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu],
+  );
+  editor.chooseItem(null);
+  const joined = groupOutcome(editor);
+  expect(selectAt(editor, backend, placed.x ?? 0, placed.z ?? 0)?.item).toBe(file);
+  editor.deleteSelection(0);
+  await chosen(editor, file);
+  const offered = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return {
+      pose: hover?.placement?.pose,
+      accepted: hover?.placement?.accepted,
+      joints: hover?.placement?.joints,
+      onRails: hover?.onRails ?? false,
+    };
+  };
+
+  editor.setPlacementMode("precise");
+  const overRun = await offered(east.xLdu + 2 * ONE_STRAIGHT_LDU, east.zLdu);
+  editor.setPlacementMode("assist");
+  const nearEnd = await offered((placed.x ?? 0) + 2 * STUD, (placed.z ?? 0) + STUD);
+  editor.click(0, 0, 0);
+  const rejoined = groupOutcome(editor);
+
+  expect(overRun).toMatchObject({ accepted: false, onRails: false });
+  expect(nearEnd).toEqual({ pose: placed, accepted: true, joints: 1, onRails: false });
+  expect({ ...rejoined, undo: null, undoDepth: 0 }).toEqual({
+    ...joined,
+    undo: null,
+    undoDepth: 0,
+  });
 }, 120_000);
 
 const HOVER_SWEEP_STEPS = 24;
@@ -30640,14 +31545,20 @@ it("builds a raised 6-wide plastic run's piers from 1 x 2 courses, the block its
 }, 180_000);
 
 class StudsLandLaterImporter implements IModelImporter {
+  cancelImports(): void {}
+
   async warmCompiler(): Promise<void> {}
 
-  private readonly gate = Promise.withResolvers<void>();
+  private gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
 
   release(): void {
     this.gate.resolve();
+  }
+
+  holdAgain(): void {
+    this.gate = Promise.withResolvers<void>();
   }
 
   async importText(
@@ -30716,6 +31627,52 @@ it("waits for a generated pier's studs to be checked before laying the raised ru
   ]);
   expect(placedImports(editor)).toHaveLength(2);
   expect(editor.snapshot().track?.unsupported).toBe(0);
+}, 180_000);
+
+it("says why a raised run's generated pier couldn't be imported, in the file error and a refused outcome, instead of leaving the pier out without a word", async () => {
+  let importer: CrashingImporter | null = null;
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importer = new CrashingImporter(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    },
+  );
+  const outcomes = container.get(OUTCOMES);
+  const place = placer(editor, backend);
+  for (const x of [-32, 0, 32]) await place(BASEPLATE, x * STUD, 0);
+  const crashing = importer as CrashingImporter | null;
+  crashing?.hang();
+  crashing?.crash();
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(PIER_PLATES);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await crashing?.threw.promise;
+  await snapshotWhen(editor, (snapshot) => snapshot.track?.placingPiers === false);
+  const told = outcomes.recent().findLast((reported) => reported.surface === "document");
+  const pier = crashing?.crashedOn.at(-1);
+
+  expect({
+    pier,
+    fileError: editor.snapshot().fileError,
+    said: told && {
+      status: told.outcome.status,
+      headline: told.text.headline,
+      detail: told.text.detail,
+    },
+    piers: placedImports(editor).length,
+  }).toEqual({
+    pier: expect.stringMatching(new RegExp(`^track-pier-\\d+x\\d+-${PIER_PLATES}-plates`, "u")),
+    fileError: `Couldn't import ${pier}: ${WORKER_CRASH}.`,
+    said: {
+      status: "refused",
+      headline: `Import ${pier}`,
+      detail: WORKER_CRASH,
+    },
+    piers: 0,
+  });
 }, 180_000);
 
 const ROOF_BRICK = "1 4 40 -311 10 1 0 0 0 1 0 0 0 1 3005.dat";
@@ -34342,6 +35299,174 @@ describe("the editor on the brick-layout stud lattice and sparse finder", () => 
     expect(late.finderCalls).toEqual(oracle.finderCalls);
   }, 600_000);
 });
+
+const TILED_PLATFORM = [
+  "1 71 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 72 -20 -32 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+  "1 72 20 -32 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+];
+const WHOLE_MINIFIG = [
+  "1 6 0 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 0 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+  "1 1 0 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 2 0 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 1 0 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 0 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 10 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 10 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 0 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+];
+const PLANK_WEIGHTED_AT_ONE_END = [
+  "1 4 0 -8 0 1 0 0 0 1 0 0 0 1 3460.dat",
+  "1 15 70 -32 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 15 70 -56 0 1 0 0 0 1 0 0 0 1 3005.dat",
+  "1 15 70 -80 0 1 0 0 0 1 0 0 0 1 3005.dat",
+];
+const PLATFORM_X = 320;
+const PLATFORM_Z = 320;
+const PLATFORM_TOP_PLATES = 4;
+const PLATFORM_EDGE_CELL_X = PLATFORM_X + 30;
+
+async function restFacesEditor() {
+  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => Promise.resolve(kernel) });
+  });
+}
+
+describe("support from a flat top, through the brick-layout rest faces", () => {
+  it("stands a user's own minifig loose on a user's own tiled platform, refuses a plank whose weighted end hangs past the platform's edge, and won't delete the platform from under the figure", async () => {
+    const { editor, backend, frame } = await restFacesEditor();
+    await layoutSettled(editor);
+    const platform = await importUserFile(
+      editor,
+      "my-tiled-platform.ldr",
+      userRoadFile("my-tiled-platform.ldr", TILED_PLATFORM),
+    );
+    const figure = await importUserFile(
+      editor,
+      "my-minifig.ldr",
+      userRoadFile("my-minifig.ldr", WHOLE_MINIFIG),
+    );
+    const plank = await importUserFile(
+      editor,
+      "my-plank.ldr",
+      userRoadFile("my-plank.ldr", PLANK_WEIGHTED_AT_ONE_END),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(platform, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+
+    await chosen(editor, figure);
+    backend.aim(PLATFORM_X, PLATFORM_Z);
+    editor.pointerMove(0, 0);
+    const standing = await settledHover(editor, frame);
+    expect({
+      refusal: standing?.refusal ?? null,
+      accepted: standing?.placement?.accepted,
+      yPlates: standing?.placement?.pose.yPlates,
+      joints: standing?.placement?.joints,
+      restsOn: standing?.placement?.restsOn.map((model) => model.label),
+    }).toEqual({
+      refusal: null,
+      accepted: true,
+      yPlates: PLATFORM_TOP_PLATES,
+      joints: 0,
+      restsOn: ["my-tiled-platform.ldr"],
+    });
+
+    await chosen(editor, plank);
+    editor.setPlacementMode("precise");
+    backend.aim(PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.pointerMove(0, 0);
+    const tipping = await settledHover(editor, frame);
+    expect(tipping?.placement?.pose.yPlates).toBe(PLATFORM_TOP_PLATES);
+    expect(tipping?.refusal).toBe(
+      "my-plank.ldr: would tip off my-tiled-platform.ldr, its weight isn't over what it stands on",
+    );
+    editor.setPlacementMode("assist");
+
+    expect((await place(figure, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect(posesOf(editor)).toContain(
+      `${figure} ${PLATFORM_X},${PLATFORM_Z} y${PLATFORM_TOP_PLATES}`,
+    );
+    selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.deleteSelection(0);
+    expect(refusalShown(editor)?.reason).toContain("my-minifig.ldr rests on it");
+  }, 180_000);
+
+  it("won't delete a user's own tiled platform from under a user's own liftarm standing on its edge on it, though the liftarm has no vertical connector to meet it", async () => {
+    const { editor, backend } = await restFacesEditor();
+    await layoutSettled(editor);
+    const platform = await importUserFile(
+      editor,
+      "my-tiled-platform.ldr",
+      userRoadFile("my-tiled-platform.ldr", TILED_PLATFORM),
+    );
+    const liftarm = await importUserFile(
+      editor,
+      "my-liftarm-on-edge.ldr",
+      userRoadFile("my-liftarm-on-edge.ldr", LIFTARM_ON_ITS_EDGE),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(platform, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect((await place(liftarm, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect(posesOf(editor)).toContain(
+      `${liftarm} ${PLATFORM_X},${PLATFORM_Z} y${PLATFORM_TOP_PLATES}`,
+    );
+
+    selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.deleteSelection(0);
+
+    expect(refusalShown(editor)?.reason ?? "deleted without a refusal").toContain(
+      "my-liftarm-on-edge.ldr rests on it",
+    );
+    expect(posesOf(editor)).toContain(`${platform} ${PLATFORM_X},${PLATFORM_Z} y0`);
+  }, 180_000);
+
+  it("deletes one of two user's own platforms a user's own liftarm stands on, when its weight stays over the other", async () => {
+    const { editor, backend, frame } = await restFacesEditor();
+    await layoutSettled(editor);
+    const platform = await importUserFile(
+      editor,
+      "my-tiled-platform.ldr",
+      userRoadFile("my-tiled-platform.ldr", TILED_PLATFORM),
+    );
+    const liftarm = await importUserFile(
+      editor,
+      "my-liftarm-on-edge.ldr",
+      userRoadFile("my-liftarm-on-edge.ldr", LIFTARM_ON_ITS_EDGE),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(platform, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+    expect((await place(platform, PLATFORM_X, SECOND_PLATFORM_Z)).reason).toBeNull();
+    await chosen(editor, liftarm);
+    backend.aim(PLATFORM_X, SECOND_PLATFORM_Z);
+    editor.pointerMove(0, 0);
+    const onBoth = await settledHover(editor, frame);
+    expect({
+      accepted: onBoth?.placement?.accepted,
+      restsOn: onBoth?.placement?.restsOn.map((model) => model.label),
+    }).toEqual({ accepted: true, restsOn: ["my-tiled-platform.ldr", "my-tiled-platform.ldr"] });
+    expect((await place(liftarm, PLATFORM_X, SECOND_PLATFORM_Z)).reason).toBeNull();
+    const standing = `${liftarm} ${PLATFORM_X},${SECOND_PLATFORM_Z} y${PLATFORM_TOP_PLATES}`;
+    expect(posesOf(editor)).toContain(standing);
+
+    selectAt(editor, backend, PLATFORM_EDGE_CELL_X, PLATFORM_Z);
+    editor.deleteSelection(0);
+
+    expect(refusalShown(editor)).toBeNull();
+    expect(posesOf(editor)).toEqual(
+      [`${platform} ${PLATFORM_X},${SECOND_PLATFORM_Z} y0`, standing].toSorted(),
+    );
+  }, 180_000);
+});
+
+const LIFTARM_ON_ITS_EDGE = ["1 0 0 -9 0 0 -1 0 1 0 0 0 0 1 32449.dat"];
+const SECOND_PLATFORM_Z = PLATFORM_Z + 2 * STUD;
 
 it("names the selection by the keys the plan's issues use, and follows a placement moved into another chunk", async () => {
   const { editor, backend, container } = await startEditor([]);

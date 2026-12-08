@@ -182,10 +182,11 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   resolveRef(ref: string, color: number): PlacementTarget | null;
   movedRef(ref: string): string | null;
   load(refId: number): Promise<Placeable>;
-  itemThumbnail(itemId: string): Promise<ItemThumbnail | null>;
-  instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail>;
+  itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null>;
+  instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
+  cancelImports(): void;
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
@@ -701,12 +702,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.backend.setColors(colors.toPaletteColors());
   }
 
-  async itemThumbnail(itemId: string): Promise<ItemThumbnail | null> {
+  async itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
     const refId = this.itemRefId(itemId);
-    if (refId === null) return this.partThumbnail(itemId);
-    const placeable = await this.load(refId).catch(() => null);
-    if (!placeable) return null;
-    await this.meshes?.whenLoaded(new Set(placeable.parts.partIndex));
+    if (refId === null) return this.partThumbnail(itemId, retry);
+    const placeable = await this.load(refId);
+    await this.thumbnailMeshes(new Set(placeable.parts.partIndex), retry);
     return itemThumbnail(
       { ...placeable.parts, studs: placeable.studs },
       this.requirePalette().parts,
@@ -716,9 +716,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  async instancesThumbnail(model: ChunkInstances): Promise<ItemThumbnail> {
+  async instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail> {
     const { parts } = this.requirePalette();
-    await this.meshes?.whenLoaded(new Set(model.partIndex.subarray(0, model.count)));
+    await this.thumbnailMeshes(new Set(model.partIndex.subarray(0, model.count)), retry);
     return itemThumbnail(
       model,
       parts,
@@ -728,13 +728,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
   }
 
-  private async partThumbnail(itemId: string): Promise<ItemThumbnail | null> {
+  private async partThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
     const item = partOfItem(itemId) ?? this.trackPieceParts.get(itemId) ?? null;
     const palette = this.requirePalette();
     const partIndex = item ? palette.indexOf(item.partId) : -1;
     const part = palette.parts[partIndex];
     if (!item || !part) return null;
-    await this.meshes?.whenLoaded(new Set([partIndex]));
+    await this.thumbnailMeshes(new Set([partIndex]), retry);
     const colors = this.colors();
     const instance = {
       originX: 0,
@@ -751,6 +751,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       colors,
       { min: part.boundsMin, max: part.boundsMax },
     );
+  }
+
+  private async thumbnailMeshes(partIndices: ReadonlySet<number>, retry: boolean): Promise<void> {
+    const meshes = this.meshes;
+    if (!meshes) return;
+    if (retry) meshes.retryFailed(partIndices);
+    await meshes.whenLoaded(partIndices);
+    const failed = meshes.failedPart(partIndices);
+    if (failed !== null) throw new Error(`the mesh of ${failed} didn't load`);
   }
 
   private importedResult(file: ImportedFile, onPlaced: PlacementListener): Promise<ImportResult> {
@@ -813,6 +822,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importer.warmCompiler().catch(() => {
       this.warmed = false;
     });
+  }
+
+  cancelImports(): void {
+    this.nextPrepared = null;
+    this.importer.cancelImports();
   }
 
   prepareImport(file: ImportedFile): void {

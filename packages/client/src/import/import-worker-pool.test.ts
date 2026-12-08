@@ -12,11 +12,12 @@ import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/
 import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { ENGINE_MODULES, IMPORT_WORKER_POOL } from "../tokens.ts";
 import type { EngineModuleSource } from "../engine/engine-modules.ts";
+import { ENGINE_MODULES, IMPORT_WORKER_POOL } from "../tokens.ts";
 import type { ImportRun } from "./import-worker-pool.ts";
 
 const HELPERS = 2;
+const TOO_MANY_REQUESTS = 429;
 
 type Sent = RpcEnvelope<
   ImportWorkerRequest | UseCompilerRequest | FlushBakesRequest | BakeHelperHandoff
@@ -129,6 +130,7 @@ async function settled(): Promise<void> {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it("runs one import at a time and replaces bake helpers only between imports, after a failed helper and after idling", async () => {
@@ -183,11 +185,13 @@ it("rejects the import in flight when the primary crashes, and runs the next one
 
 function described(error: unknown): string {
   if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
-  if (error instanceof PartLibraryUnserved) return `unserved ${error.part}`;
+  if (error instanceof PartLibraryUnserved) {
+    return `unserved ${error.part}${error.busy ? ", busy" : ""}`;
+  }
   return error instanceof Error ? `other ${error.message}` : String(error);
 }
 
-it("rejects an import the worker failed because the part library didn't answer or didn't serve a part as that, naming the part, and any other failure with its message", async () => {
+it("rejects an import the worker failed because the part library didn't answer or didn't serve a part as that, naming the part and whether the library was busy, and any other failure with its message", async () => {
   const { pool, primary } = poolOfFakes();
   let sent = 0;
   const failed = async (reply: ImportWorkerResponse): Promise<unknown> => {
@@ -209,14 +213,113 @@ it("rejects an import the worker failed because the part library didn't answer o
       message: "the part library didn't serve 3001.dat",
       libraryFailure: { kind: "unserved", part: "3001.dat" },
     }),
+    await failed({
+      kind: "failed",
+      message: "the part library is busy and didn't send 3001.dat",
+      libraryFailure: { kind: "unserved", part: "3001.dat", status: TOO_MANY_REQUESTS },
+    }),
     await failed({ kind: "failed", message: "compile failed" }),
   ];
 
   expect(failures.map(described)).toEqual([
     "unanswered 3001.dat",
     "unserved 3001.dat",
+    "unserved 3001.dat, busy",
     "other compile failed",
   ]);
+});
+
+it("cancelling stops a hung import and the one queued behind it, terminates the pool that ran it, and runs the next import on a fresh pool", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const hung = pool.run(run, []);
+  const queued = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const cancelledPool = started.slice();
+
+  pool.cancelImports();
+  const next = pool.run(run, []);
+
+  await expect(hung).rejects.toThrow("the import was cancelled");
+  await expect(queued).rejects.toThrow("the import was cancelled");
+  expect(cancelledPool.every((worker) => worker.terminated)).toBe(true);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  expect(cancelledPool).not.toContain(primary());
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
+});
+
+it("settles the pool's other requests in flight when an import is cancelled, as a crash does, instead of leaving them waiting on the worker it stopped", async () => {
+  const { pool, primary } = poolOfFakes();
+  const hung = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const unanswered = [
+    pool.rollingDiagnostics({ baseUrl: "unused", index: "unused" } as never, ["3001"]),
+    pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
+    pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
+    pool.thumbnail({ meshes: [] } as never, []),
+  ].map((request) =>
+    request.then(
+      () => "answered",
+      (error: unknown) => String(error),
+    ),
+  );
+
+  pool.cancelImports();
+
+  await expect(hung).rejects.toThrow("the import was cancelled");
+  expect(await Promise.all(unanswered)).toEqual([
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+  ]);
+});
+
+it("never starts an import cancelled while the app's compiler is still downloading", async () => {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  const { pool, started } = poolOfFakes({ url: COMPILER_URL });
+  const cancelled = pool.run(run, []);
+  await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
+
+  pool.cancelImports();
+  download.resolve(new Response(EMPTY_MODULE));
+
+  await expect(cancelled).rejects.toThrow("the import was cancelled");
+  expect(started.flatMap((worker) => worker.imports())).toEqual([]);
+});
+
+it("never sends a layout or Studio request cancelled while the app's compiler is still downloading", async () => {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  const { pool, started } = poolOfFakes({ url: COMPILER_URL });
+  const cancelled = [
+    pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
+    pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
+  ].map((request) =>
+    request.then(
+      () => "answered",
+      (error: unknown) => String(error),
+    ),
+  );
+  await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
+
+  pool.cancelImports();
+  download.resolve(new Response(EMPTY_MODULE));
+
+  expect(await Promise.all(cancelled)).toEqual([
+    expect.stringContaining("the import was cancelled"),
+    expect.stringContaining("the import was cancelled"),
+  ]);
+  expect(started.flatMap((worker) => worker.received)).toEqual([]);
 });
 
 function placement(name: string): PlacedImport {
