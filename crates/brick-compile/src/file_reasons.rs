@@ -11,8 +11,8 @@ pub const SUBMODEL_LOOP: Code = Code::new(CORE, "submodel-loop");
 pub const SUBMODEL_TOO_DEEP: Code = Code::new(CORE, "submodel-too-deep");
 pub const OFF_GRID: Code = Code::new(CORE, "off-grid");
 
-pub fn model_reason(error: &ModelError) -> Reason {
-    match error {
+pub fn model_reason(error: &ModelError) -> Option<Reason> {
+    let reason = match error {
         ModelError::Empty => Reason::new(EMPTY_FILE),
         ModelError::NotLdraw { count } => Reason::new(NOT_LDRAW).counted(line_count(*count)),
         ModelError::DamagedLines { count } => {
@@ -24,7 +24,11 @@ pub fn model_reason(error: &ModelError) -> Reason {
             sections_reason(SUBMODEL_TOO_DEEP, std::slice::from_ref(file))
                 .counted(MAX_SUBMODEL_DEPTH as u32)
         }
-    }
+        ModelError::StaleIdentification { .. } | ModelError::UnreachedIdentification { .. } => {
+            return None
+        }
+    };
+    Some(reason)
 }
 
 fn loop_members(files: &[String]) -> &[String] {
@@ -74,7 +78,8 @@ mod tests {
         .map(|source| {
             bake_model(source)
                 .err()
-                .map(|error| model_reason(&error).code().to_string())
+                .and_then(|error| model_reason(&error))
+                .map(|reason| reason.code().to_string())
         });
         assert_eq!(
             refused,
@@ -103,10 +108,10 @@ mod tests {
             "0 a model of nothing\n0 Author: me\n",
         ]
         .map(|source| {
-            bake_model(source).err().map(|error| {
-                let reason = model_reason(&error);
-                (reason.code().to_string(), reason.count())
-            })
+            bake_model(source)
+                .err()
+                .and_then(|error| model_reason(&error))
+                .map(|reason| (reason.code().to_string(), reason.count()))
         });
         assert_eq!(
             refused,
@@ -124,7 +129,9 @@ mod tests {
     #[test]
     fn submodels_that_include_each_other_are_named_in_the_order_they_loop() {
         let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE b.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n";
-        let reason = bake_model(source).err().map(|error| model_reason(&error));
+        let reason = bake_model(source)
+            .err()
+            .and_then(|error| model_reason(&error));
         let named: Option<Vec<&str>> = reason
             .as_ref()
             .map(|reason| reason.subjects().iter().filter_map(Subject::name).collect());

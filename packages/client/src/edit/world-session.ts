@@ -625,23 +625,26 @@ function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
 }
 
-function libraryFailureReason(code: ReasonCode, part: string): Reason {
+function libraryFailureReason(
+  code: ReasonCode,
+  part: string,
+  remedy: (typeof REMEDY)[keyof typeof REMEDY],
+): Reason {
   return {
     code,
     subjects: [{ kind: PART_SUBJECT, id: part, name: part }],
-    remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    remedies: [{ code: remedy, subjects: [] }],
   };
 }
 
 function failureReason(error: unknown, detail: string): Reason {
   if (error instanceof PartLibraryUnanswered) {
-    return libraryFailureReason(REASON.libraryUnanswered, error.part);
+    return libraryFailureReason(REASON.libraryUnanswered, error.part, REMEDY.tryAgain);
   }
   if (error instanceof PartLibraryUnserved) {
-    return libraryFailureReason(
-      error.busy ? REASON.libraryBusy : REASON.libraryUnserved,
-      error.part,
-    );
+    return error.busy
+      ? libraryFailureReason(REASON.libraryBusy, error.part, REMEDY.tryInAMinute)
+      : libraryFailureReason(REASON.libraryUnserved, error.part, REMEDY.tryAgain);
   }
   return importCause(error).cause ?? failedBecause(detail);
 }

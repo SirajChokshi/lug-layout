@@ -91,6 +91,10 @@ class RestCopyImporter implements IModelImporter {
     }
   }
 
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+  }
+
   importStudio(
     fileName: string,
     bytes: Uint8Array,

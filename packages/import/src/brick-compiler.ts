@@ -3,6 +3,7 @@ import { modelPartCells } from "@brr/catalog/model-part-cells";
 import type { BakeFaces } from "./bake-faces.ts";
 import {
   type AuthoredIdentification,
+  type RecordedIdentification,
   type CompilerCompile,
   type BakeShard,
   COMPILER_PROTOCOL,
@@ -67,12 +68,14 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly submodelNames: ReadonlyArray<string>;
   readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
 }
 
 export interface LibraryFiles {
@@ -125,6 +128,7 @@ export interface CompileOutput {
 export interface BakeInputs {
   readonly source: string;
   readonly drawn: Uint8Array;
+  readonly piece?: Uint8Array;
   readonly studPrimitives: ReadonlyArray<string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
   readonly translucentColors: ReadonlyArray<number>;
@@ -132,6 +136,7 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
 }
@@ -271,7 +276,7 @@ function answered(reply: Uint8Array): Response {
 }
 
 function bakeHeader(request: BakeRequest): CompilerRequest {
-  const { drawn: _drawn, source: _source, faces: _faces, ...rest } = request;
+  const { drawn: _drawn, source: _source, faces: _faces, piece: _piece, ...rest } = request;
   return { op: "bake", ...rest };
 }
 
@@ -279,6 +284,7 @@ function bakeSegments(request: BakeRequest): Segments {
   return {
     [SEGMENT.source]: utf8.encode(request.source),
     [SEGMENT.drawn]: request.drawn,
+    ...(request.piece === undefined ? {} : { [SEGMENT.piece]: request.piece }),
     ...(request.faces === undefined ? {} : faceSegments(request.faces)),
   };
 }
@@ -515,7 +521,13 @@ export class BrickCompiler {
 
   readModel(source: string, options: ModelBakeOptions = {}): ModelRead {
     const { header, body } = this.call(
-      { op: "readModel", omrAuthoringIdentification: options.omrAuthoringIdentification ?? false },
+      {
+        op: "readModel",
+        omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        ...(options.recordedIdentification === undefined
+          ? {}
+          : { recordedIdentification: options.recordedIdentification }),
+      },
       { [SEGMENT.source]: utf8.encode(source) },
     );
     const read = decodedOrThrow(
@@ -533,6 +545,7 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      submodelNames: read.submodelNames,
       lsynth: {
         labels: read.lsynth.map((group) => group.label),
         colors: read.lsynth.map((group) => group.color),
