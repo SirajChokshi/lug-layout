@@ -6526,8 +6526,8 @@ it("stands a set's minifig and a user's figure, each picked as a piece seated by
     reopened: placedRefs(reopened.editor),
   }).toEqual({
     inFileFrame: [
-      { placements: 1, reason: "Minifig 2 (2150-1.mpd): nothing to rest on" },
-      { placements: 1, reason: `Figure (1) (${MY_WAITING_FIGURES}): nothing to rest on` },
+      { placements: 1, reason: "Nothing here to rest on" },
+      { placements: 1, reason: "Nothing here to rest on" },
     ],
     onOwnSeat: [2, 3],
     refs: ["own", "own"],
