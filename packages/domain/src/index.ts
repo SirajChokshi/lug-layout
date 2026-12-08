@@ -623,6 +623,7 @@ export {
   type KernelJoin,
   type KernelProposals,
   type KernelRegion,
+  SOLVER_FAMILIES,
   type SolverFamily,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";

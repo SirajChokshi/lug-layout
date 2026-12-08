@@ -2,11 +2,11 @@ import {
   CandidatePoses,
   ConnectionSolver,
   MateReport,
+  SOLVER_FAMILIES,
   TrackEndFinder,
   type ModelConnectors,
 } from "@brr/domain";
 import { expect, it } from "vitest";
-import { SOLVER_FAMILIES } from "../connect/finders.ts";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";

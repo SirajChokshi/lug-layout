@@ -218,7 +218,6 @@ export interface LayoutExports {
   readonly brr_layout_envelope_outline: Call;
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_solver_new: Call;
-  readonly brr_layout_solver_drop: Call;
   readonly brr_layout_solver_classes: Call;
   readonly brr_layout_solver_load: Call;
   readonly brr_layout_solver_unload: Call;
@@ -330,7 +329,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_outline",
   "brr_layout_envelope_drop",
   "brr_layout_solver_new",
-  "brr_layout_solver_drop",
   "brr_layout_solver_classes",
   "brr_layout_solver_load",
   "brr_layout_solver_unload",
@@ -481,7 +479,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
     brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
     brr_layout_solver_new: take("brr_layout_solver_new"),
-    brr_layout_solver_drop: take("brr_layout_solver_drop"),
     brr_layout_solver_classes: take("brr_layout_solver_classes"),
     brr_layout_solver_load: take("brr_layout_solver_load"),
     brr_layout_solver_unload: take("brr_layout_solver_unload"),
@@ -565,6 +562,8 @@ export type PartLoad =
 export type Placing = "placed" | "unknown-part" | "placed-twice";
 
 export type SolverFamily = "studs" | "sparse";
+
+export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
 
 export interface KernelProposalProgress {
   finder: number;
@@ -1446,10 +1445,6 @@ export class LayoutKernel {
       words[at + f] = families[f] === "sparse" ? SOLVER_SPARSE : SOLVER_STUDS;
     }
     return this.solver(this.exports.brr_layout_solver_new(families.length));
-  }
-
-  solverDrop(handle: number): void {
-    this.exports.brr_layout_solver_drop(handle);
   }
 
   solverClasses(handle: number, tables: MateClassTables): void {

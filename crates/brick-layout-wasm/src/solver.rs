@@ -31,7 +31,7 @@ const REVISION_BITS: u32 = 0x7fff_ffff;
 
 #[derive(Default)]
 pub struct Solvers {
-    solvers: Vec<Option<ConnectionSolver>>,
+    solvers: Vec<ConnectionSolver>,
     connectors: Vec<SolverConnector>,
     placed: Vec<Placed>,
     staged: Vec<(LatticePose, u32)>,
@@ -40,9 +40,7 @@ pub struct Solvers {
 
 impl Solvers {
     fn get(&mut self, handle: u32) -> Option<&mut ConnectionSolver> {
-        self.solvers
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
+        self.solvers.get_mut(handle as usize)
     }
 }
 
@@ -153,23 +151,8 @@ impl State {
             });
         }
         let solvers = &mut self.solvers.solvers;
-        let solver = Some(ConnectionSolver::new(&kinds));
-        match solvers.iter().position(Option::is_none) {
-            Some(free) => {
-                solvers[free] = solver;
-                free as i32
-            }
-            None => {
-                solvers.push(solver);
-                (solvers.len() - 1) as i32
-            }
-        }
-    }
-
-    pub fn solver_drop(&mut self, handle: u32) {
-        if let Some(slot) = self.solvers.solvers.get_mut(handle as usize) {
-            *slot = None;
-        }
+        solvers.push(ConnectionSolver::new(&kinds));
+        (solvers.len() - 1) as i32
     }
 
     pub fn solver_classes(
@@ -224,7 +207,7 @@ impl State {
                 .iter()
                 .map(connector_of),
         );
-        let Some(solver) = solvers.get_mut(handle as usize).and_then(Option::as_mut) else {
+        let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN_SOLVER;
         };
         match solver.load(part, connectors, instance_start, transient) {
@@ -312,7 +295,7 @@ impl State {
             };
             placed.push(at);
         }
-        let Some(solver) = solvers.get_mut(handle as usize).and_then(Option::as_mut) else {
+        let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN_SOLVER;
         };
         match solver.withdraw(placed) {
@@ -460,7 +443,7 @@ impl State {
                 from.push((pose, votes));
             }
         }
-        let Some(solver) = solvers.get_mut(handle as usize).and_then(Option::as_mut) else {
+        let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN_SOLVER;
         };
         let staged = (staged >= 0).then_some(from.as_slice());
@@ -507,7 +490,7 @@ impl State {
         let Solvers {
             solvers, walked, ..
         } = &mut self.solvers;
-        let Some(solver) = solvers.get_mut(handle as usize).and_then(Option::as_mut) else {
+        let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN_SOLVER;
         };
         let finished = match solver.propose_from(aim.part, &window, &mut progress, budget, walked) {

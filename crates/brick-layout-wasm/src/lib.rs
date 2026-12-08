@@ -944,12 +944,6 @@ pub extern "C" fn brr_layout_solver_new(families: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_solver_drop(handle: u32) {
-    STATE.with_borrow_mut(|state| state.solver_drop(handle));
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_layout_solver_classes(
     handle: u32,
     classes: u32,

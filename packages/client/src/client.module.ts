@@ -14,7 +14,13 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
+import {
+  ConnectionSolver,
+  SOLVER_FAMILIES,
+  SnapMating,
+  SnapShapes,
+  TrackEndFinder,
+} from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -45,7 +51,6 @@ import { HotbarService } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
-import { SOLVER_FAMILIES } from "./connect/finders.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
