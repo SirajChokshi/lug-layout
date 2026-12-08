@@ -18,14 +18,15 @@ import {
   type Pose16,
 } from "@brr/math";
 import { joinTargets } from "./join-targets.ts";
-import type { TrackBlockView, TrackRefusal } from "./track-drag.ts";
+import type { TrackRefusal } from "./track-drag.ts";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
 export type ExtensionTurn = "straight" | "left" | "right";
 type PreferredKind = ExtensionTurn | "piece";
 
 export interface PieceFit {
   readonly joins: number | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
 }
 
 export type ExtensionChoice =
@@ -42,7 +43,7 @@ export type ExtensionJoin =
   | {
       readonly kind: "refused";
       readonly refusal: TrackRefusal;
-      readonly blocked: TrackBlockView | null;
+      readonly blocked: TrackBlock | null;
     };
 
 type SingleChoice = Extract<ExtensionChoice, { readonly kind: PreferredKind }>;
@@ -53,7 +54,7 @@ export interface ExtensionSite {
   endPoses(): ReadonlyArray<Pose16>;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
-  crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null;
+  crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null;
   pieceFit(from: number, move: TrackMove): PieceFit;
   pieceLabel(piece: TrackPieceDef): string;
   branchEnd(end: number): boolean;
@@ -69,7 +70,7 @@ interface ChoiceCounts {
   readonly straights: number;
   readonly curves: number;
   readonly joinsEnd: boolean;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
 }
 
 export interface TrackChoicePiece {
@@ -92,7 +93,7 @@ export interface InLineGap {
 export interface UnjoinedEndView {
   readonly studs: number;
   readonly refusal: TrackRefusal;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly inLine: InLineGap | null;
 }
 
@@ -396,7 +397,7 @@ export class TrackExtension {
       unjoined: focus.options.unjoined,
       fansOut:
         turns.length > 0 &&
-        turns.every((choice) => choice.blocked?.kind === "track") &&
+        turns.every((choice) => choice.blocked?.code === TRACK_REASON.crossesPiece) &&
         this.site.branchEnd(focus.from),
     };
   }
