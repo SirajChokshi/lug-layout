@@ -22,6 +22,9 @@ import {
   type PlacementTarget,
 } from "@brr/domain";
 import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   CompiledSource,
   ImportedTrack,
   ImportReport,
@@ -36,6 +39,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
+import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
   isCustomPartId,
@@ -238,6 +242,13 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements>;
+  offersPart(ref: string): boolean;
+  colorName(code: number): string;
   frameSource(file: ImportedFile): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
@@ -937,6 +948,26 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) throw new Error(STUDIO_LAYOUT_REFUSAL);
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.importer.blueBrickLayout(bytes.slice());
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.importer.blueBrickParts(bytes.slice(), targets);
+  }
+
+  offersPart(ref: string): boolean {
+    return this.slots.some((slot) => slot.group === ref);
+  }
+
+  colorName(code: number): string {
+    const color = this.bundleColors.find((entry) => entry.code === code);
+    return color ? colorDisplayName(color.name) : String(code);
   }
 
   async frameSource(file: ImportedFile): Promise<FrameSource> {

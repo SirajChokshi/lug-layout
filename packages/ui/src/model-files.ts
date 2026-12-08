@@ -2,6 +2,8 @@ import type { ChosenFile, IEditor, ImportedFiles } from "@brr/client";
 
 export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 
+export const BLUEBRICK_FILE_ACCEPT = ".bbm";
+
 function chosenFiles(files: Iterable<File>): ChosenFile[] {
   return [...files].map((file) => ({
     name: file.name,

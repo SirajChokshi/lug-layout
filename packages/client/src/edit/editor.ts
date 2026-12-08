@@ -47,6 +47,9 @@ import {
   type ConsistPose,
   type CoupledVehicle,
   type ConsistRef,
+  modelEnd,
+  type DocumentChange,
+  type NoteBody,
   type ConsistRequest,
   consistMembers,
   consistOf,
@@ -130,6 +133,7 @@ import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
+  QUARTER_TURN_16,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
@@ -141,7 +145,6 @@ import {
   isStudLatticeLdu,
   offStudLatticeLdu,
   normalizeHeading16,
-  QUARTER_TURN_16,
   composePose16,
   pose16Equals,
   zeta16FloorStuds,
@@ -191,7 +194,25 @@ import {
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
-import type { AuthoredPlacement, ImportReport, LayoutPart, StudioReport } from "@brr/import";
+import type {
+  AuthoredPlacement,
+  BlueBrickLayout,
+  BlueBrickNotes,
+  ImportReport,
+  LayoutPart,
+  StudioReport,
+} from "@brr/import";
+import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
+import type { NoteRecordV2 } from "@brr/schema/world";
+import { libraryPartBytes } from "../catalog/library-part-file.ts";
+import {
+  blueBrickLayers,
+  blueBrickReport,
+  brickKey,
+  framedPlan,
+  relayeredNotes,
+  type BlueBrickLeftOut,
+} from "./bluebrick-import.ts";
 import {
   BASE_LAYER_ID,
   LABEL_MAX_LENGTH,
@@ -499,6 +520,7 @@ import {
   latticeCentre,
   nearestStud,
   nearestStudAt,
+  noteTranslated,
   pieceTranslated,
   pieceTurnedAbout,
   pointTurnedAbout,
@@ -1212,6 +1234,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
+  importBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -1816,6 +1839,32 @@ interface GroupEdit extends ModelCheck {
   readonly pieces: ReadonlyArray<PieceMember>;
   readonly trains: ReadonlyArray<RidingTrain>;
   readonly block: RefusedClick | null;
+  readonly landing: HeldLanding | null;
+}
+
+interface RulerAnchor {
+  readonly note: number;
+  readonly end: "from" | "to";
+  readonly member: number;
+}
+
+interface HeldLanding {
+  readonly layers: Pick<BlueBrickNotes, "layers" | "layerIds">;
+  readonly modelLayers: ReadonlyArray<number>;
+  readonly pieceLayers: ReadonlyArray<number>;
+  readonly notes: ReadonlyArray<NoteRecordV2>;
+  readonly anchors: ReadonlyArray<RulerAnchor>;
+}
+
+interface LandedDocument {
+  readonly document: DocumentChange;
+  readonly modelLayers: ReadonlyArray<number>;
+  readonly pieceLayers: ReadonlyArray<number>;
+}
+
+interface BlueBrickTarget {
+  readonly refId: number;
+  readonly placeable: Placeable;
 }
 
 interface TrackSkip {
@@ -1992,6 +2041,8 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
+const ZETA16_X = 0;
+const ZETA16_Z = QUARTER_TURN_16;
 const NO_JOINTS_TO_KEEP = 0;
 const TABLE_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
@@ -2314,6 +2365,15 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
+const HELD_NOTES_DONT_TURN =
+  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
+
+interface HeldRefusal {
+  readonly reason: string | null;
+  readonly cause: Reason | null;
+}
+
+const HELD_NOTES_REFUSAL: HeldRefusal = { reason: HELD_NOTES_DONT_TURN, cause: null };
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -4782,6 +4842,7 @@ export class Editor implements IEditor, IEditedWorld {
       placedRoads: this.roadsWithout(exempt),
       block: this.replacedTrackBlock(copy),
       trackSkip: this.trackSkip(NO_PIECES, exempt),
+      landing: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -5858,6 +5919,196 @@ export class Editor implements IEditor, IEditedWorld {
       kitName: null,
       ...(omitted.length === 0 ? {} : { leftOut: { layout, pieces: omitted } }),
     });
+  }
+
+  async importBlueBrickFile(file: ModelFileInput): Promise<boolean> {
+    if (this.state.readOnly) return false;
+    const shown = {
+      file: file.name,
+      item: null,
+      report: null,
+      studio: null,
+      offLattice: NO_OFF_LATTICE_PARTS,
+      restTie: null,
+    } as const;
+    this.update({ modelImport: { ...shown, status: "importing", reason: null } });
+    const held = await this.blueBrickHold(file).catch(errorText);
+    if (typeof held === "string") {
+      this.update({ modelImport: { ...shown, status: "refused", reason: held } });
+      return false;
+    }
+    this.update({ modelImport: { ...shown, status: "held", reason: held.reason } });
+    this.chooseItem(null);
+    for (const { placeable } of held.group.models) this.requestMeshes(placeable);
+    this.holdGroup(held.group);
+    return true;
+  }
+
+  private async blueBrickHold(
+    file: ModelFileInput,
+  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
+    const layout = await this.catalog.blueBrickLayout(file.bytes);
+    const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
+    for (const { entry } of layout.parts) {
+      if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
+    }
+    const leftOut: BlueBrickLeftOut[] = layout.mapping.flatMap(({ outcome }, entry) =>
+      outcome.kind === "part" || outcome.kind === "model" ? [] : [{ kind: "unmapped", entry }],
+    );
+    const placing: Array<{ readonly brick: BlueBrickBrickRef; readonly target: BlueBrickTarget }> =
+      [];
+    for (const { brick, entry } of layout.parts) {
+      const target = targets.get(entry);
+      if (!target) continue;
+      if ("placeable" in target) placing.push({ brick, target });
+      else leftOut.push(target);
+    }
+    const placed = await this.catalog.blueBrickParts(
+      file.bytes,
+      placing.map(({ brick, target }) => ({ brick, plan: framedPlan(target.placeable) })),
+    );
+    const entryOf = new Map(layout.parts.map(({ brick, entry }) => [brickKey(brick), entry]));
+    for (const issue of placed.issues) {
+      const entry =
+        issue.kind === "notQuarterTurn" ? entryOf.get(brickKey(issue.brick)) : undefined;
+      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry });
+    }
+    const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
+    const active = this.layers.activeLayer();
+    const models: ModelMember[] = [];
+    const modelLayers: number[] = [];
+    const memberOf = new Map<string, number>();
+    for (const { brick, x, z, rot } of placed.placements) {
+      const target = targetOf.get(brickKey(brick));
+      if (!target) continue;
+      memberOf.set(brickKey(brick), models.length);
+      models.push({
+        model: null,
+        placeable: target.placeable,
+        pose: {
+          refId: target.refId,
+          colorId: target.placeable.worldColor,
+          x,
+          z,
+          yPlates: RESTS_ON_TABLE_Y_PLATES,
+          rot,
+          layer: active,
+          group: null,
+        },
+        component: WHOLE_GROUP_COMPONENT,
+      });
+      modelLayers.push(brick.layer);
+    }
+    const { pieces, pieceLayers } = this.blueBrickPieces(layout, active, leftOut);
+    if (models.length + pieces.length === 0) throw new Error(NOTHING_DRAWN);
+    const anchors: RulerAnchor[] = [];
+    let unattached = 0;
+    for (const issue of layout.notes.issues) {
+      if (issue.kind !== "detached") continue;
+      const member = memberOf.get(brickKey(issue.brick));
+      if (member === undefined) unattached++;
+      else anchors.push({ note: issue.note, end: issue.end, member });
+    }
+    const boxes = this.placedBoxes(pieces, {
+      modelPoses: models.map(({ pose }) => pose),
+      piecePoses: pieces.map(({ pose }) => pose),
+    });
+    const pivot = latticeCentre(unionBox(boxes));
+    const landing = {
+      layers: layout.notes,
+      modelLayers,
+      pieceLayers,
+      notes: layout.notes.notes,
+      anchors,
+    };
+    return {
+      group: {
+        kind: "paste",
+        ...this.pasteEdit(models, pieces),
+        landing,
+        frameModel: models.length > 0 ? 0 : null,
+        frame: models[0]?.pose ?? WORLD_FRAME,
+        grabX: pivot.x,
+        grabZ: pivot.z,
+        grabYPlates: lowestYPlates(models),
+        placement: null,
+        kitName: null,
+      },
+      reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
+    };
+  }
+
+  private blueBrickPieces(
+    layout: BlueBrickLayout,
+    layer: number,
+    leftOut: BlueBrickLeftOut[],
+  ): { readonly pieces: PieceMember[]; readonly pieceLayers: number[] } {
+    const pieces: PieceMember[] = [];
+    const pieceLayers: number[] = [];
+    const laid = layout.track.flatMap((component) => component.pieces);
+    if (laid.length === 0) return { pieces, pieceLayers };
+    const drawing = this.trackWorld.drawing();
+    if (drawing === null) throw new Error("the map has track, but no track catalog is loaded");
+    for (const piece of laid) {
+      const outcome = layout.mapping[piece.entry]?.outcome;
+      if (outcome?.kind !== "part") {
+        throw new Error(`the map's track brick ${piece.brick.brick} maps to no part`);
+      }
+      const brush = drawing.brushColor(piece.catalogIndex, outcome.color);
+      if (!brush.offered) {
+        const colorName = this.catalog.colorName(outcome.color);
+        leftOut.push({ kind: "colorNotOffered", entry: piece.entry, colorName });
+        continue;
+      }
+      pieces.push({
+        index: null,
+        piece: piece.catalogIndex,
+        pose: piece.placement,
+        yPlates: RESTS_ON_TABLE_Y_PLATES,
+        rise: 0,
+        layer,
+        group: null,
+        color: brush.color,
+      });
+      pieceLayers.push(piece.brick.layer);
+    }
+    return { pieces, pieceLayers };
+  }
+
+  private async catalogTarget(refId: number): Promise<BlueBrickTarget> {
+    const placeable = await this.catalog.load(refId);
+    await this.connectorTables.load(placeable);
+    return { refId, placeable };
+  }
+
+  private async blueBrickTarget(
+    layout: BlueBrickLayout,
+    entry: number,
+  ): Promise<BlueBrickTarget | BlueBrickLeftOut> {
+    const outcome = layout.mapping[entry]?.outcome;
+    if (outcome?.kind === "model") {
+      const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
+      if (refId === null) throw new Error(`OMR set ${outcome.model} isn't in the catalog`);
+      return this.catalogTarget(refId);
+    }
+    if (outcome?.kind !== "part") return { kind: "unmapped", entry };
+    const ref = `ldraw:${outcome.part}`;
+    const palette = this.catalog.resolveRef(ref, outcome.color);
+    if (palette) return this.catalogTarget(palette.refId);
+    const colorName = this.catalog.colorName(outcome.color);
+    if (this.catalog.offersPart(ref)) return { kind: "colorNotOffered", entry, colorName };
+    const added = await this.session.addModelFile(
+      {
+        name: `${outcome.part} in ${colorName}.ldr`,
+        bytes: libraryPartBytes(outcome.part, outcome.color),
+      },
+      "quiet",
+    );
+    if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
+    await this.studsLanding.get(added.item);
+    const refId = this.catalog.itemRefId(added.item);
+    if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
+    return { refId, placeable: this.placeableAt(refId) };
   }
 
   private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
@@ -9727,7 +9978,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);
     if (edit.event) this.events.restore(edit.event.after);
-    if (edit.layers) this.layers.restore(edit.layers.after);
     if (edit.groups) this.regroupShown(edit.groups);
     if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
     const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
@@ -9759,6 +10009,7 @@ export class Editor implements IEditor, IEditedWorld {
     const circuitsBefore = trackChanged ? this.trackWorld.closedCircuits() : 0;
     const track = this.applyTrackChange(edit.track);
     const closedLoop = trackChanged && this.trackWorld.closedCircuits() > circuitsBefore;
+    if (edit.layers) this.layers.restore(edit.layers.after);
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
     if (worldChanged) this.session.placementsEdited(edit);
@@ -9817,6 +10068,7 @@ export class Editor implements IEditor, IEditedWorld {
       lastFill: null,
     });
     this.repaintTrackPreview();
+    if (edit.layers && !documentOnly) this.followSelection(edit.track);
     if (edit.layers) this.layersChanged();
     if (edit.groups && documentOnly)
       this.select(this.selection.members, this.selection.rememberedPivot);
@@ -12107,6 +12359,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnHeld(held: HeldGroup, direction: TurnDirection): void {
+    if (held.landing !== null && held.landing.notes.length > 0) {
+      const cursor = this.cursorShift(held);
+      const shown = this.state.gesture;
+      const trackJoins = shown?.kind === "move" || shown?.kind === "paste" ? shown.trackJoins : 0;
+      const view = this.heldGroupView(held, held.placement, cursor, trackJoins, HELD_NOTES_REFUSAL);
+      this.update({ gesture: view });
+      return;
+    }
     const pivot = { x: nearestStud(held.grabX), z: nearestStud(held.grabZ) };
     const models = held.models.map((member) => ({
       ...member,
@@ -12800,6 +13060,10 @@ export class Editor implements IEditor, IEditedWorld {
     placement: GroupPlacement | null,
     cursor: { readonly dx: number; readonly dz: number },
     trackJoins: number,
+    refusal: HeldRefusal = {
+      reason: placement?.refusal?.reason ?? null,
+      cause: placement?.refusal?.cause ?? null,
+    },
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
     return {
@@ -12808,8 +13072,8 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: held.pieces.length,
       trains: held.trains.length,
       ...this.heldShift(held, placement, cursor),
-      refusal: placement?.refusal?.reason ?? null,
-      cause: placement?.refusal?.cause ?? null,
+      refusal: refusal.reason,
+      cause: refusal.cause,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
       placement: queried ? this.query.placement : null,
@@ -13037,6 +13301,7 @@ export class Editor implements IEditor, IEditedWorld {
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
       trackSkip: this.trackSkip(pieces, exempt),
+      landing: null,
       trains: riding.trains,
       riding: new Set(riding.trains.map((train) => train.handle)),
     };
@@ -13360,6 +13625,7 @@ export class Editor implements IEditor, IEditedWorld {
     pieces: ReadonlyArray<PieceMember>,
     targets: ReadonlyArray<Pose16> | null,
     newGroup: number | null = null,
+    newLayers: ReadonlyArray<number> | null = null,
   ): TrackChange {
     const track = this.trackWorld.drawing();
     if (!track || pieces.length === 0) return NO_TRACK_CHANGE;
@@ -13371,7 +13637,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (index !== null) lift.push(track.laidPiece(index));
       const pose = targets?.[member];
       if (!pose) return;
-      const tags = index === null ? { layer: active, group: newGroup } : { layer, group };
+      const newLayer = newLayers?.[member] ?? active;
+      const tags = index === null ? { layer: newLayer, group: newGroup } : { layer, group };
       lay.push({ index: index ?? appended++, piece, pose, yPlates, rise, color, ...tags });
     });
     return { lift: lift.toSorted(byIndex), lay: lay.toSorted(byIndex) };
@@ -13394,6 +13661,7 @@ export class Editor implements IEditor, IEditedWorld {
       placedRoads: this.roadsWithout(NO_MODELS),
       block: this.seatsBlock(pieces, NO_MODELS),
       trackSkip: this.trackSkip(pieces, NO_MODELS),
+      landing: null,
       trains: [],
       riding: NO_RIDING_TRAINS,
     };
@@ -13450,6 +13718,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
+    if (edit.landing !== null) return null;
     const added = edit.models.find(isNewMember);
     const addsPiece = edit.pieces.some(isNewPiece);
     if (!added && !addsPiece) return null;
@@ -13898,6 +14167,8 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const child = this.selection.child;
+    const landed =
+      edit.landing === null ? null : this.landedDocument(edit, edit.landing, placement);
     const leftOutChange =
       leftOut.length === 0 ? null : { before: this.leftOut, after: [...this.leftOut, ...leftOut] };
     const grouping = kitName === null ? null : this.newGroup(kitName);
@@ -13909,15 +14180,30 @@ export class Editor implements IEditor, IEditedWorld {
     const moves: PlacementRequest[] = edit.models.map((member, index) => {
       const to = placement.modelPoses[index];
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
-      return member.model
-        ? { placement: member.model.placement, to }
-        : { placement: null, to: this.asNewPlacement(to, group) };
+      if (member.model) return { placement: member.model.placement, to };
+      const layer = landed?.modelLayers[index];
+      const tagged = this.asNewPlacement(to, group);
+      return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
     const requests = [...lifts, ...moves];
-    const change = this.trackChange(edit.pieces, placement.piecePoses, group);
+    const change = this.trackChange(
+      edit.pieces,
+      placement.piecePoses,
+      group,
+      landed?.pieceLayers ?? null,
+    );
     const consists = this.ridingRequests(edit, placement);
     const view = this.show(
-      this.history.commit(kind, requests, change, null, grouping, leftOutChange, consists),
+      this.history.commit(
+        kind,
+        requests,
+        change,
+        null,
+        grouping,
+        leftOutChange,
+        consists,
+        landed?.document ?? null,
+      ),
       eventTimeMs,
     );
     const [moved, other] = view.added;
@@ -13929,6 +14215,77 @@ export class Editor implements IEditor, IEditedWorld {
       selected && ref.handle ? [ref.handle] : [],
     );
     this.select(restoredMembers(view.added, change, selectedTrains), pivot);
+  }
+
+  private landedDocument(
+    edit: GroupEdit,
+    landing: HeldLanding,
+    placement: GroupTargets,
+  ): LandedDocument {
+    const before = this.layers.table();
+    const made = blueBrickLayers(before, landing.layers);
+    if (!made.ok) throw new Error(`the map's layers can't be added: ${issueText(made.issues)}`);
+    const { table, ids } = made.value;
+    const layerOf = (blueBrickLayer: number): number => {
+      const id = ids[blueBrickLayer];
+      if (id === null || id === undefined) {
+        throw new Error(`BlueBrick layer ${blueBrickLayer} has no layer in this world`);
+      }
+      return id;
+    };
+    const { dx, dz } = this.landingShift(edit, placement);
+    const refs = this.catalog.refs();
+    const shifted = relayeredNotes(
+      { notes: landing.notes, layerIds: landing.layers.layerIds },
+      ids,
+    ).map((note) => noteTranslated(note, dx, dz));
+    const anchored = shifted.map((body, index): NoteBody => {
+      if (body.kind !== "ruler") return body;
+      let ruler = body;
+      for (const anchor of landing.anchors) {
+        if (anchor.note !== index) continue;
+        const pose = placement.modelPoses[anchor.member];
+        const ref = pose ? refs[pose.refId] : undefined;
+        const end = ruler[anchor.end];
+        if (!pose || ref === undefined || end.on !== "point") continue;
+        const record = {
+          ref,
+          color: pose.colorId,
+          x: pose.x,
+          z: pose.z,
+          yPlates: pose.yPlates,
+          rot: pose.rot,
+        };
+        ruler = { ...ruler, [anchor.end]: modelEnd(record, end) };
+      }
+      return ruler;
+    });
+    const notes = this.annotations.landing(anchored, table, placement.modelPoses);
+    if (!notes.ok) throw new Error(`the map's notes can't be added: ${issueText(notes.issues)}`);
+    const created = table.layers.find((layer) => before.layer(layer.id) === undefined);
+    return {
+      document: {
+        notes: anchored.length === 0 ? null : notes.value,
+        layers: created ? { action: "create", layer: created.id, before, after: table } : null,
+      },
+      modelLayers: landing.modelLayers.map(layerOf),
+      pieceLayers: landing.pieceLayers.map(layerOf),
+    };
+  }
+
+  private landingShift(
+    edit: GroupEdit,
+    placement: GroupTargets,
+  ): { readonly dx: number; readonly dz: number } {
+    const member = edit.models[0];
+    const target = placement.modelPoses[0];
+    if (member && target) return { dx: target.x - member.pose.x, dz: target.z - member.pose.z };
+    const piece = edit.pieces[0];
+    const moved = placement.piecePoses[0];
+    if (!piece || !moved) return NO_OFFSET;
+    const along = (axis: number): number =>
+      Number((moved.position[axis] ?? 0n) - (piece.pose.position[axis] ?? 0n)) * STUD_LDU;
+    return { dx: along(ZETA16_X), dz: along(ZETA16_Z) };
   }
 
   private newGroup(name: string): GroupTableChange {
