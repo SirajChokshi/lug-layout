@@ -1,6 +1,7 @@
 {
   "reply": {
     "authoredIdentification": {
+      "carried": {"onto":[1],"part":[2],"via":[2]},
       "excludedRotated": {"line":[2],"lineKind":["instance"]},
       "excludedTrack": {"line":[3],"lineKind":["instance"]},
       "rows": {
@@ -12,7 +13,7 @@
         "printed": ["-20.25"],
         "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 5
+      "ruleVersion": 6
     },
     "blobs": {
       "instanceColor": [20,20],
@@ -44,7 +45,12 @@
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
     "request": {
       "authoredPoseParts": ["74746"],
-      "keptAuthored": {"axis":[2],"line":[1],"lineKind":["placement"]},
+      "keptAuthored": {
+        "axis": [2],
+        "carried": {"onto":[1],"part":[2],"via":[2]},
+        "line": [1],
+        "lineKind": ["placement"]
+      },
       "omrAuthoringIdentification": true,
       "op": "readModel"
     },

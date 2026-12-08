@@ -19,7 +19,7 @@ use brick_solid::seat::{RefusedSeat, StudIntrusion};
 use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
-use crate::request::{KeptAuthored, Range};
+use crate::request::{CarriedParts, KeptAuthored, Range};
 
 pub type Blobs = BTreeMap<&'static str, Range>;
 
@@ -40,6 +40,7 @@ pub struct AuthoredIdentification {
     rows: AuthoredRows,
     excluded_rotated: AuthoredLines,
     excluded_track: AuthoredLines,
+    carried: CarriedParts,
 }
 
 #[derive(Serialize)]
@@ -107,6 +108,11 @@ impl From<AuthoredColumns> for AuthoredIdentification {
             excluded_track: AuthoredLines {
                 line: columns.excluded_track_line,
                 line_kind: columns.excluded_track_line_kind,
+            },
+            carried: CarriedParts {
+                part: columns.carried_part,
+                via: columns.carried_via,
+                onto: columns.carried_onto,
             },
         }
     }

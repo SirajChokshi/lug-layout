@@ -152,15 +152,16 @@ impl Session {
                 kept_authored,
             } => read_model(
                 &request.text(wire::segment::SOURCE)?,
-                BakeOptions {
-                    omr_authoring_identification: *omr_authoring_identification,
-                    authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
-                    kept_authored: kept_authored
-                        .as_ref()
-                        .map(KeptAuthored::coordinates)
-                        .transpose()?
-                        .unwrap_or_default(),
-                },
+                kept_authored
+                    .as_ref()
+                    .map(KeptAuthored::joints)
+                    .transpose()?
+                    .unwrap_or_default()
+                    .options(&BakeOptions {
+                        omr_authoring_identification: *omr_authoring_identification,
+                        authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
+                        ..BakeOptions::default()
+                    }),
                 body,
             ),
             #[cfg(feature = "studio")]
@@ -316,36 +317,30 @@ impl Session {
                         mask.iter().filter(|&&drawn| drawn != 0).count(),
                     )?)
                 };
-                let given = BakeOptions {
+                let identification = BakeOptions {
                     omr_authoring_identification: *omr_authoring_identification,
                     authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
-                    kept_authored: kept_authored
-                        .as_ref()
-                        .map(KeptAuthored::coordinates)
-                        .transpose()?
-                        .unwrap_or_default(),
+                    ..BakeOptions::default()
                 };
-                let kept_coordinates = match (kept_authored, &faces) {
+                let given = kept_authored
+                    .as_ref()
+                    .map(KeptAuthored::joints)
+                    .transpose()?
+                    .unwrap_or_default();
+                let kept_joints = match (kept_authored, &faces) {
                     (None, Some(faces)) => keep_authored_joints(
                         &source,
-                        &given,
+                        &identification,
                         &mask.iter().map(|&drawn| drawn != 0).collect::<Vec<_>>(),
                         &faces.of_instances(),
                     )
                     .map_err(|e| e.to_string())?,
-                    _ => given.kept_authored.clone(),
+                    _ => given,
                 };
                 let Drawn {
                     instances: drawn,
                     framed_by_origin,
-                } = drawn_instances(
-                    &source,
-                    mask,
-                    BakeOptions {
-                        kept_authored: kept_coordinates.clone(),
-                        ..given
-                    },
-                )?;
+                } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
                 let inputs = BakeInputs {
                     stud_primitives,
                     unofficial_allowlist,
@@ -379,7 +374,7 @@ impl Session {
                         ..
                     } = &mut reply
                     {
-                        *reported = Some(KeptAuthored::from(&kept_coordinates));
+                        *reported = Some(KeptAuthored::from(&kept_joints));
                     }
                 }
                 if *keep_parts {

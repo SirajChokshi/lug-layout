@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::VehiclesError;
-use brick_compile::vehicle::{parts_join, Bogie, Vehicle, VehicleError};
+use brick_compile::vehicle::{face_reach, parts_join, Bogie, PartFace, Vehicle, VehicleError};
 use brick_ldraw::model::{bake_model, BakedModel};
 use running_gear::Pipeline;
 
@@ -860,7 +860,7 @@ const MY_HINGED_ROOF: &str = "0 FILE my-hinged-roof.ldr
 ";
 
 #[test]
-fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_even_though_its_turned_partner_stays_as_authored(
+fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_and_its_turned_partner_is_carried_with_it(
 ) {
     let pipeline = Pipeline::new();
     let identified = pipeline.identified_model(MY_HINGED_ROOF);
@@ -868,6 +868,95 @@ fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_even_though_its_tur
     assert_eq!(translation(&identified, 0), [740.0, 712.0, 290.0]);
     assert!(joined(&pipeline, &identified, 0, 2));
     assert!(joined(&pipeline, &identified, 0, 3));
+    assert!(joined(&pipeline, &identified, 0, 1));
+}
+
+const MY_STACK_IN_A_SUBMODEL: &str = "0 FILE my-stack.ldr
+0 !LDRAW_ORG Model
+1 4 0.12 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 0.42 -24 0 1 0 0 0 1 0 0 0 1 my-top.ldr
+0 FILE my-top.ldr
+0 !LDRAW_ORG Model
+1 1 -0.30 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+";
+
+#[test]
+fn a_brick_in_a_sub_model_placed_past_the_dust_bound_is_carried_onto_the_brick_it_stands_on() {
+    let identified = keeps_the_joint(MY_STACK_IN_A_SUBMODEL, 1, 0);
+
+    assert_eq!(translation(&identified, 0)[0], 0.0);
+    assert_eq!(translation(&identified, 1)[0], 0.0);
+}
+
+fn authored_joints_the_identification_breaks(text: &str) -> Vec<(String, String)> {
+    let pipeline = Pipeline::new();
+    let authored = bake_model(text).expect("the model reads");
+    let identified = pipeline.identified_model(text);
+    let faces: Vec<Vec<PartFace>> = pipeline
+        .drawn_faces(&authored.instances)
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect();
+    let reach: Vec<Option<[[f64; 3]; 2]>> = authored
+        .instances
+        .iter()
+        .zip(&faces)
+        .map(|(instance, part_faces)| {
+            part_faces.iter().fold(None, |found, face| {
+                let origin = instance
+                    .matrix
+                    .apply(face.origin.map(|steps| f64::from(steps) / 16.0));
+                let pad = face_reach(face) + 1.0;
+                let [low, high] = [origin.map(|v| v - pad), origin.map(|v| v + pad)];
+                Some(found.map_or([low, high], |[min, max]: [[f64; 3]; 2]| {
+                    [
+                        std::array::from_fn(|axis| min[axis].min(low[axis])),
+                        std::array::from_fn(|axis| max[axis].max(high[axis])),
+                    ]
+                }))
+            })
+        })
+        .collect();
+    let joined = |model: &BakedModel, a: usize, b: usize| {
+        let [x, y] = [a, b].map(|at| &model.instances[at]);
+        parts_join(x, &faces[a], y, &faces[b]) || parts_join(y, &faces[b], x, &faces[a])
+    };
+    let offset = |model: &BakedModel, a: usize, b: usize| {
+        let [from, to] = [a, b].map(|at| translation(model, at));
+        [0, 1, 2].map(|axis| to[axis] - from[axis])
+    };
+    let mut broken = Vec::new();
+    for a in 0..reach.len() {
+        for b in a + 1..reach.len() {
+            let (Some([low, high]), Some([other_low, other_high])) = (reach[a], reach[b]) else {
+                continue;
+            };
+            let near =
+                (0..3).all(|axis| low[axis] <= other_high[axis] && other_low[axis] <= high[axis]);
+            if near
+                && offset(&identified, a, b) != offset(&authored, a, b)
+                && joined(&authored, a, b)
+                && !joined(&identified, a, b)
+            {
+                broken.push((
+                    authored.instances[a].part.clone(),
+                    authored.instances[b].part.clone(),
+                ));
+            }
+        }
+    }
+    broken
+}
+
+#[test]
+fn official_sets_keep_every_joint_their_files_make_through_the_identification() {
+    for set in ["10218-1.mpd", "10025-1_Baggage-Car.mpd"] {
+        assert_eq!(
+            authored_joints_the_identification_breaks(&omr(set)),
+            Vec::<(String, String)>::new(),
+            "{set}"
+        );
+    }
 }
 
 const MY_FIGURE: &str = "0 FILE my-figure.ldr

@@ -1891,18 +1891,45 @@ const CompilerAuthoredLines = v.pipe(
   v.check((lines) => authoredLinesAgree(lines), AUTHORED_LINES_DISAGREE),
 );
 
+const carriedPartsEntries = { part: v.array(Count), via: v.array(Count), onto: v.array(Count) };
+const CARRIED_PARTS_DISAGREE = "carried part columns must have equal lengths";
+
+interface CarriedPartColumns {
+  readonly part: ReadonlyArray<number>;
+  readonly via: ReadonlyArray<number>;
+  readonly onto: ReadonlyArray<number>;
+}
+
+function carriedPartsAgree({ part, via, onto }: CarriedPartColumns): boolean {
+  return via.length === part.length && onto.length === part.length;
+}
+
+const CARRIED_PARTS_DESCRIPTION =
+  "parts the OMR authoring identification carries onto an authored partner: each row is a part, translated with the rest of its group so that the group's via part keeps its authored offset from onto, a part of the group it joins where the file puts them; groups follow each other in the order they are carried";
+const CarriedParts = v.pipe(
+  v.object(carriedPartsEntries),
+  v.check((carried) => carriedPartsAgree(carried), CARRIED_PARTS_DISAGREE),
+  v.description(CARRIED_PARTS_DESCRIPTION),
+);
+const CompilerCarriedParts = v.pipe(
+  v.strictObject(carriedPartsEntries),
+  v.check((carried) => carriedPartsAgree(carried), CARRIED_PARTS_DISAGREE),
+  v.description(CARRIED_PARTS_DESCRIPTION),
+);
+
 const KEPT_AUTHORED_DISAGREE = "kept authored columns must have equal lengths";
 export const KeptAuthored = v.pipe(
   v.strictObject({
     ...authoredLinesEntries,
     axis: v.array(v.picklist(AUTHORED_AXES)),
+    carried: CompilerCarriedParts,
   }),
   v.check(
     (kept) => kept.line.length === kept.lineKind.length && kept.line.length === kept.axis.length,
     KEPT_AUTHORED_DISAGREE,
   ),
   v.description(
-    "coordinates the OMR authoring identification keeps as authored: exact prints (exact sixteenths and one-decimal prints) whose move would break a joint that holds where the file puts its parts or under the dust-only identification, and the moves of a part that would leave a partner that does not move, where holding them breaks no joint the dust-only identification makes: each line (by kind and index, as in authoredIdentification) and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame",
+    "what the OMR authoring identification does to keep the joints the file makes: the coordinates it keeps as authored (exact prints whose move would break a joint that holds where the file puts its parts or under the dust-only identification, and the moves of a part that would leave a partner that does not move, where holding them breaks no joint the dust-only identification makes), each line by kind and index as in authoredIdentification and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame; and the parts it carries onto an authored partner (carried)",
   ),
 );
 export type KeptAuthored = v.InferOutput<typeof KeptAuthored>;
@@ -1964,6 +1991,7 @@ export const AuthoredIdentification = v.object({
   ruleVersion: AuthoredRuleVersion,
   rows: AuthoredRows,
   excludedRotated: AuthoredLines,
+  carried: v.optional(CarriedParts),
 });
 export type AuthoredIdentification = v.InferOutput<typeof AuthoredIdentification>;
 const CompilerAuthoredIdentification = v.strictObject({
@@ -1971,7 +1999,17 @@ const CompilerAuthoredIdentification = v.strictObject({
   rows: CompilerAuthoredRows,
   excludedRotated: CompilerAuthoredLines,
   excludedTrack: CompilerAuthoredLines,
+  carried: CompilerCarriedParts,
 });
+
+function carriedPartsFit(carried: CarriedPartColumns | undefined, instanceCount: number): boolean {
+  return (
+    carried === undefined ||
+    [carried.part, carried.via, carried.onto].every((column) =>
+      column.every((instance) => instance < instanceCount),
+    )
+  );
+}
 
 export function authoredLinesFit(
   lines: AuthoredLines,
@@ -2442,9 +2480,10 @@ export const ModelFile = v.pipe(
   v.check(
     ({ instances, submodels, authoredIdentification }) =>
       authoredIdentification === undefined ||
-      [authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
+      ([authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
         authoredLinesFit(lines, instances.part.length, submodels.parent.length),
-      ),
+      ) &&
+        carriedPartsFit(authoredIdentification.carried, instances.part.length)),
     "authored identification names an instance or placement the model doesn't have",
   ),
   v.check(

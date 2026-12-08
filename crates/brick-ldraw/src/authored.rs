@@ -2,7 +2,7 @@ use crate::ldraw::PrintedDecimal;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-pub const AUTHORED_RULE_VERSION: u32 = 5;
+pub const AUTHORED_RULE_VERSION: u32 = 6;
 
 const DUST_RESIDUAL_TENTHS: i128 = 3;
 const TENTHS_PER_LDU: i128 = 10;

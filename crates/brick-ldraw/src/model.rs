@@ -24,6 +24,14 @@ pub struct BakeOptions {
     pub omr_authoring_identification: bool,
     pub authored_pose_parts: BTreeSet<String>,
     pub kept_authored: BTreeSet<AuthoredCoordinate>,
+    pub carried: Vec<Carry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carry {
+    pub parts: Vec<usize>,
+    pub via: usize,
+    pub onto: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -109,6 +117,7 @@ pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
     pub excluded_track: Vec<(AuthoredLineKind, usize)>,
+    pub carried: Vec<Carry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,6 +133,9 @@ pub struct AuthoredColumns {
     pub excluded_line_kind: Vec<&'static str>,
     pub excluded_track_line: Vec<usize>,
     pub excluded_track_line_kind: Vec<&'static str>,
+    pub carried_part: Vec<usize>,
+    pub carried_via: Vec<usize>,
+    pub carried_onto: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +217,17 @@ impl AuthoredIdentification {
                 columns.excluded_track_line_kind.push(kind.name());
             }
         }
+        for carry in &self.carried {
+            let (Some(via), Some(onto)) = (drawn_instance(carry.via), drawn_instance(carry.onto))
+            else {
+                continue;
+            };
+            for part in carry.parts.iter().filter_map(|&part| drawn_instance(part)) {
+                columns.carried_part.push(part);
+                columns.carried_via.push(via);
+                columns.carried_onto.push(onto);
+            }
+        }
         columns
     }
 }
@@ -255,6 +278,7 @@ pub enum ModelError {
     Empty,
     SubmodelLoop { files: Vec<String> },
     SubmodelTooDeep { file: String },
+    CarriedInstanceMissing { instance: usize, instances: usize },
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -286,6 +310,13 @@ impl std::fmt::Display for ModelError {
             ModelError::SubmodelTooDeep { file } => write!(
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
+            ModelError::CarriedInstanceMissing {
+                instance,
+                instances,
+            } => write!(
+                f,
+                "a carry names instance {instance}, but the model has {instances} instances"
             ),
         }
     }
@@ -453,6 +484,50 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
+    let carried = options.carried.clone();
+    let mut baked = bake_identified(source, options)?;
+    if let (false, Some(authored)) = (carried.is_empty(), baked.authored_identification.as_mut()) {
+        let unidentified = bake_identified(source, BakeOptions::default())?;
+        carry(&mut baked.instances, &unidentified.instances, &carried)?;
+        authored.carried = carried;
+    }
+    Ok(baked)
+}
+
+fn carry(
+    instances: &mut [ModelInstance],
+    authored: &[ModelInstance],
+    carried: &[Carry],
+) -> Result<(), ModelError> {
+    let translation =
+        |instance: &ModelInstance| TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry]);
+    for group in carried {
+        let missing = std::iter::once(group.via)
+            .chain([group.onto])
+            .chain(group.parts.iter().copied())
+            .find(|&instance| instance >= instances.len());
+        if let Some(instance) = missing {
+            return Err(ModelError::CarriedInstanceMissing {
+                instance,
+                instances: instances.len(),
+            });
+        }
+        let [via, onto] = [group.via, group.onto].map(|at| translation(&instances[at]));
+        let [via_authored, onto_authored] =
+            [group.via, group.onto].map(|at| translation(&authored[at]));
+        let shift: [f64; 3] = std::array::from_fn(|axis| {
+            onto[axis] + (via_authored[axis] - onto_authored[axis]) - via[axis]
+        });
+        for &part in &group.parts {
+            for (&entry, delta) in TRANSLATION_ENTRIES.iter().zip(shift) {
+                instances[part].matrix.m[entry] += delta;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
     let (names, sections) = parsed_sections(source);
     if names.is_empty() {
         return Err(ModelError::Empty);
@@ -984,6 +1059,7 @@ mod tests {
         omr_authoring_identification: true,
         authored_pose_parts: BTreeSet::new(),
         kept_authored: BTreeSet::new(),
+        carried: Vec::new(),
     };
 
     fn part_line(x: &str, rotation: &str) -> String {
@@ -1198,6 +1274,57 @@ mod tests {
                 line: 0,
                 axis: 0,
             }]
+        );
+    }
+
+    #[test]
+    fn a_carried_group_moves_so_its_via_part_keeps_its_authored_offset_from_onto_and_is_recorded() {
+        let turned = "0.866025 0 0.5 0 1 0 -0.5 0 0.866025";
+        let source = format!(
+            "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 4 10.12 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 10.12 -24 0 {turned} 3001.dat\n1 4 50.12 -48 0 {turned} 3001.dat\n"
+        );
+        let carry = Carry {
+            parts: vec![1, 2],
+            via: 1,
+            onto: 0,
+        };
+        let carrying =
+            |carried: Vec<Carry>| bake_model_with(&source, BakeOptions { carried, ..OMR });
+        let baked = carrying(vec![carry.clone()]).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        let columns = authored.columns(Some);
+
+        assert_eq!(
+            baked
+                .instances
+                .iter()
+                .map(|instance| instance.matrix.m[3])
+                .collect::<Vec<_>>(),
+            vec![10.0, 10.0, 50.0]
+        );
+        assert_eq!(authored.carried, vec![carry]);
+        assert_eq!(
+            (
+                columns.carried_part,
+                columns.carried_via,
+                columns.carried_onto
+            ),
+            (vec![1, 2], vec![1, 1], vec![0, 0])
+        );
+        assert_eq!(
+            carrying(vec![Carry {
+                parts: vec![3],
+                via: 1,
+                onto: 0,
+            }])
+            .err(),
+            Some(ModelError::CarriedInstanceMissing {
+                instance: 3,
+                instances: 3,
+            })
         );
     }
 

@@ -680,7 +680,7 @@ export class ModelImportEngine {
       shape: Shape,
       keptAuthored: KeptAuthored | null,
     ): Shape =>
-      keptAuthored === null || keptAuthored.line.length === 0
+      !keepsAuthoredJoints(keptAuthored)
         ? shape
         : repositioned(
             shape,
@@ -1718,8 +1718,12 @@ function placementCarry(baked: BakedModel): Pick<BakeInputs, "seatOffset" | "kep
   const kept = baked.keptAuthored;
   return {
     ...(offset === undefined || (offset[0] === 0 && offset[1] === 0) ? {} : { seatOffset: offset }),
-    ...(kept === null || kept.line.length === 0 ? {} : { keptAuthored: kept }),
+    ...(keepsAuthoredJoints(kept) ? { keptAuthored: kept } : {}),
   };
+}
+
+function keepsAuthoredJoints(kept: KeptAuthored | null): kept is KeptAuthored {
+  return kept !== null && (kept.line.length > 0 || kept.carried.part.length > 0);
 }
 
 function repositioned<

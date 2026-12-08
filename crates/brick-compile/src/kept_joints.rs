@@ -1,14 +1,16 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brick_ldraw::model::{
     bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
-    BakedModel, ModelError, ModelInstance,
+    BakedModel, Carry, ModelError, ModelInstance,
 };
+use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
 use crate::vehicle::{face_reach, parts_join, PartFace};
 
 const IDENTIFIED_MOVE_MARGIN_LDU: f64 = 1.0;
+const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 
 #[derive(Debug)]
 pub enum KeptJointsError {
@@ -39,16 +41,39 @@ impl From<ModelError> for KeptJointsError {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptJoints {
+    pub kept_authored: BTreeSet<AuthoredCoordinate>,
+    pub carried: Vec<Carry>,
+}
+
+impl KeptJoints {
+    pub fn options(self, options: &BakeOptions) -> BakeOptions {
+        BakeOptions {
+            kept_authored: self.kept_authored,
+            carried: self.carried,
+            ..options.clone()
+        }
+    }
+}
+
 pub fn keep_authored_joints(
     source: &str,
     options: &BakeOptions,
     drawn: &[bool],
     faces: &[&[PartFace]],
-) -> Result<BTreeSet<AuthoredCoordinate>, KeptJointsError> {
-    let mut kept = options.kept_authored.clone();
+) -> Result<KeptJoints, KeptJointsError> {
     if !options.omr_authoring_identification {
-        return Ok(kept);
+        return Ok(KeptJoints {
+            kept_authored: options.kept_authored.clone(),
+            carried: options.carried.clone(),
+        });
     }
+    let options = &BakeOptions {
+        carried: Vec::new(),
+        ..options.clone()
+    };
+    let mut kept = options.kept_authored.clone();
     let authored = bake_model_with(
         source,
         BakeOptions {
@@ -89,7 +114,7 @@ pub fn keep_authored_joints(
             },
         )?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
-            return Ok(kept);
+            break;
         };
         let moved = moved_lines(provenance);
         let mut added = false;
@@ -145,10 +170,14 @@ pub fn keep_authored_joints(
         faces,
         reach: &reach,
     };
-    let holds = holds_beside_unmoved_partners(source, options, &kept, &drawn)?;
-    let guarded = holds_that_keep_every_dust_only_joint(source, options, &kept, &drawn, holds)?;
-    kept.extend(guarded);
-    Ok(kept)
+    kept.extend(holds_that_keep_every_dust_only_joint(
+        source, options, &kept, &drawn,
+    )?);
+    let carried = carried_onto_authored_partners(source, options, &kept, &drawn)?;
+    Ok(KeptJoints {
+        kept_authored: kept,
+        carried,
+    })
 }
 
 struct Drawn<'a> {
@@ -177,13 +206,43 @@ impl Drawn<'_> {
         )
     }
 
+    fn joined_either_way(&self, model: &BakedModel, a: usize, b: usize) -> bool {
+        self.join(model, a, b) || self.join(model, b, a)
+    }
+
     fn moved(&self, model: &BakedModel, reference: &BakedModel, a: usize) -> bool {
         let instance = self.parts[a];
         translation(&model.instances[instance]) != translation(&reference.instances[instance])
     }
-}
 
-type Holds = BTreeMap<AuthoredCoordinate, BTreeSet<usize>>;
+    fn offset(&self, model: &BakedModel, a: usize, b: usize) -> [f64; 3] {
+        let [from, to] = [a, b].map(|at| translation(&model.instances[self.parts[at]]));
+        difference(to, from)
+    }
+
+    fn neighbour_pairs(&self) -> Vec<Joint> {
+        let mut boxed: Vec<(usize, [[f64; 3]; 2])> = self
+            .reach
+            .iter()
+            .enumerate()
+            .filter_map(|(a, reach)| reach.map(|own| (a, own)))
+            .collect();
+        boxed.sort_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+        let mut pairs = Vec::new();
+        for (at, &(a, own)) in boxed.iter().enumerate() {
+            for &(b, other) in boxed[at + 1..]
+                .iter()
+                .take_while(|(_, other)| other[0][0] <= own[1][0])
+            {
+                if overlaps(&own, &other) {
+                    pairs.push((a.min(b), a.max(b)));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        pairs
+    }
+}
 
 fn identified_keeping(
     source: &str,
@@ -204,11 +263,11 @@ fn holds_beside_unmoved_partners(
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
-) -> Result<Holds, KeptJointsError> {
-    let mut holds: Holds = BTreeMap::new();
+    forbidden: &BTreeSet<AuthoredCoordinate>,
+) -> Result<BTreeSet<AuthoredCoordinate>, KeptJointsError> {
+    let mut holds = BTreeSet::new();
     loop {
-        let identified =
-            identified_keeping(source, options, kept.iter().chain(holds.keys()).copied())?;
+        let identified = identified_keeping(source, options, kept.union(&holds).copied())?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
             return Ok(holds);
         };
@@ -232,9 +291,9 @@ fn holds_beside_unmoved_partners(
                 for coordinate in
                     nearest_moves(&identified, &moved_lines, [instance, instance], print)
                 {
-                    let requesters = holds.entry(coordinate).or_default();
-                    added |= requesters.is_empty();
-                    requesters.insert(a);
+                    if !forbidden.contains(&coordinate) {
+                        added |= holds.insert(coordinate);
+                    }
                 }
             }
         }
@@ -249,53 +308,226 @@ fn holds_that_keep_every_dust_only_joint(
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
-    mut holds: Holds,
 ) -> Result<BTreeSet<AuthoredCoordinate>, KeptJointsError> {
-    if holds.is_empty() {
-        return Ok(BTreeSet::new());
-    }
     let unheld = identified_keeping(source, options, kept.iter().copied())?;
+    let mut forbidden = BTreeSet::new();
     loop {
-        let identified =
-            identified_keeping(source, options, kept.iter().chain(holds.keys()).copied())?;
-        let held: Vec<usize> = (0..drawn.parts.len())
-            .filter(|&a| drawn.moved(&identified, &unheld, a))
-            .collect();
-        let breaking: Vec<usize> = held
-            .iter()
-            .copied()
+        let holds = holds_beside_unmoved_partners(source, options, kept, drawn, &forbidden)?;
+        if holds.is_empty() {
+            return Ok(holds);
+        }
+        let identified = identified_keeping(source, options, kept.union(&holds).copied())?;
+        let breaking: BTreeSet<(AuthoredLineKind, usize)> = (0..drawn.parts.len())
             .filter(|&a| {
-                (0..drawn.parts.len()).any(|b| {
-                    drawn.near(a, b)
-                        && drawn.join(drawn.dust_only, a, b)
-                        && !drawn.join(&identified, a, b)
-                })
+                drawn.moved(&identified, &unheld, a)
+                    && (0..drawn.parts.len()).any(|b| {
+                        drawn.near(a, b)
+                            && drawn.join(drawn.dust_only, a, b)
+                            && !drawn.join(&identified, a, b)
+                    })
             })
+            .flat_map(|a| line_chain(&identified, drawn.parts[a]))
             .collect();
         if breaking.is_empty() {
-            return Ok(holds.into_keys().collect());
+            return Ok(holds);
         }
-        let dropped = groups_joined_where_authored(drawn, &held, &breaking);
-        let before = holds.len();
-        holds.retain(|_, requesters| requesters.is_disjoint(&dropped));
-        if holds.len() == before {
-            return Ok(BTreeSet::new());
-        }
+        forbidden.extend(
+            holds
+                .iter()
+                .filter(|coordinate| breaking.contains(&(coordinate.kind, coordinate.line))),
+        );
     }
 }
 
-fn groups_joined_where_authored(drawn: &Drawn, held: &[usize], seeds: &[usize]) -> BTreeSet<usize> {
-    let mut group: BTreeSet<usize> = seeds.iter().copied().collect();
-    let mut frontier: Vec<usize> = seeds.to_vec();
-    while let Some(a) = frontier.pop() {
-        for &b in held {
-            if !group.contains(&b) && drawn.near(a, b) && drawn.join(drawn.authored, a, b) {
-                group.insert(b);
-                frontier.push(b);
+fn carried_onto_authored_partners(
+    source: &str,
+    options: &BakeOptions,
+    kept: &BTreeSet<AuthoredCoordinate>,
+    drawn: &Drawn,
+) -> Result<Vec<Carry>, KeptJointsError> {
+    let identified = identified_keeping(source, options, kept.iter().copied())?;
+    let pairs = drawn.neighbour_pairs();
+    let broken: Vec<Joint> = pairs
+        .iter()
+        .copied()
+        .filter(|&(a, b)| {
+            drawn.offset(&identified, a, b) != drawn.offset(drawn.authored, a, b)
+                && drawn.joined_either_way(drawn.authored, a, b)
+                && !drawn.joined_either_way(&identified, a, b)
+        })
+        .collect();
+    if broken.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut partners = vec![Vec::new(); drawn.parts.len()];
+    for &(a, b) in &pairs {
+        if drawn.joined_either_way(&identified, a, b) {
+            partners[a].push(b);
+            partners[b].push(a);
+        }
+    }
+    let group = joined_groups(&partners);
+    let (within, across): (Vec<Joint>, Vec<Joint>) =
+        broken.into_iter().partition(|&(a, b)| group[a] == group[b]);
+    let mut carried = carried_groups(drawn, &identified, &group, &across);
+    carried.extend(carried_alike(drawn, &identified, &partners, &within));
+    Ok(carried)
+}
+
+type Joint = (usize, usize);
+
+fn joined_groups(partners: &[Vec<usize>]) -> Vec<usize> {
+    let mut group: Vec<Option<usize>> = vec![None; partners.len()];
+    for start in 0..partners.len() {
+        if group[start].is_some() {
+            continue;
+        }
+        group[start] = Some(start);
+        let mut frontier = vec![start];
+        while let Some(at) = frontier.pop() {
+            for &other in &partners[at] {
+                if group[other].is_none() {
+                    group[other] = Some(start);
+                    frontier.push(other);
+                }
             }
         }
     }
-    group
+    group.into_iter().flatten().collect()
+}
+
+fn carried_groups(
+    drawn: &Drawn,
+    identified: &BakedModel,
+    group: &[usize],
+    across: &[Joint],
+) -> Vec<Carry> {
+    let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (at, &root) in group.iter().enumerate() {
+        members.entry(root).or_default().push(at);
+    }
+    let mut joints: BTreeMap<usize, Vec<Joint>> = BTreeMap::new();
+    for &(a, b) in across {
+        joints.entry(group[a]).or_default().push((a, b));
+        joints.entry(group[b]).or_default().push((b, a));
+    }
+    let mut roots: Vec<usize> = joints.keys().copied().collect();
+    roots.sort_by_key(|root| (std::cmp::Reverse(members[root].len()), *root));
+    let mut shifts: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
+    let mut carried = Vec::new();
+    for root in roots {
+        if shifts.contains_key(&root) {
+            continue;
+        }
+        shifts.insert(root, [0.0; 3]);
+        let mut frontier = VecDeque::from([root]);
+        while let Some(holder) = frontier.pop_front() {
+            for &(onto, via) in &joints[&holder] {
+                let follower = group[via];
+                if shifts.contains_key(&follower) {
+                    continue;
+                }
+                let authored = drawn.offset(drawn.authored, onto, via);
+                let now = drawn.offset(identified, onto, via);
+                let shift: [f64; 3] =
+                    std::array::from_fn(|axis| shifts[&holder][axis] + authored[axis] - now[axis]);
+                shifts.insert(follower, shift);
+                frontier.push_back(follower);
+                if shift != [0.0; 3] {
+                    carried.push(Carry {
+                        parts: members[&follower]
+                            .iter()
+                            .map(|&at| drawn.parts[at])
+                            .collect(),
+                        via: drawn.parts[via],
+                        onto: drawn.parts[onto],
+                    });
+                }
+            }
+        }
+    }
+    carried
+}
+
+fn carried_alike(
+    drawn: &Drawn,
+    identified: &BakedModel,
+    partners: &[Vec<usize>],
+    within: &[Joint],
+) -> Vec<Carry> {
+    let moved_by = |at: usize| {
+        let instance = drawn.parts[at];
+        difference(
+            translation(&identified.instances[instance]),
+            translation(&drawn.authored.instances[instance]),
+        )
+    };
+    let pose = |at: usize, shifts: &BTreeMap<usize, [f64; 3]>| {
+        let mut instance = identified.instances[drawn.parts[at]].clone();
+        for (entry, delta) in TRANSLATION_ENTRIES
+            .into_iter()
+            .zip(shifts.get(&at).into_iter().flatten())
+        {
+            instance.matrix.m[entry] += delta;
+        }
+        instance
+    };
+    let holds = |a: usize, b: usize, shifts: &BTreeMap<usize, [f64; 3]>| {
+        let [x, y] = [a, b].map(|at| pose(at, shifts));
+        parts_join(&x, drawn.faces[a], &y, drawn.faces[b])
+            || parts_join(&y, drawn.faces[b], &x, drawn.faces[a])
+    };
+    let mut shifts: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
+    let mut carried = Vec::new();
+    for &(a, b) in within {
+        for (onto, via) in [(a, b), (b, a)] {
+            if holds(onto, via, &shifts) {
+                break;
+            }
+            let mut together = BTreeSet::from([via]);
+            let mut frontier = vec![via];
+            while let Some(at) = frontier.pop() {
+                for &other in &partners[at] {
+                    let alike = difference(moved_by(other), moved_by(at))
+                        .iter()
+                        .all(|delta| delta.abs() <= IDENTIFY_REPRESENTATION_GUARD_LDU);
+                    if other != onto && alike && together.insert(other) {
+                        frontier.push(other);
+                    }
+                }
+            }
+            let authored = drawn.offset(drawn.authored, onto, via);
+            let now = difference(
+                translation(&pose(via, &shifts)),
+                translation(&pose(onto, &shifts)),
+            );
+            let mut moved = shifts.clone();
+            for &at in &together {
+                let total = moved.entry(at).or_insert([0.0; 3]);
+                *total = std::array::from_fn(|axis| total[axis] + authored[axis] - now[axis]);
+            }
+            let keeps_every_joint = holds(onto, via, &moved)
+                && together.iter().all(|&at| {
+                    partners[at]
+                        .iter()
+                        .all(|&other| together.contains(&other) || holds(at, other, &moved))
+                });
+            if keeps_every_joint {
+                shifts = moved;
+                carried.push(Carry {
+                    parts: together.iter().map(|&at| drawn.parts[at]).collect(),
+                    via: drawn.parts[via],
+                    onto: drawn.parts[onto],
+                });
+                break;
+            }
+        }
+    }
+    carried
+}
+
+fn difference(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| a[axis] - b[axis])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -346,11 +578,7 @@ fn dust_only_identification(
 }
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
-    [
-        instance.matrix.m[3],
-        instance.matrix.m[7],
-        instance.matrix.m[11],
-    ]
+    TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry])
 }
 
 fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {

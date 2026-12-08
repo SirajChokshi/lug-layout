@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
+use brick_compile::kept_joints::KeptJoints;
 use brick_compile::vehicle::RailHeadBand;
-use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind};
+use brick_ldraw::model::{AuthoredCoordinate, AuthoredLineKind, Carry};
 use brick_ldraw::Lod;
 use brick_solid::cover::CoverShard;
 use serde::{Deserialize, Serialize};
@@ -208,14 +209,25 @@ pub struct KeptAuthored {
     pub line: Vec<usize>,
     pub line_kind: Vec<String>,
     pub axis: Vec<u8>,
+    #[serde(default)]
+    pub carried: CarriedParts,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CarriedParts {
+    pub part: Vec<usize>,
+    pub via: Vec<usize>,
+    pub onto: Vec<usize>,
 }
 
 impl KeptAuthored {
-    pub fn coordinates(&self) -> Result<BTreeSet<AuthoredCoordinate>, String> {
+    pub fn joints(&self) -> Result<KeptJoints, String> {
         if self.line_kind.len() != self.line.len() || self.axis.len() != self.line.len() {
             return Err("keptAuthored's columns differ in length".to_string());
         }
-        self.line
+        let kept_authored = self
+            .line
             .iter()
             .zip(&self.line_kind)
             .zip(&self.axis)
@@ -226,19 +238,58 @@ impl KeptAuthored {
                     .ok_or_else(|| format!("keptAuthored names an unknown line kind {kind}"))?;
                 Ok(AuthoredCoordinate { kind, line, axis })
             })
-            .collect()
+            .collect::<Result<_, String>>()?;
+        Ok(KeptJoints {
+            kept_authored,
+            carried: self.carried.groups()?,
+        })
     }
 }
 
-impl From<&BTreeSet<AuthoredCoordinate>> for KeptAuthored {
-    fn from(kept: &BTreeSet<AuthoredCoordinate>) -> Self {
+impl CarriedParts {
+    fn groups(&self) -> Result<Vec<Carry>, String> {
+        if self.via.len() != self.part.len() || self.onto.len() != self.part.len() {
+            return Err("keptAuthored's carried columns differ in length".to_string());
+        }
+        let mut groups: Vec<Carry> = Vec::new();
+        for ((&part, &via), &onto) in self.part.iter().zip(&self.via).zip(&self.onto) {
+            match groups.last_mut() {
+                Some(group) if group.via == via && group.onto == onto => group.parts.push(part),
+                _ => groups.push(Carry {
+                    parts: vec![part],
+                    via,
+                    onto,
+                }),
+            }
+        }
+        Ok(groups)
+    }
+}
+
+impl From<&KeptJoints> for KeptAuthored {
+    fn from(kept: &KeptJoints) -> Self {
+        let coordinates = &kept.kept_authored;
+        let rows = kept
+            .carried
+            .iter()
+            .flat_map(|group| group.parts.iter().map(move |&part| (part, group)));
+        let (part, (via, onto)): (Vec<usize>, (Vec<usize>, Vec<usize>)) = rows
+            .map(|(part, group)| (part, (group.via, group.onto)))
+            .unzip();
         KeptAuthored {
-            line: kept.iter().map(|coordinate| coordinate.line).collect(),
-            line_kind: kept
+            line: coordinates
+                .iter()
+                .map(|coordinate| coordinate.line)
+                .collect(),
+            line_kind: coordinates
                 .iter()
                 .map(|coordinate| coordinate.kind.name().to_string())
                 .collect(),
-            axis: kept.iter().map(|coordinate| coordinate.axis).collect(),
+            axis: coordinates
+                .iter()
+                .map(|coordinate| coordinate.axis)
+                .collect(),
+            carried: CarriedParts { part, via, onto },
         }
     }
 }

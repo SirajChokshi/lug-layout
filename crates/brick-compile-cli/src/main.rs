@@ -10,7 +10,7 @@ use brick_compile::compile::{
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
-use brick_compile::kept_joints::keep_authored_joints;
+use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
 use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
 use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
@@ -142,6 +142,11 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
         "excludedRotated": {
             "line": columns.excluded_line,
             "lineKind": columns.excluded_line_kind,
+        },
+        "carried": {
+            "part": columns.carried_part,
+            "via": columns.carried_via,
+            "onto": columns.carried_onto,
         },
     })
 }
@@ -1053,17 +1058,10 @@ fn run(args: &Args) -> Result<(), String> {
         let drawn_mask: Vec<bool> = baked.instances.iter().map(is_drawn).collect();
         let kept = keep_authored_joints(&text, &options, &drawn_mask, &drawn_faces)
             .map_err(|e| format!("{file}: {e}"))?;
-        let baked = if kept.is_empty() {
+        let baked = if kept == KeptJoints::default() {
             baked
         } else {
-            bake_model_with(
-                &text,
-                BakeOptions {
-                    kept_authored: kept,
-                    ..options
-                },
-            )
-            .map_err(|e| format!("{file}: {e}"))?
+            bake_model_with(&text, kept.options(&options)).map_err(|e| format!("{file}: {e}"))?
         };
         let drawn: Vec<ModelInstance> = baked
             .instances

@@ -131,6 +131,18 @@ impl Pipeline {
     }
 
     pub fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
+        self.drawn_faces(instances)
+            .into_iter()
+            .zip(instances)
+            .map(|(faces, instance)| {
+                faces.unwrap_or_else(|| {
+                    panic!("{} compiles against the pinned library", instance.part)
+                })
+            })
+            .collect()
+    }
+
+    pub fn drawn_faces(&self, instances: &[ModelInstance]) -> Vec<Option<Vec<PartFace>>> {
         let mut extractor = ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
@@ -144,22 +156,20 @@ impl Pipeline {
                 .expect("the cavity probe measures"),
         );
         let mut baker = self.baker();
-        let mut by_part: HashMap<String, Vec<PartFace>> = HashMap::new();
+        let mut by_part: HashMap<String, Option<Vec<PartFace>>> = HashMap::new();
         instances
             .iter()
             .map(|instance| {
                 by_part
                     .entry(instance.part.clone())
                     .or_insert_with(|| {
-                        let path = baker
-                            .standard_part(&instance.part)
-                            .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
-                            .path
-                            .clone();
-                        published_faces(&extractor.extract(&path))
-                            .iter()
-                            .filter_map(|published| PartFace::of(&published.face))
-                            .collect()
+                        let path = baker.standard_part(&instance.part).ok()?.path.clone();
+                        Some(
+                            published_faces(&extractor.extract(&path))
+                                .iter()
+                                .filter_map(|published| PartFace::of(&published.face))
+                                .collect(),
+                        )
                     })
                     .clone()
             })
@@ -191,18 +201,12 @@ impl Pipeline {
             ..BakeOptions::default()
         };
         let authored = bake_model(text).expect("the model reads");
-        let faces = self.faces(&authored.instances);
-        let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
-        let kept = keep_authored_joints(text, &identified, &vec![true; drawn.len()], &drawn)
+        let faces = self.drawn_faces(&authored.instances);
+        let mask: Vec<bool> = faces.iter().map(Option::is_some).collect();
+        let drawn: Vec<&[PartFace]> = faces.iter().flatten().map(Vec::as_slice).collect();
+        let kept = keep_authored_joints(text, &identified, &mask, &drawn)
             .expect("the authored joints are kept");
-        bake_model_with(
-            text,
-            BakeOptions {
-                kept_authored: kept,
-                ..identified
-            },
-        )
-        .expect("the model reads")
+        bake_model_with(text, kept.options(&identified)).expect("the model reads")
     }
 
     fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {
