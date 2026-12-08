@@ -14,6 +14,7 @@ const FAILED = 4;
 const ABSENT = 5;
 const PROVIDED = 6;
 const HELD_STALL_MS = 2000;
+const NO_INDICES = new Uint32Array(0);
 
 type HoldStep = 1 | -1;
 
@@ -130,6 +131,16 @@ export class PartMeshStream implements NeededMeshListener {
     this.request(indices);
     await Promise.all([...indices].map((index) => this.detailedFetches.get(index)));
     this.flush();
+  }
+
+  async whenLoadedFirst(indices: ReadonlySet<number>): Promise<void> {
+    const held = Uint32Array.from(indices);
+    this.hold(held, NO_INDICES);
+    try {
+      await this.whenLoaded(indices);
+    } finally {
+      this.release(held, NO_INDICES);
+    }
   }
 
   failedPart(indices: ReadonlySet<number>): string | null {

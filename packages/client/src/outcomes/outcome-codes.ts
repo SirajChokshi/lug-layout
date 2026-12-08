@@ -3,6 +3,7 @@ export const SUBJECT = {
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
+  vehicle: "lug:vehicle",
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
