@@ -16,7 +16,7 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { PlacementSearch } from "./placement-search.ts";
 import { UNKNOWN } from "./pose-memo.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";

@@ -1,6 +1,7 @@
 import type { LayoutKernel } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { Container } from "inversify";
+import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
 import { layoutModuleError } from "./layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
@@ -8,6 +9,10 @@ import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
   return engineModuleBytes("layout");
+}
+
+export async function layoutEngine(): Promise<EngineModuleSources> {
+  return { layout: { bytes: await layoutModuleBytes() }, compiler: null };
 }
 
 export async function layoutKernelForTests(): Promise<LayoutKernel> {

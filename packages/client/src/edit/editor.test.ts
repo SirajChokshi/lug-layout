@@ -264,7 +264,7 @@ import type { IInputController, InputShell, PointerInput } from "../input/input-
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { layoutEngine, TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
@@ -350,7 +350,6 @@ import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 

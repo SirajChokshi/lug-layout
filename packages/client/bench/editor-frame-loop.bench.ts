@@ -19,7 +19,7 @@ import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { EDITOR, EDITOR_CAMERA } from "../src/tokens.ts";
-import { layoutEngine } from "../src/engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WINDOW_FRAMES = 2_000;

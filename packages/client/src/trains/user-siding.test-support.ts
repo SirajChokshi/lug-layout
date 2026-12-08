@@ -13,7 +13,7 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const SIDING = "my-gantry-siding.ldr";
 const STRAIGHT = "ldraw:74746";

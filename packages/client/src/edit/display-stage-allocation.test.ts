@@ -12,7 +12,7 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const SETTLE_FRAMES = 10_000;

@@ -12,7 +12,7 @@ import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { PlacementMode } from "./placement-hover.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
 const NO_LOOK: LookSettings = {

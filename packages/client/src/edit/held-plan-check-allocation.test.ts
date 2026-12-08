@@ -21,7 +21,7 @@ import type { HeldPlanHint } from "./held-plan-hint.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;

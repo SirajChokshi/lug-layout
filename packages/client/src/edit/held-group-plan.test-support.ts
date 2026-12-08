@@ -9,7 +9,7 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlanPose } from "./placed-chunks.ts";
-import { layoutEngine } from "../engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const MY_SIGNAL_BOX = [
   "0 My signal box, a user's own model built from official parts",

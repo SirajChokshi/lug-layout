@@ -45,7 +45,7 @@ import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import type { Placeable, PlaceableCells } from "../src/edit/placeable.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
-import { layoutEngine } from "../src/engine/layout-engine.test-support.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const TILE_LDU = 640;
