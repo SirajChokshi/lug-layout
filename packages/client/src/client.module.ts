@@ -45,11 +45,9 @@ import { HotbarService } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
-import { solverFinders } from "./connect/finders.ts";
+import { SOLVER_FAMILIES } from "./connect/finders.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
-import { SparseFinder } from "./connect/sparse-finder.ts";
-import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
@@ -76,6 +74,7 @@ import {
   NO_ENGINE_MODULES,
   type EngineModuleSources,
 } from "./engine/engine-modules.ts";
+import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
 import { TrackNetworkService } from "./layout/track-network.ts";
@@ -117,14 +116,12 @@ import {
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
   HOLE_PINS,
-  LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
   STUD_CLEARANCE,
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
   BODY_INDEX,
-  SPARSE_CONNECTOR_FINDER,
   REST_FACES,
   TRACK_END_FINDER,
   TRACK_NETWORK,
@@ -281,14 +278,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SNAP_MATING)
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
-  bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
-    .inSingletonScope();
   bind(BODY_INDEX)
     .toDynamicValue(() => new BodyIndex())
-    .inSingletonScope();
-  bind(SPARSE_CONNECTOR_FINDER)
-    .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(REST_FACES)
     .toDynamicValue(() => new RestFaces())
@@ -300,11 +291,10 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue(
       (context) =>
         new ConnectionSolver(
-          solverFinders(
-            context.get(LATTICE_STUD_FINDER),
-            context.get(SPARSE_CONNECTOR_FINDER),
-            context.get(TRACK_END_FINDER),
-          ),
+          context.get(SNAP_MATING),
+          SOLVER_FAMILIES,
+          [context.get(TRACK_END_FINDER)],
+          layoutEngineMissing,
         ),
     )
     .inSingletonScope();

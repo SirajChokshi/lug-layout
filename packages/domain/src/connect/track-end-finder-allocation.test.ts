@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import { TrackNetwork } from "../track/track-network.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { ConnectionSolver } from "./connection-solver.ts";
 import { SnapMating } from "./mating.ts";
 import { MODEL_CACHE_MODELS } from "./model-cache.ts";
@@ -58,7 +59,11 @@ function end(coefficients: ReadonlyArray<number>, heading: number): TrackEnd {
 it(
   "ranks two held track models in turn, as a held group's hover does, allocating 0 young and 0 old bytes in every window of 100 rankings once warm, and every ranking finds the placed end it joins",
   () => {
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = new ConnectionSolver(
+      mating,
+      [],
+      [new TrackEndFinder(new TrackNetwork())],
+    ).useKernel(freshLayoutKernel());
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end([0, 0, 0, 40, -40, 0, 0, 0], 2)]),
       ORIGIN,

@@ -567,9 +567,8 @@ export {
   NO_PARTNER,
   NO_SHAPE,
 } from "./connect/mate-report.ts";
-export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
+export type { PluginMateFinder } from "./connect/mate-finder.ts";
 export { ProposalProgress } from "./connect/proposal-progress.ts";
-export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export {
   KernelRestFaces,
   REST_RESTS,
@@ -580,7 +579,6 @@ export {
   type RestModel,
   type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
-export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
@@ -625,6 +623,7 @@ export {
   type KernelJoin,
   type KernelProposals,
   type KernelRegion,
+  type SolverFamily,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";

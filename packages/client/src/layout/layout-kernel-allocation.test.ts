@@ -1,6 +1,7 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   CONNECTOR_WORDS_FORMAT,
+  ConnectionSolver,
   ConnectorTable,
   ModelConnectors,
   SnapMating,
@@ -8,13 +9,12 @@ import {
   type KernelHeld,
   type LatticePose,
   type LayoutKernel,
+  type SolverFamily,
 } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { SparseFinder } from "../connect/sparse-finder.ts";
-import { StudFinder } from "../connect/stud-finder.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
@@ -32,21 +32,11 @@ const HALF_STUD_LDU = 10;
 const PLACED_OWNER = 7;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as const;
 
-interface CountsMates {
-  insert(model: ModelConnectors, pose: LatticePose, owner: number): void;
-  placedChanged(): void;
-  count(model: ModelConnectors, pose: LatticePose): number;
-}
-
-interface OnKernel extends CountsMates {
-  useKernel(kernel: LayoutKernel): void;
-}
-
 interface MateCountCase {
   readonly placed: string;
   readonly held: string;
   readonly poses: readonly [LatticePose, LatticePose];
-  readonly finder: (mating: SnapMating) => OnKernel;
+  readonly families: ReadonlyArray<SolverFamily>;
 }
 
 const STUDS_UNDER_A_BRICK_ON_A_PLATE: MateCountCase = {
@@ -56,7 +46,7 @@ const STUDS_UNDER_A_BRICK_ON_A_PLATE: MateCountCase = {
     { x: 0, z: 0, yPlates: 3, rot: 0 },
     { x: STUD_LDU, z: STUD_LDU, yPlates: 3, rot: 1 },
   ],
-  finder: (mating) => new StudFinder(mating),
+  families: ["studs"],
 };
 const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
   placed: "ldraw:3001",
@@ -65,7 +55,7 @@ const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
     { x: HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 0 },
     { x: -HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 1 },
   ],
-  finder: (mating) => new SparseFinder(mating),
+  families: ["sparse"],
 };
 
 async function kernelHoldingAPartWithNoFaces(): Promise<LayoutKernel> {
@@ -91,29 +81,28 @@ async function officialModel(part: string, mating: SnapMating): Promise<ModelCon
 }
 
 function matesAt(
-  finder: CountsMates,
+  solver: ConnectionSolver,
   placed: ModelConnectors,
   held: ModelConnectors,
   poses: ReadonlyArray<LatticePose>,
 ): number[] {
-  finder.insert(placed, { x: 0, z: 0, yPlates: 0, rot: 0 }, PLACED_OWNER);
-  finder.placedChanged();
-  return poses.map((pose) => finder.count(held, pose));
+  solver.insert(placed, { x: 0, z: 0, yPlates: 0, rot: 0 }, PLACED_OWNER);
+  return poses.map((pose) => solver.votes(held, pose));
 }
 
 async function measuredMateCounts(test: MateCountCase) {
   const mating = new SnapMating(new SnapShapes());
   const placed = await officialModel(test.placed, mating);
   const held = await officialModel(test.held, mating);
-  const finder = test.finder(mating);
-  finder.useKernel(await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))));
-  const first = matesAt(finder, placed, held, test.poses);
+  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+  const solver = new ConnectionSolver(mating, test.families).useKernel(kernel);
+  const first = matesAt(solver, placed, held, test.poses);
   const [here, there] = test.poses;
   let pose = here;
   let fewest = Number.POSITIVE_INFINITY;
   const count = (): void => {
     pose = pose === here ? there : here;
-    fewest = Math.min(fewest, finder.count(held, pose));
+    fewest = Math.min(fewest, solver.votes(held, pose));
   };
 
   const bytesPerCall = medianBytesPerCall(count);

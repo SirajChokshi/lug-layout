@@ -1,14 +1,12 @@
 import {
   CandidatePoses,
   ConnectionSolver,
-  KernelLatticeStudFinder,
-  KernelSparseConnectorFinder,
   MateReport,
   TrackEndFinder,
   type ModelConnectors,
 } from "@brr/domain";
 import { expect, it } from "vitest";
-import { solverFinders } from "../connect/finders.ts";
+import { SOLVER_FAMILIES } from "../connect/finders.ts";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
@@ -168,13 +166,8 @@ async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
   const network = editor["trackNetwork"];
   const kernel = editor["layoutKernel"].kernel;
   if (kernel === null) throw new Error("the editor started without its layout module");
-  const solver = new ConnectionSolver(
-    solverFinders(
-      new KernelLatticeStudFinder(kernel, mating),
-      new KernelSparseConnectorFinder(kernel, mating),
-      new TrackEndFinder(network),
-    ),
-  );
+  const solver = new ConnectionSolver(mating, SOLVER_FAMILIES, [new TrackEndFinder(network)]);
+  solver.useKernel(kernel);
   const bodies = new BodyIndex();
   bodies.useKernel(kernel);
   const rests = new RestFaces();

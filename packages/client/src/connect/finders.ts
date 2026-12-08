@@ -1,22 +1,4 @@
-import type {
-  MateFinder,
-  PartNamingFinder,
-  PlacementNamingFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import type { SolverFamily } from "@brr/domain";
 
-const LATTICE_FAMILY = 0;
-const SPARSE_FAMILY = 1;
-export const TRACK_FAMILY = 2;
-
-export function solverFinders(
-  lattice: PlacementNamingFinder,
-  sparse: PartNamingFinder,
-  track: TrackEndFinder,
-): ReadonlyArray<MateFinder> {
-  const finders: MateFinder[] = [];
-  finders[LATTICE_FAMILY] = lattice;
-  finders[SPARSE_FAMILY] = sparse;
-  finders[TRACK_FAMILY] = track;
-  return finders;
-}
+export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
+export const TRACK_FAMILY = SOLVER_FAMILIES.length;

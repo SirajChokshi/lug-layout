@@ -63,6 +63,7 @@ import {
 import {
   BomCounter,
   CandidatePoses,
+  ConnectionSolver,
   MateReport,
   modelEnd,
   ProposalProgress,
@@ -239,6 +240,7 @@ import {
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
@@ -249,8 +251,8 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
+  SNAP_MATING,
   SNAP_SHAPES,
-  SPARSE_CONNECTOR_FINDER,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -299,6 +301,7 @@ import { partBoxes } from "../connect/part-boxes.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
 import {
   placementChoice,
+  PlacementSearch,
   SETTLED_AT_ONCE,
   type IPlacementSearch,
   type PlacementWindow,
@@ -23620,9 +23623,14 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   const { editor, backend, catalog, container } = await startEditor(["10190-1", "10218-1"]);
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
-  const sparse = container.get(SPARSE_CONNECTOR_FINDER);
   const solver = container.get(CONNECTION_SOLVER);
   const search = container.get(PLACEMENT_SEARCH);
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (kernel === null) throw new Error("the editor started without its layout module");
+  const sparse = new ConnectionSolver(container.get(SNAP_MATING), ["sparse"]).useKernel(kernel);
+  if (!(search instanceof PlacementSearch))
+    throw new Error("the placement search is another class");
+  for (const [owner, placed] of search["placed"]) sparse.insert(placed.model, placed.pose, owner);
   const shapes = container.get(SNAP_SHAPES);
   const placeable = await loadCatalogItem(catalog, petShop);
   const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
@@ -23636,9 +23644,11 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   let slices = 0;
   for (const x of [600, 640, 680]) {
     const window = { x, z: 0, yPlates: 0, rot: 0, cells: 3, plates: 7, turns: 4 };
-    sparse.propose(model, window, full);
+    const { handle, keys } = sparse["engine"];
+    full.clear();
+    kernel.solverPropose(handle, keys.keyOf(model), window, full);
     progress.restart();
-    while (!sparse.proposeOnLattice(model, window, lattice, progress, 1)) slices++;
+    while (!sparse.proposeMatesFrom(model, window, lattice, progress, 1)) slices++;
     const walked = latticeKeys(full, x, 0);
     const indexed = latticeKeys(lattice, x, 0);
     for (const key of walked) if (!indexed.has(key)) differing.push(`missing ${key}`);

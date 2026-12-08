@@ -9,8 +9,6 @@ import {
   ConnectorTable,
   GENDER_FEMALE,
   GENDER_MALE,
-  KernelLatticeStudFinder,
-  KernelSparseConnectorFinder,
   MateReport,
   ModelConnectors,
   NO_OVERLAP,
@@ -50,11 +48,11 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const shapes = new SnapShapes();
 const mating = new SnapMating(shapes);
 const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-const solver = new ConnectionSolver([
-  new KernelLatticeStudFinder(kernel, mating),
-  new KernelSparseConnectorFinder(kernel, mating),
-  new TrackEndFinder(new TrackNetwork()),
-]);
+const solver = new ConnectionSolver(
+  mating,
+  ["studs", "sparse"],
+  [new TrackEndFinder(new TrackNetwork())],
+).useKernel(kernel);
 const boreEnd = shapes.intern(
   0,
   false,

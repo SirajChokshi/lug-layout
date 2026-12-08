@@ -39,8 +39,6 @@ import {
   oppositeAxis,
 } from "./connector-table.ts";
 import { isLatticeStud } from "./lattice-frame.ts";
-import { KernelLatticeStudFinder } from "./kernel-lattice-stud-finder.ts";
-import { KernelSparseConnectorFinder } from "./kernel-sparse-connector-finder.ts";
 import { MATE_PASS_MODEL, MATE_PASS_PART, MATE_PASS_SUBMODEL, MatePairs } from "./mate-pairs.ts";
 import {
   ENGAGED_U,
@@ -207,14 +205,17 @@ function pose(x: number, z: number, yPlates: number, rot: QuarterTurn = 0): Latt
 }
 
 function latticeOnly(): ConnectionSolver {
-  return new ConnectionSolver([new KernelLatticeStudFinder(kernel, mating)]);
+  return new ConnectionSolver(mating, ["studs"]).useKernel(kernel);
 }
 
 function allFamilies(): ConnectionSolver {
-  return new ConnectionSolver([
-    new KernelLatticeStudFinder(kernel, mating),
-    new KernelSparseConnectorFinder(kernel, mating),
-  ]);
+  return new ConnectionSolver(mating, ["studs", "sparse"]).useKernel(kernel);
+}
+
+function trackOnly(): ConnectionSolver {
+  return new ConnectionSolver(mating, [], [new TrackEndFinder(new TrackNetwork())]).useKernel(
+    kernel,
+  );
 }
 
 function evaluated(engine: ConnectionSolver, piece: ModelConnectors, at: LatticePose): MateReport {
@@ -969,7 +970,7 @@ function edgePins(): ConnectorTable {
 }
 
 function sparseOnly(): ConnectionSolver {
-  return new ConnectionSolver([new KernelSparseConnectorFinder(kernel, mating)]);
+  return new ConnectionSolver(mating, ["sparse"]).useKernel(kernel);
 }
 
 function proposedOnLattice(
@@ -2081,7 +2082,7 @@ describe("ConnectionSolver with track ends", () => {
   });
 
   it("joins track ends exactly where their ℤ[ζ₁₆] poses meet, including off-lattice curve ends", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const curveExit = [0, 0, 0, 40, -40, 0, 0, 0];
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end(curveExit, 2)]),
@@ -2129,7 +2130,7 @@ describe("ConnectionSolver with track ends", () => {
       );
     const randomPose = (): LatticePose =>
       pose((next(7) - 3) * STUD_LDU, (next(7) - 3) * STUD_LDU, next(2), next(4) as QuarterTurn);
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const placed: TrackEnd[] = [];
     for (let m = 0; m < 40; m++) {
       const local = [randomEnd(), randomEnd()];
@@ -2283,11 +2284,7 @@ function pinEngaged(z: number): number[] {
 
 describe("ConnectionSolver mate partners", () => {
   it("names the placement and part each sparse and track mate joins, with the sparse mate's engaged span, and the placement alone for a stud mate", () => {
-    const solver = new ConnectionSolver([
-      new KernelLatticeStudFinder(kernel, mating),
-      new KernelSparseConnectorFinder(kernel, mating),
-      new TrackEndFinder(new TrackNetwork()),
-    ]);
+    const solver = solverOfThreeFamilies();
     const holes = single(edgeHoles());
     const elsewhere = 40 * STUD_LDU;
     solver.insert(holes, pose(0, 0, 0), 7);
@@ -2370,7 +2367,7 @@ describe("ConnectionSolver mate partners", () => {
   });
 
   it("joins a held track piece to the placed piece whose end it meets, and not to another placed piece", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const laid = trackModel([{ ...end([10, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 }]);
     solver.insert(laid, pose(0, 0, 0), 28);
     solver.insert(laid, pose(0, 40 * STUD_LDU, 0), 29);
@@ -3198,11 +3195,11 @@ function seededPick(seed: number): (below: number) => number {
 }
 
 function solverOfThreeFamilies(engine = kernel): ConnectionSolver {
-  return new ConnectionSolver([
-    new KernelLatticeStudFinder(engine, mating),
-    new KernelSparseConnectorFinder(engine, mating),
-    new TrackEndFinder(new TrackNetwork()),
-  ]);
+  return new ConnectionSolver(
+    mating,
+    ["studs", "sparse"],
+    [new TrackEndFinder(new TrackNetwork())],
+  ).useKernel(engine);
 }
 
 function onAxis(axis: number, x: number, z: number, shapeId: number, gender: number): Spec {
