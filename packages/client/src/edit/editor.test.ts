@@ -13551,7 +13551,7 @@ it("says Try again in the outcome of a builder's own layout piece whose mesh the
       {
         status: "partly-applied",
         headline: "Holding my-hut-layout.ldr as a layout: hut-wall.ldr, skipped 1 item",
-        detail: `hut-roof.ldr: Couldn't import hut-roof.ldr: ${PLATE_UNSENT}.`,
+        detail: `hut-roof.ldr: ${PLATE_UNSENT}`,
       },
     ],
   });
