@@ -23,9 +23,9 @@ import {
   PLAN_SELECTION_HALO_RENDER_ORDER,
 } from "./render-orders.ts";
 
-export const PLAN_SELECTION_FILL_OPACITY = 0.22;
-export const PLAN_SELECTION_HALO_HALF_PX = 2.5;
-export const PLAN_SELECTION_CORE_HALF_PX = 1.25;
+const PLAN_SELECTION_FILL_OPACITY = 0.22;
+const PLAN_SELECTION_HALO_HALF_PX = 2.5;
+const PLAN_SELECTION_CORE_HALF_PX = 1.25;
 
 const VEC4 = 4;
 const INITIAL_BOXES = 16;

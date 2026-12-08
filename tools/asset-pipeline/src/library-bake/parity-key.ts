@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export const WASM_PARITY_KEY_MODULE = "tools/asset-pipeline/src/library-bake/parity-key.ts";
+const WASM_PARITY_KEY_MODULE = "tools/asset-pipeline/src/library-bake/parity-key.ts";
 
 export const WASM_PARITY_INPUTS: ReadonlyArray<string> = [
   ".github/actions/pnpm-install",

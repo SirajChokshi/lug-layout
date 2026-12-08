@@ -627,7 +627,7 @@ export function blockRefusalText(label: string, block: TrackBlockView): string {
   return `${label} would ${trackBlockText(block)}`;
 }
 
-export function connectorsOfKind(
+function connectorsOfKind(
   model: ModelConnectors,
   instance: number,
   shape: number,

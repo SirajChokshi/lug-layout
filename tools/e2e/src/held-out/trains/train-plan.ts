@@ -36,7 +36,7 @@ export interface VehiclePlan {
   readonly rear: EndPlan;
 }
 
-export interface CouplingPlan {
+interface CouplingPlan {
   readonly vehicles: readonly [number, number];
   readonly via: ReadonlyArray<string>;
   readonly pivots: ReadonlyArray<readonly [number, number]>;

@@ -42,7 +42,7 @@ export interface SwitchSite {
   readonly z: number;
 }
 
-export interface SwitchLegSpan {
+interface SwitchLegSpan {
   readonly switchIndex: number;
   readonly leg: number;
   readonly first: number;

@@ -132,7 +132,7 @@ export const ConsistRecordV2 = v.strictObject(
   },
   strictMessage,
 );
-export type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
+type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
 
 export const ConsistListV2 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV2), v.minLength(1, "is empty: leave it out instead")),
