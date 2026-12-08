@@ -69,6 +69,19 @@ export {
   type LayoutPart,
 } from "./layout-parts.ts";
 export {
+  blueBrickLayout,
+  blueBrickParts,
+  type BlueBrickBundle,
+  type BlueBrickLaidPiece,
+  type BlueBrickLayout,
+  type BlueBrickPartBrick,
+  type BlueBrickPartPlacement,
+  type BlueBrickPartPlacements,
+  type BlueBrickPartTarget,
+  type BlueBrickPlan,
+  type BlueBrickTrackComponent,
+} from "./bluebrick-layout.ts";
+export {
   bundlePartId,
   ModelImportEngine,
   type IBakeHelper,
@@ -120,6 +133,8 @@ export {
   type ImportWorkerPlaced,
   type ImportWorkerRequest,
   type ImportWorkerResponse,
+  type BlueBrickLayoutRequest,
+  type BlueBrickPartsRequest,
   type LayoutPartsRequest,
   type StudioSourceRequest,
   type PostedCompiler,

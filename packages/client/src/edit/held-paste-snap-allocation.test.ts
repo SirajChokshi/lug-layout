@@ -113,8 +113,9 @@ it("clicks a pasted baseplate held one stud into a placed one, refused there wit
     preciseBeyondRefusedClick: beyond(precise.allocation, REFUSED_CLICK),
     magneticBeyondPrecise: beyond(magnetic.allocation, precise.allocation),
   }).toEqual({
-    preciseRefusal: "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green",
-    magneticRefusal: "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green",
+    preciseRefusal: "3811 Baseplate 32 × 32, Green: overlaps another 3811 Baseplate 32 × 32, Green",
+    magneticRefusal:
+      "3811 Baseplate 32 × 32, Green: overlaps another 3811 Baseplate 32 × 32, Green",
     stillHeld: "paste",
     preciseBeyondRefusedClick: { young: 0, old: 0 },
     magneticBeyondPrecise: { young: 0, old: 0 },

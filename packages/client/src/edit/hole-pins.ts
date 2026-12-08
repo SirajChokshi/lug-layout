@@ -30,7 +30,7 @@ import type { ILayoutKernelLoader } from "../layout/layout-kernel-loader.ts";
 import { LAYOUT_KERNEL_LOADER, PLACEABLE_CATALOG, SNAP_SHAPES, WORLD_SESSION } from "../tokens.ts";
 import { errorText } from "./error-text.ts";
 import { exactLdu, orientationOfIndex, partFrameLine } from "./part-frame-reference.ts";
-import { producedColors } from "./produced-colors.ts";
+import { inventoryCounts, producedColors } from "./produced-colors.ts";
 import { StalePlacements } from "./stale-placements.ts";
 import type { IWorldSession, ModelFileInput } from "./world-session.ts";
 
@@ -49,6 +49,7 @@ export interface PinPart {
   readonly part: string;
   readonly title: string;
   readonly color: number;
+  readonly inventoryLines: number;
 }
 
 export interface PinChoice {
@@ -141,6 +142,10 @@ function compareRank(a: KernelCompletion, b: KernelCompletion): number {
     if (order !== 0) return order;
   }
   return 0;
+}
+
+function mostInventoried(a: PinChoice, b: PinChoice): number {
+  return b.pin.inventoryLines - a.pin.inventoryLines;
 }
 
 function byId(a: PinChoice, b: PinChoice): number {
@@ -442,7 +447,9 @@ export class HolePins implements IHolePins {
     return [...pairs.values()].map(({ partner, joins, choices }) => ({
       partner,
       joins,
-      choices: choices.toSorted((a, b) => compareRank(a.completion, b.completion) || byId(a, b)),
+      choices: choices.toSorted(
+        (a, b) => compareRank(a.completion, b.completion) || mostInventoried(a, b) || byId(a, b),
+      ),
     }));
   }
 
@@ -658,6 +665,9 @@ export class HolePins implements IHolePins {
     const colors = library
       ? producedColors(library.file, crosswalk)
       : new Map<string, ReadonlyArray<number>>();
+    const inventoryLines = library
+      ? inventoryCounts(library.file, crosswalk)
+      : new Map<string, number>();
     const listed = new Set(library?.file.parts.id ?? []);
     const offered = manifest.parts.filter(
       (part) =>
@@ -674,7 +684,15 @@ export class HolePins implements IHolePins {
         continue;
       }
       const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
-      measured.push({ table, pin: { part: part.id, title: part.title, color } });
+      measured.push({
+        table,
+        pin: {
+          part: part.id,
+          title: part.title,
+          color,
+          inventoryLines: inventoryLines.get(part.id) ?? 0,
+        },
+      });
     }
     return measured.toSorted((a, b) =>
       a.pin.part < b.pin.part ? -1 : a.pin.part > b.pin.part ? 1 : 0,

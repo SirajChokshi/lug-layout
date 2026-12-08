@@ -70,7 +70,15 @@ import type { IThumbnailRenderer } from "./worker-thumbnails.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
-import type { ImportResult, LayoutPart, RollingDiagnosticsRows, StudioSource } from "@brr/import";
+import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
+  ImportResult,
+  LayoutPart,
+  RollingDiagnosticsRows,
+  StudioSource,
+} from "@brr/import";
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
@@ -469,6 +477,14 @@ class UnreachableWorkerImporter implements IModelImporter {
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
   }
+
+  async blueBrickLayout(): Promise<BlueBrickLayout> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  async blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
 }
 
 class CountingImporter implements IModelImporter {
@@ -499,6 +515,17 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.importer.blueBrickLayout(bytes);
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.importer.blueBrickParts(bytes, targets);
   }
 }
 
