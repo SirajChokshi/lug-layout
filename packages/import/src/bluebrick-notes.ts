@@ -36,7 +36,7 @@ import {
 } from "@brr/schema/world";
 import webColors from "./dotnet-web-colors.json" with { type: "json" };
 
-export type BlueBrickNoteAnchor = "center" | "from" | "to";
+type BlueBrickNoteAnchor = "center" | "from" | "to";
 
 export type BlueBrickNoteIssue =
   | { readonly kind: "gridLayer"; readonly layer: number }
@@ -60,6 +60,7 @@ export type BlueBrickNoteIssue =
       readonly kind: "detached";
       readonly layer: number;
       readonly item: number;
+      readonly note: number;
       readonly end: "from" | "to";
       readonly brick: BlueBrickBrickRef;
     }
@@ -499,8 +500,10 @@ export function blueBrickNotes(map: BlueBrickMap): BlueBrickNotes {
             ["from", ruler.fromAttachment],
             ["to", ruler.toAttachment],
           ] as const;
+          const added = notes.length - 1;
           for (const [end, brick] of attachments) {
-            if (brick) issues.push({ kind: "detached", layer: position, item, end, brick });
+            if (brick)
+              issues.push({ kind: "detached", layer: position, item, note: added, end, brick });
           }
         });
         return;

@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::code::{Code, CORE};
+use crate::reason::Place;
 
 pub const PLACEMENT: Code = Code::new(CORE, "placement");
 pub const CONNECTOR: Code = Code::new(CORE, "connector");
@@ -17,6 +18,8 @@ pub struct Subject {
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<Place>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +29,8 @@ struct SubjectWire {
     id: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    at: Option<Place>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +56,10 @@ impl TryFrom<SubjectWire> for Subject {
 
     fn try_from(wire: SubjectWire) -> Result<Subject, SubjectError> {
         let subject = Subject::new(wire.kind, wire.id)?;
-        Ok(match wire.name {
-            Some(name) => subject.named(name),
-            None => subject,
+        Ok(Subject {
+            name: wire.name,
+            at: wire.at,
+            ..subject
         })
     }
 }
@@ -71,6 +77,7 @@ impl Subject {
             kind,
             id,
             name: None,
+            at: None,
         })
     }
 
@@ -79,6 +86,7 @@ impl Subject {
             kind: PLACEMENT,
             id: id.to_string(),
             name: None,
+            at: None,
         }
     }
 
@@ -87,6 +95,7 @@ impl Subject {
             kind: CONNECTOR,
             id: format!("{placement}/{connector}"),
             name: None,
+            at: None,
         }
     }
 
@@ -101,6 +110,13 @@ impl Subject {
         }
     }
 
+    pub fn standing_at(self, place: Place) -> Subject {
+        Subject {
+            at: Some(place),
+            ..self
+        }
+    }
+
     pub fn kind(&self) -> &Code {
         &self.kind
     }
@@ -111,5 +127,9 @@ impl Subject {
 
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
+    }
+
+    pub fn at(&self) -> Option<Place> {
+        self.at
     }
 }

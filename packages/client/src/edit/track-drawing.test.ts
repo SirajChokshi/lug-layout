@@ -70,7 +70,7 @@ import {
   type SolidRects,
   type StudSeatProbe,
   type StudTakeProbe,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackCarrier,
   type TrackDragView,
   type TrackEndView,
@@ -112,6 +112,7 @@ import {
   type TrackUnderside,
 } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -162,6 +163,7 @@ class PlanOnlyBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -984,7 +986,7 @@ function plateObstacles(...rects: ReadonlyArray<Rect>): TrackObstacles {
     unseated: new Uint8Array(rects.length),
     outlines: [],
     outlineOwners: new Int32Array(0),
-    labels: ["Road plate"],
+    blockers: [{ kind: "core:placement", id: "road-plate", name: "Road plate" }],
     seats: new Set(),
     flatTops: new Float64Array(0),
     flatTopOwners: new Int32Array(0),
@@ -1163,7 +1165,7 @@ function singlesAt(layout: TrackDrawing, xStuds: number, zStuds: number) {
   if (!view) throw new Error("the open end offers nothing");
   return view.choices
     .filter((choice) => choice.kind !== "join")
-    .map((choice) => [choice.kind, choice.blocked?.kind ?? null]);
+    .map((choice) => [choice.kind, choice.blocked?.code ?? null]);
 }
 
 it("offers each single piece that would run into an obstacle as blocked, and none of them as a lay", async () => {
@@ -1180,11 +1182,14 @@ it("offers each single piece that would run into an obstacle as blocked, and non
     ["right", null],
   ]);
   expect(singlesAt(walled, 88, 0)).toEqual([
-    ["straight", "model"],
-    ["left", "model"],
-    ["right", "model"],
+    ["straight", TRACK_REASON.runsInto],
+    ["left", TRACK_REASON.runsInto],
+    ["right", TRACK_REASON.runsInto],
   ]);
-  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({ kind: "model" });
+  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({
+    code: TRACK_REASON.runsInto,
+    subjects: [{ kind: "core:placement", id: "road-plate", name: "Road plate" }],
+  });
 });
 
 it.each<
@@ -1551,7 +1556,7 @@ function appendFromLibrary(layout: TrackDrawing, id: string): void {
 function previewedChoice(layout: TrackDrawing) {
   const view = layout.extension.view();
   const choice = view?.choices[view.index];
-  return { kind: choice?.kind ?? null, blocked: choice?.blocked?.kind ?? null };
+  return { kind: choice?.kind ?? null, blocked: choice?.blocked?.code ?? null };
 }
 
 it("lays a library piece level at the height of the end it is appended to, where the kit's straight ramps toward the drawing height", async () => {
@@ -1583,8 +1588,10 @@ it("previews a library piece that would run into a road plate as blocked on the 
   }
 
   expect(previewedChoice(clear)).toEqual({ kind: "piece", blocked: null });
-  expect(previewedChoice(walled)).toEqual({ kind: "piece", blocked: "model" });
-  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({ kind: "model" });
+  expect(previewedChoice(walled)).toEqual({ kind: "piece", blocked: TRACK_REASON.runsInto });
+  expect(walled.extensionPlan()?.run.choice.blocked).toMatchObject({
+    code: TRACK_REASON.runsInto,
+  });
 });
 
 it("closes gaps in parallel straights laid at the switch's parallel spacing", async () => {
@@ -1704,6 +1711,11 @@ interface GroundItem {
   readonly x: number;
   readonly z: number;
   readonly yPlates?: number;
+}
+
+function blockSeen(block: TrackBlock | null | undefined) {
+  if (!block) return null;
+  return { code: block.code, on: block.subjects.map((subject) => subject.name ?? null) };
 }
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
@@ -2023,7 +2035,7 @@ interface CrossingCase {
   readonly ground: () => Promise<ReadonlyArray<PlacedModel>>;
   readonly track: (layout: TrackDrawing) => void;
   readonly stroke: (layout: TrackDrawing) => ReadonlyArray<StudPoint>;
-  readonly blocked: TrackBlockView;
+  readonly blocked: { readonly code: TrackBlock["code"]; readonly on: ReadonlyArray<string> };
 }
 
 async function brickWall(): Promise<ReadonlyArray<PlacedModel>> {
@@ -2048,14 +2060,14 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
         { kind: "straight", count: 6 },
       ]),
     stroke: () => linePoints([0, 0], [2 * WALL_X_STUDS, 0]),
-    blocked: { kind: "track" },
+    blocked: { code: TRACK_REASON.crossesPiece, on: ["Train Track 9V Straight"] },
   },
   {
     name: "a custom building of 2x4 bricks",
     ground: brickWall,
     track: () => {},
     stroke: () => byHand(linePoints([0, 0], [2 * WALL_X_STUDS, 0]), 0.7),
-    blocked: { kind: "model", label: CUSTOM_BRICK, unseated: false },
+    blocked: { code: TRACK_REASON.runsInto, on: [CUSTOM_BRICK] },
   },
   {
     name: "the stroke's own run, drawn round past its start",
@@ -2065,7 +2077,7 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
       const radius = 1.5 * curveRadiusStuds(layout);
       return arcPoints([0, radius], radius, -90, 360);
     },
-    blocked: { kind: "run" },
+    blocked: { code: TRACK_REASON.crossesRun, on: [] },
   },
 ];
 
@@ -2083,8 +2095,8 @@ it("stops a stroke before the first piece that would cross track, a custom build
     const refused = ghost?.instances.colorIndex[commit.laid] ?? -1;
     observed.push({
       name: crossing.name,
-      shown: view?.blocked,
-      named: commit.blocked,
+      shown: blockSeen(view?.blocked),
+      named: blockSeen(commit.blocked),
       laidAsShown: commit.laid === view?.pieces && layout.pieceCount - before === commit.laid,
       laidSome: commit.laid > 0,
       ghostHasTheRefusedPiece: ghost?.instances.count === commit.laid + 1,
@@ -2208,10 +2220,13 @@ async function roadPlateGround() {
 }
 
 function unsupportedOf(layout: TrackDrawing) {
-  return layout.supportVerdicts().unsupported.map(({ piece, block }) => ({
-    piece,
-    on: block?.kind === "model" ? block.label : null,
-  }));
+  return layout.supportVerdicts().unsupported.map(({ piece, block }) => {
+    const on =
+      block?.code === TRACK_REASON.onStudlessTop || block?.code === TRACK_REASON.runsInto
+        ? block.subjects[0]?.name
+        : undefined;
+    return { piece, on: on ?? null };
+  });
 }
 
 it("counts a piece unsupported only when no anti-stud has a stud under it: half on a road plate's sidewalk is supported, wholly on its roadway is not", async () => {
@@ -2502,9 +2517,12 @@ it("finds a level crossing over any road cell at the bed, a tiled plaza's as muc
     everyBand({
       ...roadObstacles,
       rects: Float64Array.from([...roadObstacles.rects, ...plaza]),
-      owners: Int32Array.from([...roadObstacles.owners, roadObstacles.labels.length]),
+      owners: Int32Array.from([...roadObstacles.owners, roadObstacles.blockers.length]),
       unseated: Uint8Array.from([...roadObstacles.unseated, 1]),
-      labels: [...roadObstacles.labels, TILED_PLAZA],
+      blockers: [
+        ...roadObstacles.blockers,
+        { kind: "core:placement", id: "plaza", name: TILED_PLAZA },
+      ],
     }),
   );
   layout.setSupport(await kitSupport(layout));
@@ -2779,7 +2797,10 @@ it("refuses track across laid track only where their heights meet, and reports e
     train: MY_TRAIN,
   };
 
-  expect(touching).toEqual({ kind: "track" });
+  expect(blockSeen(touching)).toEqual({
+    code: TRACK_REASON.crossesPiece,
+    on: ["Train Track 9V Straight"],
+  });
   expect(low).toBeNull();
   expect(unmeasured).toBeNull();
   expect(reported).toEqual([{ piece: bridge, ...finding }]);
@@ -2799,10 +2820,10 @@ it("refuses a model that reaches into raised track's own band and passes one tha
 
   expect(layout.modelBlocker(column(underside), NO_HELD_TRACK, new Set(), new Set())).toBeNull();
   expect(
-    layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
-  ).toEqual({
-    kind: "track",
-  });
+    blockSeen(
+      layout.modelBlocker(column(underside + PLATE_LDU), NO_HELD_TRACK, new Set(), new Set()),
+    ),
+  ).toEqual({ code: TRACK_REASON.crossesPiece, on: ["Train Track 9V Straight"] });
 });
 
 const STUD_TAKEN: StudTakeProbe = () => true;
@@ -2823,6 +2844,9 @@ function solidBox(
   });
 }
 
+const CROSSES_THE_STRAIGHT = { code: TRACK_REASON.crossesPiece, on: ["Train Track 9V Straight"] };
+const CROSSES_UNTAKEN_STUDS = { code: TRACK_REASON.crossesPiece, on: [] };
+
 it("judges a laid 9V straight by its own heights: a plate seated one plate up on its sleeper studs outside the rails, clear above the rails, or a box at stud height in a stud's corner gap passes, and one in its sleepers, on studs it doesn't take, inside a stud's round section, or across a rail is refused", async () => {
   const layout = await bareDrawing();
   layout.setSupport(await kitSupport(layout));
@@ -2831,7 +2855,7 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   const [underside, railTop] = layout.verticalRange();
   const onStuds = underside + PLATE_LDU;
   const blocker = (solid: SolidRects, takes: StudTakeProbe) =>
-    layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes);
+    blockSeen(layout.modelBlocker(solid, NO_HELD_TRACK, new Set(), new Set(), null, takes));
   const outsideRails = (bottom: number) => solidBox(60, 60, 100, 100, bottom, bottom + PLATE_LDU);
   const atStudHeight = (minX: number, minZ: number) =>
     solidBox(minX, minZ, minX + 1, minZ + 1, onStuds, onStuds + 1);
@@ -2847,11 +2871,11 @@ it("judges a laid 9V straight by its own heights: a plate seated one plate up on
   }).toEqual({
     seated: null,
     clearAbove: null,
-    inSleepers: { kind: "track" },
-    onStudsNotTaken: { kind: "track" },
-    acrossRail: { kind: "track" },
+    inSleepers: CROSSES_THE_STRAIGHT,
+    onStudsNotTaken: CROSSES_UNTAKEN_STUDS,
+    acrossRail: CROSSES_THE_STRAIGHT,
     inAStudsCornerGap: null,
-    inAStudsRoundSection: { kind: "track" },
+    inAStudsRoundSection: CROSSES_UNTAKEN_STUDS,
   });
 });
 
@@ -2873,13 +2897,15 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
   );
 
   expect({
-    blocked: layout.modelBlocker(
-      onStudsOutsideTheRails,
-      NO_HELD_TRACK,
-      new Set(),
-      new Set(),
-      null,
-      STUD_NOT_TAKEN,
+    blocked: blockSeen(
+      layout.modelBlocker(
+        onStudsOutsideTheRails,
+        NO_HELD_TRACK,
+        new Set(),
+        new Set(),
+        null,
+        STUD_NOT_TAKEN,
+      ),
     ),
     placement: layout.modelTrackPlacement(
       onStudsOutsideTheRails,
@@ -2895,7 +2921,11 @@ it("blocks a model on the sleeper studs of a laid 9V straight that it takes no s
       null,
       STUD_TAKEN,
     ),
-  }).toEqual({ blocked: { kind: "track" }, placement: NO_OBSTACLE, seatedBlock: null });
+  }).toEqual({
+    blocked: CROSSES_UNTAKEN_STUDS,
+    placement: NO_OBSTACLE,
+    seatedBlock: null,
+  });
 });
 
 it("refuses a model in the end sleepers where two laid 9V straights join, so one straight's hull that its exact outline clears never excuses the other straight there", async () => {
@@ -2906,13 +2936,15 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
   layAt(layout, studPose(0, 0, 0), 0);
   const [underside] = layout.verticalRange();
   const inTheSleepers = (minX: number, minZ: number) =>
-    layout.modelBlocker(
-      solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
-      NO_HELD_TRACK,
-      new Set(),
-      new Set(),
-      null,
-      STUD_NOT_TAKEN,
+    blockSeen(
+      layout.modelBlocker(
+        solidBox(minX, minZ, minX + 2, minZ + 2, underside, underside + 4),
+        NO_HELD_TRACK,
+        new Set(),
+        new Set(),
+        null,
+        STUD_NOT_TAKEN,
+      ),
     );
 
   expect({
@@ -2920,9 +2952,9 @@ it("refuses a model in the end sleepers where two laid 9V straights join, so one
     pastTheJoint: inTheSleepers(4, 0),
     besideTheJoint: inTheSleepers(-2, -20),
   }).toEqual({
-    atTheJoint: { kind: "track" },
-    pastTheJoint: { kind: "track" },
-    besideTheJoint: { kind: "track" },
+    atTheJoint: CROSSES_THE_STRAIGHT,
+    pastTheJoint: CROSSES_THE_STRAIGHT,
+    besideTheJoint: CROSSES_THE_STRAIGHT,
   });
 });
 
@@ -3062,6 +3094,7 @@ function bandsReading(range: readonly [number, number], read: () => BandInputs) 
   };
   const pieces: BandPieces = {
     count: () => read().pieces.length,
+    name: () => null,
     outline: (placement) => Float64Array.from(pieceAt(placement).outline),
     bottomLdu: (placement) => (pieceAt(placement).shares ? range[0] : range[1]),
     topLdu: () => range[1],
@@ -3366,10 +3399,9 @@ it("joins as a freshly built drawing would after hovering an end and dragging fr
   expect(parked.offered).toEqual(unchanged.offered);
   expect(parked.dragged).toEqual(parked.fresh);
   expect(parked.dragged.closure).toBe("blocked");
-  expect(parked.dragged.blocked).toEqual({
-    kind: "model",
-    label: PARKED_TRAIN_LABEL,
-    unseated: false,
+  expect(blockSeen(parked.dragged.blocked)).toEqual({
+    code: TRACK_REASON.runsInto,
+    on: [PARKED_TRAIN_LABEL],
   });
   expect(offeredWithout).not.toEqual(offeredWith);
   expect(supportedDrag).toEqual(freshDrag);
@@ -3949,7 +3981,7 @@ it(
           }
         }
         seen.brickBlocks += now.pieceBlocks.filter(
-          (block) => block?.kind === "model" && block.label === CUSTOM_BRICK,
+          (block) => blockSeen(block)?.on.includes(CUSTOM_BRICK) ?? false,
         ).length;
       }
     }

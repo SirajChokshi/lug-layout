@@ -1,5 +1,7 @@
+mod envelope;
 mod lattice;
 mod network;
+mod rest;
 mod sparse;
 mod state;
 mod track;
@@ -842,6 +844,100 @@ pub extern "C" fn brr_layout_volumes_footprints_meeting(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_rest_new() -> i32 {
+    STATE.with_borrow_mut(State::rest_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.rest_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_load(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    tops: usize,
+    blocks: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.rest_load(handle, part_key(part_low, part_high), tops, blocks)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.rest_unload(handle, part_key(part_low, part_high)))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_insert(
+    handle: u32,
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.rest_insert(handle, placement, at))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_remove(handle: u32, placement: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.rest_remove(handle, placement))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_clear(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.rest_clear(handle))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_query(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    moving: i32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.rest_query(handle, at, moving))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_rest_levels(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+    cells: i32,
+    plates: i32,
+    moving: i32,
+) -> i32 {
+    let window = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.rest_levels(handle, window, cells, plates, moving))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_candidates() -> usize {
     STATE.with_borrow_mut(State::candidates)
 }
@@ -953,6 +1049,71 @@ pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.closure_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_out_floats() -> usize {
+    STATE.with_borrow_mut(State::out_floats)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_new(routes: usize, successors: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_new(routes, successors))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_refused(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_refused(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.guideway_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_new(guideway: u32, trains: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_new(guideway, trains))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.envelope_size(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_check(
+    handle: u32,
+    boxes: usize,
+    budget: u32,
+    units: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget, units))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_resume(handle: u32, units: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_resume(handle, units))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_outline(handle, step, pairs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.envelope_drop(handle));
 }
 
 #[allow(unsafe_code)]
@@ -1106,7 +1267,6 @@ pub extern "C" fn brr_layout_network_point(owner: u32, piece: u32, end: u32) -> 
 pub extern "C" fn brr_layout_network_joins() -> i32 {
     STATE.with_borrow(State::network_joins)
 }
-
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn brr_layout_network_members() -> i32 {

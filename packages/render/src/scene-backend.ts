@@ -199,6 +199,7 @@ export interface GhostSideMarks {
 export interface GhostVerdict {
   readonly tone: GhostTone | null;
   readonly hit: WorldBox | null;
+  readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
 }
 
@@ -284,6 +285,11 @@ export interface NotePath {
   readonly rgb: number;
 }
 
+export interface EnvelopeShape {
+  readonly y: number;
+  readonly segments: Float64Array;
+}
+
 export interface NoteShapes {
   readonly y: number;
   readonly areas: ReadonlyArray<NoteArea>;
@@ -295,15 +301,15 @@ export const PROJECTED_NDC_Y = 1;
 export const PROJECTED_IN_VIEW = 2;
 export const PROJECTION_FLOATS = 3;
 
-export interface PlanTableOverlay extends WorldBox {
+interface PlanTableOverlay extends WorldBox {
   readonly srgb: number | null;
 }
 
-export interface PlanAisleOverlay extends WorldBox {
+interface PlanAisleOverlay extends WorldBox {
   readonly crew: boolean;
 }
 
-export interface PlanReachOverlay {
+interface PlanReachOverlay {
   readonly y: number;
   readonly within: Float64Array;
   readonly beyond: Float64Array;
@@ -359,6 +365,7 @@ export interface ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
   setNoteShapes(shapes: NoteShapes): void;
+  setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;
   rayThroughNdc(ndc: Float64Array, out: Float64Array): void;
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void;

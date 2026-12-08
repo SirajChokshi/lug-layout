@@ -39,7 +39,8 @@ function row() {
     sourceMatrices.set(matrix.makeTranslation(x, 0, z).elements, item * MATRIX4_FLOATS);
     sourceColors.fill(item / PLACES.length, item * COLOR_CHANNELS, (item + 1) * COLOR_CHANNELS);
   });
-  const order = new TransparentInstanceOrder(sourceMatrices, sourceColors, sourceColorIndices);
+  const order = new TransparentInstanceOrder(PLACES.length, true);
+  order.bind(sourceMatrices, sourceColors, sourceColorIndices, 0, PLACES.length);
   const { matrices, colors, colorIndices } = order;
   if (!colors) throw new Error("a coloured batch draws its own colours");
   const geometry = new BoxGeometry(20, 24, 20);
@@ -73,7 +74,7 @@ it("re-uploads a transparent batch when the camera's move changes its back-to-fr
 
   expect({ first, swapped, raised }).toEqual({
     first: {
-      versions: [1, 1, 1],
+      versions: [2, 2, 2],
       slots: [
         [0, 0, 0, 1],
         [100, 30, 0.5, 7],
@@ -82,7 +83,7 @@ it("re-uploads a transparent batch when the camera's move changes its back-to-fr
       ],
     },
     swapped: {
-      versions: [2, 2, 2],
+      versions: [3, 3, 3],
       slots: [
         [0, 0, 0, 1],
         [100, -30, 0.25, 4],
@@ -91,7 +92,7 @@ it("re-uploads a transparent batch when the camera's move changes its back-to-fr
       ],
     },
     raised: {
-      versions: [2, 2, 2],
+      versions: [3, 3, 3],
       slots: [
         [0, 0, 0, 1],
         [100, -30, 0.25, 4],

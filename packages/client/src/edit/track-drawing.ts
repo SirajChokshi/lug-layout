@@ -41,9 +41,15 @@ import {
   TRACK_UNJOINED_ENDS,
   TRACK_UNVERIFIED,
   TRACK_LAID_UNVERIFIED,
+  TRACK_MIXED_POWER,
   NO_REVERSING_SECTIONS,
   ReversingSectionFinder,
+  MixedPowerLoopFinder,
+  NO_MIXED_POWER_LOOPS,
+  pieceRails,
+  RAILS_UNKNOWN,
   SidingEndFinder,
+  type MixedPowerLoops,
   type PlanDelta,
   type ReversingSections,
   type TrackIssueRows,
@@ -211,7 +217,6 @@ import {
   type SmartPieces,
   type SmartSkip,
   type SupportedPiece,
-  type TrackBlockView,
   type TrackDragView,
 } from "./track-drag.ts";
 import {
@@ -275,6 +280,7 @@ import {
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { CROSSES_SEAM, FITS_TABLES, OVERHANGS, TableFit } from "./table-fit.ts";
+import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -284,10 +290,10 @@ export type {
   DragRefusal,
   DragTargetView,
   JoinWithheld,
-  TrackBlockView,
   TrackDragView,
   TrackRefusal,
 } from "./track-drag.ts";
+export type { TrackBlock } from "./track-reasons.ts";
 
 export interface TrackSystemView {
   readonly system: string;
@@ -521,6 +527,10 @@ function crossingOutlineKey(catalogIndex: number, pose: Pose16): string {
   return `${catalogIndex}:${pose.heading}:${pose.position.join(",")}`;
 }
 
+export type BrushColor =
+  | { readonly offered: true; readonly color: number | null }
+  | { readonly offered: false };
+
 export interface KitPart {
   readonly footprints: Float64Array;
   readonly outline: Float64Array;
@@ -582,7 +592,7 @@ interface ModelBlock {
 }
 const NO_POSES: ReadonlyArray<Pose16> = [];
 const RECT_OUTLINE_FLOATS = 8;
-const TRACK_BLOCK: TrackBlockView = { kind: "track" };
+const TRACK_BLOCK: TrackBlock = { code: TRACK_REASON.crossesPiece, subjects: [] };
 const NO_STUD_SHAPE = -1;
 const NO_RINGS: ReadonlyArray<Float64Array> = [];
 const PLACEMENT_OWNERS: Pick<DragField, "pieceOwner"> = {
@@ -794,7 +804,7 @@ interface RunHeightsResult {
 
 interface RaisedBlock {
   readonly at: number;
-  readonly block: TrackBlockView;
+  readonly block: TrackBlock;
 }
 
 export interface LiftedPiece {
@@ -834,7 +844,7 @@ export interface SupportPart {
 
 export interface UnsupportedPiece {
   readonly piece: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly tilted: boolean;
 }
 
@@ -857,7 +867,7 @@ export interface DragOutcome {
   readonly smartSkip: SmartSkip | null;
   readonly mismatched: ReadonlyArray<RailMismatch>;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly noFit: NoFit | null;
 }
@@ -920,13 +930,13 @@ interface PreviewRun {
 interface DragRun extends PreviewRun {
   readonly route: DragRoute;
   readonly refusal: DragRefusal | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly replaces: Replacements;
 }
 
 export interface TrackPreviewSupport {
   readonly unsupported: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly piers: number;
 }
 
@@ -1657,6 +1667,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidSetList: ReadonlyArray<LatticeStudSet> | null = null;
+  laidSetsRevision = 0;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -1693,6 +1704,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly reversing = new ReversingSectionFinder();
   private reversingGraph: TrackGraph | null = null;
   private reversingSections: ReversingSections = NO_REVERSING_SECTIONS;
+  private readonly mixedPower = new MixedPowerLoopFinder();
+  private mixedPowerGraph: TrackGraph | null = null;
+  private mixedPowerLoops: MixedPowerLoops = NO_MIXED_POWER_LOOPS;
+  private readonly contactColors: ReadonlySet<number>;
+  private catalogRails: Uint8Array;
+  private placementRails = new Uint8Array(0);
   private readonly sidings = new SidingEndFinder();
   private sidingsGraph: TrackGraph | null = null;
   private sidingEnds: Uint8Array = new Uint8Array(0);
@@ -1746,6 +1763,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     private readonly closureEngine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
   ) {
     this.pieces = catalog.pieces;
+    this.contactColors = new Set(catalog.contactColors ?? []);
+    this.catalogRails = this.railsOf(catalog.pieces);
     this.railHeadWidths = railHeadWidths(compiler?.vehicles?.railHeads ?? []);
     this.endWidths = endFaceWidths(catalog.interlock);
     this.faceWidths = catalog.pieces.map(connectorFaceWidths);
@@ -1826,6 +1845,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.liftedColor = colors.indexOfCode(LIFTED_PIECE_LDRAW_COLOR);
     const pieces: BandPieces = {
       count: () => this.combined.count,
+      name: (p) => this.pieceTitle(p),
       outline: (p) => this.framed[p] ?? null,
       bottomLdu: (p) => this.spanBottom[p] ?? 0,
       topLdu: (p) => this.spanTop[p] ?? 0,
@@ -1965,6 +1985,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return null;
     }
     return brush.color === this.colors.codeAt(part.color) ? null : brush.color;
+  }
+
+  brushColor(catalogIndex: number, ldraw: number): BrushColor {
+    if (ldraw === this.colors.codeAt(this.pieceByIndex(catalogIndex).color)) {
+      return { offered: true, color: null };
+    }
+    const offered = this.brushList.some(
+      (brush) => brush.color === ldraw && brush.pieces.includes(catalogIndex),
+    );
+    return offered ? { offered: true, color: ldraw } : { offered: false };
   }
 
   private colorIndexOf(part: KitPart, color: number | null): number {
@@ -2310,6 +2340,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.openEndViews;
   }
 
+  closedCircuits(): number {
+    const { placementCount, endPlacement, endPartner } = this.graph;
+    const runs = Int32Array.from({ length: placementCount }, (_, p) => p);
+    let joins = 0;
+    let parts = placementCount;
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      joins++;
+      const first = runRoot(runs, endPlacement[end] ?? 0);
+      const second = runRoot(runs, endPlacement[partner] ?? 0);
+      if (first === second) continue;
+      joinRuns(runs, first, second);
+      parts--;
+    }
+    return joins - placementCount + parts;
+  }
+
   openEndWidths(): ReadonlyArray<number | null> {
     return this.openEndWidthList;
   }
@@ -2420,6 +2468,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.pieces = [...this.pieces, ...pieces];
     this.pieceSpecs = [...this.pieceSpecs, ...pieces.map(pieceSpec)];
     this.faceWidths = [...this.faceWidths, ...pieces.map(connectorFaceWidths)];
+    this.catalogRails = this.railsOf(this.pieces);
+  }
+
+  private railsOf(pieces: ReadonlyArray<TrackPiece>): Uint8Array {
+    return Uint8Array.from(pieces, (piece) => pieceRails(piece.connectors, this.contactColors));
   }
 
   syncHeld(held: ReadonlyArray<FramedTrackPiece>, carriers: ReadonlyArray<TrackCarrier>): void {
@@ -2938,6 +2991,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSupport(support: TrackSupport): void {
     this.support = support;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.bands.clear();
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
@@ -3200,7 +3254,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     rise = 0,
     moving: ReadonlySet<number> = NO_PLACEMENTS,
     movingOwners: ReadonlySet<number> = NO_OWNERS,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const { field } = this.bandOf(yPlates, rise);
     const part = this.pieceByIndex(catalogIndex);
     const joined = this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving);
@@ -3569,7 +3623,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     seated: StudSeatProbe | null = null,
     takes: StudTakeProbe | null = null,
     meets: HeldMeets | null = null,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     const block = this.firstModelBlock(
       rectsIn,
       held,
@@ -4385,7 +4439,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return plan.heights;
   }
 
-  crosses(from: number, move: TrackMove, joins: number | null): TrackBlockView | null {
+  crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null {
     const start = this.ends[from];
     const placed = start ? layMoves(start, [move]).placed[0] : undefined;
     if (!start || !placed) throw new RangeError(`no open end ${from} to lay ${move.piece.id} on`);
@@ -4969,7 +5023,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private judgedPreview(support: TrackSupport, change: TrackChange): TrackPreviewSupport | null {
     let unsupported = 0;
-    let block: TrackBlockView | null = null;
+    let block: TrackBlock | null = null;
     let piers = 0;
     const heldOnTable: TrackPieceAt[] = [];
     for (const at of change.lay) {
@@ -5977,7 +6031,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     placement: Pose16,
     yPlates: number,
     replaces: ReadonlySet<number>,
-  ): TrackBlockView | null {
+  ): TrackBlock | null {
     for (const { piece, placement: local } of pieces) {
       const pose = composePose16(placement, local);
       const block = this.pieceBlock(piece, pose, yPlates, 0, replaces);
@@ -6424,6 +6478,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.changes++;
     this.openEndViews = null;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;
@@ -6790,6 +6845,28 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     });
   }
 
+  private pieceTitle(index: number): string | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    return this.byCatalogIndex.get(layout.piece(index))?.piece.title ?? null;
+  }
+
+  blockerPiece(index: number): { readonly label: string; readonly box: WorldBox | null } | null {
+    const layout = this.combined;
+    if (index < 0 || index >= layout.count) return null;
+    const part = this.byCatalogIndex.get(layout.piece(index));
+    if (!part) return null;
+    const label = part.piece.title;
+    if (layout.frame(index).id !== WORLD_TRACK_FRAME.id) return { label, box: null };
+    const placed = {
+      part,
+      placement: layout.pose(index),
+      yPlates: layout.yPlates(index),
+      rise: layout.rise(index),
+    };
+    return { label, box: partBox(placed) };
+  }
+
   footprintAt(piece: number): TrackFootprint {
     const placed = this.placedAt(piece);
     const centre = partCentre(placed);
@@ -6876,6 +6953,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       }
     }
     this.addReversingRows(rows);
+    this.addMixedPowerRows(rows);
     const carriers = this.carriers;
     for (let c = 0; c < carriers.length; c++) {
       const carrier = carriers[c];
@@ -6967,6 +7045,40 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         this.addEndOwner(rows, issue, sections.placements[k] ?? 0);
       }
     }
+  }
+
+  private addMixedPowerRows(rows: TrackIssueRows): void {
+    const graph = this.graph;
+    const loops = this.mixedPowerLoopsOfGraph();
+    for (let s = 0; s < loops.count; s++) {
+      const joint = loops.jointEnd[s] ?? 0;
+      const issue = rows.add(TRACK_MIXED_POWER, "", "");
+      rows.x[issue] = graph.endXLdu[joint] ?? 0;
+      rows.z[issue] = graph.endZLdu[joint] ?? 0;
+      const last = loops.placementStart[s + 1] ?? 0;
+      for (let k = loops.placementStart[s] ?? 0; k < last; k++) {
+        this.addEndOwner(rows, issue, loops.placements[k] ?? 0);
+      }
+    }
+  }
+
+  private mixedPowerLoopsOfGraph(): MixedPowerLoops {
+    if (this.mixedPowerGraph !== this.graph) {
+      this.mixedPowerGraph = this.graph;
+      this.mixedPowerLoops = this.mixedPower.find(this.graph, this.railsOfPlacements());
+    }
+    return this.mixedPowerLoops;
+  }
+
+  private railsOfPlacements(): Uint8Array {
+    const layout = this.combined;
+    if (this.placementRails.length < layout.count) {
+      this.placementRails = new Uint8Array(Math.max(layout.count, this.placementRails.length * 2));
+    }
+    for (let p = 0; p < layout.count; p++) {
+      this.placementRails[p] = this.catalogRails[layout.piece(p)] ?? RAILS_UNKNOWN;
+    }
+    return this.placementRails;
   }
 
   private sidingEndsOfGraph(): Uint8Array {

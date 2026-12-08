@@ -180,6 +180,7 @@ pub fn build_measured_curve(
     curve: Option<&CurveMeasurement>,
     flat: &[FlatPolygon],
     rails: &[MeasuredRail],
+    contacts: &[u32],
 ) -> Result<MeasuredOutcome, String> {
     let Some(curve) = curve else {
         return Ok(skipped(None, None, MeasuredReason::NoCentre));
@@ -242,7 +243,7 @@ pub fn build_measured_curve(
         scan(&exit_position, exit_heading, exit_end),
     ];
     let rails_at = [entry_end, exit_end]
-        .map(|end| identify_end_rail(flat, &end_face(curve, end, radius_ldu), rails));
+        .map(|end| identify_end_rail(flat, &end_face(curve, end, radius_ldu), rails, contacts));
     let Some(heads) = rail_heads_at_end(flat, &scans[0]) else {
         return Ok(skipped(
             Some(radius_studs),

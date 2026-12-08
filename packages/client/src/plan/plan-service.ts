@@ -56,6 +56,8 @@ import {
   type ReachContext,
   type SeamTally,
   type TableJoint,
+  type TrainBlock,
+  type TrainClearanceGap,
   type TableTop,
   type TableType,
   type TrackEndPoint,
@@ -200,6 +202,7 @@ export interface IPlanService {
     models: ReadonlyMap<number, PlateHeights>,
     train: string,
   ): void;
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   createPlan(plan: NewPlan): string;
   updatePlan(planId: string, patch: PlanPatch): void;
@@ -240,6 +243,7 @@ export interface IPlanService {
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
   open(state: PlanState): void;
+  reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
 
@@ -430,6 +434,7 @@ export interface PlanRenames {
   readonly dropped: ReadonlyMap<string, PlanRegion>;
   readonly returned: ReadonlyMap<string, PlanRegion>;
   readonly opened: boolean;
+  readonly reloaded: boolean;
 }
 
 export function followedPlanId(planId: string, renames: PlanRenames): string | null {
@@ -443,7 +448,9 @@ const OPENED: PlanRenames = {
   dropped: NO_REGIONS,
   returned: NO_REGIONS,
   opened: true,
+  reloaded: false,
 };
+const RELOADED: PlanRenames = { ...OPENED, reloaded: true };
 
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
@@ -750,6 +757,14 @@ export class PlanService implements IPlanService {
     if (trackChanged || modelsChanged) this.afterChange(false);
   }
 
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
+    const gapChanged = evaluation.setTrainClearanceGap(gap);
+    if (blocksChanged || gapChanged) this.afterChange(false);
+  }
+
   checkConnectionsWith(connections: ConnectionCheck | null): void {
     this.evaluation.resetChanges();
     this.evaluation.checkConnectionsWith(connections);
@@ -888,12 +903,17 @@ export class PlanService implements IPlanService {
     }
     const returned = new Map<string, PlanRegion>();
     for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
-    return { renamed, dropped, returned, opened: false };
+    return { renamed, dropped, returned, opened: false, reloaded: false };
   }
 
   open(state: PlanState): void {
     this.replace(state);
     this.announce(OPENED);
+  }
+
+  reload(state: PlanState): void {
+    this.replace(state);
+    this.announce(RELOADED);
   }
 
   restore(state: PlanState): void {
@@ -1008,7 +1028,7 @@ export class PlanService implements IPlanService {
       this.afterChange(true);
     });
     const dropped = new Map(removed ? [[planId, removed]] : []);
-    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
   }
 
   activatePlan(planId: string | null): void {

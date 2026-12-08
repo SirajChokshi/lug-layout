@@ -21,6 +21,7 @@ import {
   readWorldArchive,
   readWorldFiles,
   referencedImports,
+  rollingStockCount,
   shardEntry,
   shardName,
   shardReferenceIssues,
@@ -51,7 +52,7 @@ import { INDEXED_DB, PERSISTENCE_REQUESTS } from "./tokens.ts";
 import { readZip, writeStoredZip } from "./zip.ts";
 
 export const WORLD_INDEX_DATABASE = "brr-worlds";
-export const WORLD_DATABASE_PREFIX = "brr-world-";
+const WORLD_DATABASE_PREFIX = "brr-world-";
 export const IMPORT_DATABASE = "brr-imports";
 const IMPORT_DATABASE_VERSION = 2;
 const KIT_DATABASE = "brr-kits";
@@ -500,7 +501,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const unstamped = {
       id,
       name: manifest.name,
-      placements: manifest.placements,
+      placements: manifest.placements + rollingStockCount(manifest.consists),
       track: manifest.track,
       shards: manifest.shards.length,
     };

@@ -41,7 +41,7 @@ export interface AuditLock {
   readonly connectivity: ConnectivityLock;
 }
 
-export interface CatalogSourceLock {
+interface CatalogSourceLock {
   readonly use: CatalogSourceUse;
   readonly source: CatalogLocation;
   readonly files: Readonly<Record<string, string>>;
@@ -85,15 +85,12 @@ export async function download(
   return bytes;
 }
 
-export function libraryReference(path: string): string {
+function libraryReference(path: string): string {
   const directory = SEARCH_DIRECTORIES.find((prefix) => path.startsWith(prefix));
   return directory === undefined ? path : path.slice(directory.length);
 }
 
-export function networkFiles(
-  source: CatalogLocation,
-  network: RetryingFetch = NETWORK,
-): LdrawFiles {
+function networkFiles(source: CatalogLocation, network: RetryingFetch = NETWORK): LdrawFiles {
   return {
     async read(paths) {
       const found = new Map<string, Uint8Array>();

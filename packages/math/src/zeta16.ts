@@ -122,11 +122,12 @@ export function coefficientStudsInto(
 
 export const ZETA16_EXACT_NUMBER_BOUND = 2 ** 52;
 const EXACT_NUMBER_BOUND = BigInt(ZETA16_EXACT_NUMBER_BOUND);
+const NEGATIVE_EXACT_NUMBER_BOUND = -EXACT_NUMBER_BOUND;
 
 export function writeZeta16Numbers(value: Zeta16, out: Float64Array, at: number): boolean {
   for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
     const coefficient = coefficientAt(value, power);
-    if (coefficient > EXACT_NUMBER_BOUND || coefficient < -EXACT_NUMBER_BOUND) return false;
+    if (coefficient > EXACT_NUMBER_BOUND || coefficient < NEGATIVE_EXACT_NUMBER_BOUND) return false;
   }
   for (let power = 0; power < ZETA16_COEFFICIENT_COUNT; power++) {
     out[at + power] = Number(coefficientAt(value, power));
@@ -146,6 +147,10 @@ function shiftedWithinBound(coefficients: Float64Array, shift: ArrayLike<number>
   return true;
 }
 
+function shiftedZeta16(value: Zeta16, shift: ArrayLike<number>): Zeta16 {
+  return fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+}
+
 export function zeta16StudsInto(
   value: Zeta16,
   shift: ArrayLike<number> | null,
@@ -156,10 +161,7 @@ export function zeta16StudsInto(
     coefficientStudsInto(scratch, 0, out, 0);
     return;
   }
-  const exact =
-    shift === null
-      ? value
-      : fromPowers((power) => coefficientAt(value, power) + BigInt(shift[power] ?? 0));
+  const exact = shift === null ? value : shiftedZeta16(value, shift);
   const studs = zeta16ToStuds(exact);
   out[0] = studs.x;
   out[1] = studs.z;
