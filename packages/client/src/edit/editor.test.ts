@@ -36967,6 +36967,27 @@ describe("BlueBrick maps", () => {
     ).toEqual(layersBefore);
   }, 240_000);
 
+  it("show the notes' own refusal, with no cause, when a held map that carries notes is turned while its placement is refused for a cause of its own: held over its own dropped copy", async () => {
+    const { editor, backend } = await heldBlueBrickSquare();
+    await drop(editor);
+    await editor.importBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    backend.aim(OPEN_TABLE_X, 400);
+    await vi.waitFor(
+      () => {
+        editor.pointerMove(0, 0);
+        const gesture = editor.snapshot().gesture;
+        expect(gesture?.kind === "paste" ? gesture.cause : null).not.toBeNull();
+      },
+      { timeout: 60_000 },
+    );
+    const before = editor.snapshot().gesture;
+    editor.rotate(0);
+    const turned = editor.snapshot().gesture;
+
+    expect(before?.kind === "paste" ? before.cause : null).not.toBeNull();
+    expect(turned).toEqual({ ...before, refusal: HELD_NOTES_DONT_TURN, cause: null });
+  }, 240_000);
+
   it("refuse to turn a held map that carries notes, with the reason, and change nothing", async () => {
     const { editor, container } = await heldBlueBrickSquare();
     const before = editor.snapshot().gesture;

@@ -2284,6 +2284,13 @@ const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates
 const PASTE_REFUSED = "Can't paste here.";
 const HELD_NOTES_DONT_TURN =
   "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
+
+interface HeldRefusal {
+  readonly reason: string | null;
+  readonly cause: Reason | null;
+}
+
+const HELD_NOTES_REFUSAL: HeldRefusal = { reason: HELD_NOTES_DONT_TURN, cause: null };
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -11504,13 +11511,7 @@ export class Editor implements IEditor, IEditedWorld {
       const cursor = this.cursorShift(held);
       const shown = this.state.gesture;
       const trackJoins = shown?.kind === "move" || shown?.kind === "paste" ? shown.trackJoins : 0;
-      const view = this.heldGroupView(
-        held,
-        held.placement,
-        cursor,
-        trackJoins,
-        HELD_NOTES_DONT_TURN,
-      );
+      const view = this.heldGroupView(held, held.placement, cursor, trackJoins, HELD_NOTES_REFUSAL);
       this.update({ gesture: view });
       return;
     }
@@ -12202,7 +12203,10 @@ export class Editor implements IEditor, IEditedWorld {
     placement: GroupPlacement | null,
     cursor: { readonly dx: number; readonly dz: number },
     trackJoins: number,
-    refusal: string | null = placement?.refusal?.reason ?? null,
+    refusal: HeldRefusal = {
+      reason: placement?.refusal?.reason ?? null,
+      cause: placement?.refusal?.cause ?? null,
+    },
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
     return {
@@ -12211,8 +12215,8 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: held.pieces.length,
       trains: held.trains.length,
       ...this.heldShift(held, placement, cursor),
-      refusal,
-      cause: placement?.refusal?.cause ?? null,
+      refusal: refusal.reason,
+      cause: refusal.cause,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
       placement: queried ? this.query.placement : null,
