@@ -80,6 +80,7 @@ export interface PlacedModel {
   readonly facts: Int32Array;
   meetings: Float64Array;
   rayHit(ray: Float64Array): number;
+  rayHitPart(ray: Float64Array): number;
   rayHitRange(ray: Float64Array, out: Float64Array): void;
   aimedTop(
     ray: Float64Array,
@@ -113,6 +114,7 @@ export const NO_INSTANCES: ReadonlySet<number> = new Set();
 const AXES = 3;
 
 const HALF_STUD_LDU = STUD_LDU / 2;
+export const NO_PART_HIT = -1;
 const THROUGH_SIDE = 0;
 export const ON_TOP_FACE = 1;
 
@@ -1051,7 +1053,15 @@ class PlacedEntry implements PlacedModel {
     return firstBoxHit[0] ?? Number.POSITIVE_INFINITY;
   }
 
+  rayHitPart(ray: Float64Array): number {
+    return this.nearestPartOnRay(ray, firstBoxHit);
+  }
+
   rayHitRange(ray: Float64Array, out: Float64Array): void {
+    this.nearestPartOnRay(ray, out);
+  }
+
+  private nearestPartOnRay(ray: Float64Array, out: Float64Array): number {
     out[0] = Number.POSITIVE_INFINITY;
     out[1] = Number.POSITIVE_INFINITY;
     const box = this.box;
@@ -1061,9 +1071,10 @@ class PlacedEntry implements PlacedModel {
     rayBounds[3] = box.maxX;
     rayBounds[4] = box.maxY;
     rayBounds[5] = box.maxZ;
-    if (!rayEntersBounds(ray, rayBounds, rayRange)) return;
+    if (!rayEntersBounds(ray, rayBounds, rayRange)) return NO_PART_HIT;
     const boxes = this.placeable.partBoxes;
     const { cos, sin } = this;
+    let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
@@ -1084,8 +1095,10 @@ class PlacedEntry implements PlacedModel {
       if (entry < (out[0] ?? Number.POSITIVE_INFINITY)) {
         out[0] = entry;
         out[1] = rayRange[1] ?? Number.POSITIVE_INFINITY;
+        nearest = b / BOX_FLOATS;
       }
     }
+    return nearest;
   }
 
   private restTop(ldu: number): number {

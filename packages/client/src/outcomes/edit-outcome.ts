@@ -198,6 +198,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Move", done: "Moved" };
     case "remove":
       return { name: "Delete", done: "Deleted" };
+    case "take-out":
+      return { name: "Take out", done: "Took out" };
     case "lay-track":
       return { name: "Lay", done: "Laid" };
     case "throw-switch":

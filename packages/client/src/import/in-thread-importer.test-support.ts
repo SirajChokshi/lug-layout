@@ -14,15 +14,17 @@ import {
   type BlueBrickPartPlacements,
   type BlueBrickPartTarget,
   type FetchFunction,
+  type ImportJob,
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
   type LayoutPart,
+  type ModelPiece,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
 import { ImportCancelled } from "./import-cancelled.ts";
@@ -460,6 +462,8 @@ interface CompiledImport {
   readonly dropped: ReadonlySet<string>;
 }
 
+type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
+
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
 
@@ -556,21 +560,44 @@ export class InThreadModelImporter implements IModelImporter {
     return listing;
   }
 
-  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod: BundleLod = "standard",
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    const job = {
+      piece,
+      ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
+    };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, text, lod)),
+      this.cancellable(this.imported(fileName, new TextDecoder().decode(bytes), lod, job)),
       fileName,
       this.recordFailure,
     );
   }
 
-  private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {
+  importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
+    return keptInItsTest(
+      this.cancellable(this.imported(fileName, text, lod, {})),
+      fileName,
+      this.recordFailure,
+    );
+  }
+
+  private async imported(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+  ): Promise<ImportResult> {
     const declarations = testDeclarations();
     const startedIn = TestRunner.getCurrentTest();
     const record: OutsidePartFailure = (issues, help) => {
       if (TestRunner.getCurrentTest() === startedIn) this.recordFailure(issues, help);
     };
-    const { context, result, dropped } = await this.compiled(fileName, text, lod).catch(
+    const { context, result, dropped } = await this.compiled(fileName, text, lod, piece).catch(
       (error: unknown) => {
         declarations?.failed.add(fileName);
         const missing = missingTestLibrary(error);
@@ -600,7 +627,12 @@ export class InThreadModelImporter implements IModelImporter {
     return result;
   }
 
-  private async compiled(fileName: string, text: string, lod: BundleLod): Promise<CompiledImport> {
+  private async compiled(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+  ): Promise<CompiledImport> {
     const context = await this.loader.importContext(lod);
     const listing = this.listing(context);
     const engine = new ModelImportEngine(
@@ -633,6 +665,7 @@ export class InThreadModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: context.track,
+      ...piece,
     });
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }

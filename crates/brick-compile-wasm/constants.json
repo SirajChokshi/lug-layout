@@ -1,8 +1,8 @@
 {
-  "protocol": { "version": 9 },
+  "protocol": { "version": 10 },
   "frame": { "headerLengthBytes": 4 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
-  "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
+  "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn", "piece": "piece" },
   "faceSegment": {
     "instanceParts": "faceParts",
     "partStarts": "faceStarts",
