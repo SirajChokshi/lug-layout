@@ -216,8 +216,25 @@ const { values } = parseArgs({
     "gesture-ms": { type: "string", default: "4000" },
     "hover-ms": { type: "string", default: "15000" },
     repeats: { type: "string", default: "8" },
+    api: { type: "string", default: "webgl2" },
   },
 });
+
+const GRAPHICS_APIS = ["webgl2", "webgpu"] as const;
+type GraphicsApi = (typeof GRAPHICS_APIS)[number];
+
+function graphicsApi(name: string | undefined): GraphicsApi {
+  const api = GRAPHICS_APIS.find((candidate) => candidate === name);
+  if (!api) throw new Error(`--api takes ${GRAPHICS_APIS.join(" or ")}, not ${name}`);
+  return api;
+}
+
+const API = graphicsApi(values.api);
+const WEBGPU_ON_SWIFTSHADER = [
+  "--enable-unsafe-webgpu",
+  "--enable-features=Vulkan",
+  "--use-webgpu-adapter=swiftshader",
+];
 
 interface Memory {
   readonly heapUsedBytes: number;
@@ -226,6 +243,7 @@ interface Memory {
 
 interface TierMeasurement extends Memory {
   readonly tier: string;
+  readonly gpuFrames: GpuFrames;
   readonly placements: number;
   readonly drawCalls: number;
   readonly triangles: number;
@@ -280,6 +298,7 @@ interface EditMeasurement {
 interface WorldMeasurement {
   readonly world: string;
   readonly archive: string;
+  readonly api: string | null;
   readonly placements: number | null;
   readonly open: OpenTimes | null;
   readonly tiers: ReadonlyArray<TierMeasurement>;
@@ -412,8 +431,10 @@ async function measureTier(
   outDir: string,
   reading: HudReading,
 ): Promise<TierMeasurement> {
+  const frames = await gpuFrames(page);
   return {
     tier,
+    gpuFrames: frames,
     placements: count(reading["Placements"]),
     drawCalls: count(reading["Draw calls"]),
     triangles: count(reading["Drawn triangles"]),
@@ -457,7 +478,7 @@ async function reopenWarm(page: Page, baseUrl: string): Promise<OpenTimes> {
     "the world to save",
   );
   const started = Date.now();
-  await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
+  await page.goto(`${baseUrl}?api=${API}&tier=far&dev=1`);
   await page.waitForSelector('.editor[data-status="ready"]', {
     state: "attached",
     timeout: READY_TIMEOUT_MS,
@@ -524,10 +545,16 @@ async function view(page: Page, mode: "plan" | "orbit"): Promise<void> {
 }
 
 async function gpuFrames(page: Page): Promise<GpuFrames> {
+  const previous = (await readHud(page))["Frame time (M), GPU-synced"];
   await page.keyboard.press("m");
   let match: RegExpExecArray | null = null;
+  let measuring = false;
   await until(async () => {
-    match = FRAME_TIME.exec((await readHud(page))["Frame time (M), GPU-synced"] ?? "");
+    const hud = await readHud(page);
+    if (hud["Frame time (M)"] !== undefined) measuring = true;
+    const shown = hud["Frame time (M), GPU-synced"];
+    if (shown === undefined || (!measuring && shown === previous)) return false;
+    match = FRAME_TIME.exec(shown);
     return match !== null;
   }, "the GPU-synced frame measurement");
   const found: RegExpExecArray | null = match;
@@ -851,6 +878,7 @@ async function measureWorld(
   let row: WorldMeasurement = {
     world,
     archive: basename(archive),
+    api: null,
     placements: null,
     open: null,
     tiers: [],
@@ -870,9 +898,10 @@ async function measureWorld(
   page.on("pageerror", (error) => errors.push(error.message));
   page.setDefaultTimeout(READY_TIMEOUT_MS);
   try {
-    await page.goto(`${baseUrl}?api=webgl2&tier=far&dev=1`);
+    await page.goto(`${baseUrl}?api=${API}&tier=far&dev=1`);
     await page.waitForSelector('.editor[data-status="ready"]', { state: "attached" });
     update({ open: await openArchive(page, archive), placements: await placements(page) });
+    update({ api: (await readHud(page))["API"] ?? null });
     await view(page, "orbit");
     await page.getByRole("button", { name: "Fit all" }).click();
     const cdp = await page.context().newCDPSession(page);
@@ -937,6 +966,15 @@ function report(rows: ReadonlyArray<WorldMeasurement>): string {
       "|---|---:|---:|---:|",
       ...opens.flatMap(([label, open]) => (open ? [openRow(label, open)] : [])),
       "",
+      `Graphics API: ${row.api ?? "?"}.`,
+      "",
+      "| 3D view | GPU-synced frame (M) median / p95 | Frames |",
+      "|---|---:|---:|",
+      ...row.tiers.map(
+        (tier) =>
+          `| ${tier.tier} tier | ${ms(tier.gpuFrames.medianMs)} / ${ms(tier.gpuFrames.p95Ms)} ms | ${tier.gpuFrames.frames} |`,
+      ),
+      "",
       "| View | Draw calls | Triangles | Chunks near/mid/far | Heap | ArrayBuffers |",
       "|---|---:|---:|---|---:|---:|",
       ...row.tiers.map((tier) => viewRow(`3D, ${tier.tier} tier`, tier)),
@@ -992,6 +1030,7 @@ async function main(): Promise<void> {
       "--use-angle=swiftshader",
       "--enable-unsafe-swiftshader",
       "--enable-precise-memory-info",
+      ...(API === "webgpu" ? WEBGPU_ON_SWIFTSHADER : []),
     ],
   });
   const rows: WorldMeasurement[] = [];

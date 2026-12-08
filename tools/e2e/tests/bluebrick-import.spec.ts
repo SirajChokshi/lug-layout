@@ -41,7 +41,7 @@ test("a BlueBrick map picked from the world menu opens as a new world named afte
 
   expect(opened.status, opened.text).toBe("opened");
   expect(opened.text).toBe(
-    "club-square.bbm opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).",
+    '"club-square.bbm" opened as a world: Left out: 3811.14 (1): colour not offered (Yellow).',
   );
   const poses = await editor.poses();
   expect(poses.map(({ item, x, z, rot }) => [item, x, z, rot])).toEqual([
@@ -66,7 +66,7 @@ test("a custom 9V yard map dropped on the canvas opens as a new world with all i
 
   expect(opened.status, opened.text).toBe("opened");
   expect(opened.text).toBe(
-    "club-9v-yard.bbm opened as a world: 1 ruler end left where drawn: the part it was attached to wasn't placed.",
+    '"club-9v-yard.bbm" opened as a world: 1 ruler end left where drawn: the part it was attached to wasn\'t placed.',
   );
   expect(await editor.toolHint()).not.toContain("Pasting");
   expect(await editor.poses()).toHaveLength(12);

@@ -12,7 +12,12 @@ import { Container } from "inversify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_FRAME_LOOP } from "../tokens.ts";
-import type { FrameLoopView, FrameTimes, IEditorFrameLoop } from "./editor-frame-loop.ts";
+import type {
+  EditorStats,
+  FrameLoopView,
+  FrameTimes,
+  IEditorFrameLoop,
+} from "./editor-frame-loop.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 
 const DRAW_CALLS = 7;
@@ -49,9 +54,11 @@ class RecordingBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -61,6 +68,7 @@ class RecordingBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(width: number, height: number): void {
     this.resizes.push([width, height]);
@@ -118,6 +126,8 @@ function preparedLoop() {
   const loop = container.get(EDITOR_FRAME_LOOP);
   const published: FrameLoopView[] = [];
   loop.subscribe(() => published.push(loop.view()));
+  const publishedStats: Array<EditorStats | null> = [];
+  loop.subscribeStats(() => publishedStats.push(loop.stats()));
   const canvas: Canvas = { clientWidth: START_WIDTH_PX, clientHeight: START_HEIGHT_PX };
   const failures: unknown[] = [];
   const start = (): void =>
@@ -133,7 +143,18 @@ function preparedLoop() {
     frame();
     await settle();
   };
-  return { loop, backend, canvas, published, failures, start, frame, settledFrame, isScheduled };
+  return {
+    loop,
+    backend,
+    canvas,
+    published,
+    publishedStats,
+    failures,
+    start,
+    frame,
+    settledFrame,
+    isScheduled,
+  };
 }
 
 async function pastFirstFrame() {
@@ -155,7 +176,7 @@ afterEach(() => {
 });
 
 describe("editor frame loop", () => {
-  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame", async () => {
+  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame, and counts the frames it renders", async () => {
     const { loop, backend, start, settledFrame } = preparedLoop();
     const rendered: boolean[] = [];
     const counted = async (): Promise<void> => {
@@ -175,7 +196,30 @@ describe("editor frame loop", () => {
     loop.measureFrames();
     await counted();
 
-    expect(rendered).toEqual([true, false, true, true, true]);
+    expect({ rendered, renderedFrames: loop.renderedFrames() }).toEqual({
+      rendered: [true, false, true, true, true],
+      renderedFrames: 4,
+    });
+  });
+
+  it("owes a frame while the backend needs one, while a timed frame is pending, and while it waits on the GPU for one, and none once that frame is drawn and presented", async () => {
+    const { loop, backend, frame } = await pastFirstFrame();
+    const owed: boolean[] = [loop.frameOwed()];
+
+    backend.needed = true;
+    owed.push(loop.frameOwed());
+    backend.needed = false;
+    backend.holdGpu = true;
+    loop.timeNextFrame(() => {});
+    owed.push(loop.frameOwed());
+    frame();
+    await settle();
+    owed.push(loop.frameOwed());
+    backend.releaseGpu();
+    await settle();
+    owed.push(loop.frameOwed());
+
+    expect(owed).toEqual([false, true, true, true, false]);
   });
 
   it("schedules the next frame at once after a steady frame, and only after the GPU wait resolves after a timed one", async () => {
@@ -232,8 +276,8 @@ describe("editor frame loop", () => {
     expect(published.map((view) => view.coldStartMs)).toEqual([startMs + RENDER_MS + 3]);
   });
 
-  it("publishes FPS and the backend's frame stats once 500 ms of frames have passed", async () => {
-    const { backend, published, start, settledFrame } = preparedLoop();
+  it("publishes FPS, timed between frame starts, and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
+    const { backend, published, publishedStats, start, settledFrame } = preparedLoop();
     backend.needed = true;
     start();
     await settledFrame();
@@ -242,18 +286,25 @@ describe("editor frame loop", () => {
       vi.advanceTimersByTime(100);
       await settledFrame();
     }
-    const beforeInterval = published.filter((view) => view.stats !== null).length;
+    const beforeInterval = publishedStats.length;
+    const viewsBefore = published.length;
 
     vi.advanceTimersByTime(100);
     await settledFrame();
 
-    const stats = published.at(-1)?.stats;
+    const stats = publishedStats.at(-1);
     const frames = framesAfterFirst + 2;
-    const elapsedMs = (framesAfterFirst + 2) * RENDER_MS + (framesAfterFirst + 1) * 100;
-    expect({ beforeInterval, fps: stats?.fps, drawCalls: stats?.drawCalls }).toEqual({
+    const elapsedMs = (framesAfterFirst + 1) * (100 + RENDER_MS);
+    expect({
+      beforeInterval,
+      fps: stats?.fps,
+      drawCalls: stats?.drawCalls,
+      viewsPublished: published.length - viewsBefore,
+    }).toEqual({
       beforeInterval: 0,
       fps: (frames * 1000) / elapsedMs,
       drawCalls: DRAW_CALLS,
+      viewsPublished: 0,
     });
   });
 

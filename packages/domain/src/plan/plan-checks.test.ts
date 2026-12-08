@@ -85,6 +85,8 @@ function placed(slot: number, xMm: number, zMm: number, shaped: Shaped = {}): Pl
   };
 }
 
+const HALL = { id: "hall", name: "Hall", rect: { x: 0, z: 0, width: 4000, depth: 4000 } };
+
 function rulesOf(issues: ReadonlyArray<PlanIssue>): Array<[string, ReadonlyArray<number>]> {
   return issues.map((issue) => [issue.rule, issue.placements.map((key) => key.slot)]);
 }
@@ -95,7 +97,7 @@ describe("seams between two tables pushed together", () => {
   it("reports a placement whose footing stands on both tables, naming the pair", () => {
     const issues = checkPlan(sideBySide, [placed(0, 1000, 500)]).issues;
     expect(issues.map((issue) => issue.message)).toEqual([
-      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements.',
+      'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
     ]);
   });
 
@@ -112,6 +114,71 @@ describe("seams between two tables pushed together", () => {
   it("only counts the seam where the two tables share an edge", () => {
     const short = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 500)]);
     expect(rulesOf(checkPlan(short, [placed(0, 1000, 800)]).issues)).toEqual([["fit", [0]]]);
+  });
+});
+
+function numbered(number: number, name: string, rect: readonly [number, number, number, number]) {
+  const [x, z, width, depth] = rect;
+  return { ...table(name, x, z, width, depth), id: name, number };
+}
+
+const ONE_TOP_HINT = "If these tables are one fixed top, mark them as one top under Tables.";
+
+describe("tables butted into one top", () => {
+  const shelf = [
+    numbered(1, "Left arm", [0, 0, 1000, 1000]),
+    numbered(2, "Back", [1000, 0, 1000, 2000]),
+    numbered(3, "Right arm", [0, 1000, 1000, 1000]),
+  ];
+  const acrossTheFirstJoint = placed(0, 1000, 500);
+  const acrossTheLastJoint = placed(1, 500, 1000);
+
+  it("has no seam where tables are marked one top, and the tops are the connected pairs, so two tables joined only through a third are one top too", () => {
+    const oneTop = region(shelf);
+    const joined = {
+      ...oneTop,
+      footprint: {
+        ...oneTop.footprint,
+        joinedTables: [
+          [1, 2],
+          [2, 3],
+        ] as const,
+      },
+    };
+    expect(checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues).toEqual([]);
+  });
+
+  it("keeps a real seam a seam: a table butted to the joined tables but not joined to them still parts them", () => {
+    const partly = region(shelf);
+    const joined = {
+      ...partly,
+      footprint: { ...partly.footprint, joinedTables: [[1, 2]] as const },
+    };
+    expect(
+      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues.map((i) => i.message),
+    ).toEqual([
+      `brick 1 stands across the seam between tables "Left arm" and "Right arm"; a seam must fall between placements. Move it 1 stud toward "Left arm" or 1 stud toward "Right arm". ${ONE_TOP_HINT}`,
+    ]);
+  });
+});
+
+describe("overhang judged by where a model stands on studs", () => {
+  const edge = region([table("A", 0, 0, 1000, 1000)]);
+  const pins = { footing: BRICK_FOOTING, occupancy: [-60, -20, 60, 20] };
+
+  it("lets parts that only reach past the table edge, like a module's end pins, hang over it", () => {
+    expect(checkPlan(edge, [placed(0, 984, 500, pins)]).issues).toEqual([]);
+  });
+
+  it("reports a footing that really overhangs, naming the plan's Overhang limit, and passes it within that limit", () => {
+    const [fit] = checkPlan(edge, [placed(0, 992, 500, pins)]).issues;
+    expect([fit?.rule, fit?.overhangMm, fit?.message]).toEqual([
+      "fit",
+      8,
+      "brick 0 overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 128 mm² of its footing off the table tops.",
+    ]);
+    const limited = region([table("A", 0, 0, 1000, 1000)], { maxOverhangMm: 8 });
+    expect(checkPlan(limited, [placed(0, 992, 500, pins)]).issues).toEqual([]);
   });
 });
 
@@ -168,6 +235,59 @@ describe("reach from the free table edges", () => {
   });
 });
 
+describe("reach from table edges with open floor beyond them", () => {
+  const againstWall = [table("A", 500, 0, 2000, 1000)];
+  const nearBack = placed(0, 1500, 300);
+  const nearFront = placed(1, 1500, 700);
+
+  it("gives no reach from a table edge flush on a room rectangle's wall", () => {
+    const walled = region(againstWall, {}, { rooms: [HALL] });
+    expect(rulesOf(checkPlan(walled, [nearBack, nearFront]).issues)).toEqual([["reach", [0]]]);
+  });
+
+  it("takes no walls from a plan with no room rectangles, whose bounds only grow to its tables' far edges", () => {
+    expect(checkPlan(region(againstWall), [nearBack, nearFront]).issues).toEqual([]);
+  });
+
+  it("counts the line between two room rectangles as open floor, since the next room continues past it", () => {
+    const front = { id: "front", name: "Front", rect: { x: 0, z: 1000, width: 4000, depth: 3000 } };
+    const back = { id: "back", name: "Back", rect: { x: 0, z: 0, width: 4000, depth: 1000 } };
+    const between = [table("A", 500, 1000, 2000, 1000)];
+    const nearItsBack = placed(0, 1500, 1300);
+    expect(
+      rulesOf(checkPlan(region(between, {}, { rooms: [front] }), [nearItsBack]).issues),
+    ).toEqual([["reach", [0]]]);
+    expect(checkPlan(region(between, {}, { rooms: [front, back] }), [nearItsBack]).issues).toEqual(
+      [],
+    );
+  });
+});
+
+describe("a hand-laid venue with no crew aisle", () => {
+  const tables = [table("A", 500, 0, 2000, 1000)];
+  const front = { id: "front", name: "Front", rect: { x: 500, z: 1000, width: 2000, depth: 500 } };
+  const pillar: PlanObstacle = {
+    id: "pillar",
+    name: "Pillar",
+    rect: { x: 2500, z: 0, width: 400, depth: 1000 },
+    kind: "pillar",
+  };
+  const byTheEnd = placed(0, 2300, 500);
+
+  it("names the pillar that takes away the one open edge within reach of a placement, between a wall and a public aisle", () => {
+    const open = region(tables, {}, { rooms: [HALL], aisles: [{ ...front, side: "public" }] });
+    const blocked = region(
+      tables,
+      {},
+      { rooms: [HALL], aisles: [{ ...front, side: "public" }], obstacles: [pillar] },
+    );
+    expect(checkPlan(open, [byTheEnd]).issues).toEqual([]);
+    expect(checkPlan(blocked, [byTheEnd]).issues.map((i) => i.message)).toEqual([
+      "brick 0 is out of reach: Pillar is in the way.",
+    ]);
+  });
+});
+
 describe("reach from crew aisles", () => {
   const tables = [table("A", 500, 500, 2000, 2000)];
   const backAisle = { id: "back", name: "Back", rect: { x: 500, z: 0, width: 2000, depth: 500 } };
@@ -181,9 +301,44 @@ describe("reach from crew aisles", () => {
     ]);
   });
 
-  it("keeps measuring from the free table edges beside a public aisle", () => {
+  it("gives no reach from a table edge facing a public aisle in a plan with no crew aisle, and keeps it across open floor of any width", () => {
     const viewing = region(tables, {}, { aisles: [{ ...backAisle, side: "public" }] });
-    expect(checkPlan(viewing, [nearBack, nearFront]).issues).toEqual([]);
+    const setBack = region(
+      tables,
+      {},
+      { aisles: [{ ...backAisle, side: "public", rect: { ...backAisle.rect, depth: 499 } }] },
+    );
+    expect(checkPlan(viewing, [nearBack, nearFront]).issues.map((i) => i.message)).toEqual([
+      "brick 0 is out of reach: part of it is more than 700 mm from every table edge you can stand at.",
+    ]);
+    expect(checkPlan(setBack, [nearBack, nearFront]).issues).toEqual([]);
+  });
+
+  it("reports each part out of reach on its own, naming the table it stands on most", () => {
+    const twoTables = region(
+      [
+        { ...table("Table 1", 500, 500, 1500, 2000), number: 1 },
+        { ...table("Table 2", 2000, 500, 1500, 2000), number: 2 },
+      ],
+      {},
+      { aisles: [{ ...backAisle, side: "crew" }] },
+    );
+    const parts = [
+      placed(0, 1000, 2300),
+      placed(1, 1200, 2300),
+      placed(2, 2600, 2300),
+      placed(3, 1990, 2300),
+    ];
+
+    const issues = checkPlan(twoTables, parts).issues;
+
+    expect(issues.map((i) => [i.rule, i.placements.map((key) => key.slot), i.group])).toEqual([
+      ["reach", [0], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [1], { id: "Table 1", label: "Table 1", order: 1 }],
+      ["reach", [2], { id: "Table 2", label: "Table 2", order: 2 }],
+      ["seam", [3], undefined],
+      ["reach", [3], { id: "Table 1", label: "Table 1", order: 1 }],
+    ]);
   });
 
   it("measures from the aisle's edge, so a gap before the table counts against the reach", () => {

@@ -1,0 +1,13 @@
+0 my-rock-bridge.ldr, a user's own rock bridge of official parts: two 70880 rocks, the second turned half round, each standing on a 1 x 1 brick under each open stud with a 1 x 1 plate on each stud
+0 Name: my-rock-bridge.ldr
+0 Author: lug-layout tests
+1 72 0 0 0 1 0 0 0 1 0 0 0 1 70880.dat
+1 4 -30 48 0 1 0 0 0 1 0 0 0 1 3005.dat
+1 4 30 48 0 1 0 0 0 1 0 0 0 1 3005.dat
+1 15 -30 -8 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 15 30 -8 0 1 0 0 0 1 0 0 0 1 3024.dat
+1 72 0 0 40 -1 0 0 0 1 0 0 0 -1 70880.dat
+1 4 -30 48 40 1 0 0 0 1 0 0 0 1 3005.dat
+1 4 30 48 40 1 0 0 0 1 0 0 0 1 3005.dat
+1 15 -30 -8 40 1 0 0 0 1 0 0 0 1 3024.dat
+1 15 30 -8 40 1 0 0 0 1 0 0 0 1 3024.dat

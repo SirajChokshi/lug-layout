@@ -4,7 +4,7 @@ import { importedSha256 } from "@brr/schema/world";
 import {
   CATEGORY_LABEL,
   PALETTE_CATEGORIES,
-  colorDisplayName,
+  colorNamer,
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
@@ -49,7 +49,7 @@ const ROLE_SECTION: Readonly<Record<PartRole, ShoppingSection>> = {
   model: "parts",
 };
 
-export interface ShoppingLine {
+interface ShoppingLine {
   readonly key: string;
   readonly id: string;
   readonly label: string;
@@ -70,6 +70,10 @@ export interface ShoppingList {
 }
 
 type SectionLine = readonly [ShoppingSection, ShoppingLine];
+
+const MOVED_TO_TITLE = "~Moved to ";
+const LDRAW_UNLISTED_MARK = "~";
+const LDRAW_NAMESPACE = "ldraw:";
 
 function byLabel(a: ShoppingLine, b: ShoppingLine): number {
   return a.label.localeCompare(b.label, "en", { numeric: true });
@@ -104,7 +108,8 @@ export class ShoppingListBuilder {
   private splitsSets = false;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
-  private readonly colorNames: ReadonlyMap<number, string>;
+  private readonly colorName: (ldrawColor: number) => string;
+  private titles: ReadonlyMap<string, string> | null = null;
 
   constructor(
     private readonly parts: ReadonlyArray<PartShapeAsset>,
@@ -114,7 +119,7 @@ export class ShoppingListBuilder {
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
     this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
-    this.colorNames = new Map(bundleColors.map(({ code, name }) => [code, colorDisplayName(name)]));
+    this.colorName = colorNamer(bundleColors);
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
@@ -171,6 +176,22 @@ export class ShoppingListBuilder {
     this.asParts.add(entry);
   }
 
+  private titleOf(partId: string): string | null {
+    this.titles ??= new Map(this.parts.map((part) => [part.id, part.title]));
+    const title = this.titles.get(partId)?.replaceAll(/\s+/gu, " ").trim() ?? "";
+    return title === "" ? null : title;
+  }
+
+  private lineTitle(element: string, title: string): string {
+    if (title.startsWith(MOVED_TO_TITLE)) {
+      const moved = title.slice(MOVED_TO_TITLE.length).trim();
+      const current = this.titleOf(`${LDRAW_NAMESPACE}${moved}`);
+      const named = current === null ? moved : `${moved} ${current}`;
+      return `${named} (was ${element.replace(LDRAW_NAMESPACE, "")})`;
+    }
+    return partTitle(element, title.startsWith(LDRAW_UNLISTED_MARK) ? title.slice(1) : title);
+  }
+
   private part(partIndex: number): PartShapeAsset {
     const part = this.parts[partIndex];
     if (!part) throw new RangeError(`part index ${partIndex} is not in the part table`);
@@ -187,13 +208,13 @@ export class ShoppingListBuilder {
     const ldrawColor = this.colors.codeAt(colorIndex);
     const { element, title } = piece ?? { element: part.id, title: part.title };
     const id = partItemId(part.id, ldrawColor);
-    const colorName = this.colorNames.get(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+    const colorName = this.colorName(ldrawColor);
     return [
       ROLE_SECTION[part.role],
       {
         key: partItemId(element, ldrawColor),
         id,
-        label: `${partTitle(element, title)}, ${colorName}`,
+        label: `${this.lineTitle(element, title)}, ${colorName}`,
         thumbnail: this.thumbnails.get(id) ?? null,
         partsEach: 1,
         quantity,

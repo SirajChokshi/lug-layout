@@ -44,7 +44,7 @@ export const libraryConnectorsPublication: Publication<LibraryConnectorsPin> = {
   contentType: () => "application/json",
 };
 
-export const LIBRARY_CONNECTORS_POINTER = "latest.json";
+const LIBRARY_CONNECTORS_POINTER = "latest.json";
 
 export const libraryConnectorsPointer: PointerAdapter<PinnedIndex> = pinnedIndexPointer(
   libraryConnectorsPublication,

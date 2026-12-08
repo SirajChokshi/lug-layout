@@ -8,10 +8,15 @@ import {
   CreditTableFile,
   CrosswalkFile,
   decodePlanGlyph,
+  ElementExistenceFile,
+  encodeCatalogPack,
   FarMeshGltfDocument,
   GltfDocument,
+  type HashedFileRef,
   LibraryBakePin,
   LibraryConnectorsPin,
+  LibraryFilesFile,
+  type LibraryFilesRef,
   ShadowLibraryPin,
   LibraryPartsFile,
   ModelFile,
@@ -24,23 +29,27 @@ import {
   SectionVocabularyFile,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
+import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { dirname, extname, join, relative, sep } from "node:path";
+import { constants as zlib, gzipSync } from "node:zlib";
 import * as v from "valibot";
 import { connectorPackageIssues, sectionVocabularyIssues } from "./connector-license.ts";
 import { CONTENT_HASH_HEX_DIGITS } from "./content-hash.ts";
 import { readPngHeader } from "./thumbnails/png.ts";
-import { THUMBNAIL_PX } from "./thumbnails/rasterizer.ts";
 
 export const MANIFEST_FILE = "manifest.json";
-export const CROSSWALK_FILE = "crosswalk.json";
-export const LIBRARY_PARTS_FILE = "library-parts.json";
-export const OMR_SETS_FILE = "omr-sets.json";
+const CROSSWALK_FILE = "crosswalk.json";
+const LIBRARY_PARTS_FILE = "library-parts.json";
+const OMR_SETS_FILE = "omr-sets.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
+const LIBRARY_FILES_FILE = "library-files.json";
+const ELEMENT_EXISTENCE_FILE = "element-existence.json";
 
+const CATALOG_PACK_FILE = "catalog-pack.bin";
 const GLB_MAGIC = 0x46546c67;
 const GLB_JSON_LENGTH_OFFSET = 12;
 const GLB_JSON_OFFSET = 20;
@@ -159,6 +168,25 @@ export async function attachShadowLibrary(directory: string, pinPath: string): P
   await attachCompilerPin(directory, "shadowLibrary", pin.index);
 }
 
+export async function attachLibraryFiles(
+  directory: string,
+  listing: LibraryFilesFile,
+): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const { compiler } = compiled;
+  if (compiler === null) return;
+  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+  const bytes = JSON.stringify(listing);
+  await writeFile(join(directory, LIBRARY_FILES_FILE), bytes);
+  const libraryFiles: LibraryFilesRef = { file: LIBRARY_FILES_FILE, sha256: sha256(bytes) };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, compiler: { ...compiler, libraryFiles } }, null, 2)}\n`,
+  );
+}
+
 export async function attachCrosswalk(directory: string, crosswalk: unknown): Promise<void> {
   const manifestPath = join(directory, MANIFEST_FILE);
   const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -193,6 +221,39 @@ export function attachOmrSets(directory: string, omrSets: unknown): Promise<void
   return attachSearchFile(directory, "omrSets", OMR_SETS_FILE, omrSets);
 }
 
+export async function attachElementExistence(
+  directory: string,
+  elementExistence: unknown,
+): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const bytes = JSON.stringify(elementExistence);
+  await writeFile(join(directory, ELEMENT_EXISTENCE_FILE), bytes);
+  const ref: HashedFileRef = { file: ELEMENT_EXISTENCE_FILE, sha256: sha256(bytes) };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, elementExistence: ref }, null, 2)}\n`,
+  );
+}
+
+async function publishHashedJson(
+  directory: string,
+  schema: v.GenericSchema,
+  ref: HashedFileRef,
+  publish: (file: string) => Promise<Buffer>,
+): Promise<void> {
+  const bytes = await readFile(join(directory, ref.file));
+  const digest = sha256(bytes);
+  if (digest !== ref.sha256) {
+    throw new Error(
+      `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
+    );
+  }
+  decodeDeclared(schema, JSON.parse(bytes.toString("utf8")), ref.file);
+  await publish(ref.file);
+}
+
 function addressedFiles(raw: unknown, renamed: ReadonlyMap<string, string>): unknown {
   return JSON.parse(
     JSON.stringify(raw, (key, value: unknown) =>
@@ -207,7 +268,7 @@ async function stampedJson(path: string, sectionVocabulary: string): Promise<unk
   return { ...raw, sectionVocabulary };
 }
 
-export async function stampSectionVocabulary(
+async function stampSectionVocabulary(
   directory: string,
   indexFile: string,
   sectionVocabulary: string,
@@ -369,7 +430,33 @@ export async function publishBundle(
       );
     }
   }
-  if (manifest.compiler !== null) await publish(manifest.compiler.file);
+  const compilerFile = manifest.compiler?.file;
+  if (compilerFile !== undefined) await publish(compilerFile);
+  const listingRef = manifest.compiler?.libraryFiles;
+  if (listingRef !== undefined) {
+    const bytes = await readFile(join(directory, listingRef.file));
+    const digest = sha256(bytes);
+    if (digest !== listingRef.sha256) {
+      throw new Error(
+        `${listingRef.file}: its SHA-256 is ${digest}, but the manifest references ${listingRef.sha256}`,
+      );
+    }
+    const listing = decodeDeclared(
+      LibraryFilesFile,
+      JSON.parse(bytes.toString("utf8")),
+      listingRef.file,
+    );
+    const { source } = manifest;
+    const listed = listing.source;
+    if (
+      listed.repo !== source.repo ||
+      listed.commit !== source.commit ||
+      listed.root !== source.root
+    ) {
+      throw new Error(`${listingRef.file} lists another library than the bundle's source`);
+    }
+    await publish(listingRef.file);
+  }
   const publishSectionVocabulary = async (
     ref: SectionVocabularyRef,
     connectivity: v.InferOutput<typeof ConnectorIndexFile>,
@@ -400,7 +487,23 @@ export async function publishBundle(
     if (ref === undefined) continue;
     decodeDeclared(schema, JSON.parse((await publish(ref.file)).toString("utf8")), ref.file);
   }
+  if (manifest.elementExistence !== undefined) {
+    await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
+  }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
+  const catalogContents = await Promise.all(
+    manifest.catalogParts
+      .flatMap(({ shape, glyph }) => (glyph === undefined ? [shape] : [shape, glyph]))
+      .map(async ({ file }) => {
+        const name = publishedName(renamed, file);
+        return [name, await readFile(join(directory, name))] as const;
+      }),
+  );
+  await writeFile(
+    join(directory, CATALOG_PACK_FILE),
+    gzipSync(encodeCatalogPack(catalogContents), { level: zlib.Z_BEST_COMPRESSION }),
+  );
+  await publish(CATALOG_PACK_FILE);
   const packages: ReadonlyArray<readonly [ConnectorPackage, string]> = [
     ["connectors", manifest.connectors.file],
     ["connectivity", manifest.connectivity.file],
@@ -452,7 +555,8 @@ export async function publishBundle(
     connectivity: { file: requiredPack(packs, "connectivity") },
     connectors: { file: requiredPack(packs, "connectors") },
   };
-  const body = { ...addressed, connectorPacks, inputs };
+  const catalogPack = { file: publishedName(renamed, CATALOG_PACK_FILE) };
+  const body = { ...addressed, connectorPacks, catalogPack, inputs };
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);

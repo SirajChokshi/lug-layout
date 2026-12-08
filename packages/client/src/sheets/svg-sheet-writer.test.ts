@@ -49,7 +49,7 @@ describe("SvgSheetWriter", () => {
           { scale: 0.02, dx: 10, dy: 20 },
         ),
       ]),
-      "Show",
+      { title: "Show" },
     );
     expect(svg).toContain('width="210mm" height="297mm" viewBox="0 0 210 297"');
     expect(svg).toContain('<g class="layer-track" transform="translate(10 20) scale(0.02)">');
@@ -67,7 +67,7 @@ describe("SvgSheetWriter", () => {
           { x: 180, y: 0, width: 190, height: 260 },
         ),
       ]),
-      "Show",
+      { title: "Show" },
     );
     const id =
       /<g class="tile" transform="translate\(-170 10\)" clip-path="url\(#([^)]+)\)">/u.exec(
@@ -77,6 +77,41 @@ describe("SvgSheetWriter", () => {
     expect(svg).toContain(
       `<clipPath id="${id}"><rect x="180" y="0" width="190" height="260"/></clipPath>`,
     );
+  });
+
+  it("describes every page by the document's description, right after its title, and writes no description without one", async () => {
+    const described: SheetDocument = {
+      title: "Show",
+      description: "Room 50 × 40 studs · 2 tables · drawn at 1:20 to fit one A3 page (landscape)",
+      pages: [page("cover", []), page("A1", [])],
+    };
+    const zip = await readZip((await writer.write(described, "Show")).bytes);
+    const heads = zip.ok
+      ? [...zip.value.values()].map((bytes) =>
+          new TextDecoder().decode(bytes).split("\n").slice(2, 4),
+        )
+      : [];
+
+    expect(heads).toEqual([
+      [
+        "<title>Show · cover</title>",
+        "<desc>Room 50 × 40 studs · 2 tables · drawn at 1:20 to fit one A3 page (landscape)</desc>",
+      ],
+      [
+        "<title>Show · A1</title>",
+        "<desc>Room 50 × 40 studs · 2 tables · drawn at 1:20 to fit one A3 page (landscape)</desc>",
+      ],
+    ]);
+    expect(writer.pageSvg(page("sheet", []), { title: "Show" })).not.toContain("<desc>");
+  });
+
+  it("states the sheet's language on the root element, beside its title", () => {
+    const svg = writer.pageSvg(page("sheet", []), { title: "Attic" });
+
+    expect(svg.split("\n").slice(1, 3)).toEqual([
+      '<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" width="210mm" height="297mm" viewBox="0 0 210 297" font-family="\'Courier New\', Courier, monospace">',
+      "<title>Attic</title>",
+    ]);
   });
 
   it("escapes markup in names and labels and drops characters XML can't hold", () => {
@@ -91,7 +126,7 @@ describe("SvgSheetWriter", () => {
           turn: "none",
         },
       ]),
-      "Attic & loft <east>",
+      { title: "Attic & loft <east>" },
     );
     expect(svg).toContain("<title>Attic &amp; loft &lt;east&gt;</title>");
     expect(svg).toContain(">my &lt;cottage&gt; &amp; &quot;shed&quot;</text>");
@@ -104,7 +139,7 @@ describe("SvgSheetWriter", () => {
         page("sheet", [
           { kind: "line", role: "track", paint: HALF_MM, from: [0, Number.NaN], to: [1, 1] },
         ]),
-        "Show",
+        { title: "Show" },
       ),
     ).toThrow(RangeError);
   });

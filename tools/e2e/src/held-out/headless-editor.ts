@@ -1,3 +1,4 @@
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
   EDITOR,
@@ -8,6 +9,7 @@ import {
   type IImportWorkerPool,
   type ImportRun,
   type IPlanService,
+  type LayoutModuleStatus,
 } from "@brr/client";
 import {
   blueBrickLayout,
@@ -32,6 +34,8 @@ import {
   type StudioSourceRequest,
 } from "@brr/import";
 import {
+  RAY_NDC_X,
+  RAY_NDC_Y,
   SCENE_BACKEND,
   type BackendInfo,
   type BufferMemory,
@@ -62,6 +66,7 @@ import {
   type LibraryImport,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "@brr/storage";
 import { Container } from "inversify";
@@ -72,6 +77,8 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-cam
 import { SliceClock } from "./slice-clock.ts";
 
 const RAY_HEIGHT_LDU = 10_000;
+const LAYOUT_LOAD_DEADLINE_MS = 60_000;
+const LAYOUT_LOAD_POLL_MS = 20;
 const UNFETCHED_BUNDLE_URL = "https://bundle.invalid/";
 const NO_BAKE_HELPERS: ReadonlyArray<IBakeHelper> = [];
 const NO_LOOK: LookSettings = {
@@ -105,6 +112,7 @@ export class AimedBackend implements ISceneBackend {
       activeApi: "webgl2",
       adapter: "none",
       backgroundSrgb: 0,
+      shadows: false,
       look: NO_LOOK,
     };
   }
@@ -125,6 +133,8 @@ export class AimedBackend implements ISceneBackend {
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
@@ -146,6 +156,10 @@ export class AimedBackend implements ISceneBackend {
       -1,
       0,
     ]);
+  }
+
+  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
+    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
   }
 
   setView(): void {}
@@ -189,8 +203,11 @@ type WorldArchives = Pick<
   "packArchive" | "readArchive" | "readWorldFiles" | "packPlanArchive" | "readPlanArchive"
 >;
 
+const UNWATCHED = (): void => undefined;
+
 class MemoryWorldRepository implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
+  private readonly deleted = new Set<string>();
   private readonly files = new Map<string, LibraryImport>();
   private nextId = 1;
 
@@ -212,6 +229,19 @@ class MemoryWorldRepository implements IWorldRepository {
     return [...this.worlds].map(([id, world]) => this.entry(id, world));
   }
 
+  async checkStored(id: string, imports: Iterable<string>): Promise<StoredWorldCheck> {
+    const stored = this.worlds.has(id);
+    return {
+      listed: stored,
+      manifest: stored,
+      missingImports: [...imports].filter((sha256) => !this.files.has(sha256)),
+    };
+  }
+
+  watchStored(): () => void {
+    return UNWATCHED;
+  }
+
   async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
@@ -219,6 +249,17 @@ class MemoryWorldRepository implements IWorldRepository {
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+  }
+
+  async restore(
+    id: string,
+    header: WorldHeader,
+    shards: ReadonlyArray<WorldShardV2>,
+    notes: ReadonlyArray<NoteShardV2>,
+  ): Promise<WorldIndexEntry> {
+    this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
+    this.deleted.delete(id);
     return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
   }
 
@@ -250,6 +291,18 @@ class MemoryWorldRepository implements IWorldRepository {
     this.worlds.delete(id);
   }
 
+  async tombstone(id: string): Promise<void> {
+    this.deleted.add(id);
+  }
+
+  async tombstoned(id: string): Promise<boolean> {
+    return this.deleted.has(id);
+  }
+
+  async untombstone(id: string): Promise<void> {
+    this.deleted.delete(id);
+  }
+
   async shardFiles(): Promise<never[]> {
     return [];
   }
@@ -274,16 +327,24 @@ class MemoryWorldRepository implements IWorldRepository {
     return this.archives.readPlanArchive(bytes);
   }
 
-  async putImportedFile(file: LibraryImport): Promise<void> {
-    this.files.set(file.sha256, file);
+  async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    for (const file of files) this.files.set(file.sha256, file);
   }
 
   async importedFile(sha256: string): Promise<StoredImport | undefined> {
     return this.files.get(sha256);
   }
 
-  async importNumbers(name: string): Promise<ReadonlyArray<number>> {
-    return [...this.files.values()].flatMap((file) => (file.name === name ? [file.number] : []));
+  async importNumbers(
+    names: ReadonlyArray<string>,
+  ): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
+    const files = [...this.files.values()];
+    return new Map(
+      names.map((name) => [
+        name,
+        files.flatMap((file) => (file.name === name ? [file.number] : [])),
+      ]),
+    );
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
@@ -299,9 +360,17 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async removeKit(): Promise<void> {}
+
+  async sheetSets(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putSheetSets(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
+  cancelImports(): void {}
+
   constructor(
     private readonly bundle: Bundle,
     private readonly fetchUrl: FetchFunction,
@@ -370,6 +439,10 @@ class InProcessImportPool implements IImportWorkerPool {
     return blueBrickParts(new BrickCompiler(this.bundle.compiler), bytes, targets);
   }
 
+  async thumbnail(): Promise<string> {
+    throw new Error("the held-out harness draws no thumbnails");
+  }
+
   warmCompiler(): void {}
 }
 
@@ -395,6 +468,17 @@ async function runScheduledFrames(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+async function settledLayoutModule(
+  editor: IEditor,
+  clock: SliceClock,
+): Promise<LayoutModuleStatus> {
+  const deadline = clock.realMs() + LAYOUT_LOAD_DEADLINE_MS;
+  while (editor.snapshot().engine.layout.state === "loading" && clock.realMs() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, LAYOUT_LOAD_POLL_MS));
+  }
+  return editor.snapshot().engine.layout;
+}
+
 export async function startHeadlessEditor(
   bundleRoot: string,
   bundle: Bundle,
@@ -409,6 +493,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher(bundleRoot));
@@ -423,5 +508,9 @@ export async function startHeadlessEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const layout = await settledLayoutModule(editor, clock);
+  if (layout.state !== "loaded") {
+    throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
+  }
   return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
 }

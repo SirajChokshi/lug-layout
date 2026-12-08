@@ -23,6 +23,7 @@ import {
   getViewPosition,
   instanceIndex,
   max,
+  min,
   mix,
   mrt,
   normalize,
@@ -45,8 +46,12 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
+import { EDGE_OUTPUT } from "./plastic-materials.ts";
+import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
+import { StudMesh } from "./stud-mesh.ts";
 
-const STUD_PITCH_LDU = 20;
+const STUD_SURFACE = 0;
+const OTHER_SURFACE = 1;
 const AO_RADIUS_LDU = 28;
 const AO_THICKNESS_LDU = 16;
 const AO_STRENGTH = 0.85;
@@ -67,8 +72,12 @@ const BEVEL_SHININESS = 24;
 interface GBuffer {
   readonly depth: TextureNode;
   readonly normalAt: (uv: Node<"vec2">) => Node<"vec3">;
+  readonly surfaceAt: (uv: Node<"vec2">) => Node<"float">;
   readonly id: TextureNode;
+  readonly edge: TextureNode;
 }
+
+const UNCOLOURED_EDGE = vec4(0, 0, 0, 1);
 
 const SINGLE_SAMPLE = { samples: 0 };
 
@@ -132,11 +141,15 @@ export class LookPipeline {
       const edgeId = uniform(0).onObjectUpdate(({ object }) =>
         object === null ? NOT_A_PART : edgeIdOf(object),
       );
+      const surface = uniform(OTHER_SURFACE).onObjectUpdate(({ object }) =>
+        object instanceof StudMesh ? STUD_SURFACE : OTHER_SURFACE,
+      );
       scenePass.setMRT(
         mrt({
           output,
-          normal: vec4(packNormalToRGB(normalView), 1),
+          normal: vec4(packNormalToRGB(normalView), surface),
           id: unpackEdgeId(edgeId, instanceIndex.toFloat()),
+          [EDGE_OUTPUT]: UNCOLOURED_EDGE,
         }),
       );
       const normalTexture = scenePass.getTexture("normal");
@@ -144,11 +157,14 @@ export class LookPipeline {
       const idTexture = scenePass.getTexture("id");
       idTexture.type = HalfFloatType;
       idTexture.format = RGFormat;
+      scenePass.getTexture(EDGE_OUTPUT).type = UnsignedByteType;
       const encodedNormal = scenePass.getTextureNode("normal");
       const gbuffer: GBuffer = {
         depth: scenePass.getTextureNode("depth"),
         normalAt: (uv) => normalize(unpackRGBToNormal(encodedNormal.sample(uv).xyz)),
+        surfaceAt: (uv) => encodedNormal.sample(uv).a,
         id: scenePass.getTextureNode("id"),
+        edge: scenePass.getTextureNode(EDGE_OUTPUT),
       };
       if (look.gtao) color = this.withAmbientOcclusion(color, gbuffer);
       if (look.outlines || look.bevel) color = this.withEdges(color, gbuffer, look);
@@ -194,13 +210,25 @@ export class LookPipeline {
     const viewPosition = (uv: Node<"vec2">): Node<"vec3"> =>
       getViewPosition(uv, gbuffer.depth.sample(uv).r, u.projectionInverse);
 
+    const studPitchPxAtUnitDistance = u.focalPx.mul(STUD_PITCH_LDU);
+    const detailAt = (uv: Node<"vec2">, p: Node<"vec3">, facing: Node<"float">): Node<"float"> =>
+      max(
+        max(
+          gbuffer.surfaceAt(uv),
+          studDetailAtPitch(studPitchPxAt(studPitchPxAtUnitDistance, p), facing),
+        ),
+        flag(gbuffer.depth.sample(uv).r.greaterThanEqual(1)),
+      );
+
     const uvC = screenUV;
     const rawDepthC = gbuffer.depth.sample(uvC).r;
     const zC = viewDepth(uvC);
     const nC = gbuffer.normalAt(uvC);
     const idC = gbuffer.id.sample(uvC).xy;
     const pC = viewPosition(uvC);
-    const studPitchPx = u.focalPx.mul(STUD_PITCH_LDU).div(max(zC, float(1)));
+    const studPitchPx = studPitchPxAtUnitDistance.div(max(zC, float(1)));
+    const facingC = studFacing(pC, nC);
+    const detailC = detailAt(uvC, pC, facingC);
     const outlineFade = smoothstep(OUTLINE_FADE_START_PX, OUTLINE_FADE_END_PX, studPitchPx);
     const creaseFade = smoothstep(CREASE_FADE_START_PX, CREASE_FADE_END_PX, studPitchPx);
     const viewDir = normalize(pC.negate());
@@ -217,22 +245,24 @@ export class LookPipeline {
       const idDiffers = abs(idN.x.sub(idC.x))
         .add(abs(idN.y.sub(idC.y)))
         .greaterThan(0.5);
-      const planeGap = dot(nC, viewPosition(uvN).sub(pC));
+      const pN = viewPosition(uvN);
+      const planeGap = dot(nC, pN.sub(pC));
       const offPlane = abs(planeGap).greaterThan(zC.mul(SILHOUETTE_PLANE_GAP_RATIO));
       const neighbourBehind = zN.greaterThan(zC).and(offPlane);
       const sameSurface = abs(planeGap).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
-      silhouette = max(silhouette, flag(neighbourBehind));
+      const detail = min(detailC, detailAt(uvN, pN, facingC));
+      silhouette = max(silhouette, flag(neighbourBehind).mul(detail));
       if (!neighbour.oneSided) continue;
       const nN = gbuffer.normalAt(uvN);
-      seam = max(seam, flag(idDiffers.and(sameSurface)));
+      seam = max(seam, flag(idDiffers.and(sameSurface)).mul(detail));
       const bends = dot(nC, nN).lessThan(CREASE_COS).and(idDiffers.not());
       const convex = planeGap.lessThan(0);
-      crease = max(crease, flag(bends.and(convex.not())));
+      crease = max(crease, flag(bends.and(convex.not())).mul(detail));
       const bevelNormal = normalize(nC.add(nN));
       const highlight = pow(max(dot(bevelNormal, halfVector), float(0)), BEVEL_SHININESS)
         .mul(BEVEL_SPECULAR)
         .add(BEVEL_RIM);
-      glint = max(glint, flag(bends.and(convex)).mul(highlight));
+      glint = max(glint, flag(bends.and(convex)).mul(highlight).mul(detail));
     }
 
     let rgb: Node<"vec3"> = color.rgb;
@@ -241,7 +271,7 @@ export class LookPipeline {
         max(silhouette.mul(SILHOUETTE_INK), seam.mul(SEAM_INK)).mul(outlineFade),
         crease.mul(CREASE_INK).mul(creaseFade),
       );
-      rgb = rgb.mul(float(1).sub(ink));
+      rgb = mix(rgb, gbuffer.edge.sample(uvC).rgb, ink);
     }
     if (look.bevel) {
       rgb = rgb.add(float(1).sub(rgb).mul(glint.mul(creaseFade)));

@@ -1,5 +1,12 @@
 import { CHUNK_LDU, MM_PER_STUD, STUD_LDU, lduFromMm, mmFromLdu } from "@brr/math";
-import type { AisleSide, ObstacleKind, TableTypeRecordV2 } from "@brr/schema/world";
+import type {
+  AisleSide,
+  EndMark,
+  MarkedEndV2,
+  ObstacleKind,
+  PieceBoxV2,
+  TableTypeRecordV2,
+} from "@brr/schema/world";
 
 export interface MmRect {
   readonly x: number;
@@ -43,10 +50,25 @@ export type VenueList = keyof VenueItems;
 
 export type PlanVenue = { readonly [L in VenueList]: ReadonlyArray<VenueItems[L]> };
 
+export type TablePair = readonly [number, number];
+
+export type MarkedEnd = Readonly<MarkedEndV2>;
+
+export type PieceBox = Readonly<PieceBoxV2>;
+
+export interface IsolatedLoop {
+  readonly pieces: ReadonlyArray<PieceBox>;
+}
+
+export type { EndMark };
+
 export interface PlanFootprint extends PlanVenue {
   readonly roomWidthMm: number;
   readonly roomDepthMm: number;
   readonly tables: ReadonlyArray<PlanTable>;
+  readonly joinedTables?: ReadonlyArray<TablePair>;
+  readonly markedEnds?: ReadonlyArray<MarkedEnd>;
+  readonly isolatedLoops?: ReadonlyArray<IsolatedLoop>;
 }
 
 export interface PlanRegion {
@@ -142,10 +164,18 @@ export function blockingObstacles(region: PlanRegion): PlanObstacle[] {
   return region.footprint.obstacles.filter((obstacle) => !isMarker(obstacle));
 }
 
-export function crewAisleRects(region: PlanRegion): LduRect[] {
+function aisleRects(region: PlanRegion, side: AisleSide): LduRect[] {
   return region.footprint.aisles
-    .filter((aisle) => aisle.side === "crew")
+    .filter((aisle) => aisle.side === side)
     .map((aisle) => mmRectInWorld(region, aisle.rect));
+}
+
+export function crewAisleRects(region: PlanRegion): LduRect[] {
+  return aisleRects(region, "crew");
+}
+
+export function publicAisleRects(region: PlanRegion): LduRect[] {
+  return aisleRects(region, "public");
 }
 
 export function mmRectFromWorld(region: PlanRegion, rect: LduRect): MmRect {
@@ -183,6 +213,7 @@ export function regionAround(region: PlanRegion, rect: LduRect): PlanRegion {
   return {
     ...shifted,
     footprint: {
+      ...footprint,
       roomWidthMm: Math.max(
         footprint.roomWidthMm + shiftMmX,
         mmFromLdu(rect.maxX - regionOriginX(shifted)),

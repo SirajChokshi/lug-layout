@@ -25,6 +25,7 @@ import type {
   BundleLod,
   BundleManifest,
   CatalogPart,
+  ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
   RollingDiagnosticsFile,
@@ -125,8 +126,11 @@ export class WithFixtureModels implements IPartBundleLoader {
     return this.shipped.loadStudPrimitives(lod);
   }
 
-  loadPartShape(lod: BundleLod, part: CatalogPart): Promise<PartShapeRecord> {
-    return this.shipped.loadPartShape(lod, part);
+  loadPartShapes(
+    lod: BundleLod,
+    parts: ReadonlyArray<CatalogPart>,
+  ): Promise<ReadonlyArray<PartShapeRecord>> {
+    return this.shipped.loadPartShapes(lod, parts);
   }
 
   loadModelRecord(lod: BundleLod, name: string): Promise<ModelRecord> {
@@ -215,6 +219,10 @@ export class WithFixtureModels implements IPartBundleLoader {
 
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null> {
     return this.shipped.loadOmrSets(lod);
+  }
+
+  loadElementExistence(lod: BundleLod): Promise<ElementExistenceFile | null> {
+    return this.shipped.loadElementExistence(lod);
   }
 
   private from(name: string): IPartBundleLoader {
