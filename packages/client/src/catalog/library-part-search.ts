@@ -30,7 +30,7 @@ export interface ILibraryPartSearch {
   part(id: string): LibraryPartView | null;
 }
 
-export const LIBRARY_RESULT_LIMIT = 200;
+const LIBRARY_RESULT_LIMIT = 200;
 const MIN_QUERY_LENGTH = 2;
 const NOTHING_EXCLUDED: ReadonlySet<string> = new Set();
 const NO_SHELVES: ReadonlyArray<LibraryPartShelf> = [];

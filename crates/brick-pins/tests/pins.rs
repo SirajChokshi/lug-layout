@@ -15,6 +15,10 @@ const CUSTOM: &str = "packages/import/test-data/technic-bricks-and-loose-pins.ld
 const OFFICIAL: &str = "packages/test-fixtures/mils/my-mils-straight.ldr";
 const SIDEWAYS_LOWER: &str = "0 Lower\n1 4 0 -10 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
 const SIDEWAYS_UPPER: &str = "0 Upper\n1 4 0 -14 10 1 0 0 0 0 1 0 -1 0 3701.dat\n";
+const ONE_BRICK: &str = "0 One brick\n1 0 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat\n";
+const TWO_BRICKS_LONG_PIN_FLUSH: &str = "0 Two bricks, long pin through both\n1 0 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 0 20 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 10 0 0 0 -1 0 1 0 1 0 0 32054.dat\n";
+const TWO_BRICKS_LONG_PIN_SHORT: &str = "0 Two bricks, long pin short of the far face\n1 0 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 0 20 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 10 -4 0 0 -1 0 1 0 1 0 0 32054.dat\n";
+const ONE_BRICK_LONG_PIN_OUT: &str = "0 One brick, long pin out of its far face\n1 0 0 0 0 1 0 0 0 1 0 0 0 1 3700.dat\n1 0 0 10 0 0 0 -1 0 1 0 1 0 0 32054.dat\n";
 const CUSTOM_DEPTH_LDU: i32 = 80;
 const OFFICIAL_SIDE_LDU: i32 = 640;
 const PIN_LENGTH_SIXTEENTHS: i32 = 640;
@@ -286,6 +290,37 @@ fn a_pin_across_vertical_holes_is_tilted_in_its_frame_while_its_pose_stays_uprig
         .completions
         .iter()
         .all(|c| c.frame.orientation.quarter_turn().is_none()));
+}
+
+fn offered_beside(placed: &str, held_z: i32) -> (Vec<String>, usize) {
+    let parts = part_faces(["3700.dat", "32054.dat", "2780.dat", "3705.dat"]);
+    let mut scene = Scene::new();
+    let model = scene.load("placed", &model_faces(placed, &parts));
+    let brick = scene.load("held", &model_faces(ONE_BRICK, &parts));
+    for candidate in ["2780.dat", "3705.dat"] {
+        scene.load(candidate, &parts[candidate]);
+    }
+    scene.place(PLACED, model, upright(0, 0, 0));
+    let (out, _) = scene.hold(held(brick, upright(0, held_z, 0)));
+    (names(&scene, &out.completions), out.unmet.len())
+}
+
+#[test]
+fn a_hole_a_pin_fills_to_its_face_from_the_bore_s_other_end_is_filled_like_one_it_enters_and_one_it_stops_short_in_is_still_open(
+) {
+    let past_two_bricks = -2 * STUD_LDU;
+    assert_eq!(
+        offered_beside(TWO_BRICKS_LONG_PIN_FLUSH, past_two_bricks),
+        (Vec::new(), 0)
+    );
+    assert_eq!(
+        offered_beside(ONE_BRICK_LONG_PIN_OUT, -STUD_LDU),
+        (Vec::new(), 0)
+    );
+    assert_eq!(
+        offered_beside(TWO_BRICKS_LONG_PIN_SHORT, past_two_bricks),
+        (vec!["2780.dat".to_string(), "3705.dat".to_string()], 0)
+    );
 }
 
 type Seen = Vec<(String, LatticePose, PartFrame, [(u32, u32); 2], [i32; 4])>;

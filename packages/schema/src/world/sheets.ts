@@ -54,7 +54,7 @@ export const SheetLayoutV2 = v.variant(
   ],
   `must be a layout of kind "whole", "image", "fit" or "tiled"`,
 );
-export type SheetLayoutV2 = v.InferOutput<typeof SheetLayoutV2>;
+type SheetLayoutV2 = v.InferOutput<typeof SheetLayoutV2>;
 
 export const SheetAreaV2 = v.variant(
   "kind",

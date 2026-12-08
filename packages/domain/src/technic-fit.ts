@@ -4,9 +4,9 @@ import type { LatticePose } from "./connect/candidate-poses.ts";
 import { turnCos, turnSin } from "./connect/lattice-frame.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, type PartInstances } from "./connect/submodel-frames.ts";
 
-export const TECHNIC_HOLE = 1;
-export const TECHNIC_SHAFT = 2;
-export const TECHNIC_BOX_FLOATS = 6;
+const TECHNIC_HOLE = 1;
+const TECHNIC_SHAFT = 2;
+const TECHNIC_BOX_FLOATS = 6;
 export const TECHNIC_WAIVER_INTS = 5;
 export const NO_TECHNIC_ITEM = -1;
 const AXES = 3;

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   allocationWindows,
+  COLLECTS_ON_THE_MAIN_THREAD,
   INLINED_PROJECT_MARKER,
   measureSteady,
   TIERS_UP_WITHIN_THE_WARM_UP,
@@ -78,6 +79,7 @@ process.stdout.write(JSON.stringify(allocationWindows(() => {}, ${JSON.stringify
       "--expose-gc",
       "--no-concurrent-recompilation",
       ...TIERS_UP_WITHIN_THE_WARM_UP,
+      COLLECTS_ON_THE_MAIN_THREAD,
       "--input-type=module",
       "--eval",
       bench,

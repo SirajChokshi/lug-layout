@@ -18,7 +18,7 @@ const PROBE_FRAMES = 30;
 const PROBE_SETTLE_MS = 500;
 const BYTES_PER_ROW_ALIGNMENT = 256;
 
-export interface Rgb {
+interface Rgb {
   readonly r: number;
   readonly g: number;
   readonly b: number;

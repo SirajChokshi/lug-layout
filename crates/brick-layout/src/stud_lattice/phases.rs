@@ -199,23 +199,12 @@ impl StudPhases {
         self.phase_groups[phase] as usize..self.phase_groups[phase + 1] as usize
     }
 
-    pub fn members_of_phase(&self, phase: usize) -> &[Member] {
-        &self.members[self.phase_members[phase] as usize..self.phase_members[phase + 1] as usize]
-    }
-
     pub fn group(&self, group: usize) -> &Group {
         &self.groups[group]
     }
 
     pub fn members_of(&self, group: &Group) -> &[Member] {
         &self.members[group.members.0 as usize..group.members.1 as usize]
-    }
-
-    pub fn group_of_member(&self, phase: usize, member: usize) -> &Group {
-        let index = self.phase_members[phase] as usize + member;
-        let groups = self.groups_of(phase);
-        let within = self.groups[groups.clone()].partition_point(|g| g.members.1 as usize <= index);
-        &self.groups[groups.start + within]
     }
 
     pub fn raster(&self, group: &Group) -> &[u64] {

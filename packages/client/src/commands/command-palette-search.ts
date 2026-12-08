@@ -15,7 +15,7 @@ import {
 import { searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
-export type PaletteFind = (
+type PaletteFind = (
   query: string,
   enabled: (id: CommandId) => boolean,
 ) => ReadonlyArray<PaletteResult>;
