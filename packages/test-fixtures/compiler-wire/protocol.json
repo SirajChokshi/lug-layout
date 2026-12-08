@@ -878,6 +878,8 @@
     "trackGeometry import-pieces request.request.op: string",
     "trackGeometry import-pieces request.request.query.catalogParts: array",
     "trackGeometry import-pieces request.request.query.catalogParts[]: string",
+    "trackGeometry import-pieces request.request.query.contactColors: array",
+    "trackGeometry import-pieces request.request.query.contactColors[]: number",
     "trackGeometry import-pieces request.request.query.interlock: bundle data",
     "trackGeometry import-pieces request.request.query.op: string",
     "trackGeometry import-pieces request.request.query.parts: array",

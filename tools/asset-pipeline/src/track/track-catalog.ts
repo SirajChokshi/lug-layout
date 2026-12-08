@@ -130,9 +130,22 @@ interface NativeRailReason {
   readonly nearest?: { readonly part: string; readonly deviation: unknown } | null;
 }
 
+interface NativeRailColorReason {
+  readonly kind: "mixed-heads";
+  readonly colors: ReadonlyArray<number | null>;
+}
+
+function railColorReasonOf(reason: NativeRailColorReason): {
+  readonly kind: "mixed-heads";
+  readonly colors: Array<number | null>;
+} {
+  return { kind: reason.kind, colors: [...reason.colors] };
+}
+
 interface NativeRail {
   readonly railPart: string | null;
   readonly color: number | null;
+  readonly colorReason?: NativeRailColorReason;
   readonly deviation: unknown;
   readonly reason: NativeRailReason;
 }
@@ -183,6 +196,7 @@ interface NativePiece {
     readonly residualLdu: number;
     readonly railPart: string | null;
     readonly railColor: number | null;
+    readonly railColorReason?: NativeRailColorReason;
   }>;
   readonly routes: ReadonlyArray<{
     readonly from: number;
@@ -507,6 +521,9 @@ function officialPiece(
       residualLdu: connector.residualLdu,
       railPart: connector.railPart === null ? null : bundlePartId(connector.railPart),
       railColor: connector.railColor,
+      ...(connector.railColorReason === undefined
+        ? {}
+        : { railColorReason: railColorReasonOf(connector.railColorReason) }),
     })),
     routes: native.routes.map(({ from, to, path }) => ({
       from,
@@ -636,6 +653,9 @@ function measuredPiece(
         residualLdu: end.residualLdu,
         railPart: railPartId(end.rail),
         railColor: end.rail.color,
+        ...(end.rail.colorReason === undefined
+          ? {}
+          : { railColorReason: railColorReasonOf(end.rail.colorReason) }),
         ...(across === null
           ? {}
           : { endFace: { from: across[0], to: across[1], status: "unverified" as const } }),
@@ -676,6 +696,7 @@ export function buildTrackCatalog(
     op: "catalog",
     roots: rootsOf(library),
     parts,
+    contactColors: contacts.map(({ code }) => code),
     curves: thirdParty.map((source) => ({
       id: source.id,
       namespace: source.namespace,

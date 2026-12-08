@@ -1153,6 +1153,7 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
             "op": "import-pieces",
             "parts": USERS_TRACK,
             "catalogParts": catalog_parts(inputs),
+            "contactColors": inputs.track_catalog["contactColors"],
             "rails": import_rails(inputs),
             "wheelsets": [{ "surfaces": corpus_wheelset_surfaces(inputs), "wheelset": 0 }],
             "interlock": inputs.track_catalog["interlock"],

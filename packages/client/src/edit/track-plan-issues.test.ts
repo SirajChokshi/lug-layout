@@ -57,6 +57,9 @@ const CURVE = "ldraw:74747";
 const RIGHT_SWITCH = "ldraw:75541-f1";
 const PLASTIC_STRAIGHT = "ldraw:53401";
 const PLASTIC_CURVE = "ldraw:53400";
+const TWELVE_VOLT_STRAIGHT = "ldraw:3240bc01";
+const TWELVE_VOLT_CURVE = "ldraw:3241ac01";
+const FOUR_AND_A_HALF_VOLT_STRAIGHT = "ldraw:3228bc01";
 const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
@@ -753,6 +756,27 @@ it("warns once that a user's own loop of 9V curves and plastic straights mixes p
       severity: "warning",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
       message: `Powered and unpowered rails in one loop through My mixed loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+    },
+  ]);
+});
+
+it("warns that a user's own loop of 12V track with one 4.5V straight in it mixes powered and unpowered rails, reading the 12V pieces' contact strips as their rails' colour", () => {
+  const at = room();
+  const [, ...rest] = ovalOf(TWELVE_VOLT_STRAIGHT, TWELVE_VOLT_CURVE);
+  place(
+    at,
+    userModel(
+      "My 12V loop",
+      chainedPoses(bundle, studPose(0n, 0n, 0), [FOUR_AND_A_HALF_VOLT_STRAIGHT, ...rest]),
+    ),
+  );
+
+  expect(mixedPowerRows(at)).toEqual([
+    {
+      rule: "trackMixedPower",
+      severity: "warning",
+      placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
+      message: `Powered and unpowered rails in one loop through My 12V loop ${MODEL_LABEL_AT}, ${WEST_END}`,
     },
   ]);
 });

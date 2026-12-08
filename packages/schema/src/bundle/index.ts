@@ -179,6 +179,17 @@ export const TrackEndFace = v.pipe(
 );
 export type TrackEndFace = v.InferOutput<typeof TrackEndFace>;
 
+export const RailColorReason = v.pipe(
+  v.strictObject({
+    kind: v.literal("mixed-heads"),
+    colors: v.array(v.nullable(Integer)),
+  }),
+  v.description(
+    "why an end's rail colour isn't measured: the polygons at the top of its end face are drawn in these colours (null for one with no colour), and not exactly one of them is a contact colour",
+  ),
+);
+export type RailColorReason = v.InferOutput<typeof RailColorReason>;
+
 export const TrackConnector = v.pipe(
   v.object({
     coefficients: Zeta16Coefficients,
@@ -190,10 +201,11 @@ export const TrackConnector = v.pipe(
       v.pipe(
         v.nullable(Integer),
         v.description(
-          "the LDraw colour its rail heads are drawn in on its end face, 16 when they take the part's own colour; null when no rail head is read there or the heads differ",
+          "the LDraw colour its rail heads are drawn in on its end face, 16 when they take the part's own colour: the one colour at the top of the face, or the one contact colour among several there; null when no rail head is read there, or when the top holds several colours and not exactly one is a contact colour",
         ),
       ),
     ),
+    railColorReason: v.optional(RailColorReason),
     endFace: v.optional(TrackEndFace),
   }),
   v.transform((connector) => ({
@@ -1789,11 +1801,24 @@ const IndexRange = v.tuple([Count, Count]);
 
 const StringList = v.pipe(v.array(v.string()), v.readonly());
 
+const ContactColorList = v.pipe(
+  v.array(Integer),
+  v.readonly(),
+  v.description(
+    "the LDraw colours the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a rail head in one of them conducts",
+  ),
+);
+
 export const TrackGeometryQuery = v.pipe(
   v.variant("op", [
     v.strictObject({
-      op: v.picklist(["ends", "rail-profiles", "gate-candidates", "catalog"]),
+      op: v.picklist(["ends", "rail-profiles", "gate-candidates"]),
       parts: StringList,
+    }),
+    v.strictObject({
+      op: v.literal("catalog"),
+      parts: StringList,
+      contactColors: ContactColorList,
     }),
     v.strictObject({
       op: v.literal("library-survey"),
@@ -1804,6 +1829,7 @@ export const TrackGeometryQuery = v.pipe(
       op: v.literal("import-pieces"),
       parts: StringList,
       catalogParts: StringList,
+      contactColors: ContactColorList,
       rails: v.array(
         v.strictObject({
           part: v.string(),
@@ -2252,6 +2278,7 @@ export const ImportedTrackPiece = v.strictObject({
       residualLdu: Finite,
       railPart: v.nullable(v.string()),
       railColor: v.nullable(Integer),
+      railColorReason: v.optional(RailColorReason),
       endFace: v.optional(
         v.strictObject({
           from: CompilerExactRational,

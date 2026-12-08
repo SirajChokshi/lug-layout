@@ -846,7 +846,7 @@
           "status": "certified",
           "residualLdu": 0,
           "railPart": "ldraw:3228bc01",
-          "railColor": null
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -863,7 +863,7 @@
           "status": "certified",
           "residualLdu": 0,
           "railPart": "ldraw:3228bc01",
-          "railColor": null
+          "railColor": 494
         }
       ],
       "routes": [
@@ -909,7 +909,7 @@
           "status": "unverified",
           "residualLdu": 0,
           "railPart": null,
-          "railColor": null
+          "railColor": 494
         },
         {
           "coefficients": [
@@ -926,7 +926,7 @@
           "status": "unverified",
           "residualLdu": 0.0003146213782301288,
           "railPart": null,
-          "railColor": null
+          "railColor": 494
         }
       ],
       "routes": [
@@ -5286,7 +5286,7 @@
     495
   ],
   "power": {
-    "rule": "an end's rails carry power when the colour its rail heads are drawn in on its end face is one the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a piece is powered when every end with a rail colour has a contact colour, unpowered when none has, and neither when no end has one or they disagree (coordinator decision, Dec 1, pending owner review)",
+    "rule": "Decided Dec 1: an end's rails carry power when the colour its rail heads are drawn in on its end face is one the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a piece is powered when every end with a rail colour has a contact colour, unpowered when none has, and neither when no end has one or they disagree. Reason: power is read from the part's own geometry, as the real-world compatibility rule requires, and LDConfig.ldr is the pinned source that names contact colours. Not taken: a list of powered part numbers, systems or kinds. Decided Dec 7: when the top of an end face holds several colours, the one contact colour among them is the end's rail colour, and with no single contact colour there the end is unmeasured, its colours given as the reason. Reason: a conductor strip at the top of the face beside the running rails carries the power. Not taken: reading such a face as unknown with no reason.",
     "contactColors": [
       {
         "code": 494,
@@ -5387,18 +5387,18 @@
       {
         "id": "ldraw:3240bc01",
         "railColors": [
-          null,
-          null
+          494,
+          494
         ],
-        "rails": "neither"
+        "rails": "powered"
       },
       {
         "id": "ldraw:3241ac01",
         "railColors": [
-          null,
-          null
+          494,
+          494
         ],
-        "rails": "neither"
+        "rails": "powered"
       },
       {
         "id": "fxbricks:FxTrackR56",
