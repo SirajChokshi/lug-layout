@@ -869,3 +869,21 @@ fn a_hinge_plate_s_dust_is_removed_onto_the_plates_beside_it_even_though_its_tur
     assert!(joined(&pipeline, &identified, 0, 2));
     assert!(joined(&pipeline, &identified, 0, 3));
 }
+
+const MY_FIGURE: &str = "0 FILE my-figure.ldr
+0 !LDRAW_ORG Model
+1 14 0 -76.300003 0 1 0 0 0 1 0 0 0 1 3626bp03.dat
+1 1 0 -52.299999 0 1 0 0 0 1 0 0 0 1 973p82.dat
+1 1 0 -20.299999 0 1 0 0 0 1 0 0 0 1 3815.dat
+1 1 15.499 -44.299999 0 1 0.17 0 -0.17 1 0 0 0 1 3819.dat
+1 1 -15.501 -44.299999 0 1 -0.17 0 0.17 1 0 0 0 1 3818.dat
+1 1 0 -8.3 0 1 0 0 0 0 1 0 -1 0 3817.dat
+1 1 0 -8.3 0 1 0 0 0 0 1 0 -1 0 3816.dat
+";
+
+#[test]
+fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_legs_together() {
+    for (a, b) in [(1, 0), (1, 2), (2, 5), (2, 6)] {
+        keeps_the_joint(MY_FIGURE, a, b);
+    }
+}

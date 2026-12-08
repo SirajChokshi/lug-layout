@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use brick_ldraw::model::{
-    bake_model_with, AuthoredCoordinate, AuthoredLineKind, BakeOptions, BakedModel, ModelError,
-    ModelInstance,
+    bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
+    BakedModel, ModelError, ModelInstance,
 };
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
@@ -91,14 +91,7 @@ pub fn keep_authored_joints(
         let Some(provenance) = identified.authored_identification.as_ref() else {
             return Ok(kept);
         };
-        let mut moved: BTreeMap<(AuthoredLineKind, usize), Vec<(AuthoredCoordinate, bool)>> =
-            BTreeMap::new();
-        for (coordinate, row) in provenance.moved_rows() {
-            moved
-                .entry((coordinate.kind, coordinate.line))
-                .or_default()
-                .push((coordinate, row.printed.exact()));
-        }
+        let moved = moved_lines(provenance);
         let mut added = false;
         for reference in references {
             let shifted: Vec<bool> = parts
@@ -135,16 +128,198 @@ pub fn keep_authored_joints(
                     {
                         continue;
                     }
-                    for coordinate in nearest_exact_moves(&identified, &moved, i, j) {
+                    for coordinate in nearest_moves(&identified, &moved, [i, j], Print::Exact) {
                         added |= kept.insert(coordinate);
                     }
                 }
             }
         }
         if !added {
-            return Ok(kept);
+            break;
         }
     }
+    let drawn = Drawn {
+        authored: &authored,
+        dust_only: &dust_only,
+        parts: &parts,
+        faces,
+        reach: &reach,
+    };
+    let holds = holds_beside_unmoved_partners(source, options, &kept, &drawn)?;
+    let guarded = holds_that_keep_every_dust_only_joint(source, options, &kept, &drawn, holds)?;
+    kept.extend(guarded);
+    Ok(kept)
+}
+
+struct Drawn<'a> {
+    authored: &'a BakedModel,
+    dust_only: &'a BakedModel,
+    parts: &'a [usize],
+    faces: &'a [&'a [PartFace]],
+    reach: &'a [Option<[[f64; 3]; 2]>],
+}
+
+impl Drawn<'_> {
+    fn near(&self, a: usize, b: usize) -> bool {
+        a != b
+            && matches!(
+                (self.reach[a], self.reach[b]),
+                (Some(own), Some(other)) if overlaps(&own, &other)
+            )
+    }
+
+    fn join(&self, model: &BakedModel, a: usize, b: usize) -> bool {
+        parts_join(
+            &model.instances[self.parts[a]],
+            self.faces[a],
+            &model.instances[self.parts[b]],
+            self.faces[b],
+        )
+    }
+
+    fn moved(&self, model: &BakedModel, reference: &BakedModel, a: usize) -> bool {
+        let instance = self.parts[a];
+        translation(&model.instances[instance]) != translation(&reference.instances[instance])
+    }
+}
+
+type Holds = BTreeMap<AuthoredCoordinate, BTreeSet<usize>>;
+
+fn identified_keeping(
+    source: &str,
+    options: &BakeOptions,
+    kept: impl IntoIterator<Item = AuthoredCoordinate>,
+) -> Result<BakedModel, KeptJointsError> {
+    Ok(bake_model_with(
+        source,
+        BakeOptions {
+            kept_authored: kept.into_iter().collect(),
+            ..options.clone()
+        },
+    )?)
+}
+
+fn holds_beside_unmoved_partners(
+    source: &str,
+    options: &BakeOptions,
+    kept: &BTreeSet<AuthoredCoordinate>,
+    drawn: &Drawn,
+) -> Result<Holds, KeptJointsError> {
+    let mut holds: Holds = BTreeMap::new();
+    loop {
+        let identified =
+            identified_keeping(source, options, kept.iter().chain(holds.keys()).copied())?;
+        let Some(provenance) = identified.authored_identification.as_ref() else {
+            return Ok(holds);
+        };
+        let moved_lines = moved_lines(provenance);
+        let moved: Vec<bool> = (0..drawn.parts.len())
+            .map(|a| drawn.moved(&identified, drawn.authored, a))
+            .collect();
+        let mut added = false;
+        for a in (0..drawn.parts.len()).filter(|&a| moved[a]) {
+            let parted_from_an_unmoved_partner = (0..drawn.parts.len()).any(|b| {
+                !moved[b]
+                    && drawn.near(a, b)
+                    && drawn.join(drawn.authored, a, b)
+                    && !drawn.join(&identified, a, b)
+            });
+            if !parted_from_an_unmoved_partner {
+                continue;
+            }
+            let instance = drawn.parts[a];
+            for print in [Print::Dust, Print::Exact] {
+                for coordinate in
+                    nearest_moves(&identified, &moved_lines, [instance, instance], print)
+                {
+                    let requesters = holds.entry(coordinate).or_default();
+                    added |= requesters.is_empty();
+                    requesters.insert(a);
+                }
+            }
+        }
+        if !added {
+            return Ok(holds);
+        }
+    }
+}
+
+fn holds_that_keep_every_dust_only_joint(
+    source: &str,
+    options: &BakeOptions,
+    kept: &BTreeSet<AuthoredCoordinate>,
+    drawn: &Drawn,
+    mut holds: Holds,
+) -> Result<BTreeSet<AuthoredCoordinate>, KeptJointsError> {
+    if holds.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let unheld = identified_keeping(source, options, kept.iter().copied())?;
+    loop {
+        let identified =
+            identified_keeping(source, options, kept.iter().chain(holds.keys()).copied())?;
+        let held: Vec<usize> = (0..drawn.parts.len())
+            .filter(|&a| drawn.moved(&identified, &unheld, a))
+            .collect();
+        let breaking: Vec<usize> = held
+            .iter()
+            .copied()
+            .filter(|&a| {
+                (0..drawn.parts.len()).any(|b| {
+                    drawn.near(a, b)
+                        && drawn.join(drawn.dust_only, a, b)
+                        && !drawn.join(&identified, a, b)
+                })
+            })
+            .collect();
+        if breaking.is_empty() {
+            return Ok(holds.into_keys().collect());
+        }
+        let dropped = groups_joined_where_authored(drawn, &held, &breaking);
+        let before = holds.len();
+        holds.retain(|_, requesters| requesters.is_disjoint(&dropped));
+        if holds.len() == before {
+            return Ok(BTreeSet::new());
+        }
+    }
+}
+
+fn groups_joined_where_authored(drawn: &Drawn, held: &[usize], seeds: &[usize]) -> BTreeSet<usize> {
+    let mut group: BTreeSet<usize> = seeds.iter().copied().collect();
+    let mut frontier: Vec<usize> = seeds.to_vec();
+    while let Some(a) = frontier.pop() {
+        for &b in held {
+            if !group.contains(&b) && drawn.near(a, b) && drawn.join(drawn.authored, a, b) {
+                group.insert(b);
+                frontier.push(b);
+            }
+        }
+    }
+    group
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Print {
+    Exact,
+    Dust,
+}
+
+type MovedLines = BTreeMap<(AuthoredLineKind, usize), Vec<(AuthoredCoordinate, Print)>>;
+
+fn moved_lines(provenance: &AuthoredIdentification) -> MovedLines {
+    let mut moved: MovedLines = BTreeMap::new();
+    for (coordinate, row) in provenance.moved_rows() {
+        let print = if row.printed.exact() {
+            Print::Exact
+        } else {
+            Print::Dust
+        };
+        moved
+            .entry((coordinate.kind, coordinate.line))
+            .or_default()
+            .push((coordinate, print));
+    }
+    moved
 }
 
 fn dust_only_identification(
@@ -214,24 +389,25 @@ fn line_chain(model: &BakedModel, instance: usize) -> Vec<(AuthoredLineKind, usi
     chain
 }
 
-fn nearest_exact_moves(
+fn nearest_moves(
     model: &BakedModel,
-    moved: &BTreeMap<(AuthoredLineKind, usize), Vec<(AuthoredCoordinate, bool)>>,
-    i: usize,
-    j: usize,
+    moved: &MovedLines,
+    pair: [usize; 2],
+    wanted: Print,
 ) -> Vec<AuthoredCoordinate> {
-    let chains = [line_chain(model, i), line_chain(model, j)];
+    let chains = pair.map(|instance| line_chain(model, instance));
     let deepest = chains.iter().map(Vec::len).max().unwrap_or_default();
     (0..deepest)
         .map(|level| {
-            chains
+            let coordinates: Vec<AuthoredCoordinate> = chains
                 .iter()
                 .filter_map(|chain| chain.get(level))
                 .filter_map(|line| moved.get(line))
                 .flatten()
-                .filter(|(_, exact_print)| *exact_print)
+                .filter(|(_, print)| *print == wanted)
                 .map(|(coordinate, _)| *coordinate)
-                .collect::<Vec<_>>()
+                .collect();
+            coordinates
         })
         .find(|coordinates| !coordinates.is_empty())
         .unwrap_or_default()
