@@ -930,7 +930,6 @@ fn bake_drawn(
         } else {
             baker.seated(drawn, &drawn_shapes)
         }
-        .map_err(|error| (error.to_string(), error.reason()))
     });
     let seated_lattice_ms = latticing.elapsed_ms();
     let moved_for_visibility = match (&seated, inputs.seat_offset) {
@@ -1001,7 +1000,12 @@ fn bake_drawn(
                 .map(SeatRefusal::from)
                 .collect(),
         ),
-        Some(Err((issue, reason))) => (None, Some(issue.clone()), Some(reason.clone()), Vec::new()),
+        Some(Err(error)) => (
+            None,
+            Some(error.to_string()),
+            Some(error.reason()),
+            Vec::new(),
+        ),
         None => (None, None, None, Vec::new()),
     };
     phases.lattice_ms = seated_lattice_ms;
