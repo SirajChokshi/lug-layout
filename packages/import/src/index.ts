@@ -1,3 +1,4 @@
+export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
@@ -83,6 +84,8 @@ export {
   type ImportJob,
   type ImportReport,
   type ImportTimings,
+  type LsynthElementLine,
+  type LsynthSegment,
   type ModelBake,
   type PlacedImport,
   type PlacementBake,
@@ -118,6 +121,7 @@ export { PlanGlyphCache } from "./plan-glyph-cache.ts";
 export {
   bakeTransferables,
   transferablesOf,
+  type FlushBakesRequest,
   type ImportInput,
   type ImportWorkerPlaced,
   type ImportWorkerRequest,

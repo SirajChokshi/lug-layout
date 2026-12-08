@@ -2258,7 +2258,11 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-fraction-yard.mpd` | `sign.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `crate.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-fraction-yard.mpd` | `bench.ldr` | screening worker 4 | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-fuel-pump.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-log-train.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
+| `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-luggage-yard.mpd` | `luggage.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |

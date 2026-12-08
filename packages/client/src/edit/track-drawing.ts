@@ -1657,6 +1657,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly endWidths: ReadonlyMap<string, number>;
   private faceWidths: ReadonlyArray<ReadonlyArray<number | null>>;
   private laidSetList: ReadonlyArray<LatticeStudSet> | null = null;
+  laidSetsRevision = 0;
   private gapViews: ReadonlyArray<TrackGapView> | null = null;
   private gappedSet: ReadonlySet<number> | null = null;
   private leverViews: ReadonlyArray<SwitchLeverView> | null = null;
@@ -2310,6 +2311,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.openEndViews;
   }
 
+  closedCircuits(): number {
+    const { placementCount, endPlacement, endPartner } = this.graph;
+    const runs = Int32Array.from({ length: placementCount }, (_, p) => p);
+    let joins = 0;
+    let parts = placementCount;
+    for (let end = 0; end < endPartner.length; end++) {
+      const partner = endPartner[end] ?? NO_END;
+      if (partner === NO_END || partner < end) continue;
+      joins++;
+      const first = runRoot(runs, endPlacement[end] ?? 0);
+      const second = runRoot(runs, endPlacement[partner] ?? 0);
+      if (first === second) continue;
+      joinRuns(runs, first, second);
+      parts--;
+    }
+    return joins - placementCount + parts;
+  }
+
   openEndWidths(): ReadonlyArray<number | null> {
     return this.openEndWidthList;
   }
@@ -2938,6 +2957,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   setSupport(support: TrackSupport): void {
     this.support = support;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.bands.clear();
     this.skipped.clear();
     this.reseatDrag(this.dragPlates);
@@ -6424,6 +6444,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.changes++;
     this.openEndViews = null;
     this.laidSetList = null;
+    this.laidSetsRevision++;
     this.gapViews = null;
     this.gappedSet = null;
     this.leverViews = null;

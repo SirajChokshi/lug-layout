@@ -17,6 +17,12 @@ enum Reading {
     Nearest,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Full,
+    Taken,
+}
+
 pub struct StudField<'a> {
     instances: &'a [CoverInstance<'a>],
     solids: &'a [PartSolid],
@@ -50,6 +56,7 @@ impl<'a> StudField<'a> {
         phase: [u32; 2],
         floor_y: f64,
         reading: Reading,
+        field: Field,
     ) -> impl Iterator<Item = ([f64; 2], f64)> + 'a {
         let seats = self.seats;
         let reach = self.reach();
@@ -68,7 +75,11 @@ impl<'a> StudField<'a> {
                 stud_centres(min[2] - reach, max[2] + reach, phase[1]).filter_map(move |z| {
                     let low = [x - reach, bottom, z - reach];
                     let high = [x + reach, top, z + reach];
-                    if seats.seats(index, [x, floor_y, z]) || !overlaps(&bounds, low, high) {
+                    let root = [x, floor_y, z];
+                    if seats.seats(index, root)
+                        || (field == Field::Taken && !seats.taken(root))
+                        || !overlaps(&bounds, low, high)
+                    {
                         return None;
                     }
                     let probe = [low, high];
@@ -88,21 +99,41 @@ impl<'a> StudField<'a> {
     }
 }
 
-impl SeatProbe for StudField<'_> {
-    fn seats(&self, phase: [u32; 2], floor_y: f64) -> bool {
+impl StudField<'_> {
+    fn seats_on(&self, phase: [u32; 2], floor_y: f64, field: Field) -> bool {
         !self.instances.iter().enumerate().any(|(index, instance)| {
-            self.intruding(index, instance, phase, floor_y, Reading::First)
+            self.intruding(index, instance, phase, floor_y, Reading::First, field)
                 .next()
                 .is_some()
         })
+    }
+}
+
+impl SeatProbe for StudField<'_> {
+    fn seats(&self, phase: [u32; 2], floor_y: f64) -> bool {
+        self.seats_on(phase, floor_y, Field::Full)
+    }
+
+    fn takes_studs(&self) -> bool {
+        self.seats.takes_studs()
+    }
+
+    fn seats_where_taken(&self, phase: [u32; 2], floor_y: f64) -> bool {
+        self.seats_on(phase, floor_y, Field::Taken)
     }
 
     fn intrusions(&self, phase: [u32; 2], floor_y: f64) -> Vec<StudIntrusion> {
         let reach = self.reach();
         let mut deepest: BTreeMap<(i64, i64), StudIntrusion> = BTreeMap::new();
         for (index, instance) in self.instances.iter().enumerate() {
-            for (at, distance) in self.intruding(index, instance, phase, floor_y, Reading::Nearest)
-            {
+            for (at, distance) in self.intruding(
+                index,
+                instance,
+                phase,
+                floor_y,
+                Reading::Nearest,
+                Field::Full,
+            ) {
                 let found = StudIntrusion {
                     at,
                     depth: reach - distance,

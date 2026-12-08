@@ -153,6 +153,18 @@ pub enum ExactNumbers {
     Points(Vec<[Decimal; 3]>),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SynthMark {
+    pub at: usize,
+    pub words: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LsynthMeta {
+    pub keyword: bool,
+    pub description: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LdrawFile {
     pub header: Header,
@@ -160,13 +172,15 @@ pub struct LdrawFile {
     pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
     pub unparsed: usize,
+    pub synth: Vec<SynthMark>,
+    pub lsynth: LsynthMeta,
 }
 
 pub fn normalize_reference(reference: &str) -> String {
     reference.trim().replace('\\', "/").to_lowercase()
 }
 
-fn parse_color(token: &str) -> Option<u32> {
+pub(crate) fn parse_color(token: &str) -> Option<u32> {
     match token
         .strip_prefix("0x")
         .or_else(|| token.strip_prefix("0X"))
@@ -279,6 +293,84 @@ fn parse_meta(tokens: &[&str], header: &mut Header) -> Option<Line> {
 
 const SUBFILE_NUMBER_COUNT: usize = 12;
 const GEOMETRY_KINDS: [&str; 4] = ["1", "2", "3", "4"];
+const LSYNTH: &str = "lsynth";
+const SYNTH_META: &str = "SYNTH";
+const KEYWORDS_META: &str = "!KEYWORDS";
+const SYNTH_PART_PREFIX: char = '~';
+const QUOTE: char = '"';
+
+fn has_lsynth_word(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    lower.match_indices(LSYNTH).any(|(at, _)| {
+        let letter = |index: Option<usize>| {
+            index
+                .and_then(|i| bytes.get(i))
+                .is_some_and(u8::is_ascii_lowercase)
+        };
+        !letter(at.checked_sub(1)) && !letter(Some(at + LSYNTH.len()))
+    })
+}
+
+fn first_quoted(text: &str) -> Option<&str> {
+    let mut rest = text;
+    while let Some(open) = rest.find(QUOTE) {
+        let after = &rest[open + QUOTE.len_utf8()..];
+        let close = after.find(QUOTE)?;
+        if close > 0 {
+            return Some(&after[..close]);
+        }
+        rest = after;
+    }
+    None
+}
+
+fn without_lsynth_prefix(text: &str) -> Option<&str> {
+    let uncommented = text
+        .strip_prefix(COMMENT_MARK)
+        .map_or(text, str::trim_start);
+    let named = uncommented
+        .strip_prefix(SYNTH_PART_PREFIX)
+        .unwrap_or(uncommented);
+    let rest = named
+        .get(..LSYNTH.len())
+        .filter(|word| word.eq_ignore_ascii_case(LSYNTH))
+        .map(|_| &named[LSYNTH.len()..])?;
+    let described = rest.trim_start();
+    (described.len() < rest.len()).then_some(described)
+}
+
+fn lsynth_description(text: &str) -> String {
+    first_quoted(text)
+        .or_else(|| without_lsynth_prefix(text))
+        .unwrap_or(text)
+        .to_string()
+}
+
+fn note_lsynth(rest: &[&str], meta: &mut LsynthMeta) {
+    let Some((first, words)) = rest.split_first() else {
+        return;
+    };
+    if first.eq_ignore_ascii_case(KEYWORDS_META)
+        && !words.is_empty()
+        && has_lsynth_word(&words.join(" "))
+    {
+        meta.keyword = true;
+    }
+    if meta.description.is_none() && !first.starts_with(META_MARK) {
+        let text = rest.join(" ");
+        if has_lsynth_word(&text) {
+            meta.description = Some(lsynth_description(&text));
+        }
+    }
+}
+
+fn synth_words(rest: &[&str]) -> Option<Vec<String>> {
+    let (first, words) = rest.split_first()?;
+    first
+        .eq_ignore_ascii_case(SYNTH_META)
+        .then(|| words.iter().map(|word| word.to_string()).collect())
+}
 
 pub fn parse(source: &str) -> LdrawFile {
     parse_lines(source, false)
@@ -297,11 +389,22 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
     let mut unparsed = 0;
+    let mut synth = Vec::new();
+    let mut lsynth = LsynthMeta::default();
     for (index, raw) in source.lines().enumerate() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let Some((kind, rest)) = tokens.split_first() else {
             continue;
         };
+        if *kind == "0" {
+            note_lsynth(rest, &mut lsynth);
+            if let Some(words) = synth_words(rest) {
+                synth.push(SynthMark {
+                    at: lines.len(),
+                    words,
+                });
+            }
+        }
         let parsed = match *kind {
             "0" => parse_meta(rest, &mut header),
             "1" => parse_subfile(rest),
@@ -340,6 +443,8 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         source_lines,
         exact,
         unparsed,
+        synth,
+        lsynth,
     }
 }
 

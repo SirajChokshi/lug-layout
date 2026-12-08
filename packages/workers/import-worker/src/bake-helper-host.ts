@@ -1,5 +1,6 @@
-import { bakeTransferables, type BrickCompiler } from "@brr/import";
+import { BakeCache, bakeTransferables, type IByteCache } from "@brr/import";
 import { BAKE_HELPER_PROTOCOL, RpcEndpoint } from "@brr/rpc";
+import type { LoadedCompiler } from "./compiler-loader.ts";
 import type {
   BakeHelperReply,
   BakeHelperRequest,
@@ -22,7 +23,11 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function serveBakes(port: MessagePort, compilerFor: () => Promise<BrickCompiler>): void {
+export function serveBakes(
+  port: MessagePort,
+  compilerFor: () => Promise<LoadedCompiler>,
+  cache: IByteCache,
+): void {
   const endpoint = new RpcEndpoint<BakeHelperReply, BakeHelperRequest>(port, BAKE_HELPER_PROTOCOL);
   const library: HeldLibrary = { key: "", files: new Map(), absent: new Set() };
   const snapshotWith = (delta: LibraryDelta): HeldLibrary => {
@@ -53,14 +58,15 @@ export function serveBakes(port: MessagePort, compilerFor: () => Promise<BrickCo
     const held = snapshotWith(request.library);
     const shelved = recordsWith(request.records);
     compilerFor()
-      .then((compiler) => compiler.bake(request.request, held, shelved))
+      .then(({ compiler, key }) =>
+        new BakeCache(key, cache).bake(compiler, request.request, held, shelved),
+      )
       .then(
-        (outcome) =>
-          endpoint.reply(
-            id,
-            { kind: "settled", outcome },
-            outcome.status === "baked" ? bakeTransferables(outcome) : [],
-          ),
+        ({ outcome, cached, fresh }) =>
+          endpoint.reply(id, { kind: "settled", outcome, cached, fresh }, [
+            ...(outcome.status === "baked" ? bakeTransferables(outcome) : []),
+            ...(fresh === null ? [] : [fresh.reply.buffer]),
+          ]),
         (error: unknown) => endpoint.reply(id, { kind: "threw", message: messageOf(error) }),
       );
   });

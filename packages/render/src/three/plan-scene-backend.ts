@@ -298,6 +298,15 @@ function placedFloats(segments: Float32Array): number {
   return (segments.length / 2) * LINE_VERTEX_FLOATS;
 }
 
+function holdsOrigin(batch: PlanBatch, originX: number, originZ: number): boolean {
+  return (
+    originX >= batch.originX &&
+    originX < batch.originX + BATCH_LDU &&
+    originZ >= batch.originZ &&
+    originZ < batch.originZ + BATCH_LDU
+  );
+}
+
 class PlanBatch {
   readonly group = new Group();
   readonly placements = new Map<number, PlanInstances>();
@@ -509,6 +518,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartPage(key: number, page: InstancePage | null): void {
     const previous = this.partBatch.get(key);
+    if (previous && page && holdsOrigin(previous, page.originX, page.originZ)) {
+      previous.parts.set(key, page);
+      this.markDirty(previous);
+      return;
+    }
     if (previous) {
       previous.parts.delete(key);
       this.partBatch.delete(key);

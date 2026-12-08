@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{self, Header, Line, PrintedDecimal};
+use crate::ldraw::{self, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
+use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use brick_math::affine::Affine;
 
 const MAX_SUBMODEL_DEPTH: usize = 32;
@@ -170,6 +171,8 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub authored_identification: Option<AuthoredIdentification>,
+    pub lsynth: LsynthGroups,
+    pub framed_by_origin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,6 +236,9 @@ struct Section {
     lines: Vec<Line>,
     source_lines: Vec<usize>,
     first_line: usize,
+    synth: Vec<SynthMark>,
+    lsynth: LsynthMeta,
+    frames_by_origin: bool,
 }
 
 impl Section {
@@ -281,6 +287,21 @@ pub fn official_reference(inline_name: &str) -> String {
         Some((prefix, part)) if is_omr_set_number(prefix) => format!("{directory}{part}"),
         _ => inline_name.to_string(),
     }
+}
+
+const FRAME_META: [&str; 3] = ["!BRR", "FRAME", "ORIGIN"];
+
+fn frames_by_origin(body: &str) -> bool {
+    body.lines().any(|line| {
+        let mut tokens = line.split_whitespace();
+        tokens.next() == Some("0")
+            && FRAME_META.iter().all(|word| {
+                tokens
+                    .next()
+                    .is_some_and(|token| token.eq_ignore_ascii_case(word))
+            })
+            && tokens.next().is_none()
+    })
 }
 
 fn file_meta_name(line: &str) -> Option<String> {
@@ -349,6 +370,9 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 lines: file.lines,
                 source_lines: file.source_lines,
                 first_line,
+                synth: file.synth,
+                lsynth: file.lsynth,
+                frames_by_origin: frames_by_origin(body),
             }
         })
         .collect();
@@ -399,7 +423,18 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         reached,
         loose,
         authored,
+        lsynth,
     } = out;
+    let lsynth = lsynth.finish(|name| {
+        let section = &sections[*index.get(name)?];
+        (section.is_part() && section.lsynth.keyword).then(|| {
+            section
+                .lsynth
+                .description
+                .clone()
+                .unwrap_or_else(|| name.to_string())
+        })
+    });
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
@@ -432,6 +467,8 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             })
             .collect(),
         authored_identification: authored,
+        lsynth,
+        framed_by_origin: sections.first().is_some_and(|main| main.frames_by_origin),
     })
 }
 
@@ -449,6 +486,7 @@ struct WalkOutput {
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
+    lsynth: LsynthWalk,
 }
 
 impl WalkOutput {
@@ -538,7 +576,8 @@ fn walk(
         *out.loose.entry(section).or_default() += 1;
     }
     model.open(open, section)?;
-    for line in &current.lines {
+    let mut synth = SectionSynth::new(&current.synth);
+    for (at, line) in current.lines.iter().enumerate() {
         let Line::Subfile {
             color: line_color,
             matrix: line_matrix,
@@ -564,6 +603,13 @@ fn walk(
         };
         let line_matrix = out.identified_line(line_matrix, printed_translation, kind, line_index);
         let child_matrix = matrix.then(&line_matrix);
+        let part_instance = |lsynth_part: bool| SynthInstance {
+            at,
+            reference,
+            lsynth_part,
+            inherited: color,
+            color: child_color,
+        };
         match model.index.get(reference.as_str()) {
             Some(&child) if model.sections[child].is_part() => {
                 let official = official_reference(&model.names[child]);
@@ -576,9 +622,12 @@ fn walk(
                     matrix: child_matrix,
                     submodel: holder,
                 });
+                let lsynth_part = model.sections[child].lsynth.keyword;
+                synth.classify(&mut out.lsynth, &part_instance(lsynth_part));
             }
             Some(&child) => {
                 model.refuse_loop(open, child)?;
+                synth.end_run();
                 out.submodels.push(SubmodelInstance {
                     parent: holder,
                     matrix: child_matrix,
@@ -594,13 +643,16 @@ fn walk(
                     out,
                 )?;
             }
-            None => out.instances.push(ModelInstance {
-                part: reference.clone(),
-                inline: None,
-                color: child_color,
-                matrix: child_matrix,
-                submodel: holder,
-            }),
+            None => {
+                out.instances.push(ModelInstance {
+                    part: reference.clone(),
+                    inline: None,
+                    color: child_color,
+                    matrix: child_matrix,
+                    submodel: holder,
+                });
+                synth.classify(&mut out.lsynth, &part_instance(false));
+            }
         }
     }
     open.pop();
@@ -1053,5 +1105,18 @@ mod tests {
         assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
         assert!(baked.inline_parts.is_empty());
         assert!(baked.loose_geometry.is_empty());
+    }
+
+    #[test]
+    fn a_model_is_framed_by_its_origin_only_when_its_main_file_carries_the_frame_meta() {
+        let framed = |text: &str| bake_model(text).expect("bakes").framed_by_origin;
+        let wrapper = "0 FILE head-at-1.ldr\n0 !BRR FRAME ORIGIN\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let in_a_submodel = "0 FILE outer.ldr\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n0 !BRR FRAME ORIGIN\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let longer = "0 !BRR FRAME ORIGIN NOW\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let plain = "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        assert_eq!(
+            [wrapper, in_a_submodel, longer, plain].map(framed),
+            [true, false, false, false]
+        );
     }
 }

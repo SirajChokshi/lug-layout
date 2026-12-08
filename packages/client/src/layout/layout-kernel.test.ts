@@ -12,6 +12,9 @@ const SPARSE_CONNECTOR_WORDS = 8;
 const SPARSE_PART = 3;
 const TWO_CONNECTORS = 2;
 const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
+const REST_PART = 5;
+const PAST_REACH_LDU = 2 ** 30;
+const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
 
 function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
   const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
@@ -115,6 +118,19 @@ describe("the brick-layout module through its driver", () => {
     );
     load([0, 1, 2])();
     expect(layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toBe(0);
+  });
+
+  it("refuses a rest pose past the module's reach, where a part at the origin is placed and rested on", async () => {
+    const layout = await kernel();
+    const index = layout.restNew();
+    const far = { x: PAST_REACH_LDU, z: 0, yPlates: 1, rot: 0 };
+    const refusal = "the layout module's rest faces refused a pose past their reach";
+    layout.restLoad(index, REST_PART, ONE_PLATE_TOP_AND_BLOCK, 1, 1);
+
+    expect(() => layout.restInsert(index, 1, REST_PART, far)).toThrow(refusal);
+    expect(() => layout.restQuery(index, REST_PART, far, -1)).toThrow(refusal);
+    layout.restInsert(index, 1, REST_PART, ORIGIN);
+    expect(layout.restQuery(index, REST_PART, { ...ORIGIN, yPlates: 1 }, -1)).toBe(1);
   });
 
   it("instantiates the module the composition root passes, and none when it passes none", async () => {

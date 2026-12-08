@@ -1,10 +1,13 @@
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
+  BakeCache,
   BrickCompiler,
   LdrawMirror,
   ModelImportEngine,
+  NO_BYTE_CACHE,
   type FetchFunction,
   type IBakeHelper,
+  type IByteCache,
   type ImportResult,
   type RecordFiles,
 } from "@brr/import";
@@ -15,6 +18,7 @@ import { MessageChannel } from "node:worker_threads";
 import { afterEach, expect, it } from "vitest";
 import { serveBakes } from "./bake-helper-host.ts";
 import { BakeHelperProxy } from "./bake-helper-proxy.ts";
+import type { LoadedCompiler } from "./compiler-loader.ts";
 
 const bundleRoot = new URL(
   "../../../../tools/asset-pipeline/dist/bundle/standard/",
@@ -27,6 +31,7 @@ const HELPERS = 2;
 const BAKE_TIMEOUT_MS = 120_000;
 const OPAQUE_ALPHA = 255;
 const HTTP_NOT_FOUND = 404;
+const COMPILER_KEY = "brick-compile.wasm";
 
 interface Manifest {
   readonly source: { readonly repo: string; readonly commit: string; readonly root: string };
@@ -65,7 +70,13 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
     decode(SectionVocabularyFile, JSON.parse(await readFile(vocabularyFile, "utf8"))),
     vocabularyFile.pathname,
   );
-  return (fileName: string, text: string, commit: string, helpers: ReadonlyArray<IBakeHelper>) => {
+  return (
+    fileName: string,
+    text: string,
+    commit: string,
+    helpers: ReadonlyArray<IBakeHelper>,
+    bakes: BakeCache | null = null,
+  ) => {
     const source = { ...manifest.source, commit };
     const engine = new ModelImportEngine(
       new BrickCompiler(module),
@@ -75,6 +86,8 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
       () => 0,
       helpers,
       null,
+      null,
+      bakes,
     );
     return engine.importText({
       fileName,
@@ -98,21 +111,24 @@ async function importer(manifest: Manifest, module: WebAssembly.Module) {
   };
 }
 
-type CompilerFor = () => Promise<BrickCompiler>;
+type CompilerFor = () => Promise<LoadedCompiler>;
 
-function helpersOverPorts(compilers: ReadonlyArray<CompilerFor>): ReadonlyArray<IBakeHelper> {
+function helpersOverPorts(
+  compilers: ReadonlyArray<CompilerFor>,
+  cache: IByteCache = NO_BYTE_CACHE,
+): ReadonlyArray<IBakeHelper> {
   return compilers.map((compilerFor) => {
     const channel = new MessageChannel();
     openPorts.push(channel.port1, channel.port2);
-    serveBakes(channel.port2 as unknown as MessagePort, compilerFor);
+    serveBakes(channel.port2 as unknown as MessagePort, compilerFor, cache);
     return new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper();
   });
 }
 
 function reactors(module: WebAssembly.Module, count: number): ReadonlyArray<CompilerFor> {
   return Array.from({ length: count }, () => {
-    const compiler = Promise.resolve(new BrickCompiler(module));
-    return () => compiler;
+    const loaded = Promise.resolve({ compiler: new BrickCompiler(module), key: COMPILER_KEY });
+    return () => loaded;
   });
 }
 
@@ -122,11 +138,11 @@ function reactorsHeldUntil(
   requests: number,
 ): ReadonlyArray<CompilerFor> {
   return Array.from({ length: count }, () => {
-    const { promise: held, resolve: release } = Promise.withResolvers<BrickCompiler>();
+    const { promise: held, resolve: release } = Promise.withResolvers<LoadedCompiler>();
     let asked = 0;
     return () => {
       asked++;
-      if (asked === requests) release(new BrickCompiler(module));
+      if (asked === requests) release({ compiler: new BrickCompiler(module), key: COMPILER_KEY });
       return held;
     };
   });
@@ -161,6 +177,43 @@ it(
       expect(helped.report.bakeHelpersFailed).toBe(0);
       expect(helped.bake).toEqual(alone.bake);
     }
+  },
+  BAKE_TIMEOUT_MS,
+);
+
+function memoryByteCache(): IByteCache {
+  const stored = new Map<string, Uint8Array>();
+  return {
+    get: async (key) => stored.get(key),
+    put: async (key, bytes) => {
+      stored.set(key, bytes.slice());
+    },
+  };
+}
+
+it(
+  "takes every shard of a custom file, its helpers' too, from the cache they share with the primary when the file is imported again on fresh reactors, identical to baking it",
+  async () => {
+    const { manifest, module, importText } = await bundleInputs();
+    const text = await readFile(customPileFile, "utf8");
+    const cache = memoryByteCache();
+    const imported = () =>
+      importText(
+        "custom-pile.ldr",
+        text,
+        manifest.source.commit,
+        helpersOverPorts(reactors(module, HELPERS), cache),
+        new BakeCache(COMPILER_KEY, cache),
+      );
+
+    const first = await imported();
+    const again = await imported();
+
+    expect([first, again].map((result) => result.report.bakeHelpersFailed)).toEqual([0, 0]);
+    expect(first.report.bakeShardsFromCache).toBe(0);
+    expect(again.report.bakeShards).toBe(first.report.bakeShards);
+    expect(again.report.bakeShardsFromCache).toBe(again.report.bakeShards);
+    expect(again.bake).toEqual(first.bake);
   },
   BAKE_TIMEOUT_MS,
 );
@@ -211,7 +264,16 @@ it("rejects a pending bake when the helper's end of the port closes", async () =
   const channel = new MessageChannel();
   openPorts.push(channel.port1, channel.port2);
   const helper = new BakeHelperProxy(channel.port1 as unknown as MessagePort).helper();
-  const request = {} as Parameters<IBakeHelper["bake"]>[0];
+  const request: Parameters<IBakeHelper["bake"]>[0] = {
+    source: "",
+    drawn: new Uint8Array(),
+    studPrimitives: [],
+    unofficialAllowlist: [],
+    translucentColors: [],
+    tableDepthLdu: 0,
+    vehicles: null,
+    shard: { from: 0, to: 1, of: 1, visibilityOnly: true },
+  };
 
   const pending = helper.bake(
     request,
@@ -226,12 +288,14 @@ it("rejects a pending bake when the helper's end of the port closes", async () =
 it("a helper bakes from exactly the records each request offers, resending one it dropped", async () => {
   const offered: Array<ReadonlyMap<string, Uint8Array> | null> = [];
   const recording = {
-    bake: (_request: unknown, _library: unknown, records: RecordFiles | null) => {
+    bakeWithReply: (_request: unknown, _library: unknown, records: RecordFiles | null) => {
       offered.push(records === null ? null : new Map(records.files));
-      return Promise.resolve({ status: "failed", message: "not baked" });
+      return { outcome: { status: "failed", message: "not baked" }, reply: new Uint8Array() };
     },
   } as unknown as BrickCompiler;
-  const [helper] = helpersOverPorts([() => Promise.resolve(recording)]);
+  const [helper] = helpersOverPorts([
+    () => Promise.resolve({ compiler: recording, key: COMPILER_KEY }),
+  ]);
   if (helper === undefined) throw new Error("no helper");
   const brick = new Uint8Array([1]);
   const slope = new Uint8Array([2]);
@@ -244,7 +308,16 @@ it("a helper bakes from exactly the records each request offers, resending one i
   };
   const brickOnly: RecordFiles = { key: "pinned", files: new Map([["3001.dat", brick]]) };
   const library = { key: "library", files: new Map(), absent: new Set<string>() };
-  const request = {} as Parameters<IBakeHelper["bake"]>[0];
+  const request: Parameters<IBakeHelper["bake"]>[0] = {
+    source: "",
+    drawn: new Uint8Array(),
+    studPrimitives: [],
+    unofficialAllowlist: [],
+    translucentColors: [],
+    tableDepthLdu: 0,
+    vehicles: null,
+    shard: { from: 0, to: 1, of: 1, visibilityOnly: true },
+  };
 
   for (const records of [both, null, brickOnly, both]) {
     await helper.bake(request, library, records);
