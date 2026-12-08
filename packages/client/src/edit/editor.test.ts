@@ -18122,6 +18122,115 @@ it("places a baseplate at once while the layout module is still loading, while a
   });
 });
 
+async function holdingMyModuleWhileTheHoleWorldLoads() {
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+  });
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await chosen(editor, module);
+  const clickAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const holeWorldLoaded = async () => {
+    arrival.resolve(await new TestLayoutKernelLoader().load());
+    await queueSettled(editor);
+  };
+  return { editor, module, clickAt, holeWorldLoaded };
+}
+
+async function afterQueuedClick(next: (editor: IEditor) => void) {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  clickAt(0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  next(editor);
+  const heldMeanwhile = editor.snapshot().activeItem;
+  await holeWorldLoaded();
+  const { activeItem, mode, placementModeOverride, refusedClicks } = editor.snapshot();
+  return {
+    module,
+    queued,
+    heldMeanwhile,
+    placed: posesOf(editor),
+    refusedClicks,
+    after: { activeItem, mode, placementModeOverride },
+  };
+}
+
+it("finishes a click on my own module queued while the hole world loads before a part picked from the library, a tool or the other placement mode takes over, exactly as a click the builder waited on, and drops it only when the builder puts the module down", async () => {
+  const waited = await afterQueuedClick(() => undefined);
+  const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
+  const measuring = await afterQueuedClick((editor) => editor.setMeasuring(true));
+  const otherMode = await afterQueuedClick((editor) => editor.setPlacementModeOverride(true));
+  const putDown = await afterQueuedClick((editor) => editor.chooseItem(null));
+
+  const { module } = waited;
+  const finished = (after: (typeof waited)["after"]) => ({
+    module,
+    queued: true,
+    heldMeanwhile: module,
+    placed: [`${module} 0,0 y0`],
+    refusedClicks: 0,
+    after,
+  });
+  expect({ waited, picked, measuring, otherMode, putDown }).toEqual({
+    waited: finished({ activeItem: module, mode: "place", placementModeOverride: false }),
+    picked: finished({ activeItem: BASEPLATE, mode: "place", placementModeOverride: false }),
+    measuring: finished({ activeItem: null, mode: "measure", placementModeOverride: false }),
+    otherMode: finished({ activeItem: module, mode: "place", placementModeOverride: true }),
+    putDown: {
+      module,
+      queued: true,
+      heldMeanwhile: null,
+      placed: [],
+      refusedClicks: 0,
+      after: { activeItem: null, mode: "select", placementModeOverride: false },
+    },
+  });
+}, 240_000);
+
+it("runs clicks made on my own module while one waits for the hole world in order once it loads, each placing or refused as a click made then: the queue shows the first until it resolves, a second click on the same spot is refused against the module the first placed, and the third places last", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
+  editor.setPlacementMode("precise");
+  clickAt(0, 0);
+  clickAt(0, 0);
+  clickAt(1280, 0);
+  const shownQueued = editor.snapshot().queuedPlacement;
+  await holeWorldLoaded();
+  const { refusedClicks, lastRefusal, queuedPlacement } = editor.snapshot();
+  const placed = posesOf(editor);
+  editor.undo(0);
+
+  expect({
+    shownQueued,
+    placed,
+    refusedClicks,
+    refusal: lastRefusal?.reason,
+    queuedPlacement,
+    afterOneUndo: posesOf(editor),
+  }).toEqual({
+    shownQueued: { item: module, x: 0, z: 0, rot: 0 },
+    placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
+    refusedClicks: 1,
+    refusal: expect.stringContaining(`${PIN_HOLE_MODULE} ${OVERLAP}`),
+    queuedPlacement: null,
+    afterOneUndo: [`${module} 0,0 y0`],
+  });
+}, 120_000);
+
 it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
   const plans = container.get(PLAN_SERVICE);

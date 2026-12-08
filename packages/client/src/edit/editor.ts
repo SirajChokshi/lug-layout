@@ -3189,6 +3189,7 @@ export class Editor implements IEditor, IEditedWorld {
   private railRefusal: string | null = null;
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
+  private readonly afterQueuedClick: Array<() => void> = [];
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly aimedSurface = new Float64Array(3);
@@ -3333,6 +3334,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly isStudShape = (shape: number): boolean => this.studShapeFlags[shape] === 1;
   private readonly frozenVolumes = new Map<string, FrozenVolumes>();
   private replayReachLdu: number | null = null;
+  private replayMode: PlacementMode | null = null;
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
   private readonly importBatches = new Set<ImportBatch>();
@@ -5183,7 +5185,21 @@ export class Editor implements IEditor, IEditedWorld {
       "document",
     );
     this.update({ modelImport: { ...reported, status: "held", reason, outcome: told } });
-    this.chooseItem(null);
+    this.holdLayout(file.name, members, frame, omitted);
+    return true;
+  }
+
+  private holdLayout(
+    layout: string,
+    members: ReadonlyArray<ModelMember>,
+    frame: ModelMember,
+    omitted: ReadonlyArray<LeftOutMember>,
+  ): void {
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.holdLayout(layout, members, frame, omitted));
+      return;
+    }
+    this.holdItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
       posedBox(placeable.box, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot),
@@ -5199,9 +5215,8 @@ export class Editor implements IEditor, IEditedWorld {
       grabYPlates: lowestYPlates(members),
       placement: null,
       kitName: null,
-      ...(omitted.length === 0 ? {} : { leftOut: { layout: file.name, pieces: omitted } }),
+      ...(omitted.length === 0 ? {} : { leftOut: { layout, pieces: omitted } }),
     });
-    return true;
   }
 
   private async layoutPiece(part: LayoutPart): Promise<LayoutPiece | UnplacedPiece> {
@@ -5652,6 +5667,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseItem(id: string | null): void {
+    if (id === null) {
+      this.afterQueuedClick.length = 0;
+    } else if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.chooseItem(id));
+      return;
+    }
+    this.holdItem(id);
+  }
+
+  private holdItem(id: string | null): void {
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
     if (this.state.mode === "table") this.setTableTool(false);
@@ -5772,7 +5797,7 @@ export class Editor implements IEditor, IEditedWorld {
         () => {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
-          this.chooseItem(id);
+          this.holdItem(id);
           if (queued?.item === id) this.replayQueued(queued);
         },
         (error: unknown) => {
@@ -5784,6 +5809,7 @@ export class Editor implements IEditor, IEditedWorld {
             pendingItem: null,
             catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
           });
+          this.settleQueuedClick();
         },
       );
   }
@@ -5800,12 +5826,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdFrameVariant(variant: string): void {
     this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
-    this.chooseItem(variant);
+    this.holdItem(variant);
   }
 
   private replayFrameClick(queued: QueuedClick): void {
     if (this.active?.id === queued.item) this.replayQueued(queued);
     else if (this.state.pendingItem === queued.item) this.queueClick(queued);
+    else this.settleQueuedClick();
   }
 
   private showHeldPiece(): void {
@@ -7627,10 +7654,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private replayQueued(queued: QueuedClick): void {
+    this.replayClick(queued);
+    this.settleQueuedClick();
+  }
+
+  private settleQueuedClick(): void {
+    while (this.queuedClick === null) {
+      const next = this.afterQueuedClick.shift();
+      if (next === undefined) return;
+      next();
+    }
+  }
+
+  private replayClick(queued: QueuedClick): void {
     const active = this.active;
     this.queueClick(null);
     if (!active || active.id !== queued.item || this.state.readOnly) return;
-    if (this.state.pendingItem !== null || this.placementMode() !== queued.mode) return;
+    if (this.state.pendingItem !== null) return;
     const pointer = { hovering: this.hovering, ndcX: this.pointerNdcX, ndcY: this.pointerNdcY };
     const ghostRot = this.ghostRot;
     this.ray.set(queued.ray);
@@ -7640,11 +7680,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoverZ = nearestStud(queued.hitZ);
     this.ghostRot = queued.rot;
     this.replayReachLdu = queued.reachLdu;
+    this.replayMode = queued.mode;
     this.hovering = true;
     try {
       this.clickHeld(active, queued.eventTimeMs);
     } finally {
       this.replayReachLdu = null;
+      this.replayMode = null;
       this.ghostRot = ghostRot;
     }
     if (pointer.hovering) this.pointerMove(pointer.ndcX, pointer.ndcY);
@@ -7909,6 +7951,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
     }
+    if (this.queuedClick !== null) {
+      if (hit()) this.clickAfterQueued(pick, eventTimeMs);
+      return;
+    }
     if (this.state.mode === "track") {
       if (!this.tracks.holding() || this.state.readOnly || !hit()) return;
       this.hovering = true;
@@ -7925,7 +7971,6 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.active && !this.state.readOnly) {
       if (!hit()) return;
-      this.queueClick(null);
       this.hovering = true;
       this.clickHeld(this.active, eventTimeMs);
       return;
@@ -7968,6 +8013,25 @@ export class Editor implements IEditor, IEditedWorld {
     this.select(picked ? [picked] : []);
   }
 
+  private clickAfterQueued(pick: () => SelectionMember | null, eventTimeMs: number): void {
+    const ray = Float64Array.from(this.ray);
+    const { hitX, hitZ, hoverX, hoverZ } = this;
+    const hit = (): boolean => {
+      this.ray.set(ray);
+      this.hitX = hitX;
+      this.hitZ = hitZ;
+      this.hoverX = hoverX;
+      this.hoverZ = hoverZ;
+      return true;
+    };
+    this.afterQueuedClick.push(() => {
+      const pointer = { hovering: this.hovering, ndcX: this.pointerNdcX, ndcY: this.pointerNdcY };
+      this.clickWith(hit, pick, eventTimeMs);
+      if (pointer.hovering) this.pointerMove(pointer.ndcX, pointer.ndcY);
+      else this.pointerLeave();
+    });
+  }
+
   private trainChosenAlone(handle: ConsistHandle): boolean {
     const [only, second] = this.selection.members;
     return !second && (only?.kind === "train" || only?.kind === "vehicle") && only.train === handle;
@@ -8007,7 +8071,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void {
-    this.chooseItem(null);
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.selectPlacements(keys));
+      return;
+    }
+    this.holdItem(null);
     const members = this.placementMembers(keys);
     this.select(members);
     this.reportLeftOut(members.filter((member) => this.onShownLockedLayer(member)).length, members);
@@ -9036,7 +9104,11 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
-    this.chooseItem(null);
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.setMeasuring(true));
+      return;
+    }
+    this.holdItem(null);
     this.select([]);
     this.update({ mode: "measure", activeItem: null, heldVehicleIssue: null });
   }
@@ -9051,7 +9123,11 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready" || this.state.readOnly) return;
-    this.chooseItem(null);
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.setTableTool(true));
+      return;
+    }
+    this.holdItem(null);
     this.select([]);
     this.tables?.planChanged();
     this.update({ mode: "table", activeItem: null, heldVehicleIssue: null });
@@ -9061,6 +9137,10 @@ export class Editor implements IEditor, IEditedWorld {
   armTableType(typeId: number | null): void {
     const tables = this.tables;
     if (!tables) return;
+    if (typeId !== null && this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.armTableType(typeId));
+      return;
+    }
     if (typeId !== null) {
       this.setTableTool(true);
       if (this.state.mode !== "table") return;
@@ -9074,6 +9154,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (!tables) return;
     if (!on) {
       if (tables.drawingAisles) this.setTableTool(false);
+      return;
+    }
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.armAisles(true));
       return;
     }
     this.setTableTool(true);
@@ -9109,8 +9193,12 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.state.status !== "ready") return;
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.setNoteTool(tool));
+      return;
+    }
     if (current === null) {
-      this.chooseItem(null);
+      this.holdItem(null);
       this.select([]);
     }
     this.notes.setTool(tool);
@@ -9603,21 +9691,20 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setPlacementMode(mode: PlacementMode): void {
-    const before = this.placementMode();
     this.update({ placementMode: mode });
-    if (this.placementMode() !== before) this.queueClick(null);
     this.rehover();
   }
 
   setPlacementModeOverride(held: boolean): void {
-    const before = this.placementMode();
     this.update({ placementModeOverride: held });
-    if (this.placementMode() !== before) this.queueClick(null);
     this.rehover();
   }
 
   private placementMode(): PlacementMode {
-    return effectivePlacementMode(this.state.placementMode, this.state.placementModeOverride);
+    return (
+      this.replayMode ??
+      effectivePlacementMode(this.state.placementMode, this.state.placementModeOverride)
+    );
   }
 
   private rehover(): void {
@@ -10615,12 +10702,16 @@ export class Editor implements IEditor, IEditedWorld {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }
+    if (this.queuedClick !== null) {
+      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
+      return [];
+    }
     const targets = {
       modelPoses: models.map(({ pose }) => pose),
       piecePoses: pieces.map(({ pose }) => pose),
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
-    this.chooseItem(null);
+    this.holdItem(null);
     this.holdCopied({ models, pieces, pivot }, name);
     return [];
   }
@@ -10924,6 +11015,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();
     if (this.gesture) this.endGesture();
     this.cancelFill();
+    if (this.queuedClick !== null) this.afterQueuedClick.length = 0;
     this.queueClick(null);
     this.releaseKeyboard();
   }
