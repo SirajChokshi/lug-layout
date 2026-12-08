@@ -21,9 +21,9 @@ import {
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
-export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
+type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
-export type CursorMoveId =
+type CursorMoveId =
   | "cursor-left"
   | "cursor-right"
   | "cursor-forward"
@@ -100,7 +100,7 @@ export type EditorActionId =
   | "cycle-tier"
   | "measure-frames";
 
-export type ShellModeCommandId = `${ShellMode}-mode`;
+type ShellModeCommandId = `${ShellMode}-mode`;
 
 export type ImportCommandId = "import-model" | "import-layout";
 

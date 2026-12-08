@@ -16,12 +16,12 @@ export interface GateCandidate {
   readonly ends: ReadonlyArray<ReadonlyArray<Interval>>;
 }
 
-export const GatedEnd = v.object({
+const GatedEnd = v.object({
   bands: v.number(),
   riders: v.array(v.string()),
   reason: v.string(),
 });
-export type GatedEnd = v.InferOutput<typeof GatedEnd>;
+type GatedEnd = v.InferOutput<typeof GatedEnd>;
 
 export const GatedPart = v.object({ part: v.string(), ends: v.array(GatedEnd) });
 export type GatedPart = v.InferOutput<typeof GatedPart>;

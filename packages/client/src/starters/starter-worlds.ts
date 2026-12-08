@@ -30,7 +30,7 @@ export interface StarterWorldView {
 
 export type StarterShelfStatus = "unread" | "reading" | "ready" | "failed";
 
-export interface UnsavedBlock {
+interface UnsavedBlock {
   readonly starter: string;
   readonly world: string;
 }

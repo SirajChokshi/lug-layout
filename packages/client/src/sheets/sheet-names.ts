@@ -7,7 +7,7 @@ export interface WrappedName {
   readonly broken: boolean;
 }
 
-export function namePieces(word: string): ReadonlyArray<string> {
+function namePieces(word: string): ReadonlyArray<string> {
   return word.split(NAME_BREAKS).filter((piece) => piece !== "");
 }
 

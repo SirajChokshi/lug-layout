@@ -63,7 +63,7 @@ export interface SmartFit {
   readonly onOneTable: boolean;
 }
 
-export type SwitchHand = "left" | "right";
+type SwitchHand = "left" | "right";
 
 export interface SideMiss {
   readonly hand: SwitchHand | null;

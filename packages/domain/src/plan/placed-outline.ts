@@ -21,7 +21,7 @@ import type { LduRect } from "./plan-region.ts";
 export type OutlinePoint = readonly [number, number];
 export type OutlineRing = ReadonlyArray<OutlinePoint>;
 
-export type PlanAxis = "x" | "z";
+type PlanAxis = "x" | "z";
 
 export interface AxisEdge {
   readonly axis: PlanAxis;
