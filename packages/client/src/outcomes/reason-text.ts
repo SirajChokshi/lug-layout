@@ -164,41 +164,22 @@ function itOrNames(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 0 ? "it" : namesOf(subjects);
 }
 
-function inFile(phrase: (reason: Reason) => string): (reason: Reason) => string {
-  return (reason) => {
-    const files = reason.subjects.filter((subject) => subject.kind === SUBJECT.file);
-    if (files.length === 0) return phrase(reason);
-    const subjects = reason.subjects.filter((subject) => subject.kind !== SUBJECT.file);
-    return `${namesOf(files)}: ${phrase({ ...reason, subjects })}`;
-  };
-}
-
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
-  [REASON.partNotInLibrary]: inFile(
-    ({ subjects }) => `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
-  ),
-  [REASON.partSubfileMissing]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
-  ),
-  [REASON.partUnofficial]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
-  ),
-  [REASON.partRefused]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
-  ),
-  [REASON.unknownColour]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
-  ),
+  [REASON.partNotInLibrary]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
+  [REASON.partSubfileMissing]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
+  [REASON.partUnofficial]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+  [REASON.partRefused]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
+  [REASON.unknownColour]: ({ subjects }) =>
+    `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
   [REASON.partsUnloaded]: unloadedText,
-  [REASON.looseGeometry]: inFile(
-    ({ subjects }) => `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
-  ),
+  [REASON.looseGeometry]: ({ subjects }) =>
+    `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
@@ -267,31 +248,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
-  [REASON.importRefused]: inFile(({ detail }) => detail ?? "it can't be imported"),
-  [REASON.partMeshUnloaded]: inFile(
-    ({ subjects }) => `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
-  ),
+  [REASON.importRefused]: ({ detail }) => detail ?? "it can't be imported",
+  [REASON.partMeshUnloaded]: ({ subjects }) =>
+    `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
   [REASON.importRunning]: "an import is still running",
-  [REASON.replaceOtherAuthor]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
-  ),
-  [REASON.replaceOtherName]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
-  ),
+  [REASON.replaceOtherAuthor]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+  [REASON.replaceOtherName]: ({ subjects }) =>
+    `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
       ? "you cancelled the import"
       : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
-  [REASON.studioLineNotRead]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
-  ),
+  [REASON.studioLineNotRead]: ({ subjects }) =>
+    `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
@@ -443,7 +417,31 @@ export function reasonText(reason: Reason, context: ReasonContext = {}): string 
   return `${lead.name ?? lead.id}: ${phrased(unled(reason, lead), context)}`;
 }
 
+const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
+  REASON.alreadyImported,
+  REASON.numberedName,
+  REASON.notAModelFile,
+  REASON.worldFile,
+  REASON.importCancelled,
+]);
+
+function isFile(subject: Subject): boolean {
+  return subject.kind === SUBJECT.file;
+}
+
+function isNotFile(subject: Subject): boolean {
+  return subject.kind !== SUBJECT.file;
+}
+
 function phrased(reason: Reason, context: ReasonContext): string {
+  if (NAMES_ITS_FILE.has(reason.code) || !reason.subjects.some(isFile)) {
+    return textOf(reason, context);
+  }
+  const rest = { ...reason, subjects: reason.subjects.filter(isNotFile) };
+  return `${namesOf(reason.subjects.filter(isFile))}: ${textOf(rest, context)}`;
+}
+
+function textOf(reason: Reason, context: ReasonContext): string {
   const said = isPhrased(reason.code) ? PHRASES[reason.code] : null;
   const text =
     said === null

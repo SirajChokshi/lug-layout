@@ -230,7 +230,7 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
     timeout: 120_000,
   });
-  await expect(outcome).toContainText("empty.ldr: brick-compile: model has no content");
+  await expect(outcome).toContainText("empty.ldr: the file is empty");
   await expect(outcome).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -240,9 +240,7 @@ test("several files a builder picks at once are each reported by name in one out
   const card = menu.locator(".world-outcome");
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
-  await expect(card.locator("span")).toContainText(
-    "empty.ldr: brick-compile: model has no content",
-  );
+  await expect(card.locator("span")).toContainText("empty.ldr: the file is empty");
   await expect(card.locator("span")).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -319,13 +317,14 @@ test("a model import that fails names its file in the World menu and in its noti
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const failed = `Import ${SELF_PLACING}`;
+  const reason = `its submodel ${SELF_PLACING} includes itself`;
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
-    `${failed}: `,
-  );
-  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
+  const line = page.locator('.world-menu .model-import[data-status="refused"] .world-outcome');
+  await expect(line.locator("strong")).toHaveText(failed);
+  await expect(line.locator("span")).toHaveText(reason);
+  await expect(page.locator(".toast", { hasText: `${failed}: ${reason}` })).toHaveCount(1);
 });
 
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({

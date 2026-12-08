@@ -175,6 +175,37 @@ it.each<[Reason, string]>([
   expect(reasonText(said)).toBe(line);
 });
 
+const file = (name: string): Subject => ({ kind: SUBJECT.file, id: name, name });
+
+it.each<[Reason, string]>([
+  [reason(CORE_REASON.emptyFile, [file("empty.ldr")]), "empty.ldr: the file is empty"],
+  [
+    reason(CORE_REASON.submodelLoop, [file("loop.mpd"), section("a.ldr"), section("b.ldr")]),
+    "loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  [
+    reason(REASON.libraryUnanswered, [file("my-tree.ldr"), partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "my-tree.ldr: the part library didn't answer for 3001.dat · try again",
+  ],
+  [
+    reason(STUDIO_REASON.encrypted, [file("old.io")], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "old.io: it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(REASON.notAModelFile, [file("shopping-list.txt")]),
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  ],
+])(
+  "names the file a reason is about once, when one outcome reports several files, for %j",
+  (said, line) => {
+    expect(reasonText(said)).toBe(line);
+  },
+);
+
 it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");
