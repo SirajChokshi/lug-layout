@@ -17182,7 +17182,10 @@ type CheckLanding = "hovered before" | "placed before" | "dragged when";
 
 async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   const importer = new GatedModelImporter();
-  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+    network: null,
+    world: null,
+  };
   const { editor, backend, container, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -17190,6 +17193,7 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
     (bound) => {
       bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
       captured.network = bound.get(TRACK_NETWORK);
+      captured.world = bound.get(TRACK_WORLD);
     },
   );
   const name = "my-metal-railed-oval.mpd";
@@ -17227,11 +17231,17 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   if (landing === "hovered before") await place(item, 0, 0);
   editor.chooseItem(null);
   const network = captured.network;
-  if (!network) throw new Error("the editor has no track network");
+  const drawing = captured.world?.drawing();
+  if (!network || !drawing) throw new Error("the editor has no track network or drawing");
+  const track = drawing.playTrack();
   const poses = posesOf(editor);
   return {
+    drawn: graphShape(track.graph),
+    own: graphShape(TrackGraph.of(track.layout)),
     during,
     open: network.openEnds().length,
+    joins: network.joins(),
+    drawnOpen: track.graph.openEnds.length,
     placements: poses.length,
     where:
       landing === "hovered before" || poses.join("\n") === placed.join("\n") ? "placed" : "moved",
@@ -17239,11 +17249,16 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
 }
 
 it.each<CheckLanding>(["hovered before", "placed before", "dragged when"])(
-  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece",
+  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece, and draws the track graph the oval's layout alone builds",
   async (landing) => {
-    expect(await metalRailedOvalAfterItsCheck(landing)).toEqual({
+    const { drawn, own, ...landed } = await metalRailedOvalAfterItsCheck(landing);
+
+    expect(drawn).toEqual(own);
+    expect(landed).toEqual({
       during: "checking",
       open: 0,
+      joins: 20,
+      drawnOpen: 0,
       placements: 1,
       where: "placed",
     });
