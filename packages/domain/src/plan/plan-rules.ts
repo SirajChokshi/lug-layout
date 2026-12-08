@@ -70,6 +70,7 @@ export type PlanRuleId =
   | "crossesRegion"
   | "unsupported"
   | "clearance"
+  | "trainClearance"
   | "seam"
   | "reach"
   | "overlap"
@@ -83,6 +84,7 @@ export type PlanRuleId =
   | "trackUnverified"
   | "trackUnidentified"
   | "trackReversing"
+  | "trackMixedPower"
   | "trackOffTable"
   | "trackSeam";
 export type IssueSeverity = "error" | "warning";
@@ -96,10 +98,16 @@ export function placementKeyText(key: PlacementKey): string {
   return `${key.chunkKey}:${key.slot}`;
 }
 
-export interface PlateClearance {
+interface PlateClearance {
   readonly train: string;
   readonly needPlates: number;
   readonly hasPlates: number;
+}
+
+export interface TrainBlock {
+  readonly train: string;
+  readonly piece: string | null;
+  readonly proved: boolean;
 }
 
 export interface PlanPlacement {
@@ -110,6 +118,7 @@ export interface PlanPlacement {
   readonly unsupported?: boolean;
   readonly carriedTrackUnsupported?: boolean;
   readonly lowClearance?: PlateClearance;
+  readonly trainBlock?: TrainBlock | null;
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
@@ -125,16 +134,16 @@ export interface CarriedTrack {
   readonly bodyBox: Float64Array | null;
 }
 
-export type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
+type KeepsConnections = (dxLdu: number, dzLdu: number) => boolean;
 
 export type ConnectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number) => boolean;
 
-export interface PlanItemRef {
+interface PlanItemRef {
   readonly list: "rooms" | "tables" | "obstacles" | "aisles";
   readonly id: string;
 }
 
-export interface IssueGroup {
+interface IssueGroup {
   readonly id: string;
   readonly label: string;
   readonly order: number;
@@ -451,7 +460,7 @@ function fitsExactly(box: LduRect, surfaces: ReadonlyArray<LduRect>, reachLdu: n
   );
 }
 
-export function placementInRegion(region: PlanRegion, box: LduRect): boolean {
+function placementInRegion(region: PlanRegion, box: LduRect): boolean {
   return rectsOverlap(roomRect(region), box);
 }
 
@@ -1303,6 +1312,7 @@ export function placementIssueCount(
   const maxZ = box[offset + BOX_MAX_Z] ?? Number.NaN;
   let count = notHeld(rows.unsupported[row] ?? 0) ? 1 : 0;
   if ((rows.clearanceNeed[row] ?? 0) > 0) count++;
+  if (rows.trainBlock[row]) count++;
   if (!(minX >= room.minX && maxX <= room.maxX && minZ >= room.minZ && maxZ <= room.maxZ)) count++;
   const obstacles = ctx.obstacleEdges;
   for (let i = 0; i < obstacles.length; i += RECT_STRIDE) {
@@ -1966,6 +1976,7 @@ export function placementIssues(
       ),
     );
   }
+  if (placement.trainBlock) out.push(trainBlockIssue(key, label, placement.trainBlock));
   if (!rectContains(room, placement.box)) {
     out.push(issue("crossesRegion", [key], `${label} crosses the edge of plan "${region.name}".`));
   }
@@ -2065,6 +2076,63 @@ export function placementIssues(
   }
 }
 
+function trainBlockIssue(key: PlacementKey, label: string, block: TrainBlock): PlanIssue {
+  if (!block.proved) {
+    return {
+      ...issue(
+        "trainClearance",
+        [key],
+        `${label} couldn't be proved clear of where ${block.train} runs: a part only touches the space the train sweeps.`,
+      ),
+      severity: "warning",
+    };
+  }
+  const where = block.piece === null ? "" : ` on ${block.piece}`;
+  return issue(
+    "trainClearance",
+    [key],
+    `${label} is in the way of ${block.train}: the train sweeps into it as it runs past${where}.`,
+  );
+}
+
+export type TrainClearanceGap =
+  | { readonly kind: "unchecked"; readonly reason: string }
+  | { readonly kind: "checking" };
+
+export function sameTrainClearanceGap(
+  a: TrainClearanceGap | null,
+  b: TrainClearanceGap | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  switch (a.kind) {
+    case "unchecked":
+      return b.kind === "unchecked" && a.reason === b.reason;
+    case "checking":
+      return b.kind === "checking";
+    default: {
+      const unhandled: never = a;
+      throw new Error(`unhandled train clearance gap ${String(unhandled)}`);
+    }
+  }
+}
+
+function trainClearanceGapText(gap: TrainClearanceGap): string {
+  switch (gap.kind) {
+    case "unchecked":
+      return `Trains weren't checked against the models: ${gap.reason}`;
+    case "checking":
+      return "Checking the trains against the models…";
+    default: {
+      const unhandled: never = gap;
+      throw new Error(`unhandled train clearance gap ${String(unhandled)}`);
+    }
+  }
+}
+
+export function trainClearanceGapIssue(gap: TrainClearanceGap): PlanIssue {
+  return { ...issue("trainClearance", [], trainClearanceGapText(gap)), severity: "warning" };
+}
+
 export function bomMappingIssueCount(rebrickable: number, brickLink: number): number {
   return (rebrickable > 0 ? 1 : 0) + (brickLink > 0 ? 1 : 0);
 }
@@ -2084,9 +2152,14 @@ export function bomMappingIssues(rebrickable: number, brickLink: number, out: Pl
   });
 }
 
-export function checkPlan(region: PlanRegion, placements: ReadonlyArray<PlanPlacement>): PlanCheck {
+export function checkPlan(
+  region: PlanRegion,
+  placements: ReadonlyArray<PlanPlacement>,
+  trainGap: TrainClearanceGap | null = null,
+): PlanCheck {
   const ctx = regionContext(region);
   const issues = [...ctx.footprintIssues];
+  if (trainGap !== null) issues.push(trainClearanceGapIssue(trainGap));
   const inside: PlanPlacement[] = [];
   let rebrickable = 0;
   let brickLink = 0;

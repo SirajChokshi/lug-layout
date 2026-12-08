@@ -889,6 +889,7 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    recorded: None,
                 },
             ),
             Some("generated") => (&args.fixtures, BakeOptions::default()),
@@ -1049,9 +1050,12 @@ fn run(args: &Args) -> Result<(), String> {
             .iter()
             .map(|&index| &shapes[index])
             .collect();
-        let seated = baker
-            .seated(&drawn, &drawn_shapes)
-            .map_err(|e| format!("{file}: {e}"))?;
+        let seated = if baked.framed_by_origin {
+            baker.framed_by_origin(&drawn, &drawn_shapes)
+        } else {
+            baker.seated(&drawn, &drawn_shapes)
+        }
+        .map_err(|e| format!("{file}: {e}"))?;
         let lattice = match seated.seating.lattice {
             Ok(lattice) => Some(lattice),
             Err(LatticeError::NoIntegerPhase) => None,
@@ -1157,6 +1161,7 @@ fn run(args: &Args) -> Result<(), String> {
                 "parent": baked.submodel_parents(),
                 "matrices": seated_submodel_matrices(baked.submodel_matrices(), seat_offset),
                 "ofPart": of_part,
+                "names": baked.submodel_names(),
             },
             "vehicles": vehicles,
         });

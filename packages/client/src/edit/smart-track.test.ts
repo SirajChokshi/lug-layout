@@ -57,8 +57,15 @@ import type { SupportBandAt } from "./track-bands.ts";
 import type { RailHeadSource } from "./rail-heads.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount, RailMismatch } from "./track-drag.ts";
-import { TrackDrawing, type PreviewGhost, type SmartDragOptions } from "./track-drawing.ts";
+import {
+  TrackDrawing,
+  type PreviewGhost,
+  type SmartDragOptions,
+  type TrackEndView,
+} from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
+import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -106,6 +113,18 @@ const CURVE = "ldraw:74747";
 const CURVE_STROKE_STUDS = 14;
 const MIDWAY_STUDS = 48;
 const SEAM_BEFORE_MIDWAY_STUDS = 46;
+const SLOW_STEP_STUDS = 0.5;
+const SLOW_SPIRAL = {
+  start: [56, 0],
+  innerStuds: 29,
+  outerStuds: 83,
+  facing: 2.96,
+  turns: -1.3,
+  steps: 682,
+  movesDrawn: 150,
+} as const;
+const SLOW_SEMICIRCLE = { radiusStuds: 40, stepStuds: 0.4, turns: 0.5 } as const;
+const NORMAL_SPEED_EVERY = 3;
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -340,7 +359,7 @@ function raisedOnly([minX, minZ, maxX, maxZ]: readonly [
     rects: Float64Array.from([minX, minZ, maxX, maxZ], (studs) => studs * STUD_LDU),
     owners: new Int32Array(1),
     unseated: new Uint8Array(1),
-    labels: ["Raised deck"],
+    blockers: [{ kind: SUBJECT.placement, id: "raised-deck", name: "Raised deck" }],
   };
   return (_low, high) => ({ obstacles: high > 0 ? obstacles : NO_TRACK_OBSTACLES, pending: false });
 }
@@ -395,6 +414,23 @@ function seeded(seed: number): () => number {
   };
 }
 
+function slowSpiral(): StudPoint[] {
+  const { start, innerStuds, outerStuds, facing, turns, steps, movesDrawn } = SLOW_SPIRAL;
+  const centre = [
+    start[0] - innerStuds * Math.cos(facing),
+    start[1] - innerStuds * Math.sin(facing),
+  ];
+  return Array.from({ length: movesDrawn + 1 }, (_v, i): StudPoint => {
+    const t = i / steps;
+    const radius = innerStuds + t * (outerStuds - innerStuds);
+    const angle = facing + t * turns * 2 * Math.PI;
+    return [
+      (centre[0] ?? 0) + radius * Math.cos(angle),
+      (centre[1] ?? 0) + radius * Math.sin(angle),
+    ];
+  });
+}
+
 async function importedInstances(name: string, text: string): Promise<TrackInstances> {
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     name,
@@ -418,6 +454,33 @@ async function importedInstances(name: string, text: string): Promise<TrackInsta
     );
   });
   return { count: kept.length, partIndex, matrices };
+}
+
+function slowSemicircle(end: TrackEndView): StudPoint[] {
+  const { radiusStuds, stepStuds, turns } = SLOW_SEMICIRCLE;
+  const x = end.xLdu / STUD_LDU;
+  const z = end.zLdu / STUD_LDU;
+  const centreX = x - radiusStuds * Math.sin(end.headingRadians);
+  const centreZ = z + radiusStuds * Math.cos(end.headingRadians);
+  const from = Math.atan2(z - centreZ, x - centreX);
+  const sweep = 2 * Math.PI * turns;
+  const steps =
+    NORMAL_SPEED_EVERY * Math.ceil((sweep * radiusStuds) / stepStuds / NORMAL_SPEED_EVERY);
+  return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
+    const angle = from + (sweep * i) / steps;
+    return [centreX + radiusStuds * Math.cos(angle), centreZ + radiusStuds * Math.sin(angle)];
+  });
+}
+
+function atNormalSpeed(points: ReadonlyArray<StudPoint>): StudPoint[] {
+  return points.filter((_point, i) => i % NORMAL_SPEED_EVERY === 0);
+}
+
+function stepsOf(points: ReadonlyArray<StudPoint>): number[] {
+  return points.slice(1).map((point, i) => {
+    const before = points[i] ?? point;
+    return planeHypot(point[0] - before[0], point[1] - before[1]);
+  });
 }
 
 async function usersYardInstances(): Promise<TrackInstances> {
@@ -660,7 +723,11 @@ it(
     const view = layout.dragView();
     const outcome = layout.endDrag();
 
-    expect(view).toMatchObject({ noFit: null, replaces: 0, blocked: { kind: "track" } });
+    expect(view).toMatchObject({
+      noFit: null,
+      replaces: 0,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(outcome.change.lift).toEqual([]);
   },
   TIMEOUT_MS,
@@ -752,7 +819,7 @@ it(
       tracks.flatMap((track) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} the ${track.name}`,
-          blocked: { kind: "track" },
+          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
           shown: { kind: "off" },
           released: { kind: "off" },
           locked: null,
@@ -831,7 +898,7 @@ it(
       files.flatMap((file) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} ${file.name}`,
-          blocked: { kind: "track" },
+          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
           shown: { kind: "model", label: file.name },
           released: { kind: "model", label: file.name },
           lifted: 0,
@@ -1046,8 +1113,8 @@ it(
         laid: [],
         lifted: 0,
         unchanged: true,
-        drawing: { hand, block: { kind: "track" } },
-        released: { hand, block: { kind: "track" } },
+        drawing: { hand, block: expect.objectContaining({ code: TRACK_REASON.crossesPiece }) },
+        released: { hand, block: expect.objectContaining({ code: TRACK_REASON.crossesPiece }) },
         away: away && { switches: 1, farSide: 0, onSide: true },
       })),
     );
@@ -1336,7 +1403,7 @@ it(
       const faults = endsJoinedOrOpen(layout, allPieces(layout));
       layout.applyTrack({ lift: outcome.change.lay, lay: outcome.change.lift });
 
-      expect(outcome.blocked).toMatchObject({ kind: "model" });
+      expect(outcome.blocked).toMatchObject({ code: TRACK_REASON.runsInto });
       expect(crossing).toMatchObject({ yPlates: 0, rise: 0 });
       expect(outcome.change.lift.map((at) => [at.index, at.piece])).toEqual([
         [crossed, pieceIndex(STRAIGHT)],
@@ -1845,6 +1912,55 @@ it(
 
     expect(JSON.parse(JSON.stringify(observed))).toEqual(golden);
     expect(JSON.parse(JSON.stringify(smart))).not.toEqual(golden);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "leaves the user's yard through the same switch after a slow spiral as after the same spiral drawn at normal speed",
+  async () => {
+    const points = slowSpiral();
+    const quickPoints = atNormalSpeed(points);
+    const slow = drawing(true);
+    const quick = drawing(true);
+    await usersYardLaid(slow);
+    await usersYardLaid(quick);
+
+    const drawnSlowly = stroke(slow, points);
+    const drawnQuickly = stroke(quick, quickPoints);
+
+    expect(Math.max(...stepsOf(points))).toBeLessThan(SLOW_STEP_STUDS);
+    expect(Math.min(...stepsOf(quickPoints))).toBeGreaterThanOrEqual(SLOW_STEP_STUDS);
+    expect(drawnSlowly.laid.filter(isTurnout)).toHaveLength(1);
+    expect(drawnSlowly.outcome.change.lift).toEqual(drawnQuickly.outcome.change.lift);
+    expect(drawnSlowly.laid).toEqual(drawnQuickly.laid);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "follows a slow semicircle drawn from the user's yard's open end, with Smart track on or off, laying what the same curve drawn at normal speed lays",
+  async () => {
+    const drawn = [];
+    for (const smart of [false, true]) {
+      const slow = drawing(smart);
+      const quick = drawing(smart);
+      await usersYardLaid(slow);
+      await usersYardLaid(quick);
+      const end = slow.openEnds()[0];
+      if (!end) throw new Error("the user's yard has an open end");
+      const points = slowSemicircle(end);
+      drawn.push({
+        steps: stepsOf(points),
+        slowly: stroke(slow, points).laid,
+        quickly: stroke(quick, atNormalSpeed(points)).laid,
+      });
+    }
+
+    for (const { steps, slowly, quickly } of drawn) {
+      expect(Math.max(...steps)).toBeLessThan(SLOW_STEP_STUDS);
+      expect(slowly).toEqual(quickly);
+    }
   },
   TIMEOUT_MS,
 );

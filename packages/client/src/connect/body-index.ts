@@ -212,7 +212,7 @@ export class LiveExemptions implements BodyExemptions {
   }
 }
 
-export function exemptFilter(exempt: BodyExemptions): OwnerFilter {
+function exemptFilter(exempt: BodyExemptions): OwnerFilter {
   return (owner, cellX, cellZ, heldCell) =>
     owner === exempt.moving ||
     (exempt.withheld.size > 0 && exempt.withheld.has(owner)) ||

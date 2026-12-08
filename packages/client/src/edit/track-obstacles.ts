@@ -1,4 +1,6 @@
 import { STUD_LDU, chunkKey, chunkOf } from "@brr/math";
+import type { Subject } from "@brr/schema/outcome";
+import { modelSubject, sameSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import {
   posedBox,
@@ -19,7 +21,8 @@ export const OBSTACLE_RECT_FLOATS = 4;
 export type SupportModel = Pick<
   PlacedModel,
   "placeable" | "box" | "seatsStudAt" | "flatTopsAt" | "worldPartBoxes"
->;
+> &
+  Partial<Pick<PlacedModel, "handle">>;
 
 export function supportModelAt(
   placeable: Placeable,
@@ -42,7 +45,7 @@ export interface StudSeats {
   has(cellKey: number): boolean;
 }
 
-export type ObstacleKind = "solid" | "unseated";
+type ObstacleKind = "solid" | "unseated";
 
 export interface TrackObstacles {
   readonly rects: Float64Array;
@@ -50,7 +53,7 @@ export interface TrackObstacles {
   readonly unseated: Uint8Array;
   readonly outlines: ReadonlyArray<Float64Array>;
   readonly outlineOwners: Int32Array;
-  readonly labels: ReadonlyArray<string>;
+  readonly blockers: ReadonlyArray<Subject>;
   readonly seats: StudSeats;
   readonly flatTops: Float64Array;
   readonly flatTopOwners: Int32Array;
@@ -62,13 +65,13 @@ export const NO_TRACK_OBSTACLES: TrackObstacles = {
   unseated: new Uint8Array(0),
   outlines: [],
   outlineOwners: new Int32Array(0),
-  labels: [],
+  blockers: [],
   seats: new Set(),
   flatTops: new Float64Array(0),
   flatTopOwners: new Int32Array(0),
 };
 
-export interface SolidOutline {
+interface SolidOutline {
   readonly outline: Float64Array;
   readonly label: string;
 }
@@ -97,10 +100,10 @@ function sameOutlineList(a: ReadonlyArray<Float64Array>, b: ReadonlyArray<Float6
   return true;
 }
 
-function sameLabels(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+function sameBlockers(a: ReadonlyArray<Subject>, b: ReadonlyArray<Subject>): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+    if (!sameSubject(a[i], b[i])) return false;
   }
   return true;
 }
@@ -112,24 +115,24 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
     sameNumbers(a.unseated, b.unseated) &&
     sameNumbers(a.outlineOwners, b.outlineOwners) &&
     sameOutlineList(a.outlines, b.outlines) &&
-    sameLabels(a.labels, b.labels) &&
+    sameBlockers(a.blockers, b.blockers) &&
     sameSeats(a.seats, b.seats) &&
     sameNumbers(a.flatTops, b.flatTops) &&
     sameNumbers(a.flatTopOwners, b.flatTopOwners)
   );
 }
 
-export function withOutlines(
+function withOutlines(
   obstacles: TrackObstacles,
   solids: ReadonlyArray<SolidOutline>,
 ): TrackObstacles {
   if (solids.length === 0) return obstacles;
-  const base = obstacles.labels.length;
+  const base = obstacles.blockers.length;
   return {
     ...obstacles,
     outlines: [...obstacles.outlines, ...solids.map((solid) => solid.outline)],
     outlineOwners: Int32Array.from([...obstacles.outlineOwners, ...solids.map((_, k) => base + k)]),
-    labels: [...obstacles.labels, ...solids.map((solid) => solid.label)],
+    blockers: [...obstacles.blockers, ...solids.map((solid) => trainSubject(solid.label))],
   };
 }
 
@@ -228,7 +231,7 @@ class ObstacleList {
   }
 
   obstacles(
-    labels: ReadonlyArray<string>,
+    blockers: ReadonlyArray<Subject>,
     seats: StudSeats,
     flatTops: ReadonlyArray<number> = [],
     flatTopOwners: ReadonlyArray<number> = [],
@@ -240,7 +243,7 @@ class ObstacleList {
       unseated: Uint8Array.from([...solid.map(() => 0), ...unseated.map(() => 1)]),
       outlines: [],
       outlineOwners: new Int32Array(0),
-      labels,
+      blockers,
       seats,
       flatTops: Float64Array.from(flatTops),
       flatTopOwners: Int32Array.from(flatTopOwners),
@@ -361,12 +364,7 @@ export function obstaclesOver<M extends SupportModel>(
       }
     }
   });
-  return list.obstacles(
-    models.map((model) => model.placeable.label),
-    seats,
-    flatTops,
-    flatTopOwners,
-  );
+  return list.obstacles(models.map(modelSubject), seats, flatTops, flatTopOwners);
 }
 
 export function withVacated(
@@ -375,7 +373,7 @@ export function withVacated(
   [bottom]: readonly [number, number],
 ): TrackObstacles {
   const list = new ObstacleList();
-  const base = obstacles.labels.length;
+  const base = obstacles.blockers.length;
   vacated.forEach((model, k) => {
     const boxes = model.worldPartBoxes();
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
@@ -397,7 +395,7 @@ export function withVacated(
     rects: Float64Array.from([...obstacles.rects, ...added.rects]),
     owners: Int32Array.from([...obstacles.owners, ...added.owners]),
     unseated: Uint8Array.from([...obstacles.unseated, ...added.unseated]),
-    labels: [...obstacles.labels, ...vacated.map((model) => model.placeable.label)],
+    blockers: [...obstacles.blockers, ...vacated.map(modelSubject)],
   };
 }
 

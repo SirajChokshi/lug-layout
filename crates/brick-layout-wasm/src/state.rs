@@ -1,3 +1,4 @@
+use crate::envelope::Envelopes;
 use crate::network::Network;
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
@@ -11,7 +12,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -51,7 +52,9 @@ pub struct State {
     pub(crate) lattices: crate::lattice::Lattices,
     pub(crate) sparse: crate::sparse::Sparse,
     pub(crate) tracks: Tracks,
+    pub(crate) envelopes: Envelopes,
     pub(crate) network: Network,
+    pub(crate) rests: crate::rest::Rests,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     world: World,
@@ -135,7 +138,9 @@ impl State {
             lattices: crate::lattice::Lattices::default(),
             sparse: crate::sparse::Sparse::default(),
             tracks: Tracks::default(),
+            envelopes: Envelopes::default(),
             network: Network::default(),
+            rests: crate::rest::Rests::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             world: World::default(),
@@ -749,6 +754,7 @@ pub struct Aim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
@@ -1397,6 +1403,27 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
     fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
@@ -1689,6 +1716,49 @@ mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const MORE_THAN_STAGED: u32 = 1_000_000;
+    const STAGED_ENVELOPE_ITEMS: usize = 64;
+    const BODY_BOXES_WORD: usize = 5;
+
+    fn refused_without_reserving_per_item(what: &str, (status, bytes): (i32, usize)) {
+        assert!(
+            status == BAD_ENVELOPE_STAGING && bytes < MORE_THAN_STAGED as usize,
+            "{what}: status {status} after allocating {bytes} bytes"
+        );
+    }
+
+    #[test]
+    fn refuses_envelope_staging_counting_more_routes_segments_trains_or_boxes_than_it_holds_without_reserving_for_them(
+    ) {
+        let mut state = State::new(None);
+        state.words(STAGED_ENVELOPE_ITEMS);
+        state.floats(STAGED_ENVELOPE_ITEMS);
+        let many = MORE_THAN_STAGED as usize;
+        refused_without_reserving_per_item(
+            "routes past the words",
+            bytes_allocated_by(|| state.guideway_new(many, 0)),
+        );
+        state.words[ROUTE_WORDS - 1] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "segments past the floats",
+            bytes_allocated_by(|| state.guideway_new(1, 0)),
+        );
+        state.words[..ROUTE_WORDS].fill(0);
+        let guideway = state.guideway_new(0, 0);
+        assert!(guideway >= 0);
+        refused_without_reserving_per_item(
+            "trains past the words",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, many)),
+        );
+        state.words[BODY_BOXES_WORD] = MORE_THAN_STAGED;
+        refused_without_reserving_per_item(
+            "boxes past the floats",
+            bytes_allocated_by(|| state.envelope_new(guideway as u32, 1)),
+        );
+        state.words[BODY_BOXES_WORD] = 0;
+        assert!(state.envelope_new(guideway as u32, 0) >= 0);
     }
 
     const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;

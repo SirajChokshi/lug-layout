@@ -6,6 +6,7 @@ import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import type { TrackBlueprint } from "./track-drawing.ts";
 import { TrackEditSession, blueprintId } from "./track-edit-session.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
 
 type Ground = readonly [number, number];
 
@@ -111,7 +112,7 @@ function checkedPastTheCursor(session: TrackEditSession, wanted: WantedSnap): He
   const track = session["trackWorld"].drawing();
   const under = track?.laidPieceUnder(aim.latticeX, aim.latticeZ) ?? null;
   const qualifies =
-    held.blocked?.kind === "track" &&
+    held.blocked?.code === TRACK_REASON.crossesPiece &&
     held.onLaid === wanted.onLaid &&
     snap.replaces.size > 0 === wanted.insertion &&
     (under === null || !session["laidPieces"].has(under));

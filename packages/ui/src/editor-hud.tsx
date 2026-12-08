@@ -1,6 +1,7 @@
 import type {
   EditorSnapshot,
   IEditor,
+  IPaletteThumbnails,
   IPanelLayout,
   IPlanService,
   LatencySample,
@@ -10,7 +11,7 @@ import type {
   RollingDiagnosticsPanel,
   UndrawnPart,
 } from "@brr/client";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { degrees, type PanelProps } from "./editor-panels.tsx";
 import { ImportPipelineRows } from "./import-report.tsx";
 import { TrackPanel } from "./track-panel.tsx";
@@ -332,15 +333,30 @@ function splitText(sample: LatencySample | null): string {
   return `${sample.rebuildMs.toFixed(1)} ms rebuild, ${sample.queueMs.toFixed(1)} ms to the frame, ${sample.submitMs.toFixed(1)} ms submit, ${sample.gpuWaitMs.toFixed(1)} ms GPU wait`;
 }
 
+function undrawnPreviewsText(snapshot: EditorSnapshot, failed: ReadonlySet<string>): string {
+  if (failed.size === 0) return "none";
+  const labels = [...failed].map((id) => itemLabel(snapshot, id));
+  return `${integer.format(failed.size)}: ${labels.join("; ")}`;
+}
+
 export function EditorHud({
   editor,
   snapshot,
   panels,
   plans,
-}: PanelProps & { readonly panels: IPanelLayout; readonly plans: IPlanService }) {
+  thumbnails,
+}: PanelProps & {
+  readonly panels: IPanelLayout;
+  readonly plans: IPlanService;
+  readonly thumbnails: IPaletteThumbnails;
+}) {
   const [open, setOpen] = useState(() => !isCompactLayout() && panels.snapshot().stats);
   const plan = useActivePlan(plans);
   const stats = useFrameStats(editor);
+  const previews = useSyncExternalStore(
+    (listener) => thumbnails.subscribe(listener),
+    () => thumbnails.snapshot(),
+  );
   const { backend } = snapshot;
   const glance = [
     ...(stats ? [`${stats.fps.toFixed(0)} fps`] : []),
@@ -412,6 +428,7 @@ export function EditorHud({
     ],
     ["Part meshes", partMeshesText(snapshot.meshes)],
     ["Parts not drawn", undrawnPartsText(snapshot.meshes.undrawnParts)],
+    ["Previews not drawn", undrawnPreviewsText(snapshot, previews.failed)],
     [
       "Far model meshes",
       meshCountsText(snapshot.meshes.farModelMeshes, "", "far-level part meshes are drawn instead"),

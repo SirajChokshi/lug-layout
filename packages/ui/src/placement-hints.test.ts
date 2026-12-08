@@ -34,12 +34,8 @@ const SWEEP_STEP_MS = 100;
 const FINDING_A_FIT = "Finding a fit…";
 const TURN_LINE = "Turn it to snap here";
 
-const HELD = "custom-modular-holes.ldr";
-
 function refusalOf(hit: HoverRefusalHit | null): string {
-  return hit
-    ? `${HELD} overlaps ${hit.partLabel} in ${hit.placed.label}`
-    : `${HELD}: nothing to rest on`;
+  return hit ? `Overlaps ${hit.placed.label.replace(/\.ldr$/u, "")}` : "Nothing here to rest on";
 }
 
 const REFUSED: PlacementHover = {
@@ -47,6 +43,7 @@ const REFUSED: PlacementHover = {
   accepted: false,
   hit: {
     placed: {
+      id: "0:0:1",
       item: "custom:pinned",
       label: "custom-modular-pinned.ldr",
       pose: { x: -320, z: 0, yPlates: 0, rot: 0 },
@@ -64,6 +61,7 @@ const REFUSED: PlacementHover = {
   },
   mates: [],
   joints: 0,
+  bridges: [],
   lifted: false,
   restsOn: [],
   lifts: [],
@@ -116,6 +114,7 @@ function placing(
       onRails: false,
       couples: null,
       refusal: hovered.accepted ? null : refusalOf(hovered.hit),
+      cause: null,
       waiting,
       pastStage: false,
       placement: hovered,
@@ -139,6 +138,7 @@ function hintScene(
       Fragment,
       null,
       createElement(ToolStatus, {
+        editor,
         snapshot,
         play,
         shellMode: "build",
@@ -233,7 +233,7 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       region: "status off",
       tone: "warn",
       detail: "Magnetic · 0°",
-      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "RefusedOverlaps custom-modular-pinned",
       busy: "false",
       said: "",
     },
@@ -241,9 +241,9 @@ it("says nothing while an assist search is unsettled, shows the searching cue on
       region: "status off",
       tone: "warn",
       detail: "Magnetic · 0°",
-      chip: "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      chip: "RefusedOverlaps custom-modular-pinned",
       busy: "false",
-      said: "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+      said: "Magnetic, 0°. Refused: Overlaps custom-modular-pinned",
     },
   });
 });
@@ -287,12 +287,9 @@ it("shows a refusal once, by the pointer, and in the status only while the keybo
 
   expect({ byPointer: byPointer.detail, byCursor: byCursor.detail }).toEqual({
     byPointer: "Magnetic · 0°",
-    byCursor:
-      "Magnetic · 0° · custom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
+    byCursor: "Magnetic · 0° · Overlaps custom-modular-pinned",
   });
-  expect(byPointer.chip).toBe(
-    "Refusedcustom-modular-holes.ldr overlaps Baseplate 16 x 16 in custom-modular-pinned.ldr",
-  );
+  expect(byPointer.chip).toBe("RefusedOverlaps custom-modular-pinned");
 });
 
 it("speaks nothing while the pointer sweeps across models and the verdict where it comes to rest, once", () => {
@@ -314,9 +311,7 @@ it("speaks nothing while the pointer sweeps across models and the verdict where 
   wait(STEADY_SPEECH_MS);
   heard.push(verdict.textContent ?? "");
 
-  expect(heard.filter((said) => said !== "")).toEqual([
-    "Magnetic, 0°. Refused: custom-modular-holes.ldr overlaps Baseplate 16 x 16 in module-6.ldr",
-  ]);
+  expect(heard.filter((said) => said !== "")).toEqual(["Magnetic, 0°. Refused: Overlaps module-6"]);
 });
 
 const SHAPES_WAIT: Partial<PlacementHover> = {

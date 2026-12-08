@@ -19,6 +19,7 @@ import type {
   LdrawHeader,
   LibraryFiles,
   LooseGeometry,
+  ModelLsynth,
   ModelRead,
   PartOutcome,
   PlacementBakeRequest,
@@ -47,12 +48,14 @@ import {
   type LibraryBakePart,
   type MalformedFinding,
   type PrimitiveConnectorTable,
+  type RecordedIdentification,
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
+import type { BakeCache, CachedBake } from "./bake-cache.ts";
 import type { CachedGlyph, PlanGlyphCache } from "./plan-glyph-cache.ts";
 import { isShadowLibraryPath, type IShadowLibrary } from "./shadow-mirror.ts";
 import type { StudioReport } from "./studio-import.ts";
@@ -87,6 +90,19 @@ export interface ImportJob {
   readonly tableDepthLdu: number;
   readonly vehicles: CompilerVehicles | null;
   readonly track: ImportTrackInputs | null;
+  readonly piece?: ModelPiece;
+  readonly recordedIdentification?: RecordedIdentification;
+}
+
+function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
+  readonly recordedIdentification?: RecordedIdentification;
+} {
+  return recordedIdentification === undefined ? {} : { recordedIdentification };
+}
+
+export interface ModelPiece {
+  readonly instances: ReadonlyArray<number>;
+  readonly drawn: number;
 }
 
 interface Counted {
@@ -95,9 +111,9 @@ interface Counted {
   readonly instances: number;
 }
 
-export type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
+type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
 
-export interface InlineDifference {
+interface InlineDifference {
   readonly colorsMatch: boolean;
   readonly inlineColors: ReadonlyArray<number>;
   readonly officialColors: ReadonlyArray<number>;
@@ -106,9 +122,9 @@ export interface InlineDifference {
   readonly weldEpsilonLdu: number;
 }
 
-export type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
+type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
 
-export interface CustomConnectorCounts {
+interface CustomConnectorCounts {
   readonly total: number;
   readonly bySource: Readonly<Record<ConnectorSourceName, number>>;
   readonly unverified: number;
@@ -201,6 +217,8 @@ export interface ImportReport {
   readonly bakeIssue: string | null;
   readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
+  readonly bakeShards: number;
+  readonly bakeShardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly fetched: MirrorStats;
   readonly records: RecordReport | null;
@@ -217,9 +235,10 @@ export interface RecordReport {
   readonly bytes: number;
 }
 
-export interface ImportedSubmodels extends SubmodelInstances {
+interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
+  readonly names: ReadonlyArray<string>;
 }
 
 export type CompiledSource = "library-bake" | "import";
@@ -250,7 +269,7 @@ export interface IBakeHelper {
     request: BakeRequest,
     library: LibraryFiles,
     records: RecordFiles | null,
-  ): Promise<BakeOutcome>;
+  ): Promise<CachedBake>;
 }
 
 export interface ImportResult {
@@ -267,6 +286,7 @@ export interface ImportResult {
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
   readonly track: ImportedTrack;
+  readonly lsynth: ReadonlyArray<LsynthElementLine>;
   readonly studio?: StudioReport;
 }
 
@@ -323,6 +343,12 @@ function settledWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     };
     promise.then(settle, () => settle(null));
   });
+}
+
+function recordedMs(shard: CachedBake | null): number {
+  if (shard === null || !shard.cached || shard.outcome.status !== "baked") return 0;
+  const { decodeMs, compileMs, latticeMs, coverMs, vehiclesMs } = shard.outcome.phases;
+  return decodeMs + compileMs + latticeMs + coverMs + vehiclesMs;
 }
 
 function asksForHeldFiles(outcome: BakeOutcome, library: ImportLibrary): boolean {
@@ -393,13 +419,15 @@ interface ImportLibrary extends LibraryFiles {
 }
 
 interface Assembled {
-  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track"> & {
+  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track" | "lsynth"> & {
     readonly report: Omit<
       ImportReport,
       | "bakeRounds"
       | "bakeIssue"
       | "vehicleIssue"
       | "bakeHelpersFailed"
+      | "bakeShards"
+      | "bakeShardsFromCache"
       | "glyphFromCache"
       | "fetched"
       | "records"
@@ -415,7 +443,75 @@ interface Assembled {
 
 interface DrawnInstances {
   readonly mask: Uint8Array;
+  readonly piece: Uint8Array | null;
   readonly faces: Promise<BakeFaces>;
+}
+
+function readInstancesInPiece(drawn: Uint8Array, piece: Uint8Array | null): Uint8Array | null {
+  if (piece === null) return null;
+  const inPiece = new Uint8Array(drawn.length);
+  let at = 0;
+  drawn.forEach((isDrawn, instance) => {
+    if (isDrawn !== 1) return;
+    inPiece[instance] = piece[at] ?? 0;
+    at++;
+  });
+  return inPiece;
+}
+
+function pieceMask(job: ImportJob, drawn: number): Uint8Array | null {
+  const { piece } = job;
+  if (piece === undefined) return null;
+  if (piece.drawn !== drawn) {
+    throw new Error(
+      `${job.fileName}: the piece names ${piece.drawn} drawn instances, but the file draws ${drawn}`,
+    );
+  }
+  const mask = new Uint8Array(drawn);
+  for (const instance of piece.instances) {
+    if (!Number.isInteger(instance) || instance < 0 || instance >= drawn) {
+      throw new RangeError(
+        `${job.fileName}: piece instance ${instance} isn't one of the ${drawn} drawn`,
+      );
+    }
+    mask[instance] = 1;
+  }
+  if (!mask.includes(1)) throw new Error(`${job.fileName}: the piece holds no instance`);
+  return mask;
+}
+
+type InstanceArrays = Pick<
+  ImportResult,
+  "instanceCount" | "partIndex" | "ldrawColor" | "matrices" | "partTransforms" | "submodels"
+>;
+
+function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null): T {
+  if (piece === null) return result;
+  const kept: number[] = [];
+  piece.forEach((inPiece, instance) => {
+    if (inPiece !== 0) kept.push(instance);
+  });
+  const rows = <A extends Float32Array | Float64Array>(from: A, to: A): A => {
+    kept.forEach((instance, at) =>
+      to.set(
+        from.subarray(instance * MATRIX_FLOATS, (instance + 1) * MATRIX_FLOATS),
+        at * MATRIX_FLOATS,
+      ),
+    );
+    return to;
+  };
+  return {
+    ...result,
+    instanceCount: kept.length,
+    partIndex: Uint32Array.from(kept, (instance) => result.partIndex[instance] ?? 0),
+    ldrawColor: Uint32Array.from(kept, (instance) => result.ldrawColor[instance] ?? 0),
+    matrices: rows(result.matrices, new Float32Array(kept.length * MATRIX_FLOATS)),
+    partTransforms: rows(result.partTransforms, new Float64Array(kept.length * MATRIX_FLOATS)),
+    submodels: {
+      ...result.submodels,
+      ofPart: Int32Array.from(kept, (instance) => result.submodels.ofPart[instance] ?? MODEL_ROOT),
+    },
+  };
 }
 
 interface BakeRounds {
@@ -423,6 +519,8 @@ interface BakeRounds {
   readonly issue: string | null;
   readonly rounds: number;
   readonly helpersFailed: number;
+  readonly shards: number;
+  readonly shardsFromCache: number;
   readonly glyphFromCache: boolean;
   readonly recordedParts: number;
   readonly phases: BakePhases | null;
@@ -580,6 +678,7 @@ export class ModelImportEngine {
     private readonly helpers: ReadonlyArray<IBakeHelper>,
     private readonly shadowLibrary: IShadowLibrary | null,
     private readonly glyphs: PlanGlyphCache | null = null,
+    private readonly bakes: BakeCache | null = null,
   ) {}
 
   async importText(
@@ -589,7 +688,7 @@ export class ModelImportEngine {
   ): Promise<ImportResult> {
     const started = this.now();
     const spent = new TimeSpent(this.now);
-    const read = this.compiler.readModel(job.text);
+    const read = this.compiler.readModel(job.text, recordedOf(job));
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -620,6 +719,16 @@ export class ModelImportEngine {
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
+    const piece = pieceMask(job, assembled.result.instanceCount);
+    const inPiece = readInstancesInPiece(assembled.drawn, piece);
+    const lsynth = lsynthElementLines(
+      read.lsynth,
+      (instance) =>
+        inPiece === null || inPiece[instance] === 1
+          ? drawnPartId(read, custom.parts, assembled.drawn, instance)
+          : null,
+      read.instanceColor,
+    );
     const loading = Promise.all(
       assembled.result.partIds.map(
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
@@ -635,9 +744,10 @@ export class ModelImportEngine {
     const announce = async (placement: BakedModel): Promise<void> => {
       const loads = await loading.catch(() => null);
       if (loads === null) return;
-      const { report, ...shape } = assembled.result;
+      const { report, ...shape } = narrowed(assembled.result, piece);
       onPlaced({
         ...seatedShape(shape, placement),
+        lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
@@ -648,7 +758,7 @@ export class ModelImportEngine {
     const baked = await this.bakeDrawn(
       job,
       library,
-      { mask: assembled.drawn, faces },
+      { mask: assembled.drawn, piece, faces },
       recordFiles,
       custom,
       spent,
@@ -660,10 +770,11 @@ export class ModelImportEngine {
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
     return {
-      ...seatedShape(assembled.result, baked.bake),
+      ...narrowed(seatedShape(assembled.result, baked.bake), piece),
       connectors,
       bake: baked.bake,
       track,
+      lsynth,
       report: {
         ...assembled.result.report,
         withoutConnectorRecords: assembled.result.partIds.filter(
@@ -674,6 +785,8 @@ export class ModelImportEngine {
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
         bakeHelpersFailed: baked.helpersFailed,
+        bakeShards: baked.shards,
+        bakeShardsFromCache: baked.shardsFromCache,
         glyphFromCache: baked.glyphFromCache,
         fetched: this.mirror.stats(),
         records:
@@ -731,6 +844,7 @@ export class ModelImportEngine {
       op: "import-pieces" as const,
       parts: [...candidates.keys()],
       catalogParts: inputs.catalogParts,
+      contactColors: inputs.contactColors,
       rails: inputs.rails.map((rail) => ({
         part: rail.part,
         heads: rail.heads.map(([from, to]): [string, string] => [from, to]),
@@ -1012,6 +1126,8 @@ export class ModelImportEngine {
         issue: "nothing in the file is drawn",
         rounds: 0,
         helpersFailed: 0,
+        shards: 0,
+        shardsFromCache: 0,
         glyphFromCache: false,
         recordedParts: 0,
         phases: null,
@@ -1022,6 +1138,8 @@ export class ModelImportEngine {
     const inputs: BakeInputs = {
       source: bakeSource,
       drawn: drawn.mask,
+      ...(drawn.piece === null ? {} : { piece: drawn.piece }),
+      ...recordedOf(job),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
       translucentColors: job.translucentColors,
@@ -1053,43 +1171,51 @@ export class ModelImportEngine {
         keepParts: true,
       };
       const primaryStarted = this.now();
-      const placement = this.compiler.bake(placementRequest, library, records);
-      const seat = placement.status === "baked" ? seatOffsetOf(placement) : {};
+      const placement = await this.bake(placementRequest, library, records);
+      const placed = placement.outcome;
+      const seat = placed.status === "baked" ? seatOffsetOf(placed) : {};
       const assisted = helped.map(({ helper, request }) => {
         const seated = { ...request, ...seat };
         return { request: seated, outcome: helper.bake(seated, library, records) };
       });
-      if (placement.status === "baked") await announce(placement);
+      if (placed.status === "baked") await announce(placed);
       const placedAt = this.now();
       cached =
-        placement.status === "baked"
+        placed.status === "baked"
           ? ((await this.glyphs?.entry(library.key, { ...inputs, ...seat })) ?? UNCACHED_GLYPH)
           : UNCACHED_GLYPH;
       const primaryCover =
-        placement.status === "baked"
-          ? this.compiler.bake(
-              { ...visibility(0, PRIMARY_SLICES), glyph: cached.glyph === null, ...seat },
+        placed.status === "baked"
+          ? await this.bake(
+              {
+                ...visibility(0, PRIMARY_SLICES),
+                glyph: this.bakes !== null || cached.glyph === null,
+                ...seat,
+              },
               library,
               records,
             )
           : null;
-      const deadlineMs =
-        HELPER_DEADLINE_PER_PRIMARY_MS * (this.now() - primaryStarted) + HELPER_DEADLINE_SLACK_MS;
+      const primaryMs =
+        this.now() - primaryStarted + recordedMs(placement) + recordedMs(primaryCover);
+      const deadlineMs = HELPER_DEADLINE_PER_PRIMARY_MS * primaryMs + HELPER_DEADLINE_SLACK_MS;
       const answered = await Promise.all(
         assisted.map(async ({ request, outcome }) => ({
           request,
           outcome: await settledWithin(outcome, deadlineMs),
         })),
       );
-      const outcomes = primaryCover === null ? [placement] : [placement, primaryCover];
+      const shards = primaryCover === null ? [placement] : [placement, primaryCover];
       for (const { request, outcome } of answered) {
-        if (outcome !== null && !asksForHeldFiles(outcome, library)) {
-          outcomes.push(outcome);
+        if (outcome !== null && !asksForHeldFiles(outcome.outcome, library)) {
+          shards.push(outcome);
           continue;
         }
         helpersFailed++;
-        outcomes.push(this.compiler.bake(request, library, records));
+        shards.push(await this.bake(request, library, records));
       }
+      for (const { fresh } of shards) if (fresh !== null) await this.bakes?.keep(fresh);
+      const outcomes = shards.map((shard) => shard.outcome);
       const needed = new Set(
         outcomes.flatMap((outcome) => (outcome.status === "need" ? outcome.paths : [])),
       );
@@ -1109,6 +1235,8 @@ export class ModelImportEngine {
               issue: withoutReservedPaths(outcome.message),
               rounds,
               helpersFailed,
+              shards: shards.length,
+              shardsFromCache: shards.filter((shard) => shard.cached).length,
               glyphFromCache: false,
               recordedParts: 0,
               phases: null,
@@ -1125,7 +1253,7 @@ export class ModelImportEngine {
       }
       const [first, ...others] = baked;
       if (!first) throw new Error("the bake round returned no shard");
-      const cover = primaryCover?.status === "baked" ? primaryCover : null;
+      const cover = primaryCover?.outcome.status === "baked" ? primaryCover.outcome : null;
       if (cached.glyph === null && cover?.glyph) await cached.keep(cover.glyph);
       return {
         bake: {
@@ -1136,6 +1264,8 @@ export class ModelImportEngine {
         issue: null,
         rounds,
         helpersFailed,
+        shards: shards.length,
+        shardsFromCache: shards.filter((shard) => shard.cached).length,
         glyphFromCache: cached.glyph !== null,
         recordedParts: first.recordedParts,
         phases: first.phases,
@@ -1144,6 +1274,17 @@ export class ModelImportEngine {
       };
     }
     throw new Error(`bake closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async bake(
+    request: BakeRequest,
+    library: LibraryFiles,
+    records: RecordFiles | null,
+  ): Promise<CachedBake> {
+    if (this.bakes === null) {
+      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
+    }
+    return this.bakes.bake(this.compiler, request, library, records);
   }
 
   private async fromRecords(
@@ -1418,6 +1559,75 @@ function isDrawable(
   return part.kind === "bundle" || part.kind === "compiled" || part.kind === "custom";
 }
 
+export interface LsynthSegment {
+  readonly partId: string;
+  readonly ldrawColor: number;
+  readonly instances: number;
+}
+
+export interface LsynthElementLine {
+  readonly label: string;
+  readonly ldrawColor: number;
+  readonly count: number;
+  readonly segments: ReadonlyArray<LsynthSegment>;
+}
+
+const NO_LSYNTH_ELEMENT = -1;
+const INHERIT_COLOR = 16;
+
+function lsynthElementLines(
+  read: ModelLsynth,
+  partIdOf: (instance: number) => string | null,
+  colors: ArrayLike<number>,
+): ReadonlyArray<LsynthElementLine> {
+  const segments = read.labels.map(() => new Map<string, LsynthSegment>());
+  read.instanceElement.forEach((element, instance) => {
+    const partId = element === NO_LSYNTH_ELEMENT ? null : partIdOf(instance);
+    const tally = segments[element];
+    if (partId === null || tally === undefined) return;
+    const ldrawColor = colors[instance] ?? INHERIT_COLOR;
+    const key = `${partId}\u0000${ldrawColor}`;
+    tally.set(key, { partId, ldrawColor, instances: (tally.get(key)?.instances ?? 0) + 1 });
+  });
+  const lines = new Map<string, LsynthElementLine>();
+  read.labels.forEach((label, element) => {
+    const drawn = [...(segments[element]?.values() ?? [])];
+    const ldrawColor = read.colors[element] ?? INHERIT_COLOR;
+    if (drawn.length === 0) return;
+    const key = `${label}\u0000${ldrawColor}`;
+    const merged = new Map(
+      (lines.get(key)?.segments ?? []).map((segment) => [
+        `${segment.partId}\u0000${segment.ldrawColor}`,
+        segment,
+      ]),
+    );
+    for (const segment of drawn) {
+      const at = `${segment.partId}\u0000${segment.ldrawColor}`;
+      const before = merged.get(at)?.instances ?? 0;
+      merged.set(at, { ...segment, instances: before + segment.instances });
+    }
+    lines.set(key, {
+      label,
+      ldrawColor,
+      count: (lines.get(key)?.count ?? 0) + 1,
+      segments: [...merged.values()],
+    });
+  });
+  return [...lines.values()];
+}
+
+function drawnPartId(
+  read: Pick<ModelRead, "instancePart">,
+  parts: ReadonlyArray<PartResolution>,
+  drawn: Uint8Array,
+  instance: number,
+): string | null {
+  const resolved = parts[read.instancePart[instance] ?? -1];
+  return drawn[instance] === 1 && resolved !== undefined && isDrawable(resolved)
+    ? resolved.partId
+    : null;
+}
+
 function assemble(
   job: ImportJob,
   read: ModelRead,
@@ -1475,6 +1685,7 @@ function assemble(
     parent: read.submodelParent,
     matrices: read.submodelMatrix,
     ofPart: ofPart.slice(0, drawn),
+    names: read.submodelNames,
   };
   if (!submodelTreeFits(submodels, drawn)) {
     throw new Error(`${job.fileName}: the bake returned an inconsistent sub-model tree`);

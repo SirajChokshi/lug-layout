@@ -6,7 +6,7 @@ import { NO_GROUP, SECTION_FEMALE_FINGER, type SnapShapes } from "./snap-shapes.
 export const GENDER_MALE = COMPILER_WIRE.gender.male;
 export const GENDER_FEMALE = COMPILER_WIRE.gender.female;
 export const SOURCE_SHADOW = COMPILER_WIRE.source.shadow;
-export const SOURCE_PRIMITIVE = COMPILER_WIRE.source.primitive;
+const SOURCE_PRIMITIVE = COMPILER_WIRE.source.primitive;
 export const SOURCE_INFERRED = COMPILER_WIRE.source.inferred;
 export const SOURCE_PATCH = COMPILER_WIRE.source.patch;
 export const SOURCES: ReadonlyArray<number> = [
