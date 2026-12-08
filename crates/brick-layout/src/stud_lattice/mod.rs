@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-pub use classes::{ClassTableError, MateClassTable};
+pub use classes::{ClassTableError, MateClassTable, MateClasses, UnknownShape};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
 use phases::{centred_cell, partner_phase};

@@ -42,7 +42,7 @@ pub use plugin::{LayoutPlugin, LayoutPlugins, PluginLoadError, PluginRefusal};
 pub use pose::LatticePose;
 pub use probes::Probes;
 pub use rest::{Block, FlatTop, Rest, RestError, RestFaces};
-pub use shapes::{Section, Shape, ShapeId, ShapeSet};
+pub use shapes::{ShapeId, ShapeSet};
 pub use snap::{Candidate, PlaceError, SnapQuery, CANDIDATES};
 pub use solid_contact::{PartSolid, SolidTable, StudSolid};
 pub use turn::QuarterTurn;

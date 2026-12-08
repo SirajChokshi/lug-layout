@@ -142,8 +142,8 @@ pub fn model_faces(
     Ok(faces)
 }
 
-pub fn record_words(faces: &[MatingFace]) -> Vec<u32> {
-    face_words(faces)
+pub fn record_words(faces: &[MatingFace]) -> Result<Vec<u32>, String> {
+    face_words(faces).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn names_each_connector_by_its_row_in_the_record_past_a_free_face() {
         let faces = [face(None, None), face(Some([0, 128, 0]), Some(UP))];
-        assert_eq!(connectors(&record_words(&faces)), [1]);
+        assert_eq!(connectors(&record_words(&faces).unwrap()), [1]);
     }
 
     #[test]
@@ -195,6 +195,6 @@ mod tests {
             face(Some([0, 0, 0]), None),
             face(Some([0, 128, 0]), Some(UP)),
         ];
-        assert_eq!(connectors(&record_words(&faces)), [1]);
+        assert_eq!(connectors(&record_words(&faces).unwrap()), [1]);
     }
 }

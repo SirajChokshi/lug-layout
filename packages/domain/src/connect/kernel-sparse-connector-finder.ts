@@ -8,8 +8,8 @@ import {
   axisSign,
   oppositeAxis,
 } from "./connector-table.ts";
+import { shapeWordsFrom } from "./kernel-lattice-stud-finder.ts";
 import { checkPose } from "./lattice-frame.ts";
-import { MateClasses } from "./mate-classes.ts";
 import type { PartNamingFinder } from "./mate-finder.ts";
 import {
   ENGAGED_AXIS,
@@ -30,7 +30,7 @@ const X = 0;
 const Y = 1;
 const Z = 2;
 const ROW_CONNECTOR = 0;
-const ROW_CLASS = 1;
+const ROW_GENDER = 1;
 const ROW_PROVENANCE = 2;
 const ROW_OWNER = 3;
 const ROW_INSTANCE = 4;
@@ -52,7 +52,6 @@ const PROGRESS_REVISION = 5;
 export class KernelSparseConnectorFinder implements PartNamingFinder {
   readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
-  private readonly classes: MateClasses;
   private readonly finder: number;
   private readonly keys = new WeakMap<ModelConnectors, number>();
   private readonly released: FinalizationRegistry<number>;
@@ -66,7 +65,7 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     revision: 0,
   };
   private nextKey = 1;
-  private sentPairs: Int32Array | null = null;
+  private sentShapes = 0;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
   private transientModel: ModelConnectors | null = null;
@@ -78,7 +77,6 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     private readonly kernel: LayoutKernel,
     private readonly mating: SnapMating,
   ) {
-    this.classes = new MateClasses(mating);
     this.finder = kernel.sparseNew();
     this.released = new FinalizationRegistry((key) => kernel.sparseUnload(this.finder, key));
   }
@@ -106,7 +104,7 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
   }
 
   reach(): number {
-    return this.classes.reach();
+    return this.kernel.sparseReach(this.finder);
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
@@ -142,19 +140,17 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     checkPose(pose);
     const rows = this.kernel.sparseMates(this.finder, this.keyOf(model), pose);
     const view = this.kernel.rows(rows * SPARSE_ROW_WORDS);
-    const classes = this.classes;
     for (let r = 0; r < rows; r++) {
       const at = r * SPARSE_ROW_WORDS;
       const i = view[at + ROW_CONNECTOR] ?? 0;
-      const partnerClass = view[at + ROW_CLASS] ?? 0;
       const provenance = view[at + ROW_PROVENANCE] ?? 0;
       this.engage(model, i, view, at);
       out.push(
         i,
         model.shape[i] ?? 0,
         model.gender[i] ?? 0,
-        classes.shapeOf(partnerClass),
-        classes.genderOf(partnerClass),
+        view[at + ROW_SHAPE] ?? 0,
+        view[at + ROW_GENDER] ?? 0,
         (model.source[i] ?? 0) | (provenance & PROVENANCE_MASK),
         Math.max(model.status[i] ?? 0, provenance >>> PROVENANCE_BITS),
         view[at + ROW_OWNER] ?? 0,
@@ -290,10 +286,10 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
   }
 
   private load(model: ModelConnectors, key: number): void {
-    const own = this.classes.classesOf(model);
-    if (this.sentPairs !== this.classes.pairStart) {
-      this.kernel.sparseClasses(this.finder, this.classes);
-      this.sentPairs = this.classes.pairStart;
+    const shapes = this.mating.shapes;
+    if (shapes.count > this.sentShapes) {
+      const staged = shapeWordsFrom(shapes, this.sentShapes);
+      this.sentShapes = this.kernel.sparseShapes(this.finder, this.sentShapes, staged);
     }
     const instances = model.instanceStart.length - 1;
     const words = this.scratch(model.count * CONNECTOR_WORDS + instances + 1);
@@ -304,7 +300,7 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
       words[at + 1] = model.origin[o + Y] ?? 0;
       words[at + 2] = model.origin[o + Z] ?? 0;
       words[at + 3] = model.axis[i] ?? 0;
-      words[at + 4] = own[i] ?? 0;
+      words[at + 4] = model.gender[i] ?? 0;
       words[at + 5] = (model.source[i] ?? 0) | ((model.status[i] ?? 0) << PROVENANCE_BITS);
       words[at + 6] = model.instance[i] ?? 0;
       words[at + 7] = model.shape[i] ?? 0;

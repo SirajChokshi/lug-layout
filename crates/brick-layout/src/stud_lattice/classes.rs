@@ -1,5 +1,10 @@
 use std::ops::Range;
 
+use brick_connect::{Mate, SnapShape};
+use rustc_hash::FxHashMap;
+
+use crate::face::Gender;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MateClassTable {
     pair_start: Vec<u32>,
@@ -107,5 +112,124 @@ impl MateClassTable {
         let high = &self.range_high[ranges.clone()];
         let r = ranges.start + high.partition_point(|&reach| reach < offset);
         r < ranges.end && self.range_low[r] <= offset
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownShape {
+    pub shape: u32,
+    pub shapes: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Engaged {
+    partner: u32,
+    ranges: (u32, u32),
+}
+
+#[derive(Default)]
+pub struct MateClasses {
+    shapes: Vec<SnapShape>,
+    members: Vec<(u32, Gender)>,
+    ids: FxHashMap<(u32, Gender), u32>,
+    partners: Vec<Vec<Engaged>>,
+    ranges: Vec<[i32; 2]>,
+    reach: i32,
+}
+
+impl MateClasses {
+    pub fn add_shape(&mut self, shape: SnapShape) -> u32 {
+        self.shapes.push(shape);
+        (self.shapes.len() - 1) as u32
+    }
+
+    pub fn shapes(&self) -> usize {
+        self.shapes.len()
+    }
+
+    pub fn class_of(&mut self, shape: u32, gender: Gender) -> Result<u32, UnknownShape> {
+        if shape as usize >= self.shapes.len() {
+            return Err(UnknownShape {
+                shape,
+                shapes: self.shapes.len() as u32,
+            });
+        }
+        let next = self.members.len() as u32;
+        let class = *self.ids.entry((shape, gender)).or_insert(next);
+        if class == next {
+            self.members.push((shape, gender));
+        }
+        Ok(class)
+    }
+
+    pub fn member(&self, class: u32) -> Option<(u32, Gender)> {
+        self.members.get(class as usize).copied()
+    }
+
+    pub fn reach(&self) -> i32 {
+        self.reach
+    }
+
+    pub fn refresh(&mut self) -> Option<MateClassTable> {
+        let built = self.partners.len();
+        if built == self.members.len() {
+            return None;
+        }
+        for own in built..self.members.len() {
+            self.partners.push(Vec::new());
+            for other in 0..own {
+                let start = self.ranges.len() as u32;
+                self.engage(own, other);
+                let ranges = (start, self.ranges.len() as u32);
+                if ranges.0 == ranges.1 {
+                    continue;
+                }
+                self.partners[other].push(Engaged {
+                    partner: own as u32,
+                    ranges,
+                });
+                self.partners[own].push(Engaged {
+                    partner: other as u32,
+                    ranges,
+                });
+            }
+        }
+        Some(self.flattened())
+    }
+
+    fn engage(&mut self, own: usize, other: usize) {
+        let (male, female) = match (self.members[own], self.members[other]) {
+            ((male, Gender::Male), (female, Gender::Female))
+            | ((female, Gender::Female), (male, Gender::Male)) => (male, female),
+            _ => return,
+        };
+        let shape = |at: u32| &self.shapes[at as usize];
+        let offsets = Mate::new(shape(male), shape(female)).offsets();
+        self.ranges.extend_from_slice(offsets.ranges());
+    }
+
+    fn flattened(&mut self) -> MateClassTable {
+        let mut table = MateClassTable {
+            pair_start: Vec::with_capacity(self.partners.len() + 1),
+            pair_range_start: vec![0],
+            ..MateClassTable::default()
+        };
+        let mut reach = 0;
+        for partners in &self.partners {
+            table.pair_start.push(table.pair_class.len() as u32);
+            for engaged in partners {
+                table.pair_class.push(engaged.partner);
+                let (start, end) = engaged.ranges;
+                for &[low, high] in &self.ranges[start as usize..end as usize] {
+                    table.range_low.push(low);
+                    table.range_high.push(high);
+                    reach = reach.max(low.abs()).max(high.abs());
+                }
+                table.pair_range_start.push(table.range_low.len() as u32);
+            }
+        }
+        table.pair_start.push(table.pair_class.len() as u32);
+        self.reach = reach;
+        table
     }
 }

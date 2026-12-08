@@ -1,46 +1,46 @@
 import { STUD_LDU } from "@brr/math";
+import { connectorWords } from "../connector-words.ts";
 import type { LayoutKernel } from "../layout-kernel.ts";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { AXIS_FREE, SOURCES, STATUSES, VECTOR_FLOATS } from "./connector-table.ts";
 import { checkPose } from "./lattice-frame.ts";
-import { MateClasses } from "./mate-classes.ts";
 import type { PlacementNamingFinder } from "./mate-finder.ts";
 import type { MateReport } from "./mate-report.ts";
 import type { SnapMating } from "./mating.ts";
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
+import type { SnapShapes } from "./snap-shapes.ts";
 
 const PROVENANCES = SOURCES.length * STATUSES.length;
-const CONNECTOR_WORDS = 6;
+const CONNECTOR_WORDS = 7;
 const NO_AXIS = 0xffffffff;
-const ROW_WORDS = 4;
+const ROW_WORDS = 5;
 const ROW_CONNECTOR = 0;
-const ROW_PARTNER_CLASS = 1;
-const ROW_PROVENANCE = 2;
-const ROW_OWNER = 3;
+const ROW_PARTNER_SHAPE = 1;
+const ROW_PARTNER_GENDER = 2;
+const ROW_PROVENANCE = 3;
+const ROW_OWNER = 4;
 const LEVEL_WORDS = 2;
+
+export function shapeWordsFrom(shapes: SnapShapes, first: number): Uint32Array<ArrayBuffer> {
+  const count = shapes.count - first;
+  const shape = Uint16Array.from({ length: count }, (_, k) => first + k);
+  const zero = new Int32Array(count * VECTOR_FLOATS);
+  return connectorWords({ count, shape, gender: zero, origin: zero, axis: zero }, shapes);
+}
 
 function provenanceOf(source: number, status: number): number {
   return SOURCES.indexOf(source) * STATUSES.length + status;
 }
 
-function provenanceSource(provenance: number): number {
-  return SOURCES[Math.floor(provenance / STATUSES.length)] ?? 0;
-}
-
-function provenanceStatus(provenance: number): number {
-  return provenance % STATUSES.length;
-}
-
 export class KernelLatticeStudFinder implements PlacementNamingFinder {
   readonly namesPartnerParts = false;
   readonly proposesEveryPose = true;
-  private readonly classes: MateClasses;
   private readonly finder: number;
   private readonly keys = new WeakMap<ModelConnectors, number>();
   private readonly released: FinalizationRegistry<number>;
   private nextKey = 1;
-  private sentPairs: Int32Array | null = null;
+  private sentShapes = 0;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
   private transientModel: ModelConnectors | null = null;
@@ -50,9 +50,8 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
 
   constructor(
     private readonly kernel: LayoutKernel,
-    mating: SnapMating,
+    private readonly mating: SnapMating,
   ) {
-    this.classes = new MateClasses(mating);
     this.finder = kernel.latticeNew(PROVENANCES);
     this.released = new FinalizationRegistry((key) => kernel.latticeUnload(this.finder, key));
   }
@@ -78,7 +77,7 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   placedChanged(): void {}
 
   reach(): number {
-    return this.classes.reach();
+    return this.kernel.latticeReach(this.finder);
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
@@ -127,20 +126,18 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
     checkPose(pose);
     const rows = this.kernel.latticeMates(this.finder, this.keyOf(model), pose);
     const view = this.kernel.rows(rows * ROW_WORDS);
-    const classes = this.classes;
     for (let r = 0; r < rows; r++) {
       const at = r * ROW_WORDS;
       const i = view[at + ROW_CONNECTOR] ?? 0;
-      const partner = view[at + ROW_PARTNER_CLASS] ?? 0;
       const provenance = view[at + ROW_PROVENANCE] ?? 0;
       out.push(
         i,
         model.shape[i] ?? 0,
         model.gender[i] ?? 0,
-        classes.shapeOf(partner),
-        classes.genderOf(partner),
-        (model.source[i] ?? 0) | provenanceSource(provenance),
-        Math.max(model.status[i] ?? 0, provenanceStatus(provenance)),
+        view[at + ROW_PARTNER_SHAPE] ?? 0,
+        view[at + ROW_PARTNER_GENDER] ?? 0,
+        (model.source[i] ?? 0) | (SOURCES[Math.floor(provenance / STATUSES.length)] ?? 0),
+        Math.max(model.status[i] ?? 0, provenance % STATUSES.length),
         view[at + ROW_OWNER] ?? 0,
         model.instance[i] ?? NO_INSTANCE,
         NO_INSTANCE,
@@ -196,10 +193,10 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   }
 
   private load(model: ModelConnectors, key: number): void {
-    const own = this.classes.classesOf(model);
-    if (this.sentPairs !== this.classes.pairStart) {
-      this.kernel.latticeClasses(this.finder, this.classes);
-      this.sentPairs = this.classes.pairStart;
+    const shapes = this.mating.shapes;
+    if (shapes.count > this.sentShapes) {
+      const staged = shapeWordsFrom(shapes, this.sentShapes);
+      this.sentShapes = this.kernel.latticeShapes(this.finder, this.sentShapes, staged);
     }
     const words = this.scratch(model.count * CONNECTOR_WORDS);
     for (let i = 0; i < model.count; i++) {
@@ -211,7 +208,8 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
       words[at + 2] = model.origin[o + 2] ?? 0;
       words[at + 3] = axis === AXIS_FREE ? NO_AXIS : axis;
       words[at + 4] = provenanceOf(model.source[i] ?? 0, model.status[i] ?? 0);
-      words[at + 5] = own[i] ?? 0;
+      words[at + 5] = model.shape[i] ?? 0;
+      words[at + 6] = model.gender[i] ?? 0;
     }
     this.kernel.latticeLoad(this.finder, key, words, model.count, model.transient);
   }

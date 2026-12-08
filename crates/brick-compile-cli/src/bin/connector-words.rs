@@ -95,14 +95,21 @@ fn model_parts(model: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
-fn tier_line(part: &str, origin: &str, package: &str, license: &str, record: &TierRecord) -> Value {
-    json!({
+fn tier_line(
+    part: &str,
+    origin: &str,
+    package: &str,
+    license: &str,
+    record: &TierRecord,
+) -> Result<Value, String> {
+    let words = tier_words(record).map_err(|error| format!("{part} {package}: {error}"))?;
+    Ok(json!({
         "part": part,
         "origin": origin,
         "package": package,
         "record": record_json(part, license, record),
-        "words": tier_words(record),
-    })
+        "words": words,
+    }))
 }
 
 fn run(args: &Args) -> Result<usize, String> {
@@ -153,7 +160,7 @@ fn run(args: &Args) -> Result<usize, String> {
             ("connectors", license.as_str(), &records.connectors),
         ] {
             if !record.is_empty() {
-                lines.push(tier_line(part, origin, package, license, record));
+                lines.push(tier_line(part, origin, package, license, record)?);
             }
         }
     }

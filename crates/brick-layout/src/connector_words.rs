@@ -1,7 +1,8 @@
+use brick_connect::{FaceSection, SnapShape};
+
 use crate::axis::Axis;
 use crate::face::{Gender, RecordFace};
 use crate::ids::ConnectorId;
-use crate::shapes::{Section, Shape};
 use crate::units::REACH_SIXTEENTHS;
 
 pub const CONNECTOR_WORDS_FORMAT: u32 = 1;
@@ -121,7 +122,7 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
             if !size.is_finite() || !length.is_finite() || length < 0.0 {
                 return Err(WordsError::SectionSize { section });
             }
-            Ok(Section {
+            Ok(FaceSection {
                 code: words[0] as u8,
                 size,
                 length,
@@ -152,14 +153,21 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
                 index => Some(
                     groups
                         .get(index as usize - 1)
-                        .cloned()
-                        .ok_or(WordsError::Group { face })?,
+                        .ok_or(WordsError::Group { face })?
+                        .as_ref(),
                 ),
             };
             let span = (start as usize)
                 .checked_add(count as usize)
                 .filter(|&end| count > 0 && end <= sections.len())
                 .ok_or(WordsError::Sections { face })?;
+            let shape = SnapShape::new(
+                caps as u8,
+                slide == 1,
+                group,
+                &sections[start as usize..span],
+            )
+            .map_err(|_| WordsError::Sections { face })?;
             let origin = [x as i32, y as i32, z as i32];
             if origin
                 .iter()
@@ -172,12 +180,7 @@ pub fn decode(words: &[u32]) -> Result<Vec<RecordFace>, WordsError> {
                 gender,
                 axis,
                 origin,
-                shape: Shape {
-                    caps: caps as u8,
-                    slide: slide == 1,
-                    group,
-                    sections: sections[start as usize..span].into(),
-                },
+                shape,
             })
         })
         .collect()
@@ -189,7 +192,7 @@ pub fn encode(faces: &[RecordFace]) -> Vec<u32> {
     let mut section_words = Vec::new();
     let mut sections = 0u32;
     for face in faces {
-        let group = match face.shape.group.as_deref() {
+        let group = match face.shape.group() {
             None => NO_GROUP,
             Some(name) => match groups.iter().position(|known| *known == name) {
                 Some(at) => at as u32 + 1,
@@ -207,13 +210,13 @@ pub fn encode(faces: &[RecordFace]) -> Vec<u32> {
             x as u32,
             y as u32,
             z as u32,
-            u32::from(face.shape.caps),
-            u32::from(face.shape.slide),
+            u32::from(face.shape.caps()),
+            u32::from(face.shape.slides()),
             group,
             sections,
-            face.shape.sections.len() as u32,
+            face.shape.sections().len() as u32,
         ]);
-        for section in face.shape.sections.iter() {
+        for section in face.shape.sections() {
             let size = section.size.to_bits();
             let length = section.length.to_bits();
             section_words.extend_from_slice(&[
@@ -276,18 +279,19 @@ mod tests {
                     random.next(4000) as i32 - 2000,
                     random.next(4000) as i32 - 2000,
                 ],
-                shape: Shape {
-                    caps: random.next(4) as u8,
-                    slide: random.next(2) == 1,
-                    group: GROUPS[random.next(3) as usize].map(Into::into),
-                    sections: (0..1 + random.next(3))
-                        .map(|_| Section {
+                shape: SnapShape::new(
+                    random.next(4) as u8,
+                    random.next(2) == 1,
+                    GROUPS[random.next(3) as usize],
+                    &(0..1 + random.next(3))
+                        .map(|_| FaceSection {
                             code: random.next(7) as u8,
                             size: SIZES[random.next(6) as usize],
                             length: f64::from(random.next(40)) / 4.0,
                         })
-                        .collect(),
-                },
+                        .collect::<Vec<_>>(),
+                )
+                .unwrap(),
             })
             .collect()
     }

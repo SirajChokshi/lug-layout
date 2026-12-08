@@ -16,6 +16,7 @@ brick-track = { workspace = true, features = ["layout"] }
 lug-engine.workspace = true
 
 [dev-dependencies]
+brick-connect.workspace = true
 brick-plugin.workspace = true
 
 [lints.rust]

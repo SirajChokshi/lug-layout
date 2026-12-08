@@ -1,9 +1,10 @@
 use brick_layout::stud_lattice::{
-    MateClassTable, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
+    MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
 };
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
 
+use crate::mate::{add_shapes, classes_of, partner};
 use crate::state::{part_key, State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_FINDER: i32 = -20;
@@ -17,14 +18,13 @@ pub const TOO_MANY_STACKED: i32 = -27;
 pub const NOTHING_TO_REMOVE: i32 = -28;
 pub const NOT_IN_TILE: i32 = -29;
 pub const NOT_IN_CELL: i32 = -30;
-pub const BAD_TABLE: i32 = -31;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
 pub const CLASS_OUT_OF_RANGE: i32 = -35;
 
-const CONNECTOR_WORDS: usize = 6;
+const CONNECTOR_WORDS: usize = 7;
 const NO_AXIS: u32 = u32::MAX;
-const ROW_WORDS: usize = 4;
+const ROW_WORDS: usize = 5;
 
 #[derive(Clone, Copy)]
 pub struct At {
@@ -50,23 +50,36 @@ impl At {
     }
 }
 
+struct Slot {
+    finder: StudLatticeFinder,
+    classes: MateClasses,
+}
+
 #[derive(Default)]
 pub struct Lattices {
-    finders: Vec<Option<StudLatticeFinder>>,
+    finders: Vec<Option<Slot>>,
     rows: Vec<StudMate>,
     levels: Vec<(QuarterTurn, i32)>,
     probes: Probes,
 }
 
 impl Lattices {
-    fn finder(&self, handle: u32) -> Option<&StudLatticeFinder> {
+    fn slot(&self, handle: u32) -> Option<&Slot> {
         self.finders.get(handle as usize).and_then(Option::as_ref)
     }
 
-    fn finder_mut(&mut self, handle: u32) -> Option<&mut StudLatticeFinder> {
+    fn slot_mut(&mut self, handle: u32) -> Option<&mut Slot> {
         self.finders
             .get_mut(handle as usize)
             .and_then(Option::as_mut)
+    }
+
+    fn finder(&self, handle: u32) -> Option<&StudLatticeFinder> {
+        self.slot(handle).map(|slot| &slot.finder)
+    }
+
+    fn finder_mut(&mut self, handle: u32) -> Option<&mut StudLatticeFinder> {
+        self.slot_mut(handle).map(|slot| &mut slot.finder)
     }
 }
 
@@ -101,43 +114,10 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     code
 }
 
-pub(crate) fn class_table(
-    words: &[u32],
-    classes: usize,
-    pairs: usize,
-    ranges: usize,
-) -> Result<MateClassTable, i32> {
-    let Some(words) =
-        class_table_words(classes, pairs, ranges).and_then(|needed| words.get(..needed))
-    else {
-        return Err(BAD_STAGING);
-    };
-    let (pair_start, rest) = words.split_at(classes + 1);
-    let (pair_class, rest) = rest.split_at(pairs);
-    let (pair_range_start, rest) = rest.split_at(pairs + 1);
-    let (range_low, range_high) = rest.split_at(ranges);
-    MateClassTable::new(
-        pair_start.to_vec(),
-        pair_class.to_vec(),
-        pair_range_start.to_vec(),
-        range_low.iter().map(|&word| word as i32).collect(),
-        range_high.iter().map(|&word| word as i32).collect(),
-    )
-    .map_err(|_| BAD_TABLE)
-}
-
-fn class_table_words(classes: usize, pairs: usize, ranges: usize) -> Option<usize> {
-    classes
-        .checked_add(2)?
-        .checked_add(pairs.checked_mul(2)?)?
-        .checked_add(ranges.checked_mul(2)?)
-}
-
-fn connectors_of(words: &[u32]) -> Option<(StudConnectors, Vec<u32>)> {
+fn connectors_of(words: &[u32]) -> Option<StudConnectors> {
     let staged = words.as_chunks::<CONNECTOR_WORDS>().0;
     let mut connectors = StudConnectors::with_capacity(staged.len());
-    let mut classes = Vec::with_capacity(staged.len());
-    for &[x, y, z, axis, provenance, class] in staged {
+    for &[x, y, z, axis, provenance, _, _] in staged {
         let axis = match axis {
             NO_AXIS => None,
             code => Some(u8::try_from(code).ok().and_then(Axis::from_code)?),
@@ -147,9 +127,16 @@ fn connectors_of(words: &[u32]) -> Option<(StudConnectors, Vec<u32>)> {
             axis,
             u8::try_from(provenance).ok()?,
         );
-        classes.push(class);
     }
-    Some((connectors, classes))
+    Some(connectors)
+}
+
+fn faces_of(words: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
+    words
+        .as_chunks::<CONNECTOR_WORDS>()
+        .0
+        .iter()
+        .map(|&[.., shape, gender]| (shape, gender))
 }
 
 impl State {
@@ -158,7 +145,10 @@ impl State {
             return BAD_STAGING;
         };
         let finders = &mut self.lattices.finders;
-        let finder = Some(StudLatticeFinder::new(provenances));
+        let finder = Some(Slot {
+            finder: StudLatticeFinder::new(provenances),
+            classes: MateClasses::default(),
+        });
         match finders.iter().position(Option::is_none) {
             Some(free) => {
                 finders[free] = finder;
@@ -177,24 +167,20 @@ impl State {
         }
     }
 
-    pub fn lattice_classes(
-        &mut self,
-        handle: u32,
-        classes: usize,
-        pairs: usize,
-        ranges: usize,
-    ) -> i32 {
-        let table = match class_table(&self.words, classes, pairs, ranges) {
-            Ok(table) => table,
-            Err(code) => return code,
+    pub fn lattice_shapes(&mut self, handle: u32, first: u32, count: usize) -> i32 {
+        let Some(words) = self.words.get(..count) else {
+            return BAD_STAGING;
         };
-        match self.lattices.finder_mut(handle) {
+        match self.lattices.slot_mut(handle) {
             None => UNKNOWN_FINDER,
-            Some(finder) => {
-                finder.set_classes(table);
-                0
-            }
+            Some(slot) => add_shapes(&mut slot.classes, first, words, &mut self.out),
         }
+    }
+
+    pub fn lattice_reach(&self, handle: u32) -> i32 {
+        self.lattices
+            .slot(handle)
+            .map_or(UNKNOWN_FINDER, |slot| slot.classes.reach())
     }
 
     pub fn lattice_load(
@@ -210,20 +196,27 @@ impl State {
         else {
             return BAD_STAGING;
         };
-        let Some((connectors, classes)) = connectors_of(words) else {
+        let Some(connectors) = connectors_of(words) else {
             return BAD_STAGING;
         };
+        let Some(slot) = self.lattices.slot_mut(handle) else {
+            return UNKNOWN_FINDER;
+        };
+        let classes = match classes_of(&mut slot.classes, faces_of(words), &mut self.out) {
+            Ok(classes) => classes,
+            Err(code) => return code,
+        };
+        if let Some(table) = slot.classes.refresh() {
+            slot.finder.set_classes(table);
+        }
         let facts = StudFacts {
             connectors: &connectors,
             classes: &classes,
             transient,
         };
-        match self.lattices.finder_mut(handle) {
-            None => UNKNOWN_FINDER,
-            Some(finder) => match finder.load(part, &facts) {
-                Ok(()) => 0,
-                Err(error) => report(&mut self.out, error),
-            },
+        match slot.finder.load(part, &facts) {
+            Ok(()) => 0,
+            Err(error) => report(&mut self.out, error),
         }
     }
 
@@ -312,22 +305,21 @@ impl State {
         let mut rows = std::mem::take(&mut self.lattices.rows);
         let mut probes = self.lattices.probes;
         rows.clear();
-        let found = match self.lattices.finder(handle) {
-            None => Ok(None),
-            Some(finder) => finder
-                .mates(at.part, at.pose, &mut rows, &mut probes)
-                .map(Some),
+        let Some(slot) = self.lattices.slot(handle) else {
+            self.lattices.rows = rows;
+            return UNKNOWN_FINDER;
         };
-        self.lattices.probes = probes;
+        let found = slot.finder.mates(at.part, at.pose, &mut rows, &mut probes);
         let answer = match found {
-            Ok(None) => UNKNOWN_FINDER,
-            Ok(Some(())) => {
+            Ok(()) => {
                 self.out.clear();
                 self.out.reserve(rows.len() * ROW_WORDS);
                 for row in &rows {
+                    let [shape, gender] = partner(&slot.classes, row.partner_class);
                     self.out.extend_from_slice(&[
                         row.connector,
-                        row.partner_class,
+                        shape,
+                        gender,
                         u32::from(row.provenance),
                         row.partner.0,
                     ]);
@@ -336,6 +328,7 @@ impl State {
             }
             Err(error) => report(&mut self.out, error),
         };
+        self.lattices.probes = probes;
         self.lattices.rows = rows;
         answer
     }

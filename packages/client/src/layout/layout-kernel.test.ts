@@ -15,6 +15,22 @@ const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const REST_PART = 5;
 const PAST_REACH_LDU = 2 ** 30;
 const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
+const RECORD_FORMAT = 1;
+const ONE_FACE_ONE_SECTION_NO_GROUPS = [RECORD_FORMAT, 1, 1, 0];
+const FACE_OF_FIRST_SECTION = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+const ROUND = 0;
+const PIN_RADIUS_LDU = 6;
+const PIN_LENGTH_LDU = 20;
+
+function oneRoundShape(): Uint32Array {
+  const section = new Float64Array([PIN_RADIUS_LDU, PIN_LENGTH_LDU]);
+  return Uint32Array.of(
+    ...ONE_FACE_ONE_SECTION_NO_GROUPS,
+    ...FACE_OF_FIRST_SECTION,
+    ROUND,
+    ...new Uint32Array(section.buffer),
+  );
+}
 
 function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
   const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
@@ -103,6 +119,7 @@ describe("the brick-layout module through its driver", () => {
   it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
     const layout = await kernel();
     const finder = layout.sparseNew();
+    layout.sparseShapes(finder, 0, oneRoundShape());
     const load = (starts: readonly number[]) => () =>
       layout.sparseLoad(
         finder,

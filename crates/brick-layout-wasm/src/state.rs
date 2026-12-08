@@ -12,7 +12,7 @@ use brick_layout::{
     CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 11;
+pub const PROTOCOL: u32 = 12;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -760,12 +760,13 @@ mod tests {
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
     };
+    use brick_connect::{FaceSection, SnapShape};
     use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
     use brick_layout::face::RecordFace;
     use brick_layout::units::STUD_LDU;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
-        Section, Shape, WorldView,
+        WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
     use brick_track::HEADINGS;
@@ -849,6 +850,35 @@ mod tests {
         State::from_plugins(Some(LayoutPlugins::new(registry.seal().unwrap())))
     }
 
+    fn round_shape(caps: u8, slide: bool, length: f64) -> SnapShape {
+        SnapShape::new(
+            caps,
+            slide,
+            None,
+            &[FaceSection {
+                code: 0,
+                size: 6.0,
+                length,
+            }],
+        )
+        .unwrap()
+    }
+
+    fn shape_words(shapes: &[SnapShape]) -> Vec<u32> {
+        let faces: Vec<RecordFace> = shapes
+            .iter()
+            .zip(0..)
+            .map(|(shape, number)| RecordFace {
+                connector: ConnectorId(number),
+                gender: Gender::Male,
+                axis: Axis::PosX,
+                origin: [0; 3],
+                shape: shape.clone(),
+            })
+            .collect();
+        encode(&faces)
+    }
+
     fn record(holes: u32) -> Vec<u32> {
         let faces: Vec<RecordFace> = (0..holes)
             .map(|n| RecordFace {
@@ -856,16 +886,7 @@ mod tests {
                 gender: Gender::Female,
                 axis: Axis::PosX,
                 origin: [n as i32 * 320, 0, 0],
-                shape: Shape {
-                    caps: 0,
-                    slide: true,
-                    group: None,
-                    sections: Box::new([Section {
-                        code: 0,
-                        size: 6.0,
-                        length: 16.0,
-                    }]),
-                },
+                shape: round_shape(0, true, 16.0),
             })
             .collect();
         encode(&faces)
@@ -1236,27 +1257,50 @@ mod tests {
     }
 
     #[test]
-    fn refuses_stud_lattice_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits(
+    fn refuses_shapes_staged_out_of_order_or_unreadable_and_a_part_naming_a_shape_it_lacks_before_sizing_buckets(
     ) {
         let mut state = State::new(None);
-        let finder = state.lattice_new(4) as u32;
-        state.words(3);
-        state.words[..3].copy_from_slice(&[0, 0, 0]);
-        for (classes, pairs, ranges) in [
-            (usize::MAX - 1, 1, 0),
-            (0, usize::MAX / 2 + 1, 0),
-            (0, 0, usize::MAX / 2 + 1),
-            (usize::MAX, 0, 0),
-        ] {
-            let (status, bytes) =
-                bytes_allocated_by(|| state.lattice_classes(finder, classes, pairs, ranges));
-            assert_eq!(
-                (status, bytes),
-                (crate::lattice::BAD_STAGING, 0),
-                "{classes} classes, {pairs} pairs, {ranges} ranges"
-            );
-        }
-        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let finder = state.lattice_new(1) as u32;
+        let stud = round_shape(1, false, 4.0);
+        let receptor = round_shape(2, false, 4.0);
+        let (status, bytes) = bytes_allocated_by(|| state.lattice_shapes(finder, 0, usize::MAX));
+        assert_eq!((status, bytes), (crate::lattice::BAD_STAGING, 0));
+        staged(&mut state, &shape_words(std::slice::from_ref(&stud)));
+        assert_eq!(
+            (
+                state.lattice_shapes(finder, 1, state.words.len()),
+                &state.out[..2]
+            ),
+            (crate::mate::SHAPE_OUT_OF_ORDER, &[0, 1][..])
+        );
+        staged(&mut state, &[CONNECTOR_WORDS_FORMAT + 1, 0, 0, 0]);
+        assert_eq!(
+            (state.lattice_shapes(finder, 0, 4), state.out[0]),
+            (
+                crate::mate::SHAPE_WORDS_REFUSED,
+                WordsError::Format(CONNECTOR_WORDS_FORMAT + 1).code()
+            )
+        );
+        staged(&mut state, &shape_words(std::slice::from_ref(&stud)));
+        assert_eq!(state.lattice_shapes(finder, 0, state.words.len()), 1);
+        let up = u32::from(Axis::PosY.code());
+        let unknown = [0, 128, 0, up, 0, 1, Gender::Female.code()];
+        staged(&mut state, &unknown);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::mate::UNKNOWN_SHAPE, &[1, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        staged(&mut state, &shape_words(std::slice::from_ref(&receptor)));
+        assert_eq!(state.lattice_shapes(finder, 1, state.words.len()), 2);
+        staged(&mut state, &unknown);
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
+        assert_eq!(state.lattice_reach(finder), 0);
     }
 
     const SPARSE_PIN: u32 = 0;
@@ -1264,31 +1308,8 @@ mod tests {
     const SPARSE_OTHER_HOLE: u32 = 2;
     const SPARSE_POS_X: u32 = 0;
     const SPARSE_NEG_X: u32 = 1;
-    const PIN_AND_HOLE_CLASSES: [u32; 12] =
-        [0, 1, 2, SPARSE_HOLE, SPARSE_PIN, 0, 1, 2, 0, 0, 160, 160];
-    const PIN_AND_TWO_HOLE_CLASSES: [u32; 21] = [
-        0,
-        2,
-        3,
-        4,
-        SPARSE_HOLE,
-        SPARSE_OTHER_HOLE,
-        SPARSE_PIN,
-        SPARSE_PIN,
-        0,
-        1,
-        2,
-        3,
-        4,
-        0,
-        0,
-        0,
-        0,
-        160,
-        160,
-        160,
-        160,
-    ];
+    const MALE: u32 = 0;
+    const FEMALE: u32 = 1;
     const WARM_COUNTS: usize = 8;
     const REPEATED_COUNTS: usize = 100;
 
@@ -1297,8 +1318,9 @@ mod tests {
         state.words[..words.len()].copy_from_slice(words);
     }
 
-    fn sparse_connector(x: u32, z: u32, axis: u32, class: u32, instance: u32) -> [u32; 8] {
-        [x, 64, z, axis, class, 0, instance, 0]
+    fn sparse_connector(x: u32, z: u32, axis: u32, shape: u32, instance: u32) -> [u32; 8] {
+        let gender = if shape == SPARSE_PIN { MALE } else { FEMALE };
+        [x, 64, z, axis, gender, 0, instance, shape]
     }
 
     fn load_sparse(
@@ -1330,9 +1352,12 @@ mod tests {
     ) {
         let mut state = State::new(None);
         let finder = state.sparse_new() as u32;
-        staged(&mut state, &PIN_AND_HOLE_CLASSES);
-        assert_eq!(state.sparse_classes(finder, 2, 2, 2), 0);
-        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        let pin = round_shape(0, true, 20.0);
+        let hole = round_shape(0, true, 10.0);
+        let other_hole = round_shape(0, false, 10.0);
+        staged(&mut state, &shape_words(&[pin, hole, other_hole]));
+        assert_eq!(state.sparse_shapes(finder, 0, state.words.len()), 3);
+        let (pins, holes, other_holes) = (part_key(1, 0), part_key(2, 0), part_key(3, 0));
         let pin_connectors = [
             sparse_connector(0, 0, SPARSE_POS_X, SPARSE_PIN, 0),
             sparse_connector(0, 320, SPARSE_POS_X, SPARSE_PIN, 0),
@@ -1360,8 +1385,16 @@ mod tests {
 
         counted(&mut state, WARM_COUNTS);
         let repeated = counted(&mut state, REPEATED_COUNTS);
-        staged(&mut state, &PIN_AND_TWO_HOLE_CLASSES);
-        assert_eq!(state.sparse_classes(finder, 3, 4, 4), 0);
+        let reach_before_growing = state.sparse_reach(finder);
+        let other_hole_connectors = [sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_OTHER_HOLE, 0)];
+        load_sparse(
+            &mut state,
+            finder,
+            other_holes,
+            &other_hole_connectors,
+            &[0, 1],
+            false,
+        );
         let after_growing = counted(&mut state, 1);
         let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
         load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
@@ -1371,6 +1404,14 @@ mod tests {
         assert_eq!(
             (repeated, after_growing, repeated_after_growing),
             (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
+        );
+        let sliding_pin_through_short_hole = 319;
+        assert_eq!(
+            (reach_before_growing, state.sparse_reach(finder)),
+            (
+                sliding_pin_through_short_hole,
+                sliding_pin_through_short_hole
+            )
         );
     }
 
@@ -1492,32 +1533,6 @@ mod tests {
             standing_cell(8, usize::MAX),
             brick_layout::volume::NO_OVERLAP
         );
-    }
-
-    #[test]
-    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
-    {
-        let mut state = State::new(None);
-        let finder = state.lattice_new(1) as u32;
-        state.words(3);
-        state.words[..3].copy_from_slice(&[0, 0, 0]);
-        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
-        let past_the_table = 0x0fff_ffff;
-        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
-        state.words(stud.len());
-        state.words[..stud.len()].copy_from_slice(&stud);
-        let part = part_key(9, 0);
-        assert_eq!(
-            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
-            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
-        );
-        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
-        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
-        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
-        assert!(bytes < 1024, "{bytes} bytes allocated");
-        state.words[5] = 0;
-        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
-        assert_eq!(state.lattice_insert(finder, 1, at), 0);
     }
 
     const REPEATED_JOINS: u32 = 40;

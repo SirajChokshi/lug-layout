@@ -276,10 +276,24 @@ mod tests {
     use crate::orientation::Orientation;
     use crate::placed::PlacedFace;
     use crate::plugin::{LayoutPlugin, PluginRefusal};
-    use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
     use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+    use brick_connect::{FaceSection, SnapShape};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+
+    fn round(caps: u8, slide: bool, length: f64) -> SnapShape {
+        SnapShape::new(
+            caps,
+            slide,
+            None,
+            &[FaceSection {
+                code: 0,
+                size: 6.0,
+                length,
+            }],
+        )
+        .unwrap()
+    }
 
     struct FacingHoles {
         id: &'static str,
@@ -347,16 +361,7 @@ mod tests {
             gender: Gender::Female,
             axis,
             origin,
-            shape: Shape {
-                caps: 0,
-                slide: true,
-                group: None,
-                sections: Box::new([Section {
-                    code: 0,
-                    size: 6.0,
-                    length: 16.0,
-                }]),
-            },
+            shape: round(0, true, 16.0),
         }
     }
 
@@ -368,17 +373,8 @@ mod tests {
         LayoutPlugins::new(registry.seal().unwrap())
     }
 
-    fn pin_shape() -> Shape {
-        Shape {
-            caps: 1,
-            slide: false,
-            group: None,
-            sections: Box::new([Section {
-                code: 0,
-                size: 6.0,
-                length: 8.0,
-            }]),
-        }
+    fn pin_shape() -> SnapShape {
+        round(1, false, 8.0)
     }
 
     struct HeldPins(&'static str);

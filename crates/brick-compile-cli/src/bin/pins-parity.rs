@@ -249,13 +249,13 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
     for (name, source) in &case.models {
         let model = model_faces(source, &parts)?;
         let key = loads.len() as u64 + 1;
-        loads.push((key, record_words(&model)));
+        loads.push((key, record_words(&model)?));
         keys.insert(name, key);
         faces.insert(name, model);
     }
     for (name, own) in &parts {
         if !case.skip.contains(&name.as_str()) {
-            loads.push((loads.len() as u64 + 1, record_words(own)));
+            loads.push((loads.len() as u64 + 1, record_words(own)?));
         }
     }
     let sealed = lug_engine::layout_plugins().map_err(|error| error.to_string())?;

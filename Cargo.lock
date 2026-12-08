@@ -102,6 +102,7 @@ dependencies = [
 name = "brick-layout"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
  "brick-math",
  "brick-plugin",
  "rustc-hash",
@@ -112,6 +113,7 @@ dependencies = [
 name = "brick-layout-wasm"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
  "brick-layout",
  "brick-math",
  "brick-plugin",

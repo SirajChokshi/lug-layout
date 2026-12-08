@@ -7,7 +7,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 11;
+export const LAYOUT_PROTOCOL = 12;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -80,6 +80,10 @@ export const VOLUME_HIT_WORDS = 10;
 export const VOLUME_PAIR_WORDS = 20;
 const SPARSE_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
+const UNKNOWN_SHAPE = -36;
+const SHAPE_OUT_OF_ORDER = -37;
+const SHAPE_WORDS_REFUSED = -38;
+const BAD_GENDER = -39;
 const POSE_OUT_OF_REACH = -13;
 const MOST_STACKED = 255;
 const WORDS_REFUSED = -14;
@@ -190,7 +194,8 @@ export interface LayoutExports {
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_lattice_new: Call;
   readonly brr_layout_lattice_drop: Call;
-  readonly brr_layout_lattice_classes: Call;
+  readonly brr_layout_lattice_shapes: Call;
+  readonly brr_layout_lattice_reach: Call;
   readonly brr_layout_lattice_load: Call;
   readonly brr_layout_lattice_unload: Call;
   readonly brr_layout_lattice_pin: Call;
@@ -202,7 +207,8 @@ export interface LayoutExports {
   readonly brr_layout_lattice_propose: Call;
   readonly brr_layout_sparse_new: Call;
   readonly brr_layout_sparse_drop: Call;
-  readonly brr_layout_sparse_classes: Call;
+  readonly brr_layout_sparse_shapes: Call;
+  readonly brr_layout_sparse_reach: Call;
   readonly brr_layout_sparse_load: Call;
   readonly brr_layout_sparse_unload: Call;
   readonly brr_layout_sparse_pin: Call;
@@ -309,7 +315,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_drop",
   "brr_layout_lattice_new",
   "brr_layout_lattice_drop",
-  "brr_layout_lattice_classes",
+  "brr_layout_lattice_shapes",
+  "brr_layout_lattice_reach",
   "brr_layout_lattice_load",
   "brr_layout_lattice_unload",
   "brr_layout_lattice_pin",
@@ -321,7 +328,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_lattice_propose",
   "brr_layout_sparse_new",
   "brr_layout_sparse_drop",
-  "brr_layout_sparse_classes",
+  "brr_layout_sparse_shapes",
+  "brr_layout_sparse_reach",
   "brr_layout_sparse_load",
   "brr_layout_sparse_unload",
   "brr_layout_sparse_pin",
@@ -382,14 +390,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_part_solid",
   "brr_layout_solids_cross",
 ];
-
-export interface MateClassTables {
-  readonly pairStart: Int32Array;
-  readonly pairClass: Int32Array;
-  readonly pairRangeStart: Int32Array;
-  readonly rangeLow: Int32Array;
-  readonly rangeHigh: Int32Array;
-}
 
 export interface LayoutPluginInfo {
   readonly id: string;
@@ -1257,16 +1257,13 @@ export class LayoutKernel {
     this.exports.brr_layout_lattice_drop(finder);
   }
 
-  latticeClasses(finder: number, tables: MateClassTables): void {
-    this.stageClassTables(tables);
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_classes(
-        finder,
-        tables.pairStart.length - 1,
-        tables.pairClass.length,
-        tables.rangeLow.length,
-      ),
-    );
+  latticeShapes(finder: number, first: number, words: Uint32Array): number {
+    this.stageWords(words);
+    return this.latticeStatus(this.exports.brr_layout_lattice_shapes(finder, first, words.length));
+  }
+
+  latticeReach(finder: number): number {
+    return this.latticeStatus(this.exports.brr_layout_lattice_reach(finder));
   }
 
   latticeLoad(
@@ -1382,12 +1379,13 @@ export class LayoutKernel {
     this.exports.brr_layout_sparse_drop(finder);
   }
 
-  sparseClasses(finder: number, tables: MateClassTables): void {
-    const classes = tables.pairStart.length - 1;
-    const pairs = tables.pairClass.length;
-    const ranges = tables.rangeLow.length;
-    this.stageClassTables(tables);
-    this.sparse(this.exports.brr_layout_sparse_classes(finder, classes, pairs, ranges));
+  sparseShapes(finder: number, first: number, words: Uint32Array): number {
+    this.stageWords(words);
+    return this.sparse(this.exports.brr_layout_sparse_shapes(finder, first, words.length));
+  }
+
+  sparseReach(finder: number): number {
+    return this.sparse(this.exports.brr_layout_sparse_reach(finder));
   }
 
   sparseLoad(
@@ -1847,6 +1845,14 @@ export class LayoutKernel {
         throw new RangeError(`pose ${a}, ${b} or its height is past the stud lattice's reach`);
       case LATTICE_CLASS_OUT_OF_RANGE:
         throw new RangeError(`connector class ${a} is past the ${b} classes in the stud lattice`);
+      case UNKNOWN_SHAPE:
+        throw new RangeError(`a connector names shape ${a}, but the finder was given ${b} shapes`);
+      case SHAPE_OUT_OF_ORDER:
+        throw new RangeError(`shape ${b} was staged where the finder expected shape ${a}`);
+      case SHAPE_WORDS_REFUSED:
+        throw new RangeError(`the layout module refused the staged shapes (connector words ${a})`);
+      case BAD_GENDER:
+        throw new RangeError(`a connector has gender ${a}`);
       default:
         throw new Error(`the layout module's stud lattice answered ${status}`);
     }
@@ -1922,25 +1928,6 @@ export class LayoutKernel {
       default:
         return this.latticeStatus(status);
     }
-  }
-
-  private stageClassTables(tables: MateClassTables): void {
-    const pairs = tables.pairClass.length;
-    const words = new Uint32Array(
-      tables.pairStart.length + pairs + pairs + 1 + tables.rangeLow.length * 2,
-    );
-    let at = 0;
-    for (const column of [
-      tables.pairStart,
-      tables.pairClass,
-      tables.pairRangeStart.subarray(0, pairs + 1),
-      tables.rangeLow,
-      tables.rangeHigh,
-    ]) {
-      words.set(column, at);
-      at += column.length;
-    }
-    this.stageWords(words);
   }
 
   networkClear(): void {

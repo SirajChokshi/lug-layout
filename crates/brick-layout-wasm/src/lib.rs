@@ -1,5 +1,6 @@
 mod envelope;
 mod lattice;
+mod mate;
 mod network;
 mod rest;
 mod sparse;
@@ -298,13 +299,14 @@ pub extern "C" fn brr_layout_release() -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_lattice_classes(
-    handle: u32,
-    classes: usize,
-    pairs: usize,
-    ranges: usize,
-) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_classes(handle, classes, pairs, ranges))
+pub extern "C" fn brr_layout_lattice_shapes(handle: u32, first: u32, count: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.lattice_shapes(handle, first, count))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_lattice_reach(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.lattice_reach(handle))
 }
 
 #[allow(unsafe_code)]
@@ -456,15 +458,14 @@ pub extern "C" fn brr_layout_sparse_drop(handle: u32) {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_sparse_classes(
-    handle: u32,
-    classes: u32,
-    pairs: u32,
-    ranges: u32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.sparse_classes(handle, classes as usize, pairs as usize, ranges as usize)
-    })
+pub extern "C" fn brr_layout_sparse_shapes(handle: u32, first: u32, count: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.sparse_shapes(handle, first, count as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_sparse_reach(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.sparse_reach(handle))
 }
 
 #[allow(unsafe_code)]
