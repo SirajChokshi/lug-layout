@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use brick_compile::bake::ModelBaker;
 use brick_compile::bake::VehiclesError;
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::vehicle::{PartFace, RailHeadBand, Vehicle};
+use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand, Vehicle};
 use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
@@ -180,5 +180,9 @@ impl Pipeline {
         let faces = self.faces(&instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
         self.baker().vehicles(&instances, &drawn, &self.rails)
+    }
+
+    pub fn part_bounds(&self, part: &str) -> [[f64; 3]; 2] {
+        part_bounds(&self.library, part).unwrap_or_else(|e| panic!("{part} has bounds: {e:?}"))
     }
 }

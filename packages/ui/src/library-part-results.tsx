@@ -164,7 +164,7 @@ export function LibraryPartRow({
           className="palette-hint library-refused"
           data-library-refused={`${refused.part}@${refused.color}`}
         >
-          Not placeable: {refused.reason}
+          {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
         </p>
       )}
     </li>

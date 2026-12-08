@@ -136,6 +136,7 @@ fn end_face(curve: &CurveMeasurement, end: &MeasuredEnd, radius_ldu: f64) -> End
         centre: exact_point(face_centre(curve, end, radius_ldu)),
         outward: end.outward,
         extremes: face_extremes(curve, end),
+        rail_ends: Vec::new(),
     }
 }
 

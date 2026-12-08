@@ -328,13 +328,13 @@ test("a refusal names a one-part model once, and by where it stands once there a
   await editor.zoom(400);
   await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
+  await expect(page.locator(".placement-chip")).toContainText(
     `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME}`,
   );
   const alone = await editor.toolHint();
   await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
-  await expect(page.locator(".tool-hud")).toContainText(
+  await expect(page.locator(".placement-chip")).toContainText(
     `${BASEPLATE_NAME} overlaps ${BASEPLATE_NAME} at stud 0, 0`,
   );
 

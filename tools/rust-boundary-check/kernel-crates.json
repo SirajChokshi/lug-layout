@@ -16,6 +16,7 @@
     "brick-outcome",
     "brick-pins",
     "brick-plugin",
+    "brick-studio",
     "brick-tablegen",
     "brick-track",
     "lug-engine"

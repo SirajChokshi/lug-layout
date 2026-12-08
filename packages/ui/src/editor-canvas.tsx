@@ -6,7 +6,7 @@ import type {
   IShowcase,
   ScreenRect,
 } from "@brr/client";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { carriesFiles, importModelFiles } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
@@ -81,7 +81,9 @@ function showInputState(
   marquee: HTMLDivElement | null,
   input: IInputController,
 ): void {
-  const { drag, spaceHeld, marquee: box, tableCursor } = input.snapshot();
+  const { cursor, drag, spaceHeld, marquee: box, tableCursor } = input.snapshot();
+  if (cursor === null) delete canvas.dataset["cursor"];
+  else canvas.dataset["cursor"] = cursor;
   if (drag === null) delete canvas.dataset["drag"];
   else canvas.dataset["drag"] = drag;
   if (tableCursor === null) delete canvas.dataset["tableCursor"];
@@ -115,6 +117,7 @@ export function EditorCanvas({
   children,
 }: EditorCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [fileDrag, setFileDrag] = useState(false);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
 
@@ -202,6 +205,7 @@ export function EditorCanvas({
       if (carriesFiles(event)) {
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+        setFileDrag(true);
         return;
       }
       if (!carriesPaletteItem(event)) return;
@@ -209,14 +213,20 @@ export function EditorCanvas({
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       input.hover(ndcX(view, event.clientX), ndcY(view, event.clientY));
     };
+    const onDragLeave = (): void => {
+      setFileDrag(false);
+      editor.pointerLeave();
+    };
     const onDrop = (event: DragEvent): void => {
+      setFileDrag(false);
       if (carriesFiles(event)) {
         event.preventDefault();
         showcase.setOn(false);
         const x = ndcX(view, event.clientX);
         const y = ndcY(view, event.clientY);
-        void importModelFiles(editor, event.dataTransfer?.files ?? []).then((imported) => {
-          if (!imported) return;
+        const files = [...(event.dataTransfer?.files ?? [])];
+        void importModelFiles(editor, files).then(({ held }) => {
+          if (held === null || files.length !== 1) return;
           input.hover(x, y);
           editor.click(x, y, performance.now());
         });
@@ -238,7 +248,7 @@ export function EditorCanvas({
     canvas.addEventListener("contextmenu", onContextMenu);
     canvas.addEventListener("dblclick", onDoubleClick);
     canvas.addEventListener("dragover", onDragOver);
-    canvas.addEventListener("dragleave", onLeave);
+    canvas.addEventListener("dragleave", onDragLeave);
     canvas.addEventListener("drop", onDrop);
     return () => {
       resized.disconnect();
@@ -253,7 +263,7 @@ export function EditorCanvas({
       canvas.removeEventListener("contextmenu", onContextMenu);
       canvas.removeEventListener("dblclick", onDoubleClick);
       canvas.removeEventListener("dragover", onDragOver);
-      canvas.removeEventListener("dragleave", onLeave);
+      canvas.removeEventListener("dragleave", onDragLeave);
       canvas.removeEventListener("drop", onDrop);
     };
   }, [editor, input, showcase, paletteDrag]);
@@ -270,6 +280,11 @@ export function EditorCanvas({
         aria-label={LAYOUT_LABEL}
       />
       <div ref={marqueeRef} className="marquee" hidden />
+      {fileDrag && (
+        <p className="file-drop-hint" role="status">
+          Drop to import LDraw (.ldr, .mpd) or Studio (.io) files
+        </p>
+      )}
       {children}
     </main>
   );

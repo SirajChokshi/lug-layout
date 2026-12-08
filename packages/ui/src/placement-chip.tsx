@@ -1,13 +1,16 @@
 import {
   badgeText,
+  heldModelJoin,
   placementFeedback,
   placementVerdict,
   showsLate,
+  type CanvasKeyEntry,
   type EditorSnapshot,
   type PlacementLine,
   type PlacementVerdict,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { CueGlyph } from "./canvas-key.tsx";
 import { pendingSearch, useLateCue } from "./late-cue.ts";
 
 const CURSOR_OFFSET_PX = 18;
@@ -59,10 +62,11 @@ function chipContent(
   precise: boolean,
   verdict: PlacementVerdict | null,
   lines: ReadonlyArray<PlacementLine>,
+  joined: CanvasKeyEntry | null,
 ): string {
   if (lines.length === 0 && verdict === null) return "";
   const shown = lines.map((line) => [line.text, ...line.badges.map(badgeText)].join(" "));
-  return [String(precise), verdict?.word ?? "", ...shown].join("\n");
+  return [String(precise), verdict?.word ?? "", ...shown, joined?.label ?? ""].join("\n");
 }
 
 function VerdictMark({ accepted }: { readonly accepted: boolean }) {
@@ -93,7 +97,8 @@ export function PlacementChip({ snapshot }: { readonly snapshot: EditorSnapshot 
   const lines = late && !cueShown ? all.filter(onTime) : all;
   const precise = feedback?.mode === "precise";
   const verdict = feedback ? placementVerdict(feedback.tone) : null;
-  useBesidePointer(chip, chipContent(precise, verdict, lines));
+  const joined = heldModelJoin(snapshot);
+  useBesidePointer(chip, chipContent(precise, verdict, lines, joined));
   return (
     <div
       ref={chip}
@@ -120,6 +125,12 @@ export function PlacementChip({ snapshot }: { readonly snapshot: EditorSnapshot 
           ))}
         </p>
       ))}
+      {joined && (
+        <p className="placement-chip-line placement-chip-cue" data-line="model-join">
+          <CueGlyph cue={joined.cue} />
+          <span>{joined.label}</span>
+        </p>
+      )}
     </div>
   );
 }

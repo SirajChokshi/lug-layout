@@ -253,6 +253,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
   const { overview, placed, routes } = usePlanMap(editor, plans);
+  const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
 
   const catalog = useMemo(
     () => new Map(snapshot.catalog.map((item) => [item.id, item])),
@@ -391,7 +392,7 @@ export function Minimap({ editor, camera, plans, snapshot }: MinimapProps) {
     >
       <summary>
         <h2>Minimap</h2>
-        <span className="minimap-legend">{placed} placed</span>
+        <span className="minimap-legend">{placed + rollingStock} placed</span>
       </summary>
       <canvas ref={canvasRef} title="Click or drag to move the view" />
     </details>

@@ -9,7 +9,9 @@ import {
 } from "@brr/domain";
 import { expect, it } from "vitest";
 import { solverFinders } from "../connect/finders.ts";
+import { TsBodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
+import { RestFaces } from "../connect/rest-faces.ts";
 import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -162,11 +164,12 @@ function unstartedHolesOf(editor: Editor): HolePins {
 
 function freshSearchOf(editor: Editor): PlacementSearch {
   const mating = keptSearchOf(editor)["mating"];
+  const network = editor["trackNetwork"];
   const solver = new ConnectionSolver(
     solverFinders(
       new LatticeStudFinder(mating),
       new SparseConnectorFinder(mating),
-      new TrackEndFinder(),
+      new TrackEndFinder(network),
     ),
   );
   const fresh = new PlacementSearch(
@@ -174,6 +177,9 @@ function freshSearchOf(editor: Editor): PlacementSearch {
     mating,
     new StudClearance(mating),
     unstartedHolesOf(editor),
+    new TsBodyIndex(),
+    new RestFaces(),
+    network,
   );
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);

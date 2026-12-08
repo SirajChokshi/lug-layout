@@ -17,6 +17,7 @@ const SEARCH_FOLDERS: [&str; 2] = ["parts", "p"];
 const STUD_PREFIX: &str = "stud";
 const PART_EXTENSION: &str = ".dat";
 const FLOAT_IDENTITY: FloatMatrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+const TOP_EDGE_VERTICES: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TreeError {
@@ -68,6 +69,8 @@ pub struct PlanPoint {
 pub struct FlatPolygon {
     pub y: Exact,
     pub outline: Vec<PlanPoint>,
+    pub sloped: bool,
+    pub node: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -382,19 +385,75 @@ pub fn plan_point(point: &ExactPoint) -> PlanPoint {
     }
 }
 
+fn plan_turn(a: &PlanPoint, b: &PlanPoint, c: &PlanPoint) -> ExactRational {
+    b.x.sub(&a.x)
+        .mul(&c.z.sub(&a.z))
+        .sub(&b.z.sub(&a.z).mul(&c.x.sub(&a.x)))
+}
+
+fn covers_plan_area(outline: &[PlanPoint]) -> bool {
+    let Some((first, rest)) = outline.split_first() else {
+        return false;
+    };
+    rest.iter().any(|b| {
+        rest.iter()
+            .any(|c| plan_turn(first, b, c).sign() != Ordering::Equal)
+    })
+}
+
+fn highest_level(vertices: &[ExactPoint]) -> Option<Exact> {
+    let (first, rest) = vertices.split_first()?;
+    Some(rest.iter().fold(first[1].clone(), |highest, vertex| {
+        if vertex[1].compare(&highest) == Ordering::Less {
+            vertex[1].clone()
+        } else {
+            highest
+        }
+    }))
+}
+
+fn is_level(vertices: &[ExactPoint]) -> bool {
+    vertices.first().is_some_and(|first| {
+        vertices
+            .iter()
+            .all(|vertex| vertex[1].compare(&first[1]) == Ordering::Equal)
+    })
+}
+
 pub fn flat_polygons_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
     tree.polygons
         .iter()
+        .filter(|polygon| is_level(&polygon.vertices))
+        .map(|polygon| FlatPolygon {
+            y: polygon.vertices[0][1].clone(),
+            outline: polygon.vertices.iter().map(plan_point).collect(),
+            sloped: false,
+            node: polygon.node,
+        })
+        .collect()
+}
+
+pub fn rail_surfaces_of(tree: &PlacementTree) -> Vec<FlatPolygon> {
+    tree.polygons
+        .iter()
         .filter_map(|polygon| {
-            let first = polygon.vertices.first()?;
-            polygon
+            let outline: Vec<PlanPoint> = polygon.vertices.iter().map(plan_point).collect();
+            let y = highest_level(&polygon.vertices)?;
+            let along_top = polygon
                 .vertices
                 .iter()
-                .all(|vertex| vertex[1].compare(&first[1]) == Ordering::Equal)
-                .then(|| FlatPolygon {
-                    y: first[1].clone(),
-                    outline: polygon.vertices.iter().map(plan_point).collect(),
-                })
+                .filter(|vertex| vertex[1].compare(&y) == Ordering::Equal)
+                .count();
+            let level = is_level(&polygon.vertices);
+            if !level && (along_top < TOP_EDGE_VERTICES || !covers_plan_area(&outline)) {
+                return None;
+            }
+            Some(FlatPolygon {
+                y,
+                outline,
+                sloped: !level,
+                node: polygon.node,
+            })
         })
         .collect()
 }

@@ -297,6 +297,7 @@ export const WorldHeader = v.pipe(
     "tableTypes",
     "event",
     "allowThirdParty",
+    "leftOut",
   ]),
   v.forward(v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS), [
     "plans",

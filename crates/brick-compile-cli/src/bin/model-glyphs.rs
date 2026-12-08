@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::Instant;
 
-use brick_compile::bake::ModelBaker;
+use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_compile::compile::stud_primitives_from_table;
 use brick_compile_cli::{read_json, strings, DirectoryLibrary};
 use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
@@ -108,6 +108,7 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
     )
     .map_err(|e| e.to_string())?;
     let drawn = drawable(&mut baker, &model.instances);
+    let framed_by_origin = model.framed_by_origin;
     let instances: Vec<ModelInstance> = model
         .instances
         .into_iter()
@@ -118,7 +119,19 @@ fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Resul
     let name = path
         .file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let mut entry = match baker.glyph(&instances) {
+    let shapes = instances
+        .iter()
+        .map(|instance| baker.lattice_shape(&instance.part))
+        .collect::<Result<Vec<LatticeShape>, _>>()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let drawn_shapes: Vec<&LatticeShape> = shapes.iter().collect();
+    let seated = if framed_by_origin {
+        baker.framed_by_origin(&instances, &drawn_shapes)
+    } else {
+        baker.seated(&instances, &drawn_shapes)
+    }
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut entry = match baker.glyph(&seated.instances) {
         Ok(glyph) => {
             let file = format!("{index:03}-{name}{GLYPH_EXTENSION}");
             fs::write(args.out.join(&file), glyph.encode()).map_err(|e| format!("{file}: {e}"))?;

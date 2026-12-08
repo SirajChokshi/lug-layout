@@ -61,6 +61,7 @@ import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts
 import type { PlaceablePartCells } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
+  BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
@@ -84,6 +85,9 @@ import {
   type PlacementWindow,
 } from "./placement-search.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import type { BodyIndex } from "./body-index.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -113,6 +117,7 @@ type Spec = readonly [shape: number, gender: number, x: number, y: number, z: nu
 
 interface Fixture {
   readonly search: IPlacementSearch;
+  readonly bodies: BodyIndex;
   readonly solver: ConnectionSolver;
   readonly shapes: SnapShapes;
   readonly connectors: (
@@ -147,6 +152,7 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
   const mating = container.get(SNAP_MATING);
   return {
     search: container.get(PLACEMENT_SEARCH),
+    bodies: container.get(BODY_INDEX),
     solver: container.get(CONNECTION_SOLVER),
     shapes,
     connectors: (parts, trackEnds = []) =>
@@ -1034,101 +1040,110 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
-  it("names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands", () => {
-    const f = fixture();
-    const owner = 31;
-    const ellBoxes = [
-      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
-      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
-    ];
-    const ell: Piece = {
-      connectors: f.connectors([null, null]),
-      volumes: FrozenVolumes.ofPlaceable({
-        cells: {
-          cellX0: 0,
-          cellZ0: 0,
-          width: 2,
-          depth: 2,
-          columnBottom: new Int16Array(4),
-          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-          parts: boxCells(0, 0, 2, 2, ellBoxes),
-        },
-        slabBoxes: new Float32Array(0),
-      }),
-      parts: partsOf(ellBoxes),
-    };
-    const [heldWidth, heldDepth] = [3, 2];
-    const held: Piece = {
-      connectors: f.connectors([null]),
-      volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
-      parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
-    };
-    place(f, owner, ell, ORIGIN);
-    const ellCells = new Set(["0,0", "1,0", "0,1"]);
-    const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
-      const cos = [1, 0, -1, 0][pose.rot] ?? 1;
-      const sin = [0, 1, 0, -1][pose.rot] ?? 0;
-      const cx = i * STUD_LDU + HALF;
-      const cz = j * STUD_LDU + HALF;
-      return [
-        Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
-        Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
-      ];
-    };
-    const expected = (pose: LatticePose) => {
-      for (let j = 0; j < heldDepth; j++) {
-        for (let i = 0; i < heldWidth; i++) {
-          const [x, z] = landing(i, j, pose);
-          if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
-        }
+  it.each(["TypeScript", "layout module"] as const)(
+    "names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands, on the %s body index",
+    async (engine) => {
+      const f = fixture();
+      if (engine === "layout module") {
+        f.bodies.useKernel(
+          await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
+        );
       }
-      return { accepted: true, owner: null, cellX: null, cellZ: null };
-    };
-    const answer = (pose: LatticePose) => {
-      const choice = placementChoice();
-      f.search.check(
-        held.connectors,
-        held.volumes,
-        held.parts.boxes,
-        held.parts.technic,
-        studsOf(held),
-        pose,
-        TABLE_Y_PLATES,
-        choice,
+      const owner = 31;
+      const ellBoxes = [
+        [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
+        [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+      ];
+      const ell: Piece = {
+        connectors: f.connectors([null, null]),
+        volumes: FrozenVolumes.ofPlaceable({
+          cells: {
+            cellX0: 0,
+            cellZ0: 0,
+            width: 2,
+            depth: 2,
+            columnBottom: new Int16Array(4),
+            columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+            parts: boxCells(0, 0, 2, 2, ellBoxes),
+          },
+          slabBoxes: new Float32Array(0),
+        }),
+        parts: partsOf(ellBoxes),
+      };
+      const [heldWidth, heldDepth] = [3, 2];
+      const held: Piece = {
+        connectors: f.connectors([null]),
+        volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
+        parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
+      };
+      place(f, owner, ell, ORIGIN);
+      const ellCells = new Set(["0,0", "1,0", "0,1"]);
+      const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
+        const cos = [1, 0, -1, 0][pose.rot] ?? 1;
+        const sin = [0, 1, 0, -1][pose.rot] ?? 0;
+        const cx = i * STUD_LDU + HALF;
+        const cz = j * STUD_LDU + HALF;
+        return [
+          Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
+          Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
+        ];
+      };
+      const expected = (pose: LatticePose) => {
+        for (let j = 0; j < heldDepth; j++) {
+          for (let i = 0; i < heldWidth; i++) {
+            const [x, z] = landing(i, j, pose);
+            if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
+          }
+        }
+        return { accepted: true, owner: null, cellX: null, cellZ: null };
+      };
+      const answer = (pose: LatticePose) => {
+        const choice = placementChoice();
+        f.search.check(
+          held.connectors,
+          held.volumes,
+          held.parts.boxes,
+          held.parts.technic,
+          studsOf(held),
+          pose,
+          TABLE_Y_PLATES,
+          choice,
+        );
+        return choice.accepted
+          ? { accepted: true, owner: null, cellX: null, cellZ: null }
+          : {
+              accepted: false,
+              owner: choice.overlap.owner,
+              cellX: choice.overlap.cellX,
+              cellZ: choice.overlap.cellZ,
+            };
+      };
+      const offsets = [
+        -3 * STUD_LDU,
+        -2 * STUD_LDU - HALF,
+        -STUD_LDU - 7,
+        -HALF,
+        0,
+        3,
+        HALF,
+        STUD_LDU,
+        STUD_LDU + 13,
+        2 * STUD_LDU,
+      ];
+      const poses = [0, 1, 2, 3].flatMap((rot) =>
+        offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
       );
-      return choice.accepted
-        ? { accepted: true, owner: null, cellX: null, cellZ: null }
-        : {
-            accepted: false,
-            owner: choice.overlap.owner,
-            cellX: choice.overlap.cellX,
-            cellZ: choice.overlap.cellZ,
-          };
-    };
-    const offsets = [
-      -3 * STUD_LDU,
-      -2 * STUD_LDU - HALF,
-      -STUD_LDU - 7,
-      -HALF,
-      0,
-      3,
-      HALF,
-      STUD_LDU,
-      STUD_LDU + 13,
-      2 * STUD_LDU,
-    ];
-    const poses = [0, 1, 2, 3].flatMap((rot) =>
-      offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
-    );
 
-    const answers = poses.map(answer);
+      const answers = poses.map(answer);
 
-    expect(answers).toEqual(poses.map(expected));
-    expect({
-      blocked: answers.filter(({ accepted }) => !accepted).length > 0,
-      clear: answers.filter(({ accepted }) => accepted).length > 0,
-    }).toEqual({ blocked: true, clear: true });
-  });
+      expect(answers).toEqual(poses.map(expected));
+      expect({
+        onKernel: f.bodies.onKernel,
+        blocked: answers.filter(({ accepted }) => !accepted).length > 0,
+        clear: answers.filter(({ accepted }) => accepted).length > 0,
+      }).toEqual({ onKernel: engine === "layout module", blocked: true, clear: true });
+    },
+  );
 
   it("judges a placed pair's overlap as search judges the pose, from either side, with each one's own volume exempt", () => {
     const f = fixture();

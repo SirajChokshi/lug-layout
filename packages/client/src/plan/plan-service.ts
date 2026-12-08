@@ -178,6 +178,8 @@ export interface IPlanService {
   customParts(planId: string): number;
   unloadedCount(planId: string): number;
   setUnloaded(points: ReadonlyArray<UnloadedPoint>): void;
+  leftOutCount(planId: string): number;
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void;
   seamTally(planId: string): SeamTally;
   contains(planId: string, row: number): boolean;
   containsBox(planId: string, box: WorldBox): boolean;
@@ -238,6 +240,7 @@ export interface IPlanService {
   onRenamed(listener: (renames: PlanRenames) => void): () => void;
   restore(state: PlanState): void;
   open(state: PlanState): void;
+  reload(state: PlanState): void;
   addition(plan: PlanRecordV2): PlanChange;
 }
 
@@ -428,6 +431,7 @@ export interface PlanRenames {
   readonly dropped: ReadonlyMap<string, PlanRegion>;
   readonly returned: ReadonlyMap<string, PlanRegion>;
   readonly opened: boolean;
+  readonly reloaded: boolean;
 }
 
 export function followedPlanId(planId: string, renames: PlanRenames): string | null {
@@ -441,7 +445,9 @@ const OPENED: PlanRenames = {
   dropped: NO_REGIONS,
   returned: NO_REGIONS,
   opened: true,
+  reloaded: false,
 };
+const RELOADED: PlanRenames = { ...OPENED, reloaded: true };
 
 function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion>): boolean {
   if (a.length !== b.length) return false;
@@ -574,6 +580,18 @@ export class PlanService implements IPlanService {
     evaluation.resetChanges();
     const before = evaluation.version;
     evaluation.setUnloaded(points);
+    if (evaluation.version !== before) this.afterChange(false);
+  }
+
+  leftOutCount(planId: string): number {
+    return this.evaluation.leftOutCount(this.indexOf(planId));
+  }
+
+  setLeftOut(points: ReadonlyArray<UnloadedPoint>): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    const before = evaluation.version;
+    evaluation.setLeftOut(points);
     if (evaluation.version !== before) this.afterChange(false);
   }
 
@@ -874,12 +892,17 @@ export class PlanService implements IPlanService {
     }
     const returned = new Map<string, PlanRegion>();
     for (const region of target) if (!kept.has(region)) returned.set(region.id, region);
-    return { renamed, dropped, returned, opened: false };
+    return { renamed, dropped, returned, opened: false, reloaded: false };
   }
 
   open(state: PlanState): void {
     this.replace(state);
     this.announce(OPENED);
+  }
+
+  reload(state: PlanState): void {
+    this.replace(state);
+    this.announce(RELOADED);
   }
 
   restore(state: PlanState): void {
@@ -994,7 +1017,7 @@ export class PlanService implements IPlanService {
       this.afterChange(true);
     });
     const dropped = new Map(removed ? [[planId, removed]] : []);
-    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false });
+    this.announce({ renamed, dropped, returned: NO_REGIONS, opened: false, reloaded: false });
   }
 
   activatePlan(planId: string | null): void {

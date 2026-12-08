@@ -46,6 +46,11 @@ async function archiveOf(
   return { path, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
+function fulfilledOrThrow<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === "fulfilled") return result.value;
+  throw result.reason instanceof Error ? result.reason : new Error(String(result.reason));
+}
+
 async function listed(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(
     () => [],
@@ -71,14 +76,21 @@ it(
     const reader = (async () => {
       while (reading.again) seen.push(await listed(directory));
     })();
-    const raced = await Promise.all([
-      extractShadowArchive(archive.path, archive.sha256, directory),
-      extractShadowArchive(archive.path, archive.sha256, directory),
-    ]);
-    const afterRace = await listed(directory);
-    const again = await extractShadowArchive(archive.path, archive.sha256, directory);
-    reading.again = false;
-    await reader;
+    let raced: number[];
+    let afterRace: string[];
+    let again: number;
+    try {
+      const settled = await Promise.allSettled([
+        extractShadowArchive(archive.path, archive.sha256, directory),
+        extractShadowArchive(archive.path, archive.sha256, directory),
+      ]);
+      raced = settled.map(fulfilledOrThrow);
+      afterRace = await listed(directory);
+      again = await extractShadowArchive(archive.path, archive.sha256, directory);
+    } finally {
+      reading.again = false;
+      await reader;
+    }
 
     expect({
       raced,

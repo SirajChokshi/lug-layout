@@ -4,7 +4,7 @@ import { importedSha256 } from "@brr/schema/world";
 import {
   CATEGORY_LABEL,
   PALETTE_CATEGORIES,
-  colorDisplayName,
+  colorNamer,
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
@@ -108,7 +108,7 @@ export class ShoppingListBuilder {
   private splitsSets = false;
   private readonly thumbnails: ReadonlyMap<string, string | null>;
   private readonly officialSets: ReadonlySet<string>;
-  private readonly colorNames: ReadonlyMap<number, string>;
+  private readonly colorName: (ldrawColor: number) => string;
   private titles: ReadonlyMap<string, string> | null = null;
 
   constructor(
@@ -119,7 +119,7 @@ export class ShoppingListBuilder {
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
     this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
-    this.colorNames = new Map(bundleColors.map(({ code, name }) => [code, colorDisplayName(name)]));
+    this.colorName = colorNamer(bundleColors);
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {
@@ -208,7 +208,7 @@ export class ShoppingListBuilder {
     const ldrawColor = this.colors.codeAt(colorIndex);
     const { element, title } = piece ?? { element: part.id, title: part.title };
     const id = partItemId(part.id, ldrawColor);
-    const colorName = this.colorNames.get(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+    const colorName = this.colorName(ldrawColor);
     return [
       ROLE_SECTION[part.role],
       {

@@ -47,8 +47,8 @@ function sweepsOf(editor: Editor, windows: ReadonlyArray<CursorPick>) {
     const window = windows[aim];
     if (!window) throw new Error(`no window for aim ${aim}`);
     return studTops.lowestPlates(
-      search["scratch"].place(volumes, window),
-      search["volumes"],
+      search["held"](volumes, window).posed,
+      search["heldParts"],
       search["exempt"],
       search["placedConnectors"],
     );

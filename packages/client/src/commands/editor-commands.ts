@@ -4,6 +4,7 @@ import { reasonFor, type OutcomeStatus, type Reason, type Subject } from "@brr/s
 import type { GroundDirection, IEditorCamera } from "../camera/editor-camera.ts";
 import type { EditorSnapshot, IEditor, SelectKinds } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
+import { readOnlyReason } from "../edit/world-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { LatticeCell } from "../input/keyboard-aim.ts";
 import { playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
@@ -18,6 +19,7 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
+import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 export type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -71,6 +73,7 @@ export type EditorActionId =
   | "ungroup"
   | "undo"
   | "redo"
+  | "save"
   | NudgeId
   | CursorMoveId
   | "cursor-commit"
@@ -99,7 +102,14 @@ export type EditorActionId =
 
 export type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" | ShellModeCommandId;
+export type ImportCommandId = "import-model" | "import-layout";
+
+export type ShellCommandId =
+  | "show-shortcuts"
+  | "open-palette"
+  | "show-layers"
+  | ImportCommandId
+  | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
@@ -527,6 +537,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "save",
+    title: "Save in this browser",
+    group: "Edit",
+    keys: [{ key: "s", mod: true }],
+    keywords: "store keep autosave",
+  },
+  {
     id: "redo",
     title: "Redo",
     group: "Edit",
@@ -775,6 +792,20 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     whileTyping: true,
   },
   {
+    id: "import-model",
+    title: "Import a model file…",
+    group: "Edit",
+    keys: [{ key: "o", mod: true }],
+    keywords: "open upload ldraw ldr mpd studio io file my own moc bring add",
+  },
+  {
+    id: "import-layout",
+    title: "Import an LDraw file as a layout…",
+    group: "Edit",
+    keys: [],
+    keywords: "open upload ldraw ldr mpd submodels layout file",
+  },
+  {
     id: "show-shortcuts",
     title: "Keyboard shortcuts",
     group: "Help",
@@ -810,10 +841,11 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
       "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
   },
   { gesture: "Drag a selected model or track piece", action: "Move the selection" },
-  { gesture: "Right-drag", action: "Orbit (pan in 2D)" },
+  { gesture: "Right-drag, or drag the Orbit button", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
-  { gesture: "Wheel or pinch", action: "Zoom" },
-  { gesture: "Two-finger scroll", action: "Pan (Alt orbits)" },
+  { gesture: "Wheel, two-finger scroll or pinch", action: "Zoom toward what's under the pointer" },
+  { gesture: "Alt and scroll", action: "Orbit" },
+  { gesture: "Shift and scroll", action: "Pan (scroll pans instead when Scroll is set to Pan)" },
   { gesture: "Hold Alt (⌥ on a Mac)", action: "Toggle precise placement" },
   { gesture: "Double-click a track piece", action: "Select its run" },
   { gesture: "Shift-double-click a track piece", action: "Add joined track to selection" },
@@ -828,6 +860,7 @@ const NUDGE_SCREEN: Readonly<Record<NudgeId, readonly [number, number]>> = {
 };
 
 const PAN_STEP_PX = 120;
+const POINTER_SURFACE = new Float64Array(3);
 const ORBIT_STEP_PX = 52;
 
 const SPECS = new Map(COMMANDS.map((spec) => [spec.id, spec]));
@@ -872,6 +905,8 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-shortcuts":
     case "open-palette":
     case "show-layers":
+    case "import-model":
+    case "import-layout":
       return null;
     default: {
       const unhandled: never = id;
@@ -884,6 +919,8 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
   "open-palette",
   "show-layers",
+  "import-model",
+  "import-layout",
   "build-mode",
   "plan-mode",
   "play-mode",
@@ -891,6 +928,16 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
 
 export function isShellCommand(id: CommandId): id is ShellCommandId {
   return SHELL_COMMANDS.has(id);
+}
+
+export function isImportCommand(id: CommandId): id is ImportCommandId {
+  return id === "import-model" || id === "import-layout";
+}
+
+function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+  return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
 }
 
 export function isPlayCommand(id: CommandId): id is PlayCommandId {
@@ -973,7 +1020,8 @@ export function runsDuringPlay(id: CommandId): boolean {
     isPlayCommand(id) ||
     isShowcaseCommand(id) ||
     CAMERA_COMMANDS.has(id) ||
-    TOOL_COMMANDS.has(id)
+    TOOL_COMMANDS.has(id) ||
+    id === "save"
   );
 }
 
@@ -1108,30 +1156,42 @@ function selectionUnits(selection: EditorSnapshot["selection"]): number {
 }
 
 function selectionBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
   if (!snapshot.selection.movable) return refused(REASON.notMovable);
   if (snapshot.mode !== "select") return refused(REASON.notSelecting);
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
+function turnsRoundOnRails(snapshot: EditorSnapshot): boolean {
+  const selection = snapshot.selection;
+  const kind = selection?.primary.kind;
+  return (
+    selection?.members.length === 1 &&
+    (kind === "train" || kind === "vehicle") &&
+    snapshot.mode === "select" &&
+    snapshot.gesture === null
+  );
+}
+
 function editBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  return snapshot.readOnly ? refused(REASON.readOnly) : null;
+  return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
 }
 
 function trackDrawingBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.mode === "track" ? null : refused(REASON.notDrawingTrack);
 }
 
 function rotateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   const turnable =
     snapshot.mode === "place" ||
     (snapshot.mode === "table" &&
       (snapshot.armedTable !== null || snapshot.hoveredTable !== null)) ||
     snapshot.noteTool?.selected?.note.kind === "text" ||
     snapshot.selection?.movable === true ||
+    turnsRoundOnRails(snapshot) ||
     (snapshot.gesture !== null && snapshot.gesture.kind !== "box") ||
     snapshot.track?.held != null;
   if (turnable) return null;
@@ -1152,13 +1212,13 @@ function deleteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
       ? null
       : nothingToDo(REASON.noNoteSelected);
   }
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   if (snapshot.selection === null) return nothingToDo(REASON.nothingSelected);
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
 function throwSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   if (snapshot.mode !== "select") return refused(REASON.notSelecting);
   if (snapshot.gesture !== null) return refused(REASON.dragging);
   const switchSelected =
@@ -1169,7 +1229,7 @@ function throwSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 }
 
 function duplicateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.selection === null ? nothingToDo(REASON.nothingSelected) : null;
 }
 
@@ -1181,7 +1241,7 @@ function groupBlocker(snapshot: EditorSnapshot, grouping: boolean): CommandBlock
 }
 
 function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   if (snapshot.clipboard === 0) return nothingToDo(REASON.emptyClipboard);
   if (snapshot.mode !== "select") return refused(REASON.notSelecting);
   return snapshot.gesture === null ? null : refused(REASON.dragging);
@@ -1195,7 +1255,8 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.armedTable !== null ||
     snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
-    snapshot.noteTool?.selected != null;
+    snapshot.noteTool?.selected != null ||
+    snapshot.modelImport?.status === "importing";
   return cancellable ? null : nothingToDo(REASON.nothingToCancel);
 }
 
@@ -1208,7 +1269,7 @@ function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 }
 
 function heightBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.mode === "track" ? null : refused(REASON.heightWhileDrawing);
 }
 
@@ -1219,7 +1280,7 @@ function lowerTrackBlocker(snapshot: EditorSnapshot): CommandBlock | null {
 }
 
 function trackChoiceBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.readOnly) return refused(REASON.readOnly);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.track?.extend != null || snapshot.track?.held?.resizable === true
     ? null
     : refused(REASON.noTrackChoice);
@@ -1239,7 +1300,7 @@ function keyboardCursorCommits(snapshot: EditorSnapshot): boolean {
 function keyboardCursorBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.gesture !== null) return refused(REASON.dragging);
   if (snapshot.mode === "place" || snapshot.mode === "track") {
-    return snapshot.readOnly ? refused(REASON.readOnly) : null;
+    return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
   }
   return keyboardCursorApplies(snapshot) ? null : refused(REASON.notSelecting);
 }
@@ -1264,6 +1325,7 @@ export function commandBlocker(
 ): CommandBlock | null {
   if (showcase && !runsDuringShowcase(id)) return refused(REASON.showcasing);
   if (isShowcaseCommand(id)) return showcaseCommandBlocker(id, snapshot, showcase);
+  if (isImportCommand(id)) return importBlocker(snapshot);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
@@ -1287,12 +1349,12 @@ export function commandBlocker(
         ? null
         : refused(REASON.noHeldTrack);
     case "extend-left":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.track?.extend != null || armsAnEnd(snapshot)
         ? null
         : refused(REASON.noOpenEnd);
@@ -1346,25 +1408,28 @@ export function commandBlocker(
     case "focus":
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
-      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
     case "redo":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
+      return editBlocker(snapshot);
+    case "save":
+      if (snapshot.storageError !== null) return refused(REASON.storageUnavailable);
       return editBlocker(snapshot);
     case "centre":
       return snapshot.hover !== null ? null : refused(REASON.noHover);
     case "draw-track":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return defaultTrackTool(snapshot.trackTools) !== null ? null : refused(REASON.noTrackSystem);
     case "cycle-fill-grid":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.mode === "place" ? null : refused(REASON.nothingHeld);
     case "close-zone":
       return snapshot.noteTool?.draft === "polygon" ? null : nothingToDo(REASON.noZoneDraft);
     case "toggle-smart-track":
-      if (snapshot.readOnly) return refused(REASON.readOnly);
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.track !== null ? null : refused(REASON.noTrackSystem);
     case "raise-track":
     case "raise-track-brick":
@@ -1499,7 +1564,7 @@ export function runEditorAction(
   editor.dismissSelectionNotes();
   switch (id) {
     case "cancel":
-      editor.cancelGesture();
+      if (!editor.cancelImport()) editor.cancelGesture();
       return;
     case "select-tool": {
       if (editor.dropTrackEnd()) return;
@@ -1632,6 +1697,9 @@ export function runEditorAction(
     case "redo":
       editor.redo(eventTimeMs);
       return;
+    case "save":
+      void editor.saveWorld();
+      return;
     case "focus": {
       const selection = editor.snapshot().selection;
       if (selection) camera.focus(selection.box);
@@ -1644,6 +1712,10 @@ export function runEditorAction(
       camera.setMode(camera.snapshot().mode === "plan" ? "orbit" : "plan");
       return;
     case "centre": {
+      if (editor.surfaceAtPointer(POINTER_SURFACE)) {
+        camera.goTo(POINTER_SURFACE[0] ?? 0, POINTER_SURFACE[2] ?? 0, true);
+        return;
+      }
       const hover = editor.snapshot().hover;
       if (hover) camera.goTo(hover.x, hover.z, true);
       return;

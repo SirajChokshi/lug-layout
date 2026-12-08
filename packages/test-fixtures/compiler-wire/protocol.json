@@ -51,6 +51,8 @@
     "bake baked reply.lattice.phaseLayerStuds: number",
     "bake baked reply.lattice.phaseLayerY: number",
     "bake baked reply.lattice.phase[]: number",
+    "bake baked reply.lattice.seatOffset: array",
+    "bake baked reply.lattice.seatOffset[]: number",
     "bake baked reply.lattice: null",
     "bake baked reply.lattice: object",
     "bake baked reply.latticeIssue: string",
@@ -87,6 +89,8 @@
     "bake baked reply.vehicles[].bogies[].pivot: array",
     "bake baked reply.vehicles[].bogies[].pivot[]: number",
     "bake baked reply.vehicles[].bogies[]: object",
+    "bake baked reply.vehicles[].ends: array",
+    "bake baked reply.vehicles[].ends[]: number",
     "bake baked reply.vehicles[].fixedAxles: array",
     "bake baked reply.vehicles[].frontCoupler.bogie: null",
     "bake baked reply.vehicles[].frontCoupler.face: array",
@@ -149,6 +153,8 @@
     "bake request.request.keepParts: boolean",
     "bake request.request.omrAuthoringIdentification: boolean",
     "bake request.request.op: string",
+    "bake request.request.seatOffset: array",
+    "bake request.request.seatOffset[]: number",
     "bake request.request.shard.from: number",
     "bake request.request.shard.of: number",
     "bake request.request.shard.to: number",
@@ -659,6 +665,8 @@
     "readModel read reply.authoredIdentification: object",
     "readModel read reply.blobs.instanceColor: array",
     "readModel read reply.blobs.instanceColor[]: number",
+    "readModel read reply.blobs.instanceLsynth: array",
+    "readModel read reply.blobs.instanceLsynth[]: number",
     "readModel read reply.blobs.instancePart: array",
     "readModel read reply.blobs.instancePart[]: number",
     "readModel read reply.blobs.instanceSubmodel: array",
@@ -681,6 +689,10 @@
     "readModel read reply.looseGeometry[].section: string",
     "readModel read reply.looseGeometry[].triangles: number",
     "readModel read reply.looseGeometry[]: object",
+    "readModel read reply.lsynth: array",
+    "readModel read reply.lsynth[].color: number",
+    "readModel read reply.lsynth[].label: string",
+    "readModel read reply.lsynth[]: object",
     "readModel read reply.parts: array",
     "readModel read reply.parts[]: string",
     "readModel read reply.sections: array",
@@ -945,5 +957,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 4
+  "protocol": 7
 }

@@ -56,6 +56,7 @@ export {
   TrackRecordV1,
   WorldManifestV1,
   WorldShardV1,
+  rollingStockCount,
   worldShardV1,
   worldShardsV1,
 } from "./v1.ts";
@@ -88,6 +89,8 @@ export {
   LayerId,
   LayerRecordV2,
   LayerTableV2,
+  LeftOutListV2,
+  LeftOutPieceV2,
   LongText,
   OBSTACLE_KINDS,
   OPACITY_PERCENT_MAX,

@@ -46,9 +46,11 @@ export {
   type AppliedEdit,
   type AppliedGroupChange,
   type ConsistRef,
+  type ConsistRequest,
   type EditKind,
   type EditSummary,
   type EventChange,
+  type LeftOutChange,
   type HistoryStep,
   type LayerLocks,
   type PlanChange,
@@ -114,12 +116,18 @@ export {
 export {
   ConsistHandle,
   ConsistLayout,
+  consistMembers,
+  consistOf,
   consistPoseProblem,
+  memberTurned,
+  membersSwapped,
   sameCarrier,
+  turnedRound,
   type CarriedPieceRef,
   type CarrierPose,
   type ConsistAnchor,
   type ConsistPose,
+  type CoupledVehicle,
   type LaidPieceRef,
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
@@ -175,7 +183,6 @@ export {
   type VehicleGeometry,
 } from "./rail/running-gear.ts";
 export { pierCourses, type CourseStacks } from "./track/pier-courses.ts";
-export { sidesClosed, type SixteenthBox } from "./closed-sides.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export {
   INT8_MAX,
@@ -491,6 +498,7 @@ export {
 export {
   NO_OBSTACLE,
   OUTLINE_BOX_FLOATS,
+  ObstacleSkips,
   RUN_CROSSING,
   TrackClearance,
   footprintOutline,
@@ -678,6 +686,16 @@ export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./conn
 export { NO_PROPOSAL_SLOT, ProposalProgress } from "./connect/proposal-progress.ts";
 export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
+export {
+  KernelRestFaces,
+  REST_RESTS,
+  REST_TIPS,
+  REST_UNTOUCHED,
+  restWords,
+  type RestAnswer,
+  type RestModel,
+  type RestVerdict,
+} from "./connect/kernel-rest-faces.ts";
 export { KernelSparseConnectorFinder } from "./connect/kernel-sparse-connector-finder.ts";
 export {
   CANDIDATE_GAP,
@@ -698,6 +716,10 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  VOLUME_CELL_WORDS,
+  VOLUME_HIT_WORDS,
+  VOLUME_PAIR_WORDS,
+  type KernelVolumesShape,
   MAX_CANDIDATES,
   NO_ANCHOR,
   NO_TARGET,
@@ -724,6 +746,24 @@ export {
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
+export type { ClearedBlock } from "./track/stroke-router.ts";
+export {
+  LAID_TRACK_OWNER,
+  NO_EXCEPT,
+  NO_TRACK_INSTANCE,
+  NetworkMates,
+  TrackNetwork,
+  WORLD_NETWORK_FRAME,
+  latticeNetworkFrame,
+  memberEnds,
+  type NetworkEndRef,
+  type NetworkHeldEnd,
+  type NetworkMember,
+  type NetworkPieceEnd,
+  type NetworkWindow,
+  type TrackNetworkIndex,
+} from "./track/track-network.ts";
+export { KernelTrackNetwork } from "./track/kernel-track-network.ts";
 export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
@@ -760,6 +800,9 @@ export {
   type OwnerFilter,
   type OwnerSkip,
   type PairExcuse,
+  type PartOverlaps,
+  type PlacedPartIndex,
+  type PlacedPartVisitor,
   type VolumeHit,
 } from "./volume-index.ts";
 export {

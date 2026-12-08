@@ -7,8 +7,8 @@ import {
   type CellVolumes,
   type OwnerFilter,
   type PartOverlaps,
+  type PlacedPartIndex,
   type PlacedPartVisitor,
-  type VolumeIndex,
 } from "../volume-index.ts";
 import type { LatticePose } from "./candidate-poses.ts";
 import { AXIS_POS_Y, GENDER_MALE, VECTOR_FLOATS } from "./connector-table.ts";
@@ -71,7 +71,7 @@ export class StudTopLift implements PartOverlaps, PlacedPartVisitor {
 
   lowestPlates(
     held: CellVolumes,
-    bodies: VolumeIndex,
+    bodies: PlacedPartIndex,
     ignore: OwnerFilter,
     connectorsOf: ConnectorsOf,
   ): number {

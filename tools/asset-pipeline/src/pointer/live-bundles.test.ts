@@ -90,6 +90,7 @@ it("the bundle manifest's fields, its model entries' and its compiler's are exac
       "trackShapes",
       "tablePlane",
       "levelCrossing",
+      "pierCourses",
       "compiler",
       "connectors",
       "connectivity",
