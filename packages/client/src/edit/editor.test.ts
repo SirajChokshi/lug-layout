@@ -957,47 +957,94 @@ it("waits for the layout module's fetch before it opens the world, then opens it
   });
 }, 120_000);
 
-it("keeps waiting for a layout module whose fetch stalls, saying so, and opens the world once it arrives, never stopping on an error", async () => {
-  const layoutUrl = "/assets/brick-layout-stalled.wasm";
-  const STALLED_FOR_MS = 55_000;
-  const bytes = await engineModuleBytes("layout");
-  const stalls = 3;
+it.each([
+  ["stalls", "stall"],
+  ["fails on the network", "network"],
+  ["answers 503", "unavailable"],
+] as const)(
+  "keeps waiting for a layout module whose fetch %s, saying so, and opens the world once it arrives, never stopping on an error",
+  async (_, failure) => {
+    const layoutUrl = "/assets/brick-layout-unreachable.wasm";
+    const STALLED_FOR_MS = 55_000;
+    const UNAVAILABLE = 503;
+    const bytes = await engineModuleBytes("layout");
+    const failures = 3;
+    let fetches = 0;
+    const seen = new Set<string>();
+    const { editor } = await startEditor(
+      [PLACEABLE_SET],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(ENGINE_MODULE_SOURCES)
+          .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+        bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async (url: string) => {
+          fetches++;
+          if (fetches > failures) return new Response(bytes);
+          if (failure === "stall") throw new AssetStalledError(url, STALLED_FOR_MS);
+          if (failure === "network") throw new TypeError("Failed to fetch");
+          return new Response(null, { status: UNAVAILABLE });
+        });
+        const starting = bound.get(EDITOR);
+        starting.subscribe(() => {
+          const { status, startNotice } = starting.snapshot();
+          seen.add(`${status} ${startNotice ?? "none"}`);
+          if (startNotice === "engine-waiting") starting.retryStart();
+        });
+      },
+    );
+
+    expect({
+      fetches,
+      stoppedOnError: [...seen].some((state) => state.startsWith("error")),
+      saidItsWaiting: seen.has("loading engine-waiting"),
+      status: editor.snapshot().status,
+      layout: editor.snapshot().engine.layout.state,
+    }).toEqual({
+      fetches: failures + 1,
+      stoppedOnError: false,
+      saidItsWaiting: true,
+      status: "ready",
+      layout: "loaded",
+    });
+  },
+  120_000,
+);
+
+it("stops on a layout module its url doesn't serve, naming the answer, and says to reload", async () => {
+  const layoutUrl = "/assets/brick-layout-gone.wasm";
+  const NOT_FOUND = 404;
   let fetches = 0;
-  const seen = new Set<string>();
   const { editor } = await startEditor(
-    [PLACEABLE_SET],
+    [],
     new BundleDirectoryFetcher(),
     [],
     (bound) => {
       bound
         .rebind(ENGINE_MODULE_SOURCES)
         .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
-      bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async (url: string) => {
+      bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async () => {
         fetches++;
-        if (fetches <= stalls) throw new AssetStalledError(url, STALLED_FOR_MS);
-        return new Response(bytes);
-      });
-      const starting = bound.get(EDITOR);
-      starting.subscribe(() => {
-        const { status, startNotice } = starting.snapshot();
-        seen.add(`${status} ${startNotice ?? "none"}`);
-        if (startNotice === "engine-waiting") starting.retryStart();
+        return new Response(null, { status: NOT_FOUND });
       });
     },
+    false,
   );
+  const { title } = toolHints(editor.snapshot());
 
   expect({
     fetches,
-    stoppedOnError: [...seen].some((state) => state.startsWith("error")),
-    saidItsWaiting: seen.has("loading engine-waiting"),
     status: editor.snapshot().status,
-    layout: editor.snapshot().engine.layout.state,
+    startNotice: editor.snapshot().startNotice,
+    error: editor.snapshot().error,
+    title,
   }).toEqual({
-    fetches: stalls + 1,
-    stoppedOnError: false,
-    saidItsWaiting: true,
-    status: "ready",
-    layout: "loaded",
+    fetches: 1,
+    status: "error",
+    startNotice: "engine",
+    error: `the layout module at ${layoutUrl} answered 404`,
+    title: "The layout engine didn't load. Reload the page to try again.",
   });
 }, 120_000);
 
