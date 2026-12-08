@@ -72,6 +72,7 @@ import {
   VEHICLE_POSE_FLOATS,
   levelCrossings,
   type CrossingTrack,
+  type LatticePose,
   type RailNetwork,
   type RoadSurroundings,
   type LduRect,
@@ -201,7 +202,6 @@ import type {
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
-import type { ModelFileInput } from "./world-session.ts";
 import {
   ANNOTATION_SERVICE,
   BODY_INDEX,
@@ -215,6 +215,7 @@ import {
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
+  HOLE_PINS,
   INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
@@ -254,6 +255,7 @@ import type { IInputController, InputShell, PointerInput } from "../input/input-
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
@@ -273,10 +275,22 @@ import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
+import { FrozenTechnic } from "../connect/frozen-technic.ts";
+import { partBoxes } from "../connect/part-boxes.ts";
+import { FrozenVolumes } from "../connect/placeable-volumes.ts";
+import {
+  placementChoice,
+  SETTLED_AT_ONCE,
+  type IPlacementSearch,
+  type PlacementWindow,
+} from "../connect/placement-search.ts";
+import { StudSolids } from "../connect/stud-solids.ts";
+import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
+import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
   TRACK_PIECE_PREFIX,
@@ -673,8 +687,10 @@ async function startEditor(
   if (
     container.get(ENGINE_MODULE_SOURCES) === shippedEngine &&
     editor.snapshot().status === "ready"
-  )
+  ) {
     await layoutModuleSettled(editor);
+    if (!(fetcher instanceof HeldText)) await container.get(HOLE_PINS).start();
+  }
   const frame = async (): Promise<void> => {
     const callback = scheduled;
     if (!callback) throw new Error("no frame is scheduled");
@@ -6740,9 +6756,10 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
   const gaps = await leftOutGaps(saving);
   const reopenedGaps = await leftOutGaps(reopened);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
-  await vi.waitFor(() => expect(saving.editor.snapshot().world?.save).toBe("saved"));
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
   const undone = {
     placements: saving.editor.snapshot().placements,
     partsList: (
@@ -15155,6 +15172,10 @@ class GatedModelImporter implements IModelImporter {
   async warmCompiler(): Promise<void> {}
 
   private result: ImportResult | null = null;
+  private passing: {
+    readonly gated: ReadonlyArray<string>;
+    readonly others: IModelImporter;
+  } | null = null;
   private failure: Error | null = null;
   private open: () => void = () => undefined;
   private readonly opened = new Promise<void>((resolve) => {
@@ -15163,6 +15184,10 @@ class GatedModelImporter implements IModelImporter {
 
   serve(result: ImportResult): void {
     this.result = result;
+  }
+
+  passOthersTo(gated: ReadonlyArray<string>, others: IModelImporter): void {
+    this.passing = { gated, others };
   }
 
   release(): void {
@@ -15175,11 +15200,15 @@ class GatedModelImporter implements IModelImporter {
   }
 
   async importText(
-    _fileName: string,
-    _text: string,
-    _lod?: BundleLod,
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
+    const { passing } = this;
+    if (passing && !passing.gated.includes(fileName)) {
+      return passing.others.importText(fileName, text, lod, onPlaced);
+    }
     const { result } = this;
     if (!result?.bake) throw new Error("the gated importer was given no baked result");
     onPlaced?.(placementOf(result));
@@ -15378,17 +15407,24 @@ it("counts a kept, unplaced import once when a kit commit places it while its re
   expect({ before, whilePending }).toEqual({ before: 0, whilePending: 1 });
 }, 120_000);
 
+const CHECKING_FILE = "checking.mpd";
+const UNBUYABLE_PART_OF_SET = "3820";
+
 async function checkingImport(
   fetcher: IAssetFetcher = new BundleDirectoryFetcher(),
   served = PLACEABLE_SET,
   models: ReadonlyArray<string> = [],
   bringsRecords = false,
   glyph: Uint8Array | null = null,
+  gated: ReadonlyArray<string> = [CHECKING_FILE],
 ) {
   const importer = new GatedModelImporter();
-  const started = await startEditor(models, fetcher, [], (bound) =>
-    bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
-  );
+  const started = await startEditor(models, fetcher, [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    importer.passOthersTo(gated, new InThreadModelImporter(loader, records));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+  });
   const { container, editor } = started;
   const loader = container.get(PART_BUNDLE_LOADER);
   const record = await (isUserFileModel(served) ? fixtureBundleLoader() : loader).loadModelRecord(
@@ -15398,7 +15434,7 @@ async function checkingImport(
   const connectors = bringsRecords
     ? await Promise.all(record.parts.map((part) => loader.loadPartConnectors("standard", part.id)))
     : undefined;
-  importer.serve(importedRecord("checking.mpd", record, connectors, glyph));
+  importer.serve(importedRecord(CHECKING_FILE, record, connectors, glyph));
   const catalog = container.get(PLACEABLE_CATALOG);
   const importedPlaceable = () => {
     const item = editor.snapshot().modelImport?.item ?? null;
@@ -15410,7 +15446,7 @@ async function checkingImport(
 
 async function importChecking(editor: IEditor): Promise<string> {
   await editor.importModelFile({
-    name: "checking.mpd",
+    name: CHECKING_FILE,
     bytes: new TextEncoder().encode("0 checked while placed\n"),
   });
   return editor.snapshot().modelImport?.item ?? "";
@@ -15420,6 +15456,10 @@ it("says a file imported again while its studs are still checked is that same im
   const { editor, importer, container } = await checkingImport(
     new BundleDirectoryFetcher(),
     PLAIN_MODULE_MODEL,
+    [],
+    false,
+    null,
+    ["my-terrain.ldr", "my-terrain-copy.ldr"],
   );
   const outcomes = container.get(OUTCOMES);
   const terrain = new TextEncoder().encode("0 My terrain module\n");
@@ -15637,6 +15677,13 @@ const MY_PINLESS_MODULE = moduleFile("my-pinless-module.ldr", [
   "1 0 -310 -24 -120 0 0 1 0 1 0 -1 0 0 3700.dat",
   "1 0 -310 -24 120 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
+const MY_PINLESS_MODULE_HOLES_ALONG_SEAM = moduleFile("my-pinless-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 300 -24 120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 -300 -24 -120 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 -300 -24 120 1 0 0 0 1 0 0 0 1 3700.dat",
+]);
 
 const MY_PINNED_MODULE_AT = 320;
 const MY_MODULES_JOINED_AT = MY_PINNED_MODULE_AT + 32 * STUD;
@@ -15679,6 +15726,7 @@ it("joins a user's pinless module onto the pins of a user's pinned module that a
     editor.pointerMove(0, 0);
     const atClick = heldMates((await settledHover(editor, frame))?.placement);
     editor.click(0, 0, 0);
+    await pinImportsSettled(editor);
     return { pinless, atClick, poses: posesOf(editor) };
   };
 
@@ -15721,7 +15769,11 @@ const SEAM_ROW_Z = [320, 1600] as const;
 it("tallies, at each table seam, a user's own modules butted there, pinned across it, or joined by a user's own plate bridging it, which itself stands across the seam, and counts each seam again as the plate and the second pinned module are undone and redone", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const pinned = await importUserFile(editor, "my-pinned-module.ldr", MY_PINNED_MODULE);
   const bridge = await importUserFile(editor, "my-bridge-plate.ldr", MY_BRIDGE_PLATE);
   const planId = plans.createPlan({
@@ -15810,7 +15862,11 @@ const MY_TILED_EDGE_MODULE = moduleFile("my-tiled-edge-module.ldr", [
 it("joins a user's own modules at a table seam through laid 9V track only where one piece seats on both or two pieces joined at the seam seat one on each, never through a whole run whose middle piece lies on the modules' tiles, keeps them joined when one module is deleted and the delete undone under the track left alone, and counts them butted again on undo", async () => {
   const { editor, backend, container } = await startConnectingEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const tiled = await importUserFile(editor, "my-tiled-edge-module.ldr", MY_TILED_EDGE_MODULE);
   const planId = plans.createPlan({
     name: "Two rows of two tables",
@@ -16113,13 +16169,18 @@ it("aims a user's held platform at the sleeper level over the outer sleepers of 
 
 class HeldCrosswalkLoader extends ModelSubsetLoader {
   private readonly arrival = Promise.withResolvers<CatalogCrosswalk>();
+  private holding = false;
 
   constructor(private readonly palette: IPartBundleLoader) {
     super(palette, []);
   }
 
-  override loadCrosswalk(): Promise<CatalogCrosswalk> {
-    return this.arrival.promise;
+  hold(): void {
+    this.holding = true;
+  }
+
+  override loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
+    return this.holding ? this.arrival.promise : this.palette.loadCrosswalk(lod);
   }
 
   async delivery(lod: BundleLod): Promise<() => void> {
@@ -16137,6 +16198,7 @@ async function heldCrosswalkEditor() {
   });
   const loader = started.container.get(PART_BUNDLE_LOADER);
   if (!(loader instanceof HeldCrosswalkLoader)) throw new Error("the crosswalk isn't held");
+  loader.hold();
   return { ...started, loader };
 }
 
@@ -16145,7 +16207,11 @@ const OFF_THE_TABLES_Z = 1600;
 it("joins a user's own modules at a table seam through a 9V straight laid across it in the same plan-facts flush as the part crosswalk arrives, after their meetings were measured butted", async () => {
   const { editor, backend, container, loader } = await heldCrosswalkEditor();
   const plans = container.get(PLAN_SERVICE);
-  const pinless = await importUserFile(editor, "my-pinless-module.ldr", MY_PINLESS_MODULE);
+  const pinless = await importUserFile(
+    editor,
+    "my-pinless-module.ldr",
+    MY_PINLESS_MODULE_HOLES_ALONG_SEAM,
+  );
   const planId = plans.createPlan({
     name: "Two tables",
     roomWidthMm: 1000,
@@ -16378,19 +16444,19 @@ it("keeps the plan equal to today's recompute when the checked studs land, with 
 
 it("resolves clicks queued while the held item's tables load, over an import whose studs are being checked, exactly as clicks made once they have loaded, refusal included", async () => {
   const outcome = async (queued: boolean) => {
-    const gate = heldPartConnectivity("44336p01");
-    const { editor, backend } = await checkingImport(gate);
+    const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
+    const { editor, backend } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
     const item = await importChecking(editor);
-    await placer(editor, backend)(item, 0, 0);
+    await settledPlacer(editor, backend)(item, 0, 0);
     let atClick: EditorSnapshot["queuedPlacement"] = null;
     if (queued) {
-      placerNow(editor, backend)(ROAD_PLATE, 0, 0);
+      placerNow(editor, backend)(SET, 0, 0);
       atClick = editor.snapshot().queuedPlacement;
       gate.open();
       await settledChoice(editor);
     } else {
       gate.open();
-      await placer(editor, backend)(ROAD_PLATE, 0, 0);
+      await placer(editor, backend)(SET, 0, 0);
     }
     await placer(editor, backend)(BASEPLATE, OPEN_TABLE_X, 0);
     const { placements, refusedClicks, lastRefusal, studChecks, queuedPlacement } =
@@ -16411,7 +16477,7 @@ it("resolves clicks queued while the held item's tables load, over an import who
   const [queued, direct] = [await outcome(true), await outcome(false)];
 
   expect(queued).toEqual({
-    atClick: expect.objectContaining({ item: ROAD_PLATE }),
+    atClick: expect.objectContaining({ item: SET }),
     settled: direct.settled,
   });
   expect(queued.settled).toMatchObject({
@@ -16487,6 +16553,7 @@ it("decides assist over an import whose studs are being checked from its connect
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
   const republished = hoverOutcome((await settledHover(editor, frame))?.placement);
   const moved = await hover();
+  await pinImportsSettled(editor);
 
   expect(pending).toEqual({ studChecks: 1, offersStuds: false });
   expect(offersStuds()).toBe(true);
@@ -16498,12 +16565,12 @@ it("decides assist over an import whose studs are being checked from its connect
 }, 120_000);
 
 it("keeps a click queued while the held item's tables load through another import's studs landing, then places it", async () => {
-  const gate = heldPartConnectivity("3811");
-  const { editor, backend, importer } = await checkingImport(gate);
+  const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
+  const { editor, backend, importer } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
   const item = await importChecking(editor);
-  await placer(editor, backend)(item, 0, 0);
+  await settledPlacer(editor, backend)(item, 0, 0);
 
-  placerNow(editor, backend)(BASEPLATE, 2_560, 0);
+  placerNow(editor, backend)(SET, 2_560, 0);
   importer.release();
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
   const afterLanding = editor.snapshot().queuedPlacement;
@@ -16511,8 +16578,8 @@ it("keeps a click queued while the held item's tables load through another impor
   await settledChoice(editor);
 
   expect({ afterLanding, placed: posesOf(editor) }).toEqual({
-    afterLanding: { item: BASEPLATE, x: 2_560, z: 0, rot: 0 },
-    placed: expect.arrayContaining([`${BASEPLATE} 2560,0 y0`]),
+    afterLanding: { item: SET, x: 2_560, z: 0, rot: 0 },
+    placed: expect.arrayContaining([`${SET} 2560,0 y0`]),
   });
   expect(editor.snapshot().placements).toBe(2);
 }, 120_000);
@@ -17542,7 +17609,693 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
   });
 }, 120_000);
 
-it("counts my MILS straight modules joined at the seam their pins cross, and butted at the seam along their pinless side", async () => {
+function startPinEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+  });
+}
+
+const PIN_HOLE_MODULE = "pin-hole-module.ldr";
+const PIN_HOLE_MODULE_TEXT = [
+  "0 Module with empty Technic holes at two edges",
+  `0 Name: ${PIN_HOLE_MODULE}`,
+  "0 Author: Brick Railroad tests",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "",
+].join("\n");
+
+function pinHint(editor: IEditor, frame: () => Promise<void>) {
+  return vi.waitFor(
+    async () => {
+      await settledHover(editor, frame);
+      const hint = shownHint(editor.snapshot()).detail ?? "";
+      expect(hint).toMatch(/Adds \d+ × .+ to join /u);
+      return hint;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
+
+async function topRankedPins(container: Container, item: string, pose: LatticePose) {
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), item);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const tops = container
+    .get(HOLE_PINS)
+    .pairs(model, pose)
+    .map((pair) => pair.choices[0]?.pin ?? null);
+  const [top] = tops;
+  if (!top || tops.some((pin) => pin?.part !== top.part)) {
+    throw new Error(
+      `the lined-up holes don't share one top-ranked buyable part: ${JSON.stringify(tops)}`,
+    );
+  }
+  return { pin: top, holes: tops.length };
+}
+
+function literally(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
+
+function partLine(part: string, title: string): RegExp {
+  return new RegExp(`^${literally(`${part.replace("ldraw:", "")} ${title}`)}, `, "u");
+}
+
+const SEARCHED_PLACEMENT_IDS = 64;
+const EVERY_SLICE_OVERDUE = 0;
+
+function onlyPlacement(search: IPlacementSearch): number {
+  const [only, ...others] = Array.from({ length: SEARCHED_PLACEMENT_IDS }, (_, id) => id).filter(
+    (id) => search.has(id),
+  );
+  if (only === undefined || others.length > 0) {
+    throw new Error("the search should hold exactly the one placed module");
+  }
+  return only;
+}
+
+function searchVerdict(choice: ReturnType<typeof placementChoice>) {
+  return {
+    pose: [choice.x, choice.z, choice.yPlates, choice.rot],
+    votes: choice.votes,
+    accepted: choice.accepted,
+  };
+}
+
+async function heldSearchInputs(container: Container, item: string) {
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const placeable = await loadCatalogItem(catalog, item);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const parts = catalog.parts();
+  const boxes = partBoxes(placeable.partBoxes);
+  return {
+    model,
+    volumes: FrozenVolumes.ofPlaceable(placeable),
+    boxes,
+    technic: FrozenTechnic.ofParts(
+      parts.map((part) => part.technic),
+      placeable.partTransforms,
+      boxes.boxes,
+    ),
+    studs: StudSolids.of({
+      instances: placeable.partTransforms,
+      parts,
+      tables: loaded.tables,
+      primitiveBoxes: catalog.studPrimitiveBoxes(),
+      model,
+    }),
+  };
+}
+
+const HELD_QUERY_ID = 2 ** 30 - 1;
+
+it("the hole world takes a placed copy of my own module at every id below the one its held queries use, so a held module beside it still joins it, and refuses that id and any id that isn't a whole number below it rather than let a held module skip the copy as its own old self", async () => {
+  const { editor, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const holes = container.get(HOLE_PINS);
+  await holes.start();
+  const { model } = await heldSearchInputs(container, module);
+  const origin = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
+  const joinsBesideCopyAt = (id: number) => {
+    holes.insert(id, model, origin);
+    const joins = holes.count(model, beside, null);
+    holes.remove(id);
+    return joins;
+  };
+  const refused = (id: number) => {
+    try {
+      holes.insert(id, model, origin);
+    } catch (error) {
+      return error instanceof RangeError;
+    }
+    holes.remove(id);
+    return false;
+  };
+
+  expect({
+    joinsAtTheLargestId: joinsBesideCopyAt(HELD_QUERY_ID - 1),
+    joinsAtTheSmallestId: joinsBesideCopyAt(0),
+    refused: [HELD_QUERY_ID, 2 ** 32 - 1, 2 ** 32, -1, 0.5].map(refused),
+  }).toEqual({
+    joinsAtTheLargestId: 6,
+    joinsAtTheSmallestId: 6,
+    refused: [true, true, true, true, true],
+  });
+});
+
+it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
+  const { editor, backend, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  const search = container.get(PLACEMENT_SEARCH);
+  await container.get(HOLE_PINS).start();
+  const neighbour = onlyPlacement(search);
+  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
+  const verdictBeside = () => {
+    const choice = placementChoice();
+    search.check(model, volumes, boxes, technic, studs, beside, RESTS_ON_TABLE_Y_PLATES, choice);
+    return searchVerdict(choice);
+  };
+  const before = verdictBeside();
+  const during = search.withdrawn(new Set([neighbour]), verdictBeside);
+  const after = verdictBeside();
+  const thrown = (() => {
+    try {
+      return search.withdrawn(new Set([neighbour]), () => {
+        verdictBeside();
+        throw new RangeError("the plan check stopped");
+      });
+    } catch (error) {
+      return error instanceof RangeError ? error.message : String(error);
+    }
+  })();
+  const afterThrow = verdictBeside();
+
+  expect({ before, during, after, thrown, afterThrow }).toEqual({
+    before: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
+    during: { pose: [640, 0, 0, 0], votes: 0, accepted: true },
+    after: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
+    thrown: "the plan check stopped",
+    afterThrow: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
+  });
+});
+
+it("a sliced assist search with hole snapping on settles where the whole search does, when a plan check withdraws the module whose holes line up between its slices and asks the hole world about it", async () => {
+  const { editor, backend, container } = await startPinEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  await placer(editor, backend)(module, 0, 0);
+  const search = container.get(PLACEMENT_SEARCH);
+  await container.get(HOLE_PINS).start();
+  const neighbour = onlyPlacement(search);
+  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const turnedToFace = 2;
+  const cells = 3;
+  const beside = { x: -640, z: 0, yPlates: 0, rot: turnedToFace };
+  const at: PlacementWindow = {
+    ...beside,
+    x: beside.x - 2 * STUD_LDU,
+    cells,
+    plates: 1,
+    turns: 1,
+    radiusLdu: cells * STUD_LDU,
+    firstTurn: 0,
+  };
+  const whole = placementChoice();
+  search.search(model, volumes, boxes, technic, studs, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
+  const sliced = placementChoice();
+  const checked = placementChoice();
+  const withdrawnBridges: number[] = [];
+  const ticket = search.begin(
+    model,
+    volumes,
+    boxes,
+    technic,
+    studs,
+    at,
+    RESTS_ON_TABLE_Y_PLATES,
+    null,
+    sliced,
+  );
+  let slices = 1;
+  if (ticket !== SETTLED_AT_ONCE) {
+    while (search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
+      search.withdrawn(new Set([neighbour]), () => {
+        search.check(
+          model,
+          volumes,
+          boxes,
+          technic,
+          studs,
+          beside,
+          RESTS_ON_TABLE_Y_PLATES,
+          checked,
+        );
+        withdrawnBridges.push(checked.votes);
+      });
+      slices++;
+    }
+  }
+
+  expect({
+    whole: searchVerdict(whole),
+    sliced: searchVerdict(sliced),
+    slicedMoreThanOnce: slices > 1,
+    votesWhileWithdrawn: [...new Set(withdrawnBridges)],
+  }).toEqual({
+    whole: {
+      pose: [beside.x, beside.z, beside.yPlates, beside.rot],
+      votes: expect.any(Number),
+      accepted: true,
+    },
+    sliced: searchVerdict(whole),
+    slicedMoreThanOnce: true,
+    votesWhileWithdrawn: [0],
+  });
+  expect(whole.votes).toBeGreaterThan(0);
+});
+
+it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, module, pose);
+  editor.setPlacementMode("precise");
+  backend.aim(640, 60);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const offTheHoles = shownHint(editor.snapshot()).detail;
+  editor.setPlacementMode("assist");
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await pinHint(editor, frame);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const placed = groupedPoses(editor);
+  const undoDepth = editor.snapshot().history.undoDepth;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  editor.undo(0);
+  const undone = groupedPoses(editor);
+  editor.redo(0);
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  const firstDeleted = { poses: groupedPoses(editor), refusal: editor.snapshot().lastRefusal };
+  selectAt(editor, backend, 640, 0);
+  editor.deleteSelection(0);
+
+  const pin = placed.find((line) => !line.startsWith(module))?.split(" ")[0] ?? "";
+  expect({
+    offTheHoles,
+    hint,
+    pose,
+    placed,
+    undoDepth,
+    parts: shoppingLines(bom.shopping?.asParts),
+    undone,
+    firstDeleted,
+    allDeleted: groupedPoses(editor),
+  }).toEqual({
+    offTheHoles: `Precise · 0° · ${GROWS_THE_TABLE}`,
+    hint: `Magnetic · 0° · Snapped 1 stud to mate · Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE} · ${GROWS_THE_TABLE}`,
+    pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
+    placed: [
+      `${module} 0,0 in none`,
+      `${module} 640,0 in 0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
+    ].toSorted(),
+    undoDepth: 2,
+    parts: [
+      ["models", [[PIN_HOLE_MODULE, 2, 5]]],
+      ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 6, 1]]],
+    ],
+    undone: [`${module} 0,0 in none`],
+    firstDeleted: {
+      poses: [`${module} 640,0 in 0`, ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`)].toSorted(),
+      refusal: null,
+    },
+    allDeleted: [],
+  });
+}, 120_000);
+
+const TWO_ROW_HOLE_MODULE = "two-row-hole-module.ldr";
+const ONE_ROW_HOLE_MODULE = "one-row-hole-module.ldr";
+const SMOOTH_STEP = "smooth-step.ldr";
+
+function edgeRow(
+  part: string,
+  edgeX: number,
+  y: number,
+  zs: ReadonlyArray<number>,
+): ReadonlyArray<string> {
+  return zs.map((z) => `1 0 ${edgeX} ${y} ${z} 0 0 1 0 1 0 -1 0 0 ${part}`);
+}
+
+function userModule(name: string, title: string, lines: ReadonlyArray<string>): Uint8Array {
+  return new TextEncoder().encode(
+    [`0 ${title}`, `0 Name: ${name}`, "0 Author: Brick Railroad tests", ...lines, ""].join("\n"),
+  );
+}
+
+const TWO_ROW_HOLE_MODULE_BYTES = userModule(
+  TWO_ROW_HOLE_MODULE,
+  "Module with empty Technic holes two bricks apart and a brick sticking out at one edge",
+  [
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+    ...edgeRow("3701.dat", -310, -24, [-40, 40]),
+    ...edgeRow("3010.dat", -310, -48, [-40, 40]),
+    ...edgeRow("3701.dat", -310, -72, [-40, 40]),
+    ...edgeRow("3004.dat", -330, -28, [-120]),
+  ],
+);
+
+const ONE_ROW_HOLE_MODULE_BYTES = userModule(
+  ONE_ROW_HOLE_MODULE,
+  "Module with one long row of empty Technic holes at one edge",
+  ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat", ...edgeRow("3701.dat", 310, -24, [-120, -40, 40, 120])],
+);
+
+const SMOOTH_STEP_BYTES = userModule(SMOOTH_STEP, "Step two bricks tall with a smooth top", [
+  "1 71 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat",
+  "1 71 0 -32 0 1 0 0 0 1 0 0 0 1 3022.dat",
+  "1 71 0 -40 0 1 0 0 0 1 0 0 0 1 3022.dat",
+  "1 71 0 -48 0 1 0 0 0 1 0 0 0 1 3068b.dat",
+]);
+
+async function settledPins(editor: IEditor, frame: () => Promise<void>) {
+  return vi.waitFor(
+    async () => {
+      const hover = await settledHover(editor, frame);
+      expect(hover?.placement?.bridges.some((bridge) => bridge.waiting)).toBe(false);
+      return hover;
+    },
+    { timeout: 30_000 },
+  );
+}
+
+async function pinImportsSettled(editor: IEditor): Promise<void> {
+  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
+}
+
+it("places a baseplate at once while the layout module is still loading, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
+  const first = await startPinEditor();
+  const module = await importUserFile(
+    first.editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(first.editor, first.backend)(module, 0, 0);
+  const { bytes } = await first.editor.exportWorld();
+  const arrival = Promise.withResolvers<LayoutKernel>();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
+    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+  });
+  const opened = await editor.importWorld(bytes);
+  const clickedWhileLoading = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    return { queued: editor.snapshot().queuedPlacement !== null, placed: groupedPoses(editor) };
+  };
+  const baseplate = await clickedWhileLoading(BASEPLATE, 0, 1280);
+  const holed = await clickedWhileLoading(module, 660, 0);
+  arrival.resolve(await new TestLayoutKernelLoader().load());
+  await queueSettled(editor);
+  const placed = groupedPoses(editor);
+
+  const pin =
+    placed.find((line) => !line.startsWith(module) && !line.startsWith(BASEPLATE))?.split(" ")[0] ??
+    "";
+  const reopened = [`${BASEPLATE} 0,1280 in none`, `${module} 0,0 in none`].toSorted();
+  expect({ opened, baseplate, holed, placed }).toEqual({
+    opened: true,
+    baseplate: { queued: false, placed: reopened },
+    holed: { queued: true, placed: reopened },
+    placed: [
+      ...reopened,
+      `${module} 640,0 in 0`,
+      ...PIN_COLUMNS.map((z) => `${pin} 320,${z} in 0`),
+    ].toSorted(),
+  });
+});
+
+it("assist never lifts or moves a held module to a pose that stands only on the pins its own click would add: it snaps to a pose that stands within reach, or gives precise's verdict, while a pose the pointer reaches itself keeps those pins and is held, as the plan measures it once they're placed", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const twoRows = await importUserFile(editor, TWO_ROW_HOLE_MODULE, TWO_ROW_HOLE_MODULE_BYTES);
+  const oneRow = await importUserFile(editor, ONE_ROW_HOLE_MODULE, ONE_ROW_HOLE_MODULE_BYTES);
+  const step = await importUserFile(editor, SMOOTH_STEP, SMOOTH_STEP_BYTES);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(twoRows, 0, 0);
+  await container.get(HOLE_PINS).start();
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 640, maxZ: 640 });
+  const flushX = -640;
+  const hovered = async (mode: PlacementMode, z: number) => {
+    await chosen(editor, oneRow);
+    editor.setPlacementMode(mode);
+    backend.aim(flushX, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledPins(editor, frame);
+    const placement = hover?.placement;
+    return {
+      pose: placement?.pose,
+      accepted: placement?.accepted,
+      pins: (placement?.bridges ?? []).map((bridge) => bridge.holes),
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const both = async (z: number) => ({
+    assist: await hovered("assist", z),
+    precise: await hovered("precise", z),
+  });
+  const withinReach = await both(0);
+  const reach = editor.snapshot().hover?.placement?.assistNeighbourhood.ldu;
+  const beyondReach = await both(3 * STUD_LDU);
+
+  editor.setPlacementMode("precise");
+  await place(step, flushX, 0);
+  const onStep = await both(0);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const unsupported = plans
+    .issues(planId)
+    .filter((issue) => issue.rule === "unsupported")
+    .map((issue) => issue.message);
+  const placed = posesOf(editor);
+  const pinItem =
+    placed.find((line) => !line.startsWith(oneRow) && !line.startsWith(twoRows))?.split(" ")[0] ??
+    "";
+
+  const overlap = `${ONE_ROW_HOLE_MODULE} overlaps Brick 1 x 2 in ${TWO_ROW_HOLE_MODULE}`;
+  const refusedAt = (z: number, pins: number) => ({
+    pose: { x: flushX, z, yPlates: 0, rot: 0 },
+    accepted: false,
+    pins: [pins],
+    refusal: overlap,
+  });
+  const onStepVerdict = {
+    pose: { x: flushX, z: 0, yPlates: 6, rot: 0 },
+    accepted: true,
+    pins: [6],
+    refusal: null,
+  };
+  expect({ reach, withinReach, beyondReach, onStep, unsupported }).toEqual({
+    reach: 3 * STUD_LDU,
+    withinReach: {
+      assist: {
+        pose: { x: flushX, z: -3 * STUD_LDU, yPlates: 0, rot: 0 },
+        accepted: true,
+        pins: [4],
+        refusal: null,
+      },
+      precise: refusedAt(0, 6),
+    },
+    beyondReach: { assist: refusedAt(3 * STUD_LDU, 4), precise: refusedAt(3 * STUD_LDU, 4) },
+    onStep: { assist: onStepVerdict, precise: onStepVerdict },
+    unsupported: [],
+  });
+  const isPin = (line: string) => line.startsWith(pinItem);
+  expect({
+    models: placed.filter((line) => !isPin(line)),
+    pinsAt: placed
+      .filter(isPin)
+      .map((line) => line.split(" ")[1])
+      .toSorted(),
+  }).toEqual({
+    models: [`${twoRows} 0,0 y0`, `${oneRow} ${flushX},0 y6`].toSorted(),
+    pinsAt: [-60, -40, -20, 20, 40, 60].map((z) => `-320,${z}`).toSorted(),
+  });
+}, 180_000);
+
+it("my own track module turned so its empty Technic holes face a placed copy's empty holes snaps flush and the click adds the pins that fit, leaving its own pins where they are", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await milsModule(editor, MY_MILS_STRAIGHT);
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const before = editor.snapshot().placements;
+  await chosen(editor, module);
+  editor.rotate(0, 1);
+  editor.rotate(0, 1);
+  backend.aim(-680, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, module, pose);
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  const pins = groupedPoses(editor)
+    .filter((line) => !line.startsWith(module))
+    .map((line) => line.split(" ").slice(1).join(" "));
+
+  expect({
+    hint,
+    pose,
+    added: editor.snapshot().placements - before,
+    pins,
+    loose: shoppingLines(bom.shopping?.asParts)?.find(([kind]) => kind === "parts"),
+  }).toEqual({
+    hint: `Magnetic · 180° · Snapped 2 studs to mate · Adds ${top.holes} × ${top.pin.title} to join ${MY_MILS_STRAIGHT} · track joins at 0 of 2 ends · ${GROWS_THE_TABLE}`,
+    loose: ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 6, 1]]],
+    pose: { x: -640, z: 0, yPlates: 0, rot: 2 },
+    added: 7,
+    pins: PIN_COLUMNS.map((z) => `-320,${z} in 0`).toSorted(),
+  });
+}, 120_000);
+
+it("constructs no typed array once warm while my own module with empty Technic holes, held with the pins plugin live, counts the hole world's fresh cells pointer move by pointer move", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  await container.get(HOLE_PINS).start();
+  await chosen(editor, module);
+  const sweep = async (fromX: number, z: number) => {
+    let offered = 0;
+    for (let x = fromX; x <= fromX + 22 * STUD_LDU; x += STUD_LDU) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const hover = await settledPins(editor, frame);
+      if (hover?.placement?.bridges.some((bridge) => bridge.pin !== null)) offered++;
+    }
+    return offered;
+  };
+  const besideTheCopy = await sweep(560, -2 * STUD_LDU);
+  const beyondItsHoles = 1_600;
+  await sweep(beyondItsHoles, 0);
+  const constructed = await typedArraysConstructedDuring(async () => {
+    await sweep(beyondItsHoles, 4 * STUD_LDU);
+  });
+
+  expect({ constructed, pinsOfferedBesideTheCopy: besideTheCopy > 0 }).toEqual({
+    constructed: 0,
+    pinsOfferedBesideTheCopy: true,
+  });
+}, 240_000);
+
+const PIN_IMPORT_FAILURE = "the pin's import stopped";
+const GENERATED_PIN_FILE = / turned \d+ at .+\.ldr$/u;
+
+function pinImportsThrowAfter(session: IWorldSession, released: Promise<void>): IWorldSession {
+  return new Proxy(session, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      if (property !== "addModelFile") return value.bind(target);
+      return async (file: ModelFileInput, notice: ModelImportNotice) => {
+        if (!GENERATED_PIN_FILE.test(file.name)) return value.call(target, file, notice);
+        await released;
+        throw new Error(PIN_IMPORT_FAILURE);
+      };
+    },
+  });
+}
+
+it("a click queued while the parts for my own module's lined-up empty holes are still being added settles once their import throws: the module places once without the parts that couldn't be added, the notice names the part and why, and the holes then read as no pin fitting rather than still finding pins", async () => {
+  const released = Promise.withResolvers<void>();
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+      bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+      const session = bound.get(WORLD_SESSION);
+      bound.rebind(WORLD_SESSION).toConstantValue(pinImportsThrowAfter(session, released.promise));
+    },
+  );
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await container.get(HOLE_PINS).start();
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const pending = shownHint(editor.snapshot()).detail;
+  editor.click(0, 0, 0);
+  const queued = editor.snapshot().queuedPlacement !== null;
+  released.resolve();
+  await vi.waitFor(() => expect(editor.snapshot().queuedPlacement).toBeNull(), {
+    timeout: 30_000,
+  });
+  const placed = groupedPoses(editor);
+  const { refusedClicks, catalogError } = editor.snapshot();
+  editor.undo(0);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await settledPins(editor, frame);
+
+  expect({
+    pending,
+    queued,
+    placed,
+    refusedClicks,
+    catalogError,
+    afterwards: shownHint(editor.snapshot()).detail,
+  }).toEqual({
+    pending: `Magnetic · 0° · Finding pins to join ${PIN_HOLE_MODULE} · ${GROWS_THE_TABLE}`,
+    queued: true,
+    placed: [`${module} 0,0 in none`, `${module} 640,0 in none`],
+    refusedClicks: 0,
+    catalogError: expect.stringMatching(
+      new RegExp(`^\\S.* can't be added: ${PIN_IMPORT_FAILURE}$`, "u"),
+    ),
+    afterwards: `Magnetic · 0° · Pin holes line up with ${PIN_HOLE_MODULE}, but no pin fits · ${GROWS_THE_TABLE}`,
+  });
+}, 120_000);
+
+it("counts my MILS straight modules joined at the seam their pins cross, and joined at the seam along their pinless side by the pins the click adds where their empty holes line up", async () => {
   const { editor, backend, container } = await startMilsEditor();
   const plans = container.get(PLAN_SERVICE);
   const straight = await milsModule(editor, MY_MILS_STRAIGHT);
@@ -17562,15 +18315,34 @@ it("counts my MILS straight modules joined at the seam their pins cross, and but
       });
     }
   }
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(straight, 320, 320);
   await place(straight, 960, 320);
   await place(straight, 320, 960);
   await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
 
-  expect({ poses: posesOf(editor), seams: plans.seamTally(planId) }).toEqual({
-    poses: [`${straight} 320,320 y0`, `${straight} 320,960 y0`, `${straight} 960,320 y0`],
-    seams: { joined: 1, butted: 1 },
+  const poses = posesOf(editor);
+  const modules = poses.filter((pose) => pose.startsWith(`${straight} `));
+  const pinsAt = poses
+    .filter((pose) => !pose.startsWith(`${straight} `))
+    .map((pose) => pose.split(" ")[1])
+    .toSorted();
+
+  expect({ modules, pinsAt, seams: plans.seamTally(planId) }).toEqual({
+    modules: [`${straight} 320,320 y0`, `${straight} 320,960 y0`, `${straight} 960,320 y0`],
+    pinsAt: [
+      "100,640",
+      "540,640",
+      "560,640",
+      "580,640",
+      "60,640",
+      "640,100",
+      "640,540",
+      "640,580",
+      "640,60",
+      "80,640",
+    ],
+    seams: { joined: 2, butted: 0 },
   });
 }, 120_000);
 
@@ -17698,26 +18470,33 @@ it.each([
 );
 
 const MY_MILS_PLAIN = "my-mils-plain.ldr";
+const MY_MILS_UNPINNED = "my-mils-unpinned.ldr";
 const MODULE_LDU = 32 * STUD;
 const TRACK_PIECE_LINE = /74746\.dat\s*$/u;
+const PIN_LINE = /2780\.dat\s*$/u;
 
-async function milsModuleWithoutTrack(editor: IEditor): Promise<string> {
+async function milsStraightWithout(
+  editor: IEditor,
+  name: string,
+  dropped: RegExp,
+): Promise<string> {
   const straight = await readFile(new URL(MY_MILS_STRAIGHT, milsRoot), "utf8");
-  const plain = straight
+  const kept = straight
     .split("\n")
-    .filter((line) => !TRACK_PIECE_LINE.test(line))
+    .filter((line) => !dropped.test(line))
     .join("\n");
+  if (kept === straight) throw new Error(`${MY_MILS_STRAIGHT} has no line matching ${dropped}`);
   return importUserFile(
     editor,
-    declareOutsideParts(MY_MILS_PLAIN, [MILS_DECK_PLATE]),
-    new TextEncoder().encode(plain),
+    declareOutsideParts(name, MILS_OUTSIDE_PARTS[MY_MILS_STRAIGHT] ?? []),
+    new TextEncoder().encode(kept),
   );
 }
 
 it("says how many of a held module's track ends join, from the same exact test laying them uses: my own MILS straight held flush beside a placed one joins 1 of its 2 ends, which laying it bears out, and pinned to my own MILS module without track joins none", async () => {
   const { editor, backend, frame } = await startMilsEditor();
   const module = await milsModule(editor, MY_MILS_STRAIGHT);
-  const plain = await milsModuleWithoutTrack(editor);
+  const plain = await milsStraightWithout(editor, MY_MILS_PLAIN, TRACK_PIECE_LINE);
   const place = placer(editor, backend);
   await place(module, 0, 0);
   const endsAlone = editor.dump().trackEnds.length;
@@ -17725,7 +18504,7 @@ it("says how many of a held module's track ends join, from the same exact test l
     await chosen(editor, module);
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    const pose = (await settledHover(editor, frame))?.placement?.pose;
+    const pose = (await settledPins(editor, frame))?.placement?.pose;
     return { at: [pose?.x, pose?.z], hint: shownHint(editor.snapshot()).detail };
   };
 
@@ -17739,14 +18518,43 @@ it("says how many of a held module's track ends join, from the same exact test l
     flush: {
       at: [MODULE_LDU, 0],
       hint: expect.stringMatching(
-        /2 pins go in · track joins at 1 of 2 ends · Past the table's edge: the table grows to take it$/u,
+        new RegExp(
+          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_STRAIGHT)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+          "u",
+        ),
       ),
     },
     besidePlain: {
       at: [MODULE_LDU, 2 * MODULE_LDU],
-      hint: expect.stringMatching(/2 pins go in · track joins at 0 of 2 ends$/u),
+      hint: expect.stringMatching(
+        new RegExp(
+          `2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_PLAIN)} · track joins at 0 of 2 ends$`,
+          "u",
+        ),
+      ),
     },
     ends: [2, 2],
+  });
+}, 120_000);
+
+it("my own MILS straight without its pins, held flush beside a placed copy so its empty Technic holes face the copy's and its track meets the copy's, says both what its click adds to join the copy and how many of its track ends join", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const unpinned = await milsStraightWithout(editor, MY_MILS_UNPINNED, PIN_LINE);
+  await placer(editor, backend)(unpinned, 0, 0);
+  await chosen(editor, unpinned);
+  backend.aim(MODULE_LDU, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+
+  expect({ pose, hint }).toEqual({
+    pose: { x: MODULE_LDU, z: 0, yPlates: 0, rot: 0 },
+    hint: expect.stringMatching(
+      new RegExp(
+        `^Magnetic · 0° · Adds ${PIN_COLUMNS.length} × .+ to join ${literally(MY_MILS_UNPINNED)} · track joins at 1 of 2 ends · ${literally(GROWS_THE_TABLE)}$`,
+        "u",
+      ),
+    ),
   });
 }, 120_000);
 
@@ -18411,7 +19219,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
   ] as const) {
     plans.addTable(planId, { name, rect: { x, z: 512, width, depth: 1024 }, heightMm: 750 });
   }
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   const seamMoves = async () => {
     await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
     return plans
@@ -18426,7 +19234,7 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     await chosen(editor, neighbour);
     backend.aim(640, 0);
     editor.pointerMove(0, 0);
-    await settledHover(editor, frame);
+    await settledPins(editor, frame);
     const held = shownHint(editor.snapshot()).detail;
     await place(neighbour, 640, 0);
     pinned.push({ held, placed: posesOf(editor).length, moves: await seamMoves() });
@@ -18440,8 +19248,13 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
     alone: [move],
     pinned: [
       {
-        held: "Magnetic · 0° · 2 pin holes on my-mils-corner.ldr line up flush, 2 pins go in · track joins at 1 of 2 ends",
-        placed: 2,
+        held: expect.stringMatching(
+          new RegExp(
+            `^Magnetic · 0° · Mates at 7 joints · 2 pin holes on ${literally(MY_MILS_CORNER)} line up flush, 2 pins go in · Adds 4 × .+ to join ${literally(MY_MILS_CORNER)} · track joins at 1 of 2 ends$`,
+            "u",
+          ),
+        ),
+        placed: 6,
         moves: [none],
       },
       { lifted: 1, moves: [move] },
@@ -18595,6 +19408,7 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   const planId = plans.activePlanId() ?? "";
   plans.updateTable(planId, plans.regionView(planId).tables[0]?.id ?? "", { heightMm: 900 });
   await place(brick, 2000, 1600);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
   editor.setTableTool(true);
   backend.aim(2100, 1500);
   editor.pointerMove(0, 0);
@@ -18630,14 +19444,34 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
     deletableOffCanvas: false,
     deletableInNoPlan: false,
     deletable: true,
-    removed: { placements: 2, tables: [], issues: ["fit", "fit"] },
+    removed: { placements: 2, tables: [], issues: ["bomMapping", "bomMapping", "fit", "fit"] },
   });
   expect(undone).toEqual([
-    { undo: "plan", placements: 2, tables: [], issues: ["fit", "fit"] },
-    { undo: "place", placements: 2, tables: [raised], issues: ["fit"] },
-    { undo: "plan", placements: 1, tables: [raised], issues: ["fit"] },
-    { undo: "plan", placements: 1, tables: [narrowed], issues: ["fit"] },
-    { undo: "plan", placements: 1, tables: [table], issues: [] },
+    {
+      undo: "plan",
+      placements: 2,
+      tables: [],
+      issues: ["bomMapping", "bomMapping", "fit", "fit"],
+    },
+    {
+      undo: "place",
+      placements: 2,
+      tables: [raised],
+      issues: ["bomMapping", "bomMapping", "fit"],
+    },
+    {
+      undo: "plan",
+      placements: 1,
+      tables: [raised],
+      issues: ["bomMapping", "bomMapping", "fit"],
+    },
+    {
+      undo: "plan",
+      placements: 1,
+      tables: [narrowed],
+      issues: ["bomMapping", "bomMapping", "fit"],
+    },
+    { undo: "plan", placements: 1, tables: [table], issues: ["bomMapping", "bomMapping"] },
     { undo: "place", placements: 1, tables: [], issues: [] },
   ]);
   expect(start).toEqual({ placements: 0, tables: [], issues: [], plans: 0 });
@@ -19552,7 +20386,7 @@ it("assist moves a held set that would cut two studs into a placed set to a mate
   ]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
@@ -19896,7 +20730,7 @@ async function setTwoStudsIntoSet(gate: IAssetFetcher = new BundleDirectoryFetch
   const { editor, backend, catalog } = started;
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
@@ -21766,13 +22600,13 @@ describe("selection groups with laid track", () => {
     editor.undo(0);
     const ontoModule = dragGroup(editor, backend, [0, 0], [0, 1600]).gesture;
     const left = groupOutcome(editor);
-    const userModule = await importUserFile(
+    const containerModule = await importUserFile(
       editor,
       "my-track-container-module.ldr",
       MY_TRACK_CONTAINER_MODULE,
     );
     const moduleAt: Ground = [0, -1600];
-    await place(userModule, ...moduleAt);
+    await place(containerModule, ...moduleAt);
     const moduleEnd: Ground = [moduleAt[0] + reach, moduleAt[1]];
     const laidFromModule: Ground = [moduleEnd[0] + reach / 2, moduleEnd[1]];
     editor.chooseItem(TRACK_ITEM_ID);
@@ -21827,11 +22661,11 @@ describe("selection groups with laid track", () => {
       refusal: expect.stringContaining(OVERLAP),
     });
     expect({ ...left, refusal: null }).toEqual({ ...together, refusal: null });
-    expect(userPair.selected).toEqual([userModule, STRAIGHT_PIECE].toSorted());
+    expect(userPair.selected).toEqual([containerModule, STRAIGHT_PIECE].toSorted());
     expect(userDragged).toEqual({
       ...userPair,
       poses: userPair.poses.map((pose) =>
-        pose.startsWith(`${userModule} `) ? shiftedLayoutPose(pose, 0, STUD) : pose,
+        pose.startsWith(`${containerModule} `) ? shiftedLayoutPose(pose, 0, STUD) : pose,
       ),
       undo: "move",
       undoDepth: userPair.undoDepth + 1,
@@ -22833,6 +23667,7 @@ it("places nothing while an item's connector tables load, and places a click mad
   const { pendingItem, placements } = editor.snapshot();
   gate.open();
   await settledChoice(editor);
+  await queueSettled(editor);
 
   expect({ whileLoading, whileHeld: { pendingItem, placements }, placed: posesOf(editor) }).toEqual(
     {
@@ -22860,7 +23695,7 @@ it("decides a click queued while a set's tables load in the mode in effect when 
       gate,
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
-    await placer(editor, backend)(PLAIN_MODULE, 320, 320);
+    await settledPlacer(editor, backend)(PLAIN_MODULE, 320, 320);
     const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
@@ -22869,6 +23704,7 @@ it("decides a click queued while a set's tables load in the mode in effect when 
     const queued = editor.snapshot().queuedPlacement !== null;
     gate.open();
     await settledChoice(editor);
+    await queueSettled(editor);
     const set = posesOf(editor).find((pose) => pose.startsWith(SET)) ?? "";
     return { queued, set, clearOfModule };
   };
@@ -23394,11 +24230,15 @@ it("fills the active plan's tables with a user's model, inside the tables, and t
   const filled = {
     placements: editor.snapshot().placements,
     inside: plans.insideCount(planId),
-    issues: plans.issues(planId).length,
+    issues: plans.issues(planId).map((issue) => issue.rule),
   };
   editor.undo(0);
 
-  expect(filled).toEqual({ placements: 320, inside: 320, issues: 0 });
+  expect(filled).toEqual({
+    placements: 320,
+    inside: 320,
+    issues: ["bomMapping", "bomMapping"],
+  });
   expect({ placements: editor.snapshot().placements, inside: plans.insideCount(planId) }).toEqual({
     placements: 0,
     inside: 0,
@@ -24667,7 +25507,7 @@ it("a user's own track file dragged off the table onto a user's raised module, b
       "1 4 0 -24 -120 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
-  const place = placer(editor, backend);
+  const place = settledPlacer(editor, backend);
   await place(PLAIN_MODULE, 0, 0);
   await place(PLAIN_MODULE, 2 * STRAIGHT_53401_LDU, 0);
   await place(file, 0, 0);

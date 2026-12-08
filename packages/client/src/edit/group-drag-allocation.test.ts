@@ -94,6 +94,7 @@ async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: n
 async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
   const { editor, backend, bodies, solver } = await startAimedEditor(engine);
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+  const holeWorldStarted = await editor["holePins"].start();
   for (let k = 0; k < BASES; k++) {
     const base = await importUsersBricks(editor, `my-display-base-${k}.ldr`, displayBase(k));
     const site = siteOf(k);
@@ -124,7 +125,16 @@ async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
   if (held?.kind !== "move" || held.frameModel === null) {
     throw new Error("my nine display bases aren't held");
   }
-  return { editor, backend, bodies, solver, held, frameModel: held.frameModel, grab };
+  return {
+    editor,
+    backend,
+    bodies,
+    solver,
+    held,
+    frameModel: held.frameModel,
+    grab,
+    holeWorldStarted,
+  };
 }
 
 interface AllocationNode {
@@ -216,9 +226,10 @@ function targetsOf<P extends PlacementPose>(held: {
 }
 
 it.each(ENGINES)(
-  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with its bodies in the %s",
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with its bodies in the %s and the hole world started wherever the layout module brings its pins plugin",
   async (engine) => {
-    const { editor, bodies, solver, held, frameModel } = await holdingMyNineBases(engine);
+    const { editor, bodies, solver, held, frameModel, holeWorldStarted } =
+      await holdingMyNineBases(engine);
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -251,6 +262,7 @@ it.each(ENGINES)(
     const windows = allocationWindows(move, DRAG_WINDOWS);
     const reading = {
       onKernel: bodies.onKernel,
+      holeWorldStarted,
       heldModels: held.models.length,
       framesMated: mated > 0,
       shapedMated: shapedMates > 0,
@@ -263,6 +275,7 @@ it.each(ENGINES)(
 
     expect({ ...reading, allocatingFrames }).toEqual({
       onKernel: engine === "layout module",
+      holeWorldStarted: engine === "layout module",
       heldModels: BASES,
       framesMated: true,
       shapedMated: true,

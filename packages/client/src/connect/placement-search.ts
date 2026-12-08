@@ -36,11 +36,13 @@ import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   BODY_INDEX,
   CONNECTION_SOLVER,
+  HOLE_PINS,
   REST_FACES,
   SNAP_MATING,
   STUD_CLEARANCE,
   TRACK_NETWORK,
 } from "../tokens.ts";
+import type { IHoleWorld } from "../edit/hole-pins.ts";
 import {
   HeldPartIndex,
   LazyHeld,
@@ -64,6 +66,7 @@ import type { RestFaces } from "./rest-faces.ts";
 import type { IStudClearance } from "./stud-clearance.ts";
 import type { StudSolids } from "./stud-solids.ts";
 
+const POSE_WORDS = 4;
 const ORIGIN_INTS = 3;
 const EXTENT_X0 = 0;
 const EXTENT_Z0 = 1;
@@ -74,9 +77,14 @@ const Y = 1;
 const HANGS = 0;
 const RESTS = 1;
 const RESTS_PRESSING_UP = 2;
+const RESTS_ON_ADDED_PINS = 3;
 const NO_PLACEMENT = -1;
 const NO_CONNECTOR_FACING_DOWN = 0x3fff_ffff;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
+
+function standsWithoutAddedPins(support: number): boolean {
+  return support === RESTS || support === RESTS_PRESSING_UP;
+}
 
 function bearsAcrossItsAxis(axis: number): boolean {
   return axis !== AXIS_FREE && axisDimension(axis) !== Y;
@@ -185,6 +193,7 @@ export interface IPlacementSearch {
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
+  bridgesChanged(): void;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
   pinModels(models: ReadonlySet<ModelConnectors>): void;
@@ -444,6 +453,8 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly nearFootprints = new NearFootprints();
   private readonly extent = new Int32Array(EXTENT_INTS);
   private moving = NO_PLACEMENT;
+  private levelSlots = new Int32Array(0);
+  private levelPoses = new Int32Array(0);
   private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
   private readonly withdrawing: Array<[number, PosedConnectors]> = [];
@@ -457,6 +468,7 @@ export class PlacementSearch implements IPlacementSearch {
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(SNAP_MATING) private readonly mating: SnapMating,
     @inject(STUD_CLEARANCE) private readonly studClearance: IStudClearance,
+    @inject(HOLE_PINS) private readonly holes: IHoleWorld,
     @inject(BODY_INDEX) private readonly bodies: IBodyIndex,
     @inject(REST_FACES) private readonly rests: RestFaces,
     @inject(TRACK_NETWORK) trackNetwork: Pick<ITrackNetwork, "onLaidChange">,
@@ -583,6 +595,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.bodies.add(placement, volumes, at);
     this.edits++;
     this.solver.insert(model, at, placement);
+    this.holes.insert(placement, model, at);
     this.connectorBoxes.add(placement, model, at);
     this.studClearance.add(placement, studs, at);
     this.rests.insert(volumes, at, placement);
@@ -630,6 +643,7 @@ export class PlacementSearch implements IPlacementSearch {
     this.studClearance.remove(placement);
     this.rests.remove(placement);
     this.solver.remove(placed.model, placed.pose, placement);
+    this.holes.remove(placement);
     this.connectorBoxes.remove(placement);
     this.placed.delete(placement);
     this.records[placement] = undefined;
@@ -639,6 +653,7 @@ export class PlacementSearch implements IPlacementSearch {
     if (this.placed.size > 0 || this.fixed.size > 0) {
       this.bodies.clear();
       this.solver.clear();
+      this.holes.clear();
       this.studClearance.clear();
       this.rests.clear();
       this.connectorBoxes.clear();
@@ -704,7 +719,7 @@ export class PlacementSearch implements IPlacementSearch {
       studTopPlates === NO_STUD_TOP ? window.yPlates : window.yPlates + studTopPlates;
     if (
       !reachesBeyondCursor(window) ||
-      (matedAtCursor && this.support(model, this.pose, tableYPlates) !== HANGS)
+      (matedAtCursor && standsWithoutAddedPins(this.support(model, this.pose, tableYPlates)))
     ) {
       this.moving = NO_PLACEMENT;
       return SETTLED_AT_ONCE;
@@ -771,7 +786,7 @@ export class PlacementSearch implements IPlacementSearch {
     out: PlacementChoice,
   ): void {
     const pose = this.pose.wholeFrom(window);
-    this.chooseAt(out, pose, this.solver.votes(model, pose));
+    this.chooseAt(out, pose, this.solver.votes(model, pose) + this.bridged(model, pose));
     out.walked++;
     out.accepted = false;
     this.cursorOverlaps = false;
@@ -1057,6 +1072,12 @@ export class PlacementSearch implements IPlacementSearch {
     counted.rot = asWhole(rot);
     counted.yPlates = asWhole(yPlates);
     const dyLdu = (yPlates - window.yPlates) * PLATE_LDU;
+    const across = 2 * window.cells + 1;
+    if (this.levelSlots.length < across * across) {
+      this.levelSlots = new Int32Array(across * across);
+      this.levelPoses = new Int32Array(across * across * POSE_WORDS);
+    }
+    let fresh = 0;
     for (let i = -window.cells; i <= window.cells; i++) {
       const dx = i * STUD_LDU;
       for (let j = -window.cells; j <= window.cells; j++) {
@@ -1065,8 +1086,28 @@ export class PlacementSearch implements IPlacementSearch {
         counted.x = asWhole(window.x + dx);
         counted.z = asWhole(window.z + dz);
         const slot = memo.slot(counted.x, counted.z, yPlates, rot);
-        if (memo.dense[slot] === UNKNOWN) memo.dense[slot] = this.solver.denseVotes(model, counted);
+        if (memo.dense[slot] !== UNKNOWN) continue;
+        memo.dense[slot] = this.solver.denseVotes(model, counted);
+        this.levelSlots[fresh] = slot;
+        const word = fresh * POSE_WORDS;
+        this.levelPoses[word] = counted.x;
+        this.levelPoses[word + 1] = counted.z;
+        this.levelPoses[word + 2] = yPlates;
+        this.levelPoses[word + 3] = rot;
+        fresh++;
       }
+    }
+    if (fresh === 0) return;
+    const bridged = this.holes.countPoses(
+      model,
+      this.levelPoses,
+      fresh,
+      this.moving === NO_PLACEMENT ? null : this.moving,
+    );
+    if (!bridged) return;
+    for (let k = 0; k < fresh; k++) {
+      const slot = this.levelSlots[k] ?? 0;
+      memo.dense[slot] = (memo.dense[slot] ?? 0) + (bridged[k] ?? 0);
     }
   }
 
@@ -1116,7 +1157,7 @@ export class PlacementSearch implements IPlacementSearch {
       }
       if (axis !== undefined && bearsAcrossItsAxis(axis)) carried = true;
     }
-    if (!carried) return HANGS;
+    if (!carried) return this.bridged(model, pose) > 0 ? RESTS_ON_ADDED_PINS : HANGS;
     return pressesUp ? RESTS_PRESSING_UP : RESTS;
   }
 
@@ -1355,6 +1396,14 @@ export class PlacementSearch implements IPlacementSearch {
     return pose instanceof Pose ? pose : this.passedPose.wholeFrom(pose);
   }
 
+  bridgesChanged(): void {
+    this.edits++;
+  }
+
+  private bridged(model: ModelConnectors, pose: LatticePose): number {
+    return this.holes.count(model, pose, this.moving === NO_PLACEMENT ? null : this.moving);
+  }
+
   revision(): number {
     return this.edits;
   }
@@ -1493,6 +1542,7 @@ export class PlacementSearch implements IPlacementSearch {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
     this.withdrawingCount = 0;
     placements.forEach(this.collectWithdrawn);
+    this.holes.withhold(placements);
     this.withheld = placements;
     const withdrawing = this.withdrawing;
     const count = this.withdrawingCount;
@@ -1502,6 +1552,7 @@ export class PlacementSearch implements IPlacementSearch {
     } finally {
       for (let w = 0; w < count; w++) this.restoreRest(withdrawing[w]?.[0] ?? NO_PLACEMENT);
       this.withheld = NO_PLACEMENTS;
+      this.holes.release();
     }
   }
 

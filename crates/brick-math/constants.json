@@ -1,4 +1,4 @@
 {
-  "units": { "sixteenthsPerLdu": 16 },
+  "units": { "sixteenthsPerLdu": 16, "nearMarginSixteenths": 16 },
   "identify": { "limitLdu": 0.0005 }
 }
