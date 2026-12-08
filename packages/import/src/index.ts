@@ -84,6 +84,8 @@ export {
   type ImportJob,
   type ImportReport,
   type ImportTimings,
+  type LsynthElementLine,
+  type LsynthSegment,
   type ModelBake,
   type PlacedImport,
   type PlacementBake,

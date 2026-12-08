@@ -521,6 +521,24 @@ export function BomPanel({
                 </p>
               </details>
             )}
+            {bom.lsynth.length > 0 && (
+              <details data-kind="lsynth" open>
+                <summary title="Each listed once, rather than per segment">
+                  Hoses and strings ({integer.format(bom.lsynth.length)})
+                </summary>
+                <ul>
+                  {bom.lsynth.map((line) => (
+                    <li
+                      key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
+                      data-lsynth={line.label}
+                    >
+                      {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                      {integer.format(line.segmentsNotCounted)} segments not counted
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {bom.rebrickable.thirdParty.length > 0 && (
               <details data-kind="thirdPartyParts" open>
                 <summary>

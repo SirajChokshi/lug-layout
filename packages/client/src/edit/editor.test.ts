@@ -58,6 +58,7 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import {
+  BomCounter,
   CandidatePoses,
   MateReport,
   modelEnd,
@@ -266,7 +267,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
-import type { BomScope } from "../bom/bom-service.ts";
+import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -7308,10 +7309,12 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   const saved = await saving.editor.exportPlan(planId);
   if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
   const archive = await saving.container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes);
-  const printable = saving.container.get(PLAN_SHEET_SERVICE).printable(saving.editor, planId);
   const partsList = await saving.container
     .get(BOM_SERVICE)
     .billOfMaterials(saving.editor, { kind: "plan", planId });
+  const printable = saving.container
+    .get(PLAN_SHEET_SERVICE)
+    .printable(saving.editor, planId, partsList);
   const fresh = await startImportingEditor();
   const opened = await fresh.editor.openPlan({ name: saved.fileName, bytes: saved.bytes });
   const errorAfterOpen = fresh.editor.snapshot().fileError;
@@ -7365,6 +7368,215 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ ...undone, plans: undonePlans }).toEqual({ poses: [], track: [], plans: 0 });
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
+
+const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
+  "../../../import/test-data/my-fuel-pump.ldr",
+  import.meta.url,
+);
+const LSYNTH_SEGMENT_PARTS = /(?:[/:]|- )(?:ls\d+|755|756)(?:\.dat)?$/u;
+
+it("lists a user's own LSynth hose once, rather than counting its segments as parts", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const place = placer(editor, backend);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  const segmentsCounted = bom.ldraw
+    .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+    .map((line) => `${line.quantity}× ${line.part}`);
+  const plainCsvRows = bom.files.plainCsv.split("\r\n").filter((row) => row.includes("LSynth"));
+
+  expect(editor.snapshot().placements).toBe(2);
+  expect({
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.colorName,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
+    segmentsCounted,
+    customParts: bom.rebrickable.custom.map((line) => line.part),
+    plainCsvRows,
+    myModels: (bom.shopping?.asSets ?? [])
+      .flatMap((group) => group.lines)
+      .map((line) => [line.label, line.partsEach, line.quantity]),
+    segmentsAsParts: (bom.shopping?.asParts ?? [])
+      .flatMap((group) => group.lines)
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.id.replace(/@\d+$/u, "")))
+      .map((line) => `${line.quantity}× ${line.id}`),
+  }).toEqual({
+    segmentsAsParts: [],
+    hosesAndStrings: [[2, "HOSE_FLEXIBLE_8.5L", "Black", "my-fuel-pump.ldr", 100]],
+    segmentsCounted: [],
+    customParts: [],
+    plainCsvRows: [
+      `HOSE_FLEXIBLE_8.5L,0,2,,,,,,"not counted (my-fuel-pump.ldr): LSynth hose or string, listed once rather than per segment: its 100 segments aren't counted"`,
+    ],
+    myModels: [["my-fuel-pump.ldr", 5, 2]],
+  });
+}, 240_000);
+
+it("lists a user's own LSynth hose once, never its segments, in a parts list built while the model it was placed from is still being checked", async () => {
+  const importer = new GatedModelImporter();
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  const text = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText("my-fuel-pump.ldr", text));
+  await editor.importModelFile({ name: "my-fuel-pump.ldr", bytes: new TextEncoder().encode(text) });
+  await placer(editor, backend)(editor.snapshot().modelImport?.item ?? "", 0, 0);
+  const status = editor.snapshot().modelImport?.status;
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+
+  expect({
+    status,
+    hosesAndStrings: bom.lsynth.map((line) => [
+      line.quantity,
+      line.label,
+      line.shortSource,
+      line.segmentsNotCounted,
+    ]),
+    segmentsCounted: bom.ldraw
+      .filter((line) => LSYNTH_SEGMENT_PARTS.test(line.part))
+      .map((line) => `${line.quantity}× ${line.part}`),
+  }).toEqual({
+    status: "checking",
+    hosesAndStrings: [[1, "HOSE_FLEXIBLE_8.5L", "my-fuel-pump.ldr", 50]],
+    segmentsCounted: [],
+  });
+}, 240_000);
+
+function partsLine(svg: string): string | undefined {
+  return sheetTexts(svg).find((text) => text.startsWith("Parts list:"));
+}
+
+const NOT_COUNTED_ROW = "not counted (";
+
+function notCountedRows(csv: string | undefined): number {
+  return (csv ?? "").split("\r\n").filter((row) => row.includes(NOT_COUNTED_ROW)).length;
+}
+
+it("prints the parts list's own total on a plan's sheet, downloaded or saved in the plan file, with as many items it can't count as the CSV lists not counted, for a plan holding a user's own LSynth hose twice", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const pump = await importUserFile(
+    editor,
+    "my-fuel-pump.ldr",
+    new Uint8Array(await readFile(USER_MODEL_WITH_LSYNTH_HOSE)),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1920, minZ: -1920, maxX: 3840, maxZ: 1920 });
+  const place = placer(editor, backend);
+  await place(pump, 3200, 0);
+  await place(pump, 3200, 640);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const downloaded = await container.get(PLAN_SHEET_SERVICE).download(editor, planId, {
+    selection: WHOLE_PLAN_SELECTION,
+    layout: { kind: "whole" },
+    format: "svg",
+  });
+  const saved = await editor.exportPlan(planId);
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+  const csvNotCounted = notCountedRows(bom.files.plainCsv);
+  const listed = `Parts list: ${bom.listed.parts} parts in ${bom.listed.lines} part and colour lines, from 2 placements, and 1 item it can't count`;
+
+  expect({
+    csvNotCounted,
+    downloaded: partsLine(new TextDecoder().decode(written(downloaded).bytes)),
+    planFile: archive?.ok
+      ? {
+          sheet: partsLine(archive.value.outputs["plan.svg"]),
+          csvNotCounted: notCountedRows(archive.value.outputs["parts.csv"]),
+        }
+      : archive,
+  }).toEqual({
+    csvNotCounted: 1,
+    downloaded: listed,
+    planFile: { sheet: listed, csvNotCounted: 1 },
+  });
+}, 240_000);
+
+it("keeps the real parts an LSynth band is built from in the parts list, such as Technic chain links, and leaves out only segments no catalog sells", async () => {
+  const { container } = await startEditor([]);
+  const chainLink = "ldraw:3711";
+  const hoseSegment = "custom:0123456789ab/my-hoses - ls51.dat";
+  const counter = new BomCounter([chainLink, hoseSegment], [0]);
+  counter.add(0, 0, 40);
+  counter.add(1, 0, 30);
+  const source: IBomSource = {
+    bomInput: () => ({
+      name: "my-chain-and-hose",
+      lod: "standard",
+      placements: 1,
+      vehicles: 0,
+      counter,
+      uncounted: [],
+      lsynth: [
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
+          label: "TECHNIC_CHAIN",
+          ldrawColor: 0,
+          colorName: "Black",
+          quantity: 1,
+          segments: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+        },
+        {
+          sourceId: "import:my-chain-and-hose",
+          source: "my-chain-and-hose.ldr",
+          shortSource: "my-chain-and-hose.ldr",
+          label: "Hose middle piece",
+          ldrawColor: 0,
+          colorName: "Black",
+          quantity: 1,
+          segments: [{ part: hoseSegment, ldrawColor: 0, quantity: 30 }],
+        },
+      ],
+      unloaded: [],
+      leftOut: [],
+      shopping: null,
+      tables: null,
+      names: NO_PART_NAMES,
+    }),
+    bomRevision: () => 0,
+  };
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(source, { kind: "world" });
+
+  expect({ parts: bom.parts, ldraw: bom.ldraw, lsynth: bom.lsynth }).toEqual({
+    parts: 40,
+    ldraw: [{ part: chainLink, ldrawColor: 0, quantity: 40 }],
+    lsynth: [
+      {
+        sourceId: "import:my-chain-and-hose",
+        source: "my-chain-and-hose.ldr",
+        shortSource: "my-chain-and-hose.ldr",
+        label: "Hose middle piece",
+        ldrawColor: 0,
+        colorName: "Black",
+        quantity: 1,
+        segmentsNotCounted: 30,
+      },
+    ],
+  });
+}, 120_000);
 
 it("refuses a PDF whose one page is past PDF's 200 in page limit, naming its size and the ways to print it, and lets the same sheet tiled at 1:1 or as SVG through", async () => {
   const { editor, container } = await startImportingEditor();
@@ -12786,6 +12998,7 @@ function refusedBake(fileName: string): ImportResult {
     connectors: [],
     bake: null,
     track: { parts: [], pieces: [], placed: [] },
+    lsynth: [],
   };
 }
 
@@ -16325,6 +16538,7 @@ class BakedRecordImporter implements IModelImporter {
       compiled: [],
       connectors: [],
       track: { parts: [], pieces: [], placed: [] },
+      lsynth: [],
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
@@ -27911,7 +28125,10 @@ it("counts a plan's errors and warnings on its sheet as the plan panel does, wit
     .toSorted();
   const errors = issues.filter((issue) => issue.severity === "error").length;
   const warnings = issues.filter((issue) => issue.severity === "warning").length;
-  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+  const partsList = await container
+    .get(BOM_SERVICE)
+    .billOfMaterials(editor, { kind: "plan", planId });
+  const texts = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, partsList));
 
   expect(ends).toEqual([
     ["error", "Open end on Train Track 9V Straight #1"],
@@ -28845,8 +29062,8 @@ it("marks each joined track run, and identical placements laid side by side, onc
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
   const rows = Array.from({ length: 4 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
@@ -29120,7 +29337,8 @@ it("marks two copies of a user's own model laid edge to edge once on a plan shee
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
 
@@ -29181,7 +29399,8 @@ it("marks two different user models that share a name and are laid edge to edge 
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
 
@@ -29219,7 +29438,8 @@ it("marks two laid strings as two track runs on a plan sheet when they join only
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Table 1") + 1);
   const rows = Array.from({ length: 3 }, (_, i) => key.slice(i * 3 + 1, i * 3 + 3));
@@ -29270,8 +29490,8 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
   editor.chooseItem(null);
   await supportChecked(editor);
 
-  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId);
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const svg = container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom);
   const texts = sheetTexts(svg);
   const key = texts.slice(texts.indexOf("Key: numbers on the plan, by table") + 4);
 
@@ -35488,7 +35708,10 @@ it("a placement keeps its number on the plan's sheet when a user's model is move
   editor.chooseItem(null);
   const reading = async () => {
     await supportChecked(editor);
-    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const partsList = await container
+      .get(BOM_SERVICE)
+      .billOfMaterials(editor, { kind: "plan", planId });
+    return sheetKey(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, partsList));
   };
   const placed = await reading();
 
@@ -36220,10 +36443,15 @@ describe("notes on sheets", () => {
         color: "#c62828",
       }),
     ];
-    const printed = () => sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
-    const shown = printed();
+    const printed = async () => {
+      const bom = await container
+        .get(BOM_SERVICE)
+        .billOfMaterials(editor, { kind: "plan", planId });
+      return sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
+    };
+    const shown = await printed();
     layers.setVisible(NOTES_LAYER.id, false);
-    const hidden = printed();
+    const hidden = await printed();
     const notes = ["Station · Priya", "Dev's yard", "60 studs · 48 cm"];
 
     expect(added.map((note) => note.ok)).toEqual([true, true, true]);
@@ -36296,7 +36524,8 @@ describe("notes on sheets", () => {
       }),
     ];
     const withNotes = await perTable();
-    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId));
+    const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+    const wholeRoom = sheetTexts(container.get(PLAN_SHEET_SERVICE).printable(editor, planId, bom));
     const priyasNameOnHerZone = (await setPages(container, editor, planId, "Table setup sheets"))
       .filter((page) => page.table === "Table 1")
       .some((page) => zoneNameOnItsZone(page.svg, "Station · Priya"));
