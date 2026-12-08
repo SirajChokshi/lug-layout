@@ -102,7 +102,14 @@ export type EditorActionId =
 
 export type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ShellCommandId = "show-shortcuts" | "open-palette" | "show-layers" | ShellModeCommandId;
+export type ImportCommandId = "import-model" | "import-layout";
+
+export type ShellCommandId =
+  | "show-shortcuts"
+  | "open-palette"
+  | "show-layers"
+  | ImportCommandId
+  | ShellModeCommandId;
 
 export type PlayCommandId = "play" | "throttle-up" | "throttle-down" | "stop-train" | "rerail";
 
@@ -785,6 +792,20 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     whileTyping: true,
   },
   {
+    id: "import-model",
+    title: "Import a model file…",
+    group: "Edit",
+    keys: [{ key: "o", mod: true }],
+    keywords: "open upload ldraw ldr mpd studio io file my own moc bring add",
+  },
+  {
+    id: "import-layout",
+    title: "Import an LDraw file as a layout…",
+    group: "Edit",
+    keys: [],
+    keywords: "open upload ldraw ldr mpd submodels layout file",
+  },
+  {
     id: "show-shortcuts",
     title: "Keyboard shortcuts",
     group: "Help",
@@ -884,6 +905,8 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-shortcuts":
     case "open-palette":
     case "show-layers":
+    case "import-model":
+    case "import-layout":
       return null;
     default: {
       const unhandled: never = id;
@@ -896,6 +919,8 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-shortcuts",
   "open-palette",
   "show-layers",
+  "import-model",
+  "import-layout",
   "build-mode",
   "plan-mode",
   "play-mode",
@@ -903,6 +928,16 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
 
 export function isShellCommand(id: CommandId): id is ShellCommandId {
   return SHELL_COMMANDS.has(id);
+}
+
+export function isImportCommand(id: CommandId): id is ImportCommandId {
+  return id === "import-model" || id === "import-layout";
+}
+
+function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+  return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
 }
 
 export function isPlayCommand(id: CommandId): id is PlayCommandId {
@@ -1289,6 +1324,7 @@ export function commandBlocker(
 ): CommandBlock | null {
   if (showcase && !runsDuringShowcase(id)) return refused(REASON.showcasing);
   if (isShowcaseCommand(id)) return showcaseCommandBlocker(id, snapshot, showcase);
+  if (isImportCommand(id)) return importBlocker(snapshot);
   if (isShellCommand(id)) {
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
