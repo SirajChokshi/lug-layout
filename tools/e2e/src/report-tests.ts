@@ -23,13 +23,13 @@ export interface ReportTest {
 }
 
 const SEPARATOR = " › ";
-const TEST_LIST_DELIMITER = "›";
+const UNNAMEABLE_IN_A_TEST_LIST = /[›\r\n]/u;
 const FILE_AND_TITLE = 2;
 
 function nameable(title: string, path: ReadonlyArray<string>): string {
-  if (title.includes(TEST_LIST_DELIMITER) || title !== title.trim()) {
+  if (UNNAMEABLE_IN_A_TEST_LIST.test(title) || title !== title.trim()) {
     throw new Error(
-      `Playwright's --test-list can't name ${[...path, title].join(SEPARATOR)}, whose title holds "${TEST_LIST_DELIMITER}" or starts or ends with a space`,
+      `Playwright's --test-list can't name ${JSON.stringify([...path, title].join(SEPARATOR))}, whose title holds "›" or a line break, or starts or ends with a space`,
     );
   }
   return title;

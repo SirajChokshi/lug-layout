@@ -30,6 +30,11 @@ function median(values: ReadonlyArray<number>): number | undefined {
     : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
+function byCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function shardOfEachTest(
   tests: ReadonlyArray<string>,
   seconds: TestSeconds,
@@ -43,7 +48,7 @@ function shardOfEachTest(
   const estimate = (test: string) => seconds[test] ?? unmeasured;
   const loads = Array.from({ length: count }, () => 0);
   const shards = new Map<string, number>();
-  for (const test of tests.toSorted((a, b) => estimate(b) - estimate(a) || a.localeCompare(b))) {
+  for (const test of tests.toSorted((a, b) => estimate(b) - estimate(a) || byCodeUnits(a, b))) {
     const lightest = loads.indexOf(Math.min(...loads));
     loads[lightest] = (loads[lightest] ?? 0) + estimate(test);
     shards.set(test, lightest + 1);

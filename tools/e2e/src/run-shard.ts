@@ -17,8 +17,8 @@ function playwrightTest(args: ReadonlyArray<string>): never {
   process.exit(status ?? 1);
 }
 
-function everyTest(): ReadonlyArray<string> {
-  const listing = spawnSync(PLAYWRIGHT, ["test", "--list", "--reporter=json"], {
+function listedTests(args: ReadonlyArray<string>): ReadonlyArray<string> {
+  const listing = spawnSync(PLAYWRIGHT, ["test", "--list", "--reporter=json", ...args], {
     encoding: "utf8",
     maxBuffer: LISTING_BUFFER_BYTES,
     stdio: ["ignore", "pipe", "inherit"],
@@ -31,14 +31,33 @@ function everyTest(): ReadonlyArray<string> {
   return reportTests(report).map(({ id }) => id);
 }
 
+function refuseUnlike(dealt: ReadonlyArray<string>, selected: ReadonlyArray<string>): void {
+  const wanted = new Set(dealt);
+  const got = new Set(selected);
+  const missing = dealt.filter((test) => !got.has(test));
+  const extra = selected.filter((test) => !wanted.has(test));
+  if (missing.length === 0 && extra.length === 0 && selected.length === dealt.length) return;
+  throw new Error(
+    [
+      `--test-list selects ${selected.length} tests, not the ${dealt.length} this shard was dealt`,
+      ...missing.map((test) => `  dealt but not selected: ${JSON.stringify(test)}`),
+      ...extra.map((test) => `  selected but not dealt: ${JSON.stringify(test)}`),
+    ].join("\n"),
+  );
+}
+
 const args = process.argv.slice(2);
 const shard = testShardFrom(process.env["E2E_SHARD"]);
 if (shard === null) playwrightTest(args);
-const tests = everyTest();
+const tests = listedTests([]);
 const inShard = testsInShard(tests, TEST_SECONDS, shard);
 const testList = join(mkdtempSync(join(tmpdir(), "e2e-shard-")), "tests.txt");
 writeFileSync(testList, `${inShard.join("\n")}\n`);
+refuseUnlike(inShard, listedTests(["--test-list", testList]));
+const current = new Set(tests);
+const unmeasured = tests.filter((test) => TEST_SECONDS[test] === undefined).length;
+const stale = Object.keys(TEST_SECONDS).filter((test) => !current.has(test)).length;
 process.stderr.write(
-  `E2E_SHARD ${shard.index}/${shard.count}: ${inShard.length} of ${tests.length} tests, dealt by their seconds in test-seconds.json\n`,
+  `E2E_SHARD ${shard.index}/${shard.count}: ${inShard.length} of ${tests.length} tests, dealt by their seconds in test-seconds.json; ${unmeasured} of the ${tests.length} have no entry there and were dealt at the median, and ${stale} of its entries name no test\n`,
 );
 playwrightTest(["--test-list", testList, ...args]);

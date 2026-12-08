@@ -32,16 +32,19 @@ describe("tests named from a Playwright report", () => {
     ]);
   });
 
-  it.each(["Build › Plan", "a trailing space ", " a leading space"])(
-    "refuses a title --test-list would split or trim: %j",
-    (title) => {
-      const report: Report = {
-        suites: [{ title: "a.spec.ts", suites: [{ title, specs: [spec("x")] }] }],
-      };
+  it.each([
+    "Build › Plan",
+    "a trailing space ",
+    " a leading space",
+    "a line\nbreak",
+    "a carriage\rreturn",
+  ])("refuses a title --test-list would split or trim: %j", (title) => {
+    const report: Report = {
+      suites: [{ title: "a.spec.ts", suites: [{ title, specs: [spec("x")] }] }],
+    };
 
-      expect(() => reportTests(report)).toThrow("can't name a.spec.ts");
-    },
-  );
+    expect(() => reportTests(report)).toThrow(`can't name "a.spec.ts › `);
+  });
 
   it("refuses a test whose titles another test's start with, which --test-list would run with it", () => {
     const report: Report = {
