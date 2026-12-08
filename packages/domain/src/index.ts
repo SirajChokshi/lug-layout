@@ -528,6 +528,7 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating } from "./connect/mating.ts";
+export { MateClasses } from "./connect/mate-classes.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
@@ -613,7 +614,8 @@ export {
   CONNECTOR_WORDS,
   VOLUME_CELL_WORDS,
   VOLUME_HIT_WORDS,
-  VOLUME_PAIR_WORDS,
+  VOLUME_ROW_FLOATS,
+  VOLUME_ROW_WORDS,
   NO_ANCHOR,
   NO_TARGET,
   type LayoutExportName,
