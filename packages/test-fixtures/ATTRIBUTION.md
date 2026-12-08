@@ -2263,6 +2263,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `luggage.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-railed-oval.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-straight.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
@@ -2386,6 +2388,7 @@ BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/
 
 | File | Author | License | License text | Source | SHA-256 |
 |---|---|---|---|---|---|
+| `packages/test-fixtures/bluebrick/club-9v-yard.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811, 2865, 2867, 2859 and 32087 | `2d817c53b1b8a240a0d2bd7e244f7b7db67faa52f372e4092bde4542305f6a7d` |
 | `packages/test-fixtures/bluebrick/club-square.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811, 2865 and 3001 | `caba7e16f14d0acad3b449603729adf989c29920469a58e703a34e162583936c` |
 | `packages/test-fixtures/bluebrick/club-town.bbm` | Brick Railroad | this repository's terms |  | written for this repository from LDraw part numbers 3811 and 3001 and OMR set 7936-1 | `419cdb4ba33e05e28ef84248464b0d55d23869f6e62e3e6ef806064c5f0ce523` |
 | `packages/test-fixtures/bluebrick/fordyce-2026.bbm` | Aaron Kimbrell (ArkLUG) | AGPL-3.0 (the repository's LICENSE; its fixtures README says GPL-3.0) | `packages/test-fixtures/bluebrick/licenses/AGPL-3.0.txt` | https://github.com/collaborative-brick-layout-designer/web/blob/73b6e6948f204556d3571b53deafa2ac8209501c/packages/bbm/tests/fixtures/fordyce-2026.bbm | `18c8bb76e4f5ed96e1d9ada7b7d36731953c661b2731e769783b7f2a44811d9d` |

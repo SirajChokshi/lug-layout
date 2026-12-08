@@ -203,7 +203,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import type { BlueBrickBrickRef } from "@brr/schema/bluebrick";
-import type { NoteRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, NoteRecordV2 } from "@brr/schema/world";
 import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
@@ -224,6 +224,7 @@ import {
   WHOLE_FILE_PIECE,
   worldShards,
   worldTrack,
+  type PieceOfFile,
   type PieceSpec,
   type ConsistPieceV1,
   type ConsistRecordV1,
@@ -341,6 +342,7 @@ import {
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
+import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -520,7 +522,6 @@ import {
   latticeCentre,
   nearestStud,
   nearestStudAt,
-  noteTranslated,
   pieceTranslated,
   pieceTurnedAbout,
   pointTurnedAbout,
@@ -1234,7 +1235,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
   importLayoutFile(file: ModelFileInput): Promise<boolean>;
-  importBlueBrickFile(file: ModelFileInput): Promise<boolean>;
+  openBlueBrickFile(file: ModelFileInput): Promise<boolean>;
   measureFrames(): void;
   cycleTier(): void;
   trackRoutes(): ReadonlyArray<TrackRouteView>;
@@ -1854,6 +1855,7 @@ interface HeldLanding {
   readonly pieceLayers: ReadonlyArray<number>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
   readonly anchors: ReadonlyArray<RulerAnchor>;
+  readonly event: EventRecordV2 | null;
 }
 
 interface LandedDocument {
@@ -2041,8 +2043,6 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 };
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
-const ZETA16_X = 0;
-const ZETA16_Z = QUARTER_TURN_16;
 const NO_JOINTS_TO_KEEP = 0;
 const TABLE_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
@@ -2320,6 +2320,7 @@ class MemberHit {
   }
 }
 const NOTHING_DRAWN = "nothing in the file is drawn";
+const BLUEBRICK_EXTENSION = /\.bbm$/iu;
 
 interface ImportBatch {
   cancelled: boolean;
@@ -2365,15 +2366,6 @@ function checkedSkips(checked: CheckedStuds): ImportSkips {
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";
-const HELD_NOTES_DONT_TURN =
-  "Can't turn while held: this map's notes don't turn. Drop it, then turn its parts.";
-
-interface HeldRefusal {
-  readonly reason: string | null;
-  readonly cause: Reason | null;
-}
-
-const HELD_NOTES_REFUSAL: HeldRefusal = { reason: HELD_NOTES_DONT_TURN, cause: null };
 const KIT_REFUSED = "Can't place the kit here.";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_UNHELD =
@@ -3876,7 +3868,7 @@ export class Editor implements IEditor, IEditedWorld {
   private carriedJoin: LatticePose | null = null;
   private notRunningAt = -1;
   private readonly frameVariants = new FrameVariants({
-    build: (source, offset) => this.session.addFrameVariant(source, offset),
+    build: (source, offset) => this.frameVariantOf(source, offset),
     built: (variant, held) => {
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
@@ -5827,8 +5819,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.catalog.prepareImport(file);
   }
 
-  frameSource(file: ImportedFile): Promise<FrameSource> {
-    return this.catalog.frameSource(file);
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource> {
+    return this.catalog.frameSource(file, copyOf);
   }
 
   warmModelImports(): void {
@@ -5926,8 +5918,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  async importBlueBrickFile(file: ModelFileInput): Promise<boolean> {
-    if (this.state.readOnly) return false;
+  async openBlueBrickFile(file: ModelFileInput): Promise<boolean> {
     const shown = {
       file: file.name,
       item: null,
@@ -5937,22 +5928,44 @@ export class Editor implements IEditor, IEditedWorld {
       restTie: null,
     } as const;
     this.update({ modelImport: { ...shown, status: "importing", reason: null } });
-    const held = await this.blueBrickHold(file).catch(errorText);
-    if (typeof held === "string") {
-      this.update({ modelImport: { ...shown, status: "refused", reason: held } });
+    const opened = await this.openedBlueBrick(file).catch(errorText);
+    if (typeof opened === "string") {
+      this.update({ modelImport: { ...shown, status: "refused", reason: opened } });
       return false;
     }
-    this.update({ modelImport: { ...shown, status: "held", reason: held.reason } });
-    this.chooseItem(null);
-    for (const { placeable } of held.group.models) this.requestMeshes(placeable);
-    this.holdGroup(held.group);
+    this.update({ modelImport: { ...shown, status: "opened", reason: opened.reason } });
     return true;
   }
 
-  private async blueBrickHold(
-    file: ModelFileInput,
-  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
+  private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
+    if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
+    const stem = file.name.replace(BLUEBRICK_EXTENSION, "");
+    const name = this.worldNameIssue(stem) === null ? stem : "";
+    if (!(await this.newWorld(name))) {
+      throw new Error(this.state.fileError ?? "a new world couldn't be made");
+    }
+    const { group, reason } = await this.blueBrickGroup(file, layout);
+    for (const { placeable } of group.models) this.requestMeshes(placeable);
+    const placement = this.placeGroup(
+      group,
+      {
+        modelPoses: group.models.map(({ pose }) => pose),
+        piecePoses: group.pieces.map(({ pose }) => pose),
+      },
+      false,
+    );
+    if (placement.refusal) throw new Error(placement.refusal.reason);
+    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+    this.select([]);
+    this.camera.fitAll();
+    return { reason };
+  }
+
+  private async blueBrickGroup(
+    file: ModelFileInput,
+    layout: BlueBrickLayout,
+  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
     const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
     for (const { entry } of layout.parts) {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
@@ -6025,6 +6038,7 @@ export class Editor implements IEditor, IEditedWorld {
       pieceLayers,
       notes: layout.notes.notes,
       anchors,
+      event: layout.notes.event,
     };
     return {
       group: {
@@ -9061,6 +9075,9 @@ export class Editor implements IEditor, IEditedWorld {
     node: number,
     action: PieceAction,
   ): Promise<PiecesOut | string> {
+    if (pieceSpecOf(model.placeable.id).seat === "own") {
+      return "it stands on its own seat, so its pieces only come out of a set placed whole";
+    }
     const file = await this.wholeFileOf(model.placeable);
     if (typeof file === "string") return file;
     const { whole, offset } = file;
@@ -9713,7 +9730,74 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private labelOf(id: string): string {
-    return this.catalogItems.find((item) => item.id === id)?.label ?? id;
+    const listed = this.catalogItems.find((item) => item.id === id)?.label;
+    if (listed !== undefined) return listed;
+    const refId = this.catalog.itemRefId(id);
+    return (refId === null ? undefined : this.catalog.placeables()[refId]?.label) ?? id;
+  }
+
+  private async frameVariantOf(source: string, offset: Int32Array): Promise<ModelFileOutcome> {
+    const piece = pieceOfRef(source);
+    if (piece === null) return this.session.addFrameVariant(source, offset, null);
+    const label = this.labelOf(source);
+    if (piece.seat !== "own") {
+      return { kind: "refused", reason: `${label} sits in its set's frame` };
+    }
+    const variant = await this.session.addFrameVariant(
+      importRef(piece.sha256),
+      offset,
+      piece.copyOf,
+    );
+    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    const files = await this.pieceAndVariantWholes(source, piece, variant.item);
+    if (typeof files === "string") return { kind: "refused", reason: files };
+    const [whole, shifted] = files;
+    const spec = pieceInVariant(
+      this.catalog.assembly(whole),
+      this.catalog.assembly(shifted),
+      piece,
+    );
+    if (spec === null) return { kind: "refused", reason: `${label} isn't in its file's copy` };
+    const cut = await this.catalog.piece(shifted, spec);
+    switch (cut.kind) {
+      case "piece":
+        return { kind: "added", item: cut.placeable.id };
+      case "refused":
+        return { kind: "refused", reason: cut.reason };
+      case "empty":
+        return { kind: "refused", reason: `${label}'s copy draws nothing` };
+      default: {
+        const unhandled: never = cut;
+        throw new Error(`unhandled piece outcome ${String(unhandled)}`);
+      }
+    }
+  }
+
+  private async pieceAndVariantWholes(
+    source: string,
+    piece: PieceOfFile,
+    variantItem: string,
+  ): Promise<readonly [Placeable, Placeable] | string> {
+    const label = this.labelOf(source);
+    const set = piece.copyOf;
+    if (set === null) {
+      const [whole, shifted] = await Promise.all(
+        [importRef(piece.sha256), variantItem].map((item) =>
+          this.catalog.load(this.catalog.itemRefId(item) ?? -1),
+        ),
+      );
+      if (!whole || !shifted) return `${label}'s file isn't open`;
+      return [whole, shifted];
+    }
+    const color = this.catalog.placeables()[this.catalog.itemRefId(source) ?? -1]?.worldColor;
+    const variantSha256 = importedSha256(variantItem);
+    if (color === undefined || variantSha256 === null) return `${label}'s file isn't open`;
+    const [whole, shifted] = await Promise.all([
+      this.catalog.wholeFile(setCopyRef(piece.sha256, set), color),
+      this.catalog.wholeFile(setCopyRef(variantSha256, set), color),
+    ]);
+    if (typeof whole === "string") return whole;
+    return typeof shifted === "string" ? shifted : [whole, shifted];
   }
 
   private liftedFor(
@@ -12364,14 +12448,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private turnHeld(held: HeldGroup, direction: TurnDirection): void {
-    if (held.landing !== null && held.landing.notes.length > 0) {
-      const cursor = this.cursorShift(held);
-      const shown = this.state.gesture;
-      const trackJoins = shown?.kind === "move" || shown?.kind === "paste" ? shown.trackJoins : 0;
-      const view = this.heldGroupView(held, held.placement, cursor, trackJoins, HELD_NOTES_REFUSAL);
-      this.update({ gesture: view });
-      return;
-    }
     const pivot = { x: nearestStud(held.grabX), z: nearestStud(held.grabZ) };
     const models = held.models.map((member) => ({
       ...member,
@@ -13065,10 +13141,6 @@ export class Editor implements IEditor, IEditedWorld {
     placement: GroupPlacement | null,
     cursor: { readonly dx: number; readonly dz: number },
     trackJoins: number,
-    refusal: HeldRefusal = {
-      reason: placement?.refusal?.reason ?? null,
-      cause: placement?.refusal?.cause ?? null,
-    },
   ): GestureView {
     const queried = placement !== null && placement === this.query.group;
     return {
@@ -13077,8 +13149,8 @@ export class Editor implements IEditor, IEditedWorld {
       pieces: held.pieces.length,
       trains: held.trains.length,
       ...this.heldShift(held, placement, cursor),
-      refusal: refusal.reason,
-      cause: refusal.cause,
+      refusal: placement?.refusal?.reason ?? null,
+      cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
       trackJoins,
       placement: queried ? this.query.placement : null,
@@ -14238,13 +14310,12 @@ export class Editor implements IEditor, IEditedWorld {
       }
       return id;
     };
-    const { dx, dz } = this.landingShift(edit, placement);
     const refs = this.catalog.refs();
-    const shifted = relayeredNotes(
+    const relayered = relayeredNotes(
       { notes: landing.notes, layerIds: landing.layers.layerIds },
       ids,
-    ).map((note) => noteTranslated(note, dx, dz));
-    const anchored = shifted.map((body, index): NoteBody => {
+    );
+    const anchored = relayered.map((body, index): NoteBody => {
       if (body.kind !== "ruler") return body;
       let ruler = body;
       for (const anchor of landing.anchors) {
@@ -14272,25 +14343,12 @@ export class Editor implements IEditor, IEditedWorld {
       document: {
         notes: anchored.length === 0 ? null : notes.value,
         layers: created ? { action: "create", layer: created.id, before, after: table } : null,
+        event:
+          landing.event === null ? null : { before: this.events.event(), after: landing.event },
       },
       modelLayers: landing.modelLayers.map(layerOf),
       pieceLayers: landing.pieceLayers.map(layerOf),
     };
-  }
-
-  private landingShift(
-    edit: GroupEdit,
-    placement: GroupTargets,
-  ): { readonly dx: number; readonly dz: number } {
-    const member = edit.models[0];
-    const target = placement.modelPoses[0];
-    if (member && target) return { dx: target.x - member.pose.x, dz: target.z - member.pose.z };
-    const piece = edit.pieces[0];
-    const moved = placement.piecePoses[0];
-    if (!piece || !moved) return NO_OFFSET;
-    const along = (axis: number): number =>
-      Number((moved.position[axis] ?? 0n) - (piece.pose.position[axis] ?? 0n)) * STUD_LDU;
-    return { dx: along(ZETA16_X), dz: along(ZETA16_Z) };
   }
 
   private newGroup(name: string): GroupTableChange {

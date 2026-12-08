@@ -1,6 +1,14 @@
 {
   "maps": [
     {
+      "file": "club-9v-yard.bbm",
+      "sha256": "2d817c53b1b8a240a0d2bd7e244f7b7db67faa52f372e4092bde4542305f6a7d",
+      "author": "Brick Railroad",
+      "license": "this repository's terms",
+      "licenseText": null,
+      "source": "written for this repository from LDraw part numbers 3811, 2865, 2867, 2859 and 32087"
+    },
+    {
       "file": "club-square.bbm",
       "sha256": "caba7e16f14d0acad3b449603729adf989c29920469a58e703a34e162583936c",
       "author": "Brick Railroad",

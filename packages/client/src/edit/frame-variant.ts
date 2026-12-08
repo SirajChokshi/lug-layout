@@ -1,4 +1,5 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import type { RecordedIdentification } from "@brr/schema/bundle";
 import type { ImportedFile } from "@brr/schema/world";
 import type { ModelFileInput } from "./world-session.ts";
 
@@ -24,6 +25,7 @@ const WRAPPER_OFFSET =
   /^[ \t]*0[ \t]+.+?, (?<x>\S+) (?<y>\S+) (?<z>\S+) LDU from its own origin[ \t]*$/u;
 const WRAPPER_HEAD_LINES = 4;
 const WRAPPER_META_LINE = 3;
+const WRAPPER_PLACEMENTS = 1;
 
 function ldu(sixteenths: number): string {
   return String(sixteenths / SIXTEENTHS_PER_LDU + 0);
@@ -38,6 +40,24 @@ export function originFramedOffsetLdu(text: string): [number, number, number] | 
   const y = Number(groups?.["y"]);
   const z = Number(groups?.["z"]);
   return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? [x, y, z] : null;
+}
+
+export function frameVariantOffsetSixteenths(text: string): Int32Array | null {
+  const offset = originFramedOffsetLdu(text);
+  if (offset === null) return null;
+  const sixteenths = offset.map((axis) => axis * SIXTEENTHS_PER_LDU);
+  return sixteenths.every(Number.isInteger) ? Int32Array.from(sixteenths) : null;
+}
+
+export function identificationInFrameVariant(
+  identification: RecordedIdentification,
+): RecordedIdentification {
+  return {
+    ...identification,
+    line: identification.line.map((line, row) =>
+      identification.lineKind[row] === "placement" ? line + WRAPPER_PLACEMENTS : line,
+    ),
+  };
 }
 
 function section(name: string, text: string): ReadonlyArray<string> {
