@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
 use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
@@ -141,6 +142,8 @@ pub enum Reply {
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
     BlueBrickRejected { kind: &'static str, message: String },
+    #[serde(rename = "relayed")]
+    BlueBrickRelayed { relay: Relay },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,

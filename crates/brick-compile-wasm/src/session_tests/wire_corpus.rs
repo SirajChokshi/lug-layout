@@ -10,6 +10,11 @@ use brick_extract::{
 };
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
+use brick_math::trig::{cos, sin};
+use brick_math::units;
+use brick_math::zeta16::{
+    attach_pose16, connector_pose, step_radians, to_studs, Pose16, Zeta16, ORDER,
+};
 use serde_json::{json, Value};
 
 use super::harness::{
@@ -736,6 +741,318 @@ fn read_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("read-bluebrick-rejected", &compiler, &refused);
 }
 
+const RELAY_TRACK: [&str; 2] = ["ldraw:74746", "ldraw:74747"];
+const RELAY_STRAIGHT: usize = 0;
+const RELAY_CURVE: usize = 1;
+const RELAY_STUD_LDU: f64 = units::STUD_LDU as f64;
+const RELAY_DEGREES_PER_STEP: f64 = 360.0 / ORDER as f64;
+const RELAY_LAYER_ID: u64 = 9000;
+const RELAY_FIRST_CONNECTION_ID: u64 = 1000;
+const RELAY_PLATE_PLAN: [f64; 4] = [-320.0, -320.0, 320.0, 320.0];
+const RELAY_PLATE_STUDS: [f64; 2] = [32.0, 32.0];
+const RELAY_TRACK_STUDS: [f64; 2] = [2.0, 2.0];
+
+type RelayEnd = (usize, usize);
+
+struct RelayPiece {
+    connectors: Vec<Pose16>,
+    record: Value,
+}
+
+struct RelayBrick {
+    part: &'static str,
+    centre: [f64; 2],
+    size: [f64; 2],
+    orientation: String,
+    altitude: &'static str,
+}
+
+fn relay_piece(catalog: &Value, id: &str) -> RelayPiece {
+    let piece = catalog["pieces"]
+        .as_array()
+        .and_then(|pieces| pieces.iter().find(|piece| piece["id"] == id))
+        .unwrap_or_else(|| panic!("{id} is in the track catalog"));
+    let records: Vec<Value> = piece["connectors"]
+        .as_array()
+        .expect("the piece's connectors")
+        .iter()
+        .map(|connector| json!({ "coefficients": connector["coefficients"], "heading": connector["heading"] }))
+        .collect();
+    let connectors: Vec<Pose16> = records
+        .iter()
+        .map(|record| {
+            let position: Zeta16 = std::array::from_fn(|k| {
+                record["coefficients"][k]
+                    .as_str()
+                    .and_then(|text| text.parse().ok())
+                    .expect("an integer coefficient")
+            });
+            Pose16::new(position, record["heading"].as_i64().expect("a heading"))
+        })
+        .collect();
+    let frame = [
+        piece["partFrame"]["xLdu"].as_f64().expect("xLdu"),
+        piece["partFrame"]["zLdu"].as_f64().expect("zLdu"),
+    ];
+    let hull: Vec<f64> = connectors
+        .iter()
+        .flat_map(|connector| {
+            let at = to_studs(&connector.position);
+            [
+                at.x * RELAY_STUD_LDU - frame[0],
+                at.z * RELAY_STUD_LDU - frame[1],
+            ]
+        })
+        .collect();
+    RelayPiece {
+        connectors,
+        record: json!({ "connectors": records, "hull": hull, "frame": frame }),
+    }
+}
+
+fn relay_laid(pieces: &[RelayPiece], sequence: &[usize]) -> Vec<Pose16> {
+    let mut poses: Vec<Pose16> = Vec::new();
+    for (i, &piece) in sequence.iter().enumerate() {
+        let pose = match poses.last() {
+            None => Pose16::IDENTITY,
+            Some(previous) => {
+                let end = connector_pose(previous, &pieces[sequence[i - 1]].connectors[1]);
+                attach_pose16(&pieces[piece].connectors[0], &end)
+            }
+        };
+        poses.push(pose);
+    }
+    poses
+}
+
+fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> RelayBrick {
+    let turn = pose.heading as f64 * step_radians();
+    let (cos, sin) = (cos(turn), sin(turn));
+    let ends: Vec<[f64; 2]> = piece
+        .connectors
+        .iter()
+        .map(|connector| {
+            let at = to_studs(&connector.position);
+            [cos * at.x - sin * at.z, sin * at.x + cos * at.z]
+        })
+        .collect();
+    let middle = |axis: usize| {
+        let low = ends
+            .iter()
+            .map(|end| end[axis])
+            .fold(f64::INFINITY, f64::min);
+        let high = ends
+            .iter()
+            .map(|end| end[axis])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (low + high) / 2.0
+    };
+    let origin = to_studs(&pose.position);
+    RelayBrick {
+        part: "track",
+        centre: [
+            origin.x + middle(0) + offset[0],
+            origin.z + middle(1) + offset[1],
+        ],
+        size: RELAY_TRACK_STUDS,
+        orientation: (pose.heading as f64 * RELAY_DEGREES_PER_STEP).to_string(),
+        altitude: "0",
+    }
+}
+
+fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> RelayBrick {
+    RelayBrick {
+        part: "plate",
+        centre,
+        size: RELAY_PLATE_STUDS,
+        orientation: orientation.to_string(),
+        altitude,
+    }
+}
+
+fn relay_connection(brick: usize, end: usize) -> u64 {
+    RELAY_FIRST_CONNECTION_ID + 2 * brick as u64 + end as u64
+}
+
+fn relay_map(bricks: &[RelayBrick], links: &[(RelayEnd, RelayEnd)]) -> Vec<u8> {
+    let linked = |end: RelayEnd| {
+        links.iter().find_map(|&(a, b)| {
+            if a == end {
+                Some(relay_connection(b.0, b.1))
+            } else if b == end {
+                Some(relay_connection(a.0, a.1))
+            } else {
+                None
+            }
+        })
+    };
+    let xml: String = bricks
+        .iter()
+        .enumerate()
+        .map(|(i, brick)| {
+            let ends = links
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&(owner, _)| owner == i)
+                .map(|(_, end)| end + 1)
+                .max()
+                .unwrap_or(0);
+            let connections: String = (0..ends)
+                .map(|end| {
+                    let to = linked((i, end)).map(|id| id.to_string()).unwrap_or_default();
+                    format!(
+                        "<Connexion id=\"{}\"><LinkedTo>{to}</LinkedTo></Connexion>",
+                        relay_connection(i, end)
+                    )
+                })
+                .collect();
+            format!(
+                "<Brick id=\"{}\"><DisplayArea><X>{:.4}</X><Y>{:.4}</Y><Width>{}</Width><Height>{}</Height></DisplayArea>\
+                 <MyGroup /><PartNumber>{}</PartNumber><Orientation>{}</Orientation>\
+                 <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>{}</Altitude>\
+                 <Connexions count=\"{ends}\">{connections}</Connexions></Brick>",
+                i + 1,
+                brick.centre[0] - brick.size[0] / 2.0,
+                brick.centre[1] - brick.size[1] / 2.0,
+                brick.size[0],
+                brick.size[1],
+                brick.part,
+                brick.orientation,
+                brick.altitude,
+            )
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
+         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment><Layers>\
+         <Layer type=\"brick\" id=\"{RELAY_LAYER_ID}\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>\
+         <HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>\
+         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{xml}</Bricks><Groups /></Layer></Layers></Map>"
+    )
+    .into_bytes()
+}
+
+fn relay_track_target(brick: usize, piece: usize) -> Value {
+    json!({ "kind": "track", "layer": 0, "brick": brick, "piece": piece })
+}
+
+fn relay_part_target(brick: usize) -> Value {
+    json!({ "kind": "part", "layer": 0, "brick": brick, "part": 0 })
+}
+
+fn relay_issue_kinds(reply: &Reply) -> BTreeSet<String> {
+    reply.header["relay"]["issues"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|issue| issue["kind"].as_str().map(str::to_string))
+        .collect()
+}
+
+fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
+    let catalog = json_file("docs/verified-facts/track-catalog.json");
+    let pieces: Vec<RelayPiece> = RELAY_TRACK
+        .iter()
+        .map(|id| relay_piece(&catalog, id))
+        .collect();
+    let records: Vec<Value> = pieces.iter().map(|piece| piece.record.clone()).collect();
+    let straight = &pieces[RELAY_STRAIGHT];
+    let mut compiler = inputs.compiler();
+
+    let joined = relay_laid(&pieces, &[RELAY_STRAIGHT, RELAY_STRAIGHT]);
+    let across = connector_pose(&Pose16::IDENTITY, &straight.connectors[1]);
+    let across = Pose16::new(across.position, ORDER / 4);
+    let stacked = |orientation: &str| RelayBrick {
+        orientation: orientation.to_string(),
+        ..relay_track(straight, &Pose16::IDENTITY, [40.3456, 7.891])
+    };
+    let bricks = [
+        relay_track(straight, &joined[0], [5.5, 5.5]),
+        relay_track(straight, &joined[1], [5.5, 5.5]),
+        stacked("0"),
+        stacked("7.3"),
+        relay_track(straight, &Pose16::IDENTITY, [0.0, 60.0]),
+        relay_track(straight, &across, [0.3, 60.2]),
+        relay_plate([26.3, 11.4], "90", "0"),
+        relay_plate([40.0, 40.0], "45", "0"),
+        relay_plate([-16.0, 16.0], "-180", "24"),
+    ];
+    let links = [((0, 1), (1, 0)), ((2, 1), (3, 0)), ((4, 1), (5, 0))];
+    let targets: Vec<Value> = (0..6)
+        .map(|brick| relay_track_target(brick, RELAY_STRAIGHT))
+        .chain((6..9).map(relay_part_target))
+        .collect();
+    let query =
+        json!({ "targets": targets, "pieces": records, "parts": [{ "plan": RELAY_PLATE_PLAN }] });
+    let relayed = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": query }),
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        None,
+    );
+    assert_eq!(relayed.status(), "relayed", "{}", relayed.header);
+    assert_eq!(
+        relay_issue_kinds(&relayed),
+        ["altitude", "ambiguous", "notQuarterTurn", "unpaired"]
+            .map(str::to_string)
+            .into(),
+        "{}",
+        relayed.header
+    );
+    assert!(relayed.header["relay"]["components"]
+        .as_array()
+        .is_some_and(|components| components
+            .iter()
+            .any(|component| component["pieces"].as_array().is_some_and(|p| p.len() == 2))));
+    assert!(relayed.header["relay"]["parts"]
+        .as_array()
+        .is_some_and(|parts| parts.len() == 2));
+    corpus.record("relay-bluebrick", &compiler, &relayed);
+
+    let open_loop = [
+        [RELAY_CURVE; 8].as_slice(),
+        &[RELAY_STRAIGHT; 2],
+        &[RELAY_CURVE; 8],
+        &[RELAY_STRAIGHT],
+    ]
+    .concat();
+    let poses = relay_laid(&pieces, &open_loop);
+    let bricks: Vec<RelayBrick> = poses
+        .iter()
+        .zip(&open_loop)
+        .map(|(pose, &piece)| relay_track(&pieces[piece], pose, [5.5, 5.5]))
+        .collect();
+    let mut links: Vec<(RelayEnd, RelayEnd)> =
+        (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
+    links.push(((open_loop.len() - 1, 1), (0, 0)));
+    let targets: Vec<Value> = open_loop
+        .iter()
+        .enumerate()
+        .map(|(brick, &piece)| relay_track_target(brick, piece))
+        .collect();
+    let query = json!({ "targets": targets, "pieces": records, "parts": [] });
+    let not_closing = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": query }),
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
+        None,
+    );
+    assert_eq!(not_closing.status(), "relayed", "{}", not_closing.header);
+    assert_eq!(
+        relay_issue_kinds(&not_closing),
+        ["notClosing".to_string()].into(),
+        "{}",
+        not_closing.header
+    );
+    corpus.record("relay-bluebrick-not-closing", &compiler, &not_closing);
+
+    let refused = compiler.call(
+        &json!({ "op": "relayBlueBrick", "query": { "targets": [], "pieces": [], "parts": [] } }),
+        &[(wire::segment::BBM, b"<NotABlueBrickMap/>".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "rejected", "{}", refused.header);
+    corpus.record("relay-bluebrick-rejected", &compiler, &refused);
+}
+
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
 0 Compiler wire corpus inline parts
 0 Name: corpus-inline.mpd
@@ -1214,6 +1531,7 @@ fn generated() -> Corpus {
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
+    relay_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);
     bake(&mut corpus, &inputs, &shelved);
     bake_outcomes(&mut corpus, &inputs);
