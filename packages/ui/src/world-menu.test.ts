@@ -17,7 +17,11 @@ afterEach(cleanup);
 const UNSTORED =
   "the plan opened, but its model files couldn't be stored on this device (this browser's storage for the site is full), so this world can't reopen with them after a reload. Export the world while this tab holds them.";
 
-const NO_PICKER = { pickModels: () => undefined, pickLayout: () => undefined };
+const NO_PICKER = {
+  pickModels: () => undefined,
+  pickLayout: () => undefined,
+  pickBlueBrick: () => undefined,
+};
 
 function worldMenuServices() {
   const container = new Container();

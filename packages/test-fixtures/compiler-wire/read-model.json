@@ -1,32 +1,34 @@
 {
   "reply": {
     "authoredIdentification": {
+      "carried": {"onto":[1],"part":[2],"via":[2]},
       "excludedRotated": {"line":[2],"lineKind":["instance"]},
+      "excludedTrack": {"line":[3],"lineKind":["instance"]},
       "rows": {
-        "axis": [],
-        "grid": [],
-        "identified": [],
-        "line": [],
-        "lineKind": [],
-        "printed": [],
-        "residual": []
+        "axis": [2],
+        "grid": ["whole"],
+        "identified": [{"denominator":"1","numerator":"-20"}],
+        "line": [0],
+        "lineKind": ["placement"],
+        "printed": ["-20.25"],
+        "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 1
+      "ruleVersion": 6
     },
     "blobs": {
-      "instanceColor": [16,16],
-      "instanceLsynth": [532,16],
-      "instancePart": [0,16],
-      "instanceSubmodel": [416,16],
-      "instanceTransform": [32,384],
-      "submodelMatrix": [436,96],
-      "submodelParent": [432,4]
+      "instanceColor": [20,20],
+      "instanceLsynth": [640,20],
+      "instancePart": [0,20],
+      "instanceSubmodel": [520,20],
+      "instanceTransform": [40,480],
+      "submodelMatrix": [544,96],
+      "submodelParent": [540,4]
     },
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 4,
+    "instances": 5,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
     "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
-    "parts": ["3001.dat","3024.dat"],
+    "parts": ["3001.dat","3024.dat","74746.dat"],
     "sections": [
       {
         "author": "Brick Railroad",
@@ -42,7 +44,17 @@
   },
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
-    "request": {"omrAuthoringIdentification":true,"op":"readModel"},
-    "segments": {"source":[0,577]}
+    "request": {
+      "authoredPoseParts": ["74746"],
+      "keptAuthored": {
+        "axis": [2],
+        "carried": {"onto":[1],"part":[2],"via":[2]},
+        "line": [1],
+        "lineKind": ["placement"]
+      },
+      "omrAuthoringIdentification": true,
+      "op": "readModel"
+    },
+    "segments": {"source":[0,628]}
   }
 }

@@ -416,7 +416,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     forPlacement?: boolean,
   ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
-  frameSource(file: ImportedFile): Promise<FrameSource>;
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
@@ -471,7 +471,11 @@ export interface IWorldSession extends IWorldFiles {
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
-  addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
+  addFrameVariant(
+    item: string,
+    offsetSixteenths: ArrayLike<number>,
+    copyOf: string | null,
+  ): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
 
@@ -3572,6 +3576,7 @@ export class WorldSession implements IWorldSession {
   async addFrameVariant(
     item: string,
     offsetSixteenths: ArrayLike<number>,
+    copyOf: string | null,
   ): Promise<ModelFileOutcome> {
     const source = item.startsWith(IMPORT_REF_PREFIX)
       ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
@@ -3579,7 +3584,7 @@ export class WorldSession implements IWorldSession {
     if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
     let frame: FrameSource;
     try {
-      frame = await this.editedWorld().frameSource(source);
+      frame = await this.editedWorld().frameSource(source, copyOf);
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }

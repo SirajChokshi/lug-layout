@@ -1,12 +1,12 @@
 0 FILE my-seated-yard.mpd
-0 My seated yard: a platform and a hut authored a quarter LDU off whole LDU, and a lamp on whole LDU
+0 My seated yard: a platform and a hut authored three eighths of an LDU off whole LDU, and a lamp on whole LDU
 0 Name: my-seated-yard.mpd
 0 Author: Brick Railroad tests
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
 0 !HISTORY 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022
-1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 platform.ldr
-1 16 170.25 0 -30 1 0 0 0 1 0 0 0 1 hut.ldr
+1 16 0.375 0 0 1 0 0 0 1 0 0 0 1 platform.ldr
+1 16 170.375 0 -30 1 0 0 0 1 0 0 0 1 hut.ldr
 1 16 -150 0 95 1 0 0 0 1 0 0 0 1 lamp.ldr
 0
 

@@ -13,6 +13,7 @@ import {
   type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
+  type KeptAuthored,
   type CompilerBlobs,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
@@ -75,6 +76,8 @@ export interface ModelRead {
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
   readonly recordedIdentification?: RecordedIdentification;
 }
 
@@ -136,6 +139,8 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
   readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
@@ -170,6 +175,7 @@ export interface BakedModel {
   readonly vehicleIssue: string | null;
   readonly glyph: Uint8Array | null;
   readonly glyphIssue: string | null;
+  readonly keptAuthored: KeptAuthored | null;
 }
 
 interface BakeFailure {
@@ -202,7 +208,7 @@ type Range = readonly [number, number];
 
 type Segments = Readonly<Record<string, Uint8Array>>;
 
-function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array {
+function valueBytes(values: Uint16Array | Uint32Array | Int32Array | Float64Array): Uint8Array {
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
 }
 
@@ -221,6 +227,7 @@ function faceSegments(faces: BakeFaces): Segments {
     [segment.sectionCodes]: faces.sectionCodes,
     [segment.sectionSizes]: valueBytes(faces.sectionSizes),
     [segment.sectionLengths]: valueBytes(faces.sectionLengths),
+    [segment.pieces]: valueBytes(faces.pieces),
   };
 }
 
@@ -381,6 +388,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
+    keptAuthored: header.keptAuthored ?? null,
     studCover: {
       studs: cover.studs,
       covered: cover.coveredStuds,
@@ -524,6 +532,8 @@ export class BrickCompiler {
       {
         op: "readModel",
         omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        authoredPoseParts: options.authoredPoseParts ?? [],
+        ...(options.keptAuthored === undefined ? {} : { keptAuthored: options.keptAuthored }),
         ...(options.recordedIdentification === undefined
           ? {}
           : { recordedIdentification: options.recordedIdentification }),
