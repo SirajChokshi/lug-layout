@@ -8129,6 +8129,164 @@ it("places a user's whole minifig, and its legs, head and torso on their own, wh
   );
 }, 300_000);
 
+const MY_WALL_AT = { x: 320, z: 320 };
+const TURNED_HALF_ROUND = "0 0 0 -1 0 0 0 1 0 0 0 -1";
+const NOT_TURNED = "0 0 0 1 0 0 0 1 0 0 0 1";
+const STUDS_UNDER_A_1X6_PLATE = 6;
+const UNTURNED = 0;
+const A_QUARTER_TURN_BACK = 3;
+
+function poseOfPlaced(editor: IEditor, ref: string) {
+  const { refs, placements } = editor.dump();
+  const at = placements.refId.findIndex((refId) => refs[refId] === ref);
+  return {
+    x: placements.x[at],
+    z: placements.z[at],
+    yPlates: placements.yPlates[at],
+    rot: placements.rot[at],
+  };
+}
+
+function turnedPlacer(editor: IEditor, backend: AimedBackend, rot: number) {
+  const now = placerNow(editor, backend);
+  return async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    for (let press = 0; press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== rot; press++) {
+      editor.rotate(0, -1);
+    }
+    now(item, x, z);
+    await queueSettled(editor);
+    return editor.snapshot().lastRefusal?.reason ?? null;
+  };
+}
+
+interface UsersFile {
+  readonly name: string;
+  readonly lines: ReadonlyArray<string>;
+}
+
+interface PlanBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+async function plateAimedOver(
+  under: UsersFile,
+  plate: UsersFile,
+  aimOver: (box: PlanBox) => { x: number; z: number },
+  rot = UNTURNED,
+) {
+  const { editor, backend, frame } = await startServedEditor(new IDBFactory());
+  const underItem = await importUserFile(editor, under.name, moduleFile(under.name, under.lines));
+  const plateItem = await importUserFile(editor, plate.name, moduleFile(plate.name, plate.lines));
+  const place = turnedPlacer(editor, backend, rot);
+  expect(await place(underItem, MY_WALL_AT.x, MY_WALL_AT.z)).toBeNull();
+  const underSelected = selectAt(editor, backend, MY_WALL_AT.x, MY_WALL_AT.z);
+  if (underSelected?.kind !== "model") throw new Error(`the user's ${under.name} isn't selectable`);
+  const underBox = underSelected.box;
+  const aim = aimOver(underBox);
+
+  const placed = await place(plateItem, aim.x, aim.z);
+  editor.chooseItem(null);
+  const plateSelected = selectAt(editor, backend, aim.x, aim.z);
+  const placedItem = plateSelected?.kind === "model" ? plateSelected.item : "";
+  const placedPose = poseOfPlaced(editor, placedItem);
+  editor.undo(0);
+  await chosen(editor, placedItem);
+  backend.aim(aim.x, aim.z);
+  editor.pointerMove(0, 0);
+  const again = (await settledHover(editor, frame))?.placement;
+  return {
+    underBox,
+    aim,
+    placedPose,
+    seen: {
+      placed,
+      placedRot: placedPose.rot,
+      plateBox: plateSelected?.kind === "model" ? plateSelected.box : null,
+      seatsAgain: { pose: again?.pose, joints: again?.joints, mates: again?.mates.length },
+    },
+  };
+}
+
+it.each([
+  ["hollow studs, its file turned half round", "3754.dat", TURNED_HALF_ROUND, UNTURNED],
+  ["hollow studs, its file not turned", "3754.dat", NOT_TURNED, UNTURNED],
+  ["solid studs, its file turned half round", "3009.dat", TURNED_HALF_ROUND, UNTURNED],
+  [
+    "hollow studs, its file turned half round, the wall and the plate each placed a quarter turn back",
+    "3754.dat",
+    TURNED_HALF_ROUND,
+    A_QUARTER_TURN_BACK,
+  ],
+])(
+  "seats the user's own 1 x 6 plate on all six studs of the user's own 1 x 6 wall (%s) when aimed at the wall's centre, where it lands and where the placed plate seats again at the same aim",
+  async (_studs, wallPart, turn, rot) => {
+    const { underBox, placedPose, seen } = await plateAimedOver(
+      { name: "my-wall.ldr", lines: [`1 4 ${turn} ${wallPart}`] },
+      { name: "my-plate.ldr", lines: [`1 15 ${turn} 3666.dat`] },
+      (box) => ({ x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 }),
+      rot,
+    );
+
+    expect(seen).toEqual({
+      placed: null,
+      placedRot: rot,
+      plateBox: {
+        minX: underBox.minX,
+        minY: underBox.maxY,
+        minZ: underBox.minZ,
+        maxX: underBox.maxX,
+        maxY: underBox.maxY + PLATE_LDU,
+        maxZ: underBox.maxZ,
+      },
+      seatsAgain: { pose: placedPose, joints: STUDS_UNDER_A_1X6_PLATE, mates: 1 },
+    });
+  },
+  240_000,
+);
+
+const BAR_UNDER_A_1X2_PLATE = 1;
+
+it.each([
+  {
+    under:
+      "the open stud of the user's own round 1 x 1 plate, where an anti-stud on that stud holds it by as much",
+    file: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat"],
+  },
+  {
+    under:
+      "the open stud of the user's own round 1 x 1 plate, a stud clear of the 1 x 4 plate of the same file, whose studs would hold it by more but stand off the open stud's line",
+    file: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat", "1 4 70 0 0 1 0 0 0 1 0 0 0 1 3710.dat"],
+  },
+])(
+  "seats the user's own 1 x 2 plate with its bar in $under, centred over it, where it lands and where the placed plate seats again at the same aim",
+  async ({ file }) => {
+    const { underBox, aim, placedPose, seen } = await plateAimedOver(
+      { name: "my-open-stud.ldr", lines: file },
+      { name: "my-plate.ldr", lines: ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat"] },
+      (box) => ({ x: box.minX + STUD / 2, z: (box.minZ + box.maxZ) / 2 }),
+    );
+
+    expect(seen).toEqual({
+      placed: null,
+      placedRot: UNTURNED,
+      plateBox: {
+        minX: aim.x - STUD,
+        minY: underBox.maxY,
+        minZ: aim.z - STUD / 2,
+        maxX: aim.x + STUD,
+        maxY: underBox.maxY + PLATE_LDU,
+        maxZ: aim.z + STUD / 2,
+      },
+      seatsAgain: { pose: placedPose, joints: BAR_UNDER_A_1X2_PLATE, mates: 1 },
+    });
+  },
+  240_000,
+);
+
 it.each([
   {
     file: "my-mixed-yard.mpd",
