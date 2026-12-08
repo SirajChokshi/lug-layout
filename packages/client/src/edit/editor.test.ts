@@ -6913,13 +6913,31 @@ const MY_WALL_AT = { x: 320, z: 320 };
 const TURNED_HALF_ROUND = "0 0 0 -1 0 0 0 1 0 0 0 -1";
 const NOT_TURNED = "0 0 0 1 0 0 0 1 0 0 0 1";
 const STUDS_UNDER_A_1X6_PLATE = 6;
+const UNTURNED = 0;
+const A_QUARTER_TURN_BACK = 3;
 
 function poseOfPlaced(editor: IEditor, ref: string) {
-  const [, at, height] = posesOf(editor)
-    .find((pose) => pose.startsWith(`${ref} `))
-    ?.split(" ") ?? ["", "", ""];
-  const [x, z] = (at ?? "").split(",").map(Number);
-  return { x, z, yPlates: Number((height ?? "").slice(1)), rot: 0 };
+  const { refs, placements } = editor.dump();
+  const at = placements.refId.findIndex((refId) => refs[refId] === ref);
+  return {
+    x: placements.x[at],
+    z: placements.z[at],
+    yPlates: placements.yPlates[at],
+    rot: placements.rot[at],
+  };
+}
+
+function turnedPlacer(editor: IEditor, backend: AimedBackend, rot: number) {
+  const now = placerNow(editor, backend);
+  return async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    for (let press = 0; press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== rot; press++) {
+      editor.rotate(0, -1);
+    }
+    now(item, x, z);
+    await queueSettled(editor);
+    return editor.snapshot().lastRefusal?.reason ?? null;
+  };
 }
 
 interface UsersFile {
@@ -6938,12 +6956,13 @@ async function plateAimedOver(
   under: UsersFile,
   plate: UsersFile,
   aimOver: (box: PlanBox) => { x: number; z: number },
+  rot = UNTURNED,
 ) {
   const { editor, backend, frame } = await startServedEditor(new IDBFactory());
   const underItem = await importUserFile(editor, under.name, moduleFile(under.name, under.lines));
   const plateItem = await importUserFile(editor, plate.name, moduleFile(plate.name, plate.lines));
-  const place = settledPlacer(editor, backend);
-  expect((await place(underItem, MY_WALL_AT.x, MY_WALL_AT.z)).reason).toBeNull();
+  const place = turnedPlacer(editor, backend, rot);
+  expect(await place(underItem, MY_WALL_AT.x, MY_WALL_AT.z)).toBeNull();
   const underSelected = selectAt(editor, backend, MY_WALL_AT.x, MY_WALL_AT.z);
   if (underSelected?.kind !== "model") throw new Error(`the user's ${under.name} isn't selectable`);
   const underBox = underSelected.box;
@@ -6964,7 +6983,8 @@ async function plateAimedOver(
     aim,
     placedPose,
     seen: {
-      placed: placed.reason,
+      placed,
+      placedRot: placedPose.rot,
       plateBox: plateSelected?.kind === "model" ? plateSelected.box : null,
       seatsAgain: { pose: again?.pose, joints: again?.joints, mates: again?.mates.length },
     },
@@ -6972,20 +6992,28 @@ async function plateAimedOver(
 }
 
 it.each([
-  ["hollow studs, its file turned half round", "3754.dat", TURNED_HALF_ROUND],
-  ["hollow studs, its file not turned", "3754.dat", NOT_TURNED],
-  ["solid studs, its file turned half round", "3009.dat", TURNED_HALF_ROUND],
+  ["hollow studs, its file turned half round", "3754.dat", TURNED_HALF_ROUND, UNTURNED],
+  ["hollow studs, its file not turned", "3754.dat", NOT_TURNED, UNTURNED],
+  ["solid studs, its file turned half round", "3009.dat", TURNED_HALF_ROUND, UNTURNED],
+  [
+    "hollow studs, its file turned half round, the wall and the plate each placed a quarter turn back",
+    "3754.dat",
+    TURNED_HALF_ROUND,
+    A_QUARTER_TURN_BACK,
+  ],
 ])(
   "seats the user's own 1 x 6 plate on all six studs of the user's own 1 x 6 wall (%s) when aimed at the wall's centre, where it lands and where the placed plate seats again at the same aim",
-  async (_studs, wallPart, turn) => {
+  async (_studs, wallPart, turn, rot) => {
     const { underBox, placedPose, seen } = await plateAimedOver(
       { name: "my-wall.ldr", lines: [`1 4 ${turn} ${wallPart}`] },
       { name: "my-plate.ldr", lines: [`1 15 ${turn} 3666.dat`] },
       (box) => ({ x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 }),
+      rot,
     );
 
     expect(seen).toEqual({
       placed: null,
+      placedRot: rot,
       plateBox: {
         minX: underBox.minX,
         minY: underBox.maxY,
@@ -7024,6 +7052,7 @@ it.each([
 
     expect(seen).toEqual({
       placed: null,
+      placedRot: UNTURNED,
       plateBox: {
         minX: aim.x - STUD,
         minY: underBox.maxY,
