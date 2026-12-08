@@ -13,7 +13,7 @@ import {
   type VehicleGeometry,
 } from "@brr/domain";
 import type { Autopilot } from "./blocks/autopilot.ts";
-import type { BlockKeeper } from "./blocks/block-keeper.ts";
+import { NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
 import { NO_BLOCK } from "./blocks/block-map.ts";
 import { NO_OWNER, type TrainClearance } from "./train-clearance.ts";
 
@@ -109,8 +109,8 @@ export class Simulation {
   private readonly poseScratch: Float64Array;
   private readonly reverseScratch = new Int32Array(PATH_CAPACITY);
   readonly separationCounters = Float64Array.of(0, Number.POSITIVE_INFINITY, 0);
-  readonly openEnds: OpenEndRule;
-  private readonly openEndsDerail: boolean;
+  private openEndRule: OpenEndRule;
+  private openEndsDerail: boolean;
   private readonly clearance: TrainClearance | null;
   private readonly clearancePoses: Float64Array;
   private readonly heldPath = new Int32Array(PATH_CAPACITY);
@@ -126,7 +126,7 @@ export class Simulation {
   ) {
     this.track = track;
     this.capacity = capacity;
-    this.openEnds = openEnds;
+    this.openEndRule = openEnds;
     this.openEndsDerail = openEnds === "derail";
     this.clearance = clearance;
     this.clearancePoses = new Float64Array(clearance ? capacity.vehicles * VEHICLE_POSE_FLOATS : 0);
@@ -171,6 +171,21 @@ export class Simulation {
 
   get tick(): number {
     return this.tickCount;
+  }
+
+  get openEnds(): OpenEndRule {
+    return this.openEndRule;
+  }
+
+  setOpenEnds(rule: OpenEndRule): void {
+    this.openEndRule = rule;
+    this.openEndsDerail = rule === "derail";
+  }
+
+  endAhead(train: number): boolean {
+    const keeper = this.keeper;
+    if (!keeper || this.derailed(train)) return false;
+    return keeper.heldBy[train] === NO_TRAIN && keeper.heldEndIsOpen(train, this.switchStates);
   }
 
   get trains(): number {
@@ -479,6 +494,8 @@ export class Simulation {
       poseStart,
       this.trainBodyLength,
       train,
+      null,
+      0,
     );
     this.trainSolvedTick[train] = this.tickCount;
   }

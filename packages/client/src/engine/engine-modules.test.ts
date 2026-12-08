@@ -1,6 +1,7 @@
 import { LINK_PROGRESS_SHARE, type ILinkProgressShare } from "@brr/catalog";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ENGINE_MODULES } from "../tokens.ts";
@@ -12,6 +13,16 @@ const ALL_WAITS_MS = 31_000;
 const SILENCE_LIMIT_MS = 55_000;
 const LAYOUT_URL = "https://app.test/assets/brick-layout-0123abcd.wasm";
 const silentPeers: ILinkProgressShare = { share: () => undefined, listen: () => undefined };
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function shippedImports(
+  name: "compiler" | "layout",
+): Promise<WebAssembly.ModuleImportDescriptor[]> {
+  return WebAssembly.Module.imports(new WebAssembly.Module(await engineModuleBytes(name)));
+}
 
 function engineModules(engine: EngineModuleSources): IEngineModules {
   const container = new Container();
@@ -47,6 +58,13 @@ afterEach(() => {
 });
 
 describe("engine modules from the sources a composition root passes", () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, nothing for the layout module", async () => {
+    expect(await shippedImports("compiler")).toEqual([
+      { module: "brr", name: "now", kind: "function" },
+    ]);
+    expect(await shippedImports("layout")).toEqual([]);
+  });
+
   it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
     const bytes = await engineModuleBytes("layout");
     const url = `data:application/wasm;base64,${Buffer.from(bytes).toString("base64")}`;
@@ -59,6 +77,20 @@ describe("engine modules from the sources a composition root passes", () => {
     });
     expect(await modules.module("layout")).toBe(layout);
     expect(await modules.module("compiler")).toBeNull();
+  });
+
+  it("names a module by the SHA-256 of the bytes it compiled, so a rebuild served at the same url gets another name", async () => {
+    const built = await engineModuleBytes("layout");
+    const rebuilt = await engineModuleBytes("compiler");
+    const served = { layout: { url: LAYOUT_URL }, compiler: null };
+
+    answering([built]);
+    const first = await engineModules(served).digest("layout");
+    answering([rebuilt]);
+    const second = await engineModules(served).digest("layout");
+
+    expect([first, second]).toEqual([sha256(built), sha256(rebuilt)]);
+    expect(await engineModules({ layout: null, compiler: null }).digest("layout")).toBeNull();
   });
 
   it("names the module and the answer when its url doesn't serve it", async () => {

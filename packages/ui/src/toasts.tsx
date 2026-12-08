@@ -1,22 +1,52 @@
 import type { INotices, Notice } from "@brr/client";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const NOTE_SHOWN_MS = 8000;
+const ELAPSED_SHOWN_AFTER_S = 3;
+const SECOND_MS = 1000;
+
+function useElapsedSeconds(counting: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!counting) return undefined;
+    const started = performance.now();
+    const timer = window.setInterval(
+      () => setSeconds(Math.floor((performance.now() - started) / SECOND_MS)),
+      SECOND_MS,
+    );
+    return () => window.clearInterval(timer);
+  }, [counting]);
+  return seconds;
+}
 
 function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly notices: INotices }) {
-  const { id, tone } = notice;
+  const { id, tone, action } = notice;
+  const elapsed = useElapsedSeconds(tone === "progress");
+  const offered = action !== undefined;
   useEffect(() => {
-    if (tone !== "note") return undefined;
+    if (tone !== "note" || offered) return undefined;
     const timer = window.setTimeout(() => notices.dismiss(id), NOTE_SHOWN_MS);
     return () => window.clearTimeout(timer);
-  }, [notices, id, tone]);
+  }, [notices, id, tone, offered]);
   return (
     <div
       className="toast"
       data-tone={tone}
       role={tone === "warn" || tone === "error" ? "alert" : "status"}
     >
-      <p>{notice.text}</p>
+      <p>
+        {notice.text}
+        {elapsed >= ELAPSED_SHOWN_AFTER_S && <span className="toast-elapsed"> {elapsed} s</span>}
+      </p>
+      {action && (
+        <button
+          type="button"
+          className="toast-action"
+          onClick={(event) => action.run(event.timeStamp)}
+        >
+          {action.label}
+        </button>
+      )}
       <button
         type="button"
         className="toast-dismiss"

@@ -28,6 +28,7 @@ export {
   DEFAULT_BUNDLE_MANIFEST_FILE,
   EMPTY_COLUMN,
   INHERIT_COLOR,
+  NO_SEAT_OFFSET,
 } from "./part-bundle.ts";
 export { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS, modelPartCells } from "./model-part-cells.ts";
 export { RetryingAssetFetcher } from "./retrying-asset-fetcher.ts";

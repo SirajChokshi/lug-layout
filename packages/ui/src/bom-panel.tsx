@@ -1,4 +1,7 @@
 import {
+  UNCOUNTED_WHY_TEXT,
+  colourLabel,
+  partLabel,
   type BillOfMaterials,
   type BomScope,
   type CatalogBom,
@@ -8,8 +11,11 @@ import {
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  type LeftOutLine,
+  type PartNames,
   type PlacementRegion,
   type PlanRegion,
+  type UnmappedLine,
   type UnloadedLine,
 } from "@brr/client";
 import { useEffect, useMemo, useState } from "react";
@@ -31,6 +37,7 @@ interface BomPanelProps {
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
   readonly thumbnails: IPaletteThumbnails | null;
+  readonly defaultOpen?: boolean;
 }
 
 const REGION_FIELDS = ["minX", "minZ", "maxX", "maxZ"] as const;
@@ -265,7 +272,7 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
       <p>
         The world file holds {placements === 1 ? "a placement" : "placements"} this catalog has no
         part or colour for, so {placements === 1 ? "its" : "their"} parts aren't in this list or the
-        Rebrickable and BrickLink files. The plain CSV lists {placements === 1 ? "it" : "them"}.
+        Rebrickable and BrickLink files. The spreadsheet lists {placements === 1 ? "it" : "them"}.
       </p>
       <ul>
         {lines.map((line) => (
@@ -278,23 +285,71 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
   );
 }
 
-function UnmappedLines({ catalog, name }: { readonly catalog: CatalogBom; readonly name: string }) {
-  if (catalog.unmapped.length === 0) return null;
+function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
+  if (lines.length === 0) return null;
+  const one = lines.length === 1;
   return (
-    <details>
-      <summary>
-        Unmapped in {name} ({integer.format(catalog.unmapped.length)})
+    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+      <summary className="plan-errors">
+        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
       </summary>
+      <p>
+        {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
+        {one ? "it" : "them"}, so {one ? "its" : "their"} parts aren't in this list or the
+        Rebrickable and BrickLink files. The spreadsheet lists {one ? "it" : "them"}.
+      </p>
       <ul>
-        {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`}>
-            {line.quantity}× {line.part} colour {line.ldrawColor}{" "}
-            {line.notSoldAlone ? "(not sold alone)" : `(no ${line.missing} id)`}
+        {lines.map((line) => (
+          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
+            {line.name} from {line.layout}: {line.reason}
           </li>
         ))}
       </ul>
     </details>
   );
+}
+
+function UnmappedLines({
+  catalog,
+  name,
+  names,
+}: {
+  readonly catalog: CatalogBom;
+  readonly name: string;
+  readonly names: PartNames;
+}) {
+  if (catalog.unmapped.length === 0) return null;
+  return (
+    <details>
+      <summary>
+        Not in the {name} file ({integer.format(catalog.unmapped.length)})
+      </summary>
+      <ul>
+        {catalog.unmapped.map((line) => (
+          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+            {line.quantity}× {partLabel(names, line.part)}, {colourLabel(names, line.ldrawColor)}{" "}
+            <span className="bom-meta">
+              {line.notSoldAlone
+                ? "(not sold alone)"
+                : `(no ${name} ${MISSING_TEXT[line.missing]} id)`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
+  part: "part",
+  color: "colour",
+  "part-and-color": "part or colour",
+};
+
+function glanceText(bom: BillOfMaterials | null, error: string | null, updating: boolean): string {
+  if (error !== null) return "can't count";
+  if (bom === null) return updating ? "counting…" : "";
+  return `${counted(bom.parts, "part", "parts")} · ${counted(bom.placements, "placement", "placements")}`;
 }
 
 export function BomPanel({
@@ -305,6 +360,7 @@ export function BomPanel({
   selectionLabel,
   plans,
   thumbnails,
+  defaultOpen = true,
 }: BomPanelProps) {
   const plan = useActivePlan(plans);
   const offersRegion = region !== undefined;
@@ -317,6 +373,8 @@ export function BomPanel({
   const planId = plan?.id ?? null;
   const scope = useMemo(() => scopeOf(scopeKind, draft, planId), [scopeKind, draft, planId]);
   const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
+  const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
+  const open = chosenOpen ?? defaultOpen;
 
   return (
     <section
@@ -326,163 +384,212 @@ export function BomPanel({
       data-parts-list={updating ? "updating" : "current"}
       data-scope={scopeKey}
     >
-      <h2>Parts list</h2>
-      <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
-        <label>
-          <input
-            type="radio"
-            name="bom-scope"
-            value="world"
-            checked={scopeKind === "world"}
-            onChange={() => setScopeKind("world")}
-          />
-          World
-        </label>
-        {offersRegion && (
+      <details
+        className="bom-fold"
+        open={open}
+        onToggle={(event) => {
+          const shown = event.currentTarget.open;
+          if (shown !== open) setChosenOpen(shown);
+        }}
+      >
+        <summary>
+          <h2>Parts list</h2>
+          <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
+            {glanceText(bom, error, updating)}
+          </span>
+        </summary>
+        <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
           <label>
             <input
               type="radio"
               name="bom-scope"
-              value="region"
-              checked={scopeKind === "region"}
-              onChange={() => setScopeKind("region")}
+              value="world"
+              checked={scopeKind === "world"}
+              onChange={() => setScopeKind("world")}
             />
-            Region (LDU, placement origins)
+            World
           </label>
-        )}
-        {selectionLabel !== null && (
-          <label>
-            <input
-              type="radio"
-              name="bom-scope"
-              value="selection"
-              checked={scopeKind === "selection"}
-              onChange={() => setScopeKind("selection")}
-            />
-            Selection ({selectionLabel})
-          </label>
-        )}
-        {plan !== null && (
-          <label>
-            <input
-              type="radio"
-              name="bom-scope"
-              value="plan"
-              checked={scopeKind === "plan"}
-              onChange={() => setScopeKind("plan")}
-            />
-            Plan ({plan.name})
-          </label>
-        )}
-      </div>
-      {scopeKind === "region" && (
-        <div className="bom-region">
-          {REGION_FIELDS.map((field) => (
-            <label key={field}>
-              {field}
+          {offersRegion && (
+            <label>
               <input
-                name={field}
-                inputMode="numeric"
-                value={draft[field]}
-                onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
+                type="radio"
+                name="bom-scope"
+                value="region"
+                checked={scopeKind === "region"}
+                onChange={() => setScopeKind("region")}
               />
+              Region (LDU, placement origins)
             </label>
-          ))}
+          )}
+          {selectionLabel !== null && (
+            <label>
+              <input
+                type="radio"
+                name="bom-scope"
+                value="selection"
+                checked={scopeKind === "selection"}
+                onChange={() => setScopeKind("selection")}
+              />
+              Selection ({selectionLabel})
+            </label>
+          )}
+          {plan !== null && (
+            <label>
+              <input
+                type="radio"
+                name="bom-scope"
+                value="plan"
+                checked={scopeKind === "plan"}
+                onChange={() => setScopeKind("plan")}
+              />
+              Plan ({plan.name})
+            </label>
+          )}
         </div>
-      )}
-      {error && <p className="error">{error}</p>}
-      {bom && <UnloadedLines lines={bom.unloaded} />}
-      {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
-      <div role="status">
-        {bom && (
-          <dl>
-            <div>
-              <dt>Placements</dt>
-              <dd data-placements={bom.placements - bom.vehicles} data-vehicles={bom.vehicles}>
-                {placementsText(bom)}
-              </dd>
-            </div>
-            <div>
-              <dt>Parts placed</dt>
-              <dd data-parts={bom.parts}>
-                {integer.format(bom.parts)} in{" "}
-                {counted(bom.ldraw.length, "part and colour line", "part and colour lines")}
-              </dd>
-            </div>
-            <div>
-              <dt>Parts to get</dt>
-              <dd>{toGetText(bom)}</dd>
-            </div>
-            <div>
-              <dt>Rebrickable file</dt>
-              <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
-            </div>
-            <div>
-              <dt>BrickLink file</dt>
-              <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
-            </div>
-          </dl>
+        {scopeKind === "region" && (
+          <div className="bom-region">
+            {REGION_FIELDS.map((field) => (
+              <label key={field}>
+                {field}
+                <input
+                  name={field}
+                  inputMode="numeric"
+                  value={draft[field]}
+                  onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}
+                />
+              </label>
+            ))}
+          </div>
         )}
-      </div>
-      {bom && (
-        <>
-          {bom.tables && <BomTables needs={bom.tables} />}
-          <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
-          {bom.rebrickable.custom.length > 0 && (
-            <details data-kind="customParts" open>
-              <summary>Custom parts ({integer.format(bom.rebrickable.custom.length)})</summary>
-              <ul>
-                {bom.rebrickable.custom.map((line) => (
-                  <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
-                    <span className="part-badge" data-badge="custom">
-                      custom
-                    </span>{" "}
-                    {line.quantity}× {line.part} colour {line.ldrawColor}
-                  </li>
-                ))}
-              </ul>
-            </details>
+        {error && <p className="error">{error}</p>}
+        {bom && <UnloadedLines lines={bom.unloaded} />}
+        {bom && <LeftOutLines lines={bom.leftOut} />}
+        {bom?.shopping && <ShoppingLines list={bom.shopping} thumbnails={thumbnails} />}
+        <div role="status">
+          {bom && (
+            <dl>
+              <div>
+                <dt>Placements</dt>
+                <dd data-placements={bom.placements - bom.vehicles} data-vehicles={bom.vehicles}>
+                  {placementsText(bom)}
+                </dd>
+              </div>
+              <div>
+                <dt>Parts placed</dt>
+                <dd data-parts={bom.parts}>
+                  {integer.format(bom.parts)} in{" "}
+                  {counted(bom.ldraw.length, "part and colour line", "part and colour lines")}
+                </dd>
+              </div>
+              <div>
+                <dt>Parts to get</dt>
+                <dd>{toGetText(bom)}</dd>
+              </div>
+              <div>
+                <dt>Rebrickable file</dt>
+                <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
+              </div>
+              <div>
+                <dt>BrickLink file</dt>
+                <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
+              </div>
+            </dl>
           )}
-          {bom.rebrickable.thirdParty.length > 0 && (
-            <details data-kind="thirdPartyParts" open>
-              <summary>
-                Third-party parts ({integer.format(bom.rebrickable.thirdParty.length)})
-              </summary>
-              <ul>
-                {bom.rebrickable.thirdParty.map((line) => (
-                  <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
-                    <span className="part-badge" data-badge="third-party">
-                      third-party
-                    </span>{" "}
-                    {line.quantity}× {line.part} · {line.vendor}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {bom.scope.kind === "plan" && plans !== null && (
-            <PlanCheckRows plans={plans} planId={bom.scope.planId} rules={PARTS_LIST_FLAGS} />
-          )}
-          <UnmappedLines catalog={bom.rebrickable} name="Rebrickable" />
-          <UnmappedLines catalog={bom.bricklink} name="BrickLink" />
-          {bom.uncounted.length > 0 && (
-            <details>
-              <summary>Not counted ({integer.format(bom.uncounted.length)})</summary>
-              <ul>
-                {bom.uncounted.map((item) => (
-                  <li key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}>
-                    {item.quantity === null ? "" : `${item.quantity}× `}
-                    {item.item}
-                    {item.ldrawColor === null ? "" : ` colour ${item.ldrawColor}`} ({item.source}:{" "}
-                    {item.reason})
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </>
-      )}
-      <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+        </div>
+        {bom && (
+          <>
+            {bom.tables && <BomTables needs={bom.tables} />}
+            <PartsListDownloads title="Whole list" files={bom.files} stem={bom.name} />
+            {bom.rebrickable.custom.length > 0 && (
+              <details data-kind="customParts" open>
+                <summary>
+                  Custom parts, can't be bought (
+                  {integer.format(quantityOf(bom.rebrickable.custom))})
+                </summary>
+                <ul>
+                  {bom.rebrickable.custom.map((line) => (
+                    <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+                      <span className="part-badge" data-badge="custom">
+                        custom
+                      </span>{" "}
+                      {line.quantity}× {partLabel(bom.names, line.part)},{" "}
+                      {colourLabel(bom.names, line.ldrawColor)}
+                    </li>
+                  ))}
+                </ul>
+                <p className="bom-note">
+                  These come from your own files, not the LDraw library, so no shop sells them and
+                  the Rebrickable and BrickLink files leave them out.
+                </p>
+              </details>
+            )}
+            {bom.lsynth.length > 0 && (
+              <details data-kind="lsynth" open>
+                <summary title="Each listed once, rather than per segment">
+                  Hoses and strings ({integer.format(bom.lsynth.length)})
+                </summary>
+                <ul>
+                  {bom.lsynth.map((line) => (
+                    <li
+                      key={`${line.sourceId} ${line.label} ${line.ldrawColor}`}
+                      data-lsynth={line.label}
+                    >
+                      {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
+                      {integer.format(line.segmentsNotCounted)} segments not counted
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {bom.rebrickable.thirdParty.length > 0 && (
+              <details data-kind="thirdPartyParts" open>
+                <summary>
+                  Third-party parts ({integer.format(bom.rebrickable.thirdParty.length)})
+                </summary>
+                <ul>
+                  {bom.rebrickable.thirdParty.map((line) => (
+                    <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+                      <span className="part-badge" data-badge="third-party">
+                        third-party
+                      </span>{" "}
+                      {line.quantity}× {line.part} · {line.vendor}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {bom.scope.kind === "plan" && plans !== null && (
+              <PlanCheckRows plans={plans} planId={bom.scope.planId} rules={PARTS_LIST_FLAGS} />
+            )}
+            <UnmappedLines catalog={bom.rebrickable} name="Rebrickable" names={bom.names} />
+            <UnmappedLines catalog={bom.bricklink} name="BrickLink" names={bom.names} />
+            {bom.uncounted.length > 0 && (
+              <details data-kind="uncounted">
+                <summary>Not counted ({integer.format(bom.uncounted.length)})</summary>
+                <ul>
+                  {bom.uncounted.map((item) => (
+                    <li
+                      key={`${item.source}-${item.item}-${item.ldrawColor ?? ""}`}
+                      data-why={item.why}
+                      title={item.reason}
+                    >
+                      {item.quantity === null ? "" : `${integer.format(item.quantity)}× `}
+                      {item.item}
+                      {item.ldrawColor === null
+                        ? ""
+                        : `, ${colourLabel(bom.names, item.ldrawColor)}`}{" "}
+                      <span className="bom-meta">
+                        in {item.source.replace(/^omr:/u, "")}: {UNCOUNTED_WHY_TEXT[item.why]}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        )}
+        <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+      </details>
     </section>
   );
 }

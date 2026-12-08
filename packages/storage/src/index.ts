@@ -3,6 +3,7 @@ export { storageModule } from "./storage.module.ts";
 export {
   ASSET_CACHE,
   ASSET_CACHE_BUDGET,
+  BAKE_CACHE,
   IMPORT_COMPACTOR,
   INDEXED_DB,
   OWNED_PARTS_REPOSITORY,
@@ -31,5 +32,6 @@ export {
   type ShardFile,
   type StoredImport,
   type StoredWorld,
+  type StoredWorldCheck,
   type WorldChange,
 } from "./world-repository.ts";

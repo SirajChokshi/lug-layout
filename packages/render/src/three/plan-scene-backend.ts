@@ -1,6 +1,7 @@
 import type { StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, chunkKey, chunkOf } from "@brr/math";
 import {
+  AlwaysDepth,
   BufferAttribute,
   Color,
   DoubleSide,
@@ -13,7 +14,8 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
-  type UniformNode,
+  Vector2,
+  type Node,
 } from "three/webgpu";
 import {
   attribute,
@@ -72,6 +74,8 @@ import {
   type InstancePage,
 } from "./instance-page.ts";
 import { strokeShown } from "./overlay-slots.ts";
+import { PLAN_LDU_PER_PX, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import { PLAN_MARKER_RENDER_ORDER, PLAN_TRACK_LINE_RENDER_ORDER } from "./render-orders.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
 
 export interface PlanSceneSource {
@@ -99,13 +103,12 @@ const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
 const DOT_RENDER_ORDER = 1;
-const LINE_RENDER_ORDER = 2;
 const OUTLINE_COLOR = 0x262626;
 const CENTRELINE_COLOR = 0xd96c1f;
 const COLUMN_Y_X = 4;
 const COLUMN_Y_Y = 5;
 const COLUMN_Y_Z = 6;
-const NO_GHOST_SPRITES: GhostGlyphs["sprites"] = [];
+const NO_GHOST_SPRITES: NonNullable<GhostGlyphs["sprites"]> = [];
 const MATRIX_XX = 0;
 const MATRIX_XZ = 2;
 const MATRIX_TX = 3;
@@ -215,9 +218,10 @@ function dotMaterial(): MeshBasicNodeMaterial {
   return material;
 }
 
-function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMaterial {
+function markerMaterial(lduPerPx: Node<"float">): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
+    transparent: true,
     alphaTest: STROKE_SHOWN_THRESHOLD,
   });
   const corner = positionGeometry.xz;
@@ -238,7 +242,8 @@ function markerMaterial(lduPerPx: UniformNode<"float", number>): MeshBasicNodeMa
   return material;
 }
 
-function detailAt(studPitchPx: number): number {
+function detailAt(scale: Float64Array): number {
+  const studPitchPx = scale[PLAN_STUD_PITCH_PX] ?? 0;
   if (studPitchPx >= DETAIL_MIN_PITCH_PX) return FULL_DETAIL;
   return studPitchPx >= OUTLINE_MIN_PITCH_PX ? OUTLINES : NO_DETAIL;
 }
@@ -293,6 +298,15 @@ function placedFloats(segments: Float32Array): number {
   return (segments.length / 2) * LINE_VERTEX_FLOATS;
 }
 
+function holdsOrigin(batch: PlanBatch, originX: number, originZ: number): boolean {
+  return (
+    originX >= batch.originX &&
+    originX < batch.originX + BATCH_LDU &&
+    originZ >= batch.originZ &&
+    originZ < batch.originZ + BATCH_LDU
+  );
+}
+
 class PlanBatch {
   readonly group = new Group();
   readonly placements = new Map<number, PlanInstances>();
@@ -327,17 +341,26 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
-  private readonly outlines = new LineBasicNodeMaterial({ color: OUTLINE_COLOR });
-  private readonly centrelines = new LineBasicNodeMaterial({ color: CENTRELINE_COLOR });
+  private readonly outlines = new LineBasicNodeMaterial({
+    color: OUTLINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
+  private readonly centrelines = new LineBasicNodeMaterial({
+    color: CENTRELINE_COLOR,
+    transparent: true,
+    depthFunc: AlwaysDepth,
+  });
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
+  private readonly overlays = new Group();
   private readonly markerGroup = new Group();
-  private readonly markerLduPerPx = uniform(1);
-  private readonly markerSurface = markerMaterial(this.markerLduPerPx);
+  private readonly markerLduPerPx = uniform(new Vector2(1, 0));
+  private readonly markerSurface = markerMaterial(this.markerLduPerPx.x);
   private markerAnchorX = 0;
   private markerAnchorZ = 0;
   private renderOriginX = 0;
@@ -367,8 +390,15 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.root.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
-    this.root.add(this.markerGroup);
-    this.root.add(this.held.group);
+    this.overlays.matrixAutoUpdate = false;
+    this.overlays.add(this.markerGroup, this.held.group);
+    this.root.add(this.overlays);
+  }
+
+  showOverlays(shown: boolean): void {
+    if (shown === this.overlays.visible) return;
+    this.overlays.visible = shown;
+    this.source.changed();
   }
 
   hold(sprite: number | null, sides: GhostSideMarks | null = null): void {
@@ -442,7 +472,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     bounds.sphereOf(geometry);
     const mesh = new Mesh(geometry, this.markerSurface);
     mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = LINE_RENDER_ORDER;
+    mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
     this.markerGroup.add(mesh);
     this.markerAnchorX = anchorX;
     this.markerAnchorZ = anchorZ;
@@ -488,6 +518,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPartPage(key: number, page: InstancePage | null): void {
     const previous = this.partBatch.get(key);
+    if (previous && page && holdsOrigin(previous, page.originX, page.originZ)) {
+      previous.parts.set(key, page);
+      this.markDirty(previous);
+      return;
+    }
     if (previous) {
       previous.parts.delete(key);
       this.partBatch.delete(key);
@@ -517,7 +552,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.held.rebase(renderOriginX, renderOriginZ);
   }
 
-  prepare(studPitchPx: number, lduPerPx: number): void {
+  prepare(scale: Float64Array): void {
     if (this.unpacked.length > 0 || this.unpackedParts.length > 0) this.packSprites();
     for (let i = 0; i < this.dirty.length; i++) {
       const batch = this.dirty[i];
@@ -525,10 +560,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
     this.dirty.length = 0;
     if (this.heldStale) this.showHeld();
-    this.held.setScale(lduPerPx);
-    this.markerLduPerPx.value = lduPerPx;
+    this.held.setScale(scale);
+    this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerGroup.visible = true;
-    const detail = detailAt(studPitchPx);
+    const detail = detailAt(scale);
     if (detail === this.detail) return;
     this.detail = detail;
     for (const batch of this.batches.values()) {
@@ -863,7 +898,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     geometry.setAttribute("position", new BufferAttribute(positions, LINE_VERTEX_FLOATS));
     const lines = new LineSegments(geometry, material);
     lines.matrixAutoUpdate = false;
-    lines.renderOrder = LINE_RENDER_ORDER;
+    lines.renderOrder = PLAN_TRACK_LINE_RENDER_ORDER;
     lines.visible = this.shows(material);
     batch.group.add(lines);
   }

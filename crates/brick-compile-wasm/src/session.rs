@@ -2,48 +2,50 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use brick_compile::bake::{known_parts, KeptParts, LatticeShape, ModelBaker, RecordShelf};
+use brick_compile::bake::{
+    known_parts, translated, KeptParts, LatticeShape, ModelBaker, RecordShelf,
+};
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::compile::rolling_mode_from_studs;
-use brick_compile::cover::{CoverShard, ModelCover};
-use brick_compile::flatten::{Flattener, Library};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
-use brick_compile::mesh::WELD_EPSILON_LDU;
-use brick_compile::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::studio::read_io;
 use brick_compile::track_geometry::{reach_track_geometry, track_geometry};
 use brick_compile::vehicle::{
     measured_members, part_bounds, wheelset_rides_json, PartFace, RunningGear, Vehicle,
 };
-use brick_compile::wire;
-use brick_compile::{
-    compile_part, CompileError, CompileOptions, CompiledPart, Lod, TechnicPrimitives,
-};
+use brick_compile::{compile_part, CompileError, CompileOptions, CompiledPart};
+use brick_extract::TechnicPrimitives;
+use brick_ldraw::flatten::Flattener;
+use brick_ldraw::library::Library;
+use brick_ldraw::model::{bake_model_with, submodel_index, BakeOptions, ModelInstance};
+use brick_ldraw::Lod;
+use brick_solid::cover::{CoverShard, ModelCover};
+use brick_solid::mesh::WELD_EPSILON_LDU;
+#[cfg(feature = "studio")]
+use brick_studio::read_io;
 
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
+#[cfg(not(feature = "studio"))]
+const WITHOUT_STUDIO: &str =
+    "this compiler module was built without the Studio reader (the studio feature)";
 const PIPELINE_ONLY_SOURCES: &str =
     "third-party curve sources are measured only by the asset pipeline";
-const MS_PER_SECOND: f64 = 1000.0;
-
-fn ms(elapsed: Duration) -> f64 {
-    elapsed.as_secs_f64() * MS_PER_SECOND
-}
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
 
+use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
     AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
 };
 use crate::request::{GlyphInputs, InlineCheck, Operation, Range, VehicleInputs};
 use crate::tracking::TrackingLibrary;
+use crate::wire;
 
 #[derive(Default)]
 pub struct Session {
@@ -52,7 +54,7 @@ pub struct Session {
     other_format_records: HashSet<String>,
     records_key: String,
     records_offered: bool,
-    decoded_since_bake: Duration,
+    decoded_since_bake: f64,
     kept: Option<KeptBake>,
 }
 
@@ -88,6 +90,8 @@ struct BakeInputs<'a> {
     shard: CoverShard,
     faces: Option<DrawnFaces>,
     glyph: bool,
+    seat_offset: Option<[f64; 2]>,
+    framed_by_origin: bool,
 }
 
 struct PartGlyphs {
@@ -150,9 +154,14 @@ impl Session {
                 },
                 body,
             ),
+            #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
                 Ok(archive) => Reply::from(archive),
                 Err(error) => Reply::from(error),
+            }),
+            #[cfg(not(feature = "studio"))]
+            Operation::ReadStudio {} => Ok(Reply::Error {
+                message: WITHOUT_STUDIO.to_string(),
             }),
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
@@ -256,7 +265,8 @@ impl Session {
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions::default(),
-                )?;
+                )?
+                .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
                 let closure = BakeClosure {
                     stud_primitives,
@@ -282,8 +292,12 @@ impl Session {
                 keep_parts,
                 omr_authoring_identification,
                 glyph,
+                seat_offset,
             } => {
-                let drawn = drawn_instances(
+                let Drawn {
+                    instances: drawn,
+                    framed_by_origin,
+                } = drawn_instances(
                     &request.text(wire::segment::SOURCE)?,
                     request.segment(wire::segment::DRAWN)?,
                     BakeOptions {
@@ -305,6 +319,8 @@ impl Session {
                     shard: shard.map_or(Ok(CoverShard::WHOLE), |shard| shard.cover())?,
                     faces,
                     glyph: *glyph,
+                    seat_offset: *seat_offset,
+                    framed_by_origin,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
@@ -358,7 +374,7 @@ impl Session {
             self.other_format_records.clear();
             self.records_key.clone_from(&records.key);
         }
-        let decoding = Instant::now();
+        let decoding = Stopwatch::start();
         for file in &records.files {
             match BakeRecord::decode(request.range(file.bytes)?) {
                 Ok(record) => {
@@ -371,7 +387,7 @@ impl Session {
                 Err(error) => return Err(format!("bake record for {}: {error}", file.reference)),
             }
         }
-        self.decoded_since_bake += decoding.elapsed();
+        self.decoded_since_bake += decoding.elapsed_ms();
         let offered: HashSet<&str> = records.references.iter().map(String::as_str).collect();
         self.records
             .retain(|reference, _| offered.contains(reference.as_str()));
@@ -438,6 +454,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
     body.blob(wire::blob::INSTANCE_SUBMODEL, &holders);
     body.blob(wire::blob::SUBMODEL_PARENT, &parents);
     body.blob(wire::blob::SUBMODEL_MATRIX, &model.submodel_matrices());
+    body.blob(wire::blob::INSTANCE_LSYNTH, &model.lsynth.instance_element);
     Ok(Reply::ModelRead {
         sections: model.sections.iter().map(Section::from).collect(),
         parts: part_ids,
@@ -460,6 +477,16 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             })
             .collect(),
         instances: count,
+        lsynth: model
+            .lsynth
+            .labels
+            .iter()
+            .zip(&model.lsynth.colors)
+            .map(|(label, &color)| LsynthGroup {
+                label: label.clone(),
+                color,
+            })
+            .collect(),
         authored_identification: model
             .authored_identification
             .as_ref()
@@ -589,11 +616,12 @@ fn compile(
     })
 }
 
-fn drawn_instances(
-    source: &str,
-    mask: &[u8],
-    options: BakeOptions,
-) -> Result<Vec<ModelInstance>, String> {
+struct Drawn {
+    instances: Vec<ModelInstance>,
+    framed_by_origin: bool,
+}
+
+fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
     let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
     if mask.len() != model.instances.len() {
         return Err(format!(
@@ -602,13 +630,16 @@ fn drawn_instances(
             model.instances.len()
         ));
     }
-    Ok(model
-        .instances
-        .into_iter()
-        .zip(mask)
-        .filter(|(_, &drawn)| drawn != 0)
-        .map(|(instance, _)| instance)
-        .collect())
+    Ok(Drawn {
+        framed_by_origin: model.framed_by_origin,
+        instances: model
+            .instances
+            .into_iter()
+            .zip(mask)
+            .filter(|(_, &drawn)| drawn != 0)
+            .map(|(instance, _)| instance)
+            .collect(),
+    })
 }
 
 struct BakeClosure<'a> {
@@ -687,7 +718,7 @@ fn bake(
     records: &RecordShelf,
     drawn: &[ModelInstance],
     inputs: &BakeInputs,
-    decoded: Duration,
+    decoded: f64,
     kept: Option<KeptParts>,
     body: &mut Body,
 ) -> (Reply, Option<KeptParts>) {
@@ -719,12 +750,12 @@ fn bake_drawn(
     records: &RecordShelf,
     drawn: &[ModelInstance],
     inputs: &BakeInputs,
-    decoded: Duration,
+    decoded: f64,
     kept: Option<KeptParts>,
     body: &mut Body,
 ) -> Result<(Reply, KeptParts), String> {
     let mut phases = BakePhases {
-        decode_ms: ms(decoded),
+        decode_ms: decoded,
         ..BakePhases::default()
     };
     let resumed_parts = kept.as_ref().map_or(0, KeptParts::part_count);
@@ -752,7 +783,7 @@ fn bake_drawn(
             }
             continue;
         }
-        let resolving = Instant::now();
+        let resolving = Stopwatch::start();
         let shape = baker
             .lattice_shape(&instance.part)
             .map_err(|e| format!("{}: {e}", instance.part))?;
@@ -760,7 +791,7 @@ fn bake_drawn(
             (Some(faces), Some(part)) => faces.receptors_of_part(part),
             _ => Vec::new(),
         };
-        let resolved = ms(resolving.elapsed());
+        let resolved = resolving.elapsed_ms();
         if records.contains_key(&instance.part) {
             phases.decode_ms += resolved;
         } else {
@@ -772,6 +803,25 @@ fn bake_drawn(
         .iter()
         .map(|instance| &shapes[instance.part.as_str()].1)
         .collect();
+    let latticing = Stopwatch::start();
+    let seated = inputs.faces.as_ref().map(|_| {
+        if inputs.framed_by_origin {
+            baker.framed_by_origin(drawn, &drawn_shapes)
+        } else {
+            baker.seated(drawn, &drawn_shapes)
+        }
+        .map_err(|error| error.to_string())
+    });
+    let seated_lattice_ms = latticing.elapsed_ms();
+    let moved_for_visibility = match (&seated, inputs.seat_offset) {
+        (None, Some(offset)) => Some(translated(drawn, offset)),
+        _ => None,
+    };
+    let drawn: &[ModelInstance] = match (&seated, &moved_for_visibility) {
+        (Some(Ok(seated)), _) => &seated.instances,
+        (_, Some(moved)) => moved,
+        _ => drawn,
+    };
     let (glyph, glyph_issue) = placed_glyph(
         body,
         inputs.glyph.then(|| {
@@ -782,11 +832,11 @@ fn bake_drawn(
         }),
     );
     let Some(faces) = &inputs.faces else {
-        let covering = Instant::now();
+        let covering = Stopwatch::start();
         let cover = baker
             .cover(drawn, None, inputs.shard)
             .map_err(|e| e.to_string())?;
-        phases.cover_ms = ms(covering.elapsed());
+        phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
         let reply = Reply::Baked {
             instances: drawn.len(),
@@ -805,23 +855,28 @@ fn bake_drawn(
         };
         return Ok((reply, baker.keep()));
     };
-    let latticing = Instant::now();
-    let (lattice, lattice_issue, seat_refusals) = match baker.seating(drawn, &drawn_shapes) {
-        Ok(seating) => (
-            seating.lattice.as_ref().ok().cloned(),
-            seating.issue(),
-            seating.refused.iter().map(SeatRefusal::from).collect(),
+    let (lattice, lattice_issue, seat_refusals) = match &seated {
+        Some(Ok(seated)) => (
+            seated.seating.lattice.as_ref().ok().cloned(),
+            seated.seating.issue(),
+            seated
+                .seating
+                .refused
+                .iter()
+                .map(SeatRefusal::from)
+                .collect(),
         ),
-        Err(error) => (None, Some(error.to_string()), Vec::new()),
+        Some(Err(error)) => (None, Some(error.clone()), Vec::new()),
+        None => (None, None, Vec::new()),
     };
-    phases.lattice_ms = ms(latticing.elapsed());
-    let covering = Instant::now();
+    phases.lattice_ms = seated_lattice_ms;
+    let covering = Stopwatch::start();
     let cover = baker
         .cover(drawn, lattice.as_ref(), inputs.shard)
         .map_err(|e| e.to_string())?;
-    phases.cover_ms = ms(covering.elapsed());
+    phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
-    let detecting = Instant::now();
+    let detecting = Stopwatch::start();
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
         Some(vehicles) => match baker.vehicles(drawn, &faces.of_instances(), &vehicles.rails()?) {
@@ -829,7 +884,7 @@ fn bake_drawn(
             Err(error) => (None, Some(error.to_string())),
         },
     };
-    phases.vehicles_ms = ms(detecting.elapsed());
+    phases.vehicles_ms = detecting.elapsed_ms();
     let reply = Reply::Baked {
         instances: drawn.len(),
         recorded_parts: baker.recorded_parts(),

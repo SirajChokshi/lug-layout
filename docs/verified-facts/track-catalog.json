@@ -760,6 +760,190 @@
       }
     },
     {
+      "id": "ldraw:3228bc01",
+      "part": "ldraw:3228bc01",
+      "title": "Train Track 4.5V Slotted Straight (Complete)",
+      "kind": "straight",
+      "system": "ldraw:3228bc01",
+      "joinClass": "lego-train",
+      "status": "certified",
+      "connectors": [
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 8,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:3228bc01"
+        },
+        {
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 0,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:3228bc01"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "lengthLdu": 320,
+          "segments": [
+            {
+              "kind": "straight",
+              "lengthLdu": 320
+            }
+          ]
+        }
+      ],
+      "partFrame": {
+        "xLdu": 160,
+        "zLdu": 0,
+        "headingHalfSteps": 0
+      }
+    },
+    {
+      "id": "ldraw:3240bc01",
+      "part": "ldraw:3240bc01",
+      "title": "Train Track 12V Slotted Straight with Conductive Centre Rail with Sockets (Complete)",
+      "kind": "straight",
+      "system": "ldraw:3240bc01",
+      "joinClass": "lego-train",
+      "status": "certified",
+      "connectors": [
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 8,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:3228bc01"
+        },
+        {
+          "coefficients": [
+            "16",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 0,
+          "status": "certified",
+          "residualLdu": 0,
+          "railPart": "ldraw:3228bc01"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "lengthLdu": 320,
+          "segments": [
+            {
+              "kind": "straight",
+              "lengthLdu": 320
+            }
+          ]
+        }
+      ],
+      "partFrame": {
+        "xLdu": 160,
+        "zLdu": 0,
+        "headingHalfSteps": 0
+      }
+    },
+    {
+      "id": "ldraw:3241ac01",
+      "part": "ldraw:3241ac01",
+      "title": "Train Track 12V Slotted Curved (Complete 1 Segment)",
+      "kind": "curve",
+      "system": "ldraw:3241ac01",
+      "joinClass": "lego-train",
+      "status": "unverified",
+      "connectors": [
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ],
+          "heading": 8,
+          "status": "unverified",
+          "residualLdu": 0,
+          "railPart": null
+        },
+        {
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "40",
+            "-40",
+            "0",
+            "0"
+          ],
+          "heading": 1,
+          "status": "unverified",
+          "residualLdu": 0.0003146213782301288,
+          "railPart": null
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "lengthLdu": 314.1592653589794,
+          "segments": [
+            {
+              "kind": "arc",
+              "radiusLdu": 799.9999999999993,
+              "sweepRadians": 0.3926990816987246
+            }
+          ]
+        }
+      ],
+      "partFrame": {
+        "xLdu": 156.07252013009995,
+        "zLdu": 15.372210932704165,
+        "headingHalfSteps": 1
+      }
+    },
+    {
       "id": "fxbricks:FxTrackR56",
       "part": "fxbricks:FxTrackR56",
       "title": "Fx Bricks Curve R56",
@@ -787,7 +971,18 @@
           "status": "unverified",
           "residualLdu": 0.2494016874374649,
           "railPart": null,
-          "railColor": 72
+          "railColor": 72,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         },
         {
           "coefficients": [
@@ -804,7 +999,18 @@
           "status": "unverified",
           "residualLdu": 0.2327221236074024,
           "railPart": null,
-          "railColor": 72
+          "railColor": 72,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         }
       ],
       "routes": [
@@ -855,7 +1061,18 @@
           "status": "unverified",
           "residualLdu": 0.2492445581337666,
           "railPart": null,
-          "railColor": 72
+          "railColor": 72,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         },
         {
           "coefficients": [
@@ -872,7 +1089,18 @@
           "status": "unverified",
           "residualLdu": 0.22926840776290192,
           "railPart": null,
-          "railColor": 72
+          "railColor": 72,
+          "endFace": {
+            "from": {
+              "numerator": "-319",
+              "denominator": "4"
+            },
+            "to": {
+              "numerator": "319",
+              "denominator": "4"
+            },
+            "status": "unverified"
+          }
         }
       ],
       "routes": [
@@ -1634,6 +1862,168 @@
       ]
     },
     {
+      "id": "ldraw:3228bc01",
+      "railTopY": "0.001",
+      "connectors": [
+        {
+          "connector": 0,
+          "marker": "end face in 3228bc01.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "5070602400912917605986812821504"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:3228bc01",
+          "railResidualLdu": 0,
+          "rail": "identified to the rail measured on 3228bc01, 0.00 LDU per coordinate at most"
+        },
+        {
+          "connector": 1,
+          "marker": "end face in 3228bc01.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "10141204801825835211973625643008"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:3228bc01",
+          "railResidualLdu": 7.7987508698416596e-31,
+          "rail": "identified to the rail measured on 3228bc01, 7.80e-31 LDU per coordinate at most"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "family": "straight",
+          "railCoverage": [
+            {
+              "numerator": "153",
+              "denominator": "161"
+            },
+            {
+              "numerator": "153",
+              "denominator": "161"
+            }
+          ],
+          "rejected": []
+        }
+      ]
+    },
+    {
+      "id": "ldraw:3240bc01",
+      "railTopY": "0",
+      "connectors": [
+        {
+          "connector": 0,
+          "marker": "end face in s/3240s01.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "5070602400912917605986812821504"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:3228bc01",
+          "railResidualLdu": 0,
+          "rail": "identified to the rail measured on 3228bc01, 0.00 LDU per coordinate at most"
+        },
+        {
+          "connector": 1,
+          "marker": "end face in s/3240s01.dat",
+          "derivation": "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": {
+            "numerator": "24838788000107555",
+            "denominator": "10141204801825835211973625643008"
+          },
+          "railHalfSpacingLdu": {
+            "numerator": "50",
+            "denominator": "1"
+          },
+          "railPart": "ldraw:3228bc01",
+          "railResidualLdu": 7.7987508698416596e-31,
+          "rail": "identified to the rail measured on 3228bc01, 7.80e-31 LDU per coordinate at most"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "family": "straight",
+          "railCoverage": [
+            {
+              "numerator": "160",
+              "denominator": "161"
+            },
+            {
+              "numerator": "160",
+              "denominator": "161"
+            }
+          ],
+          "rejected": []
+        }
+      ]
+    },
+    {
+      "id": "ldraw:3241ac01",
+      "railTopY": "0",
+      "connectors": [
+        {
+          "connector": 0,
+          "marker": "end face in s/3241s01.dat",
+          "derivation": "reference end",
+          "markerResidualLdu": 0,
+          "railCentreOffsetLdu": null,
+          "railHalfSpacingLdu": null,
+          "railPart": null,
+          "railResidualLdu": null,
+          "rail": "no measured rail lies within 0.0005 LDU of its bands; the nearest, 3228bc01, is 0.000689 LDU off"
+        },
+        {
+          "connector": 1,
+          "marker": "end face in s/3241s01.dat",
+          "derivation": "arc of radius 40 studs about the rotation centre that parts/3241a.dat line 8 states in its own frame (\"0 !HELP 0 ROTATION CENTER -160 0 -800 0 \"CURVECENTER\"\", sha256 c9059d63041648a0980eccdf9c98a9faec64494ceae694620031e5e6e4a75327), carried into the part's frame by its placement to (-0.000600000000000156/-799.9994), turn -1 step from the end faces; not certified: the centre is stated in a sub-file, not by the part file's own !HELP line",
+          "markerResidualLdu": 0.0003146213782301288,
+          "railCentreOffsetLdu": null,
+          "railHalfSpacingLdu": null,
+          "railPart": null,
+          "railResidualLdu": null,
+          "rail": "no measured rail lies within 0.0005 LDU of its bands; the nearest, 3228bc01, is 0.000898 LDU off"
+        }
+      ],
+      "routes": [
+        {
+          "from": 0,
+          "to": 1,
+          "family": "arc",
+          "railCoverage": [
+            {
+              "numerator": "155",
+              "denominator": "159"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          "rejected": []
+        }
+      ]
+    },
+    {
       "id": "fxbricks:FxTrackR56",
       "railTopY": "-23.25",
       "connectors": [
@@ -1755,6 +2145,27 @@
         "pieces": [
           "ldraw:32087"
         ]
+      },
+      {
+        "system": "ldraw:3228bc01",
+        "namedAfter": "its first straight",
+        "pieces": [
+          "ldraw:3228bc01"
+        ]
+      },
+      {
+        "system": "ldraw:3240bc01",
+        "namedAfter": "its first straight",
+        "pieces": [
+          "ldraw:3240bc01"
+        ]
+      },
+      {
+        "system": "ldraw:3241ac01",
+        "namedAfter": "its first piece, having no straight",
+        "pieces": [
+          "ldraw:3241ac01"
+        ]
       }
     ],
     "faces": [
@@ -1809,6 +2220,31 @@
           "ldraw:32087 end 2",
           "ldraw:32087 end 3"
         ]
+      },
+      {
+        "holders": [
+          "3228bc01.dat"
+        ],
+        "areaLdu2": 376,
+        "mirrorDifferenceLdu2": 0,
+        "ends": [
+          "ldraw:3228bc01 end 0",
+          "ldraw:3228bc01 end 1"
+        ]
+      },
+      {
+        "holders": [
+          "s/3240s01.dat",
+          "s/3241s01.dat"
+        ],
+        "areaLdu2": 391.75,
+        "mirrorDifferenceLdu2": 112.5,
+        "ends": [
+          "ldraw:3240bc01 end 0",
+          "ldraw:3240bc01 end 1",
+          "ldraw:3241ac01 end 0",
+          "ldraw:3241ac01 end 1"
+        ]
       }
     ],
     "faceDifferences": [
@@ -1828,10 +2264,59 @@
       },
       {
         "faces": [
+          0,
+          3
+        ],
+        "ldu2": 1128
+      },
+      {
+        "faces": [
+          0,
+          4
+        ],
+        "ldu2": 1101.75
+      },
+      {
+        "faces": [
           1,
           2
         ],
         "ldu2": 44.3255
+      },
+      {
+        "faces": [
+          1,
+          3
+        ],
+        "ldu2": 1112.6345
+      },
+      {
+        "faces": [
+          1,
+          4
+        ],
+        "ldu2": 1090.6345
+      },
+      {
+        "faces": [
+          2,
+          3
+        ],
+        "ldu2": 1153.96
+      },
+      {
+        "faces": [
+          2,
+          4
+        ],
+        "ldu2": 1127.2
+      },
+      {
+        "faces": [
+          3,
+          4
+        ],
+        "ldu2": 767.75
       }
     ],
     "unreadFaces": []
@@ -3571,6 +4056,778 @@
             }
           ]
         ]
+      ],
+      [
+        [
+          [
+            {
+              "numerator": "-48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "52",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "1",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "48",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "60",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "40",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ]
+        ]
+      ],
+      [
+        [
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-63",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "31",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-33",
+              "denominator": "4"
+            },
+            {
+              "numerator": "1",
+              "denominator": "4"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "8",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "8",
+              "denominator": "1"
+            },
+            {
+              "numerator": "0",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-16",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "4",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ]
+        ],
+        [
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "9",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "-20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ],
+          [
+            {
+              "numerator": "20",
+              "denominator": "1"
+            },
+            {
+              "numerator": "16",
+              "denominator": "1"
+            }
+          ]
+        ]
       ]
     ],
     "ends": [
@@ -3859,6 +5116,162 @@
             }
           }
         ]
+      },
+      {
+        "system": "ldraw:3228bc01",
+        "face": 3,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-52",
+              "denominator": "1"
+            },
+            "to": {
+              "numerator": "-48",
+              "denominator": "1"
+            }
+          },
+          {
+            "from": {
+              "numerator": "48",
+              "denominator": "1"
+            },
+            "to": {
+              "numerator": "52",
+              "denominator": "1"
+            }
+          }
+        ]
+      },
+      {
+        "system": "ldraw:3228bc01",
+        "face": 3,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-85566236980702714192058397492982226259102265012946152894127669248",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            },
+            "to": {
+              "numerator": "-78984218751417890023438520762752824239171321550411833440733233152",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            }
+          },
+          {
+            "from": {
+              "numerator": "78984218751417890023438520762752824239171321550411833440733233152",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            },
+            "to": {
+              "numerator": "85566236980702714192058397492982226259102265012946152894127669248",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            }
+          }
+        ]
+      },
+      {
+        "system": "ldraw:3240bc01",
+        "face": 4,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-52",
+              "denominator": "1"
+            },
+            "to": {
+              "numerator": "-48",
+              "denominator": "1"
+            }
+          },
+          {
+            "from": {
+              "numerator": "48",
+              "denominator": "1"
+            },
+            "to": {
+              "numerator": "52",
+              "denominator": "1"
+            }
+          }
+        ]
+      },
+      {
+        "system": "ldraw:3240bc01",
+        "face": 4,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-85566236980702714192058397492982226259102265012946152894127669248",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            },
+            "to": {
+              "numerator": "-78984218751417890023438520762752824239171321550411833440733233152",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            }
+          },
+          {
+            "from": {
+              "numerator": "78984218751417890023438520762752824239171321550411833440733233152",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            },
+            "to": {
+              "numerator": "85566236980702714192058397492982226259102265012946152894127669248",
+              "denominator": "1645504557321206042154969182557375183598308437116447331011332145"
+            }
+          }
+        ]
+      },
+      {
+        "system": "ldraw:3241ac01",
+        "face": 4,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-210939850565890360001856833911082975232",
+              "denominator": "4056481920730333857686689938043578125"
+            },
+            "to": {
+              "numerator": "-194713928364696793662600450674081660928",
+              "denominator": "4056481920730333857686689938043578125"
+            }
+          },
+          {
+            "from": {
+              "numerator": "194713928364696793662600450674081660928",
+              "denominator": "4056481920730333857686689938043578125"
+            },
+            "to": {
+              "numerator": "210939850565890360001856833911082975232",
+              "denominator": "4056481920730333857686689938043578125"
+            }
+          }
+        ]
+      },
+      {
+        "system": "ldraw:3241ac01",
+        "face": 4,
+        "bands": [
+          {
+            "from": {
+              "numerator": "-26367587122466934077682936102793292808192",
+              "denominator": "507060240091291800961375175236781640625"
+            },
+            "to": {
+              "numerator": "-24339346847317741339841209562300197896192",
+              "denominator": "507060240091291800961375175236781640625"
+            }
+          },
+          {
+            "from": {
+              "numerator": "24339346847317741339841209562300197896192",
+              "denominator": "507060240091291800961375175236781640625"
+            },
+            "to": {
+              "numerator": "26367587122466934077682936102793292808192",
+              "denominator": "507060240091291800961375175236781640625"
+            }
+          }
+        ]
       }
     ]
   },
@@ -3993,6 +5406,42 @@
             0.24940218487853372,
             0.249401687437512
           ],
+          "endFaces": [
+            {
+              "spanLdu": [
+                1040.2500146666755,
+                1199.7499622047267
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1040.2500146666755 to 1199.7499622047267 LDU from the centre along the face: -79.749985 and 79.749962 LDU from the 1120 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            },
+            {
+              "spanLdu": [
+                1040.2500148286265,
+                1199.7499623664912
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1040.2500148286265 to 1199.7499623664912 LDU from the centre along the face: -79.749985 and 79.749962 LDU from the 1120 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            }
+          ],
           "offered": true,
           "reason": "arc: radius 56 studs (centreline 1119.9999765911582 LDU, the radius 29 pairs of its 521 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2494 and 0.2494 LDU inside the radial joint planes",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -4011,6 +5460,7 @@
             0.25171572302102163,
             0.25171271362384573
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 22.6200°, which is no 22.5° or 11.25° step",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -4028,6 +5478,42 @@
           "endFaceOffsetsLdu": [
             0.24924911398136373,
             0.2492445581337961
+          ],
+          "endFaces": [
+            {
+              "spanLdu": [
+                1360.2500353159965,
+                1519.749982854075
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1360.2500353159965 to 1519.749982854075 LDU from the centre along the face: -79.749965 and 79.749983 LDU from the 1440 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            },
+            {
+              "spanLdu": [
+                1360.2500342791961,
+                1519.7499818172457
+              ],
+              "across": [
+                {
+                  "numerator": "-319",
+                  "denominator": "4"
+                },
+                {
+                  "numerator": "319",
+                  "denominator": "4"
+                }
+              ],
+              "reason": "its end-face polygons reach 1360.2500342791961 to 1519.7499818172457 LDU from the centre along the face: -79.749966 and 79.749982 LDU from the 1440 LDU centreline, identified to sixteenths within 0.0005 LDU"
+            }
           ],
           "offered": true,
           "reason": "arc: radius 72 studs (centreline 1439.99998559785 LDU, the radius 35 pairs of its 547 clean vertex rings mirror about), turn -1 step from the end faces' directions; not certified: its end faces lie 0.2492 and 0.2492 LDU inside the radial joint planes",
@@ -4047,6 +5533,7 @@
             0.2503816571933726,
             0.2503866899676268
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -4065,6 +5552,7 @@
             0.2514400978434139,
             0.2514285443197082
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"
@@ -4083,6 +5571,7 @@
             0.25169663731031733,
             0.2516880943471733
           ],
+          "endFaces": [],
           "offered": false,
           "reason": "it turns 11.25°, which needs N = 32 (ℤ[ζ₃₂]) track arithmetic",
           "system": "thirdparty-fxbricks: it keeps its source's profile, because its ends are measured from the mesh, so they have no exact end-face region, and its rail bands identify with no official end's"

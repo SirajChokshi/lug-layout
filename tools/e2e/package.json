@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "e2e": "playwright test",
+    "e2e": "node src/run-shard.ts",
     "e2e:library-bake": "playwright test --config playwright.library-bake.config.ts",
     "import-models": "node src/import-models.ts",
     "export-parts-lists": "node src/export-parts-lists.ts",
@@ -16,6 +16,7 @@
     "glyph-parity": "node --experimental-transform-types --no-warnings src/glyph-parity.ts",
     "wheelset-rides-parity": "node --experimental-transform-types --no-warnings src/wheelset-rides-parity.ts",
     "track-geometry-parity": "node --experimental-transform-types --no-warnings src/track-geometry-parity.ts",
+    "test-seconds": "node src/test-seconds-cli.ts",
     "held-out": "vitest run --config held-out.config.ts",
     "show-world": "vitest run --config held-out.config.ts src/show-world"
   },

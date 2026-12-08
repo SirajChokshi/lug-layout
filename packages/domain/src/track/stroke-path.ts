@@ -30,6 +30,8 @@ export class StrokePath {
   ) {
     this.xs[0] = x;
     this.zs[0] = z;
+    this.xs[1] = x;
+    this.zs[1] = z;
   }
 
   get points(): number {
@@ -38,6 +40,10 @@ export class StrokePath {
 
   get length(): number {
     return this.arcs[this.count - 1] ?? 0;
+  }
+
+  get fixedLength(): number {
+    return this.count < 2 ? 0 : (this.arcs[this.count - 2] ?? 0);
   }
 
   get startX(): number {
@@ -50,9 +56,10 @@ export class StrokePath {
 
   extend(x: number, z: number): void {
     const last = this.count - 1;
-    const step = planeHypot(x - (this.xs[last] ?? 0), z - (this.zs[last] ?? 0));
-    if (step === 0) return;
-    if (step < this.spacingLdu && last > 0) {
+    const placed = this.count;
+    const drift = planeHypot(x - (this.xs[placed] ?? 0), z - (this.zs[placed] ?? 0));
+    if (drift < this.spacingLdu) {
+      if (last === 0) return;
       this.xs[last] = x;
       this.zs[last] = z;
       const before = last - 1;
@@ -61,16 +68,23 @@ export class StrokePath {
         planeHypot(x - (this.xs[before] ?? 0), z - (this.zs[before] ?? 0));
       return;
     }
-    if (step < this.spacingLdu) return;
     this.grow();
+    const placedArc = this.arcs[placed] ?? 0;
+    this.xs[last] = this.xs[placed] ?? 0;
+    this.zs[last] = this.zs[placed] ?? 0;
+    this.arcs[last] = placedArc;
+    const arc = placedArc + drift;
+    this.xs[placed] = x;
+    this.zs[placed] = z;
+    this.arcs[placed] = arc;
+    this.count++;
     this.xs[this.count] = x;
     this.zs[this.count] = z;
-    this.arcs[this.count] = (this.arcs[last] ?? 0) + step;
-    this.count++;
+    this.arcs[this.count] = arc;
   }
 
   private grow(): void {
-    if (this.count < this.xs.length) return;
+    if (this.count + 1 < this.xs.length) return;
     const capacity = this.xs.length * 2;
     const xs = new Float64Array(capacity);
     const zs = new Float64Array(capacity);

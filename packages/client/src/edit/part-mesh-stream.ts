@@ -14,6 +14,7 @@ const FAILED = 4;
 const ABSENT = 5;
 const PROVIDED = 6;
 const HELD_STALL_MS = 2000;
+const NO_INDICES = new Uint32Array(0);
 
 type HoldStep = 1 | -1;
 
@@ -130,6 +131,37 @@ export class PartMeshStream implements NeededMeshListener {
     this.request(indices);
     await Promise.all([...indices].map((index) => this.detailedFetches.get(index)));
     this.flush();
+  }
+
+  async whenLoadedFirst(indices: ReadonlySet<number>): Promise<void> {
+    const held = Uint32Array.from(indices);
+    this.hold(held, NO_INDICES);
+    try {
+      await this.whenLoaded(indices);
+    } finally {
+      this.release(held, NO_INDICES);
+    }
+  }
+
+  failedPart(indices: ReadonlySet<number>): string | null {
+    for (const index of indices) {
+      if (this.detailed.status[index] === FAILED) return this.partName(index);
+    }
+    return null;
+  }
+
+  retryFailed(indices: ReadonlySet<number>): void {
+    const retried = new Set<string>();
+    for (const index of indices) {
+      if (this.detailed.status[index] !== FAILED) continue;
+      this.detailed.status[index] = NOT_WANTED;
+      this.detailed.wanted--;
+      this.detailed.failed--;
+      retried.add(this.partName(index));
+    }
+    if (retried.size === 0) return;
+    this.undrawn = this.undrawn.filter(({ part }) => !retried.has(part));
+    this.request(indices);
   }
 
   useFarFiles(farFiles: ReadonlyMap<string, string>): void {
@@ -251,8 +283,11 @@ export class PartMeshStream implements NeededMeshListener {
 
   private leaveUndrawn(meshes: LevelMeshes, index: number, reason: UndrawnReason): void {
     if (meshes !== this.detailed) return;
-    const part = this.palette.parts[index]?.id ?? `palette slot ${index}`;
-    this.undrawn = [...this.undrawn, { part, reason }];
+    this.undrawn = [...this.undrawn, { part: this.partName(index), reason }];
+  }
+
+  private partName(index: number): string {
+    return this.palette.parts[index]?.id ?? `palette slot ${index}`;
   }
 
   private scheduleFlush(heldFinished: boolean): void {

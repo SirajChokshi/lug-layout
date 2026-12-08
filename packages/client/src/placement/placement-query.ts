@@ -24,7 +24,7 @@ import {
   type PlacementHover,
   type PlacementMode,
 } from "../edit/placement-hover.ts";
-import { refusalText } from "../edit/placement-hover-view.ts";
+import { refusalText, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
 export interface Connected {
@@ -48,6 +48,7 @@ export interface MovedGroup {
   readonly connected: Connected;
   readonly mode: PlacementMode;
   readonly withheld: ReadonlySet<number>;
+  readonly movingPieces: ReadonlySet<number>;
 }
 
 export type PlacementSubject = HeldItem | MovedGroup;
@@ -61,6 +62,7 @@ export interface LiftOffer {
 export interface GroupVerdict<Group> {
   readonly pose: LatticePose;
   readonly refusal: string | null;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly group: Group;
 }
 
@@ -70,11 +72,12 @@ export interface KeptJoints {
 }
 
 export interface PlacementHost<Group> {
-  mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   trackJoinPose(
     placeable: Placeable,
@@ -90,6 +93,7 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -131,14 +135,24 @@ class HoverCell {
     pick: CursorPick,
     search: Pick<IPlacementSearch, "revision">,
   ): boolean {
+    return this.holdsAt(subject.placeable, withheldOf(subject), subject.mode, pick, search);
+  }
+
+  holdsAt(
+    placeable: Placeable,
+    withheld: ReadonlySet<number>,
+    mode: PlacementMode,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
     return (
-      subject.placeable === this.placeable &&
-      withheldOf(subject) === this.withheld &&
+      placeable === this.placeable &&
+      withheld === this.withheld &&
       pick.x === this.x &&
       pick.z === this.z &&
       pick.yPlates === this.yPlates &&
       pick.rot === this.rot &&
-      subject.mode === this.mode &&
+      mode === this.mode &&
       pick.radiusLdu === this.radiusLdu &&
       search.revision() === this.revision
     );
@@ -259,6 +273,14 @@ export class PlacementQuery<Group> {
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
   }
 
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
+      !this.shownShapesWait &&
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+    );
+  }
+
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
     const window = this.window;
     searchWindow(input, window);
@@ -313,8 +335,11 @@ export class PlacementQuery<Group> {
   }
 
   private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
-    const withheld = withheldOf(subject);
-    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+    if (subject.kind !== "group") return during();
+    const { withheld, movingPieces } = subject;
+    return this.host.withoutLaid(movingPieces, () =>
+      withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
+    );
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
@@ -429,7 +454,10 @@ export class PlacementQuery<Group> {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates, connected.model),
+      turnJoints: this.mates.jointCount,
+    };
   }
 
   private publish(subject: PlacementSubject, stage: HeldStage): void {
@@ -500,7 +528,7 @@ export class PlacementQuery<Group> {
     const pose = joining ?? offered;
     if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
     const shapesWait = joining === null && offeredWaits;
@@ -552,7 +580,7 @@ export class PlacementQuery<Group> {
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
     this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const settled = stage !== "provisional";
@@ -567,7 +595,7 @@ export class PlacementQuery<Group> {
       joints,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
-      lifts: NO_LIFTS,
+      lifts: verdict.lifts,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -590,6 +618,14 @@ export class PlacementQuery<Group> {
     hit: HoverRefusalHit | null,
     liftWithheld: string | null,
   ): string | null {
-    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    return choice.accepted
+      ? blocked
+      : refusalText(
+          placeable.label,
+          hit,
+          liftWithheld,
+          this.host.unsupported(choice),
+          choice.yPlates,
+        );
   }
 }

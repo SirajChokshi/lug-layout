@@ -5,9 +5,11 @@ use std::fs;
 use std::path::Path;
 
 use brick_compile::compile::{stud_primitives_from_table, CompiledPart};
-use brick_compile::top_surface::{TopCell, TopSurface};
-use brick_compile::{compile_part, CompileOptions, Library};
+use brick_compile::{compile_part, CompileOptions};
+use brick_ldraw::Library;
 use brick_math::identify::sixteenths;
+use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+use brick_solid::top_surface::{TopCell, TopSurface};
 use common::{fixture_library, restored_library, MemoryLibrary};
 
 fn repository_json(path: &str) -> serde_json::Value {
@@ -36,7 +38,7 @@ fn surface_of(part: &CompiledPart) -> &TopSurface {
 fn studded_at_top(part: &CompiledPart) -> Vec<bool> {
     let surface = surface_of(part);
     let mut studded = vec![false; surface.cells.len()];
-    let cell_size = 20 * 16;
+    let cell_size = i64::from(STUD_LDU * SIXTEENTHS_PER_LDU);
     for stud in &part.studs {
         let m = stud.matrix.m;
         let upright = m[1] == 0.0 && m[9] == 0.0 && m[5] > 0.0;

@@ -199,6 +199,7 @@ function userModel(
       slot: 0,
       x: MODEL_AT.x,
       z: MODEL_AT.z,
+      name: null,
     },
     placeable: { id: `user:${label}`, label },
     box: boundsOf(instances),
@@ -243,6 +244,7 @@ function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): Track
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }
@@ -553,6 +555,7 @@ function layAt(at: Room, pieces: ReadonlyArray<readonly [string, Pose16]>): Trac
       rise: 0,
       layer: 0,
       group: null,
+      color: null,
     })),
   };
 }

@@ -19,6 +19,7 @@ export class GroupSelection {
       case "track":
         return this.host.track()?.pieceGroup(member.placement) ?? null;
       case "train":
+      case "vehicle":
         return null;
       default: {
         const unhandled: never = member;
@@ -74,10 +75,9 @@ export class GroupSelection {
       if (group === null) loose++;
       else outermost.add(group);
     }
-    const groups = [...outermost]
-      .toSorted((a, b) => a - b)
-      .map((id) => table.group(id)?.name ?? "");
-    return { groups, loose };
+    const groupIds = [...outermost].toSorted((a, b) => a - b);
+    const groups = groupIds.map((id) => table.group(id)?.name ?? "");
+    return { groups, groupIds, loose };
   }
 
   private outermost(group: number): number {

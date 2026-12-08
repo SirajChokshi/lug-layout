@@ -5,11 +5,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { access, readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
 export const TRACK_ITEM = "track:ldraw:74746";
+export const NINE_VOLT_TRACK = "rebrickable-theme:236";
+const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
@@ -109,6 +112,7 @@ export interface LaidTrackPiece {
   readonly heading: number;
   readonly position: ReadonlyArray<string>;
   readonly yPlates: number;
+  readonly color?: number;
 }
 
 export interface TrackChoice {
@@ -163,7 +167,7 @@ export interface CatalogEntry {
   readonly section: string;
 }
 
-interface CameraView {
+export interface CameraView {
   readonly targetX: number;
   readonly targetY: number;
   readonly targetZ: number;
@@ -370,6 +374,7 @@ export class EditorPage {
   private readonly samples: GroundSample[] = [];
   private map: GroundMap | null = null;
   private mappedView = "";
+  private mappedPlane = "";
 
   private constructor(
     readonly page: Page,
@@ -381,6 +386,21 @@ export class EditorPage {
   }
 
   static async open(page: Page, query = "", api: GraphicsApi = "webgl2"): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, query, api);
+    await startEmpty(page);
+    return editor;
+  }
+
+  static async openStarter(page: Page, starter: string): Promise<EditorPage> {
+    const editor = await EditorPage.load(page, "", "webgl2");
+    const welcome = page.locator(".welcome");
+    await welcome.locator(`[data-starter="${starter}"]`).click();
+    await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+    await editor.waitForFarTierAndMeshesSettled();
+    return editor;
+  }
+
+  private static async load(page: Page, query: string, api: GraphicsApi): Promise<EditorPage> {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
@@ -393,8 +413,12 @@ export class EditorPage {
     expect(await editor.root.getAttribute("data-status"), [...shown, ...errors].join("\n")).toBe(
       "ready",
     );
-    await startEmpty(page);
+    await editor.worldOpened();
     return editor;
+  }
+
+  async worldOpened(): Promise<void> {
+    await expect(this.root).toHaveAttribute("data-opening", "", { timeout: READY_TIMEOUT_MS });
   }
 
   private async settle(): Promise<void> {
@@ -417,6 +441,7 @@ export class EditorPage {
       timeout: READY_TIMEOUT_MS,
     });
     expect(await this.root.getAttribute("data-status")).toBe("ready");
+    await this.worldOpened();
   }
 
   async waitForFarTierAndMeshesSettled(): Promise<void> {
@@ -471,13 +496,47 @@ export class EditorPage {
   }
 
   async screenOfPoint(x: number, y: number, z: number): Promise<ScreenPoint> {
+    return (await this.projection())(x, y, z);
+  }
+
+  private async projection(): Promise<(x: number, y: number, z: number) => ScreenPoint> {
     const map = await this.groundMap();
     const view: CameraView = JSON.parse(this.mappedView);
     const eyeX = view.targetX + Math.cos(view.pitch) * Math.cos(view.yaw) * view.distance;
     const eyeY = view.targetY + Math.sin(view.pitch) * view.distance;
     const eyeZ = view.targetZ + Math.cos(view.pitch) * Math.sin(view.yaw) * view.distance;
-    const toGround = eyeY / (eyeY - y);
-    return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    return (x, y, z) => {
+      const toGround = eyeY / (eyeY - y);
+      return map.screenOf(eyeX + (x - eyeX) * toGround, eyeZ + (z - eyeZ) * toGround);
+    };
+  }
+
+  async placementsOffCanvas(): Promise<ReadonlyArray<string>> {
+    const project = await this.projection();
+    const footprints = await this.footprints();
+    if (footprints.length === 0) throw new Error("nothing is placed, so nothing can be off canvas");
+    const corners = footprints.flatMap(({ ref, box }) =>
+      [box.minX, box.maxX].flatMap((x) =>
+        [box.minY, box.maxY].flatMap((y) =>
+          [box.minZ, box.maxZ].map((z) => ({ ref, ...project(x, y, z) })),
+        ),
+      ),
+    );
+    return this.page.evaluate(
+      (points) => [
+        ...new Set(
+          points
+            .filter(({ sx, sy }) => {
+              const under = document
+                .elementsFromPoint(sx, sy)
+                .find((element) => !element.closest(".train-tags"));
+              return !under?.matches("canvas.scene");
+            })
+            .map(({ ref }) => ref),
+        ),
+      ],
+      corners,
+    );
   }
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
@@ -495,9 +554,20 @@ export class EditorPage {
     if (hover) this.samples.push({ ...point, ...hover });
   }
 
+  private async readoutPlane(): Promise<string> {
+    return this.root.evaluate((root) => {
+      if (root.getAttribute("data-mode") !== "track") return "ground";
+      const plates = document
+        .querySelector("[data-drawing-plates]")
+        ?.getAttribute("data-drawing-plates");
+      return `track drawn ${plates ?? "unknown"} plates up`;
+    });
+  }
+
   private async groundMap(): Promise<GroundMap> {
     const view = await this.viewAtRest();
-    if (this.map && view === this.mappedView) return this.map;
+    const plane = await this.readoutPlane();
+    if (this.map && view === this.mappedView && plane === this.mappedPlane) return this.map;
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
@@ -514,6 +584,7 @@ export class EditorPage {
     const map = fitGroundMap(this.samples);
     this.map = map;
     this.mappedView = view;
+    this.mappedPlane = plane;
     return map;
   }
 
@@ -536,6 +607,7 @@ export class EditorPage {
   }
 
   private async viewAtRest(): Promise<string> {
+    await expect(this.page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
     let resting = "";
     await expect
       .poll(
@@ -609,8 +681,29 @@ export class EditorPage {
     );
   }
 
+  async chooseTrackSystem(brush: string): Promise<void> {
+    await showDrawer(this.page, "toggle-library");
+    const category = this.page.locator(`.palette [data-track-category="${brush}"]`);
+    await category.click();
+    await expect(category).toHaveAttribute("aria-checked", "true");
+  }
+
+  private async revealTrackItem(item: string): Promise<void> {
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    if (!item.startsWith(TRACK_ITEM_PREFIX) || (await button.count()) > 0) return;
+    await showDrawer(this.page, "toggle-library");
+    const systems = this.page.locator(".palette [data-track-category]");
+    const count = await systems.count();
+    for (let system = 0; system < count; system++) {
+      await systems.nth(system).click();
+      if ((await button.count()) > 0) return;
+    }
+    throw new Error(`no track system in the library lists ${item}`);
+  }
+
   async pick(item: string): Promise<void> {
     await showDrawer(this.page, "toggle-library");
+    await this.revealTrackItem(item);
     const button = this.page.locator(`.palette [data-item="${item}"]`);
     await button.click();
     await expect(button).toHaveAttribute("aria-pressed", "true");
@@ -626,7 +719,11 @@ export class EditorPage {
   }
 
   async toolHud(): Promise<string> {
-    return (await this.page.locator(".tool-hud").textContent()) ?? "";
+    return this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector(selector)?.textContent ?? "")
+        .join(" "),
+    );
   }
 
   async holdModelRecords(): Promise<() => void> {
@@ -707,6 +804,7 @@ export class EditorPage {
   }
 
   async itemStuds(item: string): Promise<{ readonly wide: number; readonly deep: number }> {
+    await this.revealTrackItem(item);
     const meta = await this.page
       .locator(`.palette [data-item="${item}"]`)
       .evaluate(
@@ -757,7 +855,12 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
-    return (await this.page.locator(".tool-hud").innerText()).replaceAll("\n", " ");
+    const said = await this.page.evaluate(() =>
+      [".tool-hud", ".placement-chip:not([hidden])"]
+        .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
+        .join(" "),
+    );
+    return said.replaceAll("\n", " ");
   }
 
   async dragFrom(from: LatticePoint, ...through: ReadonlyArray<LatticePoint>): Promise<void> {
@@ -811,6 +914,10 @@ export class EditorPage {
     return this.viewAtRest();
   }
 
+  async restingCameraView(): Promise<CameraView> {
+    return JSON.parse(await this.restingView());
+  }
+
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
   }
@@ -828,7 +935,7 @@ export class EditorPage {
   }
 
   async trackChoice(): Promise<TrackChoice | null> {
-    const strip = this.page.locator("section.track-extend-panel .track-extend");
+    const strip = this.page.locator(".track-extend-panel .track-extend");
     if ((await strip.count()) === 0) return null;
     return {
       kind: (await strip.getAttribute("data-choice")) ?? "",
@@ -838,7 +945,7 @@ export class EditorPage {
   }
 
   private loopsPanel(): Locator {
-    return this.page.locator("section.track-loops-panel");
+    return this.page.locator(".track-loops-panel");
   }
 
   async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {
@@ -901,6 +1008,12 @@ export class EditorPage {
   }
 
   async layoutModule(): Promise<LayoutModuleState> {
+    await expect
+      .poll(async () => (await this.editState()).engine.layout.state, {
+        message: "the layout module finishes loading",
+        timeout: READY_TIMEOUT_MS,
+      })
+      .not.toBe("loading");
     return (await this.editState()).engine.layout;
   }
 
@@ -977,13 +1090,21 @@ export class EditorPage {
     return {
       status: (await status.getAttribute("data-status")) ?? "",
       item: (await status.getAttribute("data-item")) ?? "",
-      text: (await status.locator("p").first().textContent()) ?? "",
+      text: await status
+        .locator("p")
+        .first()
+        .evaluate((line) => {
+          const headline = line.querySelector(":scope > strong")?.textContent ?? null;
+          const detail = line.querySelector(":scope > span")?.textContent ?? null;
+          if (headline === null) return line.textContent ?? "";
+          return detail === null ? headline : `${headline}: ${detail}`;
+        }),
     };
   }
 
   async searchPalette(query: string): Promise<void> {
     await this.page.locator(".palette-search").fill(query);
-    await expect(this.page.locator(".palette-library")).toHaveAttribute(
+    await expect(this.page.locator(".palette-ranked")).toHaveAttribute(
       "data-library-status",
       "ready",
       { timeout: READY_TIMEOUT_MS },
@@ -992,39 +1113,54 @@ export class EditorPage {
 
   async libraryParts(): Promise<ReadonlyArray<string>> {
     return this.page
-      .locator(".palette-library [data-library-part]")
+      .locator(".palette-ranked [data-library-part]")
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-library-part") ?? ""));
   }
 
-  async pickLibraryPart(part: string, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-library [data-library-item="${part}@${color}"]`);
+  async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
+    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
     const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${part} in colour ${color}`);
+    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const refused = this.page.locator(
+      `.palette-ranked [data-library-refused="${number}@${color}"]`,
+    );
     await swatch.click();
-    return this.importOutcome(`${part} ${partInColor}.ldr`);
+    await expect
+      .poll(
+        async () =>
+          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    if ((await refused.count()) > 0) {
+      return { status: "refused", item: "", text: (await refused.textContent()) ?? "" };
+    }
+    this.bake.expectIndexServed();
+    const held = await this.page.locator("#edit-state").getAttribute("data-held-item");
+    return { status: PLACEABLE, item: held ?? "", text: partInColor };
   }
 
   async searchSets(query: string): Promise<Locator> {
     await this.page.locator(".palette-search").fill(query);
-    const sets = this.page.locator(".palette-more-sets");
+    const sets = this.page.locator(".palette-ranked");
     await expect(sets).toHaveAttribute("data-omr-status", "ready", { timeout: READY_TIMEOUT_MS });
     return sets;
   }
 
   async pickOmrModel(file: string): Promise<string | null> {
-    const model = this.page.locator(`.palette-more-sets [data-omr-model="${file}"]`);
+    const model = this.page.locator(`.palette-ranked [data-omr-model="${file}"]`);
     await model.click();
     await expect(model).not.toHaveAttribute("aria-busy", "true", {
       timeout: MODEL_IMPORT_TIMEOUT_MS,
     });
-    const refused = this.page.locator(`.palette-more-sets [data-omr-refused="${file}"]`);
+    const refused = this.page.locator(`.palette-ranked [data-omr-refused="${file}"]`);
     return (await refused.count()) > 0 ? await refused.textContent() : null;
   }
 
   async importOwnFileOfSet(set: string, file: string): Promise<ModelImport> {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page
-      .locator(`.palette-more-sets [data-omr-set="${set}"] input[type="file"]`)
+      .locator(`.palette-ranked [data-omr-set="${set}"] input[type="file"]`)
       .setInputFiles(file);
     return this.importOutcome(basename(file));
   }

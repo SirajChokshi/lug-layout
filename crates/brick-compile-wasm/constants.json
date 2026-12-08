@@ -1,0 +1,41 @@
+{
+  "protocol": { "version": 7 },
+  "frame": { "headerLengthBytes": 4 },
+  "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
+  "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn" },
+  "faceSegment": {
+    "instanceParts": "faceParts",
+    "partStarts": "faceStarts",
+    "sixteenths": "faceSixteenths",
+    "directions": "faceDirections",
+    "genders": "faceGenders",
+    "caps": "faceCaps",
+    "slides": "faceSlides",
+    "groups": "faceGroups",
+    "sectionStarts": "faceSectionStarts",
+    "sectionCodes": "faceSectionCodes",
+    "sectionSizes": "faceSectionSizes",
+    "sectionLengths": "faceSectionLengths"
+  },
+  "blob": {
+    "instancePart": "instancePart",
+    "instanceColor": "instanceColor",
+    "instanceTransform": "instanceTransform",
+    "instanceSubmodel": "instanceSubmodel",
+    "submodelParent": "submodelParent",
+    "submodelMatrix": "submodelMatrix",
+    "instanceLsynth": "instanceLsynth",
+    "visibleBits": "visibleBits",
+    "footprint": "footprint",
+    "flat": "flat",
+    "columnBottom": "columnBottom",
+    "columnTop": "columnTop",
+    "footingInstance": "footingInstance",
+    "footingCell": "footingCell",
+    "partCell": "partCell",
+    "partInstance": "partInstance",
+    "partBoxes": "partBoxes",
+    "vehicleBody": "vehicleBody",
+    "bogieInstances": "bogieInstances"
+  }
+}
