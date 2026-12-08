@@ -15,6 +15,7 @@ import { RestFaces } from "../connect/rest-faces.ts";
 import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { HolePins } from "./hole-pins.ts";
 import {
   importUsersBricks,
   startAimedEditor,
@@ -147,6 +148,20 @@ function keptSearchOf(editor: Editor): PlacementSearch {
   return search;
 }
 
+function unstartedHolesOf(editor: Editor): HolePins {
+  const kept = keptSearchOf(editor)["holes"];
+  if (!(kept instanceof HolePins)) throw new Error("the hole world is another class");
+  if (kept["kernel"] !== null) throw new Error("the editor's hole world has started");
+  return new HolePins(
+    kept["session"],
+    kept["catalog"],
+    kept["loader"],
+    kept["library"],
+    kept["shapes"],
+    kept["kernels"],
+  );
+}
+
 function freshSearchOf(editor: Editor): PlacementSearch {
   const mating = keptSearchOf(editor)["mating"];
   const network = editor["trackNetwork"];
@@ -161,6 +176,7 @@ function freshSearchOf(editor: Editor): PlacementSearch {
     solver,
     mating,
     new StudClearance(mating),
+    unstartedHolesOf(editor),
     new TsBodyIndex(),
     new RestFaces(),
     network,

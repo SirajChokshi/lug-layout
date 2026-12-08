@@ -86,7 +86,7 @@ it("reads a bundle file again after a network error, a 429 or a 503, and returns
   }
 });
 
-it("waits 1, 2, 4, 8 and 16 s between attempts, and fails with the sixth attempt's error", async () => {
+it("waits 1 s and then 2 s between attempts, so a read starts again within 2 s of a throttle lifting, and fails with the last attempt's error after 31 s of waits", async () => {
   fakeClock();
   const network = new ScriptedNetwork([refused(503)]);
   const outcome = bundleFetcher(network)
@@ -95,7 +95,10 @@ it("waits 1, 2, 4, 8 and 16 s between attempts, and fails with the sixth attempt
 
   await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
 
-  expect(network.startedAtMs).toEqual([0, 1_000, 3_000, 7_000, 15_000, 31_000]);
+  expect(network.startedAtMs).toEqual([
+    0, 1_000, 3_000, 5_000, 7_000, 9_000, 11_000, 13_000, 15_000, 17_000, 19_000, 21_000, 23_000,
+    25_000, 27_000, 29_000, 31_000,
+  ]);
   expect(await outcome).toMatchObject({ status: 503 });
 });
 

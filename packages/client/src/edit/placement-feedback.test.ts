@@ -146,6 +146,7 @@ function hover(
         hit: null,
         mates: [],
         joints: distinctJoints(placement.mates ?? []),
+        bridges: [],
         lifted: false,
         restsOn: [],
         lifts: [],
@@ -274,6 +275,66 @@ it.each([
     lines: [
       "Snapped 2 by 1 studs and 3 plates up to mate",
       "1 round socket takes connectors from custom-modular-holes",
+    ],
+  },
+  {
+    name: "held empty pin holes snapped onto a neighbour's, joined by the pins the click adds",
+    placement: {
+      magnetised: true,
+      magnet: { dxLdu: -20, dzLdu: 0, dyPlates: 0, distanceLdu: 20 },
+      bridges: [
+        { pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED], waiting: false },
+      ],
+    },
+    tone: "mates",
+    lines: [
+      "Snapped 1 stud to mate",
+      "Adds 2 × Technic Pin with Friction and Slots to join custom-modular-holes",
+    ],
+  },
+  {
+    name: "empty pin holes flush with three neighbours' that no pin fits, which joins nothing",
+    placement: {
+      bridges: [{ pin: null, holes: 3, partners: [HOLED, PINNED, BASEPLATE], waiting: false }],
+    },
+    tone: "fits",
+    lines: ["Pin holes line up with custom-modular-holes and 2 more, but no pin fits"],
+  },
+  {
+    name: "empty pin holes flush with a neighbour's while the pins that fit them are still loading",
+    placement: {
+      bridges: [{ pin: null, holes: 2, partners: [HOLED], waiting: true }],
+    },
+    tone: "fits",
+    lines: ["Finding pins to join custom-modular-holes"],
+  },
+  {
+    name: "a pose resting 4 plates up on a neighbour with neither a mate nor a pin, which stands loose there",
+    placement: { pose: { x: 320, z: 0, yPlates: 4, rot: 0 }, restsOn: [PINNED] },
+    tone: "fits",
+    lines: ["Stands loose 4 plates up on custom-modular-pinned, not clipped"],
+  },
+  {
+    name: "a pose resting on a neighbour and joined only by the pins the click adds, which isn't loose",
+    placement: {
+      restsOn: [PINNED],
+      bridges: [
+        { pin: "Technic Pin with Friction and Slots", holes: 2, partners: [HOLED], waiting: false },
+      ],
+    },
+    tone: "mates",
+    lines: ["Adds 2 × Technic Pin with Friction and Slots to join custom-modular-holes"],
+  },
+  {
+    name: "a pose resting on a neighbour whose pin holes line up with another's but take no pin, which stands loose",
+    placement: {
+      restsOn: [PINNED],
+      bridges: [{ pin: null, holes: 2, partners: [HOLED], waiting: false }],
+    },
+    tone: "fits",
+    lines: [
+      "Pin holes line up with custom-modular-holes, but no pin fits",
+      "Stands loose on custom-modular-pinned, not clipped",
     ],
   },
   {

@@ -94,13 +94,13 @@ it("rides out five reads of a bucket file that get no answer, as a throttling bu
   });
 });
 
-it("hands back the sixth 503 as the response, for the worker's own message", async () => {
+it("hands back the last 503, after 31 s of waits, as the response, for the worker's own message", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const network = answering([503]);
   const reading = importFetch()(RECORD_FILE);
   await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
   expect((await reading).status).toBe(503);
-  expect(network.calls()).toBe(6);
+  expect(network.calls()).toBe(17);
 });
 
 it("fails an import worker read that hears nothing on the link for 55 s, naming the file and aborting the request", async () => {

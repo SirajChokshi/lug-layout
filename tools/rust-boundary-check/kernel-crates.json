@@ -14,6 +14,7 @@
     "brick-layout",
     "brick-layout-wasm",
     "brick-outcome",
+    "brick-pins",
     "brick-plugin",
     "brick-studio",
     "brick-tablegen",

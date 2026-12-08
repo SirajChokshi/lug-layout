@@ -773,6 +773,7 @@ export {
   TECHNIC_BOX_FLOATS,
   TECHNIC_WAIVER_INTS,
   firstOtherAxis,
+  hasTechnicHole,
   modelTechnic,
   placeTechnicInto,
   secondOtherAxis,
