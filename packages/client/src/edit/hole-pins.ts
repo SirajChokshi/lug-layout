@@ -323,7 +323,7 @@ export class HolePins implements IHolePins {
   }
 
   startingFor(technic: TechnicSet): boolean {
-    return this.measuringPool || (this.loadingModule && hasTechnicHole(technic));
+    return (this.loadingModule || this.measuringPool) && hasTechnicHole(technic);
   }
 
   insert(placement: number, model: FaceColumns, pose: LatticePose): void {

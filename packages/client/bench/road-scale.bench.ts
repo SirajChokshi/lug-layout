@@ -21,6 +21,7 @@ import { defaultTrackTool } from "../src/edit/track-edit-session.ts";
 import { MAX_FILL_TILES } from "../src/edit/fill-tool.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { placementChoice, type PlacementChoice } from "../src/connect/placement-search.ts";
+import { layoutEngine } from "../src/engine/layout-engine.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RAY_HEIGHT_LDU = 10_000;
@@ -239,7 +240,13 @@ Object.assign(globalThis, {
   },
 });
 const container = new Container();
-container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+container.load(
+  ...mainThreadModules({
+    bundleBaseUrl: "unused",
+    disclaimer: "unused",
+    engine: await layoutEngine(),
+  }),
+);
 container.rebind(ASSET_FETCHER).toConstantValue(new Fetcher());
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);

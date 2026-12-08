@@ -1487,7 +1487,6 @@ export class PlacementSearch implements IPlacementSearch {
     removing: ReadonlySet<number>,
     candidates: Candidates,
   ): void {
-    if (!this.rests.onKernel) return;
     const records = this.records;
     for (let other = 0; other < records.length; other++) {
       const resting = records[other];

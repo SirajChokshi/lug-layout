@@ -23,17 +23,27 @@ export type LayoutModuleStatus =
     }
   | { readonly state: "failed"; readonly reason: string };
 
-export type FinderEngine = "rust" | "typescript";
-export type RestEngine = "rust" | "none";
-
 export interface ILayoutKernelInstaller {
   readonly status: LayoutModuleStatus;
   readonly kernel: LayoutKernel | null;
-  readonly lattice: FinderEngine;
-  readonly sparse: FinderEngine;
-  readonly rests: RestEngine;
-  readonly volumes: FinderEngine;
   install(): Promise<LayoutModuleStatus>;
+}
+
+export function layoutModuleError(status: LayoutModuleStatus): string {
+  switch (status.state) {
+    case "absent":
+      return "this build ships no layout module";
+    case "failed":
+      return status.reason;
+    case "loading":
+      return "the layout module is still loading";
+    case "loaded":
+      return `the layout module speaks protocol ${status.protocol}`;
+    default: {
+      const unhandled: never = status;
+      throw new Error(`unhandled layout module status ${String(unhandled)}`);
+    }
+  }
 }
 
 const LOADING: LayoutModuleStatus = { state: "loading" };
@@ -43,6 +53,7 @@ const ABSENT: LayoutModuleStatus = { state: "absent" };
 export class LayoutKernelInstaller implements ILayoutKernelInstaller {
   private current: LayoutModuleStatus = LOADING;
   private loaded: LayoutKernel | null = null;
+  private installing: Promise<LayoutModuleStatus> | null = null;
 
   constructor(
     @inject(LAYOUT_KERNEL_LOADER) private readonly loader: ILayoutKernelLoader,
@@ -60,43 +71,25 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     return this.loaded;
   }
 
-  get lattice(): FinderEngine {
-    return this.studs.onKernel ? "rust" : "typescript";
+  install(): Promise<LayoutModuleStatus> {
+    this.installing ??= this.installOnce();
+    return this.installing;
   }
 
-  get sparse(): FinderEngine {
-    return this.sparseFinder.onKernel ? "rust" : "typescript";
-  }
-
-  get rests(): RestEngine {
-    return this.restFaces.onKernel ? "rust" : "none";
-  }
-
-  get volumes(): FinderEngine {
-    return this.bodies.onKernel ? "rust" : "typescript";
-  }
-
-  async install(): Promise<LayoutModuleStatus> {
+  private async installOnce(): Promise<LayoutModuleStatus> {
     try {
-      this.loaded = await this.loader.load();
-      if (this.loaded === null) {
-        this.studs.withoutKernel();
-        this.sparseFinder.withoutKernel();
-        this.restFaces.withoutKernel();
-        this.bodies.withoutKernel();
+      const kernel = await this.loader.load();
+      if (kernel === null) {
         this.current = ABSENT;
-      } else {
-        this.studs.useKernel(this.loaded);
-        this.sparseFinder.useKernel(this.loaded);
-        this.restFaces.useKernel(this.loaded);
-        this.bodies.useKernel(this.loaded);
-        this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: this.loaded.plugins };
+        return this.current;
       }
+      this.studs.useKernel(kernel);
+      this.sparseFinder.useKernel(kernel);
+      this.restFaces.useKernel(kernel);
+      this.bodies.useKernel(kernel);
+      this.loaded = kernel;
+      this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: kernel.plugins };
     } catch (error) {
-      this.studs.withoutKernel();
-      this.sparseFinder.withoutKernel();
-      this.restFaces.withoutKernel();
-      this.bodies.withoutKernel();
       this.current = {
         state: "failed",
         reason: error instanceof Error ? error.message : String(error),

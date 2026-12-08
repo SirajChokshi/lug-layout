@@ -569,7 +569,6 @@ export {
 } from "./connect/mate-report.ts";
 export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { ProposalProgress } from "./connect/proposal-progress.ts";
-export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export {
   KernelRestFaces,
@@ -588,6 +587,7 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  layoutExportsFrom,
   type KernelBogie,
   type KernelClearance,
   type KernelGuide,
@@ -627,7 +627,6 @@ export {
   type KernelRegion,
 } from "./layout-kernel.ts";
 export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
-export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
@@ -672,7 +671,6 @@ export {
   HEIGHT_BOX_INTS,
   NO_OVERLAP,
   NO_PART_INSTANCE,
-  firstOverlapFrom,
   type CellParts,
   type CellVolumes,
   type OverlapHit,

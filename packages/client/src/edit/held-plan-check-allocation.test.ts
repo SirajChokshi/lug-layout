@@ -21,6 +21,7 @@ import type { HeldPlanHint } from "./held-plan-hint.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;
@@ -123,7 +124,13 @@ interface Started {
 async function started(): Promise<Started> {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(startingBackend());
   container

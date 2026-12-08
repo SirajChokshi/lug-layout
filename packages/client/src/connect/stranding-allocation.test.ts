@@ -5,6 +5,7 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -44,6 +45,7 @@ function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
 async function liftScene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));

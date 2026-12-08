@@ -9,7 +9,8 @@ import {
   ConnectorTable,
   GENDER_FEMALE,
   GENDER_MALE,
-  LatticeStudFinder,
+  KernelLatticeStudFinder,
+  KernelSparseConnectorFinder,
   MateReport,
   ModelConnectors,
   NO_OVERLAP,
@@ -18,7 +19,6 @@ import {
   STATUS_VERIFIED,
   SnapMating,
   SnapShapes,
-  SparseConnectorFinder,
   TrackEndFinder,
   TrackNetwork,
   modelTechnic,
@@ -27,8 +27,10 @@ import {
   type OverlapHit,
 } from "@brr/domain";
 import type { PartTechnic } from "@brr/schema/bundle";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { MateZones, type PlacedParts } from "../src/connect/mate-zones.ts";
-import { TsBodyIndex } from "../src/connect/body-index.ts";
+import { KernelBodyIndex } from "../src/connect/kernel-body-index.ts";
+import { layoutKernelOf } from "../src/layout/layout-kernel-instance.ts";
 import { partBoxes } from "../src/connect/part-boxes.ts";
 
 const STUD = 20;
@@ -47,9 +49,10 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
 const shapes = new SnapShapes();
 const mating = new SnapMating(shapes);
+const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
 const solver = new ConnectionSolver([
-  new LatticeStudFinder(mating),
-  new SparseConnectorFinder(mating),
+  new KernelLatticeStudFinder(kernel, mating),
+  new KernelSparseConnectorFinder(kernel, mating),
   new TrackEndFinder(new TrackNetwork()),
 ]);
 const boreEnd = shapes.intern(
@@ -168,7 +171,7 @@ function translated(x: number, z: number): number[] {
 }
 
 const placed = new Map<number, PlacedParts>();
-const index = new TsBodyIndex();
+const index = new KernelBodyIndex(kernel);
 const origin: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 for (let p = 0; p < PINS; p++) {
   const instances = {

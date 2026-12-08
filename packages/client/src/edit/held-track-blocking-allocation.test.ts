@@ -21,6 +21,7 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../token
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import { writePosedPartBoxes } from "./placed-chunks.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -64,7 +65,13 @@ it.each(USERS_YARDS)(
   async ({ file, rot }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
-    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: await layoutEngine(),
+      }),
+    );
     container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
     container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
     container

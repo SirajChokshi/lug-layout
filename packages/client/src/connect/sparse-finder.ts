@@ -1,6 +1,5 @@
 import {
   KernelSparseConnectorFinder,
-  SparseConnectorFinder,
   type CandidatePoses,
   type LatticePose,
   type LayoutKernel,
@@ -11,56 +10,37 @@ import {
   type SnapMating,
   type SnapWindow,
 } from "@brr/domain";
-import { PlacedEntries, WalkGenerations } from "./placed-entries.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 
 export class SparseFinder implements PartNamingFinder {
   readonly namesPartnerParts = true;
   readonly proposesEveryPose = false;
-  private finder: PartNamingFinder;
-  private placed: PlacedEntries | null = new PlacedEntries();
-  private readonly walks = new WalkGenerations();
-  private kernelled = false;
+  private installed: KernelSparseConnectorFinder | null = null;
 
-  constructor(private readonly mating: SnapMating) {
-    this.finder = new SparseConnectorFinder(mating);
-  }
-
-  get onKernel(): boolean {
-    return this.kernelled;
-  }
+  constructor(private readonly mating: SnapMating) {}
 
   useKernel(kernel: LayoutKernel): void {
-    if (this.placed === null) return;
-    const finder = new KernelSparseConnectorFinder(kernel, this.mating);
-    this.placed.replay(finder);
-    this.finder = finder;
-    this.placed = null;
-    this.walks.advance();
-    this.kernelled = true;
+    this.installed = new KernelSparseConnectorFinder(kernel, this.mating);
   }
 
-  withoutKernel(): void {
-    this.placed = null;
+  private get finder(): KernelSparseConnectorFinder {
+    return this.installed ?? layoutEngineMissing();
   }
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.insert(model, pose, owner);
     this.finder.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.remove(model, pose, owner);
     this.finder.remove(model, pose, owner);
   }
 
   withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.remove(model, pose, owner);
     this.finder.withdraw(model, pose, owner);
   }
 
   clear(): void {
-    this.placed?.clear();
-    this.finder.clear();
+    this.installed?.clear();
   }
 
   placedChanged(): void {
@@ -72,7 +52,6 @@ export class SparseFinder implements PartNamingFinder {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
-    this.placed?.pin(models);
     this.finder.pinModels(models);
   }
 
@@ -87,7 +66,6 @@ export class SparseFinder implements PartNamingFinder {
     progress: ProposalProgress,
     slotBudget: number,
   ): boolean {
-    this.walks.restartStale(progress);
     return this.finder.proposeOnLattice(model, window, out, progress, slotBudget);
   }
 

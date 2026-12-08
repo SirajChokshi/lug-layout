@@ -3,13 +3,7 @@ import { NO_OVERLAP, type CellVolumes, type LatticePose, type OverlapHit } from 
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
-import {
-  TsBodyIndex,
-  type BodyExemptions,
-  type HeldCells,
-  type IBodyIndex,
-  type ZoneCovers,
-} from "../connect/body-index.ts";
+import type { BodyExemptions, HeldCells, IBodyIndex, ZoneCovers } from "../connect/body-index.ts";
 import { KernelBodyIndex } from "../connect/kernel-body-index.ts";
 import { PosedCells } from "../connect/posed-cells.ts";
 import { cellVolumes } from "./boxed-volumes.test-support.ts";
@@ -120,20 +114,17 @@ function overlapQueries(index: IBodyIndex) {
   };
 }
 
-it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath, in the TypeScript volumes and the layout module alike", async () => {
+it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const quiet = Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET);
 
-  expect({
-    typescript: standingQueries(new TsBodyIndex()),
-    module: standingQueries(new KernelBodyIndex(kernel)),
-  }).toEqual({
-    typescript: { windows: quiet, stoodEveryQuery: true },
-    module: { windows: quiet, stoodEveryQuery: true },
+  expect(standingQueries(new KernelBodyIndex(kernel))).toEqual({
+    windows: quiet,
+    stoodEveryQuery: true,
   });
 });
 
-it("finds what blocks a held brick, from its own cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm, in the TypeScript volumes and the layout module alike", async () => {
+it("finds what blocks a held brick, from its own cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const quietAndBlocked = {
     windows: Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET),
@@ -141,8 +132,5 @@ it("finds what blocks a held brick, from its own cells and from a remembered hin
     blockedFromHintsEveryQuery: true,
   };
 
-  expect({
-    typescript: overlapQueries(new TsBodyIndex()),
-    module: overlapQueries(new KernelBodyIndex(kernel)),
-  }).toEqual({ typescript: quietAndBlocked, module: quietAndBlocked });
+  expect(overlapQueries(new KernelBodyIndex(kernel))).toEqual(quietAndBlocked);
 });

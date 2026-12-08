@@ -8,6 +8,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { EDITOR } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const BASEPLATE = "ldraw:3811@2";
@@ -51,6 +52,7 @@ async function heldBaseplateOnRealBackend() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

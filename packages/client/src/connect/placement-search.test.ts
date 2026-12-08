@@ -64,11 +64,14 @@ import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
+  LATTICE_STUD_FINDER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
+  REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
+  SPARSE_CONNECTOR_FINDER,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -151,9 +154,22 @@ interface Piece {
   readonly studs?: StudSolids;
 }
 
-function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+const layoutKernel = await layoutKernelOf(
+  new WebAssembly.Module(await engineModuleBytes("layout")),
+);
+
+function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.get(LATTICE_STUD_FINDER).useKernel(layoutKernel);
+  container.get(SPARSE_CONNECTOR_FINDER).useKernel(layoutKernel);
+  container.get(REST_FACES).useKernel(layoutKernel);
+  container.get(BODY_INDEX).useKernel(layoutKernel);
+  return container;
+}
+
+function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+  const container = searchContainer();
   const shapes = container.get(SNAP_SHAPES);
   prelude(shapes);
   const mating = container.get(SNAP_MATING);
@@ -1047,110 +1063,101 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
-  it.each(["TypeScript", "layout module"] as const)(
-    "names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands, on the %s body index",
-    async (engine) => {
-      const f = fixture();
-      if (engine === "layout module") {
-        f.bodies.useKernel(
-          await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
-        );
-      }
-      const owner = 31;
-      const ellBoxes = [
-        [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
-        [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+  it("names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands", () => {
+    const f = fixture();
+    const owner = 31;
+    const ellBoxes = [
+      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
+      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+    ];
+    const ell: Piece = {
+      connectors: f.connectors([null, null]),
+      volumes: FrozenVolumes.ofPlaceable({
+        cells: {
+          cellX0: 0,
+          cellZ0: 0,
+          width: 2,
+          depth: 2,
+          columnBottom: new Int16Array(4),
+          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+          parts: boxCells(0, 0, 2, 2, ellBoxes),
+        },
+        slabBoxes: new Float32Array(0),
+      }),
+      parts: partsOf(ellBoxes),
+    };
+    const [heldWidth, heldDepth] = [3, 2];
+    const held: Piece = {
+      connectors: f.connectors([null]),
+      volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
+      parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
+    };
+    place(f, owner, ell, ORIGIN);
+    const ellCells = new Set(["0,0", "1,0", "0,1"]);
+    const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
+      const cos = [1, 0, -1, 0][pose.rot] ?? 1;
+      const sin = [0, 1, 0, -1][pose.rot] ?? 0;
+      const cx = i * STUD_LDU + HALF;
+      const cz = j * STUD_LDU + HALF;
+      return [
+        Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
+        Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
       ];
-      const ell: Piece = {
-        connectors: f.connectors([null, null]),
-        volumes: FrozenVolumes.ofPlaceable({
-          cells: {
-            cellX0: 0,
-            cellZ0: 0,
-            width: 2,
-            depth: 2,
-            columnBottom: new Int16Array(4),
-            columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-            parts: boxCells(0, 0, 2, 2, ellBoxes),
-          },
-          slabBoxes: new Float32Array(0),
-        }),
-        parts: partsOf(ellBoxes),
-      };
-      const [heldWidth, heldDepth] = [3, 2];
-      const held: Piece = {
-        connectors: f.connectors([null]),
-        volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
-        parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
-      };
-      place(f, owner, ell, ORIGIN);
-      const ellCells = new Set(["0,0", "1,0", "0,1"]);
-      const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
-        const cos = [1, 0, -1, 0][pose.rot] ?? 1;
-        const sin = [0, 1, 0, -1][pose.rot] ?? 0;
-        const cx = i * STUD_LDU + HALF;
-        const cz = j * STUD_LDU + HALF;
-        return [
-          Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
-          Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
-        ];
-      };
-      const expected = (pose: LatticePose) => {
-        for (let j = 0; j < heldDepth; j++) {
-          for (let i = 0; i < heldWidth; i++) {
-            const [x, z] = landing(i, j, pose);
-            if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
-          }
+    };
+    const expected = (pose: LatticePose) => {
+      for (let j = 0; j < heldDepth; j++) {
+        for (let i = 0; i < heldWidth; i++) {
+          const [x, z] = landing(i, j, pose);
+          if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
         }
-        return { accepted: true, owner: null, cellX: null, cellZ: null };
-      };
-      const answer = (pose: LatticePose) => {
-        const choice = placementChoice();
-        f.search.check(
-          held.connectors,
-          held.volumes,
-          held.parts.boxes,
-          held.parts.technic,
-          studsOf(held),
-          pose,
-          TABLE_Y_PLATES,
-          choice,
-        );
-        return choice.accepted
-          ? { accepted: true, owner: null, cellX: null, cellZ: null }
-          : {
-              accepted: false,
-              owner: choice.overlap.owner,
-              cellX: choice.overlap.cellX,
-              cellZ: choice.overlap.cellZ,
-            };
-      };
-      const offsets = [
-        -3 * STUD_LDU,
-        -2 * STUD_LDU - HALF,
-        -STUD_LDU - 7,
-        -HALF,
-        0,
-        3,
-        HALF,
-        STUD_LDU,
-        STUD_LDU + 13,
-        2 * STUD_LDU,
-      ];
-      const poses = [0, 1, 2, 3].flatMap((rot) =>
-        offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
+      }
+      return { accepted: true, owner: null, cellX: null, cellZ: null };
+    };
+    const answer = (pose: LatticePose) => {
+      const choice = placementChoice();
+      f.search.check(
+        held.connectors,
+        held.volumes,
+        held.parts.boxes,
+        held.parts.technic,
+        studsOf(held),
+        pose,
+        TABLE_Y_PLATES,
+        choice,
       );
+      return choice.accepted
+        ? { accepted: true, owner: null, cellX: null, cellZ: null }
+        : {
+            accepted: false,
+            owner: choice.overlap.owner,
+            cellX: choice.overlap.cellX,
+            cellZ: choice.overlap.cellZ,
+          };
+    };
+    const offsets = [
+      -3 * STUD_LDU,
+      -2 * STUD_LDU - HALF,
+      -STUD_LDU - 7,
+      -HALF,
+      0,
+      3,
+      HALF,
+      STUD_LDU,
+      STUD_LDU + 13,
+      2 * STUD_LDU,
+    ];
+    const poses = [0, 1, 2, 3].flatMap((rot) =>
+      offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
+    );
 
-      const answers = poses.map(answer);
+    const answers = poses.map(answer);
 
-      expect(answers).toEqual(poses.map(expected));
-      expect({
-        onKernel: f.bodies.onKernel,
-        blocked: answers.filter(({ accepted }) => !accepted).length > 0,
-        clear: answers.filter(({ accepted }) => accepted).length > 0,
-      }).toEqual({ onKernel: engine === "layout module", blocked: true, clear: true });
-    },
-  );
+    expect(answers).toEqual(poses.map(expected));
+    expect({
+      blocked: answers.filter(({ accepted }) => !accepted).length > 0,
+      clear: answers.filter(({ accepted }) => accepted).length > 0,
+    }).toEqual({ blocked: true, clear: true });
+  });
 
   it("judges a placed pair's overlap as search judges the pose, from either side, with each one's own volume exempt", () => {
     const f = fixture();
@@ -2321,8 +2328,7 @@ const OFFICIAL_JUMPER = "generated:jumper";
 const ON_THE_TABLE_FAR_AWAY = 50 * STUD_LDU;
 
 async function officialParts() {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -4016,8 +4022,7 @@ async function namedPieceLoader(container: Container) {
 }
 
 async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -4060,8 +4065,7 @@ const PIN_OVER_PLATE = [
 const LONE_PLATE = ["1 1 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 
 async function technicNamingParts(): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(realBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };

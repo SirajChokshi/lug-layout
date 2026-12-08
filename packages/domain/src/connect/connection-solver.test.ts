@@ -39,7 +39,8 @@ import {
   oppositeAxis,
 } from "./connector-table.ts";
 import { isLatticeStud } from "./lattice-frame.ts";
-import { LatticeStudFinder } from "./lattice-stud-finder.ts";
+import { KernelLatticeStudFinder } from "./kernel-lattice-stud-finder.ts";
+import { KernelSparseConnectorFinder } from "./kernel-sparse-connector-finder.ts";
 import { MATE_PASS_MODEL, MATE_PASS_PART, MATE_PASS_SUBMODEL, MatePairs } from "./mate-pairs.ts";
 import {
   ENGAGED_U,
@@ -52,9 +53,9 @@ import { SnapMating } from "./mating.ts";
 import { ModelConnectors, NO_INSTANCE } from "./model-connectors.ts";
 import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
-import { SparseConnectorFinder } from "./sparse-connector-finder.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
 import { TrackNetwork } from "../track/track-network.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
   CAP_FAR,
   CAP_ROOT,
@@ -85,6 +86,7 @@ interface Spec {
 
 const shapes = new SnapShapes();
 const mating = new SnapMating(shapes);
+const kernel = freshLayoutKernel();
 
 function shape(caps: number, slide: boolean, sections: ReadonlyArray<Section>): number {
   return shapes.intern(
@@ -205,11 +207,14 @@ function pose(x: number, z: number, yPlates: number, rot: QuarterTurn = 0): Latt
 }
 
 function latticeOnly(): ConnectionSolver {
-  return new ConnectionSolver([new LatticeStudFinder(mating)]);
+  return new ConnectionSolver([new KernelLatticeStudFinder(kernel, mating)]);
 }
 
 function allFamilies(): ConnectionSolver {
-  return new ConnectionSolver([new LatticeStudFinder(mating), new SparseConnectorFinder(mating)]);
+  return new ConnectionSolver([
+    new KernelLatticeStudFinder(kernel, mating),
+    new KernelSparseConnectorFinder(kernel, mating),
+  ]);
 }
 
 function evaluated(engine: ConnectionSolver, piece: ModelConnectors, at: LatticePose): MateReport {
@@ -964,7 +969,7 @@ function edgePins(): ConnectorTable {
 }
 
 function sparseOnly(): ConnectionSolver {
-  return new ConnectionSolver([new SparseConnectorFinder(mating)]);
+  return new ConnectionSolver([new KernelSparseConnectorFinder(kernel, mating)]);
 }
 
 function proposedOnLattice(
@@ -2279,8 +2284,8 @@ function pinEngaged(z: number): number[] {
 describe("ConnectionSolver mate partners", () => {
   it("names the placement and part each sparse and track mate joins, with the sparse mate's engaged span, and the placement alone for a stud mate", () => {
     const solver = new ConnectionSolver([
-      new LatticeStudFinder(mating),
-      new SparseConnectorFinder(mating),
+      new KernelLatticeStudFinder(kernel, mating),
+      new KernelSparseConnectorFinder(kernel, mating),
       new TrackEndFinder(new TrackNetwork()),
     ]);
     const holes = single(edgeHoles());
@@ -3192,10 +3197,10 @@ function seededPick(seed: number): (below: number) => number {
   };
 }
 
-function solverOfThreeFamilies(): ConnectionSolver {
+function solverOfThreeFamilies(engine = kernel): ConnectionSolver {
   return new ConnectionSolver([
-    new LatticeStudFinder(mating),
-    new SparseConnectorFinder(mating),
+    new KernelLatticeStudFinder(engine, mating),
+    new KernelSparseConnectorFinder(engine, mating),
     new TrackEndFinder(new TrackNetwork()),
   ]);
 }
@@ -3741,7 +3746,7 @@ function replayed(
   upto: number,
   withdrawn: ReadonlyArray<CarriedEntry>,
 ): ConnectionSolver {
-  const solver = solverOfThreeFamilies();
+  const solver = solverOfThreeFamilies(freshLayoutKernel());
   for (let k = 0; k < upto; k++) {
     const op = ops[k];
     if (!op) continue;

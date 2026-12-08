@@ -8,9 +8,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { EDITOR, HOLE_PINS, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const NDC_SPAN_LDU = 4000;
@@ -68,7 +69,13 @@ it("clicks a pasted baseplate held one stud into a placed one, refused there wit
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new AimedBackend();
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
@@ -82,6 +89,7 @@ it("clicks a pasted baseplate held one stud into a placed one, refused there wit
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   await chosen(editor, BASEPLATE);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);

@@ -16,6 +16,7 @@ import {
 import { trackToolId } from "./track-edit-session.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import type { ITrackWorld } from "./track-world.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
 const EAST_HEADING = 0;
@@ -69,6 +70,7 @@ async function placedSiding(plateBeside: boolean): Promise<PlacedSiding> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

@@ -18,6 +18,7 @@ import { PierSites, pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { layoutEngine } from "../engine/layout-engine.test-support.ts";
 
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
 const NINE_VOLT_CURVE = "ldraw:74747";
@@ -107,7 +108,13 @@ async function importedPier(
 it("searches a user's own pier's sites under raised 9V straights, and a user's own tile-topped pier's under raised 9V curves, ranking both by how much of each site stands on studs, without allocating: every window of kit lookups, site rankings with grounding and reads of every ranked site allocates nothing in either generation and runs no collection, even when V8 inlines nothing", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   container

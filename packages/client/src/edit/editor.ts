@@ -1,7 +1,8 @@
 import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
-import type {
-  ILayoutKernelInstaller,
-  LayoutModuleStatus,
+import {
+  layoutModuleError,
+  type ILayoutKernelInstaller,
+  type LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
@@ -4311,6 +4312,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.canvas = canvas;
     try {
       const started = performance.now();
+      const layoutInstall = this.layoutKernel.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
       const backend = await this.backend.init({
@@ -4325,7 +4327,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ shadows });
       this.frames.forceTier(options.tier);
       const index = await this.reachIndex(firstIndexLoad);
-      void this.installLayoutModule();
+      if (!(await this.installLayoutModule(layoutInstall))) return;
       this.ground.lay(index.tablePlane);
       this.canvas = canvas;
       this.measure = new MeasureTool(-index.tablePlane.depthBelowTopLdu);
@@ -4395,19 +4397,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private async installLayoutModule(): Promise<void> {
-    const layout = await this.layoutKernel.install();
-    const kernel = this.layoutKernel.kernel;
-    if (kernel) this.trackNetwork.useKernel(kernel);
-    else this.trackNetwork.withoutKernel();
+  private async installLayoutModule(install: Promise<LayoutModuleStatus>): Promise<boolean> {
+    const layout = await install;
     this.update({ engine: { layout } });
-    if (this.tracks.holding()) {
-      this.showHeldPiece();
-      return;
+    const kernel = this.layoutKernel.kernel;
+    if (kernel === null) {
+      this.update({ status: "error", error: layoutModuleError(layout), startNotice: "engine" });
+      return false;
     }
-    if (!this.active || !this.hovering) return;
-    this.query.cancel();
-    this.resettleAtCursor();
+    this.trackNetwork.useKernel(kernel);
+    return true;
   }
 
   private async startFarTier(): Promise<void> {

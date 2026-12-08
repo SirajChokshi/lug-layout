@@ -7,7 +7,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 11;
+export const LAYOUT_PROTOCOL = 12;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -45,6 +45,7 @@ const LATTICE_NOT_IN_TILE = -29;
 const LATTICE_NOT_IN_CELL = -30;
 const LATTICE_UNKNOWN_PLACEMENT = -22;
 const LATTICE_PLACED_TWICE = -23;
+const LATTICE_PLACED_ELSEWHERE = -34;
 const SPARSE_UNKNOWN_FINDER = -50;
 const SPARSE_UNKNOWN_PART = -51;
 const SPARSE_BAD_AXIS = -52;
@@ -382,6 +383,151 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_part_solid",
   "brr_layout_solids_cross",
 ];
+
+type ExportedCall = (...args: number[]) => number;
+
+function isExportedMemory(value: unknown): value is { readonly buffer: ArrayBuffer } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "buffer" in value &&
+    value.buffer instanceof ArrayBuffer
+  );
+}
+
+function isExportedCall(value: unknown): value is ExportedCall {
+  return typeof value === "function";
+}
+
+export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): LayoutExports {
+  const memory = instance["memory"];
+  if (!isExportedMemory(memory))
+    throw new Error("module is not the brick-layout module (no memory)");
+  const take = (name: LayoutExportName): ExportedCall => {
+    const call = instance[name];
+    if (!isExportedCall(call))
+      throw new Error(`module is not the brick-layout module (no ${name})`);
+    return call;
+  };
+  const exports: LayoutExports = {
+    memory,
+    brr_layout_protocol: take("brr_layout_protocol"),
+    brr_layout_words: take("brr_layout_words"),
+    brr_layout_text: take("brr_layout_text"),
+    brr_layout_floats: take("brr_layout_floats"),
+    brr_layout_detail: take("brr_layout_detail"),
+    brr_layout_plugins: take("brr_layout_plugins"),
+    brr_layout_plugin_id: take("brr_layout_plugin_id"),
+    brr_layout_plugin_format: take("brr_layout_plugin_format"),
+    brr_layout_plugin_load: take("brr_layout_plugin_load"),
+    brr_layout_plugin_unload: take("brr_layout_plugin_unload"),
+    brr_layout_out: take("brr_layout_out"),
+    brr_layout_part_load: take("brr_layout_part_load"),
+    brr_layout_part_unload: take("brr_layout_part_unload"),
+    brr_layout_place_part: take("brr_layout_place_part"),
+    brr_layout_unplace_part: take("brr_layout_unplace_part"),
+    brr_layout_propose: take("brr_layout_propose"),
+    brr_layout_propose_held: take("brr_layout_propose_held"),
+    brr_layout_count_held: take("brr_layout_count_held"),
+    brr_layout_count_held_poses: take("brr_layout_count_held_poses"),
+    brr_layout_clearance_new: take("brr_layout_clearance_new"),
+    brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
+    brr_layout_clearance_count: take("brr_layout_clearance_count"),
+    brr_layout_clearance_truncate: take("brr_layout_clearance_truncate"),
+    brr_layout_clearance_add: take("brr_layout_clearance_add"),
+    brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
+    brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
+    brr_layout_closure_begin: take("brr_layout_closure_begin"),
+    brr_layout_closure_advance: take("brr_layout_closure_advance"),
+    brr_layout_closure_answer: take("brr_layout_closure_answer"),
+    brr_layout_closure_drop: take("brr_layout_closure_drop"),
+    brr_layout_out_floats: take("brr_layout_out_floats"),
+    brr_layout_guideway_new: take("brr_layout_guideway_new"),
+    brr_layout_guideway_refused: take("brr_layout_guideway_refused"),
+    brr_layout_guideway_drop: take("brr_layout_guideway_drop"),
+    brr_layout_envelope_new: take("brr_layout_envelope_new"),
+    brr_layout_envelope_size: take("brr_layout_envelope_size"),
+    brr_layout_envelope_check: take("brr_layout_envelope_check"),
+    brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
+    brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
+    brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
+    brr_layout_lattice_new: take("brr_layout_lattice_new"),
+    brr_layout_lattice_drop: take("brr_layout_lattice_drop"),
+    brr_layout_lattice_classes: take("brr_layout_lattice_classes"),
+    brr_layout_lattice_load: take("brr_layout_lattice_load"),
+    brr_layout_lattice_unload: take("brr_layout_lattice_unload"),
+    brr_layout_lattice_pin: take("brr_layout_lattice_pin"),
+    brr_layout_volumes_new: take("brr_layout_volumes_new"),
+    brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
+    brr_layout_volumes_load: take("brr_layout_volumes_load"),
+    brr_layout_volumes_unload: take("brr_layout_volumes_unload"),
+    brr_layout_volumes_add: take("brr_layout_volumes_add"),
+    brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
+    brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
+    brr_layout_volumes_exemptions: take("brr_layout_volumes_exemptions"),
+    brr_layout_volumes_first_overlap: take("brr_layout_volumes_first_overlap"),
+    brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
+    brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
+    brr_layout_volumes_pairs: take("brr_layout_volumes_pairs"),
+    brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
+    brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
+    brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
+    brr_layout_sparse_new: take("brr_layout_sparse_new"),
+    brr_layout_sparse_drop: take("brr_layout_sparse_drop"),
+    brr_layout_sparse_classes: take("brr_layout_sparse_classes"),
+    brr_layout_sparse_load: take("brr_layout_sparse_load"),
+    brr_layout_sparse_unload: take("brr_layout_sparse_unload"),
+    brr_layout_sparse_pin: take("brr_layout_sparse_pin"),
+    brr_layout_sparse_insert: take("brr_layout_sparse_insert"),
+    brr_layout_sparse_remove: take("brr_layout_sparse_remove"),
+    brr_layout_sparse_clear: take("brr_layout_sparse_clear"),
+    brr_layout_sparse_changed: take("brr_layout_sparse_changed"),
+    brr_layout_sparse_count: take("brr_layout_sparse_count"),
+    brr_layout_sparse_mates: take("brr_layout_sparse_mates"),
+    brr_layout_sparse_joins: take("brr_layout_sparse_joins"),
+    brr_layout_sparse_propose: take("brr_layout_sparse_propose"),
+    brr_layout_lattice_insert: take("brr_layout_lattice_insert"),
+    brr_layout_lattice_remove: take("brr_layout_lattice_remove"),
+    brr_layout_lattice_clear: take("brr_layout_lattice_clear"),
+    brr_layout_lattice_count: take("brr_layout_lattice_count"),
+    brr_layout_lattice_mates: take("brr_layout_lattice_mates"),
+    brr_layout_lattice_propose: take("brr_layout_lattice_propose"),
+    brr_layout_rest_new: take("brr_layout_rest_new"),
+    brr_layout_rest_drop: take("brr_layout_rest_drop"),
+    brr_layout_rest_load: take("brr_layout_rest_load"),
+    brr_layout_rest_unload: take("brr_layout_rest_unload"),
+    brr_layout_rest_insert: take("brr_layout_rest_insert"),
+    brr_layout_rest_remove: take("brr_layout_rest_remove"),
+    brr_layout_rest_clear: take("brr_layout_rest_clear"),
+    brr_layout_rest_query: take("brr_layout_rest_query"),
+    brr_layout_rest_levels: take("brr_layout_rest_levels"),
+    brr_layout_network_clear: take("brr_layout_network_clear"),
+    brr_layout_network_insert: take("brr_layout_network_insert"),
+    brr_layout_network_remove: take("brr_layout_network_remove"),
+    brr_layout_network_remove_owner: take("brr_layout_network_remove_owner"),
+    brr_layout_network_hold: take("brr_layout_network_hold"),
+    brr_layout_network_propose: take("brr_layout_network_propose"),
+    brr_layout_network_count: take("brr_layout_network_count"),
+    brr_layout_network_mates: take("brr_layout_network_mates"),
+    brr_layout_network_joins_part: take("brr_layout_network_joins_part"),
+    brr_layout_network_open_ends: take("brr_layout_network_open_ends"),
+    brr_layout_network_joins: take("brr_layout_network_joins"),
+    brr_layout_network_members: take("brr_layout_network_members"),
+    brr_layout_kind: take("brr_layout_kind"),
+    brr_layout_lattice: take("brr_layout_lattice"),
+    brr_layout_place: take("brr_layout_place"),
+    brr_layout_unplace: take("brr_layout_unplace"),
+    brr_layout_clear: take("brr_layout_clear"),
+    brr_layout_hold: take("brr_layout_hold"),
+    brr_layout_release: take("brr_layout_release"),
+    brr_layout_snap: take("brr_layout_snap"),
+    brr_layout_candidates: take("brr_layout_candidates"),
+    brr_layout_solids_reset: take("brr_layout_solids_reset"),
+    brr_layout_part_solid: take("brr_layout_part_solid"),
+    brr_layout_solids_cross: take("brr_layout_solids_cross"),
+  };
+  return exports;
+}
 
 export interface MateClassTables {
   readonly pairStart: Int32Array;
@@ -1316,8 +1462,19 @@ export class LayoutKernel {
     );
   }
 
-  latticeRemove(finder: number, placement: number): void {
-    this.latticeStatus(this.exports.brr_layout_lattice_remove(finder, placement));
+  latticeRemove(finder: number, placement: number, part: number, pose: KernelPose): void {
+    this.latticeStatus(
+      this.exports.brr_layout_lattice_remove(
+        finder,
+        placement,
+        lowHalf(part),
+        highHalf(part),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
   }
 
   latticeClear(finder: number): void {
@@ -1843,6 +2000,8 @@ export class LayoutKernel {
         throw new RangeError(`placement ${a} has no connectors in the stud lattice`);
       case LATTICE_PLACED_TWICE:
         throw new RangeError(`placement ${a} is already in the stud lattice`);
+      case LATTICE_PLACED_ELSEWHERE:
+        throw new RangeError(`placement ${a} isn't at that pose in the stud lattice`);
       case POSE_OUT_OF_REACH:
         throw new RangeError(`pose ${a}, ${b} or its height is past the stud lattice's reach`);
       case LATTICE_CLASS_OUT_OF_RANGE:
