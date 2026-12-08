@@ -760,6 +760,10 @@
   display: block;
 }
 
+.palette-thumb-failed {
+  border: 1px dashed var(--border-strong);
+}
+
 .palette .palette-row,
 .palette .palette-result,
 .palette-item-row {

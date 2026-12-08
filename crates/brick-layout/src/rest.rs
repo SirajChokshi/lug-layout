@@ -1,0 +1,703 @@
+use rustc_hash::FxHashMap;
+
+use crate::ids::{PartKey, PlacementId};
+use crate::pose::LatticePose;
+use crate::turn::QuarterTurn;
+use crate::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
+
+const HALF_CELL: i32 = STUD_SIXTEENTHS / 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlatTop {
+    pub cell_x: i32,
+    pub cell_z: i32,
+    pub top: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Block {
+    pub cell_x: i32,
+    pub cell_z: i32,
+    pub across: [i32; 4],
+    pub bottom: i32,
+    pub top: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rest {
+    Untouched,
+    Tips,
+    Rests,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestError {
+    UnknownPart(PartKey),
+    UnknownPlacement(PlacementId),
+    PlacedTwice(PlacementId),
+    PartPlaced(PartKey),
+    BadBlock(usize),
+    PoseOutOfReach(LatticePose),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Footing {
+    cell_x: i32,
+    cell_z: i32,
+    bottom: i32,
+    area: [i32; 4],
+}
+
+#[derive(Debug, Default)]
+struct Shape {
+    tops: Box<[FlatTop]>,
+    footings: Box<[Footing]>,
+    bottoms: Box<[i32]>,
+    weight: i128,
+    moment: [i128; 2],
+    placed: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Top {
+    top: i32,
+    owner: PlacementId,
+}
+
+#[derive(Debug, Default)]
+pub struct RestFaces {
+    shapes: FxHashMap<PartKey, Shape>,
+    placed: FxHashMap<PlacementId, (PartKey, LatticePose)>,
+    cells: FxHashMap<(i32, i32), Vec<Top>>,
+    corners: Vec<[i64; 2]>,
+    hull: Vec<[i64; 2]>,
+}
+
+fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
+    let (x, _, z) = pose.place((
+        cell_x * STUD_SIXTEENTHS + HALF_CELL,
+        0,
+        cell_z * STUD_SIXTEENTHS + HALF_CELL,
+    ))?;
+    Some((x.div_euclid(STUD_SIXTEENTHS), z.div_euclid(STUD_SIXTEENTHS)))
+}
+
+fn reach(pose: LatticePose) -> Result<(i32, i32, i32), RestError> {
+    pose.origin_sixteenths()
+        .ok_or(RestError::PoseOutOfReach(pose))
+}
+
+fn posed_area(pose: LatticePose, area: [i32; 4]) -> Option<[i32; 4]> {
+    let (ax, _, az) = pose.place((area[0], 0, area[1]))?;
+    let (bx, _, bz) = pose.place((area[2], 0, area[3]))?;
+    Some([ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)])
+}
+
+fn turned(turn: QuarterTurn, x: i128, z: i128) -> (i128, i128) {
+    let cos = i128::from(turn.cos());
+    let sin = i128::from(turn.sin());
+    (cos * x + sin * z, -sin * x + cos * z)
+}
+
+fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i128 {
+    let ax = i128::from(a[0] - o[0]);
+    let az = i128::from(a[1] - o[1]);
+    let bx = i128::from(b[0] - o[0]);
+    let bz = i128::from(b[1] - o[1]);
+    ax * bz - az * bx
+}
+
+fn convex_hull(points: &mut [[i64; 2]], hull: &mut Vec<[i64; 2]>) {
+    points.sort_unstable();
+    hull.clear();
+    for &point in points.iter() {
+        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0 {
+            hull.pop();
+        }
+        hull.push(point);
+    }
+    let lower = hull.len() + 1;
+    for &point in points.iter().rev().skip(1) {
+        while hull.len() >= lower && cross(hull[hull.len() - 2], hull[hull.len() - 1], point) <= 0 {
+            hull.pop();
+        }
+        hull.push(point);
+    }
+    hull.pop();
+}
+
+fn holds(hull: &[[i64; 2]], scale: i128, point: [i128; 2]) -> bool {
+    if hull.len() < 3 {
+        return false;
+    }
+    (0..hull.len()).all(|i| {
+        let a = hull[i];
+        let b = hull[(i + 1) % hull.len()];
+        let ex = i128::from(b[0] - a[0]);
+        let ez = i128::from(b[1] - a[1]);
+        let px = point[0] - scale * i128::from(a[0]);
+        let pz = point[1] - scale * i128::from(a[1]);
+        ex * pz - ez * px >= 0
+    })
+}
+
+impl Shape {
+    fn of(tops: &[FlatTop], blocks: &[Block]) -> Result<Shape, RestError> {
+        let mut lowest: FxHashMap<(i32, i32), Footing> = FxHashMap::default();
+        let mut weight = 0_i128;
+        let mut moment = [0_i128; 2];
+        for (index, block) in blocks.iter().enumerate() {
+            let [x0, z0, x1, z1] = block.across;
+            let inside = |v: i32| (0..=STUD_SIXTEENTHS).contains(&v);
+            if !(inside(x0) && inside(z0) && inside(x1) && inside(z1)) || x1 < x0 || z1 < z0 {
+                return Err(RestError::BadBlock(index));
+            }
+            if x1 == x0 || z1 == z0 || block.top <= block.bottom {
+                continue;
+            }
+            let ox = block.cell_x * STUD_SIXTEENTHS;
+            let oz = block.cell_z * STUD_SIXTEENTHS;
+            let area = [ox + x0, oz + z0, ox + x1, oz + z1];
+            let w =
+                i128::from(x1 - x0) * i128::from(z1 - z0) * i128::from(block.top - block.bottom);
+            weight += w;
+            moment[0] += w * i128::from(area[0] + area[2]);
+            moment[1] += w * i128::from(area[1] + area[3]);
+            let footing = lowest
+                .entry((block.cell_x, block.cell_z))
+                .or_insert(Footing {
+                    cell_x: block.cell_x,
+                    cell_z: block.cell_z,
+                    bottom: block.bottom,
+                    area,
+                });
+            if block.bottom < footing.bottom {
+                footing.bottom = block.bottom;
+                footing.area = area;
+            } else if block.bottom == footing.bottom {
+                footing.area = [
+                    footing.area[0].min(area[0]),
+                    footing.area[1].min(area[1]),
+                    footing.area[2].max(area[2]),
+                    footing.area[3].max(area[3]),
+                ];
+            }
+        }
+        let mut footings: Vec<Footing> = lowest.into_values().collect();
+        footings.sort_unstable_by_key(|footing| (footing.cell_z, footing.cell_x));
+        let mut bottoms: Vec<i32> = footings.iter().map(|footing| footing.bottom).collect();
+        bottoms.sort_unstable();
+        bottoms.dedup();
+        Ok(Shape {
+            tops: tops.into(),
+            footings: footings.into(),
+            bottoms: bottoms.into(),
+            weight,
+            moment,
+            placed: 0,
+        })
+    }
+}
+
+impl RestFaces {
+    pub fn load(
+        &mut self,
+        part: PartKey,
+        tops: &[FlatTop],
+        blocks: &[Block],
+    ) -> Result<(), RestError> {
+        if self.shapes.get(&part).is_some_and(|shape| shape.placed > 0) {
+            return Err(RestError::PartPlaced(part));
+        }
+        let shape = Shape::of(tops, blocks)?;
+        self.shapes.insert(part, shape);
+        Ok(())
+    }
+
+    pub fn unload(&mut self, part: PartKey) -> Result<bool, RestError> {
+        match self.shapes.get(&part) {
+            None => Ok(false),
+            Some(shape) if shape.placed > 0 => Err(RestError::PartPlaced(part)),
+            Some(_) => Ok(self.shapes.remove(&part).is_some()),
+        }
+    }
+
+    pub fn loaded(&self, part: PartKey) -> bool {
+        self.shapes.contains_key(&part)
+    }
+
+    pub fn insert(
+        &mut self,
+        placement: PlacementId,
+        part: PartKey,
+        pose: LatticePose,
+    ) -> Result<(), RestError> {
+        let (_, base, _) = reach(pose)?;
+        if self.placed.contains_key(&placement) {
+            return Err(RestError::PlacedTwice(placement));
+        }
+        let shape = self
+            .shapes
+            .get_mut(&part)
+            .ok_or(RestError::UnknownPart(part))?;
+        let posed = shape
+            .tops
+            .iter()
+            .map(|face| {
+                Some((
+                    world_cell(pose, face.cell_x, face.cell_z)?,
+                    base.checked_add(face.top)?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(RestError::PoseOutOfReach(pose))?;
+        shape.placed += 1;
+        for (cell, top) in posed {
+            self.cells.entry(cell).or_default().push(Top {
+                top,
+                owner: placement,
+            });
+        }
+        self.placed.insert(placement, (part, pose));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, placement: PlacementId) -> Result<(), RestError> {
+        let (part, pose) = self
+            .placed
+            .remove(&placement)
+            .ok_or(RestError::UnknownPlacement(placement))?;
+        let Some(shape) = self.shapes.get_mut(&part) else {
+            return Err(RestError::UnknownPart(part));
+        };
+        shape.placed -= 1;
+        for face in shape.tops.iter() {
+            let Some(cell) = world_cell(pose, face.cell_x, face.cell_z) else {
+                continue;
+            };
+            if let Some(tops) = self.cells.get_mut(&cell) {
+                tops.retain(|top| top.owner != placement);
+                if tops.is_empty() {
+                    self.cells.remove(&cell);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        self.placed.clear();
+        self.cells.clear();
+        for shape in self.shapes.values_mut() {
+            shape.placed = 0;
+        }
+    }
+
+    pub fn rests(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        except: Option<PlacementId>,
+        owners: &mut Vec<PlacementId>,
+    ) -> Result<Rest, RestError> {
+        owners.clear();
+        self.corners.clear();
+        let (ox, base, oz) = reach(pose)?;
+        let shape = self.shapes.get(&part).ok_or(RestError::UnknownPart(part))?;
+        let past_reach = RestError::PoseOutOfReach(pose);
+        for footing in shape.footings.iter() {
+            let cell = world_cell(pose, footing.cell_x, footing.cell_z).ok_or(past_reach)?;
+            let Some(tops) = self.cells.get(&cell) else {
+                continue;
+            };
+            let bottom = base.checked_add(footing.bottom).ok_or(past_reach)?;
+            let before = owners.len();
+            owners.extend(
+                tops.iter()
+                    .filter(|top| top.top == bottom && Some(top.owner) != except)
+                    .map(|top| top.owner),
+            );
+            if owners.len() == before {
+                continue;
+            }
+            let [x0, z0, x1, z1] = posed_area(pose, footing.area)
+                .ok_or(past_reach)?
+                .map(i64::from);
+            self.corners
+                .extend_from_slice(&[[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+        }
+        if owners.is_empty() {
+            return Ok(Rest::Untouched);
+        }
+        owners.sort_unstable();
+        owners.dedup();
+        if shape.weight == 0 {
+            return Ok(Rest::Rests);
+        }
+        let scale = 2 * shape.weight;
+        let (mx, mz) = turned(pose.turn, shape.moment[0], shape.moment[1]);
+        let centre = [mx + scale * i128::from(ox), mz + scale * i128::from(oz)];
+        convex_hull(&mut self.corners, &mut self.hull);
+        Ok(if holds(&self.hull, scale, centre) {
+            Rest::Rests
+        } else {
+            Rest::Tips
+        })
+    }
+
+    pub fn levels(
+        &self,
+        part: PartKey,
+        window: LatticePose,
+        cells: i32,
+        plates: i32,
+        except: Option<PlacementId>,
+        out: &mut Vec<i32>,
+    ) -> Result<(), RestError> {
+        out.clear();
+        reach(window)?;
+        let past_reach = RestError::PoseOutOfReach(window);
+        let shape = self.shapes.get(&part).ok_or(RestError::UnknownPart(part))?;
+        let Some(first) = shape.footings.first() else {
+            return Ok(());
+        };
+        let start = world_cell(window, first.cell_x, first.cell_z).ok_or(past_reach)?;
+        let (mut x0, mut z0, mut x1, mut z1) = (start.0, start.1, start.0, start.1);
+        for footing in shape.footings.iter() {
+            let (x, z) = world_cell(window, footing.cell_x, footing.cell_z).ok_or(past_reach)?;
+            x0 = x0.min(x);
+            z0 = z0.min(z);
+            x1 = x1.max(x);
+            z1 = z1.max(z);
+        }
+        let low = window.y_plates.checked_sub(plates).ok_or(past_reach)?;
+        let high = window.y_plates.checked_add(plates).ok_or(past_reach)?;
+        let span = |low: i32, high: i32| Some((low.checked_sub(cells)?, high.checked_add(cells)?));
+        let (x_low, x_high) = span(x0, x1).ok_or(past_reach)?;
+        let (z_low, z_high) = span(z0, z1).ok_or(past_reach)?;
+        for z in z_low..=z_high {
+            for x in x_low..=x_high {
+                let Some(tops) = self.cells.get(&(x, z)) else {
+                    continue;
+                };
+                for top in tops.iter().filter(|top| Some(top.owner) != except) {
+                    for &bottom in shape.bottoms.iter() {
+                        let rise = top.top - bottom;
+                        if rise.rem_euclid(PLATE_SIXTEENTHS) != 0 {
+                            continue;
+                        }
+                        let level = rise.div_euclid(PLATE_SIXTEENTHS);
+                        if (low..=high).contains(&level) {
+                            out.push(level);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLATE: i32 = PLATE_SIXTEENTHS;
+    const FULL: [i32; 4] = [0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS];
+    const TILE: PartKey = PartKey(1);
+    const FIGURE: PartKey = PartKey(2);
+    const BEAM: PartKey = PartKey(3);
+
+    fn tops(cells: &[(i32, i32)], top: i32) -> Vec<FlatTop> {
+        cells
+            .iter()
+            .map(|&(cell_x, cell_z)| FlatTop {
+                cell_x,
+                cell_z,
+                top,
+            })
+            .collect()
+    }
+
+    fn column(cell_x: i32, cell_z: i32, bottom: i32, top: i32) -> Block {
+        Block {
+            cell_x,
+            cell_z,
+            across: FULL,
+            bottom,
+            top,
+        }
+    }
+
+    fn platform() -> RestFaces {
+        let mut faces = RestFaces::default();
+        let cells = [(0, 0), (1, 0), (0, 1), (1, 1)];
+        let blocks: Vec<Block> = cells
+            .iter()
+            .map(|&(x, z)| column(x, z, 0, 3 * PLATE))
+            .collect();
+        faces.load(TILE, &tops(&cells, 3 * PLATE), &blocks).unwrap();
+        let figure = [
+            column(0, 0, 0, 5 * PLATE),
+            column(1, 0, 0, 5 * PLATE),
+            column(0, 0, 5 * PLATE, 12 * PLATE),
+            column(1, 0, 5 * PLATE, 12 * PLATE),
+        ];
+        faces.load(FIGURE, &[], &figure).unwrap();
+        let beam: Vec<Block> = (0..8).map(|x| column(x, 0, 0, PLATE)).collect();
+        faces.load(BEAM, &[], &beam).unwrap();
+        faces
+    }
+
+    fn pose(x: i32, z: i32, y_plates: i32, turn: QuarterTurn) -> LatticePose {
+        LatticePose::new(x, z, y_plates, turn)
+    }
+
+    #[test]
+    fn a_figure_stands_on_a_flat_top_only_at_its_exact_height() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(7), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let mut owners = Vec::new();
+        let on = faces
+            .rests(FIGURE, pose(0, 0, 3, QuarterTurn::R0), None, &mut owners)
+            .unwrap();
+        assert_eq!((on, owners.clone()), (Rest::Rests, vec![PlacementId(7)]));
+        for y_plates in [2, 4] {
+            let off = faces
+                .rests(
+                    FIGURE,
+                    pose(0, 0, y_plates, QuarterTurn::R0),
+                    None,
+                    &mut owners,
+                )
+                .unwrap();
+            assert_eq!((off, owners.is_empty()), (Rest::Untouched, true));
+        }
+    }
+
+    #[test]
+    fn turning_the_platform_and_the_figure_together_keeps_the_verdict() {
+        for turn in QuarterTurn::ALL {
+            let mut faces = platform();
+            faces
+                .insert(PlacementId(1), TILE, pose(40, -20, 2, turn))
+                .unwrap();
+            let mut owners = Vec::new();
+            let mut verdicts = Vec::new();
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    let (tx, tz) = turn.rotate(dx * 20, dz * 20);
+                    let held = pose(40 + tx, -20 + tz, 5, turn);
+                    verdicts.push(faces.rests(FIGURE, held, None, &mut owners).unwrap());
+                }
+            }
+            let mut reference = platform();
+            reference
+                .insert(PlacementId(1), TILE, pose(0, 0, 2, QuarterTurn::R0))
+                .unwrap();
+            let mut expected = Vec::new();
+            for dz in -3..=3 {
+                for dx in -3..=3 {
+                    let held = pose(dx * 20, dz * 20, 5, QuarterTurn::R0);
+                    expected.push(reference.rests(FIGURE, held, None, &mut owners).unwrap());
+                }
+            }
+            assert_eq!(verdicts, expected, "turned by {turn:?}");
+            assert!(expected.contains(&Rest::Rests));
+            assert!(expected.contains(&Rest::Untouched));
+        }
+    }
+
+    #[test]
+    fn a_beam_tips_off_unless_its_middle_is_over_what_it_touches() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(3), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let mut owners = Vec::new();
+        let one_end = faces
+            .rests(
+                BEAM,
+                pose(-20 * 7, 0, 3, QuarterTurn::R0),
+                None,
+                &mut owners,
+            )
+            .unwrap();
+        assert_eq!(
+            (one_end, owners.clone()),
+            (Rest::Tips, vec![PlacementId(3)])
+        );
+        let short_of_middle = faces
+            .rests(
+                BEAM,
+                pose(-20 * 5, 0, 3, QuarterTurn::R0),
+                None,
+                &mut owners,
+            )
+            .unwrap();
+        assert_eq!(short_of_middle, Rest::Tips);
+        let middle_on_edge = faces
+            .rests(
+                BEAM,
+                pose(-20 * 4, 0, 3, QuarterTurn::R0),
+                None,
+                &mut owners,
+            )
+            .unwrap();
+        assert_eq!(middle_on_edge, Rest::Rests);
+        faces
+            .insert(PlacementId(4), TILE, pose(20 * 6, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let bridged = faces
+            .rests(BEAM, pose(0, 0, 3, QuarterTurn::R0), None, &mut owners)
+            .unwrap();
+        assert_eq!(
+            (bridged, owners.clone()),
+            (Rest::Rests, vec![PlacementId(3), PlacementId(4)])
+        );
+    }
+
+    #[test]
+    fn refuses_a_pose_past_its_reach_when_placing_resting_or_listing_levels_and_rests_at_the_last_stud_in_reach(
+    ) {
+        let reach_ldu = crate::units::REACH_SIXTEENTHS / crate::units::SIXTEENTHS_PER_LDU;
+        let edge = reach_ldu - reach_ldu % crate::units::STUD_LDU;
+        let far = pose(1 << 30, 0, 3, QuarterTurn::R0);
+        let mut owners = Vec::new();
+        let mut levels = Vec::new();
+        let mut at_origin = platform();
+        at_origin
+            .insert(PlacementId(7), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let on_origin = at_origin
+            .rests(FIGURE, pose(0, 0, 3, QuarterTurn::R0), None, &mut owners)
+            .unwrap();
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(7), TILE, pose(edge, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        assert_eq!(
+            faces.insert(PlacementId(8), TILE, far),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            faces.remove(PlacementId(8)),
+            Err(RestError::UnknownPlacement(PlacementId(8)))
+        );
+        assert_eq!(
+            faces.rests(FIGURE, far, None, &mut owners),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        assert_eq!(
+            faces.levels(FIGURE, far, 1, 4, None, &mut levels),
+            Err(RestError::PoseOutOfReach(far))
+        );
+        let tall = pose(edge, 0, 3, QuarterTurn::R0);
+        assert_eq!(
+            faces.levels(FIGURE, tall, 1, i32::MAX, None, &mut levels),
+            Err(RestError::PoseOutOfReach(tall))
+        );
+        let on_edge = faces.rests(FIGURE, tall, None, &mut owners).unwrap();
+        assert_eq!(
+            (on_origin, on_edge, owners),
+            (Rest::Rests, Rest::Rests, vec![PlacementId(7)])
+        );
+    }
+
+    #[test]
+    fn a_placement_never_rests_on_itself_and_removing_it_takes_its_tops() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(9), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        let mut owners = Vec::new();
+        let held = pose(0, 0, 3, QuarterTurn::R0);
+        let excepted = faces
+            .rests(FIGURE, held, Some(PlacementId(9)), &mut owners)
+            .unwrap();
+        assert_eq!(excepted, Rest::Untouched);
+        faces.remove(PlacementId(9)).unwrap();
+        assert_eq!(
+            faces.rests(FIGURE, held, None, &mut owners).unwrap(),
+            Rest::Untouched
+        );
+        assert!(faces.cells.is_empty());
+        assert_eq!(
+            faces.remove(PlacementId(9)),
+            Err(RestError::UnknownPlacement(PlacementId(9)))
+        );
+    }
+
+    #[test]
+    fn proposes_every_level_where_a_footing_meets_a_top_in_the_window() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(1), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        faces
+            .insert(PlacementId(2), TILE, pose(200, 0, 4, QuarterTurn::R0))
+            .unwrap();
+        let mut levels = Vec::new();
+        faces
+            .levels(
+                FIGURE,
+                pose(0, 0, 5, QuarterTurn::R0),
+                3,
+                6,
+                None,
+                &mut levels,
+            )
+            .unwrap();
+        assert_eq!(levels, vec![3]);
+        faces
+            .levels(
+                FIGURE,
+                pose(160, 0, 5, QuarterTurn::R0),
+                3,
+                6,
+                None,
+                &mut levels,
+            )
+            .unwrap();
+        assert_eq!(levels, vec![7]);
+        faces
+            .levels(
+                FIGURE,
+                pose(160, 0, 5, QuarterTurn::R0),
+                3,
+                1,
+                None,
+                &mut levels,
+            )
+            .unwrap();
+        assert!(levels.is_empty());
+    }
+
+    #[test]
+    fn keeps_a_placed_shape_and_refuses_bad_staging() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(1), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        assert_eq!(faces.load(TILE, &[], &[]), Err(RestError::PartPlaced(TILE)));
+        assert_eq!(faces.unload(TILE), Err(RestError::PartPlaced(TILE)));
+        assert_eq!(
+            faces.insert(PlacementId(1), FIGURE, pose(0, 0, 0, QuarterTurn::R0)),
+            Err(RestError::PlacedTwice(PlacementId(1)))
+        );
+        let outside = Block {
+            across: [0, 0, STUD_SIXTEENTHS + 1, STUD_SIXTEENTHS],
+            ..column(0, 0, 0, PLATE)
+        };
+        assert_eq!(
+            faces.load(PartKey(5), &[], &[outside]),
+            Err(RestError::BadBlock(0))
+        );
+        faces.clear();
+        assert_eq!(faces.unload(TILE), Ok(true));
+    }
+}

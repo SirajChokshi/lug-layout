@@ -1770,6 +1770,16 @@ button.plan-issue:hover {
   margin: 0;
 }
 
+.toast-action {
+  flex: none;
+  pointer-events: auto;
+}
+
+.toast-elapsed {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .toast-dismiss {
   flex: none;
   padding: 0 var(--space-2);

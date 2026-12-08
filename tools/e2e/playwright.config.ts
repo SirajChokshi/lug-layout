@@ -1,25 +1,13 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
-import { specShardFrom, specsInShard, type SpecSeconds } from "./src/spec-shards.ts";
 
 const PORT = 4173;
 const BASE_URL = `http://127.0.0.1:${PORT}/`;
 const chromePath = process.env["CHROME"];
 const SWIFTSHADER_PIXEL_RATIO = 0.5;
-const TEST_DIR = "tests";
-const SPEC_SUFFIX = ".spec.ts";
-const SPEC_SECONDS: SpecSeconds = JSON.parse(
-  readFileSync(new URL("./spec-seconds.json", import.meta.url), "utf8"),
-);
-const shard = specShardFrom(process.env["E2E_SHARD"]);
-const specs = readdirSync(fileURLToPath(new URL(`./${TEST_DIR}/`, import.meta.url)))
-  .filter((file) => file.endsWith(SPEC_SUFFIX))
-  .toSorted();
 
 export default defineConfig({
-  testDir: TEST_DIR,
-  testMatch: shard === null ? `*${SPEC_SUFFIX}` : [...specsInShard(specs, SPEC_SECONDS, shard)],
+  testDir: "tests",
+  testMatch: "*.spec.ts",
   timeout: 600_000,
   expect: { timeout: 30_000 },
   fullyParallel: true,
