@@ -76,6 +76,11 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: ./.github/actions/library-prebuild
+        with:
+          records: ${{ steps.scope.outputs.e2e == 'true' || (steps.scope.outputs.verify == 'true' && steps.scope.outputs.verify-code == 'true') }}
+          bake: ${{ steps.scope.outputs.e2e == 'true' }}
 
   verify:
     needs: bundle
@@ -180,10 +185,12 @@ jobs:
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      LAVAPIPE_APT: --no-install-recommends mesa-vulkan-drivers
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
         include:
           - shard: 2
             library-bake-e2e: true
@@ -204,10 +211,37 @@ jobs:
       - uses: ./.github/actions/library-bake
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
+      - id: lavapipe-key
+        run: echo "key=lavapipe-debs-${ImageOS:-unknown}-${ImageVersion:-unknown}-$(printf '%s' "$LAVAPIPE_APT" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - id: lavapipe-debs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/lavapipe-debs
+          key: ${{ steps.lavapipe-key.outputs.key }}
       - name: Install Mesa's lavapipe Vulkan driver, so Chrome presents WebGPU without a GPU
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers
+        timeout-minutes: 4
+        env:
+          CACHED: ${{ steps.lavapipe-debs.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHED" != "true" ]; then
+            sudo apt-get update -q
+            sudo mkdir -p /tmp/lavapipe-apt/partial
+            read -r -a apt_args <<< "$LAVAPIPE_APT"
+            sudo apt-get install -y -q --download-only -o Dir::Cache::Archives=/tmp/lavapipe-apt "${apt_args[@]}"
+            mkdir -p .cache/lavapipe-debs
+            find /tmp/lavapipe-apt -maxdepth 1 -name '*.deb' -exec cp -t .cache/lavapipe-debs {} +
+          fi
+          find .cache/lavapipe-debs -maxdepth 1 -name '*.deb' -exec sudo dpkg -i {} +
+          ls /usr/share/vulkan/icd.d/lvp_icd*.json
+          dpkg-query -W mesa-vulkan-drivers
+      - if: ${{ steps.lavapipe-debs.outputs.cache-hit != 'true' && (env.SAVE_CACHES == 'true' || github.event_name == 'pull_request') }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/lavapipe-debs
+          key: ${{ steps.lavapipe-debs.outputs.cache-primary-key }}
       - id: e2e
-        name: Run this shard's spec files, dealt to the shards by their measured seconds in tools/e2e/spec-seconds.json
+        name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e
         env:
           E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}

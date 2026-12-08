@@ -29,6 +29,7 @@ dependencies = [
  "brick-ldraw",
  "brick-math",
  "brick-solid",
+ "miniz_oxide",
  "num-bigint",
  "quick-xml",
  "rustc-hash",

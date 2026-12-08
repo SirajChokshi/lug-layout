@@ -20,6 +20,7 @@ import {
 import type { BundleLod } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
+import { ImportCancelled } from "./import-cancelled.ts";
 import {
   archiveLibrary,
   missingTestLibrary,
@@ -455,9 +456,22 @@ interface CompiledImport {
 }
 
 export class InThreadModelImporter implements IModelImporter {
+  private readonly cancels = new Set<(reason: ImportCancelled) => void>();
+
   async warmCompiler(): Promise<void> {}
 
   private readonly listings = new Map<string, PinnedLibraryListing>();
+
+  cancelImports(): void {
+    for (const cancel of this.cancels) cancel(new ImportCancelled());
+    this.cancels.clear();
+  }
+
+  private cancellable<T>(work: Promise<T>): Promise<T> {
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.cancels.add(reject);
+    return Promise.race([work, cancelled]).finally(() => this.cancels.delete(reject));
+  }
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -538,7 +552,11 @@ export class InThreadModelImporter implements IModelImporter {
   }
 
   importText(fileName: string, text: string, lod: BundleLod = "standard"): Promise<ImportResult> {
-    return keptInItsTest(this.imported(fileName, text, lod), fileName, this.recordFailure);
+    return keptInItsTest(
+      this.cancellable(this.imported(fileName, text, lod)),
+      fileName,
+      this.recordFailure,
+    );
   }
 
   private async imported(fileName: string, text: string, lod: BundleLod): Promise<ImportResult> {

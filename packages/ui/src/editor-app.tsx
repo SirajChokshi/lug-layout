@@ -1,6 +1,9 @@
 import {
   SHELL_MODES,
+  commandBlocker,
   enterShellMode,
+  isImportCommand,
+  reportBlockedCommand,
   heldItem,
   leavePlayForTool,
   meshesSettled,
@@ -53,6 +56,7 @@ import {
 } from "react";
 import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
+import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
@@ -357,6 +361,7 @@ export function EditorApp({
     },
     [editor, camera, play],
   );
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
   const [deferred, retryDeferred] = useDeferredPanels();
   const layout = useEditorLayout();
@@ -366,6 +371,14 @@ export function EditorApp({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (isImportCommand(id)) {
+        setOverlay(null);
+        const block = commandBlocker(id, editor.snapshot());
+        if (block !== null) reportBlockedCommand(outcomes, id, block);
+        else if (id === "import-model") picker.pickModels();
+        else picker.pickLayout();
+        return;
+      }
       if (id === "show-layers") {
         setOverlay(null);
         showcase.setOn(false);
@@ -384,7 +397,7 @@ export function EditorApp({
       setOverlay(null);
       chooseMode(next);
     },
-    [chooseMode, mode, narrow, panels, showcase],
+    [chooseMode, editor, mode, narrow, outcomes, panels, picker, showcase],
   );
   const runAction = useCallback(
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
@@ -530,6 +543,7 @@ export function EditorApp({
             snapshot={snapshot}
             starters={starters}
             outcomes={outcomes}
+            picker={picker}
             showcase={showcase}
           />
           <LayersPanel
@@ -629,6 +643,7 @@ export function EditorApp({
                 snapshot={snapshot}
                 panels={panels}
                 plans={plans}
+                thumbnails={palette.thumbnails}
               />
             ) : (
               <DeferredPanelsFallback
@@ -647,13 +662,17 @@ export function EditorApp({
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
         <ToolStatus
+          editor={editor}
           snapshot={snapshot}
           play={playSnapshot}
           shellMode={mode}
           onTryAgain={() => editor.retryStart()}
         />
       </EditorFooter>
-      {welcome.open && <WelcomeCard starters={starters} view={welcome} />}
+      {fileInputs}
+      {welcome.open && (
+        <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
+      )}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <CommandPalette

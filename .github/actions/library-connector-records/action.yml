@@ -1,5 +1,5 @@
 name: Library connector records
-description: Restores tools/asset-pipeline/dist/library-connectors, which CI's library-connectors job saves once its --check has matched them to tools/asset-pipeline/library-connectors.json, or computes and checks them here while no run on main has saved them for this pin. Needs pnpm and the Rust toolchain.
+description: Restores tools/asset-pipeline/dist/library-connectors for library-connectors.json's pin from the Actions cache, which runs on main save once a check has matched the records to the pin, or else unpacks them from the artifact of the same name that this run's bundle job builds, checks and uploads on that cache miss. It never computes them, and fails at once when neither holds them.
 runs:
   using: composite
   steps:
@@ -8,6 +8,21 @@ runs:
       with:
         path: tools/asset-pipeline/dist/library-connectors
         key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
-    - if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+    - id: download
+      if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.restore.outputs.cache-primary-key }}
+        path: ${{ runner.temp }}/library-connector-records
+    - if: ${{ failure() && steps.download.outcome == 'failure' }}
       shell: bash
-      run: pnpm --filter @brr/asset-pipeline library-connectors --check
+      env:
+        KEY: ${{ steps.restore.outputs.cache-primary-key }}
+      run: |
+        echo "::error title=No library connector records::Neither the Actions cache nor this run's artifacts hold ${KEY}. This run's bundle job builds them on a cache miss through .github/actions/library-prebuild, so its log says why it didn't."
+        exit 1
+    - if: ${{ steps.download.outcome == 'success' }}
+      shell: bash
+      run: |
+        mkdir -p tools/asset-pipeline/dist
+        zstd -dc "$RUNNER_TEMP/library-connector-records/library-connectors.tar.zst" | tar -C tools/asset-pipeline/dist -xf -

@@ -44,6 +44,7 @@ function services() {
     camera: container.get(EDITOR_CAMERA),
     input: container.get(INPUT_CONTROLLER),
     paletteDrag: container.get(PALETTE).drag,
+    thumbnails: container.get(PALETTE).thumbnails,
     showcase: container.get(SHOWCASE),
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
@@ -66,7 +67,7 @@ function Layout({
   readonly onShellCommand?: (id: ShellCommandId) => void;
   readonly children?: ReactNode;
 }) {
-  const { editor, input, paletteDrag, showcase, panels, plans } = services();
+  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = services();
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -81,7 +82,7 @@ function Layout({
         paletteDrag,
         options: CANVAS_OPTIONS,
       }),
-      createElement(EditorHud, { editor, snapshot, panels, plans }),
+      createElement(EditorHud, { editor, snapshot, panels, plans, thumbnails }),
       children,
     );
   }

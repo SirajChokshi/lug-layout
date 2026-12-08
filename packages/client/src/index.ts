@@ -81,6 +81,7 @@ export type {
   ModelImportStatus,
   ModelImportView,
   ModelSelectionView,
+  NoReplaceView,
   NotRunningModelView,
   RailTrainView,
   RoadIssueView,
@@ -104,6 +105,8 @@ export type {
   SelectionView,
   TrackSelectionView,
   TrainSelectionView,
+  VehicleEnd,
+  VehicleSelectionView,
 } from "./edit/editor.ts";
 export {
   ANY_SELECTION,
@@ -134,6 +137,7 @@ export type {
   TrackUnsupportedView,
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
+export { replaceChoices } from "./edit/replace-choices.ts";
 export { fillGridText, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
@@ -142,8 +146,18 @@ export {
   type SaveState,
   type ReportedWorldExport,
   type WorldExport,
+  type WorldFileOpeningView,
   type WorldFileView,
+  type WorldRetryView,
 } from "./edit/world-session.ts";
+export {
+  chosenFileKind,
+  LAYOUT_FILE_ACCEPT,
+  MODEL_FILE_ACCEPT,
+  type ChosenFile,
+  type ChosenFileKind,
+  type ImportedFiles,
+} from "./edit/chosen-files.ts";
 export type { IModelImporter } from "./import/worker-model-importer.ts";
 export type {
   IImportWorkerPool,
@@ -464,6 +478,7 @@ export {
   commandSpec,
   isHotbarCommand,
   isPlayCommand,
+  isImportCommand,
   isShellCommand,
   isShowcaseCommand,
   playCommandEnabled,
@@ -523,6 +538,7 @@ export {
   replaceOfferText,
   type INotices,
   type Notice,
+  type NoticeAction,
   type NoticeTone,
 } from "./edit/notices.ts";
 export { numberedText, type NumberedName } from "./edit/numbered-name.ts";
@@ -732,6 +748,6 @@ export type { OmrModelView, OmrSetView } from "./catalog/omr-set-index.ts";
 export type { OmrSetSearchView } from "./catalog/omr-set-search.ts";
 export type { OmrSetFilter, OmrThemeChoice } from "./catalog/omr-set-index.ts";
 export type { IOmrSetPlacer, OmrPlacementView } from "./catalog/omr-set-placer.ts";
-export type { IPaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+export type { IPaletteThumbnails, PaletteThumbnailsView } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";

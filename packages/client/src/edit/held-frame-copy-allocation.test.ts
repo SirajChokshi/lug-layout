@@ -52,6 +52,8 @@ class BundleDirectoryFetcher implements IAssetFetcher {
 }
 
 class RestCopyImporter implements IModelImporter {
+  cancelImports(): void {}
+
   copyImports = 0;
 
   constructor(

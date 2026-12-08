@@ -577,13 +577,32 @@ function hoverCounts(
   });
 }
 
+export type Unsupported =
+  | { readonly kind: "tips"; readonly off: Subject | null }
+  | { readonly kind: "below-table" };
+
+function unsupportedReason(unsupported: Unsupported | null, yPlates: number): Reason {
+  if (unsupported === null) {
+    return reasonFor(yPlates < RESTS_ON_TABLE_Y_PLATES ? REASON.belowTable : CORE_REASON.noSupport);
+  }
+  switch (unsupported.kind) {
+    case "tips":
+      return reasonFor(REASON.tipsOff, unsupported.off ? [unsupported.off] : []);
+    case "below-table":
+      return reasonFor(REASON.belowTable);
+    default: {
+      const unhandled: never = unsupported;
+      throw new Error(`unhandled support ${String(unhandled)}`);
+    }
+  }
+}
+
 export function hitReason(
   hit: HoverRefusalHit | null,
   yPlates: number = RESTS_ON_TABLE_Y_PLATES,
+  unsupported: Unsupported | null = null,
 ): Reason {
-  if (!hit) {
-    return reasonFor(yPlates < RESTS_ON_TABLE_Y_PLATES ? REASON.belowTable : CORE_REASON.noSupport);
-  }
+  if (!hit) return unsupportedReason(unsupported, yPlates);
   return {
     code: CORE_REASON.collides,
     subjects: [overlappedModel(hit)],

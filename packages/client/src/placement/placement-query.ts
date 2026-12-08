@@ -25,7 +25,7 @@ import {
   type PlacementHover,
   type PlacementMode,
 } from "../edit/placement-hover.ts";
-import { hitReason } from "../edit/placement-hover-view.ts";
+import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
 export interface Connected {
@@ -78,6 +78,7 @@ export interface PlacementHost<Group> {
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   trackJoinPose(
     placeable: Placeable,
@@ -649,6 +650,6 @@ export class PlacementQuery<Group> {
     liftWithheld: Reason | null,
   ): Reason | null {
     if (choice.accepted) return blocked;
-    return liftWithheld ?? hitReason(hit, choice.yPlates);
+    return liftWithheld ?? hitReason(hit, choice.yPlates, this.host.unsupported(choice));
   }
 }
