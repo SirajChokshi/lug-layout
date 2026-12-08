@@ -643,6 +643,7 @@ export function EditorApp({
                 snapshot={snapshot}
                 panels={panels}
                 plans={plans}
+                thumbnails={palette.thumbnails}
               />
             ) : (
               <DeferredPanelsFallback
@@ -661,6 +662,7 @@ export function EditorApp({
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
         <ToolStatus
+          editor={editor}
           snapshot={snapshot}
           play={playSnapshot}
           shellMode={mode}

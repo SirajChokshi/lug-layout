@@ -4,7 +4,7 @@ import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { IMPORT_FETCH } from "./tokens.ts";
+import { IMPORT_FETCH, PART_LIBRARY_FETCH } from "./tokens.ts";
 
 const idlePort: RpcPort = { postMessage: () => undefined, addEventListener: () => undefined };
 const RECORD_FILE =
@@ -14,11 +14,11 @@ const MIRROR_FILE =
 const ALL_WAITS_MS = 31_000;
 const SILENCE_LIMIT_MS = 55_000;
 
-function importFetch(): (url: string) => Promise<Response> {
+function importFetch(token = IMPORT_FETCH): (url: string) => Promise<Response> {
   const container = new Container();
   container.load(...importWorkerModules(idlePort));
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(new SharedProgress());
-  return container.get(IMPORT_FETCH);
+  return container.get(token);
 }
 
 type Answer = number | "network error" | "cut body";
@@ -65,6 +65,33 @@ it("reads a file again after a network error, a 429 or a body cut off mid-read, 
   const missing = answering([404, 200]);
   expect((await importFetch()(RECORD_FILE)).status).toBe(404);
   expect(missing.calls()).toBe(1);
+});
+
+it("rides out five reads of a bucket file that get no answer, as a throttling bucket's 429 without CORS headers reaches the worker, while a part library read that gets no answer has one retry", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const bucket = answering([
+    "network error",
+    "network error",
+    "network error",
+    "network error",
+    "network error",
+    200,
+  ]);
+  const reading = importFetch()(RECORD_FILE);
+  await vi.advanceTimersByTimeAsync(ALL_WAITS_MS);
+  const bucketRead = { text: await (await reading).text(), calls: bucket.calls() };
+  const library = answering(["network error", "network error", 200]);
+  const libraryRead = importFetch(PART_LIBRARY_FETCH)(MIRROR_FILE).then(
+    (response) => response.status,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+
+  expect({ bucketRead, libraryRead: await libraryRead, libraryCalls: library.calls() }).toEqual({
+    bucketRead: { text: "answered 200", calls: 6 },
+    libraryRead: "Failed to fetch",
+    libraryCalls: 2,
+  });
 });
 
 it("hands back the last 503, after 31 s of waits, as the response, for the worker's own message", async () => {
