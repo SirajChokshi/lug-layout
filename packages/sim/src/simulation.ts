@@ -55,8 +55,8 @@ export interface SimCapacity {
 export type OpenEndRule = "brake" | "derail";
 
 export const NOT_BLOCKED = 0;
-export const DIRECTION_FORWARD = 1;
-export const DIRECTION_BACKWARD = -1;
+const DIRECTION_FORWARD = 1;
+const DIRECTION_BACKWARD = -1;
 
 const NOBODY = -1;
 const NOT_SOLVED = -1;

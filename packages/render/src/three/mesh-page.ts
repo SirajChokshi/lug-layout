@@ -12,7 +12,7 @@ export const MESH_KIND_BODY = 0;
 export const MESH_KIND_FIXED = 1;
 export const MESH_KIND_STUD = 2;
 
-export interface PartGeometryCounts {
+interface PartGeometryCounts {
   readonly present: Uint8Array;
   readonly bodyCount: Uint8Array;
   readonly fixedCount: Uint16Array;

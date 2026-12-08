@@ -129,7 +129,7 @@ export const CoupledVehicleV1 = v.strictObject(
   },
   strictMessage,
 );
-export type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
+type CoupledVehicleV1 = v.InferOutput<typeof CoupledVehicleV1>;
 
 export const ConsistRecordV1 = v.strictObject(
   {
@@ -272,7 +272,7 @@ function untaggedPiece(piece: TrackRecordV1): TrackRecordV1 {
   };
 }
 
-export function worldShardV1(
+function worldShardV1(
   superChunk: SuperChunk,
   placements: ReadonlyArray<PlacementRecordV1>,
   track: ReadonlyArray<TrackRecordV1>,

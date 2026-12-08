@@ -32,23 +32,6 @@ export type BomScope =
   | { readonly kind: "selection" }
   | { readonly kind: "plan"; readonly planId: string };
 
-export function sceneRegion(scope: BomScope): PlacementRegion | null {
-  switch (scope.kind) {
-    case "world":
-      return null;
-    case "region":
-      return scope.region;
-    case "selection":
-      throw new Error("this scene has no selection; choose World or Region");
-    case "plan":
-      throw new Error("this scene has no plans; choose World or Region");
-    default: {
-      const unhandled: never = scope;
-      throw new Error(`unhandled scope ${String(unhandled)}`);
-    }
-  }
-}
-
 export interface LsynthInput {
   readonly sourceId: string;
   readonly source: string;
@@ -246,7 +229,7 @@ export interface BillOfMaterials {
   readonly names: PartNames;
 }
 
-export interface ToBuyCounts {
+interface ToBuyCounts {
   readonly rebrickable: number;
   readonly bricklink: number;
 }
@@ -256,7 +239,7 @@ export interface LeftOutOfFile {
   readonly thirdParty: number;
 }
 
-export interface ToBuyLeftOut {
+interface ToBuyLeftOut {
   readonly rebrickable: LeftOutOfFile;
   readonly bricklink: LeftOutOfFile;
 }
