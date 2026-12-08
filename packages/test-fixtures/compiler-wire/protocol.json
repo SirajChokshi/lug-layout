@@ -828,6 +828,7 @@
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].endFace.to: object",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].endFace: object",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].heading: number",
+    "trackGeometry import-pieces geometry reply.result[].piece.connectors[].railColor: number",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].railPart: null",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].railPart: string",
     "trackGeometry import-pieces geometry reply.result[].piece.connectors[].residualLdu: number",
@@ -957,5 +958,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 7
+  "protocol": 8
 }

@@ -10,6 +10,7 @@
             {
               "coefficients": ["0","0","0","0","0","0","0","0"],
               "heading": 8,
+              "railColor": 16,
               "railPart": "ldraw:53401",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -17,6 +18,7 @@
             {
               "coefficients": ["16","0","0","0","0","0","0","0"],
               "heading": 0,
+              "railColor": 16,
               "railPart": "ldraw:53401",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -42,6 +44,7 @@
             {
               "coefficients": ["0","0","0","0","0","0","0","0"],
               "heading": 8,
+              "railColor": 494,
               "railPart": "ldraw:74746",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -49,6 +52,7 @@
             {
               "coefficients": ["16","0","0","0","0","0","0","0"],
               "heading": 0,
+              "railColor": 494,
               "railPart": "ldraw:74746",
               "residualLdu": 0.0,
               "status": "unverified"
@@ -101,6 +105,7 @@
                 "to": {"denominator":"4","numerator":"319"}
               },
               "heading": 8,
+              "railColor": 72,
               "railPart": null,
               "residualLdu": 0.2494016874374649,
               "status": "unverified"
@@ -113,6 +118,7 @@
                 "to": {"denominator":"4","numerator":"319"}
               },
               "heading": 1,
+              "railColor": 72,
               "railPart": null,
               "residualLdu": 0.2327221236074024,
               "status": "unverified"
