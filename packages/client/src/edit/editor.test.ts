@@ -6966,7 +6966,7 @@ it.each([
   {
     file: "my-unbuilt-yard.mpd",
     reason:
-      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+      "Left out: sign.ldr: it has only comments, no parts; lamp.ldr: it has only comments, no parts.",
   },
 ])(
   "says why $file leaves out a piece its file puts between whole LDU or plates from the anchor or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
@@ -7025,7 +7025,7 @@ it("words a left-out piece's turn and height from the layout's anchor, the piece
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
     reason:
-      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: nothing in the file is drawn; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: it has only comments, no parts; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
   });
 }, 240_000);
 
@@ -13216,7 +13216,7 @@ it("tells a builder about their own model's import in one notice that follows it
     first: [["progress", "Importing my-cottage.ldr…"]],
     placeable: [["note", "my-cottage.ldr added"]],
     dismissed: [],
-    refused: [["warn", "Import no-parts.ldr: nothing in the file is drawn"]],
+    refused: [["warn", "Import no-parts.ldr: it has only comments, no parts"]],
     failed: [["error", expect.stringMatching(/^Import the world file: import failed: /u)]],
     afterDismissing: [],
   });
@@ -14147,7 +14147,7 @@ it("imports several files a builder picks at once and reports every one in one o
     status: "partly-applied",
     headline: "Imported 2 models, skipped 3 files and 1 part",
     reasons: [
-      ["lug:import-refused", ["empty.ldr"]],
+      ["core:empty-file", ["empty.ldr"]],
       ["lug:not-a-model-file", ["shopping-list.txt"]],
       ["lug:part-not-in-library", ["my-shed.ldr", "99999zz.dat"]],
       ["lug:world-file", ["my-world.brr.zip"]],

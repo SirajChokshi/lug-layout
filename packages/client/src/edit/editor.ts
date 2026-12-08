@@ -2256,7 +2256,9 @@ function retriesImport(result: ImportedFileResult | null): boolean {
 
 function checkedSkips(checked: CheckedStuds): ImportSkips {
   const skips = importSkips(checked.report, checked.studio);
-  return checked.kind === "failed" ? withReason(skips, checked.failure) : skips;
+  return checked.kind === "failed"
+    ? withReason(skips, explained(`stud check failed: ${reasonText(checked.failure)}`))
+    : skips;
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
 const PASTE_REFUSED = "Can't paste here.";

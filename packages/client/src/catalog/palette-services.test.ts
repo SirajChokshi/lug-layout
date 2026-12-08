@@ -2043,7 +2043,7 @@ describe("on-demand sets", () => {
       { name: `${set.number} ${set.name}.mpd`, text: bytes.toString("utf8") },
     ]);
     expect(placer.view().refused?.reason).toBe(
-      `Couldn't import ${set.number} ${set.name}.mpd: ${WORKER_UNREACHABLE}`,
+      `Couldn't import ${set.number} ${set.name}.mpd: ${WORKER_UNREACHABLE}.`,
     );
   }, 120_000);
 

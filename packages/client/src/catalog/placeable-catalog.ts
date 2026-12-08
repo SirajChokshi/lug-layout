@@ -164,11 +164,14 @@ export type ImportOutcome =
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
-  | (ImportReports & {
+  | {
       readonly kind: "refused";
       readonly refusal: Reason;
       readonly lattice: boolean;
-    });
+      readonly report: ImportReport | null;
+      readonly studio: StudioReport | null;
+      readonly instanceReference: Uint32Array | null;
+    };
 
 export type PartConnectorRecord =
   | { readonly kind: "record"; readonly connectors: PartConnectors }
@@ -334,6 +337,25 @@ function placedModel(placed: PlacedSource): PlacementModel {
 
 function withGlyph<M extends PlacementModel>(model: M, bake: Pick<ModelBake, "glyph">): M {
   return bake.glyph === null ? model : { ...model, glyph: bake.glyph };
+}
+
+type RefusedImport = Extract<ImportOutcome, { readonly kind: "refused" }>;
+
+function refusedFile(error: unknown): RefusedImport {
+  const refusal = reasonOfError(error);
+  if (refusal === null) throw error;
+  return {
+    kind: "refused",
+    refusal,
+    lattice: false,
+    report: null,
+    studio: null,
+    instanceReference: null,
+  };
+}
+
+function isRefusedImport(value: object): value is RefusedImport {
+  return "refusal" in value;
 }
 
 function latticeRefusal(
@@ -988,9 +1010,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await adoption.until(Promise.race([placement, imported.then(() => null)]));
+    const first = await adoption
+      .until(Promise.race([placement, imported.then(() => null)]))
+      .catch((error: unknown) => refusedFile(error));
+    if (first !== null && isRefusedImport(first)) return first;
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
-      const result = await adoption.until(imported);
+      const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
+      if (isRefusedImport(result)) return result;
       return this.completeImport(file, result, await adoption.until(naming), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);

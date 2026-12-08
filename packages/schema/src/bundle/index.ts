@@ -12,7 +12,7 @@ import {
 import * as v from "valibot";
 import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
-import { NO_REMEDIES, Reason, Remedy } from "../outcome/index.ts";
+import { NO_REMEDIES, Reason, Remedy, Subject } from "../outcome/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 
@@ -1234,10 +1234,16 @@ const StudioRejectionKind = v.picklist([
 ]);
 type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
 
-const CompilerRemedy = v.omit(Remedy, ["turn"]);
+const CompilerRemedy = v.strictObject({
+  ...v.omit(Remedy, ["turn", "subjects"]).entries,
+  subjects: v.strictTuple([]),
+});
+
+const CompilerSubject = v.omit(Subject, ["at"]);
 
 const CompilerReason = v.strictObject({
-  ...v.omit(Reason, ["at", "remedies"]).entries,
+  ...v.omit(Reason, ["at", "detail", "remedies", "subjects"]).entries,
+  subjects: v.array(CompilerSubject),
   remedies: v.exactOptional(v.pipe(v.array(CompilerRemedy), v.minLength(1, NO_REMEDIES))),
 });
 
