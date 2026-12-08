@@ -32,6 +32,7 @@
       "op": "readModel",
       "recordedIdentification": {
         "axis": [0,2,0,2],
+        "carried": {"onto":[0],"part":[1],"via":[1]},
         "identified": [
           {"denominator":"1","numerator":"3"},
           {"denominator":"1","numerator":"0"},

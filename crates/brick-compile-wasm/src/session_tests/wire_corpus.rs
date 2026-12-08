@@ -8,7 +8,7 @@ use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_ldraw::model::bake_model;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry, UndrawnSections};
 use brick_ldraw::Library;
 use brick_math::trig::{cos, sin};
 use brick_math::units;
@@ -1495,71 +1495,104 @@ fn instance_transforms(reply: &Reply) -> Vec<[f64; TRANSFORM_FLOATS]> {
     floats.as_chunks::<TRANSFORM_FLOATS>().0.to_vec()
 }
 
-fn published_in_drawn_numbering(authored: &Value, drawn: &[u8], undrawn: &str) -> Value {
-    let rows = &authored["rows"];
-    let mut next = 0;
-    let drawn_index: Vec<Option<u64>> = drawn
+fn the_second_brick_carried_onto_the_first() -> Carry {
+    Carry {
+        parts: vec![2],
+        via: 2,
+        onto: 1,
+    }
+}
+
+fn published_through_the_drawn_index(model: &str, carry: Carry, undrawn: &str) -> Value {
+    let baked = bake_model_with(
+        model,
+        BakeOptions {
+            omr_authoring_identification: true,
+            carried: vec![carry],
+            ..BakeOptions::default()
+        },
+    )
+    .expect("the authoring walk bakes");
+    let undrawn_sections = UndrawnSections::new([undrawn]);
+    let mut drawn = 0;
+    let drawn_index: Vec<Option<usize>> = baked
+        .instances
         .iter()
-        .map(|&is_drawn| {
-            (is_drawn != 0).then(|| {
-                next += 1;
-                next - 1
+        .map(|instance| {
+            undrawn_sections.draws(instance.inline.as_deref()).then(|| {
+                drawn += 1;
+                drawn - 1
             })
         })
         .collect();
-    let mut columns: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
-    let lines = rows["line"].as_array().expect("rows name their lines");
-    for (row, line) in lines.iter().enumerate() {
-        let line = line.as_u64().expect("a line is a count");
-        let published = if rows["lineKind"][row] == "instance" {
-            let walk = usize::try_from(line).expect("an instance index");
-            let Some(drawn) = drawn_index[walk] else {
-                continue;
-            };
-            drawn
-        } else {
-            line
-        };
-        columns.entry("line").or_default().push(json!(published));
-        for column in &RECORDED_ROW_COLUMNS[1..] {
-            columns
-                .entry(column)
-                .or_default()
-                .push(rows[column][row].clone());
-        }
-    }
-    let mut recorded = serde_json::Map::new();
-    recorded.insert("model".to_string(), json!(RECORDED_UNDRAWN_NAME));
-    for column in RECORDED_ROW_COLUMNS {
-        recorded.insert(
-            column.to_string(),
-            json!(columns.remove(column).unwrap_or_default()),
-        );
-    }
-    recorded.insert("undrawnSections".to_string(), json!([undrawn]));
-    Value::Object(recorded)
+    let columns = baked
+        .authored_identification
+        .as_ref()
+        .expect("the authoring walk records provenance")
+        .columns(|line| drawn_index[line]);
+    let identified: Vec<Value> = columns
+        .identified
+        .iter()
+        .map(|value| {
+            value.as_ref().map_or(
+                Value::Null,
+                |value| json!({ "numerator": value.numerator, "denominator": value.denominator }),
+            )
+        })
+        .collect();
+    json!({
+        "model": RECORDED_UNDRAWN_NAME,
+        "line": columns.line,
+        "lineKind": columns.line_kind,
+        "axis": columns.axis,
+        "printed": columns.printed,
+        "identified": identified,
+        "carried": {
+            "part": columns.carried_part,
+            "via": columns.carried_via,
+            "onto": columns.carried_onto,
+        },
+        "undrawnSections": [undrawn],
+    })
 }
 
 fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
     let model = recorded_undrawn_model();
+    let carry = the_second_brick_carried_onto_the_first();
     let source = model.as_bytes().to_vec();
     let mut compiler = inputs.compiler();
     let authored = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "keptAuthored": {
+                "line": [],
+                "lineKind": [],
+                "axis": [],
+                "carried": {
+                    "part": carry.parts,
+                    "via": [carry.via],
+                    "onto": [carry.onto],
+                },
+            },
+        }),
         &[(wire::segment::SOURCE, source.clone())],
         None,
     );
     assert_eq!(authored.status(), "read", "{}", authored.header);
-    let recorded = published_in_drawn_numbering(
-        &authored.header["authoredIdentification"],
-        &THE_HOSE_UNDRAWN,
-        RECORDED_UNDRAWN_SECTION,
-    );
+    let recorded =
+        published_through_the_drawn_index(&model, carry.clone(), RECORDED_UNDRAWN_SECTION);
     assert!(
         recorded["undrawnSections"]
             .as_array()
             .is_some_and(|sections| !sections.is_empty()),
         "the record names {RECORDED_UNDRAWN_SECTION} as undrawn: {recorded}"
+    );
+    assert!(
+        recorded["carried"]["part"]
+            .as_array()
+            .is_some_and(|parts| !parts.is_empty()),
+        "the record carries a part past {RECORDED_UNDRAWN_SECTION}: {recorded}"
     );
     let walk_lines = &authored.header["authoredIdentification"]["rows"]["line"];
     assert!(
@@ -1585,6 +1618,12 @@ fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
                 "{RECORDED_UNDRAWN_NAME}'s drawn instance {instance} replays to where the authoring walk identified it"
             );
         }
+    }
+    for &part in &carry.parts {
+        assert_eq!(
+            replayed[part], identified[part],
+            "{RECORDED_UNDRAWN_NAME}'s carried instance {part}, past {RECORDED_UNDRAWN_SECTION}, replays to where the authoring walk carried it"
+        );
     }
     corpus.record("read-model-recorded-undrawn", &compiler, &read);
 
