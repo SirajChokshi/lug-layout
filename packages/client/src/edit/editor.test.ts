@@ -35425,7 +35425,7 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     const tipping = await settledHover(editor, frame);
     expect(tipping?.placement?.pose.yPlates).toBe(PLATFORM_TOP_PLATES);
     expect(tipping?.refusal).toBe(
-      "my-plank.ldr: would tip off my-tiled-platform.ldr, its weight isn't over what it stands on",
+      "Would tip off my-tiled-platform, its weight isn't over what it stands on · press R twice to turn it",
     );
     editor.setPlacementMode("assist");
 
