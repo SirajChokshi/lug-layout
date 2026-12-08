@@ -24,6 +24,7 @@ alwaysApply: true
 
   Model files have one more data identification, at the pipeline boundary for official OMR records and in the import for every LDraw file it reads, a user's own included (the dust step below, and the import applying it to every file, which replaces the 2026-11-19 rule that user imports keep 0.0005: decided Dec 7 per Siraj's direction that custom models must work, pending owner review). Each type-1 position coordinate of a line whose own rotation is an exact signed permutation is identified once, in its parent frame, from its printed decimals in exact arithmetic.
   - At import, a line whose part is a track catalog piece, or places one, keeps its authored pose: track has its own exact pose identification (coordinator decision 2026-12-07, pending owner review).
+  - A line in the main file of a model framed by its origin (`0 !BRR FRAME ORIGIN`) keeps its printed pose: the app writes that offset to seat a part's connector exactly on another placed model's, which no joint inside the file can see; the model it frames is identified as on its own (coordinator decision 2026-12-07, pending owner review).
   - A coordinate the 0.0005 sixteenth step puts on whole LDU stays there.
   - Otherwise, if it lies within 0.3 of whole LDU, inclusive, it identifies to whole LDU whatever its print, exact sixteenths and one-decimal prints included (authoring dust).
   - Otherwise it takes the 0.0005 sixteenth step.

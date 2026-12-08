@@ -15,6 +15,7 @@ const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
 const EXACT_PRINT_DECIMALS: u32 = 2;
+const MAIN_SECTION: usize = 0;
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -469,7 +470,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             index: &index,
             names: &names,
         },
-        0,
+        MAIN_SECTION,
         &Affine::IDENTITY,
         INHERIT_COLOR,
         None,
@@ -518,7 +519,9 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             })
             .collect(),
         authored_identification: authored,
-        framed_by_origin: sections.first().is_some_and(|main| main.frames_by_origin),
+        framed_by_origin: sections
+            .get(MAIN_SECTION)
+            .is_some_and(|main| main.frames_by_origin),
     })
 }
 
@@ -548,6 +551,7 @@ impl WalkOutput {
         kind: AuthoredLineKind,
         line: usize,
         keeps_pose: bool,
+        exact_frame: bool,
     ) -> Affine {
         let Some(authored) = self.authored.as_mut() else {
             return *line_matrix;
@@ -571,6 +575,15 @@ impl WalkOutput {
                 Authored::Unidentified
             } else {
                 identify_authored(decimal, authored_value)
+            };
+            let outcome = if exact_frame
+                && outcome
+                    .value()
+                    .is_some_and(|value| value.to_f64() != authored_value)
+            {
+                Authored::Unidentified
+            } else {
+                outcome
             };
             if let Some(value) = outcome.value() {
                 identified.m[entry] = value.to_f64();
@@ -671,6 +684,7 @@ fn walk(
             kind,
             line_index,
             keeps_pose,
+            section == MAIN_SECTION && current.frames_by_origin,
         );
         let child_matrix = matrix.then(&line_matrix);
         match model.index.get(reference.as_str()) {
@@ -1269,6 +1283,22 @@ mod tests {
         assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
         assert!(baked.inline_parts.is_empty());
         assert!(baked.loose_geometry.is_empty());
+    }
+
+    #[test]
+    fn a_frame_s_exact_offset_stays_as_printed_while_the_model_it_frames_is_identified_as_on_its_own(
+    ) {
+        let framed = "0 FILE brr-frame-legs.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 1.25 1 0 0 0 1 0 0 0 1 legs.ldr\n0 FILE legs.ldr\n1 4 0 -40 0.27 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let plain = framed.replace("0 !BRR FRAME ORIGIN\n", "");
+        let z = |text: &str| {
+            let baked = bake_model_with(text, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+            [
+                baked.submodels[0].matrix.m[11],
+                baked.instances[0].matrix.m[11],
+            ]
+        };
+
+        assert_eq!([z(framed), z(&plain)], [[-1.25, -1.25], [-1.0, -1.0]]);
     }
 
     #[test]
