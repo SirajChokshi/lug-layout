@@ -40,11 +40,36 @@ jobs:
       library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - id: head
+        name: Skip this push run when its open pull request's run tests the same head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_here() {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            [ -z "$1" ] || echo "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$BRANCH_PUSH" = true ] || run_here ""
+          number=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" --jq "[.[] | select(.head.sha == \"${GITHUB_SHA}\")][0].number // empty") \
+            || run_here "This push run couldn't list the open pull requests for its branch, so it tests the head itself."
+          [ -n "$number" ] || run_here "No open pull request has this head, so this push run tests it."
+          for _ in $(seq 12); do
+            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq '.mergeable // "unknown"') \
+              || run_here "This push run couldn't read whether #${number} can be merged, so it tests the head itself."
+            if [ "$mergeable" = true ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "#${number} has this head and a test merge commit, so its pull request run tests it, and this push run skips every job." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            [ "$mergeable" = false ] && run_here "#${number} has this head but conflicts with its base, so it gets no pull request run, and this push run tests the head."
+            sleep 5
+          done
+          run_here "GitHub hadn't worked out whether #${number} can be merged after a minute, so this push run tests the head itself."
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        uses: actions/checkout@v4
         with:
           fetch-depth: 2
-      - id: head
-        uses: ./.github/actions/head-check
       - if: ${{ steps.head.outputs.run == 'true' }}
         id: scope
         uses: ./.github/actions/run-scope
@@ -57,21 +82,9 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - id: head
-        uses: ./.github/actions/head-check
-      - if: ${{ steps.head.outputs.run == 'true' }}
-        id: scope
-        uses: ./.github/actions/run-scope
-      - if: ${{ steps.head.outputs.run == 'true' }}
-        uses: ./.github/actions/library-prebuild
-        with:
-          records: ${{ steps.scope.outputs.e2e == 'true' || (steps.scope.outputs.verify == 'true' && steps.scope.outputs.verify-code == 'true') }}
-          bake: ${{ steps.scope.outputs.e2e == 'true' }}
+      - uses: ./.github/actions/library-prebuild
 
   verify:
     needs: [bundle, library-prebuild]
