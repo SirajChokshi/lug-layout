@@ -1,4 +1,4 @@
-import type { ConsistHandle, TrackChange, TrackPieceAt } from "@brr/domain";
+import type { AssemblyNodeKind, ConsistHandle, TrackChange, TrackPieceAt } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { latticeCentre, unionBox, type LatticePoint } from "./group-transform.ts";
@@ -12,6 +12,7 @@ export interface ModelSelectionView {
   readonly yPlates: number;
   readonly rot: number;
   readonly box: WorldBox;
+  readonly assembly: AssemblyView | null;
 }
 
 export interface TrackSelectionView {
@@ -35,7 +36,52 @@ export interface TrainSelectionView {
   readonly box: WorldBox;
 }
 
-export type SelectionItemView = ModelSelectionView | TrackSelectionView | TrainSelectionView;
+export interface AssemblyStepView {
+  readonly node: number;
+  readonly label: string;
+}
+
+export interface AssemblyChildView {
+  readonly node: number;
+  readonly label: string;
+  readonly kind: AssemblyNodeKind;
+  readonly parts: number;
+  readonly pieces: number;
+}
+
+export interface AssemblyView {
+  readonly path: ReadonlyArray<AssemblyStepView>;
+  readonly children: ReadonlyArray<AssemblyChildView>;
+}
+
+export interface ChildSelectionView {
+  readonly kind: "child";
+  readonly item: string;
+  readonly label: string;
+  readonly of: string;
+  readonly yPlates: number;
+  readonly box: WorldBox;
+  readonly assembly: AssemblyView;
+}
+
+export interface VehicleSelectionView {
+  readonly kind: "vehicle";
+  readonly item: string;
+  readonly label: string;
+  readonly train: string;
+  readonly position: number;
+  readonly count: number;
+  readonly reversed: boolean;
+  readonly couplers: { readonly front: boolean; readonly rear: boolean };
+  readonly box: WorldBox;
+}
+
+export type SelectionItemView =
+  | ModelSelectionView
+  | ChildSelectionView
+  | TrackSelectionView
+  | TrainSelectionView
+  | VehicleSelectionView;
 
 export interface SelectionTally {
   readonly models: number;
@@ -49,7 +95,7 @@ export interface SelectionGrouping {
   readonly loose: number;
 }
 
-export type LabelTarget = "model" | "models" | "group";
+type LabelTarget = "model" | "models" | "group";
 
 export interface SelectionLabels {
   readonly target: LabelTarget;
@@ -76,12 +122,17 @@ export interface SelectionView extends SelectionGrouping {
 
 export type SelectionMember =
   | { readonly kind: "model"; readonly model: PlacedModel }
+  | { readonly kind: "child"; readonly model: PlacedModel; readonly node: number }
   | { readonly kind: "track"; readonly placement: number }
-  | { readonly kind: "train"; readonly train: ConsistHandle };
+  | { readonly kind: "train"; readonly train: ConsistHandle }
+  | { readonly kind: "vehicle"; readonly train: ConsistHandle; readonly member: number };
 
 export interface SelectionViews {
+  model(model: PlacedModel): ModelSelectionView;
+  child(model: PlacedModel, node: number): ChildSelectionView;
   piece(placement: number): TrackSelectionView;
   train(train: ConsistHandle): TrainSelectionView | null;
+  vehicle(train: ConsistHandle, member: number): VehicleSelectionView | null;
   grouping(members: ReadonlyArray<SelectionMember>): SelectionGrouping;
   labels(
     members: ReadonlyArray<SelectionMember>,
@@ -89,26 +140,18 @@ export interface SelectionViews {
   ): SelectionLabels | null;
 }
 
-function modelView(model: PlacedModel): ModelSelectionView {
-  const { handle } = model;
-  return {
-    kind: "model",
-    item: model.placeable.id,
-    label: handle.name ?? model.placeable.label,
-    yPlates: handle.yPlates,
-    rot: handle.rot,
-    box: model.box,
-  };
-}
-
 export function sameMember(a: SelectionMember, b: SelectionMember): boolean {
   switch (a.kind) {
     case "model":
       return b.kind === "model" && a.model === b.model;
+    case "child":
+      return b.kind === "child" && a.model === b.model && a.node === b.node;
     case "track":
       return b.kind === "track" && a.placement === b.placement;
     case "train":
       return b.kind === "train" && a.train === b.train;
+    case "vehicle":
+      return b.kind === "vehicle" && a.train === b.train && a.member === b.member;
     default: {
       const unhandled: never = a;
       throw new Error(`unhandled selection member ${String(unhandled)}`);
@@ -136,7 +179,11 @@ function placementThrough(placement: number, change: TrackChange): number | null
 export function tallyOf(members: ReadonlyArray<SelectionMember>): SelectionTally {
   const count = (kind: SelectionMember["kind"]): number =>
     members.filter((member) => member.kind === kind).length;
-  return { models: count("model"), pieces: count("track"), trains: count("train") };
+  return {
+    models: count("model") + count("child"),
+    pieces: count("track"),
+    trains: count("train") + count("vehicle"),
+  };
 }
 
 export function boxesOf(
@@ -147,11 +194,17 @@ export function boxesOf(
     switch (member.kind) {
       case "model":
         return [member.model.box];
+      case "child":
+        return [views.child(member.model, member.node).box];
       case "track":
         return [views.piece(member.placement).box];
       case "train": {
         const train = views.train(member.train);
         return train ? [train.box] : [];
+      }
+      case "vehicle": {
+        const vehicle = views.vehicle(member.train, member.member);
+        return vehicle ? [vehicle.box] : [];
       }
       default: {
         const unhandled: never = member;
@@ -168,12 +221,18 @@ function itemViewsOf(
   return members.flatMap((member): SelectionItemView[] => {
     switch (member.kind) {
       case "model":
-        return [modelView(member.model)];
+        return [views.model(member.model)];
+      case "child":
+        return [views.child(member.model, member.node)];
       case "track":
         return [views.piece(member.placement)];
       case "train": {
         const train = views.train(member.train);
         return train ? [train] : [];
+      }
+      case "vehicle": {
+        const vehicle = views.vehicle(member.train, member.member);
+        return vehicle ? [vehicle] : [];
       }
       default: {
         const unhandled: never = member;
@@ -184,12 +243,18 @@ function itemViewsOf(
 }
 
 function isMovable(members: ReadonlyArray<SelectionMember>): boolean {
-  return members.length > 0 && members.every((member) => member.kind !== "train");
+  return members.some(
+    (member) => member.kind === "model" || member.kind === "child" || member.kind === "track",
+  );
+}
+
+function actingMember(member: SelectionMember): SelectionMember {
+  return member.kind === "child" ? { kind: "model", model: member.model } : member;
 }
 
 function isLive(member: SelectionMember): boolean {
-  if (member.kind === "model") return member.model.handle.live;
-  if (member.kind === "train") return member.train.live;
+  if (member.kind === "model" || member.kind === "child") return member.model.handle.live;
+  if (member.kind === "train" || member.kind === "vehicle") return member.train.live;
   return true;
 }
 
@@ -213,6 +278,24 @@ export class Selection {
     return this.picked.flatMap((member) => (member.kind === "train" ? [member.train] : []));
   }
 
+  get acting(): ReadonlyArray<SelectionMember> {
+    return this.picked.map(actingMember);
+  }
+
+  get child(): Extract<SelectionMember, { readonly kind: "child" }> | null {
+    const [only, second] = this.picked;
+    return only?.kind === "child" && !second ? only : null;
+  }
+
+  get vehicles(): ReadonlyArray<{ readonly train: ConsistHandle; readonly member: number }> {
+    return this.picked.flatMap((member) => (member.kind === "vehicle" ? [member] : []));
+  }
+
+  get vehicle(): { readonly train: ConsistHandle; readonly member: number } | null {
+    const [only, second] = this.picked;
+    return only?.kind === "vehicle" && !second ? only : null;
+  }
+
   get rememberedPivot(): LatticePoint | null {
     return this.pivot;
   }
@@ -229,8 +312,8 @@ export class Selection {
     const unique = members.filter(
       (member, index) => members.findIndex((other) => sameMember(other, member)) === index,
     );
-    const train = unique.findLast((member) => member.kind === "train");
-    this.picked = train ? [train] : unique;
+    const alone = unique.findLast((member) => member.kind === "vehicle" || member.kind === "child");
+    this.picked = alone ? [alone] : unique;
     this.pivot = pivot;
   }
 
@@ -238,18 +321,24 @@ export class Selection {
     this.replace(
       this.has(member)
         ? this.picked.filter((picked) => !together.some((other) => sameMember(other, picked)))
-        : [...this.picked.filter((picked) => picked.kind !== "train"), ...together],
+        : [
+            ...this.picked.filter((picked) => picked.kind !== "vehicle" && picked.kind !== "child"),
+            ...together,
+          ],
       null,
     );
   }
 
   swap(previous: PlacedModel, next: PlacedModel): boolean {
-    if (!this.has({ kind: "model", model: previous })) return false;
-    this.picked = this.picked.map((member) =>
-      member.kind === "model" && member.model === previous
-        ? { kind: "model", model: next }
-        : member,
-    );
+    const held = (member: SelectionMember): boolean =>
+      (member.kind === "model" || member.kind === "child") && member.model === previous;
+    if (!this.picked.some(held)) return false;
+    this.picked = this.picked.map((member) => {
+      if (!held(member)) return member;
+      return member.kind === "child"
+        ? { kind: "child", model: next, node: member.node }
+        : { kind: "model", model: next };
+    });
     return true;
   }
 
@@ -309,7 +398,9 @@ export class Selection {
     const [only, second] = this.picked;
     if (!only || !this.movable) return null;
     if (this.pivot) return this.pivot;
-    if (only.kind === "model" && !second) return { x: only.model.handle.x, z: only.model.handle.z };
+    if ((only.kind === "model" || only.kind === "child") && !second) {
+      return { x: only.model.handle.x, z: only.model.handle.z };
+    }
     return latticeCentre(box());
   }
 }

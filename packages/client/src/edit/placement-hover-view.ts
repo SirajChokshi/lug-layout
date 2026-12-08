@@ -1,6 +1,5 @@
 import {
   GENDER_MALE,
-  LABEL_AT,
   NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
@@ -12,11 +11,21 @@ import {
   SECTION_ROUND,
   SECTION_SQUARE,
   SOURCE_INFERRED,
-  placementLabel,
+  type LatticePose,
   type MateReport,
   type ModelConnectors,
   type SnapShapes,
 } from "@brr/domain";
+import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import {
+  CORE_REASON,
+  PLACEMENT_SUBJECT,
+  reasonFor,
+  type Place,
+  type Reason,
+  type Subject,
+} from "@brr/schema/outcome";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -25,8 +34,10 @@ import type {
   PlacedModelView,
   SectionProfile,
 } from "./placement-hover.ts";
+import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { countsSeats } from "./placement-feedback.ts";
-import { trackBlockText, type TrackBlockView } from "./track-drag.ts";
+
+const HALF_STUD_LDU = STUD_LDU / 2;
 
 function sectionProfile(code: number): SectionProfile {
   switch (code) {
@@ -566,35 +577,65 @@ function hoverCounts(
   });
 }
 
-export function refusalText(
-  heldLabel: string,
+export type Unsupported =
+  | { readonly kind: "tips"; readonly off: Subject | null }
+  | { readonly kind: "below-table" };
+
+function unsupportedReason(unsupported: Unsupported | null, yPlates: number): Reason {
+  if (unsupported === null) {
+    return reasonFor(yPlates < RESTS_ON_TABLE_Y_PLATES ? REASON.belowTable : CORE_REASON.noSupport);
+  }
+  switch (unsupported.kind) {
+    case "tips":
+      return reasonFor(REASON.tipsOff, unsupported.off ? [unsupported.off] : []);
+    case "below-table":
+      return reasonFor(REASON.belowTable);
+    default: {
+      const unhandled: never = unsupported;
+      throw new Error(`unhandled support ${String(unhandled)}`);
+    }
+  }
+}
+
+export function hitReason(
   hit: HoverRefusalHit | null,
-  liftWithheld: string | null = null,
-): string {
-  if (!hit) return `${heldLabel}: nothing to rest on`;
-  const model = overlappedModelName(hit);
-  const overlapped = hit.wholeModel ? model : `${hit.partLabel || hit.part} in ${model}`;
-  return withLiftWithheld(`${heldLabel} overlaps ${overlapped}`, liftWithheld);
+  yPlates: number = RESTS_ON_TABLE_Y_PLATES,
+  unsupported: Unsupported | null = null,
+): Reason {
+  if (!hit) return unsupportedReason(unsupported, yPlates);
+  return {
+    code: CORE_REASON.collides,
+    subjects: [overlappedModel(hit)],
+    at: {
+      x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+      y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
+      z: (hit.cellZ * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
+    },
+  };
 }
 
-export function withLiftWithheld(refusal: string, liftWithheld: string | null): string {
-  return liftWithheld === null ? refusal : `${refusal} · ${liftWithheld}`;
+function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
+  const model: Subject = {
+    kind: PLACEMENT_SUBJECT,
+    id: placed.id,
+    name: placed.label || placed.item,
+  };
+  return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
 }
 
-function overlappedModelName({ placed, hasCopies }: HoverRefusalHit): string {
-  const label = placed.label || placed.item;
-  return hasCopies ? placementLabel(LABEL_AT, label, placed.pose.x, placed.pose.z) : label;
+function placeOf({ x, yPlates, z }: LatticePose): Place {
+  return {
+    x: x * SIXTEENTHS_PER_LDU,
+    y: yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU,
+    z: z * SIXTEENTHS_PER_LDU,
+  };
 }
 
-export function liftWithheldText(piece: string): string {
-  return `lift strands ${piece}`;
+export function liftStrandsReason(stranded: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, [stranded]);
 }
 
-export function blockRefusalText(label: string, block: TrackBlockView): string {
-  return `${label} would ${trackBlockText(block)}`;
-}
-
-export function connectorsOfKind(
+function connectorsOfKind(
   model: ModelConnectors,
   instance: number,
   shape: number,

@@ -17,12 +17,12 @@ use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::ModelInstance;
 use brick_math::affine::{Affine, Vec3};
 use brick_solid::cover::{
-    inscribed_radius, model_cover_with, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
+    inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
 };
 use brick_solid::lattice::{
-    seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError, LatticeInstance,
-    LatticeReceptor, ModelLattice, StudPhases,
+    origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
+    LatticeInstance, LatticeReceptor, ModelLattice, StudPhases,
 };
 use brick_solid::mesh::Mesh;
 use brick_solid::seat::{seat_by, Seating};
@@ -513,6 +513,32 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         }
     }
 
+    pub fn framed_by_origin<'d>(
+        &mut self,
+        drawn: &'d [ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> Result<SeatedModel<'d>, BakeError> {
+        self.slots(drawn)?;
+        let instances: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .map(|(instance, &shape)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors: &[],
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        Ok(SeatedModel {
+            instances: Cow::Borrowed(drawn),
+            seating: Seating {
+                lattice: origin_frame(&instances),
+                refused: Vec::new(),
+            },
+        })
+    }
+
     pub fn seating(
         &mut self,
         drawn: &[ModelInstance],
@@ -603,6 +629,25 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         lattice: Option<&ModelLattice>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
+        self.cover_resting_on(drawn, lattice, None, shard)
+    }
+
+    pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
+        let slots = self.slots(drawn)?;
+        Ok(drawn
+            .iter()
+            .zip(&slots)
+            .map(|(instance, &slot)| self.solids[slot].lowest_y(&instance.matrix))
+            .fold(f64::INFINITY, f64::min))
+    }
+
+    pub fn cover_resting_on(
+        &mut self,
+        drawn: &[ModelInstance],
+        lattice: Option<&ModelLattice>,
+        underside: Option<f64>,
+        shard: CoverShard,
+    ) -> Result<ModelCover, BakeError> {
         let slots = self.slots(drawn)?;
         let instances: Vec<CoverInstance> = drawn
             .iter()
@@ -620,13 +665,14 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             opacity: &self.opacity,
             stud: self.stud_shape,
         };
-        model_cover_with(
+        model_cover_resting_on(
             &model,
             lattice.map(|lattice| CellLattice {
                 phase: lattice.phase,
                 layer_y: lattice.phase_layer_y,
                 framed: lattice.framed,
             }),
+            underside,
             shard,
             self.table_depth,
             &mut self.probes,

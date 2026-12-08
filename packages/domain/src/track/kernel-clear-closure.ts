@@ -25,7 +25,7 @@ import { poseLdu, type TrackClearance } from "./track-clearance.ts";
 import type { TrackMove } from "./track-pose.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
-export const MIRRORED_OUTLINES_PER_WORK = 8;
+const MIRRORED_OUTLINES_PER_WORK = 8;
 
 function framesOf(outlines: KitOutlines, moves: ReadonlyArray<TrackMove>): number[] {
   return moves.map((move) => outlines.frames.indexOf(outlines.frameFor(move)));

@@ -47,7 +47,8 @@ import {
   posesJoin16,
   type Pose16,
 } from "@brr/math";
-import type { ClosureState, DragField, JoinWithheld, TrackBlockView } from "./track-drag.ts";
+import type { ClosureState, DragField, JoinWithheld } from "./track-drag.ts";
+import type { TrackBlock } from "./track-reasons.ts";
 
 export interface SmartFit {
   readonly catalogIndex: number;
@@ -59,15 +60,15 @@ export interface SmartFit {
   readonly outline: Float64Array;
   readonly centreX: number;
   readonly centreZ: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly onOneTable: boolean;
 }
 
-export type SwitchHand = "left" | "right";
+type SwitchHand = "left" | "right";
 
 export interface SideMiss {
   readonly hand: SwitchHand | null;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
 }
 
 export interface SmartParts {
@@ -672,7 +673,7 @@ export class SmartRun {
       kind === "merge"
         ? { fromArc: Math.max(from.fromArc, blockArc - maxLengthLdu), toArc: stroke.length }
         : { fromArc: from.fromArc, toArc: blockArc + 2 * maxLengthLdu };
-    const settled = stroke.length > window.toArc + maxLengthLdu;
+    const settled = stroke.fixedLength > window.toArc + maxLengthLdu;
     const key = `${kind}|${within.signature}|${from.blocked}|${poseKey(from.anchor)}|${from.fixed}|${from.owner}|${movesKey(from.segment.moves)}|${window.toArc}`;
     const { clearance } = within.field;
     const known = settled ? this.crossedAt.get(key) : undefined;

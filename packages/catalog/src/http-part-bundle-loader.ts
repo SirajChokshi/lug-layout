@@ -1,5 +1,6 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 import { retryAfterMs } from "./asset-retry.ts";
+import { BundlePartUnloaded } from "./part-library-failures.ts";
 import {
   ConnectorRecords,
   type ConnectorIndexPaths,
@@ -240,6 +241,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     Promise<ReadonlyArray<StudPrimitiveAsset>>
   >();
   private readonly crosswalks = new Map<BundleLod, Promise<CrosswalkFile>>();
+  private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
@@ -408,6 +410,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       entry,
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
+      identification: file.authoredIdentification ?? null,
     };
   }
 
@@ -484,8 +487,11 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const key = `${lod}/${part.file}`;
     const cached = this.partAssets.get(key);
     if (cached) return cached;
-    const loading = this.bytes(key, "high").then((bytes) =>
-      toPartAsset(part, bytes, studPrimitiveNames),
+    const loading = this.bytes(key, "high").then(
+      (bytes) => toPartAsset(part, bytes, studPrimitiveNames),
+      (cause: unknown) => {
+        throw new BundlePartUnloaded(part.id, part.title, cause);
+      },
     );
     this.partAssets.set(key, loading);
     loading.catch(() => this.partAssets.delete(key));
@@ -741,13 +747,23 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     return decodedOrThrow(decode(schema, JSON.parse(new TextDecoder().decode(bytes))), path);
   }
 
-  async loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
-    const [file, manifest] = await Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]);
-    return crosswalkMaps(file, manifest.parts);
+  loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk> {
+    const cached = this.crosswalkMaps.get(lod);
+    if (cached) return cached;
+    const loading = Promise.all([this.crosswalkFile(lod), this.loadManifest(lod)]).then(
+      ([file, manifest]) => crosswalkMaps(file, manifest.parts),
+    );
+    this.crosswalkMaps.set(lod, loading);
+    loading.catch(() => this.crosswalkMaps.delete(lod));
+    return loading;
   }
 
   async loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates> {
     return (await this.crosswalkFile(lod)).bricklinkParts;
+  }
+
+  async loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>> {
+    return (await this.crosswalkFile(lod)).bluebrickParts ?? {};
   }
 
   async loadModel(lod: BundleLod, name: string): Promise<ModelBundle> {
@@ -891,6 +907,7 @@ function partModel(file: ModelFile): PartModel {
       parent: Int32Array.from(file.submodels.parent),
       matrices: Float64Array.from(file.submodels.matrices),
       ofPart: Int32Array.from(file.submodels.ofPart),
+      names: file.submodels.names,
     },
     vehicles: file.vehicles.map((vehicle) => ({
       ...vehicle,

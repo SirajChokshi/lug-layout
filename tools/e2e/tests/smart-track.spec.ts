@@ -11,9 +11,11 @@ const SWITCHES: ReadonlySet<string> = new Set(["ldraw:75541-f1", "ldraw:75542-f1
 const SIX_WIDE_TRACK = "track:ldraw:53401";
 const PRESSED_DRAG_STEPS = 8;
 const MODEL_TRACK_NAMED =
-  "would cross the track laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
+  "crosses the Train Track 9V Straight laid there; this track is part of my-twin-line-yard.ldr, so Smart track won't cut it";
 const SMART_TRACK_DOES = "Lays a real crossing or switch where a drawn run meets laid track.";
 const SMART_TRACK_OFF = "Smart track off: a drawn run stops where it meets laid track";
+const SMART_OFF_ACROSS_THE_RUN =
+  "crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off (S)";
 const USERS_YARD = new URL(
   "../../../packages/import/test-data/my-twin-line-yard.ldr",
   import.meta.url,
@@ -56,7 +58,7 @@ test("with Smart track on, a stroke across laid track lays the 9V crossing in pl
   expect(smartOff).toBe("false");
   expect(await refs(editor)).not.toContain(CROSSING);
   expect(stopped.pieces).toBeLessThan(crossed.pieces);
-  expect(await editor.toolHint()).toContain("would cross the track laid there");
+  expect(await editor.toolHint()).toContain("crosses the Train Track 9V Straight laid there");
 });
 
 test('the Draw track section says whether Smart track is on and what it does, S says so as it turns it off, and with it off a stroke across or pressed on a laid 6 Studs Wide run says "Smart track is off (S)"', async ({
@@ -93,8 +95,8 @@ test('the Draw track section says whether Smart track is on and what it does, S 
   await page.mouse.up();
 
   expect(run).toMatchObject({ lastCommit: "laid", pieces: 4, openEnds: 2 });
-  expect(across).toContain("would cross the track laid there; Smart track is off (S)");
-  expect(pressedHint).toContain("would cross the track laid there; Smart track is off (S)");
+  expect(across).toContain(SMART_OFF_ACROSS_THE_RUN);
+  expect(pressedHint).toContain(SMART_OFF_ACROSS_THE_RUN);
   expect((await editor.trackCounts()).pieces).toBe(run.pieces);
 });
 
@@ -175,7 +177,7 @@ test("never cuts into the track of a user's own layout imported from their .ldr,
   );
 
   expect(acrossYard.lastCommit).toBe("laid");
-  expect(acrossYardHint).toContain("would cross the track laid there");
+  expect(acrossYardHint).toContain("crosses the Train Track 9V Straight laid there");
   expect(acrossYardHint).not.toContain("no part fits");
   expect(acrossYardRefs).not.toContain(CROSSING);
   expect((await refs(editor)).filter((ref) => ref === CROSSING)).toHaveLength(1);
@@ -216,6 +218,6 @@ test("with Smart track on, a stroke from one laid line to a parallel one lays a 
   expect(crossover).toMatchObject({ lastCommit: "joined", openEnds: lines.openEnds });
   expect(undone).toEqual({ ...lines, lastCommit: undone.lastCommit });
   expect(ontoYard.lastCommit).toBe("laid");
-  expect(await editor.toolHint()).toContain("would cross the track laid there");
+  expect(await editor.toolHint()).toContain("crosses the Train Track 9V Straight laid there");
   expect((await refs(editor)).filter((ref) => SWITCHES.has(ref))).toEqual([]);
 });

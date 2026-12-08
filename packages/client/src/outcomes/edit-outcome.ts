@@ -1,14 +1,15 @@
-import type {
-  AppliedEdit,
-  ConsistHandle,
-  ConsistPose,
-  EditKind,
-  EditSummary,
-  GroupAction,
-  LayerAction,
-  PlacementHandle,
-  TaggedPose,
-  TrackPieceAt,
+import {
+  consistMembers,
+  type AppliedEdit,
+  type ConsistHandle,
+  type ConsistPose,
+  type EditKind,
+  type EditSummary,
+  type GroupAction,
+  type LayerAction,
+  type PlacementHandle,
+  type TaggedPose,
+  type TrackPieceAt,
 } from "@brr/domain";
 import type { Change, Subject } from "@brr/schema/outcome";
 import { CHANGE, SUBJECT, type ChangeCode } from "./outcome-codes.ts";
@@ -20,12 +21,12 @@ export interface EditSubjectNames {
   trainId(handle: ConsistHandle): string;
 }
 
+export function placementSubjectId(handle: PlacementHandle): string {
+  return `${handle.chunkKey}:${handle.slot}:${handle.generation}`;
+}
+
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
-  return {
-    kind: SUBJECT.placement,
-    id: `${handle.chunkKey}:${handle.slot}:${handle.generation}`,
-    name,
-  };
+  return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {
@@ -57,7 +58,33 @@ function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Chang
   }
 }
 
+function takenOutVehicles(edit: AppliedEdit, names: EditSubjectNames): ReadonlyArray<Subject> {
+  if (edit.kind !== "remove") return [];
+  const stood = edit.consists.filter(({ from }) => from !== null);
+  const [only] = stood;
+  if (stood.length !== 1 || !only?.from || !only.to || !only.removed) return [];
+  const left = new Map<number, number>();
+  for (const { to } of edit.consists) {
+    if (!to) continue;
+    for (const { refId } of consistMembers(to)) left.set(refId, (left.get(refId) ?? 0) + 1);
+  }
+  const train = names.trainId(only.removed);
+  const taken: Subject[] = [];
+  consistMembers(only.from).forEach(({ refId }, member) => {
+    const kept = left.get(refId) ?? 0;
+    if (kept > 0) left.set(refId, kept - 1);
+    else
+      taken.push({ kind: SUBJECT.vehicle, id: `${train}:${member}`, name: names.placement(refId) });
+  });
+  return [...left.values()].some((kept) => kept > 0) ? [] : taken;
+}
+
 function trainChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
+  const taken = takenOutVehicles(edit, names);
+  if (taken.length > 0) {
+    for (const subject of taken) out.push({ kind: "removed", subject });
+    return;
+  }
   for (const { from, to, added, removed } of edit.consists) {
     const subject = (handle: ConsistHandle, pose: ConsistPose): Subject => ({
       kind: SUBJECT.train,
@@ -171,6 +198,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Move", done: "Moved" };
     case "remove":
       return { name: "Delete", done: "Deleted" };
+    case "take-out":
+      return { name: "Take out", done: "Took out" };
     case "lay-track":
       return { name: "Lay", done: "Laid" };
     case "throw-switch":

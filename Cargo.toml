@@ -12,7 +12,9 @@ members = [
   "crates/brick-ldraw",
   "crates/brick-math",
   "crates/brick-outcome",
+  "crates/brick-pins",
   "crates/brick-plugin",
+  "crates/brick-rolling",
   "crates/brick-solid",
   "crates/brick-studio",
   "crates/brick-tablegen",
@@ -34,10 +36,12 @@ brick-geom = { path = "crates/brick-geom" }
 brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
 brick-plugin = { path = "crates/brick-plugin" }
+brick-rolling = { path = "crates/brick-rolling" }
 brick-solid = { path = "crates/brick-solid" }
 brick-studio = { path = "crates/brick-studio" }
 brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
+brick-pins = { path = "crates/brick-pins" }
 brick-track = { path = "crates/brick-track", default-features = false }
 lug-engine = { path = "crates/lug-engine" }
 miniz_oxide = "0.9.1"

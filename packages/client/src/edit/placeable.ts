@@ -32,7 +32,7 @@ import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import { roadCells } from "./road-surface.ts";
 
-export type PlaceableKind = "baseplate" | "road-plate" | "model";
+type PlaceableKind = "baseplate" | "road-plate" | "model";
 
 export type PlaceablePartCells = ModelPartCells & CellParts;
 
@@ -53,7 +53,7 @@ export interface PlaceableCells {
   readonly heightPlates: number;
 }
 
-export interface StudLattice {
+interface StudLattice {
   readonly onLattice: Uint8Array;
   readonly cellX: Int32Array;
   readonly cellZ: Int32Array;
@@ -90,7 +90,7 @@ export interface Placeable {
   readonly restDipLdu: number;
 }
 
-export type RestVoters = "footing" | "uprightStuds";
+type RestVoters = "footing" | "uprightStuds";
 
 export interface RestTie {
   readonly voters: RestVoters;
@@ -100,6 +100,7 @@ export interface RestTie {
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
+export const NO_VARIANT_OFFSET: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
 };
@@ -356,11 +357,11 @@ function footprintBounds(cells: ModelCells): PlanBounds | null {
   };
 }
 
-export function phaseShift(phase: number): number {
+function phaseShift(phase: number): number {
   return HALF_STUD_LDU - phase;
 }
 
-export function pivotOnStudCorner(centre: number): number {
+function pivotOnStudCorner(centre: number): number {
   return Math.round(centre / STUD_LDU) * STUD_LDU;
 }
 
@@ -615,10 +616,11 @@ function restHeight(
     : restOnUprightStuds(cells, uprightStudOffsets(transforms, parts));
 }
 
-export function modelFrameShift(
+function modelFrameShift(
   lattice: PartModelLattice,
   cells: ModelCells,
   restingOn: number,
+  variantOffset: Vec3,
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
@@ -628,8 +630,8 @@ export function modelFrameShift(
     minZ: lattice.aabbMin[2],
     maxZ: lattice.aabbMax[2],
   };
-  const centreX = (plan.minX + plan.maxX) / 2 + shiftX;
-  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ;
+  const centreX = (plan.minX + plan.maxX) / 2 + shiftX - variantOffset[0];
+  const centreZ = (plan.minZ + plan.maxZ) / 2 + shiftZ - variantOffset[2];
   return [shiftX - pivotOnStudCorner(centreX), -restingOn, shiftZ - pivotOnStudCorner(centreZ)];
 }
 
@@ -658,7 +660,7 @@ function shiftedSubmodels(submodels: SubmodelInstances, shift: Vec3): SubmodelIn
   return { ...submodels, matrices: shiftedTransforms(submodels.matrices, submodels.count, shift) };
 }
 
-export function restPlaneSixteenths(dipLdu: number, ldu: number): number {
+function restPlaneSixteenths(dipLdu: number, ldu: number): number {
   return Math.round((ldu + dipLdu / 2) * SIXTEENTHS_PER_LDU);
 }
 
@@ -715,6 +717,8 @@ export function modelPlaceable(
   parts: ReadonlyArray<PartShapeAsset>,
   colors: ColorTable,
   farModel: number | null,
+  variantOffset: Vec3 = NO_VARIANT_OFFSET,
+  frame: Vec3 | null = null,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
@@ -725,7 +729,7 @@ export function modelPlaceable(
     parts,
     cells,
   );
-  const shift = modelFrameShift(lattice, cells, rest.restingOn);
+  const shift = frame ?? modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);

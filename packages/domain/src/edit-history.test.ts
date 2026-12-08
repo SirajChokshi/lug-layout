@@ -169,6 +169,7 @@ describe("EditHistory", () => {
           const consist = history.placeConsist({
             refId: next() % 7,
             colorId: 0,
+            leadReversed: next() % 2 === 0,
             anchor: {
               track: { kind: "laid", piece: next() % 5, placement: POSE16_IDENTITY, yPlates: 0 },
               route: next() % 2,
