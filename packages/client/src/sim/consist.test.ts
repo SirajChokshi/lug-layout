@@ -120,6 +120,8 @@ describe("articulated stock on its rail's tightest curve", () => {
         0,
         new Float64Array(1),
         0,
+        null,
+        0,
       );
 
       expect(bodies.length).toBe(vehicles);
