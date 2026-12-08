@@ -22,6 +22,7 @@ type PhrasedCode = ReasonCode | CoreReasonCode | TrackReasonCode | RailReasonCod
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
+const NO_REMEDY_TEXTS: ReadonlyArray<string> = [];
 const REMEDY_JOIN = " or ";
 const REMEDY_LEAD = " · ";
 const QUARTER_TURN = 4;
@@ -340,7 +341,8 @@ function isPhrased(code: string): code is PhrasedCode {
   return Object.hasOwn(PHRASES, code);
 }
 
-function remedyTexts(remedies: ReadonlyArray<Remedy>): ReadonlyArray<string> {
+function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray<string> {
+  if (remedies === undefined || remedies.length === 0) return NO_REMEDY_TEXTS;
   return remedies.flatMap((remedy) => {
     const phrase = REMEDIES[remedy.code];
     return phrase ? [phrase(remedy)] : [];
@@ -355,7 +357,7 @@ export function reasonText(reason: Reason, context: ReasonContext = {}): string 
       : typeof said === "string"
         ? said
         : said(reason, context);
-  const remedies = remedyTexts(reason.remedies ?? []);
+  const remedies = remedyTexts(reason.remedies);
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${remedies.join(REMEDY_JOIN)}`;
 }
 
