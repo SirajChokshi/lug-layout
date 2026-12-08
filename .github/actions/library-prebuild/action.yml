@@ -1,38 +1,29 @@
 name: Library prebuild
-description: Builds the library connector records and the whole library bake once for this run's later jobs, each only when its pin-keyed Actions cache entry is missing, so those jobs never compute them. The records are computed and checked against library-connectors.json alone, without the library-connectors job's end-face and moves surveys; the bake runs library-bake --check. Each goes up as one zstd tar in this run's artifact named by its cache key, which the library-connector-records and library-bake actions download and unpack, and runs on main also save it to the cache.
-inputs:
-  records:
-    description: true when a later job restores the library connector records
-    required: true
-  bake:
-    description: true when a later job restores the library bake
-    required: true
+description: Builds the library connector records and the whole library bake once for this run's later jobs, each whenever its pin-keyed Actions cache entry is missing, whatever the run's scope, so a job that restores them never computes them and never finds neither the cache nor an artifact. The records are computed and checked against library-connectors.json alone, without the library-connectors job's end-face and moves surveys; the bake runs library-bake --check. Each goes up as one zstd tar in this run's artifact named by its cache key, which the library-connector-records and library-bake actions download and unpack, and runs on main also save it to the cache.
 runs:
   using: composite
   steps:
     - id: records
-      if: ${{ inputs.records == 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: tools/asset-pipeline/dist/library-connectors
         key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
         lookup-only: true
     - id: bake
-      if: ${{ inputs.bake == 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: .cache/library-bake
         key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
         lookup-only: true
-    - if: ${{ (inputs.records == 'true' && steps.records.outputs.cache-hit != 'true') || (inputs.bake == 'true' && steps.bake.outputs.cache-hit != 'true') }}
+    - if: ${{ steps.records.outputs.cache-hit != 'true' || steps.bake.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/asset-pipeline-tools
-    - if: ${{ inputs.records == 'true' && steps.records.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.records.outputs.cache-hit != 'true' }}
       name: Compute the library connector records and check them against library-connectors.json
       shell: bash
       run: |
         pnpm --filter @brr/asset-pipeline library-connectors:records
         tar -C tools/asset-pipeline/dist -cf - library-connectors | zstd -T0 -q -o "$RUNNER_TEMP/library-connectors.tar.zst"
-    - if: ${{ inputs.records == 'true' && steps.records.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.records.outputs.cache-hit != 'true' }}
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.records.outputs.cache-primary-key }}
@@ -41,18 +32,18 @@ runs:
         if-no-files-found: error
         retention-days: 1
         overwrite: true
-    - if: ${{ inputs.records == 'true' && steps.records.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true' }}
+    - if: ${{ steps.records.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true' }}
       uses: actions/cache/save@v4
       with:
         path: tools/asset-pipeline/dist/library-connectors
         key: ${{ steps.records.outputs.cache-primary-key }}
-    - if: ${{ inputs.bake == 'true' && steps.bake.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.bake.outputs.cache-hit != 'true' }}
       name: Compute the whole library bake and check it against library-bake.json
       shell: bash
       run: |
         pnpm --filter @brr/asset-pipeline library-bake --check
         tar -C .cache -cf - library-bake | zstd -T0 -q -o "$RUNNER_TEMP/library-bake.tar.zst"
-    - if: ${{ inputs.bake == 'true' && steps.bake.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.bake.outputs.cache-hit != 'true' }}
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.bake.outputs.cache-primary-key }}
@@ -61,7 +52,7 @@ runs:
         if-no-files-found: error
         retention-days: 1
         overwrite: true
-    - if: ${{ inputs.bake == 'true' && steps.bake.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true' }}
+    - if: ${{ steps.bake.outputs.cache-hit != 'true' && env.SAVE_CACHES == 'true' }}
       uses: actions/cache/save@v4
       with:
         path: .cache/library-bake

@@ -19,6 +19,7 @@ import type {
   LdrawHeader,
   LibraryFiles,
   LooseGeometry,
+  ModelLsynth,
   ModelRead,
   PartOutcome,
   PlacementBakeRequest,
@@ -96,9 +97,9 @@ interface Counted {
   readonly instances: number;
 }
 
-export type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
+type CustomOrigin = "mpd" | "inlineDiffers" | "studio";
 
-export interface InlineDifference {
+interface InlineDifference {
   readonly colorsMatch: boolean;
   readonly inlineColors: ReadonlyArray<number>;
   readonly officialColors: ReadonlyArray<number>;
@@ -107,9 +108,9 @@ export interface InlineDifference {
   readonly weldEpsilonLdu: number;
 }
 
-export type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
+type ConnectorSourceName = keyof typeof CONNECTOR_SOURCE;
 
-export interface CustomConnectorCounts {
+interface CustomConnectorCounts {
   readonly total: number;
   readonly bySource: Readonly<Record<ConnectorSourceName, number>>;
   readonly unverified: number;
@@ -220,7 +221,7 @@ export interface RecordReport {
   readonly bytes: number;
 }
 
-export interface ImportedSubmodels extends SubmodelInstances {
+interface ImportedSubmodels extends SubmodelInstances {
   readonly parent: Int32Array;
   readonly ofPart: Int32Array;
 }
@@ -270,6 +271,7 @@ export interface ImportResult {
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
   readonly track: ImportedTrack;
+  readonly lsynth: ReadonlyArray<LsynthElementLine>;
   readonly studio?: StudioReport;
 }
 
@@ -402,7 +404,7 @@ interface ImportLibrary extends LibraryFiles {
 }
 
 interface Assembled {
-  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track"> & {
+  readonly result: Omit<ImportResult, "bake" | "report" | "connectors" | "track" | "lsynth"> & {
     readonly report: Omit<
       ImportReport,
       | "bakeRounds"
@@ -634,6 +636,11 @@ export class ModelImportEngine {
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
+    const lsynth = lsynthElementLines(
+      read.lsynth,
+      (instance) => drawnPartId(read, custom.parts, assembled.drawn, instance),
+      read.instanceColor,
+    );
     const loading = Promise.all(
       assembled.result.partIds.map(
         (partId) => custom.compiled.get(partId)?.connectors ?? this.connectors.read(partId),
@@ -652,6 +659,7 @@ export class ModelImportEngine {
       const { report, ...shape } = assembled.result;
       onPlaced({
         ...seatedShape(shape, placement),
+        lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
         connectors: loadedConnectors(loads),
@@ -678,6 +686,7 @@ export class ModelImportEngine {
       connectors,
       bake: baked.bake,
       track,
+      lsynth,
       report: {
         ...assembled.result.report,
         withoutConnectorRecords: assembled.result.partIds.filter(
@@ -1457,6 +1466,75 @@ function isDrawable(
   part: PartResolution,
 ): part is Extract<PartResolution, { kind: "bundle" | "compiled" | "custom" }> {
   return part.kind === "bundle" || part.kind === "compiled" || part.kind === "custom";
+}
+
+export interface LsynthSegment {
+  readonly partId: string;
+  readonly ldrawColor: number;
+  readonly instances: number;
+}
+
+export interface LsynthElementLine {
+  readonly label: string;
+  readonly ldrawColor: number;
+  readonly count: number;
+  readonly segments: ReadonlyArray<LsynthSegment>;
+}
+
+const NO_LSYNTH_ELEMENT = -1;
+const INHERIT_COLOR = 16;
+
+function lsynthElementLines(
+  read: ModelLsynth,
+  partIdOf: (instance: number) => string | null,
+  colors: ArrayLike<number>,
+): ReadonlyArray<LsynthElementLine> {
+  const segments = read.labels.map(() => new Map<string, LsynthSegment>());
+  read.instanceElement.forEach((element, instance) => {
+    const partId = element === NO_LSYNTH_ELEMENT ? null : partIdOf(instance);
+    const tally = segments[element];
+    if (partId === null || tally === undefined) return;
+    const ldrawColor = colors[instance] ?? INHERIT_COLOR;
+    const key = `${partId}\u0000${ldrawColor}`;
+    tally.set(key, { partId, ldrawColor, instances: (tally.get(key)?.instances ?? 0) + 1 });
+  });
+  const lines = new Map<string, LsynthElementLine>();
+  read.labels.forEach((label, element) => {
+    const drawn = [...(segments[element]?.values() ?? [])];
+    const ldrawColor = read.colors[element] ?? INHERIT_COLOR;
+    if (drawn.length === 0) return;
+    const key = `${label}\u0000${ldrawColor}`;
+    const merged = new Map(
+      (lines.get(key)?.segments ?? []).map((segment) => [
+        `${segment.partId}\u0000${segment.ldrawColor}`,
+        segment,
+      ]),
+    );
+    for (const segment of drawn) {
+      const at = `${segment.partId}\u0000${segment.ldrawColor}`;
+      const before = merged.get(at)?.instances ?? 0;
+      merged.set(at, { ...segment, instances: before + segment.instances });
+    }
+    lines.set(key, {
+      label,
+      ldrawColor,
+      count: (lines.get(key)?.count ?? 0) + 1,
+      segments: [...merged.values()],
+    });
+  });
+  return [...lines.values()];
+}
+
+function drawnPartId(
+  read: Pick<ModelRead, "instancePart">,
+  parts: ReadonlyArray<PartResolution>,
+  drawn: Uint8Array,
+  instance: number,
+): string | null {
+  const resolved = parts[read.instancePart[instance] ?? -1];
+  return drawn[instance] === 1 && resolved !== undefined && isDrawable(resolved)
+    ? resolved.partId
+    : null;
 }
 
 function assemble(

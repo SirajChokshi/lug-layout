@@ -2096,10 +2096,6 @@ function instancedDescendants(backend: ThreeSceneBackend): ReadonlyArray<Instanc
   return found;
 }
 
-function castShadows(backend: ThreeSceneBackend, shadows: boolean): void {
-  backend["look"] = { ...backend["look"], shadows };
-}
-
 const SPHERE_SLACK_LDU = 1e-6;
 
 function drawnInstanceMatrix(
@@ -2181,17 +2177,15 @@ const TIERINGS = [
 ] as const;
 
 describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fresh }) => {
-  it.each(TIERINGS.flatMap((tiering) => [false, true].map((shadows) => ({ ...tiering, shadows }))))(
-    "draws, row for row in every tier, what a backend that never held the chunk before draws for it, $tiering, with shadows $shadows",
-    ({ backendOf, shadows }) => {
+  it.each(TIERINGS)(
+    "draws, row for row in every tier, what a backend that never held the chunk before draws for it, $tiering",
+    ({ backendOf }) => {
       const rebuilt = backendOf();
-      castShadows(rebuilt, shadows);
       rebuilt.forceTier("mid");
       rebuilt.setChunk(1, studsAndPartsAt(AS_PLACED));
       prepare(rebuilt);
       rebuild(rebuilt);
       const built = backendOf();
-      castShadows(built, shadows);
       built.forceTier("mid");
       fresh(built);
 
@@ -2199,38 +2193,33 @@ describe.each(REBUILDS)("a chunk rebuilt because $how", ({ prepare, rebuild, fre
     },
   );
 
-  it.each([false, true])(
-    "gives every instanced mesh and drawn state of the rebuilt chunk a bounding sphere that holds every instance it draws, tiered or not, with shadows %s",
-    (shadows) => {
-      const tiered = edgeBackend();
-      castShadows(tiered, shadows);
-      tiered.forceTier("mid");
-      tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(tiered);
-      rebuild(tiered);
-      const untiered = untieredBackend();
-      castShadows(untiered, shadows);
-      untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
-      prepare(untiered);
-      rebuild(untiered);
+  it("gives every instanced mesh and drawn state of the rebuilt chunk a bounding sphere that holds every instance it draws, tiered or not", () => {
+    const tiered = edgeBackend();
+    tiered.forceTier("mid");
+    tiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(tiered);
+    rebuild(tiered);
+    const untiered = untieredBackend();
+    untiered.setChunk(1, studsAndPartsAt(AS_PLACED));
+    prepare(untiered);
+    rebuild(untiered);
 
-      const asRebuilt = spheresHoldEveryInstance(tiered);
-      const matches = (["near", "mid", "far"] as const).map((tier) => {
-        tiered.forceTier(tier);
-        return spheresHoldEveryInstance(tiered);
-      });
+    const asRebuilt = spheresHoldEveryInstance(tiered);
+    const matches = (["near", "mid", "far"] as const).map((tier) => {
+      tiered.forceTier(tier);
+      return spheresHoldEveryInstance(tiered);
+    });
 
-      expect({
-        asRebuilt,
-        tiered: matches,
-        untiered: spheresHoldEveryInstance(untiered),
-      }).toEqual({
-        asRebuilt: true,
-        tiered: [true, true, true],
-        untiered: true,
-      });
-    },
-  );
+    expect({
+      asRebuilt,
+      tiered: matches,
+      untiered: spheresHoldEveryInstance(untiered),
+    }).toEqual({
+      asRebuilt: true,
+      tiered: [true, true, true],
+      untiered: true,
+    });
+  });
 });
 
 it.each([

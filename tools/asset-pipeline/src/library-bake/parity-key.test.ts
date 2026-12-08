@@ -185,9 +185,9 @@ function trackedFilesUnder(path: string): ReadonlyArray<string> {
 
 function gatedJobSteps(): ReadonlyArray<string> {
   const jobs = readRepoFile(".github/workflows/ci.yml").split(/\n(?= {2}[a-z0-9-]+:\n)/u);
-  const gated = jobs.find((job) => job.includes(`if: ${PARITY_GATE}`));
-  if (gated === undefined) throw new Error("no ci.yml job holds the parity gate");
-  const steps = gated.split(/\n(?= {6}- )/u).slice(1);
+  const gated = jobs.filter((job) => job.includes(`if: ${PARITY_GATE}`));
+  if (gated.length === 0) throw new Error("no ci.yml job holds the parity gate");
+  const steps = gated.flatMap((job) => job.split(/\n(?= {6}- )/u).slice(1));
   const actionSteps = steps.flatMap((step) => {
     const action = /^ +(?:- )?uses: \.\/(?<path>\.github\/actions\/[^\s@]+)$/mu.exec(step)
       ?.groups?.["path"];
@@ -495,7 +495,7 @@ describe("the WASM parity key", () => {
     LOADING_TIMEOUT_MS,
   );
 
-  it("hashes every file the gated cargo builds depend on and every file the gated job's .cache restores are keyed on", () => {
+  it("hashes every file the gated cargo builds depend on and every file each gated job's .cache restores are keyed on", () => {
     const cargo = [...cargoBuildInputs(gatedCommands()), ...engineBuildInputs(gatedCommands())];
     const caches = cacheKeyInputs(gatedJobSteps());
     expect(cargo.length, "ci.yml gates cargo builds on the key").toBeGreaterThan(0);

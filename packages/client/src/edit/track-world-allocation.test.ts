@@ -64,10 +64,6 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
     if (network.memberCount !== members - MOVING.size) withdrawnEveryCall = false;
   };
   const withdraw = (): void => world.withoutLaid(MOVING, during);
-  if (engine === "twin") {
-    for (let call = 0; call < CALLS_PER_WINDOW; call++) withdraw();
-    return { members, withdrawnEveryCall: withdrawnEveryCall && network.memberCount === members };
-  }
   collectSetupGarbage();
   const windows = allocationWindows(withdraw, {
     windowCalls: CALLS_PER_WINDOW,
@@ -82,22 +78,19 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
 }
 
 it(
-  "withdraws a held group's laid pieces from the track network and puts them back without allocating on the module, however much track is laid, and puts them all back on the twin",
+  "withdraws a held group's laid pieces from the track network and puts them back without allocating in young or old space, however much track is laid, on the module and the twin",
   async () => {
-    const module = [];
-    for (const laid of LAID_SIZES) {
-      module.push(await withdrawingWorld(laid, "module"));
-    }
-    const twin = [];
-    for (const laid of LAID_SIZES) {
-      twin.push(await withdrawingWorld(laid, "twin"));
+    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
+    const measured = [];
+    const expected = [];
+    for (const engine of ["module", "twin"] as const) {
+      for (const laid of LAID_SIZES) {
+        measured.push({ engine, ...(await withdrawingWorld(laid, engine)) });
+        expected.push({ engine, members: laid, windows: quiet, withdrawnEveryCall: true });
+      }
     }
 
-    const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
-    expect(module).toEqual(
-      LAID_SIZES.map((laid) => ({ members: laid, windows: quiet, withdrawnEveryCall: true })),
-    );
-    expect(twin).toEqual(LAID_SIZES.map((laid) => ({ members: laid, withdrawnEveryCall: true })));
+    expect(measured).toEqual(expected);
   },
   TIMEOUT_MS,
 );

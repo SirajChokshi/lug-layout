@@ -46,7 +46,7 @@ function measured(box: WorldBox): boolean {
   );
 }
 
-export function layoutSizeOf(box: WorldBox | null): LayoutSize {
+function layoutSizeOf(box: WorldBox | null): LayoutSize {
   if (box === null) return EMPTY;
   if (!measured(box)) return UNMEASURED;
   return { kind: "measured", widthLdu: box.maxX - box.minX, depthLdu: box.maxZ - box.minZ };

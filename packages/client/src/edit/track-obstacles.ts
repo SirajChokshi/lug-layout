@@ -45,7 +45,7 @@ export interface StudSeats {
   has(cellKey: number): boolean;
 }
 
-export type ObstacleKind = "solid" | "unseated";
+type ObstacleKind = "solid" | "unseated";
 
 export interface TrackObstacles {
   readonly rects: Float64Array;
@@ -71,7 +71,7 @@ export const NO_TRACK_OBSTACLES: TrackObstacles = {
   flatTopOwners: new Int32Array(0),
 };
 
-export interface SolidOutline {
+interface SolidOutline {
   readonly outline: Float64Array;
   readonly label: string;
 }
@@ -122,7 +122,7 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
   );
 }
 
-export function withOutlines(
+function withOutlines(
   obstacles: TrackObstacles,
   solids: ReadonlyArray<SolidOutline>,
 ): TrackObstacles {

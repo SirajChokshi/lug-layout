@@ -205,6 +205,20 @@ function poseFitsExactNumbers(pose: Pose16): boolean {
   return true;
 }
 
+function checkMember(member: NetworkMember): void {
+  checkNetworkId(member.owner, "owner");
+  checkNetworkId(member.piece, "piece");
+  checkNetworkId(member.instance, "instance");
+  checkNetworkId(member.frame, "frame");
+  checkNetworkWord(member.yPlates, "height");
+}
+
+interface MemberEntry {
+  record: number;
+  member: NetworkMember;
+  linked: boolean;
+}
+
 function hugeKey(position: Zeta16, heading: number, yPlates: number, frame: number): string {
   return `${position.join(",")};${heading};${yPlates};${frame >>> 0}`;
 }
@@ -227,7 +241,7 @@ export class TrackNetwork implements TrackNetworkIndex {
   private holderNext = new Int32Array(INITIAL_SLOTS);
   private holders = 0;
   private free = NONE;
-  private readonly members = new Map<number, Map<number, number>>();
+  private readonly members = new Map<number, Map<number, MemberEntry>>();
   private memberSlots = new Int32Array(INITIAL_SLOTS * (MEMBER_HEADER + 2));
   private memberSlotsUsed = 0;
   private readonly freeMembers = new Int32Array(POOLED_MEMBER_ENDS + 1).fill(NONE);
@@ -271,62 +285,92 @@ export class TrackNetwork implements TrackNetworkIndex {
   }
 
   insert(member: NetworkMember): void {
-    const { owner, piece, instance, frame, yPlates } = member;
-    checkNetworkId(owner, "owner");
-    checkNetworkId(piece, "piece");
-    checkNetworkId(instance, "instance");
-    checkNetworkId(frame, "frame");
-    checkNetworkWord(yPlates, "height");
-    if (this.members.get(owner)?.has(piece)) {
-      throw new RangeError(`track network member ${owner}:${piece} is already a member`);
+    const { piece, instance } = member;
+    const ownerWord = member.owner | 0;
+    let pieces = this.members.get(ownerWord);
+    const entry = pieces?.get(piece);
+    const known = entry !== undefined && entry.member === member;
+    if (!known) checkMember(member);
+    if (entry?.linked) {
+      throw new RangeError(`track network member ${member.owner}:${piece} is already a member`);
     }
-    const poses = memberEnds(member);
-    const record = this.memberRecord(poses.length);
-    poses.forEach((pose, end) => {
-      const slot = this.endSlot(pose, yPlates + (member.ends[end]?.risePlates ?? 0), frame);
+    let record = entry?.record ?? NONE;
+    if (!known) {
+      record = this.composedRecord(member);
+      if (entry) this.freeMember(entry.record);
+    }
+    const ends = this.memberSlots[record] ?? 0;
+    for (let end = 0; end < ends; end++) {
+      const slot = this.memberSlots[record + MEMBER_HEADER + end] ?? 0;
       const holder = this.allocate();
-      this.holderOwner[holder] = owner | 0;
+      this.holderOwner[holder] = ownerWord;
       this.holderPiece[holder] = piece;
       this.holderEnd[holder] = end;
       this.holderInstance[holder] = instance | 0;
       this.holderNext[holder] = this.slotHead[slot] ?? NONE;
       this.slotHead[slot] = holder;
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) + 1;
-      this.memberSlots[record + MEMBER_HEADER + end] = slot;
-    });
-    let pieces = this.members.get(owner);
-    if (!pieces) {
-      pieces = new Map();
-      this.members.set(owner, pieces);
     }
-    pieces.set(piece, record);
+    if (entry) {
+      entry.record = record;
+      entry.member = member;
+      entry.linked = true;
+    } else {
+      if (!pieces) {
+        pieces = new Map();
+        this.members.set(ownerWord, pieces);
+      }
+      pieces.set(piece, { record, member, linked: true });
+    }
     this.memberTotal++;
   }
 
+  private composedRecord(member: NetworkMember): number {
+    const poses = memberEnds(member);
+    const record = this.memberRecord(poses.length);
+    poses.forEach((pose, end) => {
+      this.memberSlots[record + MEMBER_HEADER + end] = this.endSlot(
+        pose,
+        member.yPlates + (member.ends[end]?.risePlates ?? 0),
+        member.frame,
+      );
+    });
+    return record;
+  }
+
   remove(owner: number, piece: number): void {
-    const pieces = this.members.get(owner);
-    const record = pieces?.get(piece);
-    if (!pieces || record === undefined) {
+    const entry = this.members.get(owner | 0)?.get(piece);
+    if (!entry?.linked) {
       throw new RangeError(`track network member ${owner}:${piece} is not a member`);
     }
+    this.unlinkMember(entry.record, owner, piece);
+    entry.linked = false;
+    this.memberTotal--;
+  }
+
+  removeOwner(owner: number): number {
+    const pieces = this.members.get(owner | 0);
+    if (!pieces) return 0;
+    let removed = 0;
+    for (const [piece, entry] of pieces) {
+      if (entry.linked) {
+        this.unlinkMember(entry.record, owner, piece);
+        this.memberTotal--;
+        removed++;
+      }
+      this.freeMember(entry.record);
+    }
+    this.members.delete(owner | 0);
+    return removed;
+  }
+
+  private unlinkMember(record: number, owner: number, piece: number): void {
     const ends = this.memberSlots[record] ?? 0;
     for (let end = 0; end < ends; end++) {
       const slot = this.memberSlots[record + MEMBER_HEADER + end] ?? 0;
       this.unlink(slot, owner, piece, end);
       this.slotCount[slot] = (this.slotCount[slot] ?? 0) - 1;
     }
-    this.freeMember(record);
-    pieces.delete(piece);
-    if (pieces.size === 0) this.members.delete(owner);
-    this.memberTotal--;
-  }
-
-  removeOwner(owner: number): number {
-    const pieces = this.members.get(owner);
-    if (!pieces) return 0;
-    const owned = [...pieces.keys()];
-    for (const piece of owned) this.remove(owner, piece);
-    return owned.length;
   }
 
   withdrawOwner(owner: number): number {
@@ -450,13 +494,14 @@ export class TrackNetwork implements TrackNetworkIndex {
 
   openEnds(): ReadonlyArray<NetworkEndRef> {
     const open: NetworkEndRef[] = [];
-    const owners = [...this.members.keys()].toSorted((a, b) => a - b);
+    const owners = [...this.members.keys()].map((word) => word >>> 0).toSorted((a, b) => a - b);
     for (const owner of owners) {
-      const pieces = this.members.get(owner);
+      const pieces = this.members.get(owner | 0);
       if (!pieces) continue;
       for (const piece of [...pieces.keys()].toSorted((a, b) => a - b)) {
-        const record = pieces.get(piece);
-        if (record === undefined) continue;
+        const entry = pieces.get(piece);
+        if (!entry?.linked) continue;
+        const record = entry.record;
         const ends = this.memberSlots[record] ?? 0;
         for (let end = 0; end < ends; end++) {
           const slot = this.memberSlots[record + MEMBER_HEADER + end] ?? 0;

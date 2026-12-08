@@ -635,7 +635,7 @@ export function liftStrandsReason(stranded: Subject): Reason {
   return reasonFor(REASON.replaceStrands, [stranded]);
 }
 
-export function connectorsOfKind(
+function connectorsOfKind(
   model: ModelConnectors,
   instance: number,
   shape: number,

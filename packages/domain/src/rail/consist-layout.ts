@@ -16,7 +16,7 @@ export interface CarrierPose {
   readonly rot: number;
 }
 
-export interface CarriedPieceRef {
+interface CarriedPieceRef {
   readonly kind: "carried";
   readonly carrier: CarrierPose;
   readonly piece: number;

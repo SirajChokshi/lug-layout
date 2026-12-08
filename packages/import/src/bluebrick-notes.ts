@@ -36,7 +36,7 @@ import {
 } from "@brr/schema/world";
 import webColors from "./dotnet-web-colors.json" with { type: "json" };
 
-export type BlueBrickNoteAnchor = "center" | "from" | "to";
+type BlueBrickNoteAnchor = "center" | "from" | "to";
 
 export type BlueBrickNoteIssue =
   | { readonly kind: "gridLayer"; readonly layer: number }

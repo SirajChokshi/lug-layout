@@ -16,7 +16,8 @@ import { mainThreadModules } from "../client.module.ts";
 import { vehicleSpec } from "../sim/consist.ts";
 import { routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import { buildTrackPlan } from "./track-plan.ts";
-import { TRACK_PARTS } from "./track-scene.ts";
+
+const TRACK_PARTS = (part: { readonly role: string }): boolean => part.role === "track";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const AUTOPILOT_TIMEOUT_MS = 60_000;

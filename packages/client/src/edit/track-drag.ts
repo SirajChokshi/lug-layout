@@ -146,7 +146,7 @@ export interface DragEnds {
   placement(end: number): number | undefined;
 }
 
-export interface RunEndStuds {
+interface RunEndStuds {
   readonly endXStuds: number;
   readonly endZStuds: number;
 }

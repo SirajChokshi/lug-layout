@@ -213,7 +213,7 @@ export interface TrackEditView {
   readonly trackCategory: string | null;
 }
 
-export interface TrackEditSample {
+interface TrackEditSample {
   readonly item: string;
   readonly rot: number;
   readonly x: number;
@@ -228,7 +228,7 @@ export interface TrackClickRefusal {
   readonly subject: string | null;
 }
 
-export type LayOrigin =
+type LayOrigin =
   | {
       readonly kind: "drag";
       readonly mismatched: ReadonlyArray<RailMismatch>;

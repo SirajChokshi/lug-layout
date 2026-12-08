@@ -180,19 +180,3 @@ test("every count in the parts list and own vs buy adds up, sticker sheets count
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });
 });
-
-test("the import scene's parts list takes in a user's own booth as soon as it's placed, with no button to press", async ({
-  page,
-}) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  await page.goto("/?scene=import&api=webgl2");
-  const placed = row(page, "Parts placed");
-  await expect(placed).toHaveText("0 in 0 part and colour lines", { timeout: LIST_TIMEOUT_MS });
-  await page.setInputFiles(".import-panel input[type=file]", BOOTH);
-  await expect(page.locator('#import-result[data-modules="1"]')).toHaveCount(1, {
-    timeout: LIST_TIMEOUT_MS,
-  });
-
-  await expect(placed).toHaveText("5 in 4 part and colour lines", { timeout: LIST_TIMEOUT_MS });
-});

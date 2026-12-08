@@ -121,13 +121,6 @@ impl Reason {
         }
     }
 
-    pub fn explained(self, detail: impl Into<String>) -> Reason {
-        Reason {
-            detail: Some(detail.into()),
-            ..self
-        }
-    }
-
     pub fn remedied(mut self, remedy: Remedy) -> Reason {
         self.remedies.push(remedy);
         self
