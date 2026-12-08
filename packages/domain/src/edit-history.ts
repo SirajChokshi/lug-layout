@@ -1,6 +1,6 @@
-import { isLatticePose, isRot90, type Pose16 } from "@brr/math";
+import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
-import type { EventRecordV2 } from "@brr/schema/world";
+import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
 import type {
   GroupAction,
   GroupChange,
@@ -9,9 +9,21 @@ import type {
 } from "./groups/group-table.ts";
 import type { LayerAction, LayerChange } from "./layers/layer-table.ts";
 import type { PlanState } from "./plan/plan-region.ts";
-import { ConsistLayout, type ConsistHandle, type ConsistPose } from "./rail/consist-layout.ts";
+import {
+  ConsistLayout,
+  consistPoseProblem,
+  type ConsistHandle,
+  type ConsistPose,
+} from "./rail/consist-layout.ts";
 import { INT8_MAX, INT8_MIN } from "./track/track-layout.ts";
-import { isGroupTag, isLayerId, type PlacementHandle, type World } from "./world.ts";
+import {
+  checkLabels,
+  isGroupTag,
+  isLayerId,
+  type PlacementHandle,
+  type PlacementLabels,
+  type World,
+} from "./world.ts";
 
 const QUARTER_TURNS = 4;
 
@@ -29,7 +41,8 @@ export type EditKind =
   | "open-plan"
   | "event"
   | "layer"
-  | "group";
+  | "group"
+  | "label";
 export type HistoryStep = "do" | "undo" | "redo";
 
 export interface TrackPieceAt {
@@ -40,6 +53,7 @@ export interface TrackPieceAt {
   readonly rise: number;
   readonly layer: number;
   readonly group: number | null;
+  readonly color: number | null;
 }
 
 export interface LayerLocks {
@@ -65,8 +79,15 @@ export interface EventChange {
   readonly after: EventRecordV2 | null;
 }
 
+export interface LeftOutChange {
+  readonly before: ReadonlyArray<LeftOutPieceV2>;
+  readonly after: ReadonlyArray<LeftOutPieceV2>;
+}
+
 export type EditSummary =
-  | { readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" }
+  | {
+      readonly kind: "place" | "rotate" | "move" | "remove" | "plan" | "note" | "event" | "label";
+    }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
   | { readonly kind: "fill" | "replace"; readonly placements: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -88,7 +109,7 @@ export interface PlacementPose {
   readonly rot: number;
 }
 
-export interface PlacementTags {
+export interface PlacementTags extends PlacementLabels {
   readonly layer: number;
   readonly group: number | null;
 }
@@ -127,12 +148,19 @@ export interface ConsistRef {
   readonly handle: ConsistHandle | null;
 }
 
+export interface ConsistRequest {
+  readonly consist: ConsistRef | null;
+  readonly to: ConsistPose | null;
+  readonly ridesAlong?: boolean;
+}
+
 export interface AppliedConsistChange {
   readonly consist: ConsistRef;
   readonly from: ConsistPose | null;
   readonly to: ConsistPose | null;
   readonly removed: ConsistHandle | null;
   readonly added: ConsistHandle | null;
+  readonly ridesAlong: boolean;
 }
 
 export interface AppliedEdit {
@@ -146,6 +174,7 @@ export interface AppliedEdit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
+  readonly leftOut?: LeftOutChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -172,6 +201,7 @@ interface ConsistChange {
   readonly ref: TrainRef;
   readonly before: ConsistPose | null;
   readonly after: ConsistPose | null;
+  readonly ridesAlong: boolean;
 }
 
 interface Edit {
@@ -184,6 +214,15 @@ interface Edit {
   readonly event: EventChange | null;
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
+  readonly leftOut?: LeftOutChange;
+}
+
+export function labelsOf(handle: Pick<PlacementHandle, "owner" | "name">): PlacementLabels {
+  const { owner, name } = handle;
+  return {
+    ...(owner === null ? {} : { owner }),
+    ...(name === null ? {} : { name }),
+  };
 }
 
 function poseOf(handle: PlacementHandle): TaggedPose {
@@ -196,21 +235,23 @@ function poseOf(handle: PlacementHandle): TaggedPose {
     rot: handle.rot,
     layer: handle.layer,
     group: handle.group,
+    ...labelsOf(handle),
   };
 }
 
-function checkTags({ layer, group }: PlacementTags): void {
+function checkTags(tags: PlacementTags): void {
+  const { layer, group } = tags;
   if (!isLayerId(layer)) throw new RangeError(`layer ${layer} is not a layer id`);
   if (!isGroupTag(group)) throw new RangeError(`group ${String(group)} is not a group id`);
+  checkLabels(tags);
 }
 
 function checkPose(pose: TaggedPose): void {
-  if (!isLatticePose(pose.x, pose.z, pose.yPlates)) {
+  if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) {
     throw new RangeError(
-      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) is not an integer pose within int32 x/z and int16 yPlates`,
+      `placement (${pose.x}, ${pose.yPlates}, ${pose.z}) turned ${pose.rot} is not a placement pose: x and z whole LDU within int32, yPlates within int16, a quarter turn 0-3`,
     );
   }
-  if (!isRot90(pose.rot)) throw new Error(`rotation ${pose.rot} is not a quarter turn 0-3`);
   checkTags(pose);
 }
 
@@ -247,6 +288,7 @@ function summary(edit: Edit): EditSummary {
     case "plan":
     case "note":
     case "event":
+    case "label":
       return { kind: edit.kind };
     case "throw-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
@@ -266,7 +308,7 @@ function summary(edit: Edit): EditSummary {
     case "group": {
       const change = edit.groups;
       if (!change) throw new Error("a group edit carries no group change");
-      const named = change.action === "group" ? change.after : change.before;
+      const named = change.action === "ungroup" ? change.before : change.after;
       return {
         kind: edit.kind,
         action: change.action,
@@ -379,7 +421,7 @@ export class EditHistory {
     return this.record({
       kind: "place",
       changes: [],
-      consists: [{ ref: new TrainRef(this), before: null, after: pose }],
+      consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -399,7 +441,7 @@ export class EditHistory {
     return this.record({
       kind,
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: pose }],
+      consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -415,7 +457,7 @@ export class EditHistory {
     return this.record({
       kind: "remove",
       changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: null }],
+      consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
       track: NO_TRACK_CHANGE,
       plan: null,
       notes: null,
@@ -480,12 +522,26 @@ export class EditHistory {
     return this.commit("remove", [{ placement, to: null }]);
   }
 
+  relabel(
+    requests: ReadonlyArray<{ readonly placement: PlacementRef; readonly labels: PlacementLabels }>,
+  ): AppliedEdit {
+    return this.commit(
+      "label",
+      requests.map(({ placement, labels }) => {
+        const { owner: _owner, name: _name, ...unlabelled } = poseOf(this.liveHandle(placement));
+        return { placement, to: { ...unlabelled, ...labels } };
+      }),
+    );
+  }
+
   commit(
     kind: EditKind,
     requests: ReadonlyArray<PlacementRequest>,
     track: TrackChange = NO_TRACK_CHANGE,
     plan: PlanChange | null = null,
     groups: GroupTableChange | null = null,
+    leftOut: LeftOutChange | null = null,
+    consists: ReadonlyArray<ConsistRequest> = [],
   ): AppliedEdit {
     checkTrackPieces(track.lift, "lift");
     checkTrackPieces(track.lay, "lay");
@@ -508,13 +564,14 @@ export class EditHistory {
     return this.record({
       kind,
       changes,
-      consists: [],
+      consists: this.consistChanges(consists),
       track,
       plan,
       notes: this.follower.follow(changes),
       event: null,
       layers: null,
       groups: groups && { ...groups, placements: [], pieces: [] },
+      ...(leftOut ? { leftOut } : {}),
     });
   }
 
@@ -576,6 +633,25 @@ export class EditHistory {
     return placement;
   }
 
+  private consistChanges(requests: ReadonlyArray<ConsistRequest>): ConsistChange[] {
+    const seen = new Set<TrainRef>();
+    return requests.map(({ consist, to, ridesAlong = false }) => {
+      if (to) {
+        const problem = consistPoseProblem(to);
+        if (problem) throw new RangeError(`a consist can't stand there: ${problem}`);
+      }
+      if (consist === null) {
+        if (!to) throw new Error("a new consist needs a pose");
+        return { ref: new TrainRef(this), before: null, after: to, ridesAlong };
+      }
+      const ref = this.ownConsist(consist);
+      if (seen.has(ref)) throw new Error("an edit names the same consist twice");
+      seen.add(ref);
+      if (!ref.handle?.live) throw new Error("consist is not on the layout");
+      return { ref, before: ref.handle.pose, after: to, ridesAlong };
+    });
+  }
+
   private ownConsist(consist: ConsistRef): TrainRef {
     if (!(consist instanceof TrainRef) || consist.history !== this) {
       throw new Error("consist belongs to another edit history");
@@ -609,7 +685,17 @@ export class EditHistory {
       const from = backwards ? change.after : change.before;
       const to = backwards ? change.before : change.after;
       const added = to
-        ? this.world.add(to.refId, to.colorId, to.x, to.z, to.yPlates, to.rot, to.layer, to.group)
+        ? this.world.add(
+            to.refId,
+            to.colorId,
+            to.x,
+            to.z,
+            to.yPlates,
+            to.rot,
+            to.layer,
+            to.group,
+            to,
+          )
         : null;
       if (added) change.ref.handle = added;
       changes.push({ placement: change.ref, from, to, removed: removed[index] ?? null, added });
@@ -625,6 +711,10 @@ export class EditHistory {
       backwards && edit.layers
         ? { ...edit.layers, before: edit.layers.after, after: edit.layers.before }
         : edit.layers;
+    const leftOut =
+      backwards && edit.leftOut
+        ? { before: edit.leftOut.after, after: edit.leftOut.before }
+        : edit.leftOut;
     return {
       kind: edit.kind,
       step,
@@ -636,6 +726,7 @@ export class EditHistory {
       event,
       layers,
       groups: this.applyGroups(edit, step),
+      ...(leftOut ? { leftOut } : {}),
     };
   }
 
@@ -674,7 +765,14 @@ export class EditHistory {
       }
       const added = to === null ? null : this.trains.add(to);
       if (added) change.ref.handle = added;
-      applied.push({ consist: change.ref, from, to, removed, added });
+      applied.push({
+        consist: change.ref,
+        from,
+        to,
+        removed,
+        added,
+        ridesAlong: change.ridesAlong,
+      });
     }
     return applied;
   }

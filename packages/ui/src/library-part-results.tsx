@@ -1,26 +1,33 @@
 import {
   colorDisplayName,
+  libraryPartItem,
   type ILibraryPartPlacer,
   type LibraryPartHit,
+  type LibraryPartShelf,
   type LibraryPlacementView,
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 const SWATCHES_SHOWN = 16;
+const SHELF_ROWS_SHOWN = 30;
+const UNSHELVED = "Other parts";
 const PREPARE_AFTER_HOVER_MS = 80;
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 type HitColor = LibraryPartHit["colors"][number];
 
-function useLibraryPlacement(placer: ILibraryPartPlacer): LibraryPlacementView {
+export function useLibraryPlacement(placer: ILibraryPartPlacer): LibraryPlacementView {
   return useSyncExternalStore(
     (listener) => placer.subscribe(listener),
     () => placer.view(),
   );
 }
 
-function defaultColor(hit: LibraryPartHit, preferred: number | null): HitColor | undefined {
+export function defaultColor(
+  hit: Pick<LibraryPartHit, "colors">,
+  preferred: number | null,
+): HitColor | undefined {
   return hit.colors.find((color) => color.code === preferred) ?? hit.colors[0];
 }
 
@@ -59,37 +66,22 @@ function usePrepareOnHover(
   });
 }
 
-function libraryCount({ status, total, hits, parts }: LibrarySearchView): string {
-  switch (status) {
-    case "loading":
-      return "searching…";
-    case "ready":
-      return total > hits.length
-        ? `${hits.length} of ${integer.format(total)}`
-        : `${integer.format(total)} of ${integer.format(parts)} parts`;
-    case "off":
-    case "idle":
-    case "unavailable":
-      return "";
-    default: {
-      const unhandled: never = status;
-      throw new Error(`unhandled library search status ${String(unhandled)}`);
-    }
-  }
-}
-
-function LibraryPartRow({
+export function LibraryPartRow({
   hit,
   placer,
   placement,
   preferredColor,
+  held,
   readOnly,
+  highlighted = false,
 }: {
-  readonly hit: LibraryPartHit;
+  readonly hit: Pick<LibraryPartHit, "part" | "colors">;
   readonly placer: ILibraryPartPlacer;
   readonly placement: LibraryPlacementView;
   readonly preferredColor: number | null;
+  readonly held: string | null;
   readonly readOnly: boolean;
+  readonly highlighted?: boolean;
 }) {
   const [allColors, setAllColors] = useState(false);
   const { part } = hit;
@@ -99,16 +91,30 @@ function LibraryPartRow({
   const pendingHere = placement.pending?.part === part.id;
   const refused = placement.refused?.part === part.id ? placement.refused : null;
   const prepare = usePrepareOnHover(placer, part);
+  const isHeld = (color: HitColor | undefined): boolean =>
+    color !== undefined && held === libraryPartItem(part.id, color.code);
   const place = (color: HitColor | undefined): void => {
     if (color) void placer.place(part, color);
   };
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlighted) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [highlighted]);
   return (
-    <li className="palette-result library-part" data-library-part={part.id}>
+    <li
+      ref={rowRef}
+      className="palette-result library-part"
+      data-library-part={part.id}
+      data-highlighted={highlighted}
+      aria-selected={highlighted}
+      role="option"
+    >
       <button
         type="button"
         className="palette-result-main"
         disabled={readOnly || busy || chosen === undefined}
         aria-busy={pendingHere}
+        aria-pressed={hit.colors.some(isHeld)}
         title={chosen ? `Place ${part.title} in ${colorDisplayName(chosen.name)}` : undefined}
         onClick={() => place(chosen)}
         {...(readOnly ? {} : prepare(chosen))}
@@ -138,6 +144,7 @@ function LibraryPartRow({
             type="button"
             className="palette-swatch"
             data-library-item={`${part.id}@${color.code}`}
+            aria-pressed={isHeld(color)}
             aria-label={`${part.title} in ${colorDisplayName(color.name)}`}
             title={`${colorDisplayName(color.name)} (LDraw ${color.code})`}
             style={{ background: color.rgb }}
@@ -164,58 +171,102 @@ function LibraryPartRow({
   );
 }
 
-export function LibraryPartResults({
+interface ShelfProps {
+  readonly placer: ILibraryPartPlacer;
+  readonly placement: LibraryPlacementView;
+  readonly preferredColor: number | null;
+  readonly held: string | null;
+  readonly readOnly: boolean;
+}
+
+function PartShelf({ shelf, ...props }: ShelfProps & { readonly shelf: LibraryPartShelf }) {
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(SHELF_ROWS_SHOWN);
+  const { parts } = shelf;
+  const more = Math.min(parts.length - shown, SHELF_ROWS_SHOWN);
+  return (
+    <details
+      className="palette-section palette-part-shelf"
+      data-part-shelf={shelf.group ?? ""}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <span>{shelf.group ?? UNSHELVED}</span>
+        <span className="palette-count">{integer.format(parts.length)}</span>
+      </summary>
+      {open && (
+        <ul className="palette-results library-results" aria-label={shelf.group ?? UNSHELVED}>
+          {parts.slice(0, shown).map((part) => (
+            <LibraryPartRow key={part.id} {...props} hit={{ part, colors: part.colors }} />
+          ))}
+        </ul>
+      )}
+      {open && more > 0 && (
+        <button
+          type="button"
+          className="palette-more-parts"
+          onClick={() => setShown(shown + SHELF_ROWS_SHOWN)}
+        >
+          Show {more} more of {integer.format(parts.length - shown)}
+        </button>
+      )}
+    </details>
+  );
+}
+
+export function PartShelves({
   library,
   placer,
   preferredColor,
+  held,
   readOnly,
 }: {
   readonly library: LibrarySearchView;
   readonly placer: ILibraryPartPlacer;
   readonly preferredColor: number | null;
+  readonly held: string | null;
   readonly readOnly: boolean;
 }) {
   const placement = useLibraryPlacement(placer);
-  const offering = library.status === "ready" && library.hits.length > 0;
+  const shelved = library.shelves.length > 0;
   useEffect(() => {
-    if (!readOnly && offering) placer.warm();
-  }, [placer, readOnly, offering]);
-  if (library.status === "off" || library.status === "idle") return null;
+    if (!readOnly && shelved) placer.warm();
+  }, [placer, readOnly, shelved]);
+  if (library.status === "unavailable") {
+    return (
+      <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+        Library unavailable
+      </p>
+    );
+  }
+  if (!shelved) {
+    return library.status === "off" ? null : (
+      <p className="palette-hint" data-part-shelves="loading">
+        Loading the parts library…
+      </p>
+    );
+  }
   return (
     <section
-      className="palette-library"
-      aria-label="Parts library"
-      data-library-status={library.status}
-      data-library-total={library.total}
+      className="palette-part-shelves"
+      aria-label="Parts by category"
+      data-part-shelves="ready"
     >
-      <h3 className="palette-library-head">
-        <span>Parts library</span>
-        <span className="palette-count">{libraryCount(library)}</span>
-      </h3>
-      {library.status === "unavailable" && (
-        <p className="palette-hint" data-library-error title={library.error ?? undefined}>
-          Library unavailable
-        </p>
-      )}
-      {library.status === "ready" && library.hits.length === 0 && (
-        <p className="palette-hint" data-library-empty>
-          No parts
-        </p>
-      )}
-      {library.hits.length > 0 && (
-        <ul className="palette-results library-results" aria-label="Single parts">
-          {library.hits.map((hit) => (
-            <LibraryPartRow
-              key={hit.part.id}
-              hit={hit}
-              placer={placer}
-              placement={placement}
-              preferredColor={preferredColor}
-              readOnly={readOnly}
-            />
-          ))}
-        </ul>
-      )}
+      <p className="palette-hint">
+        {integer.format(library.parts)} parts in {library.shelves.length} Rebrickable categories,
+        the most used first.
+      </p>
+      {library.shelves.map((shelf) => (
+        <PartShelf
+          key={shelf.group ?? ""}
+          shelf={shelf}
+          placer={placer}
+          placement={placement}
+          preferredColor={preferredColor}
+          held={held}
+          readOnly={readOnly}
+        />
+      ))}
     </section>
   );
 }

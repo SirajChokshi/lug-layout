@@ -32,21 +32,7 @@ runs:
         ONLY_BRANCH: ${{ github.ref == 'refs/heads/main' && 'main' || '' }}
       run: bash "$GITHUB_ACTION_PATH/reuse.sh"
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
-      uses: pnpm/action-setup@v4
-    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
-      uses: dtolnay/rust-toolchain@master
-      with:
-        toolchain: 1.100.0
-        targets: wasm32-wasip1
-    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
-      uses: Swatinem/rust-cache@v2
-      with:
-        save-if: ${{ github.event_name != 'pull_request' }}
-    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
-      shell: bash
-      run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
-    - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
-      uses: ./.github/actions/ldraw-inputs
+      uses: ./.github/actions/asset-pipeline-tools
     - if: ${{ steps.cache.outputs.cache-hit != 'true' && steps.reuse.outputs.reused != 'true' }}
       shell: bash
       run: pnpm --filter @brr/asset-pipeline build
@@ -54,7 +40,7 @@ runs:
       shell: bash
       working-directory: tools/asset-pipeline
       run: find dist/bundle fixture-bundle -type f -print0 | sort -z | xargs -0 sha256sum > dist/part-bundle.sha256
-    - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+    - if: ${{ steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
       uses: actions/cache/save@v4
       with:
         path: |

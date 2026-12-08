@@ -124,7 +124,7 @@ it(
   AUTOPILOT_TIMEOUT_MS,
 );
 
-it("runs two manual trains on a switchless oval and stops the follower behind a stopped leader", () => {
+it("runs two manual trains on a switchless oval, and stops the follower on the stopped leader's track piece with their couplers touching", () => {
   const fronts = [
     [0, 300],
     [12, 300],
@@ -143,12 +143,16 @@ it("runs two manual trains on a switchless oval and stops the follower behind a 
   following.apply({ kind: "throttle", train: 0, speedLduPerS: OVAL_SPEED_LDU_PER_S });
   run(following, OVAL_MINUTES);
   const sim = following.simulation;
-  expect(sim.separationCounters[0]).toBe(0);
-  expect(sim.trainSpeed[0]).toBe(0);
-  expect(sim.trainEdge[0]).not.toBe(fronts[0][0]);
   const couplersTouchingBogieDistance =
     locomotive.frontBogieLdu + locomotive.lengthLdu - locomotive.rearBogieLdu;
-  expect(sim.separationCounters[1]).toBeGreaterThan(couplersTouchingBogieDistance);
+  expect({
+    speed: sim.trainSpeed[0],
+    heldBy: sim.keeper?.heldBy[0],
+    gapLdu: sim.keeper?.clearAheadLdu[0],
+    sharedPieceTicks: (sim.separationCounters[0] ?? 0) > 0,
+  }).toEqual({ speed: 0, heldBy: 1, gapLdu: 0, sharedPieceTicks: true });
+  expect(sim.separationCounters[1]).toBeGreaterThan(0);
+  expect(sim.separationCounters[1]).toBeLessThanOrEqual(couplersTouchingBogieDistance);
 });
 
 function leadBogieXZ(target: SimSession): readonly [number, number] {
@@ -157,8 +161,15 @@ function leadBogieXZ(target: SimSession): readonly [number, number] {
   return [poses[0] ?? 0, poses[1] ?? 0];
 }
 
-it("stops a reserved train short of an open end under the brake rule and runs it off under the derail rule once its leading axle leaves the rail", () => {
+function endAheadInFrame(target: SimSession): number {
+  const frame = new Float64Array(target.layout.floats);
+  target.writeFrame(frame);
+  return frame[target.layout.trainEndAheadStart] ?? Number.NaN;
+}
+
+it("stops a reserved train short of an open end under the brake rule, saying in the frame that the line ends ahead, runs it off once the rule turns to derail, and runs it off under the derail rule once its leading axle leaves the rail", () => {
   const stopped = session(OPEN_LINE, [[4, 100]], null, "brake");
+  const endAheadAtStart = endAheadInFrame(stopped);
   stopped.apply({ kind: "drive", train: 0, signedSpeedLduPerS: OPEN_LINE_SPEED_LDU_PER_S });
   run(stopped, 1);
   const stoppedSim = stopped.simulation;
@@ -169,6 +180,11 @@ it("stops a reserved train short of an open end under the brake rule and runs it
   expect(stoppedSim.trainOffset[0] ?? 0).toBeLessThan(
     stoppedSim.track.edgeLength[stoppedEdge] ?? 0,
   );
+  expect([endAheadAtStart, endAheadInFrame(stopped)]).toEqual([0, 1]);
+  expect(stopped.apply({ kind: "openEnds", rule: "derail" })).toBe(true);
+  run(stopped, 1);
+  expect(stoppedSim.derailed(0)).toBe(true);
+  expect(endAheadInFrame(stopped)).toBe(0);
 
   const derailing = session(OPEN_LINE, [[4, 100]], null, "derail");
   const sim = derailing.simulation;
@@ -215,4 +231,54 @@ it("keeps routed trains to their stops under the derail rule: one arrives at a s
     expect(reversed.keeper?.routeState(0)).toBe("arrived");
     expect(reversed.keeper?.arrivals[0]).toBe(1);
   }
+});
+
+function alongLine(target: SimSession): (edge: number, offsetLdu: number) => number {
+  const sim = target.simulation;
+  const start = new Map<number, number>();
+  let along = 0;
+  for (let edge = 0; edge !== -1 && !start.has(edge); edge = sim.successor(edge)) {
+    start.set(edge, along);
+    along += sim.track.edgeLength[edge] ?? 0;
+  }
+  return (edge, offsetLdu) => {
+    const forward = edge & ~1;
+    const from = start.get(forward) ?? Number.NaN;
+    return edge === forward
+      ? from + offsetLdu
+      : from + (sim.track.edgeLength[forward] ?? 0) - offsetLdu;
+  };
+}
+
+it("drives two trains head-on along one line until their couplers touch on the piece they share, and never lets their bodies overlap", () => {
+  const facing = session(
+    OPEN_LINE,
+    [
+      [4, 100],
+      [9, 100],
+    ],
+    null,
+  );
+  const sim = facing.simulation;
+  const at = alongLine(facing);
+  const gap = () =>
+    at(sim.trainEdge[1] ?? 0, sim.trainOffset[1] ?? 0) -
+    at(sim.trainEdge[0] ?? 0, sim.trainOffset[0] ?? 0);
+  facing.apply({ kind: "drive", train: 0, signedSpeedLduPerS: OPEN_LINE_SPEED_LDU_PER_S });
+  facing.apply({ kind: "drive", train: 1, signedSpeedLduPerS: OPEN_LINE_SPEED_LDU_PER_S });
+  const before = gap();
+  let closest = before;
+  for (let tick = 0; tick < 30 * SIM_TICK_HZ; tick++) {
+    sim.step();
+    closest = Math.min(closest, gap());
+  }
+
+  expect(before).toBeGreaterThan(OPEN_LINE_SPEED_LDU_PER_S);
+  expect(closest).toBeGreaterThanOrEqual(0);
+  expect(gap()).toBeLessThan(1);
+  expect({
+    speeds: Array.from(sim.trainSpeed),
+    heldBy: Array.from(sim.keeper?.heldBy ?? []),
+    sharedPiece: (sim.separationCounters[0] ?? 0) > 0,
+  }).toEqual({ speeds: [0, 0], heldBy: [1, 0], sharedPiece: true });
 });

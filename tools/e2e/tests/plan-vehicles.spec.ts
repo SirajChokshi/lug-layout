@@ -17,7 +17,8 @@ const WEBGL_ERROR = /GL_INVALID|GL_OUT_OF_MEMORY/u;
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
-const OVERLAY_HIDDEN = ".scene-labels, .placement-chip, .tool-hud { display: none !important; }";
+const OVERLAY_HIDDEN =
+  ".scene-labels, .placement-chip, .tool-hud, .hotbar-dock { display: none !important; }";
 const OFF_CANVAS: ScreenPoint = { sx: 1, sy: 1 };
 const SCALE_SPAN_LDU = 8 * STUD;
 const LEAST_PX_PER_LDU = 0.12;
@@ -34,17 +35,42 @@ interface Drawn {
 }
 
 async function planAtRest(page: Page): Promise<void> {
-  const canvas = page.locator("canvas.scene");
-  let shot = await canvas.screenshot();
+  await expect(
+    page.locator("#camera-state"),
+    "the frame loop owes the 2D plan no frame: it isn't waiting on the GPU and the backend needs none",
+  ).toHaveAttribute("data-frame-owed", "false");
+  await expect(page.locator("#camera-state")).toHaveAttribute("data-glide-settled", "true");
+  await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled");
   await expect
     .poll(
-      async () => {
-        const next = await canvas.screenshot();
-        const still = next.equals(shot);
-        shot = next;
-        return still;
+      () =>
+        page.evaluate(
+          () =>
+            new Promise<boolean>((resolve) => {
+              const camera = document.getElementById("camera-state");
+              const editor = document.querySelector(".editor");
+              const before = camera?.dataset["renderedFrames"];
+              const owedBefore = camera?.dataset["frameOwed"];
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() =>
+                    resolve(
+                      before !== undefined &&
+                        owedBefore === "false" &&
+                        camera?.dataset["frameOwed"] === "false" &&
+                        camera.dataset["renderedFrames"] === before &&
+                        camera.dataset["glideSettled"] === "true" &&
+                        editor?.getAttribute("data-meshes") === "settled",
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ),
+      {
+        message:
+          "the 2D plan owes no frame and draws none across consecutive frames, with its camera at rest and every wanted mesh loaded",
       },
-      { message: "the 2D plan holds still across consecutive screenshots" },
     )
     .toBe(true);
 }

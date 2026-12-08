@@ -13,8 +13,9 @@ import type {
   ReplacedCopiesView,
   ReplaceOfferView,
 } from "./editor.ts";
-import type { WorldOpeningView } from "./world-session.ts";
+import type { WorldFileOpeningView } from "./world-session.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { smartTrackTurnedText } from "./smart-track-text.ts";
 import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
@@ -31,7 +32,7 @@ export interface Notice {
   readonly action?: NoticeAction;
 }
 
-type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame";
+type NoticeSource = "model-import" | "world-open" | "outcome" | "catalog" | "frame" | "smart-track";
 
 interface SourcedNotice extends Notice {
   readonly source: NoticeSource;
@@ -65,6 +66,8 @@ function statusText(view: ModelImportView): string {
       return `Can't place ${view.file}: ${view.reason ?? NO_LATTICE_REASON}`;
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
+    case "opened":
+      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
@@ -94,7 +97,7 @@ function sameOffer(a: OutcomeOffer | null, b: OutcomeOffer | null): boolean {
   return a.kind !== "replace" || (b.kind === "replace" && a.replaces === b.replaces);
 }
 
-function openingText({ file, model }: WorldOpeningView): string {
+function openingText({ file, model }: WorldFileOpeningView): string {
   return model === null ? `Opening ${file}…` : `Opening ${file}: reading ${model}…`;
 }
 
@@ -155,7 +158,7 @@ export function modelImportWarns(view: ModelImportView): boolean {
   return (
     view.status === "refused" ||
     view.status === "check-failed" ||
-    (view.status === "held" && view.reason !== null)
+    ((view.status === "held" || view.status === "opened") && view.reason !== null)
   );
 }
 
@@ -178,6 +181,7 @@ function reportsImport(outcome: Outcome, view: ModelImportView): boolean {
 export function outcomeTone({ outcome, text }: ReportedOutcome): NoticeTone {
   switch (text.tone) {
     case "done":
+      return outcome.reasons.some((reason) => reason.code === REASON.copyCleared) ? "warn" : "note";
     case "unchanged":
       return "note";
     case "partial":
@@ -197,13 +201,14 @@ export class NoticeService implements INotices {
   private shown: ReadonlyArray<SourcedNotice> = [];
   private serial = 0;
   private modelImport: ModelImportView | null = null;
-  private opening: WorldOpeningView | null = null;
+  private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
   private shownOutcome = 0;
   private outcomeOffer: OutcomeOffer | null = null;
   private errorBeforeImport = false;
+  private smartTrack: boolean | null = null;
 
   private readonly cancelImport: NoticeAction;
 
@@ -295,13 +300,18 @@ export class NoticeService implements INotices {
   }
 
   private notice(snapshot: EditorSnapshot): void {
-    const { modelImport, opening, catalogError, frameRefusal } = snapshot;
+    const { modelImport, openingFile, catalogError, frameRefusal, track } = snapshot;
     const before = this.shown;
-    if (opening !== this.opening) {
-      this.opening = opening;
+    const smartTrack = track?.smart ?? this.smartTrack;
+    if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
+      this.show("smart-track", { tone: "note", text: smartTrackTurnedText(smartTrack) });
+    }
+    this.smartTrack = smartTrack;
+    if (openingFile !== this.openingFile) {
+      this.openingFile = openingFile;
       this.show(
         "world-open",
-        opening === null ? null : { tone: "progress", text: openingText(opening) },
+        openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
       );
     }
     if (modelImport !== this.modelImport) {

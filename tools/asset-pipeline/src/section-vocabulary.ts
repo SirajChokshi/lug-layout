@@ -8,13 +8,16 @@ import {
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
+import { archiveTree, discardStaging, publishTree, stagingFor } from "./catalog/extracted-tree.ts";
 import { readTarGz } from "./catalog/tar.ts";
 import type { CatalogLock } from "./fetch-ldraw.ts";
 
 export const CONNECTOR_SOURCE_USE: CatalogSourceUse = "connectors";
 const SHADOW_EXTENSION = ".dat";
+const APPLE_DOUBLE_PREFIX = "._";
+const MAC_METADATA_DIRECTORY = "__MACOSX";
 export const SHADOW_AUTHORS = "Roland Melkert and the LDCad Shadow Library contributors";
 
 export interface PinnedShadowArchive {
@@ -45,9 +48,38 @@ async function fileSha256(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+function macMetadata(entryPath: string): boolean {
+  return (
+    basename(entryPath).startsWith(APPLE_DOUBLE_PREFIX) ||
+    entryPath.split("/").includes(MAC_METADATA_DIRECTORY)
+  );
+}
+
+function shadowFile(entryPath: string): boolean {
+  return extname(entryPath).toLowerCase() === SHADOW_EXTENSION && !macMetadata(entryPath);
+}
+
 function repositoryPath(entryPath: string): string | undefined {
   const slash = entryPath.indexOf("/");
   return slash < 0 ? undefined : entryPath.slice(slash + 1);
+}
+
+async function treeFiles(directory: string): Promise<number> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  return entries.filter((entry) => entry.isFile()).length;
+}
+
+async function extractInto(archivePath: string, staging: string): Promise<void> {
+  let files = 0;
+  await readTarGz(archivePath, shadowFile, (entryPath, bytes) => {
+    const path = repositoryPath(entryPath);
+    if (path === undefined) return;
+    const target = join(staging, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, bytes);
+    files++;
+  });
+  if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
 }
 
 export async function extractShadowArchive(
@@ -59,22 +91,18 @@ export async function extractShadowArchive(
   if (actual !== sha256) {
     throw new Error(`${archivePath} has SHA-256 ${actual}, ldraw.lock.json pins ${sha256}`);
   }
-  await rm(directory, { recursive: true, force: true });
-  let files = 0;
-  await readTarGz(
-    archivePath,
-    (entryPath) => extname(entryPath).toLowerCase() === SHADOW_EXTENSION,
-    (entryPath, bytes) => {
-      const path = repositoryPath(entryPath);
-      if (path === undefined) return;
-      const target = join(directory, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, bytes);
-      files++;
-    },
-  );
-  if (files === 0) throw new Error(`${archivePath} holds no shadow files`);
-  return files;
+  const extracted = archiveTree(directory, sha256);
+  const staging = await stagingFor(extracted);
+  if (staging !== null) {
+    try {
+      await extractInto(archivePath, staging);
+    } catch (error) {
+      await discardStaging(staging);
+      throw error;
+    }
+  }
+  await publishTree(extracted, staging);
+  return treeFiles(extracted.tree);
 }
 
 export function shadowVocabularyAttribution(source: GithubArchive): string {

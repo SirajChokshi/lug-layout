@@ -3,6 +3,7 @@ export const SUBJECT = {
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
+  vehicle: "lug:vehicle",
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
@@ -15,6 +16,7 @@ export const SUBJECT = {
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
   studioLine: "lug:studio-line",
+  table: "lug:table",
 } as const;
 
 export const CHANGE = {
@@ -24,11 +26,17 @@ export const CHANGE = {
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
+  labelled: "lug:labelled",
   copied: "lug:copied",
   held: "lug:held",
   opened: "lug:opened",
   saved: "lug:saved",
+  loopClosed: "lug:loop-closed",
+  tableResized: "lug:table-resized",
+  tableTurned: "lug:table-turned",
 } as const;
+
+export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
 
 export const REASON = {
   explained: "lug:explained",
@@ -42,13 +50,19 @@ export const REASON = {
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
+  leftOffTables: "lug:left-off-tables",
+  dragToLay: "lug:drag-to-lay",
+  alreadyThereMove: "lug:already-at-position",
+  outsideWorld: "lug:outside-world",
   historyPerWorld: "lug:history-per-world",
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
+  kitLeavesOut: "lug:kit-leaves-out",
   storageUnavailable: "lug:storage-unavailable",
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",
@@ -99,6 +113,7 @@ export const REASON = {
   studioLineNotRead: "lug:studio-line-not-read",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
+  copyCleared: "lug:copy-cleared",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

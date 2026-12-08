@@ -38,8 +38,12 @@ function paletteOf(items: ReadonlyArray<string>, failure: DrawingFailure) {
     failure,
   );
   const thumbnails = new PaletteThumbnails(
-    { itemThumbnail: async (item) => sources.get(item) ?? null },
+    {
+      itemThumbnail: async (item) => sources.get(item) ?? null,
+      instancesThumbnail: () => Promise.reject(new Error("these items are models, not track")),
+    },
     renderer,
+    { itemInstances: () => null },
   );
   return { thumbnails, renderer };
 }

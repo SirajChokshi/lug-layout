@@ -1,14 +1,18 @@
-import type {
-  AppliedEdit,
-  ConsistHandle,
-  ConsistPose,
-  EditSummary,
-  LayerAction,
-  PlacementHandle,
-  TrackPieceAt,
+import {
+  consistMembers,
+  type AppliedEdit,
+  type ConsistHandle,
+  type ConsistPose,
+  type EditKind,
+  type EditSummary,
+  type GroupAction,
+  type LayerAction,
+  type PlacementHandle,
+  type TaggedPose,
+  type TrackPieceAt,
 } from "@brr/domain";
 import type { Change, Subject } from "@brr/schema/outcome";
-import { CHANGE, SUBJECT } from "./outcome-codes.ts";
+import { CHANGE, SUBJECT, type ChangeCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 
 export interface EditSubjectNames {
@@ -29,14 +33,24 @@ function pieceSubject({ index }: TrackPieceAt): Subject {
   return { kind: SUBJECT.trackPiece, id: String(index) };
 }
 
+function placementName(pose: TaggedPose, names: EditSubjectNames): string {
+  return pose.name ?? names.placement(pose.refId);
+}
+
+function keptPlacementChange(kind: EditKind, subject: Subject): Change {
+  return kind === "label"
+    ? { kind: "extension", code: CHANGE.labelled, subjects: [subject] }
+    : { kind: "moved", subject };
+}
+
 function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
   for (const { from, to, added, removed } of edit.changes) {
-    const before = from && removed ? placementSubject(removed, names.placement(from.refId)) : null;
-    const after = to && added ? placementSubject(added, names.placement(to.refId)) : null;
+    const before = from && removed ? placementSubject(removed, placementName(from, names)) : null;
+    const after = to && added ? placementSubject(added, placementName(to, names)) : null;
     if (before && after) {
       out.push(
         from?.refId === to?.refId
-          ? { kind: "moved", subject: after }
+          ? keptPlacementChange(edit.kind, after)
           : { kind: "replaced", subject: before, by: after },
       );
     } else if (after) out.push({ kind: "added", subject: after });
@@ -44,7 +58,33 @@ function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Chang
   }
 }
 
+function takenOutVehicles(edit: AppliedEdit, names: EditSubjectNames): ReadonlyArray<Subject> {
+  if (edit.kind !== "remove") return [];
+  const stood = edit.consists.filter(({ from }) => from !== null);
+  const [only] = stood;
+  if (stood.length !== 1 || !only?.from || !only.to || !only.removed) return [];
+  const left = new Map<number, number>();
+  for (const { to } of edit.consists) {
+    if (!to) continue;
+    for (const { refId } of consistMembers(to)) left.set(refId, (left.get(refId) ?? 0) + 1);
+  }
+  const train = names.trainId(only.removed);
+  const taken: Subject[] = [];
+  consistMembers(only.from).forEach(({ refId }, member) => {
+    const kept = left.get(refId) ?? 0;
+    if (kept > 0) left.set(refId, kept - 1);
+    else
+      taken.push({ kind: SUBJECT.vehicle, id: `${train}:${member}`, name: names.placement(refId) });
+  });
+  return [...left.values()].some((kept) => kept > 0) ? [] : taken;
+}
+
 function trainChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
+  const taken = takenOutVehicles(edit, names);
+  if (taken.length > 0) {
+    for (const subject of taken) out.push({ kind: "removed", subject });
+    return;
+  }
   for (const { from, to, added, removed } of edit.consists) {
     const subject = (handle: ConsistHandle, pose: ConsistPose): Subject => ({
       kind: SUBJECT.train,
@@ -71,6 +111,14 @@ function trackChanges(edit: AppliedEdit, out: Change[]): void {
   for (const piece of lifted.values()) out.push({ kind: "removed", subject: pieceSubject(piece) });
 }
 
+const GROUP_CHANGES: Readonly<
+  Record<GroupAction, { readonly code: ChangeCode; readonly named: "before" | "after" }>
+> = {
+  group: { code: CHANGE.grouped, named: "after" },
+  ungroup: { code: CHANGE.ungrouped, named: "before" },
+  label: { code: CHANGE.labelled, named: "after" },
+};
+
 function documentChanges(edit: AppliedEdit, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
@@ -85,10 +133,11 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
     out.push({ kind: "extension", code: CHANGE.layerEdited, subjects: [layer] });
   }
   if (edit.groups) {
-    const groups = edit.groups.action === "group" ? edit.groups.after : edit.groups.before;
+    const { code, named } = GROUP_CHANGES[edit.groups.action];
+    const groups = edit.groups[named];
     out.push({
       kind: "extension",
-      code: edit.groups.action === "group" ? CHANGE.grouped : CHANGE.ungrouped,
+      code,
       subjects: edit.groups.groups.map((id) => {
         const name = groups.group(id)?.name;
         return { kind: SUBJECT.group, id: String(id), ...(name === undefined ? {} : { name }) };
@@ -119,6 +168,12 @@ const LAYER_ACTIONS: Readonly<Record<LayerAction, readonly [string, string]>> = 
   lock: ["Lock layer", "Locked layer"],
   unlock: ["Unlock layer", "Unlocked layer"],
   opacity: ["Set the opacity of layer", "Set the opacity of layer"],
+};
+
+const GROUP_ACTIONS: Readonly<Record<GroupAction, readonly [string, string]>> = {
+  group: ["Group as", "Grouped as"],
+  ungroup: ["Ungroup", "Ungrouped"],
+  label: ["Set the name and owner of group", "Set the name and owner of group"],
 };
 
 function quoted(names: ReadonlyArray<string>): string {
@@ -157,6 +212,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Edit notes", done: "Edited notes", object: "" };
     case "event":
       return { name: "Edit event details", done: "Edited event details", object: "" };
+    case "label":
+      return { name: "Set the name and owner of", done: "Set the name and owner of" };
     case "open-plan":
       return {
         name: "Open a plan with",
@@ -167,10 +224,10 @@ export function editAction(summary: EditSummary): OutcomeAction {
       const [name, done] = LAYER_ACTIONS[summary.action];
       return { name, done, object: quoted([summary.name]) };
     }
-    case "group":
-      return summary.action === "group"
-        ? { name: "Group as", done: "Grouped as", object: quoted(summary.names) }
-        : { name: "Ungroup", done: "Ungrouped", object: quoted(summary.names) };
+    case "group": {
+      const [name, done] = GROUP_ACTIONS[summary.action];
+      return { name, done, object: quoted(summary.names) };
+    }
     default: {
       const unhandled: never = summary;
       throw new Error(`unhandled edit ${JSON.stringify(unhandled)}`);

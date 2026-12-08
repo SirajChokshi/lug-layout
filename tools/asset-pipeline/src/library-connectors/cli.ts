@@ -2,12 +2,13 @@ import { LibraryConnectorsPin, LibraryEndFaces, LibraryMoves } from "@brr/schema
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES } from "../bundle-data.ts";
+import { withRunDirectory } from "../catalog/run-directory.ts";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { extractLibrary, httpReader, pinnedArchive } from "../library/ldraw-library.ts";
 import { bundleBaseUrl, liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
@@ -22,7 +23,11 @@ import {
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
-import { assembleLibraryConnectors, LIBRARY_CONNECTORS_PIN } from "./assemble.ts";
+import {
+  assembleLibraryConnectors,
+  LIBRARY_CONNECTORS_OUT,
+  LIBRARY_CONNECTORS_PIN,
+} from "./assemble.ts";
 import { LIBRARY_END_FACES, surveyEndFaces } from "./end-face-survey.ts";
 import { LIBRARY_MOVES, surveyMoves } from "./moves-survey.ts";
 import { libraryConnectorsPointer, libraryConnectorsPublication } from "./publish.ts";
@@ -32,8 +37,8 @@ const repoRoot = join(toolRoot, "..", "..");
 const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
-const buildRoot = join(repoRoot, ".cache", "library-connectors-build");
-const outRoot = join(toolRoot, "dist", "library-connectors");
+const buildPrefix = join(repoRoot, ".cache", "library-connectors-build-");
+const outRoot = join(repoRoot, LIBRARY_CONNECTORS_OUT);
 const binary = join(repoRoot, "target", "release", "library-connectors");
 const trackGeometryBinary = join(repoRoot, "target", "release", "track-geometry");
 const LDRAW_NAMESPACE = "ldraw:";
@@ -86,52 +91,51 @@ async function restoreInputs(lock: InputLock): Promise<ReturnType<typeof pinnedS
   return shadow;
 }
 
-async function precompute(check: boolean): Promise<void> {
-  const lock = await readLock();
-  const shadow = await restoreInputs(lock);
+function buildReleaseBinaries(...binaries: ReadonlyArray<string>): void {
   runCargo([
     "build",
     "--release",
     "--quiet",
     "-p",
     "brick-compile-cli",
-    "--bin",
-    "library-connectors",
-    "--bin",
-    "track-geometry",
+    ...binaries.flatMap((name) => ["--bin", name]),
   ]);
-  await rm(buildRoot, { recursive: true, force: true });
-  await mkdir(buildRoot, { recursive: true });
+}
+
+async function precomputeRecords(lock: InputLock, check: boolean): Promise<void> {
+  const shadow = await restoreInputs(lock);
   const shards = availableParallelism();
   const started = performance.now();
-  await Promise.all(
-    Array.from({ length: shards }, (_, shard) =>
-      runShard([
-        "--ldraw",
-        ldrawLibraryRoot,
-        "--shadow",
-        shadowLibraryRoot,
-        "--patches",
-        join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches),
-        "--primitives",
-        join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors),
-        "--inferred",
-        join(repoRoot, BUNDLE_DATA_FILES.inferredConnectors),
-        "--vocabulary",
-        join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary),
-        "--out",
-        buildRoot,
-        "--shard",
-        `${shard}/${shards}`,
-      ]),
-    ),
-  );
-  const pin = await assembleLibraryConnectors({
-    build: buildRoot,
-    out: outRoot,
-    ldraw: lock.source,
-    shadow: shadow.source,
-    sectionVocabulary: await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary)),
+  const pin = await withRunDirectory(buildPrefix, async (build) => {
+    await Promise.all(
+      Array.from({ length: shards }, (_, shard) =>
+        runShard([
+          "--ldraw",
+          ldrawLibraryRoot,
+          "--shadow",
+          shadowLibraryRoot,
+          "--patches",
+          join(repoRoot, BUNDLE_DATA_DIRECTORIES.shadowPatches),
+          "--primitives",
+          join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors),
+          "--inferred",
+          join(repoRoot, BUNDLE_DATA_FILES.inferredConnectors),
+          "--vocabulary",
+          join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary),
+          "--out",
+          build,
+          "--shard",
+          `${shard}/${shards}`,
+        ]),
+      ),
+    );
+    return assembleLibraryConnectors({
+      build,
+      out: outRoot,
+      ldraw: lock.source,
+      shadow: shadow.source,
+      sectionVocabulary: await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary)),
+    });
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records.connectivity} connectivity and ${pin.records.connectors} connector records, index ${pin.index.sha256}`;
@@ -151,7 +155,13 @@ async function precompute(check: boolean): Promise<void> {
   } else {
     process.stdout.write(`${LIBRARY_CONNECTORS_PIN} matches: ${summary}\n`);
   }
-  await surveyOrCheckEndFaces(lock, shards, check);
+}
+
+async function precompute(check: boolean): Promise<void> {
+  const lock = await readLock();
+  buildReleaseBinaries("library-connectors", "track-geometry");
+  await precomputeRecords(lock, check);
+  await surveyOrCheckEndFaces(lock, availableParallelism(), check);
   await surveyOrCheckMoves(lock, check);
 }
 
@@ -231,6 +241,26 @@ async function readPin(): Promise<LibraryConnectorsPin> {
   );
 }
 
+async function builtRecordsArePinned(): Promise<string | null> {
+  const pin = await readPin();
+  const index = await readFile(join(outRoot, pin.index.file)).catch(() => null);
+  if (index === null) return null;
+  const sha256 = createHash("sha256").update(index).digest("hex");
+  return sha256 === pin.index.sha256 ? sha256 : null;
+}
+
+async function ensureRecords(): Promise<void> {
+  const pinned = await builtRecordsArePinned();
+  if (pinned === null) {
+    buildReleaseBinaries("library-connectors");
+    await precomputeRecords(await readLock(), true);
+    return;
+  }
+  process.stdout.write(
+    `dist/library-connectors already holds the records ${LIBRARY_CONNECTORS_PIN} pins (index ${pinned})\n`,
+  );
+}
+
 const commands = {
   publication: libraryConnectorsPublication,
   storeConfigPath,
@@ -276,9 +306,12 @@ switch (process.argv[2]) {
   case "--check":
     await precompute(process.argv.includes("--check"));
     break;
+  case "records":
+    await ensureRecords();
+    break;
   default:
     process.stderr.write(
-      "usage: library-connectors [--check] | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: library-connectors [--check] | records | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 1;
 }

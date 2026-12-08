@@ -1,6 +1,17 @@
-use brick_layout::{LayoutPlugins, PartKey, PluginLoadError};
+use crate::network::Network;
+use crate::track::Tracks;
+use brick_layout::exact_pose::COEFFICIENTS;
+use brick_layout::solid_contact::{
+    Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
+};
+use brick_layout::{
+    Candidate, Connector, ConnectorKind, Held, HeldPart, HoldError, LatticeId, LatticePose, Layout,
+    LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
+    Proposals, QuarterTurn, Region, SnapQuery, SolidTable, StudSolid, World, WorldError,
+    CANDIDATES,
+};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 10;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -8,26 +19,442 @@ pub const REFUSED: i32 = -3;
 pub const BAD_ID: i32 = -4;
 pub const REGISTRY_BROKEN: i32 = -5;
 pub const NO_SUCH_PLUGIN: i32 = -6;
+pub const UNKNOWN_KIND: i32 = -7;
+pub const PLACED: i32 = -8;
+pub const NOT_PLACED: i32 = -9;
+pub const UNKNOWN_LATTICE: i32 = -10;
+pub const UNKNOWN_PLACEMENT: i32 = -11;
+pub const BAD_POSE: i32 = -12;
+pub const POSE_OUT_OF_REACH: i32 = -13;
+pub const WORDS_REFUSED: i32 = -14;
+pub const PART_PLACED: i32 = -15;
+pub const UNKNOWN_PART: i32 = -16;
+pub const PLACED_TWICE: i32 = -17;
+pub const NO_ANCHOR: i32 = -18;
+pub const NO_TARGET: i32 = -19;
+pub const NOT_LOADED: i32 = -48;
+pub const CLEAR: i32 = 0;
+pub const CROSSES: i32 = 1;
+pub const CONNECTOR_WORDS: usize = 4 + COEFFICIENTS;
+pub const CANDIDATE_WORDS: usize = 7 + COEFFICIENTS;
+const PROPOSAL_HEADER_WORDS: usize = 2;
+const COMPLETION_WORDS: usize = 18;
+const UNMET_WORDS: usize = 4;
+const POSE_WORDS: usize = 4;
 
 pub struct State {
-    plugins: Option<LayoutPlugins>,
-    words: Vec<u32>,
+    layout: Option<Layout>,
+    pub(crate) words: Vec<u32>,
+    pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
+    pub(crate) out: Vec<u32>,
+    pub(crate) lattices: crate::lattice::Lattices,
+    pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) tracks: Tracks,
+    pub(crate) network: Network,
+    pub(crate) rests: crate::rest::Rests,
+    pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
+    world: World,
+    proposals: Proposals,
+    probes: Probes,
+    poses: Vec<LatticePose>,
+    counts: Vec<u32>,
+    connectors: Vec<Connector>,
+    candidates: Vec<i32>,
+    solids: Option<SolidTable>,
 }
 
-fn part_key(low: u32, high: u32) -> PartKey {
+fn bounds_at(floats: &[f64]) -> Option<Bounds> {
+    floats.get(..BOX_FLOATS)?.try_into().ok()
+}
+
+fn triangles_of(floats: &[f64]) -> Vec<Triangle> {
+    floats.as_chunks::<TRIANGLE_FLOATS>().0.to_vec()
+}
+
+fn stud_solid(floats: &[f64], triangles: usize) -> Option<(StudSolid, usize)> {
+    let length = triangles
+        .checked_mul(TRIANGLE_FLOATS)?
+        .checked_add(BOX_FLOATS)?;
+    let staged = floats.get(..length)?;
+    let solid = StudSolid {
+        bounds: bounds_at(staged)?,
+        triangles: triangles_of(&staged[BOX_FLOATS..]),
+    };
+    Some((solid, length))
+}
+
+pub fn part_key(low: u32, high: u32) -> PartKey {
     PartKey(u64::from(high) << 32 | u64::from(low))
 }
 
+pub fn lattice_pose(x: i32, z: i32, y_plates: i32, turn: u32) -> Option<LatticePose> {
+    let turn = QuarterTurn::from_index(u8::try_from(turn).ok()?)?;
+    Some(LatticePose::new(x, z, y_plates, turn))
+}
+
+fn signed(word: u32) -> i64 {
+    i64::from(word as i32)
+}
+
+fn connector_of(words: &[u32; CONNECTOR_WORDS]) -> Option<Connector> {
+    let kind = u16::try_from(words[0]).ok()?;
+    let mut position = [0; COEFFICIENTS];
+    for (coefficient, &word) in position.iter_mut().zip(&words[4..]) {
+        *coefficient = signed(word);
+    }
+    Some(Connector {
+        kind: ConnectorKind(kind),
+        group: words[1],
+        frame: Pose::new(position, signed(words[2]), signed(words[3])),
+    })
+}
+
+fn write_candidate(candidate: &Candidate, out: &mut [i32]) -> Option<()> {
+    out[0] = i32::try_from(candidate.held).ok()?;
+    out[1] = i32::try_from(candidate.placement.0).ok()?;
+    out[2] = i32::try_from(candidate.target).ok()?;
+    out[3] = i32::try_from(candidate.joins).ok()?;
+    out[4] = i32::try_from(candidate.gap.round() as i64).ok()?;
+    out[5] = i32::from(candidate.pose.heading());
+    out[6] = i32::try_from(candidate.pose.height()).ok()?;
+    for (word, coefficient) in out[7..].iter_mut().zip(candidate.pose.position()) {
+        *word = i32::try_from(coefficient).ok()?;
+    }
+    Some(())
+}
+
 impl State {
-    pub fn new(plugins: Option<LayoutPlugins>) -> Self {
+    pub fn new(layout: Option<Layout>) -> Self {
         Self {
-            plugins,
+            layout,
             words: Vec::new(),
+            floats: Vec::new(),
             text: Vec::new(),
+            out: Vec::new(),
+            lattices: crate::lattice::Lattices::default(),
+            sparse: crate::sparse::Sparse::default(),
+            tracks: Tracks::default(),
+            network: Network::default(),
+            rests: crate::rest::Rests::default(),
+            volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
+            world: World::default(),
+            proposals: Proposals::default(),
+            probes: Probes::default(),
+            poses: Vec::new(),
+            counts: Vec::new(),
+            connectors: Vec::new(),
+            candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
+            solids: None,
         }
+    }
+
+    pub fn from_plugins(plugins: Option<LayoutPlugins>) -> Self {
+        Self::new(plugins.and_then(|plugins| Layout::new(plugins).ok()))
+    }
+
+    pub fn solids_reset(&mut self, primitives: usize) -> i32 {
+        let (Some(counts), Some(rays)) = (
+            self.words.get(..primitives),
+            self.floats.get(..PROBE_RAY_FLOATS),
+        ) else {
+            return BAD_ID;
+        };
+        let Ok(rays) = <[f64; PROBE_RAY_FLOATS]>::try_from(rays) else {
+            return BAD_ID;
+        };
+        let mut at = PROBE_RAY_FLOATS;
+        let mut solids = Vec::with_capacity(primitives);
+        for &triangles in counts {
+            let Some((solid, length)) = self
+                .floats
+                .get(at..)
+                .and_then(|staged| stud_solid(staged, triangles as usize))
+            else {
+                return BAD_ID;
+            };
+            solids.push(solid);
+            at += length;
+        }
+        self.solids = Some(SolidTable::new(rays, solids));
+        LOADED
+    }
+
+    pub fn part_solid(
+        &mut self,
+        part: u32,
+        triangles: usize,
+        body_triangles: usize,
+        studs: usize,
+    ) -> i32 {
+        let Some(table) = &mut self.solids else {
+            return NOT_LOADED;
+        };
+        let triangle_floats = triangles.checked_mul(TRIANGLE_FLOATS);
+        let frame_floats = studs.checked_mul(MATRIX_FLOATS);
+        let length = triangle_floats
+            .zip(frame_floats)
+            .and_then(|(body, frames)| body.checked_add(frames))
+            .and_then(|staged| staged.checked_add(BOX_FLOATS));
+        let (Some(triangle_floats), Some(length)) = (triangle_floats, length) else {
+            return BAD_ID;
+        };
+        let (Some(staged), Some(primitives)) = (self.floats.get(..length), self.words.get(..studs))
+        else {
+            return BAD_ID;
+        };
+        let Some(bounds) = bounds_at(staged) else {
+            return BAD_ID;
+        };
+        if body_triangles > triangles {
+            return BAD_ID;
+        }
+        let (triangle_part, frame_part) = staged[BOX_FLOATS..].split_at(triangle_floats);
+        table.load(
+            part as usize,
+            PartSolid {
+                bounds,
+                triangles: triangles_of(triangle_part),
+                body_triangles,
+                stud_frames: frame_part.as_chunks::<MATRIX_FLOATS>().0.to_vec(),
+                stud_primitive: primitives.to_vec(),
+            },
+        );
+        LOADED
+    }
+
+    pub fn solids_cross(&mut self, a: u32, b: u32) -> i32 {
+        let Some(table) = &mut self.solids else {
+            return NOT_LOADED;
+        };
+        let Some((ma, mb)) = self
+            .floats
+            .get(..2 * MATRIX_FLOATS)
+            .map(|staged| staged.split_at(MATRIX_FLOATS))
+        else {
+            return BAD_ID;
+        };
+        let (Ok(ma), Ok(mb)) = (<&Matrix>::try_from(ma), <&Matrix>::try_from(mb)) else {
+            return BAD_ID;
+        };
+        match table.cross(a as usize, ma, b as usize, mb) {
+            Some(true) => CROSSES,
+            Some(false) => CLEAR,
+            None => {
+                self.detail = if table.holds(a as usize) { b } else { a };
+                NOT_LOADED
+            }
+        }
+    }
+
+    pub fn out(&mut self) -> usize {
+        self.out.as_mut_ptr() as usize
+    }
+
+    fn world_refusal(&mut self, error: WorldError) -> i32 {
+        match error {
+            WorldError::Words(words) => {
+                self.detail = words.code();
+                WORDS_REFUSED
+            }
+            WorldError::PartPlaced(_) => PART_PLACED,
+            WorldError::UnknownPart(_) => UNKNOWN_PART,
+            WorldError::PlacedTwice(_) => PLACED_TWICE,
+            WorldError::UnknownPlacement(_) => UNKNOWN_PLACEMENT,
+            WorldError::PoseOutOfReach(_) => POSE_OUT_OF_REACH,
+        }
+    }
+
+    pub fn part_load(&mut self, part_low: u32, part_high: u32, words: usize) -> i32 {
+        let Some(staged) = self.words.get(..words) else {
+            return BAD_ID;
+        };
+        match self.world.load_part(part_key(part_low, part_high), staged) {
+            Ok(faces) => faces as i32,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn part_unload(&mut self, part_low: u32, part_high: u32) -> i32 {
+        let part = part_key(part_low, part_high);
+        if self.world.faces(part).is_none() {
+            return UNKNOWN_PART;
+        }
+        if self.world.unload_part(part) {
+            LOADED
+        } else {
+            PART_PLACED
+        }
+    }
+
+    pub fn place_part(&mut self, placement: u32, part: PartKey, pose: Option<LatticePose>) -> i32 {
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        match self.world.place(PlacementId(placement), part, pose) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn unplace_part(&mut self, placement: u32) -> i32 {
+        match self.world.unplace(PlacementId(placement)) {
+            Ok(()) => LOADED,
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn propose(&mut self, near: Region) -> i32 {
+        let Some(plugins) = self.layout.as_ref().map(Layout::plugins) else {
+            return REGISTRY_BROKEN;
+        };
+        self.world
+            .propose(plugins, near, &mut self.proposals, &mut self.probes);
+        self.write_proposals()
+    }
+
+    pub fn propose_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = self.layout.as_ref().map(Layout::plugins) else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self
+            .world
+            .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
+            Ok(()) => self.write_proposals(),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        pose: Option<LatticePose>,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = self.layout.as_ref().map(Layout::plugins) else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(pose) = pose else {
+            return BAD_POSE;
+        };
+        let held = Held {
+            placement: PlacementId(placement),
+            part,
+            pose,
+        };
+        match self
+            .world
+            .count_held(plugins, held, near, &mut self.proposals, &mut self.probes)
+        {
+            Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    pub fn count_held_poses(
+        &mut self,
+        placement: u32,
+        part: PartKey,
+        poses: usize,
+        near: Region,
+    ) -> i32 {
+        let Some(plugins) = self.layout.as_ref().map(Layout::plugins) else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(staged) = poses
+            .checked_mul(POSE_WORDS)
+            .and_then(|end| self.words.get(..end))
+        else {
+            return BAD_POSE;
+        };
+        self.poses.clear();
+        for &[x, z, y_plates, turn] in staged.as_chunks::<POSE_WORDS>().0 {
+            let Some(pose) = lattice_pose(x as i32, z as i32, y_plates as i32, turn) else {
+                return BAD_POSE;
+            };
+            self.poses.push(pose);
+        }
+        let held = HeldPart {
+            placement: PlacementId(placement),
+            part,
+        };
+        match self.world.count_held_poses(
+            plugins,
+            held,
+            &self.poses,
+            near,
+            &mut self.counts,
+            &mut self.proposals,
+            &mut self.probes,
+        ) {
+            Ok(()) => {
+                self.out.clear();
+                self.out.extend_from_slice(&self.counts);
+                i32::try_from(self.counts.len()).unwrap_or(i32::MAX)
+            }
+            Err(error) => self.world_refusal(error),
+        }
+    }
+
+    fn write_proposals(&mut self) -> i32 {
+        let Proposals { completions, unmet } = &self.proposals;
+        self.out.clear();
+        self.out.reserve(
+            PROPOSAL_HEADER_WORDS
+                + completions.len() * COMPLETION_WORDS
+                + unmet.len() * UNMET_WORDS,
+        );
+        self.out
+            .extend_from_slice(&[completions.len() as u32, unmet.len() as u32]);
+        for completion in completions {
+            let [ox, oy, oz] = completion.frame.offset;
+            let [first, second] = completion.joins;
+            let [r0, r1, r2, r3] = completion.rank;
+            self.out.extend_from_slice(&[
+                completion.part.0 as u32,
+                (completion.part.0 >> 32) as u32,
+                completion.pose.x as u32,
+                completion.pose.z as u32,
+                completion.pose.y_plates as u32,
+                u32::from(completion.pose.turn.index()),
+                u32::from(completion.frame.orientation.index()),
+                ox as u32,
+                oy as u32,
+                oz as u32,
+                first.0 .0,
+                first.1 .0,
+                second.0 .0,
+                second.1 .0,
+                r0 as u32,
+                r1 as u32,
+                r2 as u32,
+                r3 as u32,
+            ]);
+        }
+        for join in unmet {
+            let [first, second] = join.joins;
+            self.out
+                .extend_from_slice(&[first.0 .0, first.1 .0, second.0 .0, second.1 .0]);
+        }
+        completions.len() as i32
     }
 
     pub fn words(&mut self, length: usize) -> usize {
@@ -35,6 +462,13 @@ impl State {
             self.words.resize(length, 0);
         }
         self.words.as_mut_ptr() as usize
+    }
+
+    pub fn floats(&mut self, length: usize) -> usize {
+        if self.floats.len() < length {
+            self.floats.resize(length, 0.0);
+        }
+        self.floats.as_mut_ptr() as usize
     }
 
     pub fn text(&mut self, length: usize) -> usize {
@@ -49,16 +483,16 @@ impl State {
     }
 
     pub fn plugins(&self) -> i32 {
-        self.plugins
+        self.layout
             .as_ref()
-            .map_or(REGISTRY_BROKEN, |plugins| plugins.len() as i32)
+            .map_or(REGISTRY_BROKEN, |layout| layout.plugins().len() as i32)
     }
 
     pub fn plugin_id(&mut self, index: u32) -> i32 {
-        let Some(plugins) = &self.plugins else {
+        let Some(layout) = &self.layout else {
             return REGISTRY_BROKEN;
         };
-        let Some(descriptor) = plugins.descriptor(index as usize) else {
+        let Some(descriptor) = layout.plugins().descriptor(index as usize) else {
             return NO_SUCH_PLUGIN;
         };
         let id = descriptor.id.as_str().as_bytes();
@@ -68,10 +502,11 @@ impl State {
     }
 
     pub fn plugin_format(&self, index: u32) -> i32 {
-        let Some(plugins) = &self.plugins else {
+        let Some(layout) = &self.layout else {
             return REGISTRY_BROKEN;
         };
-        plugins
+        layout
+            .plugins()
             .descriptor(index as usize)
             .map_or(NO_SUCH_PLUGIN, |descriptor| descriptor.format as i32)
     }
@@ -84,7 +519,7 @@ impl State {
         words: usize,
         format: u32,
     ) -> i32 {
-        let Some(plugins) = &mut self.plugins else {
+        let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
         let Some(id) = self
@@ -97,7 +532,30 @@ impl State {
         let Some(words) = self.words.get(..words) else {
             return BAD_ID;
         };
-        match plugins.load(id, format, part_key(part_low, part_high), words) {
+        let part = part_key(part_low, part_high);
+        match layout.plugins().admits(id, format) {
+            Err(PluginLoadError::Unknown) => return UNKNOWN_PLUGIN,
+            Err(PluginLoadError::Format { speaks }) => {
+                self.detail = speaks;
+                return FORMAT_MISMATCH;
+            }
+            Err(PluginLoadError::Refused(_)) | Ok(()) => {}
+        }
+        let previous = self.world.faces(part).map(Box::from);
+        if let Err(error) = self.world.load_part(part, words) {
+            return match error {
+                WorldError::Words(refusal) => {
+                    self.detail = refusal.code();
+                    WORDS_REFUSED
+                }
+                _ => PART_PLACED,
+            };
+        }
+        let loaded = layout.plugins_mut().load(id, format, part, words);
+        if loaded.is_err() {
+            self.world.restore_part(part, previous);
+        }
+        match loaded {
             Ok(()) => LOADED,
             Err(PluginLoadError::Unknown) => UNKNOWN_PLUGIN,
             Err(PluginLoadError::Format { speaks }) => {
@@ -112,7 +570,7 @@ impl State {
     }
 
     pub fn plugin_unload(&mut self, id_length: usize, part_low: u32, part_high: u32) -> i32 {
-        let Some(plugins) = &mut self.plugins else {
+        let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
         let Some(id) = self
@@ -122,18 +580,241 @@ impl State {
         else {
             return BAD_ID;
         };
-        match plugins.unload(id, part_key(part_low, part_high)) {
+        match layout
+            .plugins_mut()
+            .unload(id, part_key(part_low, part_high))
+        {
             Ok(()) => LOADED,
             Err(_) => UNKNOWN_PLUGIN,
         }
     }
+
+    pub fn kind(&self, name_length: usize) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(name) = self.staged_text(name_length) else {
+            return BAD_ID;
+        };
+        layout
+            .kind(name)
+            .map_or(UNKNOWN_KIND, |kind| i32::from(kind.0))
+    }
+
+    pub fn lattice(&self, name_length: usize) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Some(name) = self.staged_text(name_length) else {
+            return BAD_ID;
+        };
+        layout
+            .lattice(name)
+            .map_or(UNKNOWN_LATTICE, |lattice| i32::from(lattice.0))
+    }
+
+    pub fn place(&mut self, placement: u32, count: usize) -> i32 {
+        if !self.stage_connectors(count) {
+            return BAD_ID;
+        }
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        match layout.place(PlacementId(placement), &self.connectors) {
+            Ok(()) => LOADED,
+            Err(PlaceError::Placed(_)) => PLACED,
+            Err(PlaceError::UnknownKind(kind)) => {
+                self.detail = u32::from(kind);
+                UNKNOWN_KIND
+            }
+        }
+    }
+
+    pub fn unplace(&mut self, placement: u32) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        if layout.unplace(PlacementId(placement)) {
+            LOADED
+        } else {
+            NOT_PLACED
+        }
+    }
+
+    pub fn clear(&mut self) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        layout.clear();
+        LOADED
+    }
+
+    pub fn hold(&mut self, lattice: u32, count: usize) -> i32 {
+        if !self.stage_connectors(count) {
+            return BAD_ID;
+        }
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let Ok(lattice) = u16::try_from(lattice) else {
+            return UNKNOWN_LATTICE;
+        };
+        match layout.hold(LatticeId(lattice), &self.connectors) {
+            Ok(()) => LOADED,
+            Err(HoldError::UnknownLattice(_)) => UNKNOWN_LATTICE,
+            Err(HoldError::UnknownKind(kind)) => {
+                self.detail = u32::from(kind);
+                UNKNOWN_KIND
+            }
+        }
+    }
+
+    pub fn release(&mut self) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        layout.release();
+        LOADED
+    }
+
+    pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(aim.x);
+        position[COEFFICIENTS / 2] = i64::from(aim.z);
+        let query = SnapQuery {
+            cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
+            anchor: usize::try_from(aim.anchor).ok(),
+            reach: aim.reach,
+            reach_behind: aim.reach_behind,
+            rise: i64::from(aim.rise),
+            target: u32::try_from(aim.target_placement)
+                .ok()
+                .zip(u32::try_from(aim.target).ok())
+                .map(|(placement, target)| (PlacementId(placement), target)),
+        };
+        let mut written = 0;
+        for candidate in layout.snap(&query) {
+            let at = written * CANDIDATE_WORDS;
+            if write_candidate(candidate, &mut self.candidates[at..at + CANDIDATE_WORDS]).is_some()
+            {
+                written += 1;
+            }
+        }
+        written as i32
+    }
+
+    pub fn candidates(&mut self) -> usize {
+        self.candidates.as_mut_ptr() as usize
+    }
+
+    fn staged_text(&self, length: usize) -> Option<&str> {
+        self.text
+            .get(..length)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    }
+
+    fn stage_connectors(&mut self, count: usize) -> bool {
+        let Some(words) = count
+            .checked_mul(CONNECTOR_WORDS)
+            .and_then(|length| self.words.get(..length))
+        else {
+            return false;
+        };
+        self.connectors.clear();
+        for connector in words.as_chunks::<CONNECTOR_WORDS>().0 {
+            let Some(connector) = connector_of(connector) else {
+                return false;
+            };
+            self.connectors.push(connector);
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aim {
+    pub x: i32,
+    pub z: i32,
+    pub height: i32,
+    pub heading: i32,
+    pub anchor: i32,
+    pub reach: f64,
+    pub reach_behind: f64,
+    pub rise: i32,
+    pub target_placement: i32,
+    pub target: i32,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_layout::{LayoutPlugin, PluginRefusal};
+    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
+    use crate::track::{
+        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
+        NO_RUN, ODD_OUTLINE,
+    };
+    use brick_layout::connector_words::{encode, WordsError, CONNECTOR_WORDS_FORMAT};
+    use brick_layout::face::RecordFace;
+    use brick_layout::{
+        Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
+        Section, Shape, WorldView,
+    };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+    use brick_track::HEADINGS;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+
+    thread_local! {
+        static COUNTING: Cell<bool> = const { Cell::new(false) };
+        static ALLOCATED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn record_allocation(bytes: usize) {
+        let _ = COUNTING.try_with(|counting| {
+            if counting.get() {
+                let _ = ALLOCATED.try_with(|allocated| allocated.set(allocated.get() + bytes));
+            }
+        });
+    }
+
+    #[allow(unsafe_code)]
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc(layout)
+        }
+
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            record_allocation(layout.size());
+            System.alloc_zeroed(layout)
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            record_allocation(new_size);
+            System.realloc(ptr, layout, new_size)
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            System.dealloc(ptr, layout);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+    fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATED.with(|allocated| allocated.set(0));
+        COUNTING.with(|counting| counting.set(true));
+        let result = run();
+        COUNTING.with(|counting| counting.set(false));
+        (result, ALLOCATED.with(Cell::get))
+    }
 
     struct Keeps(Vec<(u64, Vec<u32>)>);
 
@@ -145,7 +826,7 @@ mod tests {
 
     impl LayoutPlugin for Keeps {
         fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
-            if words.first() == Some(&0) {
+            if words.get(1) == Some(&0) {
                 return Err(PluginRefusal(11));
             }
             self.0.push((part.0, words.to_vec()));
@@ -160,7 +841,29 @@ mod tests {
     fn keeping() -> State {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
         registry.add(Box::new(Keeps(Vec::new()))).unwrap();
-        State::new(Some(LayoutPlugins::new(registry.seal().unwrap())))
+        State::from_plugins(Some(LayoutPlugins::new(registry.seal().unwrap())))
+    }
+
+    fn record(holes: u32) -> Vec<u32> {
+        let faces: Vec<RecordFace> = (0..holes)
+            .map(|n| RecordFace {
+                connector: ConnectorId(n),
+                gender: Gender::Female,
+                axis: Axis::PosX,
+                origin: [n as i32 * 320, 0, 0],
+                shape: Shape {
+                    caps: 0,
+                    slide: true,
+                    group: None,
+                    sections: Box::new([Section {
+                        code: 0,
+                        size: 6.0,
+                        length: 16.0,
+                    }]),
+                },
+            })
+            .collect();
+        encode(&faces)
     }
 
     fn stage(state: &mut State, id: &str, words: &[u32]) {
@@ -178,17 +881,39 @@ mod tests {
         assert_eq!(&state.text[..5], b"keeps");
         assert_eq!(state.plugin_format(0), 2);
         assert_eq!(state.plugin_id(1), NO_SUCH_PLUGIN);
-        stage(&mut state, "keeps", &[4, 5, 6]);
-        assert_eq!(state.plugin_load(5, 7, 1, 3, 2), LOADED);
-        stage(&mut state, "keeps", &[0]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), REFUSED);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 1, two.len(), 2), LOADED);
+        assert_eq!(state.world.faces(part_key(7, 1)).map(<[_]>::len), Some(2));
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
         assert_eq!(state.detail(), 11);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 3), FORMAT_MISMATCH);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 3), FORMAT_MISMATCH);
         assert_eq!(state.detail(), 2);
-        stage(&mut state, "other", &[1]);
-        assert_eq!(state.plugin_load(5, 8, 0, 1, 2), UNKNOWN_PLUGIN);
-        assert_eq!(state.plugin_load(9, 8, 0, 1, 2), BAD_ID);
+        stage(&mut state, "other", &two);
+        assert_eq!(state.plugin_load(5, 8, 0, two.len(), 2), UNKNOWN_PLUGIN);
+        assert_eq!(state.plugin_load(9, 8, 0, two.len(), 2), BAD_ID);
+        stage(&mut state, "keeps", &[9, 9]);
+        assert_eq!(state.plugin_load(5, 8, 0, 2, 2), WORDS_REFUSED);
         assert_eq!(part_key(7, 1), PartKey((1 << 32) | 7));
+    }
+
+    #[test]
+    fn a_load_the_plugin_refuses_leaves_the_world_with_the_faces_it_had_before() {
+        let mut state = keeping();
+        let none = record(0);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 8, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(8, 0)), None);
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.plugin_load(5, 7, 0, two.len(), 2), LOADED);
+        let before = state.world.faces(part_key(7, 0)).map(<[_]>::to_vec);
+        stage(&mut state, "keeps", &none);
+        assert_eq!(state.plugin_load(5, 7, 0, none.len(), 2), REFUSED);
+        assert_eq!(state.world.faces(part_key(7, 0)).map(<[_]>::to_vec), before);
+        assert_eq!(before.map(|faces| faces.len()), Some(2));
     }
 
     #[test]
@@ -196,12 +921,916 @@ mod tests {
         let mut state = State::new(None);
         assert_eq!(state.plugins(), REGISTRY_BROKEN);
         assert_eq!(state.plugin_id(0), REGISTRY_BROKEN);
-        stage(&mut state, "keeps", &[1]);
-        assert_eq!(state.plugin_load(5, 0, 0, 1, 2), REGISTRY_BROKEN);
+        let one = record(1);
+        stage(&mut state, "keeps", &one);
+        assert_eq!(state.plugin_load(5, 0, 0, one.len(), 2), REGISTRY_BROKEN);
+        assert_eq!(
+            state.propose(Region {
+                min: [0; 3],
+                max: [0; 3]
+            }),
+            REGISTRY_BROKEN
+        );
+        assert_eq!(
+            state.propose_held(
+                1,
+                part_key(5, 0),
+                lattice_pose(0, 0, 0, 0),
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
+        assert_eq!(
+            state.count_held_poses(
+                1,
+                part_key(5, 0),
+                0,
+                Region {
+                    min: [0; 3],
+                    max: [0; 3]
+                }
+            ),
+            REGISTRY_BROKEN
+        );
+    }
+
+    struct EchoesHeld;
+
+    impl Described for EchoesHeld {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new("echoes-held"), 1)
+        }
+    }
+
+    impl LayoutPlugin for EchoesHeld {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for EchoesHeld {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            let Some((x, y, z)) = held.pose.origin_sixteenths() else {
+                return;
+            };
+            let last = held.faces.len() as u32 - 1;
+            out.completions.push(Completion::at(
+                held.part,
+                [x, y, z],
+                Orientation::from(held.pose.turn),
+                [
+                    (held.placement, held.faces[0].connector),
+                    (held.placement, ConnectorId(last)),
+                ],
+                [held.faces.len() as i32, 0, 0, 0],
+            ));
+        }
+    }
+
+    #[test]
+    fn hands_bridges_the_held_part_and_pose_and_writes_what_they_propose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(EchoesHeld)).unwrap();
+        let mut state = State::from_plugins(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        state.words(three.len());
+        state.words[..three.len()].copy_from_slice(&three);
+        let part = (6, 1);
+        assert_eq!(state.part_load(part.0, part.1, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        assert_eq!(
+            state.propose_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        assert_eq!(
+            &state.out[..PROPOSAL_HEADER_WORDS + COMPLETION_WORDS],
+            &[
+                1,
+                0,
+                part.0,
+                part.1,
+                40,
+                (-20i32) as u32,
+                3,
+                0,
+                u32::from(Orientation::from(QuarterTurn::R90).index()),
+                0,
+                0,
+                0,
+                9,
+                0,
+                9,
+                2,
+                3,
+                0,
+                0,
+                0
+            ]
+        );
+        assert_eq!(state.propose(near), 0);
+        assert_eq!(
+            state.propose_held(9, part_key(7, 0), lattice_pose(0, 0, 0, 0), near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.propose_held(9, part_key(part.0, part.1), lattice_pose(0, 0, 0, 4), near),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.count_held(
+                9,
+                part_key(part.0, part.1),
+                lattice_pose(40, -20, 3, 1),
+                near
+            ),
+            1
+        );
+        let poses = [0, 0, 0, 0, 20, 0, 1, 2, 40, (-20i32) as u32, 3, 3];
+        state.words(poses.len());
+        state.words[..poses.len()].copy_from_slice(&poses);
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
+            3
+        );
+        assert_eq!(&state.out[..3], &[1, 1, 1]);
+        assert_eq!(
+            state.count_held_poses(9, part_key(7, 0), 3, near),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), usize::MAX, near),
+            BAD_POSE
+        );
+        state.words[7] = 4;
+        assert_eq!(
+            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
+            BAD_POSE
+        );
+    }
+
+    #[test]
+    fn places_loaded_parts_and_writes_proposals_behind_a_two_word_header() {
+        let mut state = keeping();
+        let two = record(2);
+        state.words(two.len());
+        state.words[..two.len()].copy_from_slice(&two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place_part(1, part_key(5, 0), lattice_pose(0, 0, 0, 0)),
+            UNKNOWN_PART
+        );
+        assert_eq!(
+            state.place_part(1, part_key(4, 0), lattice_pose(0, 0, 0, 4)),
+            BAD_POSE
+        );
+        assert_eq!(
+            state.place_part(1, part_key(4, 0), lattice_pose(0, 0, 0, 1)),
+            LOADED
+        );
+        assert_eq!(
+            state.place_part(1, part_key(4, 0), lattice_pose(20, 0, 0, 0)),
+            PLACED_TWICE
+        );
+        assert_eq!(state.part_unload(4, 0), PART_PLACED);
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+        assert_eq!(&state.out[..2], &[0, 0]);
+        assert_eq!(state.unplace_part(1), LOADED);
+        assert_eq!(state.unplace_part(1), UNKNOWN_PLACEMENT);
+        assert_eq!(state.part_unload(4, 0), LOADED);
+        assert_eq!(state.part_unload(4, 0), UNKNOWN_PART);
+    }
+
+    fn stage_floats(state: &mut State, floats: &[f64]) {
+        state.floats(floats.len());
+        state.floats[..floats.len()].copy_from_slice(floats);
+    }
+
+    fn cube_floats(half: f64) -> Vec<f64> {
+        let corner = |index: usize| -> [f64; 3] {
+            [0, 1, 2].map(|axis| if index >> axis & 1 == 1 { half } else { -half })
+        };
+        let mut floats = vec![-half, -half, -half, half, half, half];
+        for corners in [
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [3, 7, 5],
+        ] {
+            for index in corners {
+                floats.extend(corner(index));
+            }
+        }
+        floats
+    }
+
+    fn pair(x: f64) -> Vec<f64> {
+        let mut floats = vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        floats.extend([1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        floats
+    }
+
+    #[test]
+    fn loads_staged_part_solids_and_answers_whether_a_staged_pair_of_poses_crosses() {
+        let mut state = State::new(None);
+        stage_floats(&mut state, &pair(0.0));
+        assert_eq!(state.solids_cross(0, 1), NOT_LOADED);
+        stage(&mut state, "", &[]);
+        stage_floats(&mut state, &[0.3, 0.9, 0.3, -0.4, 0.8, 0.4, 0.4, 0.7, -0.6]);
+        assert_eq!(state.solids_reset(0), LOADED);
+        stage_floats(&mut state, &cube_floats(10.0));
+        assert_eq!(state.part_solid(4, 12, 12, 0), LOADED);
+        stage_floats(&mut state, &pair(15.0));
+        assert_eq!(state.solids_cross(4, 7), NOT_LOADED);
+        assert_eq!(state.detail(), 7);
+        stage_floats(&mut state, &cube_floats(10.0));
+        assert_eq!(state.part_solid(7, 12, 12, 0), LOADED);
+        stage_floats(&mut state, &pair(15.0));
+        assert_eq!(state.solids_cross(4, 7), CROSSES);
+        stage_floats(&mut state, &pair(25.0));
+        assert_eq!(state.solids_cross(7, 4), CLEAR);
+        assert_eq!(state.part_solid(5, 12, 13, 0), BAD_ID);
+        assert_eq!(state.part_solid(5, 400, 12, 0), BAD_ID);
+        assert_eq!(state.part_solid(5, usize::MAX, 12, 0), BAD_ID);
+        stage(&mut state, "", &[]);
+        assert_eq!(state.solids_reset(1), BAD_ID);
     }
 
     #[test]
     fn seals_the_lug_layout_profile_for_the_layout_module() {
         assert!(lug_engine::layout_plugins().is_ok());
+    }
+
+    #[test]
+    fn refuses_a_header_counting_more_groups_than_its_words_hold_without_reserving_and_keeps_loading(
+    ) {
+        let mut state = keeping();
+        for groups in [0x1000_0000, u32::MAX] {
+            let hostile = [CONNECTOR_WORDS_FORMAT, 0, 0, groups];
+            stage(&mut state, "keeps", &hostile);
+            let (status, bytes) = bytes_allocated_by(|| state.part_load(4, 0, hostile.len()));
+            assert_eq!(
+                (status, state.detail(), bytes),
+                (WORDS_REFUSED, WordsError::Truncated.code(), 0),
+                "{groups} groups"
+            );
+        }
+        let two = record(2);
+        stage(&mut state, "keeps", &two);
+        assert_eq!(state.part_load(4, 0, two.len()), 2);
+        assert_eq!(
+            state.place_part(1, part_key(4, 0), lattice_pose(0, 0, 0, 0)),
+            LOADED
+        );
+        assert_eq!(
+            state.propose(Region {
+                min: [-640; 3],
+                max: [640; 3]
+            }),
+            0
+        );
+    }
+
+    #[test]
+    fn refuses_stud_lattice_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(4) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        for (classes, pairs, ranges) in [
+            (usize::MAX - 1, 1, 0),
+            (0, usize::MAX / 2 + 1, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (usize::MAX, 0, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.lattice_classes(finder, classes, pairs, ranges));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{classes} classes, {pairs} pairs, {ranges} ranges"
+            );
+        }
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+    }
+
+    const SPARSE_PIN: u32 = 0;
+    const SPARSE_HOLE: u32 = 1;
+    const SPARSE_OTHER_HOLE: u32 = 2;
+    const SPARSE_POS_X: u32 = 0;
+    const SPARSE_NEG_X: u32 = 1;
+    const PIN_AND_HOLE_CLASSES: [u32; 12] =
+        [0, 1, 2, SPARSE_HOLE, SPARSE_PIN, 0, 1, 2, 0, 0, 160, 160];
+    const PIN_AND_TWO_HOLE_CLASSES: [u32; 21] = [
+        0,
+        2,
+        3,
+        4,
+        SPARSE_HOLE,
+        SPARSE_OTHER_HOLE,
+        SPARSE_PIN,
+        SPARSE_PIN,
+        0,
+        1,
+        2,
+        3,
+        4,
+        0,
+        0,
+        0,
+        0,
+        160,
+        160,
+        160,
+        160,
+    ];
+    const WARM_COUNTS: usize = 8;
+    const REPEATED_COUNTS: usize = 100;
+
+    fn staged(state: &mut State, words: &[u32]) {
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(words);
+    }
+
+    fn sparse_connector(x: u32, z: u32, axis: u32, class: u32, instance: u32) -> [u32; 8] {
+        [x, 64, z, axis, class, 0, instance, 0]
+    }
+
+    fn load_sparse(
+        state: &mut State,
+        finder: u32,
+        part: PartKey,
+        connectors: &[[u32; 8]],
+        instance_start: &[u32],
+        transient: bool,
+    ) {
+        let words: Vec<u32> = connectors
+            .iter()
+            .flatten()
+            .chain(instance_start)
+            .copied()
+            .collect();
+        staged(state, &words);
+        let load = crate::sparse::Load {
+            part,
+            count: connectors.len(),
+            instances: instance_start.len() - 1,
+            transient,
+        };
+        assert_eq!(state.sparse_load(finder, load), 0);
+    }
+
+    #[test]
+    fn counts_a_transient_held_model_again_and_again_without_allocating_and_rebuilds_it_once_when_the_class_table_grows(
+    ) {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        staged(&mut state, &PIN_AND_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 2, 2, 2), 0);
+        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        let pin_connectors = [
+            sparse_connector(0, 0, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(0, 320, SPARSE_POS_X, SPARSE_PIN, 0),
+            sparse_connector(160, 640, SPARSE_POS_X, SPARSE_PIN, 1),
+        ];
+        let hole_connectors = [
+            sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_HOLE, 0),
+            sparse_connector(0, 320, SPARSE_NEG_X, SPARSE_HOLE, 0),
+        ];
+        load_sparse(&mut state, finder, holes, &hole_connectors, &[0, 2], false);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let holes_at = crate::sparse::sparse_pose(10, 0, 0, 0);
+        assert_eq!(state.sparse_place(finder, holes, holes_at, 7, true), 0);
+        let pins_at = crate::sparse::sparse_pose(5, 0, 0, 0);
+        let counted = |state: &mut State, times: usize| {
+            bytes_allocated_by(|| {
+                let mut seen = (i32::MAX, i32::MIN);
+                for _ in 0..times {
+                    let count = state.sparse_count(finder, pins, pins_at);
+                    seen = (seen.0.min(count), seen.1.max(count));
+                }
+                seen
+            })
+        };
+
+        counted(&mut state, WARM_COUNTS);
+        let repeated = counted(&mut state, REPEATED_COUNTS);
+        staged(&mut state, &PIN_AND_TWO_HOLE_CLASSES);
+        assert_eq!(state.sparse_classes(finder, 3, 4, 4), 0);
+        let after_growing = counted(&mut state, 1);
+        let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
+        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        let (_, one_build) = counted(&mut state, 1);
+
+        assert!(one_build > 0);
+        assert_eq!(
+            (repeated, after_growing, repeated_after_growing),
+            (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
+        );
+    }
+
+    #[test]
+    fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let finder = state.sparse_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |count, instances| crate::sparse::Load {
+            part: part_key(3, 0),
+            count,
+            instances,
+            transient: false,
+        };
+        for (count, instances) in [
+            (usize::MAX / 2 + 1, 0),
+            (0, usize::MAX),
+            (1, usize::MAX - 1),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.sparse_load(finder, load(count, instances)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{count} connectors, {instances} instances"
+            );
+        }
+        assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+    }
+
+    #[test]
+    fn refuses_a_rest_pose_past_the_reach_with_the_shared_pose_out_of_reach_code() {
+        let mut state = State::new(None);
+        let index = state.rest_new() as u32;
+        let part = part_key(5, 0);
+        let plate = [0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128];
+        state.words(plate.len());
+        state.words[..plate.len()].copy_from_slice(&plate);
+        assert_eq!(state.rest_load(index, part, 1, 1), 0);
+        let far = 1 << 30;
+        let at = |x, y_plates| crate::lattice::At::of(part, x, 0, y_plates, 0);
+        assert_eq!(state.rest_insert(index, 1, at(far, 0)), POSE_OUT_OF_REACH);
+        assert_eq!(state.rest_insert(index, 1, at(0, 0)), 0);
+        assert_eq!(state.rest_query(index, at(far, 1), -1), POSE_OUT_OF_REACH);
+        assert_eq!(
+            state.rest_levels(index, at(far, 1), 1, 4, -1),
+            POSE_OUT_OF_REACH
+        );
+        assert_eq!(state.rest_query(index, at(0, 1), -1), 1);
+    }
+
+    #[test]
+    fn refuses_volume_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        state.words(1);
+        state.words[0] = 0;
+        let load = |cells, groups, entries| crate::volumes::LoadVolumes {
+            key: 3,
+            cells,
+            groups,
+            entries,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        for (cells, groups, entries) in [
+            (usize::MAX / 2 + 1, 0, 0),
+            (0, usize::MAX, 0),
+            (0, 0, usize::MAX / 2 + 1),
+            (1, usize::MAX - 5, 0),
+        ] {
+            let (status, bytes) =
+                bytes_allocated_by(|| state.volumes_load(world, load(cells, groups, entries)));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{cells} cells, {groups} groups, {entries} entries"
+            );
+        }
+        for (withheld, zones) in [(usize::MAX, 1), (0, usize::MAX / 2 + 1)] {
+            let (status, bytes) = bytes_allocated_by(|| state.volumes_exemptions(withheld, zones));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{withheld} withheld, {zones} zones"
+            );
+        }
+        assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
+        assert_eq!(state.volumes_exemptions(1, 0), 0);
+    }
+
+    #[test]
+    fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let floor_and_plate_up = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor_and_plate_up.len());
+        state.words[..floor_and_plate_up.len()].copy_from_slice(&floor_and_plate_up);
+        let load = crate::volumes::LoadVolumes {
+            key: 3,
+            cells: 2,
+            groups: 1,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(state.volumes_load(world, load), 0);
+        let mut standing_cell = |table_ldu: i32, from: usize| {
+            let held = crate::volumes::volume_pose(0, 0, 0, 0)
+                .map(|pose| crate::volumes::Held { key: 3, pose });
+            state.volumes_standing_cell(world, held, -1, table_ldu, from)
+        };
+        assert_eq!(standing_cell(0, 0), 0);
+        assert_eq!(standing_cell(0, 1), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(standing_cell(8, 1), 1);
+        assert_eq!(standing_cell(8, 2), brick_layout::volume::NO_OVERLAP);
+        assert_eq!(
+            standing_cell(8, usize::MAX),
+            brick_layout::volume::NO_OVERLAP
+        );
+    }
+
+    #[test]
+    fn refuses_a_stud_lattice_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets()
+    {
+        let mut state = State::new(None);
+        let finder = state.lattice_new(1) as u32;
+        state.words(3);
+        state.words[..3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(state.lattice_classes(finder, 1, 0, 0), 0);
+        let past_the_table = 0x0fff_ffff;
+        let stud = [0, 128, 0, u32::from(Axis::PosY.code()), 0, past_the_table];
+        state.words(stud.len());
+        state.words[..stud.len()].copy_from_slice(&stud);
+        let part = part_key(9, 0);
+        assert_eq!(
+            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
+        );
+        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
+        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        state.words[5] = 0;
+        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
+        assert_eq!(state.lattice_insert(finder, 1, at), 0);
+    }
+
+    const REPEATED_JOINS: u32 = 40;
+
+    struct Repeats(&'static str);
+
+    impl Described for Repeats {
+        fn descriptor(&self) -> Descriptor {
+            Descriptor::new(PluginId::new(self.0), 1)
+        }
+    }
+
+    impl LayoutPlugin for Repeats {
+        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+            Ok(())
+        }
+
+        fn unload(&mut self, _part: PartKey) {}
+
+        fn bridge(&self) -> Option<&dyn Bridge> {
+            Some(self)
+        }
+    }
+
+    impl Bridge for Repeats {
+        fn propose(
+            &self,
+            world: &WorldView<'_>,
+            _near: Region,
+            out: &mut Proposals,
+            _probes: &mut Probes,
+        ) {
+            let Some(held) = world.held else {
+                return;
+            };
+            for face in held.posed() {
+                for other in 0..REPEATED_JOINS {
+                    out.completions.push(Completion::at(
+                        held.part,
+                        face.origin,
+                        Orientation::from(held.pose.turn),
+                        [
+                            (face.placement, face.connector),
+                            (PlacementId(0), ConnectorId(other)),
+                        ],
+                        [0; 4],
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call_or_per_pose() {
+        let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
+        registry.add(Box::new(Repeats("repeats"))).unwrap();
+        registry.add(Box::new(Repeats("repeats-too"))).unwrap();
+        let mut state = State::from_plugins(Some(LayoutPlugins::new(registry.seal().unwrap())));
+        let three = record(3);
+        stage(&mut state, "repeats", &three);
+        let part = part_key(6, 0);
+        assert_eq!(state.part_load(6, 0, three.len()), 3);
+        let near = Region {
+            min: [-640; 3],
+            max: [640; 3],
+        };
+        let pose = lattice_pose(40, -20, 3, 1);
+        let proposed = state.propose_held(9, part, pose, near);
+        assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
+        let poses: Vec<u32> = (0..8u32).flat_map(|k| [20 * k, 0, k, k % 4]).collect();
+        stage(&mut state, "repeats", &poses);
+        let batch = poses.len() / POSE_WORDS;
+        assert_eq!(state.count_held(9, part, pose, near), proposed);
+        assert_eq!(state.count_held_poses(9, part, batch, near), batch as i32);
+
+        let (answers, bytes) = bytes_allocated_by(|| {
+            let mut answers = [i32::MAX, i32::MIN];
+            for _ in 0..50 {
+                let one = state.count_held(9, part, pose, near);
+                let many = state.count_held_poses(9, part, batch, near);
+                answers = [answers[0].min(one.min(many)), answers[1].max(one.max(many))];
+            }
+            answers
+        });
+        assert_eq!((answers, bytes), ([batch as i32, proposed], 0));
+        assert!(state.out[..batch]
+            .iter()
+            .all(|&count| count == proposed as u32));
+    }
+
+    fn stage_text(state: &mut State, text: &str) -> usize {
+        state.text(text.len());
+        state.text[..text.len()].copy_from_slice(text.as_bytes());
+        text.len()
+    }
+
+    fn stage_connectors(state: &mut State, connectors: &[[i32; CONNECTOR_WORDS]]) -> usize {
+        let words: Vec<u32> = connectors.iter().flatten().map(|&w| w as u32).collect();
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(&words);
+        connectors.len()
+    }
+
+    #[test]
+    fn places_holds_and_snaps_through_staged_words_and_writes_each_candidate_in_its_word_layout() {
+        let mut state =
+            State::from_plugins(lug_engine::layout_plugins().ok().map(LayoutPlugins::new));
+        let end = stage_text(&mut state, "track.end");
+        let kind = state.kind(end);
+        assert!(kind >= 0);
+        let missing = stage_text(&mut state, "track.rail");
+        assert_eq!(state.kind(missing), UNKNOWN_KIND);
+        let track = stage_text(&mut state, "track");
+        let lattice = state.lattice(track);
+        assert!(lattice >= 0);
+        let stud = 320;
+        let laid = [kind, 0, 1, 0, 0, 0, 0, 0, 40 * stud, -40 * stud, 0, 0];
+        let count = stage_connectors(&mut state, &[laid]);
+        assert_eq!(state.place(3, count), LOADED);
+        assert_eq!(state.place(3, count), PLACED);
+        let held = [kind, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let count = stage_connectors(&mut state, &[held]);
+        assert_eq!(state.hold(lattice as u32, count), LOADED);
+        assert_eq!(state.hold(999, count), UNKNOWN_LATTICE);
+        assert_eq!(state.hold(lattice as u32, count), LOADED);
+
+        let aim = Aim {
+            x: 0,
+            z: 0,
+            height: 0,
+            heading: 0,
+            anchor: 0,
+            reach: 1e9,
+            reach_behind: 1e9,
+            rise: i32::MAX,
+            target_placement: NO_TARGET,
+            target: NO_TARGET,
+        };
+        assert_eq!(state.snap(&aim), 1);
+        let words = &state.candidates[..CANDIDATE_WORDS];
+        assert_eq!(&words[..4], [0, 3, 0, 1]);
+        assert_eq!(&words[5..7], [1, 0]);
+        assert_eq!(&words[7..], [0, 0, 0, 0, 40 * stud, -40 * stud, 0, 0]);
+
+        assert_eq!(state.unplace(3), LOADED);
+        assert_eq!(state.unplace(3), NOT_PLACED);
+        assert_eq!(state.snap(&aim), 0);
+        assert_eq!(state.release(), LOADED);
+        assert_eq!(state.clear(), LOADED);
+        assert_eq!(state.place(1, 2), BAD_ID);
+    }
+
+    const STAGED_FRAMES: usize = 4096;
+
+    fn begin_on(kit: i32, clearance: i32, studless_tops: i32, words: usize) -> Begin {
+        Begin {
+            kit: kit as u32,
+            clearance: clearance as u32,
+            studless_tops: studless_tops as u32,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: -1,
+            goal_owner: -1,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_track_staging_counting_more_frames_or_runs_than_it_holds_without_reserving_and_keeps_beginning(
+    ) {
+        let mut state = State::new(None);
+        let lengths = STAGED_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.floats(KIT_HEADER_FLOATS.max(ENDS_FLOATS));
+        let (status, bytes) =
+            bytes_allocated_by(|| state.track_kit_new(STAGED_FRAMES, KIT_HEADER_FLOATS));
+        assert_eq!(
+            (status, bytes),
+            (BAD_TRACK_STAGING, 0),
+            "frames past the floats"
+        );
+        let kit = state.track_kit_new(0, KIT_HEADER_FLOATS);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        for runs in [0x1000_0000, u32::MAX] {
+            let staged = [NO_RUN, runs];
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let (status, bytes) = bytes_allocated_by(|| {
+                state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()))
+            });
+            assert_eq!((status, bytes), (BAD_TRACK_STAGING, 0), "{runs} runs");
+        }
+        let no_runs = [NO_RUN, 0];
+        state.words[..no_runs.len()].copy_from_slice(&no_runs);
+        assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;
+
+    fn piece_staged_in(words: usize) -> Insert {
+        Insert {
+            owner: 0,
+            piece: 0,
+            instance: 0,
+            frame: 0,
+            y_plates: 0,
+            words,
+        }
+    }
+
+    #[test]
+    fn refuses_network_staging_counting_more_ends_than_it_holds_without_reserving_and_keeps_staging(
+    ) {
+        let mut state = State::new(None);
+        let staged = PIECE_POSES_WORDS + 1;
+        state.words(staged);
+        for ends in [0x0100_0000, u32::MAX] {
+            state.words[..PIECE_POSES_WORDS].fill(0);
+            state.words[PIECE_POSES_WORDS] = ends;
+            let (status, bytes) =
+                bytes_allocated_by(|| state.network_insert(piece_staged_in(staged)));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a piece counting {ends} ends"
+            );
+            state.words[0] = ends;
+            let (status, bytes) = bytes_allocated_by(|| state.network_hold(1));
+            assert_eq!(
+                (status, bytes),
+                (BAD_NETWORK_STAGING, 0),
+                "a held part counting {ends} ends"
+            );
+        }
+        state.words[..staged].fill(0);
+        assert_eq!(state.network_insert(piece_staged_in(staged)), 0);
+        assert_eq!(state.network_hold(1), 0);
+    }
+
+    const KIT_FRAMES: usize = 1;
+    const SQUARE: [f64; 8] = [0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0];
+
+    fn stage_kit(state: &mut State, first_outline: usize) -> usize {
+        let lengths = KIT_FRAMES * HEADINGS;
+        state.words(lengths);
+        state.words[..lengths].fill(0);
+        state.words[0] = first_outline as u32;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        state.floats(floats);
+        state.floats[..floats].fill(0.0);
+        floats
+    }
+
+    #[test]
+    fn refuses_a_staged_run_naming_a_frame_the_kit_lacks_and_keeps_beginning_runs_within_it() {
+        let mut state = State::new(None);
+        let floats = stage_kit(&mut state, 0);
+        let kit = state.track_kit_new(KIT_FRAMES, floats);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        let lacked = KIT_FRAMES as u32;
+        let stagings: [(&str, Vec<u32>, bool); 3] = [
+            ("the algebraic run", vec![1, lacked, 0], false),
+            ("a run within the turns", vec![NO_RUN, 1, 1, lacked], false),
+            ("runs within the kit", vec![1, 0, 1, 1, 0], true),
+        ];
+        state.floats(ENDS_FLOATS);
+        for (named_by, staged, accepted) in stagings {
+            state.words(staged.len());
+            state.words[..staged.len()].copy_from_slice(&staged);
+            let status = state.closure_begin(begin_on(kit, clearance, studless_tops, staged.len()));
+            assert_eq!(
+                (named_by, status >= 0, status.min(0)),
+                (
+                    named_by,
+                    accepted,
+                    if accepted { 0 } else { FRAME_NOT_IN_KIT }
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_clearance_outline_or_float_count_of_odd_length_and_keeps_the_outlines_it_had() {
+        let mut state = State::new(None);
+        let clearance = state.clearance_new() as u32;
+        state.floats(SQUARE.len() + 1);
+        state.floats[..SQUARE.len()].copy_from_slice(&SQUARE);
+        state.words(1);
+        let whole = SQUARE.len();
+        for (length, floats) in [
+            (whole - 1, whole - 1),
+            (whole - 1, whole),
+            (whole, whole + 1),
+        ] {
+            state.words[0] = length as u32;
+            assert_eq!(
+                (
+                    state.clearance_add(clearance, 1, floats),
+                    state.clearance_count(clearance)
+                ),
+                (ODD_OUTLINE, 0),
+                "an outline of {length} floats in {floats}"
+            );
+        }
+        state.words[0] = whole as u32;
+        assert_eq!(state.clearance_add(clearance, 1, whole), 1);
+    }
+
+    #[test]
+    fn refuses_a_kit_staging_an_outline_of_odd_length_and_keeps_making_kits() {
+        let mut state = State::new(None);
+        let odd = stage_kit(&mut state, SQUARE.len() - 1);
+        assert_eq!(state.track_kit_new(KIT_FRAMES, odd), ODD_OUTLINE);
+        let even = stage_kit(&mut state, SQUARE.len());
+        assert!(state.track_kit_new(KIT_FRAMES, even) >= 0);
     }
 }

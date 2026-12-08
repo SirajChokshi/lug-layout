@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 
-use brick_compile::cover::CoverShard;
 use brick_compile::vehicle::RailHeadBand;
-use brick_compile::Lod;
+use brick_ldraw::Lod;
+use brick_solid::cover::CoverShard;
 use serde::Deserialize;
 
 pub type Range = (usize, usize);
@@ -99,6 +99,8 @@ pub enum Operation {
         omr_authoring_identification: bool,
         #[serde(default)]
         glyph: bool,
+        #[serde(default)]
+        seat_offset: Option<[f64; 2]>,
     },
 }
 

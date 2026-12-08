@@ -368,6 +368,29 @@ function overlapsOutside(
 }
 
 const NO_IDS: ArrayLike<number> = [];
+const INITIAL_SKIPS = 16;
+
+export class ObstacleSkips {
+  ids = new Int32Array(INITIAL_SKIPS);
+  length = 0;
+
+  clear(): void {
+    this.length = 0;
+  }
+
+  push(id: number): void {
+    if (this.length === this.ids.length) {
+      const wider = new Int32Array(this.ids.length * 2);
+      wider.set(this.ids);
+      this.ids = wider;
+    }
+    this.ids[this.length++] = id;
+  }
+
+  pushAll(ids: ArrayLike<number>): void {
+    for (let i = 0; i < ids.length; i++) this.push(ids[i] ?? NO_OBSTACLE);
+  }
+}
 
 export class TrackClearance {
   private readonly outlines: Float64Array[] = [];
@@ -380,18 +403,33 @@ export class TrackClearance {
   private visit = new Uint32Array(64);
   private generation = 0;
   private readonly pointBox = new Float64Array(OUTLINE_BOX_FLOATS);
+  private readonly covering: number[] = [];
   private cellX0 = 0;
   private cellZ0 = 0;
   private cellX1 = -1;
   private cellZ1 = -1;
   private placedPiece = new Float64Array(0);
   private beyondPiece = new Float64Array(0);
+  private unchangedSinceTaken = 0;
 
   get count(): number {
     return this.outlines.length;
   }
 
+  outlineAt(id: number): Float64Array {
+    const outline = this.outlines[id];
+    if (!outline) throw new RangeError(`no outline ${id} in a clearance of ${this.count}`);
+    return outline;
+  }
+
+  takeUnchangedPrefix(): number {
+    const kept = Math.min(this.unchangedSinceTaken, this.outlines.length);
+    this.unchangedSinceTaken = this.outlines.length;
+    return kept;
+  }
+
   truncate(count: number): void {
+    this.unchangedSinceTaken = Math.min(this.unchangedSinceTaken, count);
     for (let id = this.outlines.length - 1; id >= count; id--) {
       this.cellRange(this.boxes, id * OUTLINE_BOX_FLOATS, 0, 0);
       for (let cx = this.cellX0; cx <= this.cellX1; cx++) {
@@ -445,10 +483,20 @@ export class TrackClearance {
     return this.add(Float64Array.of(minX, minZ, maxX, minZ, maxX, maxZ, minX, maxZ));
   }
 
-  pieceBlocker(outline: Float64Array, placement: Pose16, exceptA: number, exceptB: number): number {
+  pieceBlocker(
+    outline: Float64Array,
+    placement: Pose16,
+    exceptA: number,
+    exceptB: number,
+    skipped: ArrayLike<number> = NO_IDS,
+    skippedCount = skipped.length,
+  ): number {
     const placed = placedOutline(outline, placement);
     outlineBox(placed, this.pieceBox, 0);
-    return this.blocker(placed, this.pieceBox, 0, 0, 0, exceptA, exceptB);
+    const pair = this.joinedPair;
+    pair[0] = exceptA;
+    pair[1] = exceptB;
+    return this.firstOverlap(placed, this.pieceBox, 0, 0, 0, this, pair, skipped, skippedCount);
   }
 
   blocker(
@@ -459,11 +507,13 @@ export class TrackClearance {
     z: number,
     exceptA: number,
     exceptB: number,
+    skipped: ArrayLike<number> = NO_IDS,
+    skippedCount = skipped.length,
   ): number {
     const pair = this.joinedPair;
     pair[0] = exceptA;
     pair[1] = exceptB;
-    return this.firstOverlap(outline, box, boxAt, x, z, this, pair, NO_IDS);
+    return this.firstOverlap(outline, box, boxAt, x, z, this, pair, skipped, skippedCount);
   }
 
   blockerExcept(
@@ -473,8 +523,9 @@ export class TrackClearance {
     z: number,
     except: ArrayLike<number>,
     skipped: ArrayLike<number> = NO_IDS,
+    skippedCount = skipped.length,
   ): number {
-    return this.firstOverlap(outline, box, 0, x, z, this, except, skipped);
+    return this.firstOverlap(outline, box, 0, x, z, this, except, skipped, skippedCount);
   }
 
   blockerBesideJoins(
@@ -490,7 +541,7 @@ export class TrackClearance {
     const pair = this.joinedPair;
     pair[0] = exceptA;
     pair[1] = exceptB;
-    return this.firstOverlap(outline, box, boxAt, x, z, joinedIn, pair, NO_IDS);
+    return this.firstOverlap(outline, box, boxAt, x, z, joinedIn, pair, NO_IDS, 0);
   }
 
   private nextGeneration(): number {
@@ -502,8 +553,8 @@ export class TrackClearance {
     return this.generation;
   }
 
-  private markVisited(ids: ArrayLike<number>, generation: number): void {
-    for (let i = 0; i < ids.length; i++) {
+  private markVisited(ids: ArrayLike<number>, count: number, generation: number): void {
+    for (let i = 0; i < count; i++) {
       const id = ids[i] ?? NO_OBSTACLE;
       if (id >= 0 && id < this.outlines.length) this.visit[id] = generation;
     }
@@ -518,10 +569,11 @@ export class TrackClearance {
     joinedIn: TrackClearance,
     joined: ArrayLike<number>,
     skipped: ArrayLike<number>,
+    skippedCount: number,
   ): number {
     const generation = this.nextGeneration();
-    if (joinedIn === this) this.markVisited(joined, generation);
-    this.markVisited(skipped, generation);
+    if (joinedIn === this) this.markVisited(joined, joined.length, generation);
+    this.markVisited(skipped, skippedCount, generation);
     let found = NO_OBSTACLE;
     this.cellRange(box, boxAt, x, z);
     const { cellX0, cellZ0, cellX1, cellZ1 } = this;
@@ -581,6 +633,12 @@ export class TrackClearance {
   }
 
   covers(x: number, z: number): boolean {
+    this.coveringIds(x, z, this.covering);
+    return this.covering.length > 0;
+  }
+
+  coveringIds(x: number, z: number, out: number[]): void {
+    out.length = 0;
     const box = this.pointBox;
     box[0] = x;
     box[1] = z;
@@ -592,12 +650,12 @@ export class TrackClearance {
         const members = this.cells.get(cx)?.get(cz);
         if (!members) continue;
         for (let m = 0; m < members.length; m++) {
-          const outline = this.outlines[members[m] ?? NO_OBSTACLE];
-          if (outline && outlineContains(outline, x, z)) return true;
+          const id = members[m] ?? NO_OBSTACLE;
+          const outline = this.outlines[id];
+          if (outline && outlineContains(outline, x, z) && !out.includes(id)) out.push(id);
         }
       }
     }
-    return false;
   }
 
   private membersAt(cx: number, cz: number): number[] {
