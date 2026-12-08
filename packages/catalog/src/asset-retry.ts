@@ -1,8 +1,9 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 
-const ATTEMPTS = 6;
 const FIRST_WAIT_MS = 1_000;
-const ALL_WAITS_MS = FIRST_WAIT_MS * (2 ** (ATTEMPTS - 1) - 1);
+const LONGEST_WAIT_MS = 2_000;
+const ALL_WAITS_MS = 31_000;
+const WHOLE_SCHEDULE = Number.POSITIVE_INFINITY;
 const TOO_MANY_REQUESTS = 429;
 const SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1_000;
@@ -46,8 +47,8 @@ class RetryBackoff {
   }
 
   private next(retryAfter: number | null): number | null {
-    if (this.retries + 1 >= ATTEMPTS) return null;
-    const waitMs = Math.max(FIRST_WAIT_MS * 2 ** this.retries, retryAfter ?? 0);
+    const scheduledMs = Math.min(FIRST_WAIT_MS * 2 ** this.retries, LONGEST_WAIT_MS);
+    const waitMs = Math.max(scheduledMs, retryAfter ?? 0);
     if (this.waitedMs + waitMs > ALL_WAITS_MS) return null;
     this.retries += 1;
     this.waitedMs += waitMs;
@@ -56,7 +57,7 @@ class RetryBackoff {
 }
 
 export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
-  const backoff = new RetryBackoff(ATTEMPTS - 1);
+  const backoff = new RetryBackoff(WHOLE_SCHEDULE);
   for (;;) {
     try {
       return await attempt();
@@ -70,7 +71,7 @@ export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
 
 export function retryingFetch(
   fetchUrl: (url: string) => Promise<Response>,
-  networkRetries: number = ATTEMPTS - 1,
+  networkRetries: number = WHOLE_SCHEDULE,
 ): (url: string) => Promise<Response> {
   return async (url) => {
     const backoff = new RetryBackoff(networkRetries);
