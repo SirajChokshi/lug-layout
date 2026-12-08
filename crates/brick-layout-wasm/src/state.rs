@@ -9,8 +9,8 @@ use brick_layout::solid_contact::{
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HeldPart, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
-    Proposals, QuarterTurn, Region, SnapQuery, SolidTable, StudSolid, World, WorldError,
-    CANDIDATES,
+    Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
+    WorldError, CANDIDATES,
 };
 
 pub const PROTOCOL: u32 = 12;
@@ -115,6 +115,46 @@ fn connector_of(words: &[u32; CONNECTOR_WORDS]) -> Option<Connector> {
         group: words[1],
         frame: Pose::new(position, signed(words[2]), signed(words[3])),
     })
+}
+
+fn staging_refusal(detail: &mut u32, error: StagingError) -> i32 {
+    if error == StagingError::Unstaged {
+        return BAD_ID;
+    }
+    *detail = error.code();
+    FACES_REFUSED
+}
+
+fn plugin_refusal(detail: &mut u32, error: PluginLoadError) -> i32 {
+    match error {
+        PluginLoadError::Unknown => UNKNOWN_PLUGIN,
+        PluginLoadError::Format { speaks } => {
+            *detail = speaks;
+            FORMAT_MISMATCH
+        }
+        PluginLoadError::Refused(refusal) => {
+            *detail = refusal.0;
+            REFUSED
+        }
+    }
+}
+
+fn load_into_every_plugin(
+    layout: &mut Layout,
+    part: PartKey,
+    record: &[RecordFace],
+) -> Result<(), PluginLoadError> {
+    let plugins = layout.plugins_mut();
+    for index in 0..plugins.len() {
+        let Some(descriptor) = plugins.descriptor(index) else {
+            continue;
+        };
+        if let Err(error) = plugins.load(descriptor.id.as_str(), descriptor.format, part, record) {
+            unload_from_every_plugin(layout, part);
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 fn unload_from_every_plugin(layout: &mut Layout, part: PartKey) {
@@ -280,14 +320,6 @@ impl State {
         }
     }
 
-    fn staging_refusal(&mut self, error: StagingError) -> i32 {
-        if error == StagingError::Unstaged {
-            return BAD_ID;
-        }
-        self.detail = error.code();
-        FACES_REFUSED
-    }
-
     pub fn shapes_load(
         &mut self,
         first: u32,
@@ -309,58 +341,31 @@ impl State {
         };
         match self.shapes.extend(&staged) {
             Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
-            Err(error) => self.staging_refusal(error),
+            Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
 
     pub fn part_load(&mut self, part_low: u32, part_high: u32, faces: usize) -> i32 {
-        if self.layout.is_none() {
+        let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
-        }
+        };
         let part = part_key(part_low, part_high);
         if self.world.faces(part).is_some() {
             return PART_LOADED;
         }
         let record = match self.shapes.faces(&self.words, faces) {
             Ok(record) => record,
-            Err(error) => return self.staging_refusal(error),
+            Err(error) => return staging_refusal(&mut self.detail, error),
         };
         let loaded = match self.world.load_part(part, &record) {
             Ok(loaded) => loaded,
             Err(error) => return Self::world_refusal(error),
         };
-        let Some(layout) = &mut self.layout else {
-            return REGISTRY_BROKEN;
-        };
-        let plugins = layout.plugins_mut();
-        let mut refused = None;
-        for index in 0..plugins.len() {
-            let Some(descriptor) = plugins.descriptor(index) else {
-                continue;
-            };
-            if let Err(error) =
-                plugins.load(descriptor.id.as_str(), descriptor.format, part, &record)
-            {
-                refused = Some(error);
-                break;
-            }
+        if let Err(error) = load_into_every_plugin(layout, part, &record) {
+            self.world.unload_part(part);
+            return plugin_refusal(&mut self.detail, error);
         }
-        let Some(error) = refused else {
-            return i32::try_from(loaded).unwrap_or(i32::MAX);
-        };
-        unload_from_every_plugin(layout, part);
-        self.world.unload_part(part);
-        match error {
-            PluginLoadError::Unknown => UNKNOWN_PLUGIN,
-            PluginLoadError::Format { speaks } => {
-                self.detail = speaks;
-                FORMAT_MISMATCH
-            }
-            PluginLoadError::Refused(refusal) => {
-                self.detail = refusal.0;
-                REFUSED
-            }
-        }
+        i32::try_from(loaded).unwrap_or(i32::MAX)
     }
 
     pub fn part_unload(&mut self, part_low: u32, part_high: u32) -> i32 {
