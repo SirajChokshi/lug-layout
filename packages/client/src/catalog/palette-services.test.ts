@@ -76,6 +76,7 @@ import type {
   BlueBrickPartTarget,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
@@ -467,6 +468,11 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async importPiece(name: string, bytes: Uint8Array): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async studioSource(): Promise<StudioSource> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -504,6 +510,11 @@ class CountingImporter implements IModelImporter {
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
     return this.importer.importStudio(name, bytes);
+  }
+
+  importPiece(name: string, bytes: Uint8Array, piece: ModelPiece): Promise<ImportResult> {
+    this.files.push({ name, text: new TextDecoder().decode(bytes) });
+    return this.importer.importPiece(name, bytes, piece);
   }
 
   studioSource(name: string, bytes: Uint8Array): Promise<StudioSource> {
