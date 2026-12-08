@@ -186,6 +186,7 @@ import { toolHints, type ToolHintView } from "../commands/tool-hints.ts";
 import { HOTBAR_SLOTS } from "../commands/hotbar.ts";
 import { TableTool } from "./table-tool.ts";
 import { modelImportText, modelImportWarns, replaceOfferText } from "./notices.ts";
+import { replaceChoices } from "./replace-choices.ts";
 import { DEFAULT_NOTE_STYLE } from "../notes/note-edit-session.ts";
 import type {
   FetchFunction,
@@ -4937,7 +4938,7 @@ describe("a reopened world whose own models are still importing", () => {
         surface: "document",
         headline: "Reopen the world",
         why: [
-          '"World 1" couldn\'t finish opening once its models were in (the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
+          '"World 1" couldn\'t finish opening once its models were in (my-cottage.mpd: the import worker stopped), so it stays read-only here and nothing in it changes. Reload the page to open it again.',
         ],
       },
       noticed: 1,
@@ -6041,6 +6042,7 @@ const BRICK_SOUTH = "1 4 0 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_NORTH = "1 4 0 0 20 1 0 0 0 1 0 0 0 1 3001.dat";
 const BRICK_ON_SOUTH = "1 14 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 const PLATE_NORTH = "1 4 0 16 20 1 0 0 0 1 0 0 0 1 3020.dat";
+const BRICK_EAST = "1 4 80 0 -20 1 0 0 0 1 0 0 0 1 3001.dat";
 
 function membersModule(name: string, author: string | null, parts: ReadonlyArray<string>) {
   return new TextEncoder().encode(
@@ -6133,7 +6135,7 @@ describe("replacing an updated module", () => {
         ? pose.replace(old, updated)
         : pose;
     expect(offered).toEqual({ name: MODULE_FILE, copies: 8, authorStated: true });
-    expect(outcome?.replaces).toBeUndefined();
+    expect(outcome?.replaces).toEqual({ name: MODULE_FILE, copies: 4, authorStated: true });
     const floating = expect.stringMatching(
       /rests on it or connects through it, and the new .* wouldn't hold/u,
     );
@@ -6149,7 +6151,7 @@ describe("replacing an updated module", () => {
     });
     expect({ heldBefore, heldAfter }).toEqual({ heldBefore: updated, heldAfter: null });
     expect(outcome && modelImportText(outcome)).toContain(
-      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: ${MODULE_FILE} at x 400, z 0: `,
+      `Replaced 4 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (3) · Alice Example. Left 4 as they were: the copy at stud 20, 0: `,
     );
     expect(replaced).toEqual(before.map(swapped).toSorted());
     expect({ label: history.undoLabel, depth: history.undoDepth }).toEqual({
@@ -6320,6 +6322,136 @@ describe("replacing an updated module", () => {
       held: editor.snapshot().activeItem,
       pending: editor.snapshot().pendingItem,
     }).toEqual({ held: null, pending: null });
+  }, 240_000);
+});
+
+describe("replacing a module after the first attempt", () => {
+  it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const notices = container.get(NOTICES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 120]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const wider = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]),
+    );
+    const toastOffer = () => notices.notices().find((notice) => notice.action)?.action?.label;
+    await vi.waitFor(() => expect(toastOffer()).toBeDefined());
+    const offered = {
+      replaces: editor.snapshot().modelImport?.replaces,
+      held: editor.snapshot().activeItem === wider,
+      toast: toastOffer(),
+    };
+
+    editor.replacePlacedCopies(wider, 0);
+    const afterFirst = editor.snapshot().modelImport;
+    const first = {
+      replaces: afterFirst?.replaces,
+      text: afterFirst && modelImportText(afterFirst),
+      toast: toastOffer(),
+    };
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionBy(0, -200, 0);
+    editor.replacePlacedCopies(wider, 0);
+    const afterSecond = editor.snapshot().modelImport;
+
+    expect(offered).toEqual({
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+      held: true,
+      toast: `Replace 2 placed copies of ${MODULE_FILE}`,
+    });
+    expect(first).toEqual({
+      replaces: { name: MODULE_FILE, copies: 1, authorStated: true },
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example. Left 1 as it was: the copy at stud 0, 0: the new ${MODULE_FILE} (2) · Alice Example would overlap the ${MODULE_FILE} at stud 6, 0. Replace stays offered for it.`,
+      ),
+      toast: `Replace 1 placed copy of ${MODULE_FILE}`,
+    });
+    expect({
+      replaces: afterSecond?.replaces,
+      text: afterSecond && modelImportText(afterSecond),
+      poses: posesOf(editor).map((pose) => pose.split(" ")[0]),
+    }).toEqual({
+      replaces: undefined,
+      text: expect.stringContaining(
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`,
+      ),
+      poses: [wider, wider],
+    });
+  }, 240_000);
+
+  it("says why no replace was offered for a file of the same name by another author, or a renamed one with the same title, and replaces every placed copy with either when chosen from a selected copy", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const outcomes = container.get(OUTCOMES);
+    const old = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400]) await place(old, x, 0);
+    editor.chooseItem(null);
+    const before = posesOf(editor);
+    const saidAbout = async (item: string) => {
+      await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+      expect(editor.snapshot().modelImport?.item).toBe(item);
+      return { offered: editor.snapshot().modelImport?.replaces, said: saidLast(outcomes)?.detail };
+    };
+    const bobs = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Bob Example", [BRICK_SOUTH, BRICK_ON_SOUTH, BRICK_NORTH]),
+    );
+    const otherAuthor = await saidAbout(bobs);
+    const renamedName = "my-module-v2.ldr";
+    const renamed = await importUserFile(
+      editor,
+      renamedName,
+      new TextEncoder().encode(
+        [
+          `0 ${MODULE_FILE}, a club member's own module`,
+          `0 Name: ${renamedName}`,
+          "0 Author: Alice Example",
+          `0 !LICENSE ${CC_BY_4}`,
+          BRICK_SOUTH,
+          BRICK_NORTH,
+          PLATE_NORTH,
+          "",
+        ].join("\n"),
+      ),
+    );
+    const otherName = await saidAbout(renamed);
+    const choices = replaceChoices(editor.snapshot().catalog, old).map((choice) => choice.id);
+
+    editor.replaceCopiesWith(old, bobs, 0);
+    const withBobs = posesOf(editor);
+    editor.replaceCopiesWith(bobs, renamed, 0);
+
+    expect({ otherAuthor, otherName }).toEqual({
+      otherAuthor: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table is by Alice Example, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+      otherName: {
+        offered: undefined,
+        said: expect.stringContaining(
+          `${MODULE_FILE} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
+        ),
+      },
+    });
+    expect(choices).toEqual(expect.arrayContaining([bobs, renamed]));
+    expect(choices).not.toContain(old);
+    expect(withBobs).toEqual(before.map((pose) => pose.replace(old, bobs)));
+    expect(posesOf(editor)).toEqual(before.map((pose) => pose.replace(old, renamed)));
   }, 240_000);
 });
 
@@ -9661,6 +9793,19 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
 class FileRefusingRepository extends MemoryRepository {
   override async putImportedFiles(): Promise<void> {
     throw new DOMException("", "QuotaExceededError");
+  }
+}
+
+class FileRefusingFromNowRepository extends MemoryRepository {
+  private refusing = false;
+
+  refuseFiles(): void {
+    this.refusing = true;
+  }
+
+  override async putImportedFiles(files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (this.refusing) throw new DOMException("", "QuotaExceededError");
+    await super.putImportedFiles(files);
   }
 }
 
@@ -13221,6 +13366,84 @@ it("clears one file's import failure as soon as the next import starts, shows th
   });
 }, 120_000);
 
+function startStoringEditor(mirror?: FetchFunction) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER), undefined, mirror));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+it("opens a shared world whose model needs the part library with a progress notice naming the world file and the model, and when the library doesn't answer, says which model and part in an import's words and offers Try again, which opens it once the library answers", async () => {
+  const sharing = await startStoringEditor();
+  const signalBox = await importUserFile(
+    sharing.editor,
+    "my-signal-box.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+  await placer(sharing.editor, sharing.backend)(signalBox, 0, 0);
+  const shared = (await sharing.editor.exportWorld()).bytes;
+  let reachable = false;
+  const { promise: askedForThePart, resolve: asked } = Promise.withResolvers<void>();
+  const { promise: refused, resolve: refuse } = Promise.withResolvers<void>();
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) {
+      asked();
+      await refused;
+      throw new TypeError("Failed to fetch");
+    }
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startStoringEditor(mirror);
+  const notices = container.get(NOTICES);
+  const outcomes = container.get(OUTCOMES);
+  const shown = () =>
+    notices.notices().map(({ tone, text, action }) => [tone, text, action?.label]);
+
+  const opening = editor.importWorld(shared, "club-loop.brr.zip");
+  await askedForThePart;
+  const whileOpening = { openingFile: editor.snapshot().openingFile, shown: shown() };
+  refuse();
+  const opened = await opening;
+  const failed = {
+    opened,
+    said: saidLast(outcomes),
+    retry: editor.snapshot().worldRetry?.file,
+    shown: shown(),
+    placements: editor.snapshot().placements,
+  };
+  reachable = true;
+  const retried = await editor.retryWorldImport();
+
+  expect(whileOpening).toEqual({
+    openingFile: { file: "club-loop.brr.zip", model: "my-signal-box.ldr" },
+    shown: [["progress", "Opening club-loop.brr.zip: reading my-signal-box.ldr…", undefined]],
+  });
+  expect(failed).toEqual({
+    opened: false,
+    said: {
+      status: "refused",
+      headline: "Import club-loop.brr.zip",
+      detail: "my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+    },
+    retry: "club-loop.brr.zip",
+    shown: [
+      [
+        "warn",
+        "Import club-loop.brr.zip: my-signal-box.ldr: the part library didn't answer for 3001.dat. Try again",
+        "Try again",
+      ],
+    ],
+    placements: 0,
+  });
+  expect({
+    retried,
+    placements: editor.snapshot().placements,
+    retry: editor.snapshot().worldRetry,
+  }).toEqual({ retried: true, placements: 1, retry: null });
+}, 240_000);
+
 function pickedFile(name: string, text: string) {
   return { name, read: () => Promise.resolve(new TextEncoder().encode(text)) };
 }
@@ -13491,6 +13714,96 @@ it("still shows an export that lands after a failed save while an import is chec
       `note: Exported "World 1" to ${exported.fileName}`,
     ],
     afterImport: ["note: my-wall.ldr added"],
+  });
+}, 120_000);
+
+it("shows an export that lands after a failed save while an updated module checks its studs, then the module's outcome with its Replace offer, and keeps a later version's outcome and Replace offer off its own failed save, judged against the import as it stands once its studs land, offering Replace on the World card instead", async () => {
+  const { editor, backend, container } = await startEditor(
+    [USER_BRICK],
+    new BundleDirectoryFetcher(),
+    [USER_BRICK],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const importer = new StudsLandLaterImporter(
+        new InThreadModelImporter(loader, servedConnectors(loader)),
+      );
+      importer.release();
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      const archives = bound.get(WORLD_REPOSITORY);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new FileRefusingFromNowRepository(archives));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  const repository = container.get(WORLD_REPOSITORY);
+  if (!(importer instanceof StudsLandLaterImporter))
+    throw new Error("the held importer isn't bound");
+  if (!(repository instanceof FileRefusingFromNowRepository)) {
+    throw new Error("the refusing repository isn't bound");
+  }
+  const notices = container.get(NOTICES);
+  const shown = () =>
+    notices
+      .notices()
+      .map(({ tone, text, action }) => `${tone}: ${text}${action ? ` [${action.label}]` : ""}`);
+  const saveErrors = () => shown().filter((line) => line.startsWith("error: Save: "));
+  const importHeld = async (parts: ReadonlyArray<string>): Promise<void> => {
+    importer.holdAgain();
+    const bytes = membersModule(MODULE_FILE, "Alice Example", parts);
+    expect(await editor.importModelFile({ name: MODULE_FILE, bytes })).toBe(true);
+    await vi.waitFor(() => expect(saveErrors()).toHaveLength(1));
+  };
+  const studsLand = async (): Promise<void> => {
+    importer.release();
+    await vi.waitFor(() => expect(editor.snapshot().modelImport?.outcome).toBeDefined());
+  };
+  const old = await importUserFile(
+    editor,
+    MODULE_FILE,
+    membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+  );
+  const place = placer(editor, backend);
+  for (const x of [0, 400]) await place(old, x, 0);
+  editor.chooseItem(null);
+  repository.refuseFiles();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, BRICK_EAST]);
+  const exported = await editor.exportWorld();
+  exported.delivered();
+  const afterExport = shown();
+  await studsLand();
+  const afterFirst = shown();
+
+  await importHeld([BRICK_SOUTH, BRICK_NORTH, PLATE_NORTH]);
+  const [saveError] = saveErrors();
+  const whileChecking = editor.snapshot().modelImport;
+  await studsLand();
+  const landed = editor.snapshot().modelImport;
+  const afterSecond = shown();
+
+  const replaceOffer = `[Replace 2 placed copies of ${MODULE_FILE}]`;
+  expect({
+    afterExport: afterExport.filter((line) => !line.startsWith("progress: ")),
+    firstOffered: afterFirst.filter((line) => line.endsWith(replaceOffer)).length,
+    saveError,
+    whileChecking: { status: whileChecking?.status, outcome: whileChecking?.outcome },
+    landed: { status: landed?.status, replaces: landed?.replaces },
+    afterSecond,
+  }).toEqual({
+    afterExport: [`note: Exported "World 1" to ${exported.fileName}`],
+    firstOffered: 1,
+    saveError: expect.stringMatching(
+      new RegExp(
+        `^error: Save: ${MODULE_FILE} was added, but it couldn't be stored on this device`,
+        "u",
+      ),
+    ),
+    whileChecking: { status: "checking", outcome: undefined },
+    landed: {
+      status: "placeable",
+      replaces: { name: MODULE_FILE, copies: 2, authorStated: true },
+    },
+    afterSecond: [saveError],
   });
 }, 120_000);
 
@@ -31227,12 +31540,16 @@ class StudsLandLaterImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
-  private readonly gate = Promise.withResolvers<void>();
+  private gate = Promise.withResolvers<void>();
 
   constructor(private readonly inner: IModelImporter) {}
 
   release(): void {
     this.gate.resolve();
+  }
+
+  holdAgain(): void {
+    this.gate = Promise.withResolvers<void>();
   }
 
   async importText(

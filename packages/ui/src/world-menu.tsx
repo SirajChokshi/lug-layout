@@ -13,6 +13,7 @@ import {
   type ReportedOutcome,
   type UnloadedView,
   type WorldFileView,
+  type WorldFileOpeningView,
 } from "@brr/client";
 import type { WorldIndexEntry } from "@brr/schema/world";
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
@@ -115,7 +116,7 @@ function settledOutcome(view: ModelImportView): ReportedOutcome | null {
 
 function ImportLine({ view }: { readonly view: ModelImportView }) {
   const outcome = settledOutcome(view);
-  if (outcome !== null) return <DocumentOutcome reported={outcome} />;
+  if (outcome !== null) return <DocumentOutcome reported={outcome} onRetry={null} />;
   return (
     <p className={modelImportWarns(view) ? "world-warning" : "world-note"}>
       {modelImportText(view)}
@@ -244,14 +245,29 @@ function ModelImportStatus({
   );
 }
 
-function DocumentOutcome({ reported }: { readonly reported: ReportedOutcome }) {
+function DocumentOutcome({
+  reported,
+  onRetry,
+}: {
+  readonly reported: ReportedOutcome;
+  readonly onRetry: (() => void) | null;
+}) {
   const { tone, headline, detail } = reported.text;
   return (
     <p className="world-outcome" data-tone={tone} data-status={reported.outcome.status}>
       <strong>{headline}</strong>
       {detail !== null && <span>{detail}</span>}
+      {onRetry !== null && (
+        <button type="button" className="world-import-retry" onClick={onRetry}>
+          Try again
+        </button>
+      )}
     </p>
   );
+}
+
+function openingText({ file, model }: WorldFileOpeningView): string {
+  return model === null ? `Opening ${file}…` : `Opening ${file}: reading ${model}…`;
 }
 
 function useUnloadGuard(unsavedEdits: boolean): void {
@@ -305,12 +321,17 @@ export function WorldMenu({
   const importCurrent =
     modelImport !== null &&
     (importOutcome === undefined || importOutcome.serial === latest?.serial);
+  const { openingFile, worldRetry } = snapshot;
+  const retriesWorld = worldRetry !== null && worldRetry.outcome === latest?.serial;
   const needsAttention =
     storageError !== null ||
     storageWarnings.length > 0 ||
     heldByAnotherTab ||
     world?.save === "failed" ||
-    snapshot.importRetry !== null;
+    snapshot.importRetry !== null ||
+    openingFile !== null ||
+    retriesWorld;
+  const shown = open || needsAttention;
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
 
@@ -366,7 +387,7 @@ export function WorldMenu({
     }
     void file
       .arrayBuffer()
-      .then((buffer) => editor.importWorld(new Uint8Array(buffer)))
+      .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
       .finally(() => {
         input.value = "";
       });
@@ -376,10 +397,10 @@ export function WorldMenu({
     <details
       className="world-menu"
       aria-label="World"
-      open={open || needsAttention}
+      open={shown}
       onToggle={(event) => {
         const opened = event.currentTarget.open;
-        setOpen(opened);
+        if (opened !== shown) setOpen(opened);
         if (opened) void editor.keepStoredWorld();
       }}
     >
@@ -566,7 +587,17 @@ export function WorldMenu({
           retry={snapshot.importRetry}
         />
       )}
-      {latest !== null && !importCurrent && <DocumentOutcome reported={latest} />}
+      {openingFile !== null && (
+        <p className="world-note" data-opening-file={openingFile.file}>
+          {openingText(openingFile)}
+        </p>
+      )}
+      {latest !== null && !importCurrent && (
+        <DocumentOutcome
+          reported={latest}
+          onRetry={retriesWorld ? () => void editor.retryWorldImport() : null}
+        />
+      )}
       {!modelImport && snapshot.importRetry !== null && (
         <p className="world-note">
           {snapshot.importRetry.join(", ")} didn&apos;t finish importing.{" "}
