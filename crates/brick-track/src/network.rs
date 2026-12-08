@@ -104,6 +104,21 @@ impl Key {
     fn headed(self, heading: u8) -> Key {
         Key { heading, ..self }
     }
+
+    fn point(self) -> Point {
+        Point {
+            position: self.position,
+            y_plates: self.y_plates,
+            frame: self.frame,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Point {
+    position: Zeta16,
+    y_plates: i32,
+    frame: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,6 +217,8 @@ pub struct TrackNetwork {
     slot_key: Vec<Key>,
     slot_count: Vec<u32>,
     slot_head: Vec<u32>,
+    slot_next_at_point: Vec<u32>,
+    points: FxHashMap<Point, u32>,
     by_heading: [Vec<u32>; HEADINGS],
     holders: Vec<Holder>,
     free: u32,
@@ -278,6 +295,8 @@ impl TrackNetwork {
         self.slot_key.clear();
         self.slot_count.clear();
         self.slot_head.clear();
+        self.slot_next_at_point.clear();
+        self.points.clear();
         for bucket in &mut self.by_heading {
             bucket.clear();
         }
@@ -314,7 +333,7 @@ impl TrackNetwork {
         let Some(slot) = self.slot_of(member, end) else {
             return;
         };
-        let key = self.slot_key[slot as usize];
+        let key = &self.slot_key[slot as usize];
         for heading in 0..HEADINGS {
             let Some(&at) = self.index.get(&key.headed(heading_index(heading as i64))) else {
                 continue;
@@ -383,13 +402,13 @@ impl TrackNetwork {
                     if self.live_except(slot, except) == 0 {
                         continue;
                     }
-                    let key = self.slot_key[slot as usize];
+                    let key = &self.slot_key[slot as usize];
                     let Some((x, z)) = studs_between(&key.position, &at.position) else {
                         continue;
                     };
                     let dx = x * STUD - wx;
                     let dz = z * STUD - wz;
-                    if dx * dx + dz * dz > reach_squared || self.point_live(&key, except) != 1 {
+                    if dx * dx + dz * dz > reach_squared || self.point_live(key, except) != 1 {
                         continue;
                     }
                     let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
@@ -505,16 +524,20 @@ impl TrackNetwork {
     }
 
     fn point_live(&self, key: &Key, except: Option<u32>) -> u32 {
-        (0..HEADINGS)
-            .map(|heading| self.live_at(&key.headed(heading_index(heading as i64)), except))
-            .sum()
+        let mut live = 0;
+        let mut at = self.points.get(&key.point()).copied().unwrap_or(NONE);
+        while at != NONE {
+            live += self.live_except(at, except);
+            at = self.slot_next_at_point[at as usize];
+        }
+        live
     }
 
     fn joined(&self, slot: u32, except: Option<u32>) -> bool {
-        let key = self.slot_key[slot as usize];
+        let key = &self.slot_key[slot as usize];
         self.live_except(slot, except) == 1
             && self.live_at(&key.facing(), except) == 1
-            && self.point_live(&key, except) == 2
+            && self.point_live(key, except) == 2
     }
 
     fn is_open(&self, slot: u32, except: Option<u32>) -> bool {
@@ -538,6 +561,8 @@ impl TrackNetwork {
         self.slot_key.push(key);
         self.slot_count.push(0);
         self.slot_head.push(NONE);
+        let next = self.points.insert(key.point(), slot).unwrap_or(NONE);
+        self.slot_next_at_point.push(next);
         if key.frame == WORLD_FRAME {
             self.by_heading[usize::from(key.heading)].push(slot);
         }
@@ -800,6 +825,59 @@ mod tests {
         assert_eq!(placement, Pose16::IDENTITY);
         assert_eq!(network.joins(), 16);
         assert!(open.is_empty());
+    }
+
+    #[test]
+    fn every_point_answers_the_live_ends_its_sixteen_headings_hold_for_every_owner_left_out() {
+        let mut network = TrackNetwork::new();
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |bound: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % bound
+        };
+        let mut live: Vec<Member> = Vec::new();
+        let mut crowded = 0;
+        let mut shared = 0;
+        for step in 0..600u32 {
+            if !live.is_empty() && next(3) == 0 {
+                let at = usize::try_from(next(live.len() as u64)).unwrap_or(0);
+                network.remove(live.swap_remove(at)).unwrap();
+            } else {
+                let shape: &[PieceEnd] = if next(2) == 0 { &STRAIGHT } else { &CURVE };
+                let mut position = ZERO;
+                position[REAL_AXIS] = i64::try_from(next(5)).unwrap_or(0) * 8;
+                let placement = Pose16::new(position, i64::try_from(next(2) * 8).unwrap_or(0));
+                let member = Member {
+                    owner: u32::try_from(next(4)).unwrap_or(0),
+                    piece: step,
+                };
+                network.insert(member, 0, &laid(placement, shape)).unwrap();
+                live.push(member);
+            }
+            for &key in &network.slot_key {
+                let scanned = |except: Option<u32>| -> u32 {
+                    (0..HEADINGS)
+                        .map(|heading| {
+                            network.live_at(&key.headed(heading_index(heading as i64)), except)
+                        })
+                        .sum()
+                };
+                for except in [None, Some(0), Some(1), Some(2), Some(3)] {
+                    assert_eq!(network.point_live(&key, except), scanned(except));
+                }
+                crowded += usize::from(scanned(None) > 2);
+                shared += usize::from(
+                    (0..4)
+                        .filter(|&owner| scanned(Some(owner)) < scanned(None))
+                        .count()
+                        > 1,
+                );
+            }
+        }
+
+        assert!(crowded > 0 && shared > 0);
     }
 
     #[test]
