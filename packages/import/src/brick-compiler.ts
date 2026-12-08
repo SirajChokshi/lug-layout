@@ -49,6 +49,12 @@ export interface InlinePart {
   readonly official: string;
 }
 
+export interface ModelLsynth {
+  readonly labels: ReadonlyArray<string>;
+  readonly colors: ReadonlyArray<number>;
+  readonly instanceElement: Int32Array;
+}
+
 export interface ModelRead {
   readonly sections: ReadonlyArray<LdrawHeader>;
   readonly parts: ReadonlyArray<string>;
@@ -60,6 +66,7 @@ export interface ModelRead {
   readonly instanceSubmodel: Int32Array;
   readonly submodelParent: Int32Array;
   readonly submodelMatrix: Float64Array;
+  readonly lsynth: ModelLsynth;
   readonly authoredIdentification: AuthoredIdentification | null;
 }
 
@@ -520,6 +527,11 @@ export class BrickCompiler {
       instanceSubmodel: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceSubmodel)),
       submodelParent: new Int32Array(bytesOf(body, read.blobs, BLOB.submodelParent)),
       submodelMatrix: new Float64Array(bytesOf(body, read.blobs, BLOB.submodelMatrix)),
+      lsynth: {
+        labels: read.lsynth.map((group) => group.label),
+        colors: read.lsynth.map((group) => group.color),
+        instanceElement: new Int32Array(bytesOf(body, read.blobs, BLOB.instanceLsynth)),
+      },
       authoredIdentification: read.authoredIdentification ?? null,
     };
   }

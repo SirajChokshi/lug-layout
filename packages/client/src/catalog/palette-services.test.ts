@@ -75,6 +75,7 @@ import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
   InThreadModelImporter,
+  pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
@@ -1917,7 +1918,34 @@ describe("parts library", () => {
         part: BRICK_2_X_4,
         color: RED,
         reason: `Couldn't import 3001 Brick 2 x 4 in Red.ldr: ${WORKER_UNREACHABLE}.`,
+        transient: false,
       },
+    });
+  }, 120_000);
+
+  it("says a picked part couldn't load, as a failure that passes, when the part library doesn't answer for it", async () => {
+    const { container } = await startEditor((loading) =>
+      loading.rebind(MODEL_IMPORTER).toConstantValue(
+        new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER), undefined, async (url) => {
+          if (url.endsWith("/3001.dat")) throw new TypeError("Failed to fetch");
+          return pinnedMirror(url);
+        }),
+      ),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    search.setQuery("brick 2 x 4");
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    if (!hit || !red) throw new Error("the library offers no red 2 x 4 brick");
+
+    expect(await placer.place(hit.part, red)).toBe(false);
+    expect(placer.view().refused).toEqual({
+      part: BRICK_2_X_4,
+      color: RED,
+      reason: "the part library didn't answer for 3001.dat. Try again",
+      transient: true,
     });
   }, 120_000);
 });
@@ -1978,6 +2006,7 @@ describe("on-demand sets", () => {
     expect(placer.view().refused).toEqual({
       file: pinned.file,
       reason: `the downloaded ${pinned.file} isn't the file its SHA-256 pins`,
+      transient: false,
     });
 
     served = bytes;

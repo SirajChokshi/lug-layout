@@ -24,6 +24,7 @@
     "instanceSubmodel": "instanceSubmodel",
     "submodelParent": "submodelParent",
     "submodelMatrix": "submodelMatrix",
+    "instanceLsynth": "instanceLsynth",
     "visibleBits": "visibleBits",
     "footprint": "footprint",
     "flat": "flat",

@@ -19,6 +19,7 @@ import {
 import { inject, injectable } from "inversify";
 import {
   NO_PART_NAMES,
+  lsynthInputs,
   sceneRegion,
   type BomInput,
   type BomScope,
@@ -26,6 +27,7 @@ import {
 } from "../bom/bom-service.ts";
 import type { UncountedItem } from "@brr/domain";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
+import { colorNamer } from "../catalog/palette-index.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
 import { withStuds } from "./stud-stream.ts";
 import {
@@ -281,6 +283,13 @@ export class ImportScene implements IImportScene {
       const module = this.modules[refId];
       return module ? importUncounted(module.result, count) : [];
     });
+    const lsynth = [...placedCounts].flatMap(([refId, count]) => {
+      const module = this.modules[refId];
+      if (!module) return [];
+      const { fileName } = module.result.report;
+      const model = { id: fileName, label: fileName, shortName: fileName };
+      return lsynthInputs(model, module.result.lsynth, count, colorNamer(this.base?.colors ?? []));
+    });
     return {
       name: IMPORTED_WORLD_NAME,
       lod: this.lod,
@@ -288,6 +297,7 @@ export class ImportScene implements IImportScene {
       vehicles: 0,
       counter,
       uncounted,
+      lsynth,
       unloaded: [],
       leftOut: [],
       shopping: null,
