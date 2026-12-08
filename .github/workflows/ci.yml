@@ -40,42 +40,33 @@ jobs:
       library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
     steps:
-      - id: head
-        name: Skip this push run when its open pull request's run tests the same head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          run_here() {
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            [ -z "$1" ] || echo "$1" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          }
-          [ "$BRANCH_PUSH" = true ] || run_here ""
-          number=$(gh api "repos/${GITHUB_REPOSITORY}/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" --jq "[.[] | select(.head.sha == \"${GITHUB_SHA}\")][0].number // empty") \
-            || run_here "This push run couldn't list the open pull requests for its branch, so it tests the head itself."
-          [ -n "$number" ] || run_here "No open pull request has this head, so this push run tests it."
-          for _ in $(seq 12); do
-            mergeable=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq '.mergeable // "unknown"') \
-              || run_here "This push run couldn't read whether #${number} can be merged, so it tests the head itself."
-            if [ "$mergeable" = true ]; then
-              echo "run=false" >> "$GITHUB_OUTPUT"
-              echo "#${number} has this head and a test merge commit, so its pull request run tests it, and this push run skips every job." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            [ "$mergeable" = false ] && run_here "#${number} has this head but conflicts with its base, so it gets no pull request run, and this push run tests the head."
-            sleep 5
-          done
-          run_here "GitHub hadn't worked out whether #${number} can be merged after a minute, so this push run tests the head itself."
-      - if: ${{ steps.head.outputs.run == 'true' }}
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+      - id: head
+        uses: ./.github/actions/head-check
       - if: ${{ steps.head.outputs.run == 'true' }}
         id: scope
         uses: ./.github/actions/run-scope
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
+
+  library-prebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: head
+        uses: ./.github/actions/head-check
+      - if: ${{ steps.head.outputs.run == 'true' }}
+        id: scope
+        uses: ./.github/actions/run-scope
       - if: ${{ steps.head.outputs.run == 'true' }}
         uses: ./.github/actions/library-prebuild
         with:
@@ -83,7 +74,7 @@ jobs:
           bake: ${{ steps.scope.outputs.e2e == 'true' }}
 
   verify:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -152,7 +143,7 @@ jobs:
         run: pnpm --filter @brr/client bench:plan-sync probe
 
   client-tests:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' && needs.bundle.outputs.verify-code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -181,7 +172,7 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
   e2e:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -273,7 +264,7 @@ jobs:
           retention-days: 7
 
   held-out:
-    needs: bundle
+    needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -485,12 +476,21 @@ jobs:
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
-    needs: [bundle, verify, client-tests, e2e, held-out, library-connectors, library-bake]
+    needs:
+      - bundle
+      - library-prebuild
+      - verify
+      - client-tests
+      - e2e
+      - held-out
+      - library-connectors
+      - library-bake
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
+          LIBRARY_PREBUILD: ${{ needs.library-prebuild.result }}
           VERIFY: ${{ needs.verify.result }}
           CLIENT_TESTS: ${{ needs.client-tests.result }}
           E2E: ${{ needs.e2e.result }}
@@ -498,7 +498,7 @@ jobs:
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
         run: |
-          echo "bundle: $BUNDLE, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
+          case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
