@@ -23947,6 +23947,30 @@ const RUN_EAST_OF_THE_SIDING: readonly [PlanPoint, PlanPoint] = [
   [4 * ONE_STRAIGHT_LDU, 0],
 ];
 
+class HeldPartMeshLoader extends ModelSubsetLoader {
+  private held: (path: string) => boolean = () => false;
+  private readonly released = new Gate();
+
+  close(held: (path: string) => boolean): void {
+    this.held = held;
+  }
+
+  open(): void {
+    this.held = () => false;
+    this.released.open();
+  }
+
+  override async loadPartMesh(
+    lod: BundleLod,
+    file: string,
+    priority: FetchPriority,
+  ): Promise<PartMesh> {
+    const mesh = await super.loadPartMesh(lod, file, priority);
+    if (this.held(`${lod}/${file}`)) await this.released.opened;
+    return mesh;
+  }
+}
+
 async function sidingBesideRun(
   name: string,
   bytes: Uint8Array,
@@ -23954,11 +23978,12 @@ async function sidingBesideRun(
   imported: () => void,
   placeFirst: (editor: IEditor, backend: AimedBackend) => Promise<void> = async () => undefined,
   runs: ReadonlyArray<readonly [PlanPoint, PlanPoint]> = [RUN_EAST_OF_THE_SIDING],
+  loaderOf: (loader: IPartBundleLoader) => IPartBundleLoader = (loader) => loader,
 ) {
   const started = await startEditor([], fetcher, [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    const loader = loaderOf(bound.get(PART_BUNDLE_LOADER));
+    bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
   });
   const { editor, backend } = started;
   await placeFirst(editor, backend);
@@ -23976,12 +24001,23 @@ async function sidingBesideWithheldRun(
   runs?: ReadonlyArray<readonly [PlanPoint, PlanPoint]>,
 ) {
   const straight = await straightMeshPath();
-  const gate = new PathGate(new BundleDirectoryFetcher(), new Set());
+  const holder: { held: HeldPartMeshLoader | null } = { held: null };
+  const holding = (loader: IPartBundleLoader) => (holder.held = new HeldPartMeshLoader(loader, []));
   const withheld = () => {
-    gate.close((path) => path === straight);
+    holder.held?.close((path) => path === straight);
   };
-  const started = await sidingBesideRun(name, bytes, gate, withheld, placeFirst, runs);
-  return { ...started, gate };
+  const started = await sidingBesideRun(
+    name,
+    bytes,
+    new BundleDirectoryFetcher(),
+    withheld,
+    placeFirst,
+    runs,
+    holding,
+  );
+  const { held } = holder;
+  if (held === null) throw new Error("the editor didn't take the held part mesh loader");
+  return { ...started, gate: held };
 }
 
 async function framesUntil(frame: () => Promise<void>, done: () => boolean): Promise<void> {
