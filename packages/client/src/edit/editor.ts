@@ -9624,8 +9624,7 @@ export class Editor implements IEditor, IEditedWorld {
     skip: TrackSkip | null = null,
   ): TrackBlock | null {
     const { x, z, yPlates, rot } = pose;
-    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
-    return this.modelTrackBlock(placeable, x, z, rot, yPlates, skipped);
+    return this.modelTrackBlock(placeable, x, z, rot, yPlates, skip, exempt);
   }
 
   private heldTrackReason(
@@ -9741,20 +9740,22 @@ export class Editor implements IEditor, IEditedWorld {
     z: number,
     rot: number,
     yPlates: number,
-    skip: TrackSkip,
+    skip: TrackSkip | null,
+    exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): TrackBlock | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
     const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
+    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
     this.trackWorld.ensureObstacles();
     this.trackShapes.kind = "clear";
     this.trackShapes.part = NO_CLASH_PART;
     return drawing.modelBlocker(
       this.solidRectsIn,
       held,
-      skip.moving,
-      skip.owners,
+      skipped.moving,
+      skipped.owners,
       this.probeSeatsStud,
       this.probeTakesStud,
       this.probeMeetsTrack,
