@@ -210,6 +210,8 @@ export class RunningGearPoser {
     poseStart: number,
     lengths: Float64Array,
     lengthAt: number,
+    leadArcs: Float64Array | null,
+    leadArcStart: number,
   ): void {
     const g = this.geometry;
     this.frontCouplerDistance = 0;
@@ -219,6 +221,7 @@ export class RunningGearPoser {
       const coupled = (g[COUPLED] ?? 0) === 1;
       if (k > 0 && coupled && this.aheadCoupled) this.coupleBehind(path);
       else this.pose(path);
+      if (leadArcs) leadArcs[leadArcStart + v] = this.frontCouplerDistance;
       if (poses) this.lift(path);
       this.emit(v, mirrored, pivots, pivotStart, poses, poseStart);
       const s = this.scratch;

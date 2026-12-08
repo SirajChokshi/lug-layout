@@ -21,6 +21,7 @@ const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   [SUBJECT.part]: ["part", "parts"],
   [SUBJECT.trackPiece]: ["track piece", "track pieces"],
   [SUBJECT.train]: ["train", "trains"],
+  [SUBJECT.vehicle]: ["vehicle", "vehicles"],
   [SUBJECT.layer]: ["layer", "layers"],
   [SUBJECT.group]: ["group", "groups"],
   [SUBJECT.selection]: ["item", "items"],
