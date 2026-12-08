@@ -1,7 +1,6 @@
 pub mod axis;
 pub mod bridge;
 pub mod connector;
-pub mod connector_words;
 pub mod exact_pose;
 pub mod face;
 pub mod ids;

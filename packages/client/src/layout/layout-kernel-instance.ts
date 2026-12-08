@@ -46,7 +46,6 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_shapes: take("brr_layout_shapes"),
     brr_layout_out: take("brr_layout_out"),
     brr_layout_part_load: take("brr_layout_part_load"),
-    brr_layout_part_words: take("brr_layout_part_words"),
     brr_layout_part_unload: take("brr_layout_part_unload"),
     brr_layout_place_part: take("brr_layout_place_part"),
     brr_layout_unplace_part: take("brr_layout_unplace_part"),

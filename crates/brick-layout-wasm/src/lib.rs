@@ -107,12 +107,6 @@ pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, faces: usi
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_part_words(part_low: u32, part_high: u32, words: usize) -> i32 {
-    STATE.with_borrow_mut(|state| state.part_words(part_low, part_high, words))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_layout_lattice(name_length: usize) -> i32 {
     STATE.with_borrow(|state| state.lattice(name_length))
 }

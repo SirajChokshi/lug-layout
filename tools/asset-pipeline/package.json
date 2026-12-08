@@ -11,7 +11,6 @@
     "inventory-errata": "node src/cli.ts inventory-errata",
     "library-connectors": "node src/library-connectors/cli.ts",
     "library-connectors:records": "node src/library-connectors/cli.ts records",
-    "connector-words-parity": "node --experimental-transform-types --no-warnings src/connector-words-parity.ts",
     "shadow-library": "node src/shadow-library/cli.ts",
     "starter-inputs": "node src/starter-inputs/cli.ts",
     "starter-inputs:restore": "node src/starter-inputs/cli.ts restore",

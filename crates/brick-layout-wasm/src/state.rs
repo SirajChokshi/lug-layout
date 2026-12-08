@@ -363,23 +363,6 @@ impl State {
         }
     }
 
-    pub fn part_words(&mut self, part_low: u32, part_high: u32, words: usize) -> i32 {
-        let Some(staged) = self.words.get(..words) else {
-            return BAD_ID;
-        };
-        let record = match brick_layout::connector_words::decode(staged) {
-            Ok(record) => record,
-            Err(error) => {
-                self.detail = error.code();
-                return FACES_REFUSED;
-            }
-        };
-        match self.world.load_part(part_key(part_low, part_high), &record) {
-            Ok(faces) => faces as i32,
-            Err(error) => Self::world_refusal(error),
-        }
-    }
-
     pub fn part_unload(&mut self, part_low: u32, part_high: u32) -> i32 {
         let part = part_key(part_low, part_high);
         if self.world.faces(part).is_none() {

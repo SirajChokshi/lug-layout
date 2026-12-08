@@ -629,7 +629,6 @@ export {
   type KernelProposals,
   type KernelRegion,
 } from "./layout-kernel.ts";
-export { CONNECTOR_WORDS_FORMAT, connectorWords } from "./connector-words.ts";
 export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";

@@ -164,7 +164,6 @@ export interface LayoutExports {
   readonly brr_layout_shapes: Call;
   readonly brr_layout_out: Call;
   readonly brr_layout_part_load: Call;
-  readonly brr_layout_part_words: Call;
   readonly brr_layout_part_unload: Call;
   readonly brr_layout_place_part: Call;
   readonly brr_layout_unplace_part: Call;
@@ -283,7 +282,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_shapes",
   "brr_layout_out",
   "brr_layout_part_load",
-  "brr_layout_part_words",
   "brr_layout_part_unload",
   "brr_layout_place_part",
   "brr_layout_unplace_part",
@@ -425,11 +423,6 @@ export type PartLoad =
   | { readonly kind: "loaded"; readonly faces: number }
   | { readonly kind: "refused"; readonly code: number }
   | { readonly kind: "already-loaded" };
-
-export type PartWords =
-  | { readonly kind: "loaded"; readonly faces: number }
-  | { readonly kind: "words"; readonly code: number }
-  | { readonly kind: "placed" };
 
 export type Placing = "placed" | "unknown-part" | "placed-twice";
 
@@ -675,17 +668,6 @@ export class LayoutKernel {
     if (status === PART_LOADED) return ALREADY_LOADED;
     if (status === REFUSED)
       return { kind: "refused", code: this.exports.brr_layout_detail() >>> 0 };
-    throw this.failure(status);
-  }
-
-  partWords(part: number, words: Uint32Array): PartWords {
-    this.stageWords(words);
-    const status = this.exports.brr_layout_part_words(lowHalf(part), highHalf(part), words.length);
-    if (status >= 0) return { kind: "loaded", faces: status };
-    if (status === FACES_REFUSED) {
-      return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
-    }
-    if (status === PART_PLACED) return { kind: "placed" };
     throw this.failure(status);
   }
 
