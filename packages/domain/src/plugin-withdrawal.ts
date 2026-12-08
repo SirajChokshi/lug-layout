@@ -17,7 +17,7 @@ export class PluginWithdrawal {
   owed = false;
   count = 0;
   private readonly owners: number[] = [];
-  private readonly placed: Placed[] = [];
+  private readonly placed: (Placed | null)[] = [];
 
   constructor(private readonly plugins: ReadonlyArray<PluginMateFinder>) {}
 
@@ -41,21 +41,22 @@ export class PluginWithdrawal {
   }
 
   drop(): void {
+    this.release(this.count);
     this.owed = false;
     this.count = 0;
-    this.owners.length = 0;
-    this.placed.length = 0;
   }
 
   forget(owner: number, model: ModelConnectors, pose: LatticePose): void {
     for (let k = 0; k < this.count; k++) {
       const placed = this.placed[k];
-      if (this.owners[k] !== owner || placed?.model !== model || !samePose(placed.pose, pose)) {
-        continue;
+      if (this.owners[k] !== owner || !placed || placed.model !== model) continue;
+      if (!samePose(placed.pose, pose)) continue;
+      for (let j = k + 1; j < this.count; j++) {
+        this.owners[j - 1] = this.owners[j] ?? 0;
+        this.placed[j - 1] = this.placed[j] ?? null;
       }
-      this.owners.splice(k, 1);
-      this.placed.splice(k, 1);
       this.count--;
+      this.placed[this.count] = null;
       this.owed = this.count > 0;
       return;
     }
@@ -66,14 +67,20 @@ export class PluginWithdrawal {
     const count = this.count;
     this.owed = false;
     this.count = 0;
-    for (let k = 0; k < count; k++) {
-      const placed = this.placed[k];
-      if (!placed) continue;
-      for (let p = 0; p < this.plugins.length; p++) {
-        this.plugins[p]?.insert(placed.model, placed.pose, this.owners[k] ?? 0);
+    try {
+      for (let k = 0; k < count; k++) {
+        const placed = this.placed[k];
+        if (!placed) continue;
+        for (let p = 0; p < this.plugins.length; p++) {
+          this.plugins[p]?.insert(placed.model, placed.pose, this.owners[k] ?? 0);
+        }
       }
+    } finally {
+      this.release(count);
     }
-    this.owners.length = 0;
-    this.placed.length = 0;
+  }
+
+  private release(count: number): void {
+    for (let k = 0; k < count; k++) this.placed[k] = null;
   }
 }
