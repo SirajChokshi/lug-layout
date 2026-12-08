@@ -236,7 +236,7 @@ jobs:
           path: .cache/lavapipe-debs
           key: ${{ steps.lavapipe-debs.outputs.cache-primary-key }}
       - id: e2e
-        name: Run this shard's spec files, dealt to the shards by their measured seconds in tools/e2e/spec-seconds.json
+        name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e
         env:
           E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
