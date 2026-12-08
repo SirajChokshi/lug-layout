@@ -3,6 +3,7 @@ import {
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
+  LIBRARY_PART_CATALOG,
   PART_BUNDLE_LOADER,
   PartBundleUnreachable,
   type BricklinkPartCandidates,
@@ -326,6 +327,7 @@ import {
 import { mateCounts } from "./placement-hover-view.ts";
 import { lineText, placementFeedback, placementVerdict, showsLate } from "./placement-feedback.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import type { PinChoice } from "./hole-pins.ts";
 import type { ConnectorKindView, PlacementHover, PlacementMode } from "./placement-hover.ts";
 import { placementModeSwitchEnabled } from "./placement-mode.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
@@ -19188,6 +19190,66 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
+async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
+  const library = await container.get(LIBRARY_PART_CATALOG).load();
+  if (!library) throw new Error("the bundle ships no library parts file");
+  const { id, inventoryCount } = library.file.parts;
+  return (part) => inventoryCount[id.indexOf(part.replace("ldraw:", ""))] ?? 0;
+}
+
+function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<ReadonlyArray<string>> {
+  const runs: string[][] = [];
+  choices.forEach((choice, k) => {
+    const previous = choices[k - 1];
+    const sameRank =
+      previous !== undefined &&
+      choice.completion.rank.every((key, at) => key === previous.completion.rank[at]);
+    if (sameRank) runs.at(-1)?.push(choice.pin.part);
+    else runs.push([choice.pin.part]);
+  });
+  return runs.filter((run) => run.length > 1);
+}
+
+it("offers the part listed in the most pinned inventories when several join a user's lined-up holes at equal rank, and orders every equal-rank tie that way, ahead of part id", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), module);
+  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
+  const pairs = container.get(HOLE_PINS).pairs(model, pose);
+  const lines = await pinnedInventoryLines(container);
+  const byLinesThenId = (run: ReadonlyArray<string>) =>
+    run.toSorted((a, b) => lines(b) - lines(a) || (a < b ? -1 : a > b ? 1 : 0));
+  const runs = pairs.flatMap((pair) => equalRankRuns(pair.choices));
+  const [offered] = pairs.map((pair) => pair.choices[0]?.pin);
+
+  expect({
+    pairs: pairs.length,
+    runsInInventoryOrder: runs.every((run) => run.join() === byLinesThenId(run).join()),
+    aRunInventoryReorders: runs.some((run) => byLinesThenId(run).join() !== run.toSorted().join()),
+    sameOfferForEveryPair: pairs.every((pair) => pair.choices[0]?.pin.part === offered?.part),
+  }).toEqual({
+    pairs: 6,
+    runsInInventoryOrder: true,
+    aRunInventoryReorders: true,
+    sameOfferForEveryPair: true,
+  });
+  expect(hint).toBe(
+    `Magnetic · 0° · Snapped 1 stud to mate · Adds 6 × ${offered?.title} to join ${PIN_HOLE_MODULE} · ${GROWS_THE_TABLE}`,
+  );
+}, 120_000);
+
 const MY_LOOSE_TECHNIC_BRICK = moduleFile("my-loose-technic-brick.ldr", [
   "1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 3700.dat",
 ]);
@@ -37053,11 +37115,17 @@ describe("track read from a part's own geometry at import", () => {
     const catalogFaces = trackCatalogFacts.pieces
       .find(({ id }) => id === WIDE_CURVE)
       ?.connectors.map((connector) => ("endFace" in connector ? connector.endFace : null));
+    const catalogRailColors = trackCatalogFacts.pieces
+      .find(({ id }) => id === WIDE_CURVE)
+      ?.connectors.map((connector) => ("railColor" in connector ? connector.railColor : null));
 
     expect({
       report: report.map(({ partId, outcome, kind }) => [partId, outcome, kind]),
       endFaces: imported.track.pieces.map(({ connectors }) =>
         connectors.map(({ endFace }) => endFace),
+      ),
+      railColors: imported.track.pieces.map(({ connectors }) =>
+        connectors.map(({ railColor }) => railColor),
       ),
       state: { derived: state.derived, openEnds: state.openEnds },
       widths: backend.trackEnds.map(({ widthLdu }) => widthLdu),
@@ -37069,11 +37137,13 @@ describe("track read from a part's own geometry at import", () => {
           provenance: expect.stringContaining(`measured at import from ${part}`),
         })),
       ],
+      railColors: [catalogRailColors],
       state: { derived: 1, openEnds: 2 },
       widths: measuredFaceWidths(WIDE_CURVE),
     });
     expect(part).toMatch(/^custom:/u);
     expect(catalogFaces).toHaveLength(2);
+    expect(catalogRailColors).toEqual([expect.any(Number), expect.any(Number)]);
   }, 240_000);
 
   it("gives palette 4555-1 exactly the track ends of the same file imported: its two 2865, an LDraw alias whose own file places one 74746, read as those straights", async () => {

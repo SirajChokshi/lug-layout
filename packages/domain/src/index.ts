@@ -197,6 +197,18 @@ export {
   ReversingSectionFinder,
   ReversingSections,
 } from "./track/reversing-sections.ts";
+export {
+  MixedPowerLoopFinder,
+  MixedPowerLoops,
+  NO_MIXED_POWER_LOOPS,
+} from "./track/mixed-power-loops.ts";
+export {
+  RAILS_POWERED,
+  RAILS_UNKNOWN,
+  RAILS_UNPOWERED,
+  pieceRails,
+  type RailColoredConnector,
+} from "./track/track-power.ts";
 export { SidingEndFinder } from "./track/siding-ends.ts";
 export {
   NEAR_MISS_RADIUS_LDU,
@@ -344,6 +356,7 @@ export {
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
   TRACK_LAID_UNVERIFIED,
+  TRACK_MIXED_POWER,
   TRACK_REVERSING,
   TRACK_SIDING_END,
   TRACK_UNJOINED_ENDS,
