@@ -1052,9 +1052,14 @@ const MY_TEE: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat
 1 16 160 0 160 0 0 1 0 1 0 -1 0 0 my-straight.dat
 ";
 const MY_MISSING: &str = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-nowhere.dat\n";
-const USERS_TRACK: [&str; 6] = [
+const RECOLOURED_RAILS: [(&str, &str); 2] = [
+    ("1 494 0 0 -50.5 ", "1 72 0 0 -50.5 "),
+    ("1 494 0 0 50.5 ", "1 16 0 0 50.5 "),
+];
+const USERS_TRACK: [&str; 7] = [
     "my-straight",
     "my-9v-straight",
+    "my-two-colour-straight",
     "my-siding",
     "my-tee",
     "my-missing",
@@ -1068,6 +1073,18 @@ fn shape_lines(source: &str) -> String {
         .filter(|line| !line.is_empty() && (!line.starts_with('0') || line.starts_with("0 BFC")))
         .map(|line| format!("{line}\n"))
         .collect()
+}
+
+fn with_rails_recoloured(lines: String) -> String {
+    RECOLOURED_RAILS
+        .iter()
+        .fold(lines, |lines, (rail, recoloured)| {
+            assert!(
+                lines.contains(rail),
+                "the official 9V straight places {rail}"
+            );
+            lines.replace(rail, recoloured)
+        })
 }
 
 fn users_own_track(inputs: &Inputs) -> Files {
@@ -1092,6 +1109,14 @@ fn users_own_track(inputs: &Inputs) -> Files {
                 "my-9v-straight.dat",
                 "",
                 &shape_lines(official(OFFICIAL_9V_STRAIGHT)),
+            ),
+        )
+        .with(
+            "parts/my-two-colour-straight.dat",
+            &part(
+                "my-two-colour-straight.dat",
+                "",
+                &with_rails_recoloured(shape_lines(official(OFFICIAL_9V_STRAIGHT))),
             ),
         )
         .with("parts/my-siding.dat", &part("my-siding.dat", "", MY_SIDING))
@@ -1153,6 +1178,7 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
             "op": "import-pieces",
             "parts": USERS_TRACK,
             "catalogParts": catalog_parts(inputs),
+            "contactColors": inputs.track_catalog["contactColors"],
             "rails": import_rails(inputs),
             "wheelsets": [{ "surfaces": corpus_wheelset_surfaces(inputs), "wheelset": 0 }],
             "interlock": inputs.track_catalog["interlock"],

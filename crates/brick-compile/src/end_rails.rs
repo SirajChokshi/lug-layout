@@ -3,7 +3,9 @@ use std::f64::consts::PI;
 
 use num_bigint::BigInt;
 
-use crate::rail_scan::{level_scans_from_top, merged_intervals, scan_line_along, Interval};
+use crate::rail_scan::{
+    crosses_scan, level_scans_from_top, merged_intervals, scan_line_along, Interval, ScanLine,
+};
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
 use brick_math::exact::{Decimal, ExactRational};
 use brick_math::identify::{IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU};
@@ -38,6 +40,8 @@ pub enum RailReason {
 #[derive(Clone, Debug)]
 pub struct EndRail {
     pub rail_part: Option<String>,
+    pub color: Option<u32>,
+    pub unmeasured_color: Option<Vec<Option<u32>>>,
     pub bands: Vec<Interval>,
     pub deviation: Option<ExactRational>,
     pub reason: RailReason,
@@ -113,7 +117,7 @@ fn absolute(value: &ExactRational) -> ExactRational {
     }
 }
 
-pub fn face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
+fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
     let inward = face.outward + PI;
     let direction = PlanPoint {
         x: rational_from_f64(cos(inward)),
@@ -124,6 +128,16 @@ pub fn face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
         x: face.centre.x.sub(&direction.x.mul(&lead)),
         z: face.centre.z.sub(&direction.z.mul(&lead)),
     };
+    (start, direction)
+}
+
+fn face_scan(face: &EndFaceLine) -> ScanLine {
+    let (start, direction) = face_frame(face);
+    scan_line_along(&start, &direction, &face.extremes)
+}
+
+pub fn face_bands(flat: &[FlatPolygon], face: &EndFaceLine) -> Vec<Interval> {
+    let (start, direction) = face_frame(face);
     let line = scan_line_along(&start, &direction, &face.extremes);
     if !face.rail_ends.is_empty() {
         return merged_intervals(
@@ -172,6 +186,58 @@ fn outermost_each_side(heads: Vec<Interval>) -> Vec<Interval> {
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FaceColor {
+    NoHead,
+    Read(u32),
+    Unmeasured(Vec<Option<u32>>),
+}
+
+impl FaceColor {
+    fn split(self) -> (Option<u32>, Option<Vec<Option<u32>>>) {
+        match self {
+            FaceColor::NoHead => (None, None),
+            FaceColor::Read(color) => (Some(color), None),
+            FaceColor::Unmeasured(colors) => (None, Some(colors)),
+        }
+    }
+}
+
+pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32]) -> FaceColor {
+    let line = face_scan(face);
+    let crossing: Vec<&FlatPolygon> = flat
+        .iter()
+        .filter(|polygon| crosses_scan(polygon, &line))
+        .collect();
+    let Some(top) = crossing
+        .iter()
+        .map(|polygon| &polygon.y)
+        .min_by(|a, b| a.compare(b))
+    else {
+        return FaceColor::NoHead;
+    };
+    let mut colors: Vec<Option<u32>> = crossing
+        .iter()
+        .filter(|polygon| polygon.y.compare(top) == Ordering::Equal)
+        .map(|polygon| polygon.color)
+        .collect();
+    colors.sort_unstable();
+    colors.dedup();
+    if let [Some(only)] = colors.as_slice() {
+        return FaceColor::Read(*only);
+    }
+    let conductors: Vec<u32> = colors
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|color| contacts.contains(color))
+        .collect();
+    match conductors.as_slice() {
+        [conductor] => FaceColor::Read(*conductor),
+        _ => FaceColor::Unmeasured(colors),
+    }
+}
+
 pub fn closed_under_half_turn(bands: &[Interval]) -> Vec<Interval> {
     let residual = residual_limit();
     let images = bands.iter().map(|band| Interval {
@@ -217,21 +283,27 @@ pub fn identify_end_rail(
     flat: &[FlatPolygon],
     face: &EndFaceLine,
     rails: &[MeasuredRail],
+    contacts: &[u32],
 ) -> EndRail {
     let raw = face_bands(flat, face);
     if raw.is_empty() {
         return EndRail {
             rail_part: None,
+            color: None,
+            unmeasured_color: None,
             bands: Vec::new(),
             deviation: None,
             reason: RailReason::NoRailHead,
         };
     }
     let bands = closed_under_half_turn(&raw);
+    let (color, unmeasured_color) = face_rail_color(flat, face, contacts).split();
     if bands.len() != BANDS_PER_PAIR {
         let count = bands.len();
         return EndRail {
             rail_part: None,
+            color,
+            unmeasured_color: unmeasured_color.clone(),
             bands,
             deviation: None,
             reason: RailReason::BandCount(count),
@@ -249,6 +321,8 @@ pub fn identify_end_rail(
     if let [only] = within.as_slice() {
         return EndRail {
             rail_part: Some(only.0.part.clone()),
+            color,
+            unmeasured_color: unmeasured_color.clone(),
             bands,
             deviation: Some(only.1.clone()),
             reason: RailReason::Identified,
@@ -258,6 +332,8 @@ pub fn identify_end_rail(
         let count = within.len();
         return EndRail {
             rail_part: None,
+            color,
+            unmeasured_color: unmeasured_color.clone(),
             bands,
             deviation: None,
             reason: RailReason::Ambiguous(count),
@@ -270,6 +346,8 @@ pub fn identify_end_rail(
         .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
     EndRail {
         rail_part: None,
+        color,
+        unmeasured_color,
         bands,
         deviation: None,
         reason: RailReason::Unmatched(nearest),
