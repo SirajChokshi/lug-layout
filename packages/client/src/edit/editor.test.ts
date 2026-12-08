@@ -18734,7 +18734,7 @@ it("runs clicks made on my own module while one waits for the hole world in orde
     shownQueued: { item: module, x: 0, z: 0, rot: 0 },
     placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
     refusedClicks: 1,
-    refusal: expect.stringContaining(`${PIN_HOLE_MODULE} ${OVERLAP}`),
+    refusal: "Overlaps another pin-hole-module",
     queuedPlacement: null,
     afterOneUndo: [`${module} 0,0 y0`],
   });
