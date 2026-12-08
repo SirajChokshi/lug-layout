@@ -633,6 +633,12 @@ const ErratumEvidence = v.variant("kind", [
     summary: v.string(),
   }),
   v.strictObject({
+    kind: v.literal("connector-seat"),
+    misses: OmrLine,
+    seat: OmrLine,
+    summary: v.string(),
+  }),
+  v.strictObject({
     kind: v.literal("inventory-colour"),
     set: v.string(),
     inventory: v.strictObject({ id: v.string(), version: v.pipe(Integer, v.minValue(1)) }),
@@ -1127,7 +1133,12 @@ const StudPrimitive = v.object({
 });
 type StudPrimitive = v.InferOutput<typeof StudPrimitive>;
 
-const railHeadEntries = { railPart: v.string(), inner: ExactDecimalText, outer: ExactDecimalText };
+const railHeadEntries = {
+  railPart: v.string(),
+  inner: ExactDecimalText,
+  outer: ExactDecimalText,
+  tightestCurveLdu: v.nullable(v.pipe(Finite, v.gtValue(0))),
+};
 export const CompilerVehicles = v.object({ railHeads: v.array(v.object(railHeadEntries)) });
 export type CompilerVehicles = v.InferOutput<typeof CompilerVehicles>;
 const CompilerVehicleInputs = v.strictObject({
@@ -1738,8 +1749,10 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-const VehicleGuideKind = v.picklist(["bogiePivot", "fixedAxle"]);
-type VehicleGuideKind = v.InferOutput<typeof VehicleGuideKind>;
+const vehicleGuideEntries = { bogie: v.nullable(Count), at: Vec3, articulated: v.boolean() };
+export const VehicleGuide = v.object(vehicleGuideEntries);
+export type VehicleGuide = v.InferOutput<typeof VehicleGuide>;
+const CompilerGuide = v.strictObject(vehicleGuideEntries);
 
 const vehicleCouplerEntries = {
   instance: Count,
@@ -1782,8 +1795,7 @@ export const ModelVehicle = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
     yaw: Finite,
-    guideKind: VehicleGuideKind,
-    guides: v.tuple([Finite, Finite]),
+    guides: v.tuple([VehicleGuide, VehicleGuide]),
     body: v.array(Count),
     bogies: v.array(VehicleBogie),
     fixedAxles: v.array(Vec3),
@@ -1799,6 +1811,21 @@ export const ModelVehicle = v.pipe(
         (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
       ),
     "a coupler names a bogie the vehicle does not have",
+  ),
+  v.check(
+    ({ bogies, guides }) =>
+      guides.every(
+        (guide) =>
+          (guide.bogie === null || guide.bogie < bogies.length) &&
+          (!guide.articulated || guide.bogie !== null),
+      ),
+    "a guide names a bogie the vehicle does not have, or is articulated without one",
+  ),
+  v.check(
+    ({ guides, frontCoupler, rearCoupler }) =>
+      !(guides[0].articulated && frontCoupler !== null) &&
+      !(guides[1].articulated && rearCoupler !== null),
+    "an articulated end also has a coupler",
   ),
 );
 export type ModelVehicle = v.InferOutput<typeof ModelVehicle>;
@@ -1913,6 +1940,49 @@ const CompilerAuthoredLines = v.pipe(
   v.check((lines) => authoredLinesAgree(lines), AUTHORED_LINES_DISAGREE),
 );
 
+const carriedPartsEntries = { part: v.array(Count), via: v.array(Count), onto: v.array(Count) };
+const CARRIED_PARTS_DISAGREE = "carried part columns must have equal lengths";
+
+interface CarriedPartColumns {
+  readonly part: ReadonlyArray<number>;
+  readonly via: ReadonlyArray<number>;
+  readonly onto: ReadonlyArray<number>;
+}
+
+function carriedPartsAgree({ part, via, onto }: CarriedPartColumns): boolean {
+  return via.length === part.length && onto.length === part.length;
+}
+
+const CARRIED_PARTS_DESCRIPTION =
+  "parts the OMR authoring identification carries onto an authored partner: each row is a part, translated with the rest of its group so that the group's via part keeps its authored offset from onto, a part of the group it joins where the file puts them; groups follow each other in the order they are carried";
+const CarriedParts = v.pipe(
+  v.object(carriedPartsEntries),
+  v.check((carried) => carriedPartsAgree(carried), CARRIED_PARTS_DISAGREE),
+  v.description(CARRIED_PARTS_DESCRIPTION),
+);
+const CompilerCarriedParts = v.pipe(
+  v.strictObject(carriedPartsEntries),
+  v.check((carried) => carriedPartsAgree(carried), CARRIED_PARTS_DISAGREE),
+  v.description(CARRIED_PARTS_DESCRIPTION),
+);
+
+const KEPT_AUTHORED_DISAGREE = "kept authored columns must have equal lengths";
+export const KeptAuthored = v.pipe(
+  v.strictObject({
+    ...authoredLinesEntries,
+    axis: v.array(v.picklist(AUTHORED_AXES)),
+    carried: CompilerCarriedParts,
+  }),
+  v.check(
+    (kept) => kept.line.length === kept.lineKind.length && kept.line.length === kept.axis.length,
+    KEPT_AUTHORED_DISAGREE,
+  ),
+  v.description(
+    "what the OMR authoring identification does to keep the joints the file makes: the coordinates it keeps as authored (exact prints whose move would break a joint that holds where the file puts its parts or under the dust-only identification, and the moves of a part that would leave a partner that does not move, where holding them breaks no joint the dust-only identification makes), each line by kind and index as in authoredIdentification and its axis, 0 for x, 1 for y and 2 for z in the line's parent frame; and the parts it carries onto an authored partner (carried)",
+  ),
+);
+export type KeptAuthored = v.InferOutput<typeof KeptAuthored>;
+
 function authoredRowsEntries<TRational extends v.GenericSchema>(rational: TRational) {
   return {
     line: v.array(Count),
@@ -1970,13 +2040,25 @@ export const AuthoredIdentification = v.object({
   ruleVersion: AuthoredRuleVersion,
   rows: AuthoredRows,
   excludedRotated: AuthoredLines,
+  carried: v.optional(CarriedParts),
 });
 export type AuthoredIdentification = v.InferOutput<typeof AuthoredIdentification>;
 const CompilerAuthoredIdentification = v.strictObject({
   ruleVersion: AuthoredRuleVersion,
   rows: CompilerAuthoredRows,
   excludedRotated: CompilerAuthoredLines,
+  excludedTrack: CompilerAuthoredLines,
+  carried: CompilerCarriedParts,
 });
+
+function carriedPartsFit(carried: CarriedPartColumns | undefined, instanceCount: number): boolean {
+  return (
+    carried === undefined ||
+    [carried.part, carried.via, carried.onto].every((column) =>
+      column.every((instance) => instance < instanceCount),
+    )
+  );
+}
 
 export const RecordedIdentification = v.pipe(
   v.strictObject({
@@ -1986,6 +2068,7 @@ export const RecordedIdentification = v.pipe(
     axis: v.pipe(v.array(v.picklist(AUTHORED_AXES)), v.readonly()),
     printed: v.pipe(v.array(v.string()), v.readonly()),
     identified: v.pipe(v.array(v.nullable(ExactRationalText)), v.readonly()),
+    carried: CompilerCarriedParts,
     undrawnSections: v.pipe(v.array(v.string()), v.readonly()),
   }),
   v.check(
@@ -1996,14 +2079,14 @@ export const RecordedIdentification = v.pipe(
     "recorded identification columns must have equal lengths",
   ),
   v.description(
-    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value. An instance row's line counts only the instances the model draws, as the pipeline published it, so the walk leaves out every instance of an undrawn section",
+    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it, then carry the recorded carried parts (carried) as the pipeline did: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value. An instance row's line, and each carried part, via and onto, counts only the instances the model draws, as the pipeline published it, so the walk leaves out every instance of an undrawn section",
   ),
 );
 export type RecordedIdentification = v.InferOutput<typeof RecordedIdentification>;
 
 export function recordedIdentification(
   model: string,
-  { rows }: AuthoredIdentification,
+  { rows, carried }: AuthoredIdentification,
   notDrawn: ReadonlyArray<NotDrawnSection>,
 ): RecordedIdentification {
   return {
@@ -2013,6 +2096,7 @@ export function recordedIdentification(
     axis: rows.axis,
     printed: rows.printed,
     identified: rows.identified,
+    carried: carried ?? { part: [], via: [], onto: [] },
     undrawnSections: notDrawn.map(({ section }) => section),
   };
 }
@@ -2045,6 +2129,8 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    authoredPoseParts: v.exactOptional(StringList),
+    keptAuthored: v.exactOptional(KeptAuthored),
     recordedIdentification: v.exactOptional(RecordedIdentification),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
@@ -2085,6 +2171,8 @@ export const CompilerRequest = v.variant("op", [
     shard: v.exactOptional(BakeShard),
     keepParts: v.exactOptional(v.boolean()),
     omrAuthoringIdentification: v.exactOptional(v.boolean()),
+    authoredPoseParts: v.exactOptional(StringList),
+    keptAuthored: v.exactOptional(KeptAuthored),
     recordedIdentification: v.exactOptional(RecordedIdentification),
     glyph: v.exactOptional(v.boolean()),
     seatOffset: v.pipe(
@@ -2220,8 +2308,7 @@ export type CompilerCompile = v.InferOutput<typeof CompilerCompile>;
 export const CompilerVehicle = v.strictObject({
   origin: v.tuple([Finite, Finite]),
   yaw: Finite,
-  guideKind: VehicleGuideKind,
-  guides: v.tuple([Finite, Finite]),
+  guides: v.tuple([CompilerGuide, CompilerGuide]),
   body: IndexRange,
   bogies: v.array(v.strictObject({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
   fixedAxles: v.array(Vec3),
@@ -2277,6 +2364,7 @@ export const CompilerBaked = v.strictObject({
   vehicleIssue: v.exactOptional(v.string()),
   glyph: v.exactOptional(ByteRange),
   glyphIssue: v.exactOptional(v.string()),
+  keptAuthored: v.exactOptional(KeptAuthored),
   phases: CompilerBakePhases,
   blobs: CompilerBlobs,
 });
@@ -2467,6 +2555,7 @@ export const ModelFile = v.pipe(
     shapes: v.array(PartShape),
     lattice: v.nullable(ModelLattice),
     vehicles: v.array(ModelVehicle),
+    vehicleIssue: v.optional(v.string()),
     cover: ModelFileCover,
     notDrawn: v.optional(v.array(NotDrawnSection)),
     instances: v.object({
@@ -2493,9 +2582,10 @@ export const ModelFile = v.pipe(
   v.check(
     ({ instances, submodels, authoredIdentification }) =>
       authoredIdentification === undefined ||
-      [authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
+      ([authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
         authoredLinesFit(lines, instances.part.length, submodels.parent.length),
-      ),
+      ) &&
+        carriedPartsFit(authoredIdentification.carried, instances.part.length)),
     "authored identification names an instance or placement the model doesn't have",
   ),
   v.check(

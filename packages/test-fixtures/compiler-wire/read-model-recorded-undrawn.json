@@ -32,7 +32,12 @@
       "op": "readModel",
       "recordedIdentification": {
         "axis": [0,2,0,2],
-        "identified": [{"denominator":"8","numerator":"25"},null,null,null],
+        "identified": [
+          {"denominator":"1","numerator":"3"},
+          {"denominator":"1","numerator":"0"},
+          {"denominator":"1","numerator":"3"},
+          {"denominator":"1","numerator":"0"}
+        ],
         "line": [0,0,1,1],
         "lineKind": ["instance","instance","instance","instance"],
         "model": "corpus-recorded-undrawn.mpd",

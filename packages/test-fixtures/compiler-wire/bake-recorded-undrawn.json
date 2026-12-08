@@ -1,31 +1,30 @@
 {
   "reply": {
     "blobs": {
-      "columnBottom": [32,20],
-      "columnTop": [52,20],
+      "columnBottom": [32,16],
+      "columnTop": [48,16],
       "flat": [32,0],
-      "footingCell": [104,32],
-      "footingInstance": [72,32],
+      "footingCell": [96,32],
+      "footingInstance": [64,32],
       "footprint": [0,32],
-      "partBoxes": [264,384],
-      "partCell": [136,64],
-      "partInstance": [200,64],
-      "visibleBits": [648,4]
+      "partBoxes": [256,384],
+      "partCell": [128,64],
+      "partInstance": [192,64],
+      "visibleBits": [640,4]
     },
     "cover": {
-      "cells": {"bottomY":0.0,"origin":[-37.0,-20.0],"size":[5,2]},
+      "cells": {"bottomY":0.0,"origin":[-37.0,-20.0],"size":[4,2]},
       "coveredStuds": 4,
       "keptOpenBelow": 4,
       "studs": 16
     },
     "instances": 2,
     "lattice": {
-      "aabb": {"max":[43.015,48.0,20.0],"min":[-37.0,0.0,-20.0]},
+      "aabb": {"max":[43.0,48.0,20.0],"min":[-37.0,0.0,-20.0]},
       "phase": [13,10],
       "phaseLayerAgreeing": 8,
       "phaseLayerStuds": 8,
-      "phaseLayerY": 24.0,
-      "seatOffset": [-0.125,0.1850000000000005]
+      "phaseLayerY": 24.0
     },
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 0,
@@ -35,14 +34,19 @@
   "request": {
     "library": {
       "absent": ["4-4ring3.dat","parts/4-4ring3.dat"],
-      "files": [{"bytes":[1193,1628],"path":"p/4-4ring3.dat"}],
+      "files": [{"bytes":[1231,1628],"path":"p/4-4ring3.dat"}],
       "key": "compiler-wire-corpus"
     },
     "request": {
       "op": "bake",
       "recordedIdentification": {
         "axis": [0,2,0,2],
-        "identified": [{"denominator":"8","numerator":"25"},null,null,null],
+        "identified": [
+          {"denominator":"1","numerator":"3"},
+          {"denominator":"1","numerator":"0"},
+          {"denominator":"1","numerator":"3"},
+          {"denominator":"1","numerator":"0"}
+        ],
         "line": [0,0,1,1],
         "lineKind": ["instance","instance","instance","instance"],
         "model": "corpus-recorded-undrawn.mpd",
@@ -62,6 +66,7 @@
       "faceGenders": [675,19],
       "faceGroups": [732,58],
       "faceParts": [412,8],
+      "facePieces": [1193,38],
       "faceSectionCodes": [870,19],
       "faceSectionLengths": [1041,152],
       "faceSectionSizes": [889,152],

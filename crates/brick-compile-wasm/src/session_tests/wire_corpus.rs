@@ -159,6 +159,7 @@ impl Inputs {
                     "railPart": format!("ldraw:{}", rail["part"].as_str().expect("a rail part")),
                     "inner": head["from"],
                     "outer": head["to"],
+                    "tightestCurveLdu": rail["tightestCurveLdu"],
                 })
             })
             .collect();
@@ -314,6 +315,7 @@ fn face(published: &PartFace) -> Face {
             .iter()
             .map(|section| (section.code, section.size, section.length))
             .collect(),
+        piece: published.piece,
     }
 }
 
@@ -597,6 +599,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
+1 16 706.146652 0 0.02 1 0 0 0 1 0 0 0 1 74746.dat
 3 16 0 0 0 20 0 0 0 0 20
 0 SYNTH BEGIN HOSE_FLEXIBLE_8.5L 0
 0 SYNTH SYNTHESIZED BEGIN
@@ -613,7 +616,17 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 ";
     let mut compiler = inputs.compiler();
     let read = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "authoredPoseParts": ["74746"],
+            "keptAuthored": {
+                "line": [1],
+                "lineKind": ["placement"],
+                "axis": [2],
+                "carried": { "part": [2], "via": [2], "onto": [1] },
+            },
+        }),
         &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
         None,
     );
@@ -1181,6 +1194,7 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let mut baking = bake_request(inputs, false);
     baking["keepParts"] = json!(true);
     baking["omrAuthoringIdentification"] = json!(true);
+    baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
@@ -1379,6 +1393,7 @@ fn recorded_identification(authored: &Value) -> Value {
     for column in RECORDED_ROW_COLUMNS {
         recorded.insert(column.to_string(), rows[column].clone());
     }
+    recorded.insert("carried".to_string(), authored["carried"].clone());
     recorded.insert("undrawnSections".to_string(), json!([]));
     Value::Object(recorded)
 }
@@ -1387,18 +1402,38 @@ fn recorded_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     let source = RECORDED_MODEL.as_bytes().to_vec();
     let mut compiler = inputs.compiler();
     let authored = compiler.call(
-        &json!({ "op": "readModel", "omrAuthoringIdentification": true }),
+        &json!({
+            "op": "readModel",
+            "omrAuthoringIdentification": true,
+            "keptAuthored": {
+                "line": [0],
+                "lineKind": ["instance"],
+                "axis": [2],
+                "carried": { "part": [1], "via": [1], "onto": [0] },
+            },
+        }),
         &[(wire::segment::SOURCE, source.clone())],
         None,
     );
     assert_eq!(authored.status(), "read", "{}", authored.header);
     corpus.record("read-model-authored", &compiler, &authored);
     let recorded = recorded_identification(&authored.header["authoredIdentification"]);
+    let identified = recorded["identified"].as_array();
     assert!(
-        recorded["identified"]
-            .as_array()
-            .is_some_and(|identified| identified.iter().any(Value::is_object)),
+        identified.is_some_and(|identified| identified.iter().any(Value::is_object)),
         "the authoring walk identifies a line of {RECORDED_MODEL_NAME}: {}",
+        authored.header
+    );
+    assert!(
+        identified.is_some_and(|identified| identified.iter().any(Value::is_null)),
+        "the authoring walk keeps a coordinate of {RECORDED_MODEL_NAME} as authored: {}",
+        authored.header
+    );
+    assert!(
+        recorded["carried"]["part"]
+            .as_array()
+            .is_some_and(|parts| !parts.is_empty()),
+        "the authoring walk carries a part of {RECORDED_MODEL_NAME}: {}",
         authored.header
     );
 
