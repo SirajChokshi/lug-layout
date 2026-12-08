@@ -32363,6 +32363,7 @@ async function clearanceEditor(
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
   }
+  await queueSettled(started.editor);
   return started;
 }
 
