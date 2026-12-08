@@ -31010,7 +31010,7 @@ async function joinedSidingsHeldAndReopened() {
     },
   );
   const repository = container.get(WORLD_REPOSITORY);
-  const gantry = await importUserFile(editor, MY_GANTRY_SIDING, MY_GANTRY_SIDING_FILE);
+  const gantrySiding = await importUserFile(editor, MY_GANTRY_SIDING, MY_GANTRY_SIDING_FILE);
   const plain = await importUserFile(editor, MY_PLAIN_SIDING, MY_PLAIN_SIDING_FILE);
   trackDrawer(editor, backend)([-480, 0], [480, 0]);
   editor.setPlacementMode("precise");
@@ -31023,15 +31023,15 @@ async function joinedSidingsHeldAndReopened() {
     return editor.snapshot().hover?.refusal ?? null;
   };
   const held = {
-    gantry: await heldRefusal(gantry, GANTRY_JOINING_THE_EAST_END),
+    gantry: await heldRefusal(gantrySiding, GANTRY_JOINING_THE_EAST_END),
     plain: await heldRefusal(plain, PLAIN_JOINING_THE_WEST_END),
   };
   const place = placer(editor, backend);
-  await place(gantry, GANTRY_JOINING_THE_EAST_END.x, SIDINGS_PARKED_Z);
+  await place(gantrySiding, GANTRY_JOINING_THE_EAST_END.x, SIDINGS_PARKED_Z);
   await place(plain, PLAIN_JOINING_THE_WEST_END.x, SIDINGS_PARKED_Z);
   editor.chooseItem(null);
   const reopenedAt = new Map([
-    [gantry, GANTRY_JOINING_THE_EAST_END],
+    [gantrySiding, GANTRY_JOINING_THE_EAST_END],
     [plain, PLAIN_JOINING_THE_WEST_END],
   ]);
   const archive = await repository.readArchive((await editor.exportWorld()).bytes);
