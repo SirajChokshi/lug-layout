@@ -580,7 +580,7 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
 }
 
 function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
-  const nodes: unknown = "_nodes" in renderer ? renderer._nodes : undefined;
+  const nodes: unknown = Reflect.get(renderer, "_nodes");
   const frame: unknown =
     typeof nodes === "object" && nodes !== null && "nodeFrame" in nodes
       ? nodes.nodeFrame
