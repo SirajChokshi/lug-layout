@@ -404,7 +404,7 @@
       "path": "(^|/)node_modules/"
     },
     "exclude": {
-      "path": "(\\.(test|test-support|bench)\\.ts$|(^|/)vitest\\.config\\.ts$|(^|/)bench/vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
+      "path": "(\\.(test|test-support|bench|record)\\.ts$|(^|/)vitest(\\.record)?\\.config\\.ts$|(^|/)bench/vite\\.config\\.ts$|^(apps|tools)/[^/]+/dist/|^packages/(?!engine-wasm/)[^/]+/dist/)"
     },
     "parser": "swc",
     "tsPreCompilationDeps": true,
