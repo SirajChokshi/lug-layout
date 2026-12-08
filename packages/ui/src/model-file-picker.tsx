@@ -5,6 +5,7 @@ import {
   importModelFiles,
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
+  openBlueBrickFile,
 } from "./model-files.ts";
 
 export interface ModelFilePicker {
@@ -52,14 +53,9 @@ export function useModelFilePicker(editor: IEditor): {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) =>
-        editor.importBlueBrickFile({ name: file.name, bytes: new Uint8Array(buffer) }),
-      )
-      .finally(() => {
-        input.value = "";
-      });
+    void openBlueBrickFile(editor, file).finally(() => {
+      input.value = "";
+    });
   };
 
   const inputs = (
