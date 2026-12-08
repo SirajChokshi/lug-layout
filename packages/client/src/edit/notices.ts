@@ -67,7 +67,7 @@ function statusText(view: ModelImportView): string {
     case "held":
       return `${view.file} held as layout${view.reason === null ? "" : `: ${view.reason}`}`;
     case "opened":
-      return `"${view.file}" opened${view.reason === null ? "" : `: ${view.reason}`}`;
+      return `"${view.file}" opened as a world${view.reason === null ? "" : `: ${view.reason}`}`;
     default: {
       const unhandled: never = view.status;
       throw new Error(`unhandled ${String(unhandled)}`);
