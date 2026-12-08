@@ -725,6 +725,7 @@ export function modelPlaceable(
   colors: ColorTable,
   farModel: number | null,
   variantOffset: Vec3 = NO_VARIANT_OFFSET,
+  frame: Vec3 | null = null,
 ): Placeable {
   const { lattice, cells } = model;
   if (lattice === null || cells === null) {
@@ -735,7 +736,7 @@ export function modelPlaceable(
     parts,
     cells,
   );
-  const shift = modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
+  const shift = frame ?? modelFrameShift(lattice, cells, rest.restingOn, variantOffset);
   const colorIndex = new Uint16Array(model.instanceCount);
   for (let i = 0; i < model.instanceCount; i++) {
     colorIndex[i] = colors.indexOfCode(model.ldrawColor[i] ?? 0);

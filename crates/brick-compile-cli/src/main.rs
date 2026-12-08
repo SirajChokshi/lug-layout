@@ -890,6 +890,7 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
+                    recorded: None,
                 },
             ),
             Some("generated") => (&args.fixtures, BakeOptions::default()),
@@ -1161,6 +1162,7 @@ fn run(args: &Args) -> Result<(), String> {
                 "parent": baked.submodel_parents(),
                 "matrices": seated_submodel_matrices(baked.submodel_matrices(), seat_offset),
                 "ofPart": of_part,
+                "names": baked.submodel_names(),
             },
             "vehicles": vehicles,
         });

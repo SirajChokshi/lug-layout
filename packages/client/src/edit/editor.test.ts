@@ -35,6 +35,7 @@ import type {
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
+  RecordedIdentification,
   RollingDiagnosticsFile,
 } from "@brr/schema/bundle";
 import {
@@ -129,14 +130,14 @@ import {
   type ConsistRecordV1,
   type LayerRecordV2,
   type NoteRecordV2,
-  type NoteShardV2,
+  NoteShardV2,
   type SavedViewV1,
   type TrackRecordV2,
   type WorldArchive,
-  type WorldHeader,
+  WorldHeader,
   type WorldIndexEntry,
   type WorldManifestV2,
-  type WorldShardV2,
+  WorldShardV2,
 } from "@brr/schema/world";
 import { STARTER_SHELF_FILE, starterFilePath } from "@brr/schema/starters";
 import {
@@ -200,6 +201,7 @@ import type {
   FetchFunction,
   ImportResult,
   LayoutPart,
+  ModelPiece,
   PlacedImport,
   PlacementListener,
   RollingDiagnosticsRows,
@@ -303,6 +305,7 @@ import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
 import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
@@ -4535,6 +4538,17 @@ class HeldImporter implements IModelImporter {
     return this.inner.importStudio(fileName, bytes, lod, onPlaced);
   }
 
+  async importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+    recorded?: RecordedIdentification,
+  ): Promise<ImportResult> {
+    if (this.holds(fileName)) await this.held;
+    return this.inner.importPiece(fileName, bytes, piece, lod, recorded);
+  }
+
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource> {
     return this.inner.studioSource(fileName, bytes, lod);
   }
@@ -5062,6 +5076,45 @@ describe("a reopened world whose own models are still importing", () => {
     });
     expect(listed()).toBe(true);
     expect(reopened.editor.snapshot().catalog.some((item) => item.id === shed)).toBe(true);
+  }, 240_000);
+
+  it("adds a piece taken out of a user's own set, and what is left of the set, once the set's file is in", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    const item = await importUserFile(authoring.editor, MY_STATION_PLATFORM, myStationPlatform());
+    await placer(authoring.editor, authoring.backend)(item, 0, 0);
+    authoring.editor.chooseItem(null);
+    const [placed] = placedRefs(authoring.editor);
+    if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
+    clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
+    clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
+    const set = authoring.editor.snapshot().selection?.primary;
+    const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+    authoring.editor.selectInAssembly(
+      nodes.find((child) => child.label === "My figure (2)")?.node ?? -1,
+    );
+    await authoring.editor.takeOutSelected(0);
+    await vi.waitFor(() =>
+      expect(authoring.editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 2 },
+      }),
+    );
+    const authored = layeredPoses(authoring.editor);
+    const imports = Promise.withResolvers<void>();
+    const { editor } = await heldEditor(factory, imports.promise);
+    const whileImporting = layeredPoses(editor);
+    imports.resolve();
+    await modelsIn(editor);
+
+    expect(authored.map((pose) => pose.slice(0, pose.indexOf(".")))).toEqual([
+      "piece:s2",
+      "piece:w-s2",
+    ]);
+    expect({ whileImporting, opened: layeredPoses(editor) }).toEqual({
+      whileImporting: [],
+      opened: authored,
+    });
   }, 240_000);
 });
 
@@ -5624,6 +5677,775 @@ function clickGround(editor: IEditor, backend: AimedBackend, x: number, z: numbe
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
 }
+
+const MY_STATION_PLATFORM = "my-station-platform.mpd";
+
+function myStationPlatform(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_STATION_PLATFORM}`,
+      `0 ${MY_STATION_PLATFORM}, a user's own model`,
+      `0 Name: ${MY_STATION_PLATFORM}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 my platform.ldr",
+      "1 4 -30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+      "1 14 10 -24 -30 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "0 FILE my platform.ldr",
+      "0 My platform",
+      "0 Name: my platform.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+      "0 NOFILE",
+      "0 FILE my figure.ldr",
+      "0 My figure",
+      "0 Name: my figure.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat",
+      "1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3062b.dat",
+      "0 NOFILE",
+      "",
+    ].join("\n"),
+  );
+}
+
+function selectedPiece(editor: IEditor) {
+  const primary = editor.snapshot().selection?.primary;
+  if (!primary) return null;
+  if (primary.kind === "child") {
+    return {
+      label: primary.label,
+      of: primary.of,
+      path: primary.assembly.path.map((s) => s.label),
+    };
+  }
+  return { label: primary.label, of: null, path: [] };
+}
+
+function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } {
+  const box = editor.snapshot().selection?.box;
+  if (!box) throw new Error("nothing is selected");
+  return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
+}
+
+it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, and moves the whole set from the piece", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const { placements } = editor.dump();
+  const at = { x: placements.x[0] ?? 0, z: placements.z[0] ?? 0 };
+  const click = (x: number, z: number) => {
+    clickGround(editor, backend, x, z);
+    return selectedPiece(editor);
+  };
+
+  const platform = click(at.x, at.z);
+  const whole = click(at.x, at.z);
+  const model = editor.snapshot().selection?.primary;
+  const pieces =
+    model?.kind === "model"
+      ? (model.assembly?.children.map((child) => [child.label, child.parts]) ?? [])
+      : [];
+  const secondFigure = model?.kind === "model" ? model.assembly?.children[2]?.node : undefined;
+  editor.selectInAssembly(secondFigure ?? -1);
+  const figure = boxCentre(editor);
+  click(at.x + 4000, at.z);
+  const clickedFigure = click(figure.x, figure.z);
+  editor.moveSelectionBy(STUD, 0, 0);
+  const nudged = {
+    x: (editor.dump().placements.x[0] ?? 0) - at.x,
+    still: selectedPiece(editor)?.label,
+  };
+  const wholeAgain = click(figure.x + STUD, figure.z);
+
+  expect({ platform, whole, pieces, clickedFigure, nudged, wholeAgain }).toEqual({
+    platform: {
+      label: "My platform",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My platform"],
+    },
+    whole: { label: MY_STATION_PLATFORM, of: null, path: [] },
+    pieces: [
+      ["My platform", 1],
+      ["My figure (1)", 2],
+      ["My figure (2)", 2],
+      ["Loose parts", 1],
+    ],
+    clickedFigure: {
+      label: "My figure (2)",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure (2)"],
+    },
+    nudged: { x: STUD, still: "My figure (2)" },
+    wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  });
+}, 240_000);
+
+function placedRefs(editor: IEditor) {
+  const { refs, placements } = editor.dump();
+  return placements.refId
+    .map((refId, i) => ({
+      ref: refs[refId] ?? "",
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    }))
+    .toSorted((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+}
+
+async function placedChange(editor: IEditor, before: string): Promise<void> {
+  await vi.waitFor(() => expect(JSON.stringify(placedRefs(editor))).not.toBe(before), {
+    timeout: 120_000,
+  });
+}
+
+it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  const sha256 = importedSha256(item);
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
+  const at = { x: placed.x, z: placed.z, yPlates: placed.yPlates, rot: placed.rot };
+  clickGround(editor, backend, at.x, at.z);
+  clickGround(editor, backend, at.x, at.z);
+  const set = editor.snapshot().selection?.primary;
+  const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+  const nodeOf = (label: string) => nodes.find((child) => child.label === label)?.node ?? -1;
+  editor.selectInAssembly(nodeOf("My figure (2)"));
+  const figureBox = editor.snapshot().selection?.box;
+  const figure = boxCentre(editor);
+  editor.selectInAssembly(nodeOf("My figure (1)"));
+  const otherFigure = boxCentre(editor);
+  editor.selectInAssembly(nodeOf("My figure (2)"));
+
+  const tookOut = await editor.takeOutSelected(0);
+  const out = {
+    refs: placedRefs(editor),
+    selected: editor.snapshot().selection?.primary.label,
+    box: editor.snapshot().selection?.box,
+    undo: editor.snapshot().history.undoLabel,
+  };
+  clickGround(editor, backend, otherFigure.x, otherFigure.z);
+  const pickedInRest = selectedPiece(editor);
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+  const deleted = placedRefs(editor).map(({ ref }) => ref);
+  editor.undo(0);
+  const undoneOnce = placedRefs(editor).map(({ ref }) => ref);
+  editor.undo(0);
+  const undoneTwice = placedRefs(editor).map(({ ref }) => ref);
+  editor.redo(0);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+  await vi.waitFor(() =>
+    expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
+  );
+  const reopened = await startImportingEditor(() => repository);
+  await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+    timeout: 120_000,
+  });
+  clickGround(reopened.editor, reopened.backend, figure.x, figure.z);
+
+  const rest = `piece:w-s2.${sha256}`;
+  const piece = `piece:s2.${sha256}`;
+  expect({
+    tookOut,
+    out,
+    pickedInRest,
+    deleted,
+    undoneOnce,
+    undoneTwice,
+    redone,
+    reopened: placedRefs(reopened.editor),
+    reopenedPick: reopened.editor.snapshot().selection?.primary.label,
+  }).toEqual({
+    tookOut: true,
+    out: {
+      refs: [
+        { ref: piece, ...at },
+        { ref: rest, ...at },
+      ],
+      selected: `My figure (2) (${MY_STATION_PLATFORM})`,
+      box: figureBox,
+      undo: "take out",
+    },
+    pickedInRest: {
+      label: "My figure",
+      of: MY_STATION_PLATFORM,
+      path: [MY_STATION_PLATFORM, "My figure"],
+    },
+    deleted: [piece, `piece:w-s1-s2.${sha256}`],
+    undoneOnce: [piece, rest],
+    undoneTwice: [item],
+    redone: [
+      { ref: piece, ...at },
+      { ref: `piece:w-s1-s2.${sha256}`, ...at },
+    ],
+    reopened: redone,
+    reopenedPick: `My figure (2) (${MY_STATION_PLATFORM})`,
+  });
+}, 480_000);
+
+class SharedWorldSaves implements IWorldSaves {
+  private readonly listening = new Map<string, Set<() => void>>();
+
+  announce(id: string): void {
+    for (const saved of this.listening.get(id) ?? []) saved();
+  }
+
+  listen(id: string, saved: () => void): () => void {
+    const listeners = this.listening.get(id) ?? new Set<() => void>();
+    listeners.add(saved);
+    this.listening.set(id, listeners);
+    return () => listeners.delete(saved);
+  }
+}
+
+function startTab(repository: IWorldRepository, saves: IWorldSaves, locks: IWorldLocks) {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    bound.rebind(WORLD_SAVES).toConstantValue(saves);
+    bound.rebind(WORLD_LOCKS).toConstantValue(locks);
+  });
+}
+
+it("keeps a piece of a user's own set selected in a tab that holds the world read-only when the owning tab saves an edit elsewhere", async () => {
+  const repository = new MemoryRepository();
+  const saves = new SharedWorldSaves();
+  const owner = await startTab(repository, saves, new HeldElsewhereLocks());
+  const item = await importUserFile(owner.editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(owner.editor, owner.backend)(item, 0, 0);
+  await placer(owner.editor, owner.backend)(BASEPLATE, 4000, 0);
+  owner.editor.chooseItem(null);
+  await vi.waitFor(() =>
+    expect(owner.editor.snapshot()).toMatchObject({
+      unsavedEdits: false,
+      world: { save: "saved" },
+    }),
+  );
+  const id = owner.editor.snapshot().world?.id ?? "";
+  const set = placedRefs(owner.editor).find(({ ref }) => ref === item);
+  const baseplate = placedRefs(owner.editor).find(({ ref }) => ref !== item);
+  if (!set || !baseplate) throw new Error("the owning tab didn't place the set and the baseplate");
+  const readerLocks = new HeldElsewhereLocks();
+  readerLocks.held.add(id);
+  const reader = await startTab(repository, saves, readerLocks);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(2), { timeout: 120_000 });
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  clickGround(reader.editor, reader.backend, set.x, set.z);
+  const whole = reader.editor.snapshot().selection?.primary;
+  const figure =
+    whole?.kind === "model"
+      ? whole.assembly?.children.find((child) => child.label === "My figure (2)")?.node
+      : undefined;
+  reader.editor.selectInAssembly(figure ?? -1);
+  const picked = {
+    readOnly: reader.editor.snapshot().readOnly,
+    piece: selectedPiece(reader.editor),
+  };
+
+  clickGround(owner.editor, owner.backend, baseplate.x, baseplate.z);
+  owner.editor.deleteSelection(0);
+  await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(1), { timeout: 120_000 });
+
+  const figurePiece = {
+    label: "My figure (2)",
+    of: MY_STATION_PLATFORM,
+    path: [MY_STATION_PLATFORM, "My figure (2)"],
+  };
+  expect({
+    picked,
+    kept: { readOnly: reader.editor.snapshot().readOnly, piece: selectedPiece(reader.editor) },
+    placed: placedRefs(reader.editor).map(({ ref }) => ref),
+  }).toEqual({
+    picked: { readOnly: true, piece: figurePiece },
+    kept: { readOnly: true, piece: figurePiece },
+    placed: [item],
+  });
+}, 240_000);
+
+const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
+const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "2150-1": ["ldraw:73435"],
+  "10264-1": ["ldraw:30041", "ldraw:64798"],
+};
+
+function declarePinnedSetParts(set: string): void {
+  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
+}
+const LEVEL_CROSSING = `${PLACEABLE_SET}.mpd`;
+const MY_GANTRY_YARD = "my-gantry-yard.mpd";
+const MY_FIGURE = "my-figure.ldr";
+
+function myFigure(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+      "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
+      "1 1 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
+      "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
+      "1 14 0 -96 0 1 0 0 0 1 0 0 0 1 3626b.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+function myGantryYard(): Uint8Array {
+  const legs = [-60, 60].flatMap((x) =>
+    [-24, -48, -72].map((y) => `1 4 ${x} ${y} 0 1 0 0 0 1 0 0 0 1 3003.dat`),
+  );
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_GANTRY_YARD}`,
+      "0 !LDRAW_ORG Model",
+      "1 7 0 0 0 1 0 0 0 1 0 0 0 1 yard.ldr",
+      "1 14 0 0 0 1 0 0 0 1 0 0 0 1 gantry.ldr",
+      "0 FILE yard.ldr",
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3035.dat",
+      "0 FILE gantry.ldr",
+      ...legs,
+      "1 14 0 -80 0 1 0 0 0 1 0 0 0 1 3034.dat",
+      "",
+    ].join("\n"),
+  );
+}
+
+function startSeatingEditor(repository: IWorldRepository, models: ReadonlyArray<string> = []) {
+  return startEditor([...models], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+  });
+}
+
+async function placedSet(fileName: string, bytes: Uint8Array, models: ReadonlyArray<string> = []) {
+  const started = await startSeatingEditor(new MemoryRepository(), models);
+  const { editor, backend } = started;
+  const item = await importUserFile(editor, fileName, bytes);
+  const place = settledPlacer(editor, backend);
+  await place(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${fileName} wasn't placed`);
+  const onSet = [-300, -100, -20, 20, 100, 300]
+    .flatMap((dx) =>
+      [-300, -100, 0, 100, 300].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+    )
+    .find((point) => {
+      clickGround(editor, backend, point.x, point.z);
+      return editor.snapshot().selection !== null;
+    });
+  if (!onSet) throw new Error(`no point selects ${fileName}`);
+  const pieceOfSet = (label: string) => {
+    editor.chooseItem(null);
+    clickGround(editor, backend, onSet.x, onSet.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, onSet.x, onSet.z);
+    }
+    const set = editor.snapshot().selection?.primary;
+    const node =
+      set?.kind === "model"
+        ? set.assembly?.children.find((child) => child.label === label)?.node
+        : undefined;
+    if (node === undefined) throw new Error(`${fileName} has no piece ${label}`);
+    editor.selectInAssembly(node);
+  };
+  return { ...started, item, place, pieceOfSet };
+}
+
+async function levelCrossingWithACaboose() {
+  const crossing = await placedSet(
+    LEVEL_CROSSING,
+    new Uint8Array(await readFile(new URL(LEVEL_CROSSING, PINNED_OMR_FILES))),
+    [CABOOSE.slice(4)],
+  );
+  const { editor, catalog, place } = crossing;
+  await loadCatalogItem(catalog, CABOOSE);
+  for (const route of editor.trackRoutes()) {
+    const along = halfway(route);
+    await place(CABOOSE, along.x, along.z);
+    if (editor.snapshot().trains.length > 0) break;
+  }
+  editor.chooseItem(null);
+  const [standing] = editor.snapshot().trains;
+  if (!standing?.onRails) throw new Error(`no train stands on ${LEVEL_CROSSING}'s track`);
+  return { ...crossing, train: standing.label };
+}
+
+function worldOf(editor: IEditor) {
+  return {
+    placed: placedRefs(editor),
+    trains: trainsOf(editor),
+    undo: editor.snapshot().history.undoLabel,
+  };
+}
+
+async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
+  editor.deleteSelection(0);
+  await vi.waitFor(() => expect(editor.snapshot().takingOut).toBeNull(), { timeout: 120_000 });
+  return editor.snapshot().selectionRefusal;
+}
+
+describe("a piece that something else depends on stays in its set", () => {
+  it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
+    const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
+    const before = worldOf(editor);
+    pieceOfSet("Worker");
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    const reason = `Worker (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so taking it out would leave the train off the rails. Delete ${train} first.`;
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      said: saidLast(container.get(OUTCOMES)),
+      world: worldOf(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: `Can't take it out. ${reason}`,
+      said: { status: "refused", headline: "Take out", detail: reason },
+      world: before,
+    });
+  }, 480_000);
+
+  it("refuses to delete the piece that carries a placed 7936-1's own track while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
+    const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();
+    const before = worldOf(editor);
+    pieceOfSet("Track");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    const reason = `Track (${LEVEL_CROSSING}): ${train} stands on ${LEVEL_CROSSING}'s track, so deleting it would leave the train off the rails. Delete ${train} first.`;
+    expect({ refusal, said: saidLast(container.get(OUTCOMES)), world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. ${reason}`,
+      said: { status: "refused", headline: "Delete", detail: reason },
+      world: before,
+    });
+  }, 480_000);
+
+  it("refuses to delete the gantry piece of a user's own yard while the user's own figure stands on it, naming the figure, and leaves the world as it was", async () => {
+    const { editor, place, pieceOfSet } = await placedSet(MY_GANTRY_YARD, myGantryYard());
+    const figure = await importUserFile(editor, MY_FIGURE, myFigure());
+    const onBeam = await place(figure, 0, 0);
+    editor.chooseItem(null);
+    const before = worldOf(editor);
+    pieceOfSet("Gantry");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    expect(onBeam).toMatchObject({ placements: 2, reason: null });
+    expect(before.placed.find(({ ref }) => ref === figure)?.yPlates).toBeGreaterThan(1);
+    expect({ refusal, world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. Gantry (${MY_GANTRY_YARD}): ${MY_FIGURE} rests on it, so deleting it would leave ${MY_FIGURE} floating. Delete ${MY_FIGURE} first, or select it too.`,
+      world: before,
+    });
+  }, 480_000);
+
+  it("refuses to delete the platform a figure taken out of a user's own set still stands on, naming the figure, and leaves the world as it was", async () => {
+    const { editor, pieceOfSet } = await placedSet(MY_STATION_PLATFORM, myStationPlatform());
+    pieceOfSet("My figure (2)");
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    const before = worldOf(editor);
+    pieceOfSet("My platform");
+
+    const refusal = await pieceDeleteRefusal(editor);
+
+    const figure = `My figure (2) (${MY_STATION_PLATFORM})`;
+    expect({ refusal, world: worldOf(editor) }).toEqual({
+      refusal: `Can't delete. My platform (${MY_STATION_PLATFORM}): ${figure} rests on it, so deleting it would leave ${figure} floating. Delete ${figure} first, or select it too.`,
+      world: before,
+    });
+  }, 480_000);
+});
+
+function instanceRows({ parts, partTransforms }: Placeable): ReadonlyArray<string> {
+  return Array.from({ length: partTransforms.count }, (_, i) => {
+    const matrix = [...partTransforms.matrices.subarray(i * 12, i * 12 + 12)].map((v) => v + 0);
+    return `${partTransforms.partIndex[i]} ${parts.colorIndex[i]} ${matrix.join(" ")}`;
+  }).toSorted();
+}
+
+async function placedRows(
+  catalog: IPlaceableCatalog,
+  placed: ReadonlyArray<{ readonly ref: string }>,
+): Promise<ReadonlyArray<string>> {
+  const pieces = await Promise.all(
+    placed.map(({ ref }) => catalog.load(catalog.itemRefId(ref) ?? -1)),
+  );
+  return pieces.flatMap(instanceRows).toSorted();
+}
+
+function byRef(a: { readonly ref: string }, b: { readonly ref: string }): number {
+  return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
+}
+
+function differencesFromSet(
+  catalog: IPlaceableCatalog,
+  own: Placeable,
+  set: Placeable,
+): ReadonlyMap<number, string> {
+  const parts = catalog.parts();
+  const colors = catalog.colors();
+  const instance = (placeable: Placeable, at: number) => {
+    const m = placeable.partTransforms.matrices.subarray(at * 12, at * 12 + 12);
+    const [shiftX, shiftY, shiftZ] = placeable.frameShift;
+    return {
+      part: `${parts[placeable.partTransforms.partIndex[at] ?? -1]?.id} in ${colors.codeAt(placeable.parts.colorIndex[at] ?? -1)}`,
+      at: [(m[3] ?? 0) - shiftX, (m[7] ?? 0) - shiftY, (m[11] ?? 0) - shiftZ],
+    };
+  };
+  const differences = new Map<number, string>();
+  for (let at = 0; at < Math.max(own.partTransforms.count, set.partTransforms.count); at++) {
+    const mine = instance(own, at);
+    const theirs = instance(set, at);
+    const moved = mine.at.map(
+      (ldu, axis) => Math.round((ldu - (theirs.at[axis] ?? 0)) * 1e6) / 1e6 + 0,
+    );
+    const described = [
+      ...(mine.part === theirs.part ? [] : [`where the set has ${theirs.part}`]),
+      ...(moved.every((ldu) => ldu === 0) ? [] : [`moved by ${moved.join(", ")}`]),
+    ];
+    if (described.length > 0) differences.set(at, `${mine.part} ${described.join(", ")}`);
+  }
+  return differences;
+}
+
+async function ownImportOfPinnedSet(set: string) {
+  declarePinnedSetParts(set);
+  const { editor, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+  const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
+  const own = await importUserFile(editor, `${set}.mpd`, bytes);
+  await loadCatalogItem(catalog, `omr:${set}`);
+  const user = await catalog.load(catalog.itemRefId(own) ?? -1);
+  const copy = await catalog.load(catalog.itemRefId(`omr:${set}`) ?? -1);
+  return { own, differences: differencesFromSet(catalog, user, copy) };
+}
+
+function poseOfPlacement({
+  x,
+  z,
+  yPlates,
+  rot,
+}: {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+}) {
+  return { x, z, yPlates, rot };
+}
+
+function servingPinnedOmrFiles() {
+  const network = globalThis.fetch;
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const file = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+    if (url.hostname !== "raw.githubusercontent.com" || !file.endsWith(".mpd")) {
+      return network(input, init);
+    }
+    return new Response(new Uint8Array(await readFile(new URL(file, PINNED_OMR_FILES))));
+  });
+}
+
+function withStaleIdentification(loader: IPartBundleLoader, set: string): IPartBundleLoader {
+  return new Proxy(loader, {
+    get(target, key) {
+      if (key !== "loadModelRecord") {
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return async (lod: BundleLod, name: string): Promise<ModelRecord> => {
+        const record = await target.loadModelRecord(lod, name);
+        const identification = record.identification;
+        if (name !== set || identification === null) return record;
+        const row = identification.rows.grid.indexOf("whole");
+        const printed = identification.rows.printed.map((text, at) =>
+          at === row ? `${text}1` : text,
+        );
+        return {
+          ...record,
+          identification: { ...identification, rows: { ...identification.rows, printed } },
+        };
+      };
+    },
+  });
+}
+
+describe("a piece taken out of a palette set carries the set's recorded errata and identification", () => {
+  it.each(["2150-1", "10264-1"])(
+    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
+    async (set) => {
+      declarePinnedSetParts(set);
+      const pinned = servingPinnedOmrFiles();
+      try {
+        const repository = new MemoryRepository();
+        const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
+        const item = `omr:${set}`;
+        await loadCatalogItem(catalog, item);
+        await settledPlacer(editor, backend)(item, 0, 0);
+        editor.chooseItem(null);
+        const [placed] = placedRefs(editor);
+        if (!placed) throw new Error(`${set} wasn't placed`);
+        const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+        const onSet = [0, 100, -100, 200, -200]
+          .flatMap((dx) =>
+            [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+          )
+          .find((point) => {
+            editor.chooseItem(null);
+            clickGround(editor, backend, point.x, point.z);
+            return editor.snapshot().selection !== null;
+          });
+        if (!onSet) throw new Error(`no point selects ${set}`);
+        if (editor.snapshot().selection?.primary.kind !== "model") {
+          clickGround(editor, backend, onSet.x, onSet.z);
+        }
+        const whole = editor.snapshot().selection?.primary;
+        const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+        editor.selectInAssembly(first ?? -1);
+
+        const tookOut = await editor.takeOutSelected(0);
+
+        const after = placedRefs(editor);
+        const rows = await placedRows(catalog, after);
+        await vi.waitFor(() =>
+          expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
+        );
+        const reopened = await startSeatingEditor(repository, [set]);
+        await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+          timeout: 240_000,
+        });
+        await loadCatalogItem(reopened.catalog, item);
+        const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
+        const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+        expect({
+          tookOut,
+          refusal: editor.snapshot().selectionRefusal,
+          refs: after.map(({ ref }) => ref),
+          poses: after.map(poseOfPlacement),
+          rows,
+          reopened: {
+            placed: placedRefs(reopened.editor).toSorted(byRef),
+            rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
+          },
+        }).toEqual({
+          tookOut: true,
+          refusal: null,
+          refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+          poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+          rows: instanceRows(bundleCopy),
+          reopened: {
+            placed: after.toSorted(byRef),
+            rows: instanceRows(reopenedCopy),
+          },
+        });
+      } finally {
+        pinned.mockRestore();
+      }
+    },
+    480_000,
+  );
+
+  it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
+    const set = "10264-1";
+    declarePinnedSetParts(set);
+    const pinned = servingPinnedOmrFiles();
+    try {
+      const { editor, backend, catalog } = await startEditor(
+        [set],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
+          bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+          const records = {
+            read: (partId: string) => loader.readPartConnectors("standard", partId),
+          };
+          bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+          bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+        },
+      );
+      const item = `omr:${set}`;
+      await loadCatalogItem(catalog, item);
+      await settledPlacer(editor, backend)(item, 0, 0);
+      editor.chooseItem(null);
+      const before = placedRefs(editor);
+      const [placed] = before;
+      if (!placed) throw new Error(`${set} wasn't placed`);
+      clickGround(editor, backend, placed.x, placed.z);
+      if (editor.snapshot().selection?.primary.kind !== "model") {
+        clickGround(editor, backend, placed.x, placed.z);
+      }
+      const whole = editor.snapshot().selection?.primary;
+      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+      editor.selectInAssembly(first ?? -1);
+
+      const tookOut = await editor.takeOutSelected(0);
+
+      expect({
+        tookOut,
+        refusal: editor.snapshot().selectionRefusal,
+        placed: placedRefs(editor),
+      }).toEqual({
+        tookOut: false,
+        refusal: expect.stringMatching(
+          /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+        ),
+        placed: before,
+      });
+    } finally {
+      pinned.mockRestore();
+    }
+  }, 480_000);
+});
+
+describe("a user's own import of a palette set's pinned file", () => {
+  it("imports the identical bytes of 2150-1's pinned file as the user's own file without the set's recorded errata, so its 3020 at line 57 stays half a stud west of where the set's copy puts it", async () => {
+    const { own, differences } = await ownImportOfPinnedSet("2150-1");
+
+    expect({ own, differences: [...differences] }).toEqual({
+      own: expect.stringMatching(/^import:[0-9a-f]{64}$/u),
+      differences: [
+        [50, "ldraw:3020 in 7 moved by -10, 0, 0"],
+        [160, "ldraw:73435 in 15 where the set has ldraw:73194c01 in 15"],
+        [482, "ldraw:3855b in 0 where the set has ldraw:3855b in 47"],
+      ],
+    });
+  }, 480_000);
+
+  it("imports the identical bytes of 10264-1's pinned file as the user's own file with the 0.0005 identification and none of the set's recorded whole-LDU identification or errata, so instance 541 keeps its printed x -26.015 and z 16.01", async () => {
+    const { differences } = await ownImportOfPinnedSet("10264-1");
+    const moves = [...differences.values()].flatMap((difference) => {
+      const moved = / moved by (?<by>.+)$/u.exec(difference)?.groups?.["by"];
+      return moved === undefined ? [] : moved.split(", ").map(Number);
+    });
+
+    expect({
+      instance541: differences.get(541),
+      errata: [318, 319, 321, 322].map((at) => differences.get(at)),
+      everyMoveWithinTheWholeLduRule: moves.every((ldu) => Math.abs(ldu) <= 0.05),
+      moved: moves.some((ldu) => ldu !== 0),
+    }).toEqual({
+      instance541: "ldraw:98138 in 86 moved by 0.015, 0, 0.01",
+      errata: Array.from(
+        { length: 4 },
+        () => "ldraw:11253 in 80 where the set has ldraw:11253 in 179",
+      ),
+      everyMoveWithinTheWholeLduRule: true,
+      moved: true,
+    });
+  }, 480_000);
+});
 
 describe("kits", () => {
   it("saves a user's own baseplate, models and laid track as a kit, places it as one new group in one undo step at its saved relative poses with its track joining the laid run end to end, refuses it where its own parts would overlap or when its models are held up only from outside, and reopens with the kit's group kept", async () => {
@@ -10024,6 +10846,7 @@ interface MemoryWorld {
   readonly notes: Map<string, NoteShardV2>;
 }
 
+const WORLD_NOT_SAVED = "the world wasn't saved";
 const UNWATCHED = (): void => undefined;
 
 class MemoryRepository extends MemoryKits implements IWorldRepository {
@@ -10125,6 +10948,15 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
+    decodedOrThrow(decode(WorldHeader, change.header, "world header"), WORLD_NOT_SAVED);
+    for (const shard of change.put) {
+      const path = `shard ${shardName(shard.superChunk)}`;
+      decodedOrThrow(decode(WorldShardV2, shard, path), WORLD_NOT_SAVED);
+    }
+    for (const shard of change.putNotes) {
+      const path = `note shard ${shardName(shard.superChunk)}`;
+      decodedOrThrow(decode(NoteShardV2, shard, path), WORLD_NOT_SAVED);
+    }
     const world = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
@@ -11443,6 +12275,7 @@ function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
   editor.chooseItem(null);
   backend.aim(x, z);
   editor.click(0, 0, 0);
+  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   return editor.snapshot().selection?.primary ?? null;
 }
 
@@ -13218,6 +14051,7 @@ function refusedBake(fileName: string): ImportResult {
       parent: new Int32Array(),
       matrices: new Float64Array(),
       ofPart: new Int32Array(),
+      names: [],
     },
     compiled: [],
     connectors: [],
@@ -13239,6 +14073,10 @@ class RefusingModelImporter implements IModelImporter {
   }
 
   async importStudio(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
     return this.refused(fileName);
   }
 
@@ -14813,6 +15651,10 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     throw new Error(FAILED_STUD_CHECK);
   }
 
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+  }
+
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
   }
@@ -14871,6 +15713,10 @@ class FailingStudCheckImporter implements IModelImporter {
 
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
+  }
+
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
   }
 
   studioSource(fileName: string): Promise<StudioSource> {
@@ -15420,6 +16266,15 @@ class CrashingImporter implements IModelImporter {
     throw new Error(WORKER_CRASH);
   }
 
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
+  }
+
   importStudio(fileName: string): Promise<ImportResult> {
     return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
   }
@@ -15836,6 +16691,10 @@ class GatedModelImporter implements IModelImporter {
     await this.opened;
     if (this.failure) throw this.failure;
     return result;
+  }
+
+  importPiece(fileName: string): Promise<ImportResult> {
+    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
   }
 
   importStudio(
@@ -17251,6 +18110,10 @@ class BakedRecordImporter implements IModelImporter {
   }
 
   async importText(fileName: string): Promise<ImportResult> {
+    return this.imported(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
     return this.imported(fileName);
   }
 
@@ -24812,6 +25675,10 @@ class ImporterBringing implements IModelImporter {
       partIds: [...this.partIds],
       connectors: [...this.connectors],
     };
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.importText(fileName);
   }
 
   async importStudio(fileName: string): Promise<ImportResult> {
@@ -34332,6 +35199,15 @@ class StudsLandLaterImporter implements IModelImporter {
     });
     await this.gate.promise;
     return result;
+  }
+
+  importPiece(
+    fileName: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
+    lod?: BundleLod,
+  ): Promise<ImportResult> {
+    return this.inner.importPiece(fileName, bytes, piece, lod);
   }
 
   importStudio(): Promise<ImportResult> {
