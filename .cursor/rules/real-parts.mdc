@@ -20,6 +20,7 @@ alwaysApply: true
   1. **Pose identification:** an imported pose to its unique ℤ[ζ₁₆] candidate, and connector origins to sixteenths.
   2. **Rail heads (owner decision, 2026-11-18; extended to uncertified ends by coordinator decision 2026-11-28, pending owner review):** every track end's rail head bands to the unique measured rail profile.
   3. **Top-surface coverage (owner decision, 2026-11-20):** whether a cell of a part's baked `topSurface` counts as covered by the faces at its top. It moves nothing; it only decides whether the rounding slivers between printed faces count as covered.
+  4. **Rest height by footing vote (coordinator decision 2026-12-01; decided Dec 3, revised Dec 4, pending owner review):** which offset from the 1/16 LDU grid a model rests on, counting its footing's underside offsets, or its upright studs' offsets when nothing seats, within the residual of each other as one. The vote picks among identifications and never joins.
 
   Official OMR model files have one more data identification, at the pipeline boundary only, behind an option the import worker never sets. Each type-1 position coordinate of a line whose own rotation is an exact signed permutation is identified once, in its parent frame, from its printed decimals in exact arithmetic.
   - It first takes the 0.0005 sixteenth step above.

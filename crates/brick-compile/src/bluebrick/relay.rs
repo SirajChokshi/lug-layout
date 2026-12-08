@@ -4,20 +4,21 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::{BlueBrickMap, Brick, BrickRef, ConnectionRef, DecimalText, LayerContent};
+use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
 use brick_math::trig::{cos, planar_length, sin};
+use brick_math::units;
 use brick_math::zeta16::{
     attach_pose16, connector_pose, encode, js_round, normalize_heading, poses_join16, step_radians,
-    to_studs, PlaneStuds, Pose16, Zeta16, COEFFICIENTS, HALF_TURN,
-    IDENTIFICATION_REPRESENTATION_GUARD_LDU, ORDER,
+    to_studs, PlaneStuds, Pose16, Zeta16, COEFFICIENTS, HALF_TURN, ORDER,
 };
 
-const STUD_LDU: f64 = 20.0;
+const STUD_LDU: f64 = units::STUD_LDU as f64;
 const QUARTER_TURN_STEPS: i64 = ORDER / 4;
 const QUARTER_TURNS: i64 = 4;
 const DEGREES_PER_STEP: f64 = 360.0 / ORDER as f64;
 const DEGREES_PER_QUARTER_TURN: i64 = 90;
 const FLAT: &str = "0";
-pub const PAIRING_TIE_STUDS: f64 = IDENTIFICATION_REPRESENTATION_GUARD_LDU / STUD_LDU;
+pub const PAIRING_TIE_STUDS: f64 = IDENTIFY_REPRESENTATION_GUARD_LDU / STUD_LDU;
 
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]

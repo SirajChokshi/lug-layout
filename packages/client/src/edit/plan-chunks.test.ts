@@ -28,6 +28,8 @@ function handleAt(): PlacementHandle {
     rot: QUARTER_TURNS,
     layer: 0,
     group: null,
+    owner: null,
+    name: null,
   };
 }
 

@@ -18,7 +18,7 @@ Terraform for the server-side catalog search (`apps/catalog-api`) and for the bu
 | `cloudflare_r2_custom_domain.ldraw_library` | `ldraw_library_domain` | Optional public custom domain in `zone_id`. |
 | `cloudflare_r2_managed_domain.ldraw_library` | `pub-….r2.dev` | The library bucket's r2.dev domain, on while `ldraw_library_r2_dev` is true (the default). |
 
-The web app finds the Worker through `base_url` in `catalog-api.json`, which `apps/web/vercel-build.sh` exports as `VITE_CATALOG_API_BASE_URL` unless Vercel sets it. While it is `null`, deployed apps search only locally. Copy the output `catalog_api_base_url` into it once `route_pattern` is set (workers.dev has no edge cache), commit it, and redeploy Production by hand, because `ignoreCommand` skips commits that touch only `infra/`.
+The web app finds the Worker through `base_url` in `catalog-api.json`, which `apps/web/vercel-build.sh` exports as `VITE_CATALOG_API_BASE_URL` unless Vercel sets it. While it is `null`, deployed apps search only locally. Copy the output `catalog_api_base_url` into it once `route_pattern` is set (workers.dev has no edge cache) and commit it; its push to `main` deploys Production with it.
 
 Names, the compatibility date, the rate limits and observability come from `apps/catalog-api/wrangler.json`, so `wrangler dev`, the loader and Terraform can't drift apart. The part bundle bucket's name comes from `part-bundles.json`, which the asset pipeline's uploader reads too, and the LDraw library bucket's name comes from `ldraw-library.json` in the same way. Terraform uploads the Worker bundle; nothing here runs `wrangler deploy`. `pnpm check:infra` (run by CI and `pnpm check`) checks formatting and validates the configuration with the pinned provider.
 
@@ -163,7 +163,7 @@ Older releases stay in D1 until their tables are dropped by hand; their SQLite f
 - **Public access.** Browsers fetch the objects directly, so the bucket needs a public domain. It's served on its r2.dev domain while `part_bundle_r2_dev` is true, which is the default. Cloudflare rate-limits r2.dev and recommends a custom domain for production. When `part_bundle_domain` is set (with `zone_id`), the bucket is also served on that domain, which goes through Cloudflare's cache. Terraform refuses a plan that would leave the bucket with no public domain.
 - **Switching from r2.dev to a custom domain.** Apps bake the base URL in at build time, so r2.dev has to stay on until nothing loads from it:
   1. Set `part_bundle_domain` and apply. `part_bundle_r2_dev` stays true, so both domains serve the same objects.
-  2. Commit the new `part_bundle_base_url` output as `public_base_url` in `part-bundles.json`, then redeploy Vercel Production.
+  2. Commit the new `part_bundle_base_url` output as `public_base_url` in `part-bundles.json`. Its push to `main` deploys Production with it.
   3. Set `part_bundle_r2_dev` to false and apply, but only once no deployment you might serve or roll back to was built against r2.dev. Such deployments lose their parts when r2.dev goes off.
 - **CORS.** `GET` and `HEAD` from any origin. The objects are public and immutable.
 - **Caching.** The uploader stores every object with `Cache-Control: public, max-age=31536000, immutable`. Manifests can be immutable too, because their name changes whenever their inputs do.

@@ -1,0 +1,74 @@
+{
+  "format": "brr.shard",
+  "placements": [
+    {
+      "color": 0,
+      "ref": "import:8f0721b51d7ed888b9c9a4a02d5a6420cca1d94fa0a487956be10cd40d96f178",
+      "rot": 0,
+      "x": 5320,
+      "yPlates": 0,
+      "z": 2700
+    },
+    {
+      "color": 0,
+      "ref": "import:b7d5647ec23d60867f57ed036a95f26968d4cbae11fe9edfc1b3c99af616c28b",
+      "rot": 0,
+      "x": 5320,
+      "yPlates": 0,
+      "z": 500
+    },
+    {
+      "color": 0,
+      "ref": "import:b92d143b43faf1ef0fc36b457c1360eff7c2b3a311e933ac327b52b45b957ca0",
+      "rot": 0,
+      "x": 5320,
+      "yPlates": 0,
+      "z": 2300
+    },
+    {
+      "color": 0,
+      "ref": "import:c0ff36eff4827c6e9ad4645e33aff44dc2bcd97f8d183af41aec7029a8c5a4d9",
+      "rot": 0,
+      "x": 5340,
+      "yPlates": 0,
+      "z": 1000
+    },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 5120, "yPlates": 0, "z": 0 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 5120, "yPlates": 0, "z": 640 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 5120, "yPlates": 0, "z": 1920 },
+    { "color": 2, "ref": "ldraw:3811", "rot": 0, "x": 5120, "yPlates": 0, "z": 2560 },
+    { "color": 72, "ref": "ldraw:44336p04", "rot": 1, "x": 5120, "yPlates": 0, "z": 1280 }
+  ],
+  "schemaVersion": 2,
+  "superChunk": [1, 0],
+  "track": [
+    {
+      "heading": 4,
+      "index": 15,
+      "position": ["256", "0", "0", "0", "32", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 4,
+      "index": 16,
+      "position": ["256", "0", "0", "0", "48", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 4,
+      "index": 17,
+      "position": ["256", "0", "0", "0", "64", "0", "0", "0"],
+      "ref": "ldraw:74746",
+      "yPlates": 0
+    },
+    {
+      "heading": 4,
+      "index": 18,
+      "position": ["256", "0", "0", "0", "80", "0", "0", "0"],
+      "ref": "ldraw:74747",
+      "yPlates": 0
+    }
+  ]
+}
