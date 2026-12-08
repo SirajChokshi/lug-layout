@@ -22,6 +22,7 @@ export type SupportBandAt = (
 
 export interface BandPieces {
   count(): number;
+  name(placement: number): string | null;
   outline(placement: number): Float64Array | null;
   bottomLdu(placement: number): number;
   topLdu(placement: number): number;
@@ -135,6 +136,8 @@ export class TrackBands {
     private readonly supportedOn: (seats: StudSeats) => SupportedPiece,
   ) {}
 
+  private readonly pieceName = (placement: number): string | null => this.pieces.name(placement);
+
   setSource(source: SupportBandAt): void {
     this.source = source;
     this.supportChanged();
@@ -223,7 +226,12 @@ export class TrackBands {
   }
 
   private bandOf({ obstacles, pending }: SupportBand, outlines: SharingOutlines): LayingBand {
-    const field = new DragField(outlines, obstacles, this.supportedOn(obstacles.seats));
+    const field = new DragField(
+      outlines,
+      obstacles,
+      this.supportedOn(obstacles.seats),
+      this.pieceName,
+    );
     return { field, obstacles, seats: obstacles.seats, pending };
   }
 
@@ -231,7 +239,7 @@ export class TrackBands {
     const known = this.solidBands.get(lowPlates, highPlates);
     if (known) return known;
     const outlines = this.sharingHeight(lowPlates, highPlates);
-    const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED);
+    const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
     this.solidBands.set(lowPlates, highPlates, field);
     return field;
   }
@@ -276,7 +284,7 @@ export class TrackBands {
     }
     const layers = [...groups.values()].map(
       ({ bottomLdu, topLdu, exact, outlines }): SolidLayer => ({
-        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED),
+        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
         bottomLdu,
         topLdu,
         exact,

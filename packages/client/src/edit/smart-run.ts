@@ -47,7 +47,8 @@ import {
   posesJoin16,
   type Pose16,
 } from "@brr/math";
-import type { ClosureState, DragField, JoinWithheld, TrackBlockView } from "./track-drag.ts";
+import type { ClosureState, DragField, JoinWithheld } from "./track-drag.ts";
+import type { TrackBlock } from "./track-reasons.ts";
 
 export interface SmartFit {
   readonly catalogIndex: number;
@@ -59,7 +60,7 @@ export interface SmartFit {
   readonly outline: Float64Array;
   readonly centreX: number;
   readonly centreZ: number;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
   readonly onOneTable: boolean;
 }
 
@@ -67,7 +68,7 @@ type SwitchHand = "left" | "right";
 
 export interface SideMiss {
   readonly hand: SwitchHand | null;
-  readonly block: TrackBlockView | null;
+  readonly block: TrackBlock | null;
 }
 
 export interface SmartParts {

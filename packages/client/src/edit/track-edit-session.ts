@@ -50,11 +50,13 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { blockRefusalText } from "./placement-hover-view.ts";
 import { studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
+import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
+import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
@@ -67,7 +69,7 @@ import {
   type PieceSnap,
   type SnapJoint,
   type SwitchLeverView,
-  type TrackBlockView,
+  type TrackBlock,
   type TrackBomLine,
   type TrackDragView,
   type TrackDrawing,
@@ -126,7 +128,7 @@ export interface TrackPieceView {
   readonly connector: number;
   readonly connectors: number;
   readonly mirror: string | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly offJointStuds: number | null;
   readonly shortfall: HeldShortfall | null;
   readonly spanStuds: number;
@@ -156,7 +158,7 @@ export interface TrackView {
   readonly seams: number;
   readonly loops: TrackLoopsView;
   readonly lastCommit: TrackCommitResult | null;
-  readonly lastBlock: TrackBlockView | null;
+  readonly lastBlock: TrackBlock | null;
   readonly lastWithheld: JoinWithheld | null;
   readonly lastNoFit: NoFit | null;
   readonly lastUnsupported: TrackUnsupportedView | null;
@@ -222,7 +224,8 @@ export interface TrackClickRefusal {
   readonly item: string;
   readonly x: number;
   readonly z: number;
-  readonly reason: string;
+  readonly cause: TrackReason;
+  readonly subject: string | null;
 }
 
 type LayOrigin =
@@ -232,7 +235,7 @@ type LayOrigin =
       readonly goal: Pose16 | null;
       readonly smartSkip: SmartSkip | null;
       readonly end: Pose16 | null;
-      readonly blocked: TrackBlockView | null;
+      readonly blocked: TrackBlock | null;
       readonly withheld: JoinWithheld | null;
       readonly noFit: NoFit | null;
     }
@@ -533,7 +536,7 @@ interface HeldPiece {
   readonly heading: number;
   readonly insertEnds: InsertionEnds | null;
   readonly snap: PieceSnap | null;
-  readonly blocked: TrackBlockView | null;
+  readonly blocked: TrackBlock | null;
   readonly aim: HeldAim | null;
   readonly onLaid: boolean;
 }
@@ -661,7 +664,7 @@ export class TrackEditSession implements ITrackEditSession {
   private shownOverhangs = 0;
   private shownSeams = 0;
   private lastCommit: TrackCommitResult | null = null;
-  private lastBlock: TrackBlockView | null = null;
+  private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastNoFit: NoFit | null = null;
   private laidPieces: ReadonlySet<number> = NO_LAID;
@@ -717,7 +720,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackUnsupportedCount: number | null = null;
   private trackHeld: HeldPiece | null = null;
   private trackCommit: TrackCommitResult | null = null;
-  private trackBlock: TrackBlockView | null = null;
+  private trackBlock: TrackBlock | null = null;
   private trackWithheld: JoinWithheld | null = null;
   private trackNoFit: NoFit | null = null;
   private trackSmart = false;
@@ -950,7 +953,8 @@ export class TrackEditSession implements ITrackEditSession {
         : null;
     if (snap !== held.snap || blocked !== held.blocked || prefer !== held.prefer) {
       const aim = { hitX, hitZ, latticeX, latticeZ };
-      const onLaid = blocked?.kind === "track" && this.sitsOnLaid(track, held, snap, aim);
+      const onLaid =
+        blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, held, snap, aim);
       this.held = { ...held, prefer, snap, blocked, onLaid, aim };
     }
     this.showGhost(
@@ -1244,7 +1248,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     track.setSmart(this.smartOn);
     track.beginDrag(hitX, hitZ, latticeX, latticeZ, {
-      canLift: (piece) => this.lockedLayerName(piece) === null && this.trainOn(piece) === null,
+      canLift: (piece) => this.lockedOn(piece) === null && this.trainOn(piece) === null,
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };
@@ -1473,13 +1477,18 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastSmartSkip = null;
     this.lastLow = null;
     if (block) {
-      const label = this.heldLabel(track, held);
+      const subject = this.heldLabel(track, held);
       this.lastCommit = null;
       this.lastBlock = block;
-      const reason = blockRefusalText(label, block);
       return {
         kind: "refused",
-        refusal: { item: trackToolId(track.activeTool), x: latticeX, z: latticeZ, reason },
+        refusal: {
+          item: trackToolId(track.activeTool),
+          x: latticeX,
+          z: latticeZ,
+          cause: block,
+          subject,
+        },
       };
     }
     const joinsBefore = track.joinedPairs();
@@ -1549,23 +1558,9 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return null;
     const item = trackToolId(track.activeTool);
-    const locked = this.lockedLayerName(piece);
-    if (locked !== null) {
-      return {
-        item,
-        x: Math.round(x),
-        z: Math.round(z),
-        reason: `Switch is on locked layer "${locked}"`,
-      };
-    }
-    const train = this.trainOn(piece);
-    if (train === null) return null;
-    return {
-      item,
-      x: Math.round(x),
-      z: Math.round(z),
-      reason: `${train} is on this switch`,
-    };
+    const cause = this.lockedOn(piece) ?? this.trainBlock(piece);
+    if (cause === null) return null;
+    return { item, x: Math.round(x), z: Math.round(z), cause, subject: null };
   }
 
   private trainOn(piece: number): string | null {
@@ -1577,11 +1572,19 @@ export class TrackEditSession implements ITrackEditSession {
     return holder.label;
   }
 
-  private lockedLayerName(piece: number): string | null {
+  private lockedOn(piece: number): TrackBlock | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
-    const layer = this.layers.table().layer(track.pieceLayer(piece));
-    return layer?.locked ? layer.name : null;
+    const id = track.pieceLayer(piece);
+    const layer = this.layers.table().layer(id);
+    if (!layer?.locked) return null;
+    return { code: REASON.trackLocked, subjects: [layerSubject(id, layer.name)] };
+  }
+
+  private trainBlock(piece: number): TrackBlock | null {
+    const train = this.trainOn(piece);
+    if (train === null) return null;
+    return { code: TRACK_REASON.trainOnPiece, subjects: [trainSubject(train)] };
   }
 
   finishLay(lay: TrackLayRequest, change: TrackChange): void {
@@ -1769,7 +1772,8 @@ export class TrackEditSession implements ITrackEditSession {
     }
     const snap = this.snapHeld(track, held, aim.latticeX, aim.latticeZ);
     const blocked = this.heldBlock(track, held, snap);
-    const onLaid = blocked?.kind === "track" && this.sitsOnLaid(track, held, snap, aim);
+    const onLaid =
+      blocked?.code === TRACK_REASON.crossesPiece && this.sitsOnLaid(track, held, snap, aim);
     this.held = { ...held, snap, blocked, onLaid };
   }
 
@@ -2072,7 +2076,7 @@ export class TrackEditSession implements ITrackEditSession {
     });
   }
 
-  private heldBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlockView | null {
+  private heldBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
     this.trackWorld.ensureObstacles();
     const layers = this.layers.table();
     if (
@@ -2088,17 +2092,17 @@ export class TrackEditSession implements ITrackEditSession {
     return this.snapBlock(track, held, snap);
   }
 
-  private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlockView | null {
+  private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
     const { placement, yPlates, replaces } = snap;
     const block = track.arrangementBlock(held.arrangement, placement, yPlates, replaces);
     if (block) return block;
     for (const piece of replaces) {
-      const locked = this.lockedLayerName(piece);
-      if (locked !== null) return { kind: "locked", layer: locked };
+      const locked = this.lockedOn(piece);
+      if (locked !== null) return locked;
     }
     for (const piece of replaces) {
-      const train = this.trainOn(piece);
-      if (train !== null) return { kind: "model", label: train, unseated: false };
+      const train = this.trainBlock(piece);
+      if (train !== null) return train;
     }
     return null;
   }

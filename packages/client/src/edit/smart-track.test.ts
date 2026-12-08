@@ -64,6 +64,8 @@ import {
   type TrackEndView,
 } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
+import { TRACK_REASON } from "./track-reasons.ts";
+import { SUBJECT } from "../outcomes/outcome-codes.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -357,7 +359,7 @@ function raisedOnly([minX, minZ, maxX, maxZ]: readonly [
     rects: Float64Array.from([minX, minZ, maxX, maxZ], (studs) => studs * STUD_LDU),
     owners: new Int32Array(1),
     unseated: new Uint8Array(1),
-    labels: ["Raised deck"],
+    blockers: [{ kind: SUBJECT.placement, id: "raised-deck", name: "Raised deck" }],
   };
   return (_low, high) => ({ obstacles: high > 0 ? obstacles : NO_TRACK_OBSTACLES, pending: false });
 }
@@ -721,7 +723,11 @@ it(
     const view = layout.dragView();
     const outcome = layout.endDrag();
 
-    expect(view).toMatchObject({ noFit: null, replaces: 0, blocked: { kind: "track" } });
+    expect(view).toMatchObject({
+      noFit: null,
+      replaces: 0,
+      blocked: { code: TRACK_REASON.crossesPiece },
+    });
     expect(outcome.change.lift).toEqual([]);
   },
   TIMEOUT_MS,
@@ -813,7 +819,7 @@ it(
       tracks.flatMap((track) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} the ${track.name}`,
-          blocked: { kind: "track" },
+          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
           shown: { kind: "off" },
           released: { kind: "off" },
           locked: null,
@@ -892,7 +898,7 @@ it(
       files.flatMap((file) =>
         ["across", "pressed on"].map((kind) => ({
           stroke: `${kind} ${file.name}`,
-          blocked: { kind: "track" },
+          blocked: expect.objectContaining({ code: TRACK_REASON.crossesPiece }),
           shown: { kind: "model", label: file.name },
           released: { kind: "model", label: file.name },
           lifted: 0,
@@ -1107,8 +1113,8 @@ it(
         laid: [],
         lifted: 0,
         unchanged: true,
-        drawing: { hand, block: { kind: "track" } },
-        released: { hand, block: { kind: "track" } },
+        drawing: { hand, block: expect.objectContaining({ code: TRACK_REASON.crossesPiece }) },
+        released: { hand, block: expect.objectContaining({ code: TRACK_REASON.crossesPiece }) },
         away: away && { switches: 1, farSide: 0, onSide: true },
       })),
     );
@@ -1397,7 +1403,7 @@ it(
       const faults = endsJoinedOrOpen(layout, allPieces(layout));
       layout.applyTrack({ lift: outcome.change.lay, lay: outcome.change.lift });
 
-      expect(outcome.blocked).toMatchObject({ kind: "model" });
+      expect(outcome.blocked).toMatchObject({ code: TRACK_REASON.runsInto });
       expect(crossing).toMatchObject({ yPlates: 0, rise: 0 });
       expect(outcome.change.lift.map((at) => [at.index, at.piece])).toEqual([
         [crossed, pieceIndex(STRAIGHT)],

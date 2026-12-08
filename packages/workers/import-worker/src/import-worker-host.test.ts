@@ -25,7 +25,7 @@ import { sep } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { importWorkerModules } from "./import-worker.module.ts";
 import { SharedProgress } from "./shared-progress.test-support.ts";
-import { IMPORT_FETCH, IMPORT_WORKER_HOST } from "./tokens.ts";
+import { IMPORT_FETCH, IMPORT_WORKER_HOST, PART_LIBRARY_FETCH } from "./tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries = [
@@ -150,6 +150,7 @@ async function servingWorker(fetchUrl: FetchFunction) {
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(new SharedProgress());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(IMPORT_FETCH).toConstantValue(fetchUrl);
+  container.rebind(PART_LIBRARY_FETCH).toConstantValue(fetchUrl);
   container.get(IMPORT_WORKER_HOST).serve();
   const caller = new RpcEndpoint<BlueBrickLayoutRequest | UseCompilerRequest, ImportWorkerResponse>(
     channel.port2,
@@ -199,16 +200,27 @@ it(
     });
     expect(requested).toContain(`${BUNDLE_BASE}/${listing.file}`);
     expect(requested.filter((url) => url.endsWith(`/${BRICK_PATH}`))).toEqual([]);
+    expect(
+      reply.layout.parts.filter(({ entry }) => reply.layout.mapping[entry]?.id === BRICK_ID),
+    ).toEqual([]);
   },
   LAYOUT_TIMEOUT_MS,
 );
 
 it.each([
-  ["unanswered", "the part library didn't answer for 3001.dat"],
-  ["unserved", "the part library didn't serve 3001.dat"],
+  [
+    "unanswered",
+    "the part library didn't answer for 3001.dat",
+    { kind: "unanswered", part: "3001.dat" },
+  ],
+  [
+    "unserved",
+    "the part library didn't serve 3001.dat",
+    { kind: "unserved", part: "3001.dat", status: HTTP_SERVER_ERROR },
+  ],
 ] as const)(
   "replies to a BlueBrick map whose part the library left %s with that library failure, naming the part",
-  async (mode, message) => {
+  async (mode, message, libraryFailure) => {
     const manifest = (await bundleJson("manifest.json")) as Manifest;
     const caller = await servingWorker(servedFetch([], null, { path: BRICK_PATH, mode }));
 
@@ -217,7 +229,7 @@ it.each([
     expect(reply).toEqual({
       kind: "failed",
       message,
-      libraryFailure: { kind: mode, part: "3001.dat" },
+      libraryFailure,
     });
   },
   LAYOUT_TIMEOUT_MS,
