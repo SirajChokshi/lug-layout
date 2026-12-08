@@ -427,6 +427,7 @@ const REACH_CANDIDATES = 32;
 const ENDS_PER_RUN = 2;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
 const NO_OWNERS: ReadonlySet<number> = new Set();
+const HELD_VERDICT_CHECKS = 2 ** 30;
 const NO_LIFTS: ReadonlyArray<number> = [];
 const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const PIECE_BOX_FLOATS = 6;
@@ -812,6 +813,14 @@ export interface LiftedPiece {
 
 export type ModelMeets = (
   owner: number,
+  part: KitPart,
+  xStuds: number,
+  zStuds: number,
+  heading: number,
+  yPlates: number,
+) => boolean;
+
+export type HeldMeets = (
   part: KitPart,
   xStuds: number,
   zStuds: number,
@@ -1720,6 +1729,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly blockSkips = new ObstacleSkips();
   private readonly pieceCoefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
   private readonly pieceStuds = new Float64Array(2);
+  private readonly heldSkips = new ObstacleSkips();
+  private heldVerdictCheck = 0;
+  private heldVerdictAt = new Int32Array(0);
+  private heldVerdictClear = new Uint8Array(0);
+  private heldPosesOf: TrackLayout | null = null;
+  private heldPosesVersion = -1;
+  private heldPoseKnown = new Uint8Array(0);
+  private heldPoseStuds = new Float64Array(0);
+  private heldPoseHeading = new Uint8Array(0);
   private smartOn = false;
   private smartPartList: ReadonlyArray<SmartPart> | null = null;
   private readonly smartFits = new Map<string, ReadonlyArray<SmartFit>>();
@@ -3590,8 +3608,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     movingOwners: ReadonlySet<number>,
     seated: StudSeatProbe | null = null,
     takes: StudTakeProbe | null = null,
+    meets: HeldMeets | null = null,
   ): TrackBlock | null {
-    const block = this.firstModelBlock(rectsIn, held, moving, movingOwners, seated, false, takes);
+    const block = this.firstModelBlock(
+      rectsIn,
+      held,
+      moving,
+      movingOwners,
+      seated,
+      false,
+      takes,
+      meets,
+    );
     if (block.studs) return TRACK_BLOCK;
     return block.field === null ? null : block.field.describe(block.id);
   }
@@ -3601,8 +3629,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     held: Readonly<HeldTrackPose>,
     moving: ReadonlySet<number>,
     seated: StudSeatProbe,
+    meets: HeldMeets | null = null,
   ): number {
-    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null);
+    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null, meets);
     return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
   }
 
@@ -3634,6 +3663,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     seated: StudSeatProbe | null,
     trackOnly: boolean,
     takes: StudTakeProbe | null,
+    meets: HeldMeets | null,
   ): ModelBlock {
     const block = this.modelBlock;
     block.field = null;
@@ -3642,6 +3672,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const turn = held.turn;
     const box = this.collisionBox;
     const rect = this.rectOutline;
+    if (meets) this.beginHeldVerdicts();
     let studBlocked = false;
     const bands = this.pieceBands;
     for (let b = 0; b < bands.length; b++) {
@@ -3664,7 +3695,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
           writeRectOutline(rect, rects, r);
           outlineBox(rect, box, 0);
-          const hit = this.layerBlocker(layer, rects, r, joined.ids, skipped);
+          const hit = this.layerBlocker(layer, rects, r, joined, skipped, meets);
           if (field.isTrack(hit)) return this.blockAt(field, hit);
         }
       }
@@ -3744,25 +3775,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     layer: SolidLayer,
     rects: Float64Array,
     r: number,
-    joined: ArrayLike<number>,
+    joined: OwnerList,
     skipped: ArrayLike<number>,
+    meets: HeldMeets | null,
   ): number {
     const { field } = layer;
     const box = this.collisionBox;
     const rect = this.rectOutline;
     if (layer.exact === EXACT_NONE) {
-      return field.clearance.blockerExcept(rect, box, 0, 0, joined, skipped);
+      return meets
+        ? this.heldBlocker(field, rect, box, joined, skipped, meets)
+        : field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
     }
     const cleared = this.exactSkipped;
     cleared.clear();
     for (let i = 0; i < skipped.length; i++) cleared.add(skipped[i] ?? NO_OBSTACLE);
+    const excused = meets ? NO_JOINS : joined.ids;
     for (;;) {
-      const hit = field.clearance.blockerExcept(rect, box, 0, 0, joined, cleared.ids);
+      const hit = field.clearance.blockerExcept(rect, box, 0, 0, excused, cleared.ids);
       if (!field.isTrack(hit)) return hit;
       const placement = layer.placementOf[hit] ?? NO_OBSTACLE;
-      if (rectMeetsRings(rects, r, this.exactRings(layer, placement))) return hit;
+      const touches = rectMeetsRings(rects, r, this.exactRings(layer, placement));
+      if (touches && !this.heldExcuses(hit, placement, joined, meets)) return hit;
       cleared.add(hit);
     }
+  }
+
+  private heldExcuses(
+    hit: number,
+    placement: number,
+    joined: OwnerList,
+    meets: HeldMeets | null,
+  ): boolean {
+    return meets !== null && joined.has(hit) && this.heldClearOf(placement, meets);
   }
 
   private latticeStudSets(sets: LatticeStudSet[]): void {
@@ -4027,6 +4072,94 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         : { id: frameId, xLdu: turn.frameXLdu[piece] ?? 0, zLdu: turn.frameZLdu[piece] ?? 0 },
       out,
     );
+  }
+
+  private heldBlocker(
+    field: DragField,
+    rect: Float64Array,
+    box: Float64Array,
+    joined: OwnerList,
+    skipped: ArrayLike<number>,
+    meets: HeldMeets,
+  ): number {
+    const cleared = this.heldSkips;
+    cleared.clear();
+    cleared.pushAll(skipped);
+    for (;;) {
+      const hit = field.clearance.blockerExcept(
+        rect,
+        box,
+        0,
+        0,
+        NO_JOINS,
+        cleared.ids,
+        cleared.length,
+      );
+      if (!field.isTrack(hit) || !joined.has(hit)) return hit;
+      if (!this.heldClearOf(field.placementOf(hit) ?? NO_OBSTACLE, meets)) return hit;
+      cleared.push(hit);
+    }
+  }
+
+  private beginHeldVerdicts(): void {
+    const combined = this.combined;
+    if (this.heldVerdictAt.length < combined.count) {
+      this.heldVerdictAt = new Int32Array(combined.count);
+      this.heldVerdictClear = new Uint8Array(combined.count);
+      this.heldVerdictCheck = 0;
+    }
+    if (this.heldVerdictCheck === HELD_VERDICT_CHECKS) {
+      this.heldVerdictAt.fill(0);
+      this.heldVerdictCheck = 0;
+    }
+    this.heldVerdictCheck++;
+    const stale = this.heldPosesOf !== combined || this.heldPosesVersion !== this.changes;
+    if (this.heldPoseKnown.length < combined.count) {
+      this.heldPoseKnown = new Uint8Array(combined.count);
+      this.heldPoseStuds = new Float64Array(2 * combined.count);
+      this.heldPoseHeading = new Uint8Array(combined.count);
+    } else if (stale) {
+      this.heldPoseKnown.fill(0);
+    }
+    this.heldPosesOf = combined;
+    this.heldPosesVersion = this.changes;
+  }
+
+  private heldClearOf(placement: number, meets: HeldMeets): boolean {
+    const combined = this.combined;
+    if (placement < 0 || placement >= combined.count) return true;
+    if (this.heldVerdictAt[placement] === this.heldVerdictCheck) {
+      return this.heldVerdictClear[placement] === 1;
+    }
+    const part = this.byCatalogIndex.get(combined.piece(placement));
+    const posable =
+      part !== undefined &&
+      combined.rise(placement) === 0 &&
+      combined.frame(placement).id === WORLD_TRACK_FRAME.id;
+    let clear = true;
+    if (posable) {
+      this.knowHeldPose(placement);
+      clear = !meets(
+        part,
+        this.heldPoseStuds[2 * placement] ?? 0,
+        this.heldPoseStuds[2 * placement + 1] ?? 0,
+        this.heldPoseHeading[placement] ?? 0,
+        combined.yPlates(placement),
+      );
+    }
+    this.heldVerdictAt[placement] = this.heldVerdictCheck;
+    this.heldVerdictClear[placement] = clear ? 1 : 0;
+    return clear;
+  }
+
+  private knowHeldPose(placement: number): void {
+    if (this.heldPoseKnown[placement] === 1) return;
+    const pose = this.combined.pose(placement);
+    const studs = this.placementStuds(pose);
+    this.heldPoseStuds[2 * placement] = studs[0] ?? 0;
+    this.heldPoseStuds[2 * placement + 1] = studs[1] ?? 0;
+    this.heldPoseHeading[placement] = pose.heading;
+    this.heldPoseKnown[placement] = 1;
   }
 
   private addHeldJoins(
