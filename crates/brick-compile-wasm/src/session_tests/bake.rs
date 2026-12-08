@@ -1,3 +1,4 @@
+use brick_compile::record::RECORD_MAGIC;
 use serde_json::{json, Value};
 
 use super::harness::{
@@ -138,6 +139,43 @@ fn bake_records_are_shelved_under_their_key_and_a_reference_never_sent_is_refuse
         "the bake record for 3001.dat was never sent",
     );
     refused(&after_bad_record, "bake record for 3001.dat");
+}
+
+fn in_another_format(record: &[u8]) -> Vec<u8> {
+    let version = RECORD_MAGIC.len() - 1;
+    let mut other = record.to_vec();
+    other[version] = RECORD_MAGIC[version].wrapping_add(1);
+    other
+}
+
+#[test]
+fn a_part_whose_record_is_in_another_format_is_compiled_and_the_rest_bake_from_their_records() {
+    let records = compiled_records(&mut Compiler::new("pinned"));
+    let slope_from_another_compiler = in_another_format(&records[1]);
+    let mixed = Records {
+        key: "records",
+        files: vec![(BRICK, &records[0]), (SLOPE, &slope_from_another_compiler)],
+        references: vec![BRICK, SLOPE],
+    };
+    let mut compiler = Compiler::new("pinned");
+
+    let reply = compiler.served(&bake(&json!({})), &model(no_faces()), Some(&mixed));
+
+    assert_eq!(baked(&reply).count("recordedParts"), DISTINCT_PARTS - 1);
+    let requested: Vec<&str> = compiler
+        .requested
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        requested.contains(&format!("parts/{SLOPE}").as_str()),
+        "{requested:?}"
+    );
+    assert!(
+        !requested.contains(&format!("parts/{BRICK}").as_str()),
+        "{requested:?}"
+    );
 }
 
 type Segments = Vec<(&'static str, Vec<u8>)>;

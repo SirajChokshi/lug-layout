@@ -3,8 +3,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use brick_compile::connect::SectionVocabulary;
 use brick_compile_cli::shadow_texts;
+use brick_extract::SectionVocabulary;
 
 fn run() -> Result<(), String> {
     let mut values = HashMap::new();

@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-use brick_compile::model::bake_model;
-use brick_compile::studio::StudioError;
+use brick_compile::file_reasons::model_reason;
+use brick_ldraw::model::bake_model;
 use brick_outcome::Outcome;
+use brick_studio::StudioError;
 use serde_json::Value;
 
 fn refusal(name: &str) -> Value {
@@ -26,7 +27,7 @@ fn the_model_and_studio_readers_refuse_with_the_reasons_the_shared_vectors_hold(
     let looped = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n";
     let loop_reason = bake_model(looped)
         .err()
-        .map(|error| error.reason())
+        .map(|error| model_reason(&error))
         .expect("a loop is refused");
     let written = [
         serde_json::to_value(Outcome::refused(loop_reason)).expect("an outcome serializes"),

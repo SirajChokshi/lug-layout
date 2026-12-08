@@ -1,0 +1,52 @@
+0 FILE my-seated-yard.mpd
+0 My seated yard: a platform and a hut authored a quarter LDU off whole LDU, and a lamp on whole LDU
+0 Name: my-seated-yard.mpd
+0 Author: Brick Railroad tests
+0 !LDRAW_ORG Model
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 !HISTORY 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022
+1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 platform.ldr
+1 16 170.25 0 -30 1 0 0 0 1 0 0 0 1 hut.ldr
+1 16 -150 0 95 1 0 0 0 1 0 0 0 1 lamp.ldr
+0
+
+0 FILE platform.ldr
+0 Platform
+0 Name: platform.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat
+1 4 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 40 -24 40 1 0 0 0 1 0 0 0 1 3003.dat
+1 14 50 -24 -50 1 0 0 0 1 0 0 0 1 3005.dat
+1 14 -50 -24 -50 1 0 0 0 1 0 0 0 1 3005.dat
+0
+
+0 FILE hut.ldr
+0 Hut
+0 Name: hut.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat
+1 15 0 -24 -20 1 0 0 0 1 0 0 0 1 3001.dat
+1 15 0 -24 20 1 0 0 0 1 0 0 0 1 3001.dat
+1 16 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr
+0
+
+0 FILE roof.ldr
+0 Roof
+0 Name: roof.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3031.dat
+0
+
+0 FILE lamp.ldr
+0 Lamp
+0 Name: lamp.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 10 -24 10 1 0 0 0 1 0 0 0 1 3005.dat
+1 14 10 -48 10 1 0 0 0 1 0 0 0 1 3005.dat
+0

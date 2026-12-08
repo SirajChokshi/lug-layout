@@ -4,7 +4,7 @@ import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
-import { REASON, REMEDY } from "./outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT } from "./outcome-codes.ts";
 import {
   colourSubject,
   heldSubject,
@@ -175,7 +175,7 @@ it.each<[Reason, string]>([
   expect(reasonText(said)).toBe(line);
 });
 
-it("words the moved and unloaded parts of a world it opened from their subject pairs, tallying repeated parts in a colour", () => {
+it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");
   expect({
@@ -208,12 +208,26 @@ it("words the moved and unloaded parts of a world it opened from their subject p
     one: reasonText(
       reason(REASON.partsUnloaded, [baseplate, colourSubject(4, "Red")], { count: 1 }),
     ),
+    kinds: reasonText(
+      reason(
+        REASON.partsUnloaded,
+        [
+          baseplate,
+          yellow,
+          { kind: SUBJECT.trackPiece, id: "track 0", name: "2865" },
+          { kind: SUBJECT.trackPiece, id: "track 1", name: "2865" },
+          { kind: SUBJECT.train, id: "train 0", name: "10133-1 in colour 9999" },
+        ],
+        { count: 4 },
+      ),
+    ),
   }).toEqual({
-    moved:
-      "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    moved: "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
     unloaded:
       "3 placements couldn't be loaded: 3811 in Yellow ×2, 3811m in Green. They're kept in the world file but not drawn or counted.",
     one: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
+    kinds:
+      "1 placement couldn't be loaded: 3811 in Yellow. It's kept in the world file but not drawn or counted. 2 track pieces couldn't be loaded: 2865 ×2. They're kept in the world file but not drawn or counted. 1 train couldn't be loaded: 10133-1 in colour 9999. It's kept in the world file but not drawn or counted.",
   });
 });
 
@@ -236,13 +250,17 @@ it("leads with the member or layout piece a reason names as its own subject, cal
   const brick = memberSubject("brick-2x4.ldr");
   const myCottage = memberSubject("my_cottage.ldr");
   const grid = layoutPieceSubject("Grid.ldr");
-  const anchor = { kind: "lug:catalog-item" as const, id: "4", name: "brick-layout.ldr" };
   expect({
     other: reasonLine(ledBy(reason(CORE_REASON.collides, [garage]), brick)),
     copy: reasonLine(ledBy(reason(CORE_REASON.collides, [cottage]), myCottage)),
     piece: reasonText(ledBy(reason(CORE_REASON.noParts), grid)),
-    offPlates: reasonText(
-      reason(REASON.layoutOffPlates, [layoutPieceSubject("tower.ldr"), anchor]),
+    heightApart: reasonText(
+      ledBy(
+        reason(REASON.explained, [], {
+          detail: "sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
+        }),
+        layoutPieceSubject("tower.ldr"),
+      ),
     ),
     loop: reasonText(
       ledBy(reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]), grid),
@@ -251,7 +269,7 @@ it("leads with the member or layout piece a reason names as its own subject, cal
     other: "brick-2x4: overlaps 10264-1 Corner Garage",
     copy: "my cottage: overlaps another my cottage",
     piece: "Grid.ldr: it has only comments, no parts",
-    offPlates: "tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's",
+    heightApart: "tower.ldr: sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
     loop: "Grid.ldr: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   });
 });

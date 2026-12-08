@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import type { ChunkInstances, ChunkTier } from "../scene-backend.ts";
-import { pageOf } from "./instance-page.ts";
+import { pageOf, type InstancePage } from "./instance-page.ts";
 import {
   MESH_KIND_BODY,
   MESH_KIND_FIXED,
   MESH_KIND_STUD,
-  meshPageOf,
+  PooledMeshRows,
   shownStateOf,
   type LevelGeometryCounts,
   type MeshPage,
@@ -14,6 +14,7 @@ import { StudBasisTable } from "./stud-basis-table.ts";
 
 const LINEAR = Float32Array.of(0.5, 0.5, 0.5);
 const COLOR_LOOK_SLOT = Uint8Array.of(0);
+const NO_BLENDING_LOOKS = Uint8Array.of(0);
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const TILTED = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 
@@ -76,8 +77,15 @@ const B = MESH_KIND_BODY;
 const F = MESH_KIND_FIXED;
 const S = MESH_KIND_STUD;
 
-function rowsOf(meshes: MeshPage): number[][] {
-  return Array.from(meshes.kind, (kind, row) => [
+function rowsOf(
+  page: InstancePage,
+  far: LevelGeometryCounts | undefined,
+  blendingLooks: Uint8Array,
+): number[][] {
+  const rows = new PooledMeshRows();
+  rows.fill(page, DETAILED, far, blendingLooks);
+  const meshes: MeshPage = rows.meshes;
+  return Array.from(meshes.kind.subarray(0, rows.rows), (kind, row) => [
     kind,
     meshes.shape[row] ?? 0,
     meshes.lookSlot[row] ?? 0,
@@ -93,7 +101,7 @@ function rowsOf(meshes: MeshPage): number[][] {
 it("pairs each group's near geometry with its first run's shell, and gives later runs shell-only rows", () => {
   const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
-  expect(rowsOf(meshPageOf(page, DETAILED, FAR))).toEqual([
+  expect(rowsOf(page, FAR, NO_BLENDING_LOOKS)).toEqual([
     [B, 0, 0, 0, 0, 1, 1, 0, 1],
     [B, 1, 0, 0, 1, 1, 1, 0, 0],
     [B, 2, 0, 0, 2, 1, 1, 1, 1],
@@ -118,7 +126,7 @@ it("pairs each group's near geometry with its first run's shell, and gives later
 it("gives a page without a far level one near row per group and geometry, and no shells", () => {
   const page = pageOf(chunk(), LINEAR, COLOR_LOOK_SLOT, new StudBasisTable());
 
-  expect(rowsOf(meshPageOf(page, DETAILED, undefined))).toEqual([
+  expect(rowsOf(page, undefined, NO_BLENDING_LOOKS)).toEqual([
     [B, 0, 0, 0, 0, 1, 0, 0, 0],
     [B, 1, 0, 0, 1, 1, 0, 0, 0],
     [B, 2, 0, 0, 2, 1, 0, 0, 0],

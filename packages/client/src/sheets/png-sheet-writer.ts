@@ -8,6 +8,7 @@ import {
   IMAGE_PIXELS_PER_MM,
   MAX_IMAGE_PX,
   packedSheetFile,
+  SHEET_CREDIT,
   type ISheetWriter,
   type SheetDocument,
   type SheetEntry,
@@ -20,7 +21,9 @@ import type { ISheetTypeface } from "./sheet-typeface.ts";
 import type { ISvgSheetWriter } from "./svg-sheet-writer.ts";
 import { TileGrid } from "./tile-grid.ts";
 
-const TILE_FOOTER_MM = 2 * SMALL_MM;
+const TILE_FOOTER_LINES = 2;
+const TILE_FOOTER_LINE_MM = 4;
+const TILE_FOOTER_MM = 2 * SMALL_MM + (TILE_FOOTER_LINES - 1) * TILE_FOOTER_LINE_MM;
 const TILE_FOOTER_INSET_MM = SMALL_MM / 2;
 
 function pixels(mm: number): number {
@@ -116,7 +119,7 @@ export class PngSheetWriter implements ISheetWriter {
         for (let column = 0; column < grid.columns; column++) {
           await this.nextTask();
           const tile = this.tile(page, grid.window(column, row), grid.count > 1);
-          const svg = this.svg.pageSvg(tile, document.title, IMAGE_PIXELS_PER_MM);
+          const svg = this.svg.pageSvg(tile, { title: document.title }, IMAGE_PIXELS_PER_MM);
           await this.nextTask();
           entries.push({
             name: grid.count === 1 ? page.name : `${page.name}-${grid.name(column, row)}`,
@@ -159,11 +162,19 @@ export class PngSheetWriter implements ISheetWriter {
         from: [0, window.height],
         to: [window.width, window.height],
       },
-      text(
-        [SMALL_MM, window.height + TILE_FOOTER_MM - TILE_FOOTER_INSET_MM],
-        this.disclaimer,
-        textStyle(SMALL_MM),
-        "footer",
+      ...[this.disclaimer, SHEET_CREDIT].map((line, i) =>
+        text(
+          [
+            SMALL_MM,
+            window.height +
+              TILE_FOOTER_MM -
+              TILE_FOOTER_INSET_MM -
+              (TILE_FOOTER_LINES - 1 - i) * TILE_FOOTER_LINE_MM,
+          ],
+          line,
+          textStyle(SMALL_MM),
+          "footer",
+        ),
       ),
     ];
   }

@@ -16,6 +16,8 @@ export interface IOutcomes {
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
   latest(): ReportedOutcome | null;
   recent(): ReadonlyArray<ReportedOutcome>;
+  shown(): ReadonlyArray<ReportedOutcome>;
+  dropShown(): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -25,6 +27,7 @@ export const RECENT_OUTCOMES = 32;
 export class OutcomeChannel implements IOutcomes {
   private readonly listeners = new Set<() => void>();
   private kept: ReadonlyArray<ReportedOutcome> = [];
+  private showing: ReadonlyArray<ReportedOutcome> = [];
   private serial = 0;
 
   report(
@@ -41,8 +44,19 @@ export class OutcomeChannel implements IOutcomes {
       text: outcomeText(action, outcome),
     };
     this.kept = [...this.kept.slice(1 - RECENT_OUTCOMES), reported];
-    for (const listener of this.listeners) listener();
+    this.showing = [...this.showing.slice(1 - RECENT_OUTCOMES), reported];
+    this.notify();
     return reported;
+  }
+
+  dropShown(): void {
+    if (this.showing.length === 0) return;
+    this.showing = [];
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
   }
 
   latest(): ReportedOutcome | null {
@@ -51,6 +65,10 @@ export class OutcomeChannel implements IOutcomes {
 
   recent(): ReadonlyArray<ReportedOutcome> {
     return this.kept;
+  }
+
+  shown(): ReadonlyArray<ReportedOutcome> {
+    return this.showing;
   }
 
   subscribe(listener: () => void): () => void {

@@ -1,0 +1,155 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { AXIS_NEG_Y, GENDER_FEMALE, type ConnectorTable } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import type { PierCourse } from "@brr/schema/bundle";
+import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { Container } from "inversify";
+import { expect, it, vi } from "vitest";
+import { mainThreadModules } from "../client.module.ts";
+import {
+  InThreadModelImporter,
+  servedConnectors,
+} from "../import/in-thread-importer.test-support.ts";
+import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
+import { CONNECTOR_TABLES, EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { pierGeometry } from "./pier-sites.ts";
+import type { Placeable } from "./placeable.ts";
+
+const HALF_STUD_LDU = STUD_LDU / 2;
+const NO_LOOK: LookSettings = {
+  plastic: false,
+  gtao: false,
+  outlines: false,
+  bevel: false,
+  shadows: false,
+  oit: false,
+};
+
+function cellsOf(
+  course: PierCourse,
+  shift: readonly [number, number, number],
+): ReadonlyArray<string> {
+  const cells: string[] = [];
+  const left = course.centreX / SIXTEENTHS_PER_LDU - (course.columns * STUD_LDU) / 2;
+  const back = course.centreZ / SIXTEENTHS_PER_LDU - (course.rows * STUD_LDU) / 2;
+  for (let column = 0; column < course.columns; column++) {
+    for (let row = 0; row < course.rows; row++) {
+      const x = (left + HALF_STUD_LDU + column * STUD_LDU + shift[0] - HALF_STUD_LDU) / STUD_LDU;
+      const z = (back + HALF_STUD_LDU + row * STUD_LDU + shift[2] - HALF_STUD_LDU) / STUD_LDU;
+      cells.push(`${x},${z}`);
+    }
+  }
+  return cells.toSorted();
+}
+
+function topStudCells(pier: Placeable): ReadonlyArray<string> {
+  const studs = pierGeometry(pier)?.topStuds ?? new Int32Array(0);
+  const cells: string[] = [];
+  for (let s = 0; s < studs.length; s += 2) cells.push(`${studs[s]},${studs[s + 1]}`);
+  return cells.toSorted();
+}
+
+const ORIGIN_INTS = 3;
+const TRANSLATION_X = 3;
+const TRANSLATION_Y = 7;
+const TRANSLATION_Z = 11;
+
+function clutchCells(pier: Placeable, table: ConnectorTable): ReadonlyArray<string> {
+  const m = pier.partTransforms.matrices;
+  let bottom = Number.POSITIVE_INFINITY;
+  for (let c = 0; c < table.count; c++) {
+    if (table.gender[c] !== GENDER_FEMALE || table.axis[c] !== AXIS_NEG_Y) continue;
+    bottom = Math.min(bottom, table.origin[c * ORIGIN_INTS + 1] ?? 0);
+  }
+  const found = new Set<string>();
+  for (let c = 0; c < table.count; c++) {
+    if (table.gender[c] !== GENDER_FEMALE || table.axis[c] !== AXIS_NEG_Y) continue;
+    if (table.origin[c * ORIGIN_INTS + 1] !== bottom) continue;
+    const x = (table.origin[c * ORIGIN_INTS] ?? 0) / SIXTEENTHS_PER_LDU + (m[TRANSLATION_X] ?? 0);
+    const z =
+      (table.origin[c * ORIGIN_INTS + 2] ?? 0) / SIXTEENTHS_PER_LDU + (m[TRANSLATION_Z] ?? 0);
+    const cellX = (x - HALF_STUD_LDU) / STUD_LDU;
+    const cellZ = (z - HALF_STUD_LDU) / STUD_LDU;
+    if (Number.isInteger(cellX) && Number.isInteger(cellZ)) found.add(`${cellX},${cellZ}`);
+  }
+  return [...found].toSorted();
+}
+
+function undersideLdu(pier: Placeable, table: ConnectorTable): number {
+  let bottom = Number.POSITIVE_INFINITY;
+  for (let c = 0; c < table.count; c++) {
+    if (table.gender[c] === GENDER_FEMALE && table.axis[c] === AXIS_NEG_Y) {
+      bottom = Math.min(bottom, table.origin[c * ORIGIN_INTS + 1] ?? 0);
+    }
+  }
+  return bottom / SIXTEENTHS_PER_LDU + (pier.partTransforms.matrices[TRANSLATION_Y] ?? 0);
+}
+
+function userFile(part: string): { readonly name: string; readonly bytes: Uint8Array } {
+  const name = `my-${part}-course.ldr`;
+  const text = `0 My ${part} course\n0 Name: ${name}\n0 Author: A Builder\n1 15 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat\n`;
+  return { name, bytes: new TextEncoder().encode(text) };
+}
+
+it("reads the same pier geometry from a user's own one-part file of every kit course as the bundle's course facts state: studs on every cell of its stud grid at its top, an anti-stud on the stud lattice under every one to clutch what it stands on, and that underside resting on the table", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(
+      new InThreadModelImporter(
+        container.get(PART_BUNDLE_LOADER),
+        servedConnectors(container.get(PART_BUNDLE_LOADER)),
+      ),
+    );
+  const editor = container.get(EDITOR);
+  const canvas = {
+    clientWidth: 640,
+    clientHeight: 480,
+    dataset: {},
+  } as unknown as HTMLCanvasElement;
+  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  const catalog = container.get(PLACEABLE_CATALOG);
+  const connectorTables = container.get(CONNECTOR_TABLES);
+  const { pierCourses } = await container.get(PART_BUNDLE_LOADER).loadManifest("standard");
+
+  const differing: string[] = [];
+  for (const course of pierCourses.courses) {
+    const part = course.part.replace(/^ldraw:/u, "");
+    expect(await editor.importModelFile(userFile(part))).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const item = editor.snapshot().modelImport?.item;
+    const pier = catalog.placeables().find((candidate) => candidate?.id === item);
+    if (!pier) throw new Error(`my ${part} course isn't in the catalog`);
+    const { tables } = await connectorTables.load(pier);
+    const table = tables[pier.partTransforms.partIndex[0] ?? 0];
+    if (!table) throw new Error(`my ${part} course has no connector table`);
+    const grid = cellsOf(course, pier.frameShift);
+    const read = {
+      top: topStudCells(pier),
+      topLdu: pierGeometry(pier)?.topLdu,
+      clutch: clutchCells(pier, table),
+      restLdu: undersideLdu(pier, table),
+    };
+    const stated = {
+      top: grid,
+      topLdu: course.topSixteenths / SIXTEENTHS_PER_LDU + pier.frameShift[1],
+      clutch: grid,
+      restLdu: 0,
+    };
+    if (JSON.stringify(read) !== JSON.stringify(stated)) {
+      differing.push(
+        `${course.part}: read ${JSON.stringify(read)}, stated ${JSON.stringify(stated)}`,
+      );
+    }
+  }
+
+  expect({ compared: pierCourses.courses.length > 0, differing }).toEqual({
+    compared: true,
+    differing: [],
+  });
+}, 600_000);

@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-export const CORE_NAMESPACE = "core";
+const CORE_NAMESPACE = "core";
 export const MAX_SUBJECT_ID_LENGTH = 256;
 
 const CODE_PATTERN = /^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,63}$/u;
@@ -8,7 +8,6 @@ const CODE_PATTERN = /^[a-z][a-z0-9-]{0,31}:[a-z][a-z0-9-]{0,63}$/u;
 export type CodeText = `${string}:${string}`;
 
 export const PLACEMENT_SUBJECT = "core:placement";
-export const CONNECTOR_SUBJECT = "core:connector";
 export const PART_SUBJECT = "core:part";
 export const SECTION_SUBJECT = "core:section";
 
@@ -38,23 +37,24 @@ export const CORE_REMEDY = {
 
 export const SIXTEENTHS_OF_A_TURN = 16;
 
-export const Code = v.pipe(
+const Code = v.pipe(
   v.string(),
   v.regex(CODE_PATTERN, "is not a code: namespace:name in lowercase letters, digits and '-'"),
   v.transform((text) => text as CodeText),
 );
 
-export const Subject = v.strictObject({
-  kind: Code,
-  id: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_SUBJECT_ID_LENGTH)),
-  name: v.optional(v.string()),
-});
-export type Subject = v.InferOutput<typeof Subject>;
-
 const Sixteenths = v.pipe(v.number(), v.safeInteger());
 
 export const Place = v.strictObject({ x: Sixteenths, y: Sixteenths, z: Sixteenths });
 export type Place = v.InferOutput<typeof Place>;
+
+export const Subject = v.strictObject({
+  kind: Code,
+  id: v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_SUBJECT_ID_LENGTH)),
+  name: v.optional(v.string()),
+  at: v.optional(Place),
+});
+export type Subject = v.InferOutput<typeof Subject>;
 
 const Count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffff_ffff));
 
@@ -96,7 +96,7 @@ export const Change = v.variant("kind", [
 ]);
 export type Change = v.InferOutput<typeof Change>;
 
-export const OUTCOME_STATUSES = ["applied", "partly-applied", "refused", "no-change"] as const;
+const OUTCOME_STATUSES = ["applied", "partly-applied", "refused", "no-change"] as const;
 export type OutcomeStatus = (typeof OUTCOME_STATUSES)[number];
 export type IfNothing = "refused" | "no-change";
 
@@ -107,13 +107,13 @@ const STATUS_WORDS: Readonly<Record<OutcomeStatus, string>> = {
   "no-change": "no change",
 };
 
-export interface OutcomeParts {
+interface OutcomeParts {
   readonly status: OutcomeStatus;
   readonly changes: ReadonlyArray<Change>;
   readonly reasons: ReadonlyArray<Reason>;
 }
 
-export function isEffective(change: Change): boolean {
+function isEffective(change: Change): boolean {
   return change.kind !== "skipped";
 }
 
@@ -133,7 +133,7 @@ function changeIssue(change: Change, at: number, reasons: number): string | null
   return null;
 }
 
-export function outcomeIssue({ status, changes, reasons }: OutcomeParts): string | null {
+function outcomeIssue({ status, changes, reasons }: OutcomeParts): string | null {
   for (const [at, change] of changes.entries()) {
     const issue = changeIssue(change, at, reasons.length);
     if (issue !== null) return issue;
@@ -177,7 +177,7 @@ export const Outcome = v.pipe(
 );
 export type Outcome = v.InferOutput<typeof Outcome>;
 
-export function settledStatus(changes: ReadonlyArray<Change>, ifNothing: IfNothing): OutcomeStatus {
+function settledStatus(changes: ReadonlyArray<Change>, ifNothing: IfNothing): OutcomeStatus {
   const effective = changes.some(isEffective);
   if (!effective) return ifNothing;
   return changes.some((change) => !isEffective(change)) ? "partly-applied" : "applied";

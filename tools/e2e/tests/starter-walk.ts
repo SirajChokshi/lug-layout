@@ -54,7 +54,7 @@ async function shippedStarters(): Promise<ReadonlyArray<ShippedStarter>> {
   );
 }
 
-async function showStarters(page: Page): Promise<void> {
+export async function showStarters(page: Page): Promise<void> {
   const menu = page.locator(".world-menu");
   if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
   await page.locator('[data-action="show-starters"]').click();

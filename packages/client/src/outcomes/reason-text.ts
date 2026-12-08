@@ -1,3 +1,5 @@
+import { LABEL_AT, placementLabel } from "@brr/domain";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -27,6 +29,7 @@ type PhrasedCode =
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
+const NO_REMEDY_TEXTS: ReadonlyArray<string> = [];
 const REMEDY_JOIN = " or ";
 const REMEDY_LEAD = " · ";
 const QUARTER_TURN = 4;
@@ -43,7 +46,11 @@ function counted(count: number, one: string, many: string): string {
 }
 
 function nameOf(subject: Subject | undefined, fallback = SOMETHING): string {
-  return subject?.name === undefined ? fallback : builderName(subject.name);
+  if (subject?.name === undefined) return fallback;
+  const name = builderName(subject.name);
+  if (subject.at === undefined) return name;
+  const { x, z } = subject.at;
+  return placementLabel(LABEL_AT, name, x / SIXTEENTHS_PER_LDU, z / SIXTEENTHS_PER_LDU);
 }
 
 function otherName(subject: Subject | undefined, context: ReasonContext): string {
@@ -101,11 +108,34 @@ function tallied(entries: ReadonlyArray<string>): string {
     .join(", ");
 }
 
-function unloadedText({ subjects, count }: Reason): string {
-  const entries = partsInColours(subjects);
-  const placements = count ?? entries.length;
-  const kept = placements === 1 ? "It's kept" : "They're kept";
-  return `${counted(placements, "placement", "placements")} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
+function unloadedSentence(
+  entries: ReadonlyArray<string>,
+  one: string,
+  many: string,
+): string | null {
+  if (entries.length === 0) return null;
+  const kept = entries.length === 1 ? "It's kept" : "They're kept";
+  return `${counted(entries.length, one, many)} couldn't be loaded: ${tallied(entries)}. ${kept} in the world file but not drawn or counted.`;
+}
+
+function namesOfKind(subjects: ReadonlyArray<Subject>, kind: string): ReadonlyArray<string> {
+  return subjects
+    .filter((subject) => subject.kind === kind)
+    .map((subject) => subject.name ?? subject.id);
+}
+
+function unloadedText({ subjects }: Reason): string {
+  const placed = subjects.filter(
+    (subject) => subject.kind === SUBJECT.part || subject.kind === SUBJECT.colour,
+  );
+  const sentences = [
+    unloadedSentence(partsInColours(placed), "placement", "placements"),
+    unloadedSentence(namesOfKind(subjects, SUBJECT.trackPiece), "track piece", "track pieces"),
+    unloadedSentence(namesOfKind(subjects, SUBJECT.train), "train", "trains"),
+  ].filter((sentence) => sentence !== null);
+  return sentences.length === 0
+    ? "some placements couldn't be loaded; they're kept in the world file"
+    : sentences.join(" ");
 }
 
 function movedText(subjects: ReadonlyArray<Subject>): string {
@@ -114,51 +144,79 @@ function movedText(subjects: ReadonlyArray<Subject>): string {
     const older = subjects[at];
     const part = subjects[at + 1];
     if (older?.kind !== SUBJECT.oldPart || part?.kind !== SUBJECT.part) continue;
-    moves.push(
-      `${older.name ?? older.id} is now ${part.name ?? part.id} (moved in the LDraw library)`,
-    );
+    moves.push(`${older.name ?? older.id} is now ${part.name ?? part.id}`);
     at++;
   }
   return moves.length === 0
     ? "some of its parts have moved in the LDraw library"
-    : moves.join("; ");
+    : `Updated from older part numbers (${moves.join(", ")}).`;
 }
 
 function isAre(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 1 ? "is" : "are";
 }
 
+function fileName({ subjects }: Reason): string {
+  return subjects[0]?.name ?? "the file";
+}
+
+function itOrNames(subjects: ReadonlyArray<Subject>): string {
+  return subjects.length === 0 ? "it" : namesOf(subjects);
+}
+
+function inFile(phrase: (reason: Reason) => string): (reason: Reason) => string {
+  return (reason) => {
+    const files = reason.subjects.filter((subject) => subject.kind === SUBJECT.file);
+    if (files.length === 0) return phrase(reason);
+    const subjects = reason.subjects.filter((subject) => subject.kind !== SUBJECT.file);
+    return `${namesOf(files)}: ${phrase({ ...reason, subjects })}`;
+  };
+}
+
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
-  [REASON.partNotInLibrary]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
-  [REASON.partSubfileMissing]: ({ subjects, detail }) =>
-    `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
-  [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
-  [REASON.partRefused]: ({ subjects, detail }) =>
-    `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
-  [REASON.unknownColour]: ({ subjects }) =>
-    `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
+  [REASON.partNotInLibrary]: inFile(
+    ({ subjects }) => `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
+  ),
+  [REASON.partSubfileMissing]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
+  ),
+  [REASON.partUnofficial]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+  ),
+  [REASON.partRefused]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
+  ),
+  [REASON.unknownColour]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
+  ),
   [REASON.partsUnloaded]: unloadedText,
-  [REASON.looseGeometry]: ({ subjects }) =>
-    `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
-  [REASON.alreadyImported]: "it's already in Your models, so it's held again",
+  [REASON.looseGeometry]: inFile(
+    ({ subjects }) => `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  ),
+  [REASON.alreadyImported]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
     `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
   [REASON.outsideWorld]: "that's outside the world's range",
-  [REASON.numberedName]: ({ detail }) =>
-    `the library already has a different ${detail ?? "model with that name"}`,
+  [REASON.numberedName]: (reason) =>
+    `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
   [REASON.historyPerWorld]:
     "undo history starts again in each world you open; your changes there are saved",
   [REASON.historyAfterLoad]:
     "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
-    `a plan file holds the plan's models and track only, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+    `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
+  [REASON.kitLeavesOut]: ({ detail }) =>
+    `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
@@ -166,7 +224,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
+  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
+  [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
   [REASON.derailed]: "the train is off the rails: press E to put it back",
   [REASON.notDerailed]: "every train is on the rails",
@@ -207,6 +267,35 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
+  [REASON.importRefused]: inFile(({ detail }) => detail ?? "it can't be imported"),
+  [REASON.partMeshUnloaded]: inFile(
+    ({ subjects }) => `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
+  ),
+  [REASON.notAModelFile]: ({ subjects }) =>
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
+  [REASON.worldFile]: ({ subjects }) =>
+    `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
+  [REASON.importRunning]: "an import is still running",
+  [REASON.replaceOtherAuthor]: inFile(
+    ({ subjects, detail }) =>
+      `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+  ),
+  [REASON.replaceOtherName]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
+  ),
+  [REASON.importCancelled]: ({ subjects }) =>
+    subjects.length === 0
+      ? "you cancelled the import"
+      : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
+  [REASON.studioLineNotRead]: inFile(
+    ({ subjects }) =>
+      `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
+  ),
+  [REASON.heldOfImported]: ({ subjects }) => {
+    const others = subjects.slice(1);
+    return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
+  },
   [REASON.layerLocked]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
   [REASON.layerHidden]: ({ subjects }) =>
@@ -215,6 +304,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.belowTable]: "would go below the table",
+  [REASON.tipsOff]: ({ subjects }) =>
+    `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
@@ -236,8 +328,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
   [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
   [REASON.studioLayout]: "a Studio file imports as one model",
-  [REASON.layoutOffPlates]: ({ subjects }) =>
-    `its height isn't a whole number of plates from ${sectionName(subjects[0])}'s`,
   [REASON.libraryUnanswered]: ({ subjects }) =>
     `the part library didn't answer for ${sectionName(subjects[0])}`,
   [REASON.libraryUnserved]: ({ subjects }) =>
@@ -266,6 +356,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
+  [REASON.copyCleared]: ({ detail }) =>
+    detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
 
@@ -315,7 +407,8 @@ function isPhrased(code: string): code is PhrasedCode {
   return Object.hasOwn(PHRASES, code);
 }
 
-function remedyTexts(remedies: ReadonlyArray<Remedy>): ReadonlyArray<string> {
+function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray<string> {
+  if (remedies === undefined || remedies.length === 0) return NO_REMEDY_TEXTS;
   return remedies.flatMap((remedy) => {
     const phrase = REMEDIES[remedy.code];
     return phrase ? [phrase(remedy)] : [];
@@ -359,7 +452,7 @@ function phrased(reason: Reason, context: ReasonContext): string {
       : typeof said === "string"
         ? said
         : said(reason, context);
-  const remedies = remedyTexts(reason.remedies ?? []);
+  const remedies = remedyTexts(reason.remedies);
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${remedies.join(REMEDY_JOIN)}`;
 }
 

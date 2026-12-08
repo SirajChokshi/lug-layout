@@ -80,7 +80,23 @@ fn reasons_built_from_the_core_codes_write_the_shared_vectors() {
         .remedied(Remedy::new(CLEAR).about(train))
         .remedied(Remedy::new(TURN).turned(12).expect("three quarter turns"));
     let road = Reason::new(Code::parse("brick-roads:overlap").expect("a code")).counted(12);
+    let copy = Subject::placement(7)
+        .named("custom-cottage.ldr")
+        .standing_at(Place {
+            x: 0,
+            y: 0,
+            z: 5120,
+        });
+    let hits_copy = Reason::new(COLLIDES).about(copy).located(Place {
+        x: 2720,
+        y: 384,
+        z: 2720,
+    });
 
+    assert_eq!(
+        serde_json::to_value(Outcome::refused(hits_copy)).expect("an outcome serializes"),
+        vector("a refusal naming a copy of a model by where it stands")
+    );
     assert_eq!(
         serde_json::to_value(Outcome::refused(collides)).expect("an outcome serializes"),
         vector("a refusal with what blocks it, where, and a turn that fits")

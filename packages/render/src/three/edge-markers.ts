@@ -89,12 +89,14 @@ export class EdgeMarkers {
     open: new Color(MARKER_COLORS.open),
     flush: new Color(MARKER_COLORS.flush),
     mismatch: new Color(MARKER_COLORS.mismatch),
+    ramp: new Color(MARKER_COLORS.ramp),
   };
   private readonly kindRhythms: Readonly<Record<MarkerKind, StrokeRhythm>> = {
     joined: STROKE_RHYTHMS[EDGE_STROKES.joined],
     open: STROKE_RHYTHMS[EDGE_STROKES.open],
     flush: STROKE_RHYTHMS[EDGE_STROKES.flush],
     mismatch: STROKE_RHYTHMS[EDGE_STROKES.mismatch],
+    ramp: STROKE_RHYTHMS[EDGE_STROKES.ramp],
   };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM } from "./editor-page.ts";
 
 const SIX_STUD_STRAIGHT = "ldraw:44336p04@72";
 const PRECISE_KEY = "a";
@@ -56,4 +56,35 @@ test("a road plate held end-on to a user's own cottage says its road dead-ends t
   await editor.press(SHOW_JOINS_KEY);
   await expect(shown).toBeChecked();
   await page.screenshot({ path: test.info().outputPath("road-end-flush-against-my-cottage.png") });
+});
+
+test("9V track drawn across a road plate lists a level crossing whose suggested ramps Place ramps lays as real parts, counted placed, and one undo takes back", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await editor.placeAt(SIX_STUD_STRAIGHT, { x: 0, z: 0 });
+  await editor.choose(TRACK_ITEM);
+  await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
+  await editor.escape();
+
+  const crossing = page
+    .getByRole("region", { name: "Roads" })
+    .getByRole("list", { name: "Level crossings" })
+    .getByRole("listitem")
+    .first();
+  await expect(crossing).toContainText("more suggested");
+  const suggested = Number(await crossing.getAttribute("data-suggested"));
+  expect(suggested).toBeGreaterThan(0);
+  const before = (await editor.poses()).length;
+  await crossing.getByRole("button", { name: /^Place \d+ ramps?$/u }).click();
+  await expect(crossing).toHaveAttribute("data-placed", String(suggested));
+  await expect(crossing).toHaveAttribute("data-suggested", "0");
+  await expect(crossing).toContainText(`all ${suggested} placed`);
+  expect((await editor.poses()).length).toBe(before + suggested);
+  await page.screenshot({ path: test.info().outputPath("crossing-ramps-placed.png") });
+
+  await editor.undo();
+  await expect(crossing).toHaveAttribute("data-placed", "0");
+  expect((await editor.poses()).length).toBe(before);
 });

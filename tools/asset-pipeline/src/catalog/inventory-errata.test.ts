@@ -201,6 +201,7 @@ function errataFor(
       is_spare: "False",
     })),
     inventoryMinifigs: [],
+    inventorySets: [],
   });
 }
 

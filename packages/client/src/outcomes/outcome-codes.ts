@@ -3,6 +3,7 @@ export const SUBJECT = {
   part: "core:part",
   trackPiece: "lug:track-piece",
   train: "lug:train",
+  vehicle: "lug:vehicle",
   layer: "lug:layer",
   group: "lug:group",
   selection: "lug:selection-member",
@@ -18,6 +19,7 @@ export const SUBJECT = {
   kit: "lug:kit",
   eventDetails: "lug:event-details",
   tableType: "lug:table-type",
+  studioLine: "lug:studio-line",
   table: "lug:table",
 } as const;
 
@@ -28,6 +30,7 @@ export const CHANGE = {
   layerEdited: "lug:layer-edited",
   grouped: "lug:grouped",
   ungrouped: "lug:ungrouped",
+  labelled: "lug:labelled",
   copied: "lug:copied",
   held: "lug:held",
   opened: "lug:opened",
@@ -37,6 +40,8 @@ export const CHANGE = {
   tableTurned: "lug:table-turned",
 } as const;
 
+export type ChangeCode = (typeof CHANGE)[keyof typeof CHANGE];
+
 export const REASON = {
   explained: "lug:explained",
   failed: "lug:failed",
@@ -44,6 +49,7 @@ export const REASON = {
   partSubfileMissing: "lug:part-subfile-missing",
   partUnofficial: "lug:part-unofficial",
   partRefused: "lug:part-refused",
+  partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
   alreadyImported: "lug:already-imported",
@@ -55,12 +61,15 @@ export const REASON = {
   historyPerWorld: "lug:history-per-world",
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
+  kitLeavesOut: "lug:kit-leaves-out",
   storageUnavailable: "lug:storage-unavailable",
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
+  stillOpening: "lug:still-opening",
   playing: "lug:playing",
+  showcasing: "lug:showcasing",
   notPlaying: "lug:not-playing",
   derailed: "lug:derailed",
   notDerailed: "lug:not-derailed",
@@ -98,6 +107,15 @@ export const REASON = {
   noZoneDraft: "lug:no-zone-draft",
   holdingPiece: "lug:holding-piece",
   alreadyThere: "lug:already-there",
+  importRefused: "lug:import-refused",
+  notAModelFile: "lug:not-a-model-file",
+  worldFile: "lug:world-file",
+  heldOfImported: "lug:held-of-imported",
+  importRunning: "lug:import-running",
+  importCancelled: "lug:import-cancelled",
+  replaceOtherAuthor: "lug:replace-other-author",
+  replaceOtherName: "lug:replace-other-name",
+  studioLineNotRead: "lug:studio-line-not-read",
   layerLocked: "lug:layer-locked",
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
@@ -106,9 +124,11 @@ export const REASON = {
   libraryUnanswered: "lug:library-unanswered",
   libraryUnserved: "lug:library-unserved",
   libraryBusy: "lug:library-busy",
-  layoutOffPlates: "lug:layout-off-plates",
+  belowTable: "lug:below-table",
+  tipsOff: "lug:tips-off",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
+  copyCleared: "lug:copy-cleared",
   partsUnloaded: "lug:parts-unloaded",
 } as const;
 

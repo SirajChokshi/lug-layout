@@ -1,6 +1,7 @@
-import type { LduRect } from "@brr/domain";
+import type { LduRect, TableTop } from "@brr/domain";
+import { lduFromMm } from "@brr/math";
 import { inject, injectable } from "inversify";
-import { areaText } from "../edit/size-labels.ts";
+import { areaText, cmText, lengthText } from "../edit/size-labels.ts";
 import type { PlanSheet } from "../plan/plan-sheet.ts";
 import { PLAN_DRAWING, SHEET_TILER, SHEET_TYPEFACE } from "../tokens.ts";
 import { DrawBounds } from "./draw-bounds.ts";
@@ -17,13 +18,17 @@ import {
 import {
   GEOMETRY_LAYERS,
   segmentLayer,
+  type DrawingOptions,
   type IPlanDrawing,
+  type LeftOffNote,
   type SheetDrawing,
   type SheetLayerId,
   type TileLabeller,
 } from "./plan-drawing.ts";
+import { areaViews, tableLabel, type AreaView } from "./sheet-areas.ts";
 import {
   CHECK_BAR_MM,
+  eventLines,
   eventText,
   partsListText,
   placed,
@@ -41,6 +46,7 @@ import {
   imageDenominator,
   MAX_PIXELS_PER_STUD,
   MIN_PIXELS_PER_STUD,
+  SHEET_CREDIT,
   sheetLayoutProblems,
   type ResolvedSheetLayout,
   type SheetDocument,
@@ -48,14 +54,15 @@ import {
   type SheetPage,
   type SheetSelection,
 } from "./sheet-document.ts";
-import { KEY_ROW_MM, PlacementKey, TableSchedule, type KeyTable } from "./sheet-keys.ts";
+import { PlacementKey, TableSchedule, type KeyTable } from "./sheet-keys.ts";
 import {
   heightEntries,
   legendEntries,
   registrationMark,
   type LegendExtra,
 } from "./sheet-legend.ts";
-import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM, textStyle } from "./sheet-paints.ts";
+import { PAINTS, SMALL_MM, TEXT_MM, TITLE_MM } from "./sheet-paints.ts";
+import { SheetType } from "./sheet-type.ts";
 import type { ISheetTypeface } from "./sheet-typeface.ts";
 import { TableHeights } from "./table-heights.ts";
 import type { ISheetTiler, TileGrid } from "./tile-grid.ts";
@@ -65,22 +72,38 @@ export interface ISheetComposer {
   compose(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): SheetDocument;
 }
 
+function sheetTitle(sheet: PlanSheet, selection: SheetSelection): string {
+  return selection.name === "" ? sheet.name : `${selection.name} · ${sheet.name}`;
+}
+
 class SheetJob {
   readonly layers: ReadonlySet<SheetLayerId>;
   readonly heights: TableHeights | null;
+  readonly sheet: PlanSheet;
+  readonly table: TableTop | null;
+  readonly blocks: SheetBlocks;
+  readonly drawing: DrawingOptions;
 
   constructor(
-    readonly sheet: PlanSheet,
+    view: AreaView,
     readonly selection: SheetSelection,
+    readonly type: SheetType,
+    typeface: ISheetTypeface,
   ) {
+    this.sheet = view.sheet;
+    this.table = view.table;
     this.layers = new Set(selection.layers);
-    this.heights = selection.content === "tables" ? new TableHeights(sheet.tables) : null;
+    this.heights = selection.content === "tables" ? new TableHeights(view.sheet.tables) : null;
+    this.blocks = new SheetBlocks(typeface, type);
+    this.drawing = { type, heights: this.heights, crop: view.crop };
+  }
+
+  get sheetTitle(): string {
+    return sheetTitle(this.sheet, this.selection);
   }
 
   get title(): string {
-    return this.selection.name === ""
-      ? this.sheet.name
-      : `${this.selection.name} · ${this.sheet.name}`;
+    return this.table === null ? this.sheetTitle : tableLabel(this.table);
   }
 
   get keySheet(): PlanSheet {
@@ -95,24 +118,45 @@ class SheetJob {
   get indexLayers(): ReadonlySet<SheetLayerId> {
     return new Set([...GEOMETRY_LAYERS].filter((layer) => this.layers.has(layer)));
   }
+
+  mm(baseMm: number): number {
+    return this.type.mm(baseMm);
+  }
+
+  get footerMm(): number {
+    return this.footerLinesMm(PAGE_FOOTER_LINES);
+  }
+
+  get tileNameRowMm(): number {
+    return TILE_NAME_ROW_LINES * this.type.smallMm * LINE_SPACING;
+  }
+
+  tileFooterMm(below: Block): number {
+    return this.tileNameRowMm + below.height + this.mm(FOOTER_PAD_MM);
+  }
+
+  private footerLinesMm(lines: number): number {
+    return lines * this.type.smallMm * LINE_SPACING + this.mm(FOOTER_PAD_MM);
+  }
 }
 
 const WHOLE_MARGIN_MM = 15;
 const PAPER_MARGIN_MM = 10;
 const GAP_MM = 8;
-const FOOTER_LINES = 4;
+const PAGE_FOOTER_LINES = 3;
+const TILE_NAME_ROW_LINES = 2;
+const FOOTER_PAD_MM = 2;
 const LINE_SPACING = 1.3;
-const FOOTER_MM = FOOTER_LINES * SMALL_MM * LINE_SPACING + 2;
 const REGISTRATION_REACH = 0.45;
 const TILE_NAME_GAP_MM = 4;
 const CHECK_TICK_MM = 2;
 const MIN_KEY_ROWS = 3;
+const CONTINUING_ROWS = 2;
 const PRINT_AT_100 = "print at 100% (actual size)";
 const TILE_INSTRUCTIONS =
   "Print every page at 100% (actual size). Trim one page along a dashed seam and lay it over its neighbour so the registration marks meet.";
-const TILE_NAME = textStyle(TITLE_MM, { bold: true });
-const TILE_LABEL = textStyle(TEXT_MM, { bold: true, anchor: "middle", halo: true });
-const CHECK_LABEL = textStyle(SMALL_MM, { anchor: "middle" });
+const TABLE_PROBLEMS = "Issues on this table";
+const PLAN_PROBLEMS = "Plan issues";
 
 type FooterKind =
   | { readonly kind: "disclaimer" }
@@ -123,10 +167,66 @@ type FooterKind =
       readonly column: number;
       readonly row: number;
       readonly denominator: number;
+      readonly plan: TileFooterPlan;
     };
 
+interface TileFooterPlan {
+  readonly tileBeside: boolean;
+  readonly joinsBeside: boolean;
+  readonly pageDigits: number;
+  readonly heightMm: number;
+}
+
+interface TileFooterLines {
+  readonly beside: ReadonlyArray<string>;
+  readonly below: ReadonlyArray<string>;
+}
+
+interface TileLayout {
+  readonly page: PaperPage;
+  readonly grid: TileGrid;
+  readonly plan: TileFooterPlan;
+}
+
+function digitCount(count: number): number {
+  return String(count).length;
+}
+
+function pageLabel(number: number | string, total: number | string): string {
+  return `page ${number} of ${total}`;
+}
+
+function widestPageLabel(digits: number): string {
+  const widest = "9".repeat(digits);
+  return pageLabel(widest, widest);
+}
+
+function tileLine(grid: TileGrid, column: number, row: number, page: string): string {
+  return `tile ${grid.name(column, row)} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · ${page}`;
+}
+
+function joinsLine(grid: TileGrid, column: number, row: number): string {
+  const neighbours = grid.neighbours(column, row);
+  const sides = [
+    neighbours.left === null ? null : `left ${neighbours.left}`,
+    neighbours.right === null ? null : `right ${neighbours.right}`,
+    neighbours.above === null ? null : `above ${neighbours.above}`,
+    neighbours.below === null ? null : `below ${neighbours.below}`,
+  ].filter((side) => side !== null);
+  return sides.length === 0 ? "a single page" : `joins ${sides.join(", ")}`;
+}
+
+function gridTiles(grid: TileGrid): ReadonlyArray<readonly [number, number]> {
+  const columns = [...Array(grid.columns).keys()];
+  return [...Array(grid.rows).keys()].flatMap((row) =>
+    columns.map((column) => [column, row] as const),
+  );
+}
+
 interface PageDraft {
+  readonly job: SheetJob;
   readonly name: string;
+  readonly summary?: string;
   readonly size: PageSize;
   readonly items: DrawItem[];
   readonly footer: FooterKind;
@@ -151,6 +251,23 @@ interface PaperPage {
   readonly orientation: Orientation;
   readonly size: PageSize;
   readonly content: Box;
+}
+
+interface KeyPlacement {
+  readonly page: PageDraft;
+  readonly block: Block;
+  readonly at: Point;
+}
+
+interface KeyFlow {
+  readonly placements: ReadonlyArray<KeyPlacement>;
+  readonly next: number;
+  readonly left: KeyRegion[];
+}
+
+interface KeyedPages {
+  readonly pages: PageDraft[];
+  readonly keyPages: number;
 }
 
 function paperPage(paper: PaperSize, orientation: Orientation): PaperPage {
@@ -192,16 +309,71 @@ function bestBy<T extends object>(candidates: ReadonlyArray<T>, cost: (candidate
   return best;
 }
 
+const MOST_SHRINK_FOR_THE_KEY = 2;
+
+function nextScaleDown(denominator: number): number | null {
+  const at = ISO_SCALE_DENOMINATORS.indexOf(denominator);
+  const next = at < 0 ? undefined : ISO_SCALE_DENOMINATORS[at + 1];
+  return next !== undefined && next <= denominator * MOST_SHRINK_FOR_THE_KEY ? next : null;
+}
+
+function tableLine(sheet: PlanSheet, table: TableTop): string {
+  const { surface } = table;
+  const size = `${cmText(surface.maxX - surface.minX)} × ${cmText(surface.maxZ - surface.minZ)} cm`;
+  const studs = `${table.studs.studsWide} × ${table.studs.studsDeep} studs`;
+  const high = `${cmText(lduFromMm(table.heightMm))} cm high`;
+  const walls = finiteRect(sheet.room)
+    ? ` · from the left wall ${lengthText(surface.minX - sheet.room.minX)}, from the back wall ${lengthText(surface.minZ - sheet.room.minZ)}`
+    : "";
+  return `${size} · ${studs} · ${high}${walls}`;
+}
+
+interface SideBlock {
+  readonly role: string;
+  readonly block: Block;
+}
+
 interface WholeSide {
-  readonly legend: Block;
-  readonly key: Block;
+  readonly blocks: ReadonlyArray<SideBlock>;
   readonly width: number;
+  readonly height: number;
 }
 
 interface DrawingView {
   readonly overlay: ReadonlyArray<DrawItem>;
   readonly origin: Point;
   readonly size: PageSize;
+}
+
+type Arrangement = "legend-beside" | "legend-below";
+
+const ARRANGEMENTS: ReadonlyArray<Arrangement> = ["legend-beside", "legend-below"];
+
+interface FitCandidate {
+  readonly arrangement: Arrangement;
+  readonly page: PaperPage;
+  readonly denominator: number;
+  readonly keyed: KeyedPages;
+}
+
+interface DrawnNotes {
+  readonly drawn: boolean;
+  readonly leftOff: ReadonlyArray<LeftOffNote>;
+}
+
+const NO_NOTES: DrawnNotes = { drawn: false, leftOff: [] };
+
+function drawnNotes(drawing: SheetDrawing): DrawnNotes {
+  return {
+    drawn: drawing.layers.some((layer) => layer.id === "notes"),
+    leftOff: drawing.leftOff,
+  };
+}
+
+interface FittedScale {
+  readonly denominator: number;
+  readonly drawing: SheetDrawing;
+  readonly legend: Block;
 }
 
 function placedDrawing(
@@ -217,9 +389,23 @@ function placedDrawing(
   );
 }
 
+function layoutType(layout: ResolvedSheetLayout): SheetType {
+  switch (layout.kind) {
+    case "whole":
+    case "image":
+      return SheetType.ACTUAL;
+    case "fit":
+    case "tiled":
+      return SheetType.forPaper(paperSize(layout.paper));
+    default: {
+      const unhandled: never = layout;
+      throw new Error(`unhandled sheet layout ${String(unhandled)}`);
+    }
+  }
+}
+
 @injectable()
 export class SheetComposer implements ISheetComposer {
-  private readonly blocks: SheetBlocks;
   private readonly bounds: DrawBounds;
 
   constructor(
@@ -227,7 +413,6 @@ export class SheetComposer implements ISheetComposer {
     @inject(PLAN_DRAWING) private readonly drawings: IPlanDrawing,
     @inject(SHEET_TILER) private readonly tiler: ISheetTiler,
   ) {
-    this.blocks = new SheetBlocks(typeface);
     this.bounds = new DrawBounds(typeface);
   }
 
@@ -235,39 +420,55 @@ export class SheetComposer implements ISheetComposer {
     if (layout.kind !== "image") return layout;
     const { pixelsPerStud } = layout;
     if (pixelsPerStud !== "auto") return { kind: "image", pixelsPerStud };
-    return { kind: "image", pixelsPerStud: this.largestOneImage(new SheetJob(sheet, selection)) };
+    const largest = Math.min(
+      ...this.jobs(sheet, selection, SheetType.ACTUAL).map((job) => this.largestOneImage(job)),
+    );
+    return { kind: "image", pixelsPerStud: largest };
   }
 
   compose(sheet: PlanSheet, layout: SheetLayout, selection: SheetSelection): SheetDocument {
     const problems = sheetLayoutProblems(layout);
     if (problems.length > 0) throw new RangeError(problems.join(" "));
-    const job = new SheetJob(sheet, selection);
     const chosen = this.resolved(sheet, layout, selection);
+    const jobs = this.jobs(sheet, selection, layoutType(chosen));
+    let pageDigits = 1;
+    for (;;) {
+      const drafts = jobs.flatMap((job) => this.drafts(job, chosen, pageDigits));
+      const needed = digitCount(drafts.length);
+      const labelled = drafts.every(
+        ({ footer }) => footer.kind !== "tile" || footer.plan.pageDigits >= needed,
+      );
+      if (labelled) return this.finished(sheetTitle(sheet, selection), drafts);
+      pageDigits = needed;
+    }
+  }
+
+  private jobs(sheet: PlanSheet, selection: SheetSelection, type: SheetType): SheetJob[] {
+    return areaViews(sheet, selection.area).map(
+      (view) => new SheetJob(view, selection, type, this.typeface),
+    );
+  }
+
+  private drafts(job: SheetJob, chosen: ResolvedSheetLayout, pageDigits: number): PageDraft[] {
     switch (chosen.kind) {
       case "whole":
-        return this.finished(
+        return this.whole(job, 1, this.titleContent(job, 1, "drawn at 1:1", []));
+      case "image":
+        return this.whole(
           job,
-          this.whole(job, 1, this.titleContent(job, 1, "drawn at 1:1", [])),
+          imageDenominator(chosen.pixelsPerStud),
+          this.imageTitle(job, chosen.pixelsPerStud),
         );
-      case "image": {
-        const denominator = imageDenominator(chosen.pixelsPerStud);
-        return this.finished(
-          job,
-          this.whole(job, denominator, this.imageTitle(job, chosen.pixelsPerStud)),
-        );
-      }
       case "fit":
-        return this.finished(job, this.fitted(job, paperSize(chosen.paper), chosen.orientation));
+        return this.fitted(job, paperSize(chosen.paper), chosen.orientation);
       case "tiled":
-        return this.finished(
+        return this.tiled(
           job,
-          this.tiled(
-            job,
-            paperSize(chosen.paper),
-            chosen.orientation,
-            chosen.denominator,
-            chosen.overlapMm,
-          ),
+          paperSize(chosen.paper),
+          chosen.orientation,
+          chosen.denominator,
+          chosen.overlapMm,
+          pageDigits,
         );
       default: {
         const unhandled: never = chosen;
@@ -285,28 +486,38 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private largestOneImage(job: SheetJob): number {
-    const side = this.wholeSide(job);
-    const extentAt = this.drawings.extents(job.sheet, job.layers);
+    const noted = job.layers.has("notes") && job.sheet.notes.length > 0;
+    const unnoted = noted ? null : this.wholeSide(job, NO_NOTES);
+    const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
     for (
       let pixelsPerStud = MAX_PIXELS_PER_STUD;
       pixelsPerStud > MIN_PIXELS_PER_STUD;
       pixelsPerStud--
     ) {
-      const extent = extentAt(imageDenominator(pixelsPerStud));
-      const title = this.wholeTitle(extent, side, this.imageTitle(job, pixelsPerStud));
+      const denominator = imageDenominator(pixelsPerStud);
+      const side =
+        unnoted ??
+        this.wholeSide(
+          job,
+          drawnNotes(this.drawings.draw(job.sheet, denominator, job.layers, job.drawing)),
+        );
+      const extent = extentAt(denominator);
+      const title = this.wholeTitle(job, extent, side, this.imageTitle(job, pixelsPerStud));
       if (fitsOneImage(this.wholeSize(extent, side, title))) return pixelsPerStud;
     }
     return MIN_PIXELS_PER_STUD;
   }
 
   private whole(job: SheetJob, denominator: number, titleContent: TitleContent): PageDraft[] {
-    const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.heights);
-    const side = this.wholeSide(job);
-    const title = this.wholeTitle(drawing.extent, side, titleContent);
+    const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
+    const side = this.wholeSide(job, drawnNotes(drawing));
+    const title = this.wholeTitle(job, drawing.extent, side, titleContent);
     const top = WHOLE_MARGIN_MM + title.height;
     const sideLeft = WHOLE_MARGIN_MM + drawing.extent.width + GAP_MM;
     const page: PageDraft = {
+      job,
       name: "sheet",
+      summary: titleContent.summary,
       size: this.wholeSize(drawing.extent, side, title),
       items: [],
       footer: { kind: "disclaimer" },
@@ -314,36 +525,61 @@ export class SheetComposer implements ISheetComposer {
     page.items.push(
       placed("title-block", title, [WHOLE_MARGIN_MM, WHOLE_MARGIN_MM]),
       placedDrawing(drawing, [WHOLE_MARGIN_MM, top]),
-      placed("key", side.key, [sideLeft, top]),
-      placed("legend", side.legend, [sideLeft, top + side.key.height + GAP_MM]),
     );
+    let y = top;
+    for (const { role, block } of side.blocks) {
+      page.items.push(placed(role, block, [sideLeft, y]));
+      y += block.height + GAP_MM;
+    }
     return [page];
   }
 
-  private wholeSide(job: SheetJob): WholeSide {
-    const legend = this.legend(job, []);
+  private wholeSide(job: SheetJob, drawn: DrawnNotes): WholeSide {
+    const legend = this.legend(job, [], drawn);
     const keyTable = this.keyTable(job, Number.POSITIVE_INFINITY);
-    return {
-      legend,
-      key: keyTable.column(0, keyTable.rowCount, false),
-      width: Math.max(legend.width, keyTable.widthMm),
-    };
+    const key = keyTable.column(0, keyTable.rowCount, false);
+    const width = Math.max(legend.width, keyTable.widthMm);
+    const notes = [
+      job.blocks.problemNotes(job.sheet.verdict, width, this.problemsTitle(job)),
+      job.blocks.uncheckedNotes(job.sheet.verdict, width),
+      job.blocks.leftOffNotes(drawn.leftOff, width),
+    ].flatMap((block): SideBlock[] => (block === null ? [] : [{ role: "notes", block }]));
+    const blocks: SideBlock[] = [
+      { role: "key", block: key },
+      { role: "legend", block: legend },
+      ...notes,
+    ];
+    const height =
+      blocks.reduce((sum, { block }) => sum + block.height, 0) + GAP_MM * (blocks.length - 1);
+    return { blocks, width, height };
   }
 
-  private wholeTitle(extent: Box, side: WholeSide, content: TitleContent): Block {
-    return this.blocks.title(content, extent.width + GAP_MM + side.width);
+  private wholeTitle(job: SheetJob, extent: Box, side: WholeSide, content: TitleContent): Block {
+    return job.blocks.title(content, extent.width + GAP_MM + side.width);
   }
 
   private wholeSize(extent: Box, side: WholeSide, title: Block): PageSize {
-    const bodyHeight = Math.max(extent.height, side.key.height + GAP_MM + side.legend.height);
+    const bodyHeight = Math.max(extent.height, side.height);
     return {
       widthMm: 2 * WHOLE_MARGIN_MM + extent.width + GAP_MM + side.width,
-      heightMm: WHOLE_MARGIN_MM + title.height + bodyHeight + GAP_MM + SMALL_MM + WHOLE_MARGIN_MM,
+      heightMm:
+        WHOLE_MARGIN_MM +
+        title.height +
+        bodyHeight +
+        GAP_MM +
+        SMALL_MM +
+        SMALL_MM * LINE_SPACING +
+        WHOLE_MARGIN_MM,
     };
   }
 
   private fitted(job: SheetJob, paper: PaperSize, choice: Orientation | "auto"): PageDraft[] {
-    const legend = this.legend(job, []);
+    const legends = {
+      withNotes: this.legend(job, [], { drawn: true, leftOff: [] }),
+      withoutNotes: this.legend(job, [], NO_NOTES),
+    };
+    const legendFor = (drawing: SheetDrawing): Block =>
+      drawnNotes(drawing).drawn ? legends.withNotes : legends.withoutNotes;
     const titleFor =
       (orientation: Orientation): TitleFor =>
       (denominator) =>
@@ -353,28 +589,69 @@ export class SheetComposer implements ISheetComposer {
           `drawn at ${scaleText(denominator)} to fit one ${paper.name} page (${orientation})`,
           [],
         );
-    const extentAt = this.drawings.extents(job.sheet, job.layers);
-    const candidates = orientationsFor(choice).map((orientation) => {
-      const page = paperPage(paper, orientation);
-      const area = this.bodyArea(page, legend, titleFor(orientation));
-      const denominator = largestFittingScale((n) => fits(extentAt(n), area));
-      return { page, denominator };
-    });
-    const largest = bestBy(candidates, (candidate) => candidate.denominator).denominator;
-    return bestBy(
-      candidates
-        .filter((candidate) => candidate.denominator === largest)
-        .map(({ page, denominator }) => {
-          const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.heights);
-          const first = this.bodyPage("sheet", page, legend, titleFor(page.orientation), drawing, {
-            overlay: [],
-            origin: [drawing.extent.x, drawing.extent.y],
-            size: { widthMm: drawing.extent.width, heightMm: drawing.extent.height },
-          });
-          return this.withKey(job, page, first);
-        }),
-      (pages) => pages.length,
+    const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
+    const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) =>
+      ARRANGEMENTS.flatMap((arrangement) => {
+        const page = paperPage(paper, orientation);
+        const areaOf = (legend: Block): Box =>
+          this.bodyArea(job, page, legend, titleFor(orientation), arrangement);
+        const largestWith = (legend: Block): FittedScale | null => {
+          const area = areaOf(legend);
+          if (!(area.height > 0)) return null;
+          const denominator = largestFittingScale((n) => fits(extentAt(n), area));
+          const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
+          return { denominator, drawing, legend: legendFor(drawing) };
+        };
+        const withoutNotes = largestWith(legends.withoutNotes);
+        const largest =
+          withoutNotes !== null && withoutNotes.legend === legends.withoutNotes
+            ? withoutNotes
+            : largestWith(legends.withNotes);
+        if (largest === null) return [];
+        const candidate = ({ denominator, drawing, legend }: FittedScale): FitCandidate => {
+          const first = this.bodyPage(
+            job,
+            "sheet",
+            page,
+            legend,
+            titleFor(orientation),
+            drawing,
+            {
+              overlay: [],
+              origin: [drawing.extent.x, drawing.extent.y],
+              size: { widthMm: drawing.extent.width, heightMm: drawing.extent.height },
+            },
+            arrangement,
+          );
+          return {
+            arrangement,
+            page,
+            denominator,
+            keyed: this.withKey(job, page, first, drawnNotes(drawing)),
+          };
+        };
+        const atLargest = candidate(largest);
+        const smaller = nextScaleDown(largest.denominator);
+        if (atLargest.keyed.keyPages <= 1 || smaller === null) return [atLargest];
+        const drawing = this.drawings.draw(job.sheet, smaller, job.layers, job.drawing);
+        const legend = legendFor(drawing);
+        return fits(drawing.extent, areaOf(legend))
+          ? [atLargest, candidate({ denominator: smaller, drawing, legend })]
+          : [atLargest];
+      }),
     );
+    const best = bestBy(candidates, (candidate) => candidate.denominator).denominator;
+    const keptTogether = candidates.filter(
+      (candidate) =>
+        candidate.keyed.keyPages <= 1 && candidate.denominator <= best * MOST_SHRINK_FOR_THE_KEY,
+    );
+    const pool = keptTogether.length > 0 ? keptTogether : candidates;
+    const largest = bestBy(pool, (candidate) => candidate.denominator).denominator;
+    return bestBy(
+      pool.filter((candidate) => candidate.denominator === largest),
+      (candidate) =>
+        candidate.keyed.pages.length + (candidate.arrangement === "legend-beside" ? 0 : 0.5),
+    ).keyed.pages;
   }
 
   private tiled(
@@ -383,30 +660,37 @@ export class SheetComposer implements ISheetComposer {
     choice: Orientation | "auto",
     denominator: number,
     overlapMm: number,
+    pageDigits: number,
   ): PageDraft[] {
-    const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.heights);
+    const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
     const best = bestBy(
-      orientationsFor(choice).map((orientation) => {
-        const page = paperPage(paper, orientation);
-        const window = {
-          widthMm: page.content.width,
-          heightMm: page.content.height - FOOTER_MM - GAP_MM / 2,
-        };
-        return { page, grid: this.tiler.tile(drawing.extent, window, overlapMm) };
-      }),
+      orientationsFor(choice).map((orientation) =>
+        this.tileLayout(
+          job,
+          paperPage(paper, orientation),
+          drawing.extent,
+          overlapMm,
+          denominator,
+          pageDigits,
+        ),
+      ),
       (candidate) => candidate.grid.count,
     );
-    const { grid, page } = best;
-    const legend = this.legend(job, ["tile", "registration", "seam"]);
+    const { grid, page, plan } = best;
+    const single = grid.count === 1;
+    const notes = drawnNotes(drawing);
+    const legend = this.legend(job, single ? [] : ["tile", "registration", "seam"], notes);
     const titleFor: TitleFor = (indexDenominator) =>
       this.titleContent(
         job,
         indexDenominator,
-        `tiled at ${scaleText(denominator)} over ${plural(grid.count, "page", "pages")} of ${paper.name} (${page.orientation}) with a ${overlapMm} mm overlap; this index is at ${scaleText(indexDenominator)}`,
-        [{ text: TILE_INSTRUCTIONS, bold: false }],
+        single
+          ? `drawn at ${scaleText(denominator)} on one ${paper.name} page (${page.orientation}); this index is at ${scaleText(indexDenominator)}`
+          : `tiled at ${scaleText(denominator)} over ${plural(grid.count, "page", "pages")} of ${paper.name} (${page.orientation}) with a ${overlapMm} mm overlap; this index is at ${scaleText(indexDenominator)}`,
+        single ? [] : [{ text: TILE_INSTRUCTIONS, bold: false }],
         false,
       );
-    const area = this.bodyArea(page, legend, titleFor);
+    const area = this.bodyArea(job, page, legend, titleFor);
     const covered = grid.covered;
     const indexDenominator = largestFittingScale((n) =>
       fits(
@@ -420,131 +704,369 @@ export class SheetComposer implements ISheetComposer {
       ),
     );
     const factor = denominator / indexDenominator;
-    const index = this.drawings.draw(job.sheet, indexDenominator, job.indexLayers, job.heights);
-    const cover = this.bodyPage("cover", page, legend, titleFor, index, {
-      overlay: this.tileIndex(grid, factor),
+    const index = this.drawings.draw(job.sheet, indexDenominator, job.indexLayers, job.drawing);
+    const cover = this.bodyPage(job, "cover", page, legend, titleFor, index, {
+      overlay: this.tileIndex(job, grid, factor),
       origin: [covered.x * factor, covered.y * factor],
       size: { widthMm: covered.width * factor, heightMm: covered.height * factor },
     });
-    const pages = this.withKey(job, page, cover);
-    const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers);
+    const { pages } = this.withKey(job, page, cover, notes);
+    const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(page, drawing, labels, grid, column, row));
+        pages.push(this.tilePage(job, page, drawing, labels, grid, plan, column, row));
       }
     }
     return pages;
   }
 
-  private bodyArea(page: PaperPage, legend: Block, title: TitleFor): Box {
-    const titleHeight = this.blocks.title(title(LONGEST_SCALE), page.content.width).height;
-    const { content } = page;
+  private tileLayout(
+    job: SheetJob,
+    page: PaperPage,
+    extent: Box,
+    overlapMm: number,
+    denominator: number,
+    pageDigits: number,
+  ): TileLayout {
+    let footerMm = 0;
+    for (;;) {
+      const window = {
+        widthMm: page.content.width,
+        heightMm: page.content.height - footerMm - GAP_MM / 2,
+      };
+      const grid = this.tiler.tile(extent, window, overlapMm);
+      const digits = Math.max(pageDigits, digitCount(grid.count + 1));
+      const plan = this.tileFooterPlan(job, page.size, grid, digits, denominator);
+      if (plan.heightMm <= footerMm) return { page, grid, plan: { ...plan, heightMm: footerMm } };
+      footerMm = plan.heightMm;
+    }
+  }
+
+  private tileFooterPlan(
+    job: SheetJob,
+    size: PageSize,
+    grid: TileGrid,
+    pageDigits: number,
+    denominator: number,
+  ): TileFooterPlan {
+    const page = widestPageLabel(pageDigits);
+    const tiles = gridTiles(grid);
+    const besideFits = (line: string, name: string): boolean =>
+      this.typeface.widthMm(line, job.type.smallMm) <= this.besideWidthMm(job, size, name);
+    const tileBeside = tiles.every(([column, row]) =>
+      besideFits(tileLine(grid, column, row, page), grid.name(column, row)),
+    );
+    const joinsBeside = tiles.every(([column, row]) =>
+      besideFits(joinsLine(grid, column, row), grid.name(column, row)),
+    );
+    const placement = { tileBeside, joinsBeside, pageDigits, heightMm: 0 };
+    const belowMm = Math.max(
+      ...tiles.map(
+        ([column, row]) =>
+          job.blocks.footerLines(
+            this.tileFooterLines(job, grid, column, row, page, placement, denominator).below,
+            size.widthMm - 2 * PAPER_MARGIN_MM,
+          ).height,
+      ),
+    );
+    return { ...placement, heightMm: job.tileNameRowMm + belowMm + job.mm(FOOTER_PAD_MM) };
+  }
+
+  private tileFooterLines(
+    job: SheetJob,
+    grid: TileGrid,
+    column: number,
+    row: number,
+    page: string,
+    plan: TileFooterPlan,
+    denominator: number,
+  ): TileFooterLines {
+    const tile = tileLine(grid, column, row, page);
+    const joins = joinsLine(grid, column, row);
     return {
-      x: content.x,
-      y: content.y + titleHeight,
-      width: content.width - legend.width - GAP_MM,
-      height: content.height - titleHeight - FOOTER_MM - GAP_MM,
+      beside: [...(plan.tileBeside ? [tile] : []), ...(plan.joinsBeside ? [joins] : [])],
+      below: [
+        ...(plan.tileBeside ? [] : [tile]),
+        ...(plan.joinsBeside ? [] : [joins]),
+        `${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`,
+        job.sheet.disclaimer,
+        SHEET_CREDIT,
+      ],
     };
   }
 
+  private besideLeftMm(job: SheetJob, name: string): number {
+    return (
+      PAPER_MARGIN_MM + this.typeface.widthMm(name, job.type.titleMm) + job.mm(TILE_NAME_GAP_MM)
+    );
+  }
+
+  private besideWidthMm(job: SheetJob, size: PageSize, name: string): number {
+    const barLeft = size.widthMm - PAPER_MARGIN_MM - CHECK_BAR_MM;
+    return barLeft - GAP_MM - this.besideLeftMm(job, name);
+  }
+
+  private bodyArea(
+    job: SheetJob,
+    page: PaperPage,
+    legend: Block,
+    title: TitleFor,
+    arrangement: Arrangement = "legend-beside",
+  ): Box {
+    const titleHeight = job.blocks.title(title(LONGEST_SCALE), page.content.width).height;
+    const { content } = page;
+    const height = content.height - titleHeight - job.footerMm - GAP_MM;
+    return arrangement === "legend-beside"
+      ? {
+          x: content.x,
+          y: content.y + titleHeight,
+          width: content.width - legend.width - GAP_MM,
+          height,
+        }
+      : {
+          x: content.x,
+          y: content.y + titleHeight,
+          width: content.width,
+          height: height - legend.height - GAP_MM,
+        };
+  }
+
   private bodyPage(
+    job: SheetJob,
     name: string,
     page: PaperPage,
     legend: Block,
     title: TitleFor,
     drawing: SheetDrawing,
     view: DrawingView,
+    arrangement: Arrangement = "legend-beside",
   ): BodyPage {
-    const area = this.bodyArea(page, legend, title);
+    const area = this.bodyArea(job, page, legend, title, arrangement);
     const { content } = page;
+    const titleContent = title(drawing.denominator);
     const draft: PageDraft = {
+      job,
       name,
+      summary: titleContent.summary,
       size: page.size,
       items: [],
       footer: { kind: "page", label: name },
     };
-    const legendLeft = content.x + content.width - legend.width;
+    const beside = arrangement === "legend-beside";
+    const legendAt: Point = beside
+      ? [content.x + content.width - legend.width, area.y]
+      : [content.x, area.y + area.height + GAP_MM];
     draft.items.push(
-      placed("title-block", this.blocks.title(title(drawing.denominator), content.width), [
-        content.x,
-        content.y,
-      ]),
+      placed("title-block", job.blocks.title(titleContent, content.width), [content.x, content.y]),
       placedDrawing(drawing, [area.x, area.y], view.origin, view.overlay),
-      placed("legend", legend, [legendLeft, area.y]),
+      placed("legend", legend, legendAt),
     );
     const drawnWidth = view.size.widthMm;
     const drawnHeight = view.size.heightMm;
     const bottom = area.y + area.height;
-    const regions: KeyRegion[] = [
-      {
-        page: draft,
-        box: {
-          x: area.x + drawnWidth + GAP_MM,
-          y: area.y,
-          width: area.width - drawnWidth - GAP_MM,
-          height: drawnHeight,
-        },
-      },
-      {
-        page: draft,
-        box: {
-          x: area.x,
-          y: area.y + drawnHeight + GAP_MM,
-          width: area.width,
-          height: bottom - (area.y + drawnHeight + GAP_MM),
-        },
-      },
-      {
-        page: draft,
-        box: {
-          x: legendLeft,
+    const pageBottom = content.y + content.height - job.footerMm - GAP_MM;
+    const besideDrawing: Box = {
+      x: area.x + drawnWidth + GAP_MM,
+      y: area.y,
+      width: area.width - drawnWidth - GAP_MM,
+      height: drawnHeight,
+    };
+    const belowDrawing: Box = {
+      x: area.x,
+      y: area.y + drawnHeight + GAP_MM,
+      width: area.width,
+      height: bottom - (area.y + drawnHeight + GAP_MM),
+    };
+    const byLegend: Box = beside
+      ? {
+          x: legendAt[0],
           y: area.y + legend.height + GAP_MM,
           width: legend.width,
           height: bottom - (area.y + legend.height + GAP_MM),
-        },
-      },
-    ];
+        }
+      : {
+          x: legendAt[0] + legend.width + GAP_MM,
+          y: legendAt[1],
+          width: content.width - legend.width - GAP_MM,
+          height: pageBottom - legendAt[1],
+        };
+    const regions: KeyRegion[] = [besideDrawing, belowDrawing, byLegend].map((box) => ({
+      page: draft,
+      box,
+    }));
     return { draft, regions, keyWidthMm: area.width };
   }
 
   private keyTable(job: SheetJob, maxWidthMm: number): KeyTable {
     return job.heights
-      ? new TableSchedule(this.typeface, job.sheet, job.heights, maxWidthMm)
-      : new PlacementKey(this.typeface, job.keySheet, maxWidthMm);
+      ? new TableSchedule(this.typeface, job.sheet, job.heights, maxWidthMm, job.type)
+      : new PlacementKey(this.typeface, job.keySheet, maxWidthMm, job.type, job.table !== null);
   }
 
-  private withKey(job: SheetJob, page: PaperPage, first: BodyPage): PageDraft[] {
+  private problemsTitle(job: SheetJob): string {
+    return job.table === null ? PLAN_PROBLEMS : TABLE_PROBLEMS;
+  }
+
+  private keyInOneRegion(job: SheetJob, first: BodyPage): KeyRegion[] | null {
+    const natural = this.keyTable(job, first.keyWidthMm);
+    for (let at = 0; at < first.regions.length; at++) {
+      const region = first.regions[at];
+      if (!region) continue;
+      const key = job.heights ? natural : this.keyTable(job, region.box.width);
+      const block = key.column(0, key.rowCount, false);
+      if (key.widthMm > region.box.width || block.height > region.box.height) continue;
+      region.page.items.push(placed("key", block, [region.box.x, region.box.y]));
+      const used = block.height + GAP_MM;
+      return [
+        {
+          page: region.page,
+          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
+        },
+        ...first.regions.filter((_, other) => other !== at),
+      ];
+    }
+    return null;
+  }
+
+  private flowingKey(job: SheetJob, first: BodyPage): KeyTable {
+    const wide = this.keyTable(job, first.keyWidthMm);
+    if (job.heights) return wide;
+    const widths = first.regions
+      .filter((region) => region.box.height >= MIN_KEY_ROWS * wide.rowHeightMm)
+      .map((region) => region.box.width)
+      .filter((width) => width < wide.widthMm)
+      .toSorted((a, b) => a - b);
+    for (const width of widths) {
+      const narrow = this.keyTable(job, width);
+      if (narrow.widthMm <= width) return narrow;
+    }
+    return wide;
+  }
+
+  private withKey(job: SheetJob, page: PaperPage, first: BodyPage, drawn: DrawnNotes): KeyedPages {
     const pages: PageDraft[] = [first.draft];
-    const key = this.keyTable(job, first.keyWidthMm);
-    const width = key.widthMm;
-    const regions = [...first.regions];
+    const together = this.keyInOneRegion(job, first);
+    if (together !== null) {
+      this.placeNotes(job, page, pages, together, drawn);
+      return { pages, keyPages: 1 };
+    }
+    const flowing = this.flowingKey(job, first);
+    const onFirst = this.flow(flowing, first.regions, 0, false);
+    if (onFirst.next >= flowing.rowCount) {
+      this.commit(onFirst.placements);
+      this.placeNotes(job, page, pages, onFirst.left, drawn);
+      return { pages, keyPages: 1 };
+    }
+    const key = this.keyTable(job, page.content.width);
+    let left: KeyRegion[] = [];
     let next = 0;
     while (next < key.rowCount) {
-      const region = regions.shift() ?? this.keyPage(pages, page);
-      const capacity = Math.floor(region.box.height / KEY_ROW_MM);
-      if (width > region.box.width || capacity < MIN_KEY_ROWS) continue;
-      const columns = Math.floor((region.box.width + GAP_MM) / (width + GAP_MM));
-      for (let column = 0; column < columns && next < key.rowCount; column++) {
-        const continuing = next > 0;
-        const to = columnEnd(key, next, next + capacity - (continuing ? 1 : 0));
-        region.page.items.push(
-          placed("key", key.column(next, to, continuing), [
-            region.box.x + column * (width + GAP_MM),
-            region.box.y,
-          ]),
-        );
-        next = to;
-      }
+      const region = this.keyPage(job, pages, page, next === 0 ? "key" : "key, continued");
+      const flowed = this.flow(key, [region], next, true);
+      this.commit(flowed.placements);
+      next = flowed.next;
+      left = flowed.left;
     }
-    return pages;
+    this.placeNotes(job, page, pages, left, drawn);
+    return { pages, keyPages: pages.length };
   }
 
-  private keyPage(pages: PageDraft[], page: PaperPage): KeyRegion {
+  private commit(placements: ReadonlyArray<KeyPlacement>): void {
+    for (const { page, block, at } of placements) page.items.push(placed("key", block, at));
+  }
+
+  private flow(
+    key: KeyTable,
+    regions: ReadonlyArray<KeyRegion>,
+    from: number,
+    fresh: boolean,
+  ): KeyFlow {
+    const placements: KeyPlacement[] = [];
+    const left: KeyRegion[] = [];
+    const width = key.widthMm;
+    const rowMm = key.rowHeightMm;
+    let next = from;
+    for (const region of regions) {
+      const capacity = Math.floor(region.box.height / rowMm);
+      const usable = fresh || (width <= region.box.width && capacity >= MIN_KEY_ROWS);
+      if (next >= key.rowCount || !usable) {
+        left.push(region);
+        continue;
+      }
+      const columns = Math.max(1, Math.floor((region.box.width + GAP_MM) / (width + GAP_MM)));
+      let tallest = 0;
+      for (let column = 0; column < columns && next < key.rowCount; column++) {
+        const continuing = next > 0;
+        const to = columnEnd(key, next, next + capacity - (continuing ? CONTINUING_ROWS : 0));
+        const block = key.column(next, to, continuing);
+        placements.push({
+          page: region.page,
+          block,
+          at: [region.box.x + column * (width + GAP_MM), region.box.y],
+        });
+        tallest = Math.max(tallest, block.height);
+        next = to;
+      }
+      if (next >= key.rowCount) {
+        const used = tallest + GAP_MM;
+        left.push({
+          page: region.page,
+          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
+        });
+      }
+    }
+    return { placements, next, left };
+  }
+
+  private placeNotes(
+    job: SheetJob,
+    page: PaperPage,
+    pages: PageDraft[],
+    regions: KeyRegion[],
+    drawn: DrawnNotes,
+  ): void {
+    const { verdict } = job.sheet;
+    const makers: ReadonlyArray<(widthMm: number) => Block | null> = [
+      (widthMm) => job.blocks.problemNotes(verdict, widthMm, this.problemsTitle(job)),
+      (widthMm) => job.blocks.uncheckedNotes(verdict, widthMm),
+      (widthMm) => job.blocks.leftOffNotes(drawn.leftOff, widthMm),
+    ];
+    for (const make of makers) {
+      if (make(page.content.width) === null) continue;
+      let placedHere = false;
+      for (let at = 0; at < regions.length && !placedHere; at++) {
+        const region = regions[at];
+        if (!region) continue;
+        const block = make(region.box.width);
+        if (block === null || block.height > region.box.height) continue;
+        region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
+        const used = block.height + GAP_MM;
+        regions[at] = {
+          page: region.page,
+          box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
+        };
+        placedHere = true;
+      }
+      if (placedHere) continue;
+      const region = this.keyPage(job, pages, page, "notes");
+      const block = make(region.box.width);
+      if (block === null) continue;
+      region.page.items.push(placed("notes", block, [region.box.x, region.box.y]));
+      const used = block.height + GAP_MM;
+      regions.push({
+        page: region.page,
+        box: { ...region.box, y: region.box.y + used, height: region.box.height - used },
+      });
+    }
+  }
+
+  private keyPage(job: SheetJob, pages: PageDraft[], page: PaperPage, label: string): KeyRegion {
     const draft: PageDraft = {
+      job,
       name: `key-${pages.length}`,
       size: page.size,
       items: [],
-      footer: { kind: "page", label: "key, continued" },
+      footer: { kind: "page", label },
     };
     pages.push(draft);
     const { content } = page;
@@ -554,13 +1076,14 @@ export class SheetComposer implements ISheetComposer {
         x: content.x,
         y: content.y,
         width: content.width,
-        height: content.height - FOOTER_MM - GAP_MM,
+        height: content.height - job.footerMm - GAP_MM,
       },
     };
   }
 
-  private tileIndex(grid: TileGrid, factor: number): DrawItem[] {
+  private tileIndex(job: SheetJob, grid: TileGrid, factor: number): DrawItem[] {
     const items: DrawItem[] = [];
+    const style = job.type.style(TEXT_MM, { bold: true, anchor: "middle", halo: true });
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
         const cell = grid.cell(column, row);
@@ -575,10 +1098,10 @@ export class SheetComposer implements ISheetComposer {
           text(
             [
               box.x + box.width / 2,
-              box.y + box.height / 2 + this.typeface.capHeightMm(TEXT_MM) / 2,
+              box.y + box.height / 2 + this.typeface.capHeightMm(job.type.textMm) / 2,
             ],
             grid.name(column, row),
-            TILE_LABEL,
+            style,
             "tile-cell",
           ),
         );
@@ -588,10 +1111,12 @@ export class SheetComposer implements ISheetComposer {
   }
 
   private tilePage(
+    job: SheetJob,
     page: PaperPage,
     drawing: SheetDrawing,
     labels: TileLabeller,
     grid: TileGrid,
+    plan: TileFooterPlan,
     column: number,
     row: number,
   ): PageDraft {
@@ -624,6 +1149,7 @@ export class SheetComposer implements ISheetComposer {
       ...overlays,
     ];
     return {
+      job,
       name: grid.name(column, row),
       size: page.size,
       items: [
@@ -640,21 +1166,23 @@ export class SheetComposer implements ISheetComposer {
           box: { x: at[0], y: at[1], width: window.width, height: window.height },
         },
       ],
-      footer: { kind: "tile", grid, column, row, denominator: drawing.denominator },
+      footer: { kind: "tile", grid, column, row, denominator: drawing.denominator, plan },
     };
   }
 
-  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>): Block {
-    const layers = this.drawings.layersOf(job.sheet).filter((layer) => job.layers.has(layer));
+  private legend(job: SheetJob, extras: ReadonlyArray<LegendExtra>, drawn: DrawnNotes): Block {
+    const layers = this.drawings
+      .layersOf(job.sheet)
+      .filter((layer) => job.layers.has(layer) && (layer !== "notes" || drawn.drawn));
     const flagged =
       job.sheet.placements.some((placement) => placement.flagged) &&
       (layers.includes("models") || layers.includes("track"));
     const all = flagged ? ["issue" as const, ...extras] : extras;
     const { heights } = job;
     if (!heights || !layers.includes("tables")) {
-      return this.blocks.legend(legendEntries(job.sheet, layers, all));
+      return job.blocks.legend(legendEntries(job.sheet, layers, all));
     }
-    return this.blocks.legend([
+    return job.blocks.legend([
       ...legendEntries(
         job.sheet,
         layers.filter((layer) => layer !== "tables"),
@@ -672,47 +1200,77 @@ export class SheetComposer implements ISheetComposer {
     extra: ReadonlyArray<TitleLine>,
     printNote = true,
   ): TitleContent {
-    const { sheet } = job;
+    const { sheet, table } = job;
     const { room } = sheet;
     const roomText = finiteRect(room)
       ? `Room ${areaText(room.maxX - room.minX, room.maxZ - room.minZ)}`
       : "No room drawn";
     const event = eventText(sheet);
+    const scale = `${scaleLine}${printNote ? `, ${PRINT_AT_100}` : ""}`;
+    const about: ReadonlyArray<TitleLine> =
+      table === null
+        ? [
+            {
+              text: `${roomText} · ${plural(sheet.tables.length, "table", "tables")} · ${scale}`,
+              bold: false,
+              small: true,
+            },
+          ]
+        : [
+            { text: job.sheetTitle, bold: false, small: true },
+            { text: tableLine(sheet, table), bold: false, small: true },
+            { text: scale, bold: false, small: true },
+          ];
+    const summary = [
+      ...(table === null ? [] : [job.title]),
+      ...about.map((line) => line.text),
+    ].join(" · ");
     return {
       name: job.title,
+      summary,
       denominator,
       lines: [
-        ...(event === null ? [] : [{ text: event, bold: false }]),
-        {
-          text: `${roomText} · ${plural(sheet.tables.length, "table", "tables")} · ${scaleLine}${printNote ? `, ${PRINT_AT_100}` : ""}`,
-          bold: false,
-        },
-        ...extra,
+        ...(event === null ? [] : [{ text: event, bold: true }]),
+        ...eventLines(sheet),
+        ...about,
+        ...extra.map((line) => ({ ...line, small: true })),
         { text: verdictText(sheet), bold: true },
-        { text: partsListText(sheet), bold: false },
+        ...(table === null ? [{ text: partsListText(sheet), bold: false, small: true }] : []),
       ],
     };
   }
 
-  private finished(job: SheetJob, drafts: ReadonlyArray<PageDraft>): SheetDocument {
-    const pages: SheetPage[] = drafts.map((draft, i) => ({
-      name: draft.name,
-      size: draft.size,
-      items: [
-        {
-          kind: "rect",
-          role: "page",
-          paint: PAINTS.page,
-          box: { x: 0, y: 0, width: draft.size.widthMm, height: draft.size.heightMm },
-        },
-        ...draft.items,
-        ...this.footer(job, draft, i + 1, drafts.length),
-      ],
-    }));
-    return { title: job.title, pages };
+  private finished(title: string, drafts: ReadonlyArray<PageDraft>): SheetDocument {
+    const jobSummaries = new Map<SheetJob, string>();
+    for (const { job, summary } of drafts) {
+      if (summary !== undefined && !jobSummaries.has(job)) jobSummaries.set(job, summary);
+    }
+    const severalSheets = new Set(drafts.map((draft) => draft.job)).size > 1;
+    const pages: SheetPage[] = drafts.map((draft, i) => {
+      const description = jobSummaries.get(draft.job);
+      return {
+        name: draft.name,
+        ...(description === undefined ? {} : { description }),
+        ...(severalSheets ? { sheet: draft.job.title } : {}),
+        size: draft.size,
+        items: [
+          {
+            kind: "rect",
+            role: "page",
+            paint: PAINTS.page,
+            box: { x: 0, y: 0, width: draft.size.widthMm, height: draft.size.heightMm },
+          },
+          ...draft.items,
+          ...this.footer(draft, i + 1, drafts.length),
+        ],
+      };
+    });
+    const summary = drafts.find((draft) => draft.summary !== undefined)?.summary;
+    return { title, ...(summary === undefined ? {} : { description: summary }), pages };
   }
 
-  private footer(job: SheetJob, draft: PageDraft, number: number, total: number): DrawItem[] {
+  private footer(draft: PageDraft, number: number, total: number): DrawItem[] {
+    const { job } = draft;
     const { sheet } = job;
     const { widthMm, heightMm } = draft.size;
     const footer = draft.footer;
@@ -720,16 +1278,26 @@ export class SheetComposer implements ISheetComposer {
       case "disclaimer":
         return [
           text(
-            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM - SMALL_MM * LINE_SPACING],
             sheet.disclaimer,
-            textStyle(SMALL_MM),
+            job.blocks.footerStyle,
+            "footer",
+          ),
+          text(
+            [WHOLE_MARGIN_MM, heightMm - WHOLE_MARGIN_MM],
+            SHEET_CREDIT,
+            job.blocks.footerStyle,
             "footer",
           ),
         ];
       case "page": {
         const width = widthMm - 2 * PAPER_MARGIN_MM;
-        const block = this.blocks.footerLines(
-          [`${job.title} · ${footer.label} · page ${number} of ${total}`, sheet.disclaimer],
+        const block = job.blocks.footerLines(
+          [
+            `${job.title} · ${footer.label} · page ${number} of ${total}`,
+            sheet.disclaimer,
+            SHEET_CREDIT,
+          ],
           width,
         );
         return [
@@ -752,35 +1320,34 @@ export class SheetComposer implements ISheetComposer {
     number: number,
     total: number,
   ): DrawItem[] {
-    const { grid, column, row, denominator } = footer;
+    const { grid, column, row, denominator, plan } = footer;
+    const { type } = job;
     const name = grid.name(column, row);
-    const top = size.heightMm - PAPER_MARGIN_MM - FOOTER_MM + 1;
-    const nameWidth = this.typeface.widthMm(name, TITLE_MM);
-    const left = PAPER_MARGIN_MM + nameWidth + TILE_NAME_GAP_MM;
+    const top = size.heightMm - PAPER_MARGIN_MM - plan.heightMm + job.mm(1);
+    const left = this.besideLeftMm(job, name);
     const barLeft = size.widthMm - PAPER_MARGIN_MM - CHECK_BAR_MM;
-    const neighbours = grid.neighbours(column, row);
-    const sides = [
-      neighbours.left === null ? null : `left ${neighbours.left}`,
-      neighbours.right === null ? null : `right ${neighbours.right}`,
-      neighbours.above === null ? null : `above ${neighbours.above}`,
-      neighbours.below === null ? null : `below ${neighbours.below}`,
-    ].filter((side) => side !== null);
-    const beside = this.blocks.footerLines(
-      [
-        `tile ${name} · column ${column + 1} of ${grid.columns}, row ${row + 1} of ${grid.rows} · page ${number} of ${total}`,
-        sides.length === 0 ? "a single page" : `joins ${sides.join(", ")}`,
-      ].map((line) => this.typeface.fitted(line, SMALL_MM, barLeft - GAP_MM - left)),
-      barLeft - GAP_MM - left,
+    const lines = this.tileFooterLines(
+      job,
+      grid,
+      column,
+      row,
+      pageLabel(number, total),
+      plan,
+      denominator,
     );
-    const below = this.blocks.footerLines(
-      [`${job.title} · ${scaleText(denominator)}, ${PRINT_AT_100}`, job.sheet.disclaimer],
-      size.widthMm - 2 * PAPER_MARGIN_MM,
-    );
-    const barY = top + SMALL_MM * LINE_SPACING + CHECK_TICK_MM;
+    const beside = job.blocks.footerLines(lines.beside, barLeft - GAP_MM - left);
+    const below = job.blocks.footerLines(lines.below, size.widthMm - 2 * PAPER_MARGIN_MM);
+    const tick = job.mm(CHECK_TICK_MM);
+    const barY = top + type.smallMm * LINE_SPACING + tick;
     return [
-      text([PAPER_MARGIN_MM, top + TITLE_MM], name, TILE_NAME, "tile-name"),
+      text(
+        [PAPER_MARGIN_MM, top + type.titleMm],
+        name,
+        type.style(TITLE_MM, { bold: true }),
+        "tile-name",
+      ),
       placed("footer", beside, [left, top]),
-      placed("footer", below, [PAPER_MARGIN_MM, top + beside.height]),
+      placed("footer", below, [PAPER_MARGIN_MM, top + job.tileNameRowMm]),
       group("check-bar", [
         {
           kind: "line",
@@ -793,21 +1360,21 @@ export class SheetComposer implements ISheetComposer {
           kind: "line",
           role: "check-bar",
           paint: PAINTS.dimension,
-          from: [barLeft, barY - CHECK_TICK_MM],
-          to: [barLeft, barY + CHECK_TICK_MM],
+          from: [barLeft, barY - tick],
+          to: [barLeft, barY + tick],
         },
         {
           kind: "line",
           role: "check-bar",
           paint: PAINTS.dimension,
-          from: [barLeft + CHECK_BAR_MM, barY - CHECK_TICK_MM],
-          to: [barLeft + CHECK_BAR_MM, barY + CHECK_TICK_MM],
+          from: [barLeft + CHECK_BAR_MM, barY - tick],
+          to: [barLeft + CHECK_BAR_MM, barY + tick],
         },
       ]),
       text(
-        [barLeft + CHECK_BAR_MM / 2, barY - CHECK_TICK_MM - 0.5],
+        [barLeft + CHECK_BAR_MM / 2, barY - tick - job.mm(0.5)],
         `this bar measures ${CHECK_BAR_MM} mm at 100%`,
-        CHECK_LABEL,
+        type.style(SMALL_MM, { anchor: "middle" }),
         "check-bar",
       ),
     ];

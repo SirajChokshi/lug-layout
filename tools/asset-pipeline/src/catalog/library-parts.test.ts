@@ -98,6 +98,12 @@ const inventoryCsv = [
   "",
 ].join("\n");
 
+const partGroups = new Map([
+  ["3001", "Bricks"],
+  ["3010", "Bricks"],
+  ["3471", "Plants & Trees"],
+]);
+
 const derived = deriveLibraryParts(
   {
     ldrawParts,
@@ -105,19 +111,23 @@ const derived = deriveLibraryParts(
     crosswalk,
     inventoryColors: inventoryColorCounts(inventoryCsv),
     ldrawColors: new Set([1, 2, 4, 15, 71, 151]),
+    partGroups,
   },
   {},
 );
 
 function listedPart(id: string) {
-  const { parts, categories: names } = derived.file;
+  const { parts, categories: names, groups } = derived.file;
   const index = parts.id.indexOf(id);
   const start = parts.colorCount.slice(0, index).reduce((sum, count) => sum + count, 0);
+  const group = parts.group[index];
   return {
     title: parts.title[index],
     category: names[parts.category[index] ?? -1],
     keywords: parts.keywords[index],
     rebrickable: parts.rebrickable[index],
+    group: group === null || group === undefined ? null : groups[group],
+    uses: parts.uses[index],
     colors: parts.colors.slice(start, start + (parts.colorCount[index] ?? 0)),
   };
 }
@@ -132,18 +142,27 @@ describe("library part index", () => {
       unofficial: 1,
       withoutRebrickable: 1,
       withoutProducedColor: 1,
+      withoutGroup: 1,
     });
   });
 
-  it("keeps each part's own title, category, keywords and Rebrickable number", () => {
+  it("keeps each part's own title, LDraw category, keywords and Rebrickable number, and the Rebrickable part category its number is filed under", () => {
     expect(listedPart("3471")).toEqual({
       title: "Plant Tree Pyramidal 4 x 4 x 6.667 Type 1",
       category: "Plant",
       keywords: ["pine", "Christmas"],
       rebrickable: "3471",
+      group: "Plants & Trees",
+      uses: 1,
       colors: [2],
     });
+    expect(listedPart("3633").group).toBeNull();
     expect(derived.file.categories).toEqual(["Brick", "Fence", "Plant"]);
+    expect(derived.file.groups).toEqual(["Bricks", "Plants & Trees"]);
+  });
+
+  it("counts how many inventory lines list a part in any colour, the ones whose colour maps to no LDConfig colour included", () => {
+    expect(listedPart("3001").uses).toBe(7);
   });
 
   it("orders produced colours by how many inventories list them, takes the lowest LDraw colour code, numerically, of a colour several codes claim, and drops colours no known code claims", () => {
