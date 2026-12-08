@@ -90,6 +90,7 @@ class NoSceneBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
   rayThroughNdc(): void {}
@@ -306,7 +307,7 @@ function bandFacts(band: SupportBand, models: ReadonlyArray<PlacedModel>) {
     unseated: Array.from(obstacles.unseated),
     outlines: obstacles.outlines.map((outline) => Array.from(outline)),
     outlineOwners: Array.from(obstacles.outlineOwners),
-    labels: obstacles.labels,
+    blockers: obstacles.blockers,
     pending,
     seated: seatProbe(obstacles.seats, models),
   };

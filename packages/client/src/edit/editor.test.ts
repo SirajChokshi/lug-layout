@@ -170,6 +170,8 @@ import {
 import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TRACK_REASON } from "./track-reasons.ts";
+import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
 import {
@@ -278,11 +280,19 @@ import {
   wholeLibraryImporter,
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
-import { LAYOUT_PROTOCOL, TRACK_SEGMENT, WRITE_ADD, type PlanDelta } from "@brr/domain";
+import {
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  TRACK_SEGMENT,
+  WRITE_ADD,
+  type PlanDelta,
+} from "@brr/domain";
+import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { NO_PART_NAMES, type BomScope, type IBomSource } from "../bom/bom-service.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
@@ -344,7 +354,6 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
-import type { LayoutKernel } from "@brr/domain";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
@@ -758,6 +767,16 @@ async function partMeshes(paths: ReadonlyArray<string>, lod: BundleLod): Promise
   return paths.filter(
     (path) => path.startsWith(`${lod}/`) && path.endsWith(".glb") && !studs.has(path),
   );
+}
+
+function unloadedWarning(editor: IEditor): string | null {
+  const { unloadedParts } = editor.snapshot();
+  return unloadedParts === null ? null : reasonText(unloadedParts);
+}
+
+function movedNote(editor: IEditor): string | null {
+  const { movedParts } = editor.snapshot();
+  return movedParts === null ? null : reasonText(movedParts);
 }
 
 it("starts from the index and the catalog pack, fetching no part shape file, no model record and no part mesh, and at most 16 files at once", async () => {
@@ -3500,7 +3519,7 @@ describe("layers", () => {
       lockedBox: { boxed: [BASEPLATE], refusal: "2 parts on locked layers left out." },
       lockedPlace: {
         placements: 3,
-        reason: 'Layer "Cottages" is locked, so nothing can be added to it.',
+        reason: 'Layer "Cottages" is locked, so nothing can be added to it',
       },
       undoLabel: 'lock layer "Cottages"',
       undone: {
@@ -3579,7 +3598,7 @@ describe("layers", () => {
       },
       lockedThrow: {
         lever: before,
-        reason: 'Switch is on locked layer "Main line"',
+        reason: 'The track there is on locked layer "Main line"',
       },
       laidLayers: new Set([line]),
     });
@@ -3640,7 +3659,7 @@ describe("layers", () => {
     expect({ locked, dropped, onLayers }).toEqual({
       locked: {
         refusedClicks: expect.any(Number),
-        reason: expect.stringContaining('would replace track on locked layer "Parts"'),
+        reason: 'Train Track 9V Switch Right Straight: the track there is on locked layer "Parts"',
         pieces: laid.length,
       },
       dropped: expect.objectContaining({ pieces: laid.length - 1 }),
@@ -4936,7 +4955,7 @@ describe("a reopened world whose own models are still importing", () => {
     const reopened = reopenedOf();
     const byHash = `imported model ${cottage.slice("import:".length, "import:".length + 8)}`;
     const namings = reopened
-      .flatMap((reported) => reported.outcome.reasons.map((reason) => reason.detail ?? ""))
+      .flatMap((reported) => reported.outcome.reasons.map((reason) => reasonText(reason)))
       .filter((detail) => detail.includes("my-cottage.mpd") || detail.includes(byHash))
       .map((detail) => ({
         byFile: detail.includes("my-cottage.mpd"),
@@ -6813,7 +6832,7 @@ describe("kits", () => {
 });
 
 const BASEPLATE_INTO_BASEPLATE =
-  "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green";
+  "3811 Baseplate 32 × 32, Green: overlaps another 3811 Baseplate 32 × 32, Green";
 const MEMBER_RUN_HALF_LDU = 2400;
 const AWAY_FROM_THE_SHOW: readonly [number, number] = [0, 6400];
 const WEST = ZETA16_ORDER / 2;
@@ -7144,7 +7163,7 @@ describe("adding a member's file to this world", () => {
     });
     expect({ baseplateInto, afterBaseplateClick }).toEqual({
       baseplateInto:
-        "3811 Baseplate 32 x 32, Green overlaps 3811 Baseplate 32 x 32, Green at stud 0, 64",
+        "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 0, 64",
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
@@ -8894,7 +8913,7 @@ it("says a plan file is already in the world it was saved from, and still names 
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
   expect(openedOverShed).toBe(false);
   expect(blocked.editor.snapshot().fileError).toMatch(
-    /^opening the plan failed: World-1\.plan-1\.brrplan\.zip: my-cottage\.mpd overlaps .+ in my-shed\.mpd$/u,
+    /^opening the plan failed: World-1\.plan-1\.brrplan\.zip: my-cottage: overlaps my-shed$/u,
   );
 }, 240_000);
 
@@ -9561,7 +9580,7 @@ it("says what a gesture did or why it didn't: a table moved out from under a mod
     clickRefused: {
       status: "refused",
       headline: `Place ${label}`,
-      detail: refusedClick.reason,
+      detail: "overlaps another 3811 Baseplate 32 × 32, Green",
     },
     trackClick: {
       status: "no-change",
@@ -11356,7 +11375,7 @@ it("never road-snaps a modular's sidewalk across laid track: a hover clear of th
   });
   editor.setPlacementMode("precise");
   expect(await settledAt(editor, backend, frame, 960, 320)).toMatchObject({ pose: [960, 320] });
-  expect(editor.snapshot().hover?.refusal).toMatch(/would cross the track laid there/u);
+  expect(editor.snapshot().hover?.refusal).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
 }, 120_000);
 
 it("keeps a road-snapped plate where it snapped while the cursor jitters within its stud, starting no new search", async () => {
@@ -11849,6 +11868,12 @@ const USERS_COTTAGE = [
   "1 4 -40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
   "1 4 40 -48 -60 1 0 0 0 1 0 0 0 1 3001.dat",
 ];
+const CUSTOM_COTTAGE_FILE = "custom-cottage.ldr";
+const COTTAGE_COPIES = [
+  [0, 0],
+  [320, 0],
+  [0, 320],
+] as const;
 
 async function heldRoadAt(
   editor: IEditor,
@@ -12679,7 +12704,7 @@ it("with Smart track on, a stroke across laid track lays the catalog crossing in
   expect(plain).not.toContain(NINE_VOLT_CROSSING);
   expect(editor.snapshot().track).toMatchObject({
     lastCommit: "laid",
-    lastBlock: { kind: "track" },
+    lastBlock: { code: TRACK_REASON.crossesPiece },
     lastNoFit: null,
   });
 }, 120_000);
@@ -12735,7 +12760,10 @@ it("with Smart track on, a stroke from one laid line to a parallel one composes 
   expect(ontoYard.laid.length).toBeGreaterThanOrEqual(before);
   expect(ontoYard.laid.slice(0, before)).toEqual(laidRefs(editor).slice(0, before));
   expect(ontoYard.laid.filter((ref) => SWITCHES.has(ref))).toEqual([]);
-  expect(ontoYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
+  expect(ontoYard.track).toMatchObject({
+    lastBlock: { code: TRACK_REASON.crossesPiece },
+    lastNoFit: null,
+  });
 }, 240_000);
 
 it("never cuts into the track of a user's own layout imported from their .ldr, and from that layout's open end lays a crossing through laid track that joins the layout exactly", async () => {
@@ -12779,7 +12807,10 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   const laid = laidRefs(editor);
 
   expect(acrossYard.laid).not.toContain(NINE_VOLT_CROSSING);
-  expect(acrossYard.track).toMatchObject({ lastBlock: { kind: "track" }, lastNoFit: null });
+  expect(acrossYard.track).toMatchObject({
+    lastBlock: { code: TRACK_REASON.crossesPiece },
+    lastNoFit: null,
+  });
   expect(laid.filter((ref) => ref === NINE_VOLT_CROSSING)).toHaveLength(1);
   expect(after?.coincidentEndIssues).toBe(0);
   expect((after?.joins ?? 0) - (before?.joins ?? 0)).toBe(
@@ -12787,7 +12818,8 @@ it("never cuts into the track of a user's own layout imported from their .ldr, a
   );
 }, 240_000);
 
-const SMART_OFF_REFUSAL = /(^|: )would cross the track laid there; Smart track is off \(S\)$/u;
+const SMART_OFF_REFUSAL =
+  /(^|: )crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off \(S\)$/u;
 
 function strokeHints(
   editor: IEditor,
@@ -12838,7 +12870,7 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
   expect(across).toEqual({
     during: expect.stringMatching(SMART_OFF_REFUSAL),
-    released: "would cross the track laid there; Smart track is off (S)",
+    released: "crosses the Train Track 6 Studs Wide Straight laid there; Smart track is off (S)",
   });
   expect(pressed.during).toMatch(SMART_OFF_REFUSAL);
   expect(turnedOn).toEqual([
@@ -12920,7 +12952,7 @@ it("with Smart track on, names the user's own .ldr whose track, placed as a mode
     during: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
     released: expect.not.stringMatching(/my-twin-line-yard|Smart track/u),
   });
-  expect(off.released).toContain("would cross the track laid there");
+  expect(off.released).toContain("crosses the Train Track 9V Straight laid there");
 }, 240_000);
 
 function refCounts(refs: ReadonlyArray<string>): ReadonlyMap<string, number> {
@@ -13078,7 +13110,7 @@ it("names the 9V crossing laid into a user's 6 Studs Wide run and both rail widt
 
 const SWITCH_BLOCKING_LINES_APART = 16 * STUD;
 const RIGHT_SWITCH_IN_THE_WAY =
-  "Smart track: a right switch toward the stroke would cross the track laid there";
+  "Smart track: a right switch toward the stroke crosses the Train Track 9V Straight laid there";
 
 it("with Smart track on, a stroke pressed on one 9V line toward a parallel line whose track is in the way of the switch toward it lays nothing, and the hint names that switch and what's in its way while drawing and after release", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -13505,7 +13537,7 @@ it("refuses to throw a switch a train stands on, whether the throw comes from a 
   editor.redo(0);
   const redoRefused = outcome();
 
-  const refusal = expect.stringContaining("is on this switch");
+  const refusal = `${LOCOMOTIVE_LABEL} stands on this track`;
   expect({ thrown, clicked, trainLifted, undoRefused, undone, redoRefused }).toEqual({
     thrown: { lever: "branching", undoDepth: 4, redoDepth: 0, refusal: null, refusals: 0 },
     clicked: { lever: "branching", undoDepth: 5, redoDepth: 0, refusal, refusals: 1 },
@@ -18337,19 +18369,59 @@ function posesOf(editor: IEditor) {
     .toSorted();
 }
 
-const OVERLAP_REFUSED = {
-  outcome: {
-    placements: 1,
-    refusedClicks: 1,
-    reason: expect.stringContaining(`${OVERLAP} 3811 Baseplate 32 x 32`),
-  },
-  ghostRefusal: expect.stringContaining(OVERLAP),
-  ghostTone: "refused",
-  hint: {
-    tone: "warn",
-    detail: expect.stringContaining("overlaps 3811 Baseplate 32 x 32"),
-  },
-};
+const SPREAD_PLATES = 12;
+const SPREAD_LDU = 1280;
+
+it("outlines the one plate a held 3811 would overlap among many placed plates by looking up only that plate, and looks it up once while the same plate blocks each move", async () => {
+  const { editor, backend, frame } = await startEditor([]);
+  const place = placer(editor, backend);
+  for (let i = 0; i < SPREAD_PLATES; i++) {
+    for (let j = 0; j < SPREAD_PLATES; j++) await place(BASEPLATE, i * SPREAD_LDU, j * SPREAD_LDU);
+  }
+  await chosen(editor, BASEPLATE);
+  const hoverAlong = async (z: number) => {
+    const seen: Array<{ detail: string | null; outlined: number | undefined }> = [];
+    for (let x = 100; x <= 200; x += STUD) {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await settledHover(editor, frame);
+      seen.push({
+        detail: shownHint(editor.snapshot()).detail,
+        outlined: backend.verdict?.blockers.length,
+      });
+    }
+    return seen;
+  };
+  const scans = vi.spyOn(PlacedChunks.prototype, "models");
+  const lookups = vi.spyOn(Editor.prototype as unknown as { boxOf(): unknown }, "boxOf");
+  await hoverAlong(SPREAD_LDU / 2);
+  const freeScans = scans.mock.calls.length;
+  scans.mockClear();
+  lookups.mockClear();
+  const blocked = await hoverAlong(0);
+  const blockedScans = scans.mock.calls.length;
+  const blockedLookups = lookups.mock.calls.length;
+  scans.mockRestore();
+  lookups.mockRestore();
+
+  expect(editor.dump().placements.refId).toHaveLength(SPREAD_PLATES * SPREAD_PLATES);
+  expect(blocked).toEqual(
+    Array.from({ length: 6 }, () => ({
+      detail: "Magnetic · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 0, 0",
+      outlined: 1,
+    })),
+  );
+  expect({ blockedScans, blockedLookups }).toEqual({ blockedScans: freeScans, blockedLookups: 1 });
+}, 240_000);
+
+function overlapRefused(line: string) {
+  return {
+    outcome: { placements: 1, refusedClicks: 1, reason: line },
+    ghostRefusal: line,
+    ghostTone: "refused",
+    hint: { tone: "warn", detail: `Magnetic · 0° · ${line}` },
+  };
+}
 const GROWS_THE_TABLE = "Past the table's edge: the table grows to take it";
 const LIFTS_THE_3811 = {
   outcome: { placements: 1, refusedClicks: 0, reason: null },
@@ -18377,13 +18449,13 @@ it.each([
     name: "a second 3811 five studs over the first",
     held: BASEPLATE,
     at: [100, 0],
-    expected: OVERLAP_REFUSED,
+    expected: overlapRefused("Overlaps another 3811 Baseplate 32 × 32, Green"),
   },
   {
     name: "a road plate across a 3811",
     held: "ldraw:44336p04@72",
     at: [320, 0],
-    expected: OVERLAP_REFUSED,
+    expected: overlapRefused("Overlaps 3811 Baseplate 32 × 32, Green"),
   },
   {
     name: "a custom terrain module over a 3811",
@@ -18394,7 +18466,7 @@ it.each([
   { name: "a 3811 flush beside the first", held: BASEPLATE, at: [640, 0], expected: PLACED_BESIDE },
   { name: "a set on the 3811", held: SET, at: [0, 0], expected: SEATED_ON_STUDS },
 ] as const)(
-  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the part it hits, unless it takes the 3811's place, rising above its own plates or covering all of the 3811 with its underside, and so lifts it, and the ghost and tool hint say which before the click",
+  "with a bare 3811 placed, $name is refused where it would overlap the 3811, naming the 3811, never a part of it, unless it takes the 3811's place, rising above its own plates or covering all of the 3811 with its underside, and so lifts it, and the ghost and tool hint say which before the click",
   async ({ held, at, expected }) => {
     const { editor, backend, catalog, frame } = await startEditor([
       PLAIN_MODULE_MODEL,
@@ -18547,7 +18619,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
     expect({ searching, settled }).toEqual({
       searching: {
         settled: false,
-        ghost: { tone: null, hit: null, precise: false },
+        ghost: { tone: null, hit: null, blockers: [], precise: false },
         hint: {
           tone: "place",
           detail: "Magnetic · 0°",
@@ -18558,7 +18630,7 @@ it("claims nothing while an assist search is unsettled, though precise's provisi
       },
       settled: {
         settled: true,
-        ghost: { tone: "mates", hit: null, precise: false },
+        ghost: { tone: "mates", hit: null, blockers: [], precise: false },
         hint: {
           tone: "place",
           detail: expect.stringMatching(/^Magnetic · 0° · Snapped 1 stud /u),
@@ -18745,7 +18817,7 @@ const TABLE_QUARTERS = [
   [320, 320],
 ] as const;
 
-const PLATE_HIT = `${OVERLAP} 3811 Baseplate 32 x 32, Green at stud -16, -16`;
+const PLATE_HIT = "Overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16";
 
 async function myModuleOverFourPlates() {
   const started = await startEditor(
@@ -18945,7 +19017,7 @@ it("my own module on its own baseplate, an .ldr of official parts, lifts the 4 b
     plateOverIt: {
       placements: 1,
       refusedClicks: 1,
-      reason: expect.stringContaining(`${OVERLAP} Baseplate 16 x 16 in ${MY_MODULE_FILE}`),
+      reason: "Overlaps my-module",
     },
     undone: table,
   });
@@ -18983,7 +19055,7 @@ it("a hotbar switch from my own module to a baseplate, with the pointer resting 
   expect(moved).toMatchObject({ accepted: false, refusal: expect.stringContaining(PLATE_HIT) });
 }, 120_000);
 
-const PLATE_REFUSAL = `${MY_MODULE_FILE} ${PLATE_HIT}`;
+const PLATE_REFUSAL = PLATE_HIT;
 
 it.each([
   {
@@ -18991,7 +19063,7 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 480, 320);
     },
-    refusal: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
+    refusal: "Can't replace the plates under it: brick-2x4 would be left without support",
   },
   {
     what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
@@ -18999,7 +19071,8 @@ it.each([
       editor.chooseItem(TRACK_ITEM_ID);
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
-    refusal: `${PLATE_REFUSAL} · lift strands Train Track 9V Straight #1`,
+    refusal:
+      "Can't replace the plates under it: Train Track 9V Straight would be left without support",
   },
   {
     what: "a brick stands on one of them where the module's own bricks would go",
@@ -19009,7 +19082,7 @@ it.each([
     refusal: PLATE_REFUSAL,
   },
 ])(
-  "my own module isn't offered the plates under it while $what, and is refused naming the plate it hits and any part a lift would strand",
+  "my own module isn't offered the plates under it while $what, and is refused naming what a lift would strand, or else the plate it hits",
   async ({ stand, refusal }) => {
     const table = await myModuleOverFourPlates();
     await stand(table);
@@ -19026,6 +19099,9 @@ it.each([
   },
   120_000,
 );
+
+const MODULE_STRANDS_THE_BRICK =
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
 
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
@@ -19047,8 +19123,8 @@ it("my own module dragged onto the plates while a brick stands only on one of th
     refusal: editor.snapshot().lastRefusal?.reason,
     after: layoutState(editor),
   }).toEqual({
-    held: `${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`,
-    refusal: expect.stringContaining(`${PLATE_REFUSAL} · lift strands Brick 2 x 4 in brick-2x4`),
+    held: MODULE_STRANDS_THE_BRICK,
+    refusal: expect.stringContaining(MODULE_STRANDS_THE_BRICK),
     after: before,
   });
 }, 120_000);
@@ -19855,7 +19931,7 @@ it("runs clicks made on my own module while one waits for the hole world in orde
     shownQueued: { item: module, x: 0, z: 0, rot: 0 },
     placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
     refusedClicks: 1,
-    refusal: expect.stringContaining(`${PIN_HOLE_MODULE} ${OVERLAP}`),
+    refusal: "Overlaps another pin-hole-module",
     queuedPlacement: null,
     afterOneUndo: [`${module} 0,0 y0`],
   });
@@ -19929,7 +20005,7 @@ it("assist never lifts or moves a held module to a pose that stands only on the 
     placed.find((line) => !line.startsWith(oneRow) && !line.startsWith(twoRows))?.split(" ")[0] ??
     "";
 
-  const overlap = `${ONE_ROW_HOLE_MODULE} overlaps Brick 1 x 2 in ${TWO_ROW_HOLE_MODULE}`;
+  const overlap = "Overlaps two-row-hole-module";
   const refusedAt = (z: number, pins: number) => ({
     pose: { x: flushX, z, yPlates: 0, rot: 0 },
     accepted: false,
@@ -20208,12 +20284,12 @@ it("my own module won't lift plates on a locked layer and is refused naming the 
       reason: expect.stringContaining(PLATE_HIT),
     },
     lockedActiveHint: expect.stringContaining(
-      'Layer "Modules" is locked, so nothing can be added to it.',
+      'Layer "Modules" is locked, so nothing can be added to it',
     ),
     lockedActive: {
       placements: 4,
       refusedClicks: 2,
-      reason: 'Layer "Modules" is locked, so nothing can be added to it.',
+      reason: 'Layer "Modules" is locked, so nothing can be added to it',
     },
     unlockedHint: "Magnetic · 0° · Click replaces 4 plates",
     lifted: 1,
@@ -20481,7 +20557,7 @@ it("names a library part from outside the bundle by its own LDraw title: in the 
     looseParts: shoppingLines(bom.shopping?.asParts)?.find(([section]) => section === "parts"),
   }).toEqual({
     hit: "ldraw:91405: Plate 16 x 16 with Underside Ribs in my-mils-straight.ldr",
-    hint: "Magnetic · 0° · 3811 Baseplate 32 x 32, Green overlaps Plate 16 x 16 with Underside Ribs in my-mils-straight.ldr",
+    hint: "Magnetic · 0° · Overlaps my-mils-straight",
     looseParts: ["parts", [["91405 Plate 16 x 16 with Underside Ribs, Light Bluish Grey", 1, 1]]],
   });
 }, 120_000);
@@ -22339,6 +22415,8 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
   await pinImportsSettled(editor);
 
   const [x = 0, z = 0, yPlates = 0] = assist.picked.pose ?? [];
+  const setTitle = "7936-1 Level Crossing (2010)";
+  const movedSetRefusal = `${setTitle}: ${precise.picked.refusal?.replace(/^Overlaps/u, OVERLAP)}`;
   expect(assist.picked).toEqual({
     pose: [x, z, yPlates],
     accepted: true,
@@ -22353,10 +22431,10 @@ it("a set placed from the library, dragged or pasted to the same cursor on a use
         pose: [twoStudsIn, 320, precise.picked.pose?.[2]],
         accepted: false,
         magnetised: false,
-        refusal: expect.stringContaining(OVERLAP),
+        refusal: expect.stringMatching(/^Overlaps 7936-1 Level Crossing \(2010\) at stud /u),
       },
-      dragged: precise.picked,
-      pasted: precise.picked,
+      dragged: { ...precise.picked, refusal: movedSetRefusal },
+      pasted: { ...precise.picked, refusal: movedSetRefusal },
     },
   });
 }, 120_000);
@@ -23546,6 +23624,7 @@ describe("selection groups", () => {
           dx: -640,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 0,
           placement: expect.objectContaining({
@@ -23780,6 +23859,28 @@ describe("selection groups", () => {
     });
   }, 120_000);
 
+  it("names a copy of a user's own model that a group turn hits by where that copy stands, in the builder name every other refusal gives the model", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      CUSTOM_COTTAGE_FILE,
+      usersBricks(CUSTOM_COTTAGE_FILE, USERS_COTTAGE),
+    );
+    const place = placer(editor, backend);
+    for (const [x, z] of COTTAGE_COPIES) await place(cottage, x, z);
+    const laid = posesOf(editor);
+    const [first, second] = COTTAGE_COPIES;
+    selectAt(editor, backend, ...first);
+    toggleAt(editor, backend, second);
+    editor.rotate(0, 1);
+
+    expect(editOutcome(editor)).toEqual({
+      poses: laid,
+      refusal: "Can't turn the group. custom-cottage: overlaps custom-cottage at stud 0, 16",
+      undoDepth: 3,
+    });
+  }, 120_000);
+
   it("moves a group rigidly at its exact poses, each joined part of it held up only by its own mate outside the group or the table, and names a hit rather than lift it", async () => {
     const raisedPair = async (secondAt: readonly [number, number]) => {
       const started = await startEditor(
@@ -23829,13 +23930,13 @@ describe("selection groups", () => {
     expect({ oneOverAir, overTheCaboose, carried }).toEqual({
       oneOverAir: {
         poses: apart.laid,
-        refusal: expect.stringMatching(/^Can't move them there\. .*: nothing to rest on/u),
+        refusal: "Can't move them there. brick-2x4: nothing here to rest on",
         undoDepth: apart.laid.length,
         refusedAt: [200, 400],
       },
       overTheCaboose: {
         poses: overCaboose.laid,
-        refusal: expect.stringContaining(`${OVERLAP} Plate 2 x 8 in ${caboose ?? ""}`),
+        refusal: `Can't move them there. brick-2x4: overlaps ${caboose ?? ""}`,
         undoDepth: overCaboose.laid.length,
         refusedAt: [0, 1200],
       },
@@ -24296,6 +24397,7 @@ describe("selection groups with laid track", () => {
           dx: -16 * STUD,
           dz: 0,
           refusal: null,
+          cause: null,
           opensJoins: 0,
           trackJoins: 1,
           placement: null,
@@ -24517,7 +24619,7 @@ describe("selection groups with laid track", () => {
       kind: "move",
       models: 0,
       pieces: 3,
-      refusal: expect.stringMatching(/ would run into .*brick/u),
+      refusal: "Train Track 9V Straight #2: runs into brick-2x4",
     });
     expect({ ...left, refusal: null, selected: [], pieces: [] }).toEqual({
       ...laid,
@@ -24558,7 +24660,7 @@ describe("selection groups with laid track", () => {
     expect(acrossTrack.gesture).toMatchObject({
       kind: "move",
       pieces: 3,
-      refusal: expect.stringMatching(/ would cross the track laid there$/u),
+      refusal: "Train Track 9V Straight #1: crosses the Train Track 9V Straight laid there",
     });
     expect({ ...left, refusal: null }).toEqual({ ...onRoadway, refusal: null });
   }, 120_000);
@@ -24861,6 +24963,9 @@ class StreamingBackend implements ISceneBackend, AimedBackend {
   }
   setNoteShapes(...args: Parameters<ISceneBackend["setNoteShapes"]>): void {
     this.three.setNoteShapes(...args);
+  }
+  setEnvelope(...args: Parameters<ISceneBackend["setEnvelope"]>): void {
+    this.three.setEnvelope(...args);
   }
   projectToNdc(...args: Parameters<ISceneBackend["projectToNdc"]>): void {
     this.three.projectToNdc(...args);
@@ -26014,7 +26119,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
       placed: lastFill?.placed ?? null,
       refused: lastFill?.refused ?? null,
       alreadyThere: lastFill?.alreadyThere ?? null,
-      overlap: lastFill?.reason?.includes("overlaps 3811 Baseplate 32 x 32") ?? null,
+      reason: lastFill?.reason ?? null,
       undo: history.undoLabel,
     };
   };
@@ -26031,14 +26136,14 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     placed: 1,
     refused: 1,
     alreadyThere: 1,
-    overlap: true,
+    reason: "3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 82, 16",
     undo: "fill (1 placement)",
   });
   expect(said).toEqual({
     status: "partly-applied",
     headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
     detail: expect.stringMatching(
-      /overlaps 3811 Baseplate 32 x 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+      /^overlaps 3811 Baseplate 32 × 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
     ),
   });
   expect(undone).toEqual({
@@ -26046,7 +26151,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     placed: null,
     refused: null,
     alreadyThere: null,
-    overlap: null,
+    reason: null,
     undo: "place",
   });
   expect(placedPoses(editor, refId)).toEqual([
@@ -26124,7 +26229,7 @@ it("refuses a fill tile where a held train would stand on the rails, and places 
   }).toEqual({
     placed: placements,
     refusedSome: true,
-    reason: `${LOCOMOTIVE_LABEL} would stand on the rails there. Set it on the rails with a click.`,
+    reason: `${LOCOMOTIVE_LABEL}: stands on the rails here: a click sets it on them`,
     placements: expect.any(Number),
     trains: [],
   });
@@ -26272,7 +26377,10 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
     lastWithheld: null,
     lastUnsupported: {
       pieces: expect.any(Number),
-      block: { kind: "model", label: expect.stringContaining("44336p04"), unseated: true },
+      block: {
+        code: TRACK_REASON.onStudlessTop,
+        subjects: [expect.objectContaining({ name: expect.stringContaining("44336p04") })],
+      },
     },
   });
   expect(hud).toMatchObject({
@@ -26286,15 +26394,14 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
 
   await place(RAISED_ROAD, 0, 1600);
   const through = draw([-800, 1600], [480, 1600]);
-  expect(through.lastBlock).toEqual({
-    kind: "model",
-    label: expect.stringContaining("69958"),
-    unseated: false,
+  expect(through.lastBlock).toMatchObject({
+    code: TRACK_REASON.runsInto,
+    subjects: [{ kind: "core:placement", name: expect.stringContaining("69958") }],
   });
 
   editor.setSnapRoads(false);
   const onto = await place(RAISED_ROAD, -500, 0);
-  expect(onto.reason).toMatch(/69958 .* would cross the track laid there$/u);
+  expect(onto.reason).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
 }, 120_000);
 
 it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece dropped onto the brick, seats the brick dropped onto the track on its sleeper studs between the rails, and lays a run that joins an open end", async () => {
@@ -26321,14 +26428,17 @@ it("with Smart track off, stops a run short at a user's brick model or track it 
   editor.chooseItem(null);
   const brickOntoTrack = await place(brick, 0, 400);
 
-  expect(throughBrick.lastBlock).toEqual({ kind: "model", label, unseated: false });
+  expect(throughBrick.lastBlock).toMatchObject({
+    code: TRACK_REASON.runsInto,
+    subjects: [{ kind: "core:placement", name: label }],
+  });
   expect(beside).toMatchObject({ lastCommit: "laid", lastBlock: null });
-  expect(acrossTrack.lastBlock).toEqual({ kind: "track" });
+  expect(acrossTrack.lastBlock).toMatchObject({ code: TRACK_REASON.crossesPiece });
   expect(fromOpenEnd.pieces).toBeGreaterThan(acrossTrack.pieces);
   expect(fromOpenEnd).toMatchObject({ lastCommit: "laid", lastBlock: null });
   expect(heldOntoBrick).toMatchObject({
     pieces: fromOpenEnd.pieces,
-    reason: `Train Track 9V Straight would run into ${label}`,
+    reason: `Train Track 9V Straight: runs into ${label}`,
   });
   expect(brickOntoTrack).toMatchObject({ placements: 2, refusedClicks: 1 });
   expect(posesOf(editor)).toContain(`${brick} 0,400 y1`);
@@ -26372,7 +26482,7 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(stillOpen).not.toContainEqual(
     expect.objectContaining({ xLdu: onto.xLdu, zLdu: onto.zLdu }),
   );
-  expect(crossing.lastBlock).toEqual({ kind: "track" });
+  expect(crossing.lastBlock).toMatchObject({ code: TRACK_REASON.crossesPiece });
 }, 120_000);
 
 describe.each([
@@ -26536,9 +26646,8 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
 
   expect(eastStraight?.blocked).toBeNull();
   expect(westStraight?.blocked).toEqual({
-    kind: "model",
-    label: "my-gantry-siding.ldr",
-    unseated: false,
+    code: TRACK_REASON.runsInto,
+    subjects: [expect.objectContaining({ kind: "core:placement", name: "my-gantry-siding.ldr" })],
   });
   expect(clicked).toBe(1);
   expect(dragged).toBe(3);
@@ -27713,7 +27822,7 @@ it("drops a held switch into the straights laid off a user's own track model in 
   expect(onModel).toMatchObject({ refusedClicks: refusedBefore + 1, pieces: laid.length });
   expect(underTrain).toEqual({
     refusedClicks: refusedBefore + 2,
-    reason: expect.stringContaining(`would run into ${LOCOMOTIVE_LABEL}`),
+    reason: `Train Track 9V Switch Right Straight: ${LOCOMOTIVE_LABEL} stands on this track`,
     pieces: laid.length,
   });
 }, 120_000);
@@ -29804,11 +29913,11 @@ it("warns while track is drawn on from a user's own track file, extended or held
     stopping: {
       title: "Laying 1 piece",
       detail:
-        "stops short: would cross the track laid there; Smart track is off (S); 1 piece would overhang the tables",
+        "stops short: crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece would overhang the tables",
     },
     stopTitle: "Stopped short",
     stopDetail:
-      "would cross the track laid there; Smart track is off (S); 1 piece overhangs the tables",
+      "crosses the Train Track 9V Straight laid there; Smart track is off (S); 1 piece overhangs the tables",
     listedByStop: 1,
   });
 }, 120_000);
@@ -30011,7 +30120,7 @@ it("tells a track warning that still lays from a refusal: a straight held over a
   });
   expect(acrossTheYard).toMatchObject({
     tone: "warn",
-    detail: expect.stringMatching(/^would cross the track laid there/u),
+    detail: expect.stringMatching(/^crosses the Train Track 9V \w+ laid there/u),
     ghost: "refused",
     marks: [GHOST_PART_REFUSED],
   });
@@ -30367,7 +30476,7 @@ it("names only what was laid as laid: '.' over a double oval just laid on a user
     },
     longerOverIt: {
       title: expect.stringMatching(/^Holding Double oval · inner 7 straights a side/u),
-      detail: "would cross the track laid there",
+      detail: "crosses the Train Track 9V Straight laid there",
       ghost: true,
     },
   });
@@ -30871,7 +30980,7 @@ it("fills a user's track container across a road plate's roadway as track the pl
   expect(undone).toMatchObject({ unsupportedTrack: 0, carriersFlagged: 0 });
   expect(acrossTrack).toMatchObject({
     item: carrier,
-    reason: `${label} would cross the track laid there`,
+    reason: `${label}: crosses the Train Track 9V Straight laid there`,
   });
   expect(acrossTrack?.refused).toBeGreaterThan(0);
   expect(acrossTrack?.placed).toBeGreaterThan(0);
@@ -31566,7 +31675,7 @@ it("opens a world saved when the baseplate and the 9V straight had their older L
     reopened,
     placed: posesOf(editor),
     laid: editor.dump().laidTrack.map(({ ref, position, heading }) => ({ ref, position, heading })),
-    note: editor.snapshot().loadNote,
+    note: movedNote(editor),
   }).toEqual({
     reopened: true,
     placed: [`${BASEPLATE} 0,0 y0`],
@@ -31626,7 +31735,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
     reopened,
     trains: trainsOf(editor),
     standsWhereItStood: sameStanding(standingPoses(backend), standing),
-    note: editor.snapshot().loadNote,
+    note: movedNote(editor),
   };
   const exported = await repository.readArchive((await editor.exportWorld()).bytes);
   if (!exported.ok) throw new Error(issueText(exported.issues));
@@ -31645,7 +31754,7 @@ it("opens a world saved when the 9V straight a user's own train stands on had it
       reopened: roundTripped,
       trains: trainsOf(editor),
       standsWhereItStood: sameStanding(standingPoses(backend), standing),
-      note: editor.snapshot().loadNote,
+      note: movedNote(editor),
     },
   }).toEqual({
     older: ["ldraw:2865"],
@@ -31698,7 +31807,7 @@ it("opens the rest of a world whose part or colour the catalog lacks, lists what
     .toSorted((a, b) => a.x - b.x);
 
   const reopened = await editor.importWorld(repository.packArchive({ ...archive.value, shards }));
-  const opened = { placed: posesOf(editor), note: editor.snapshot().unloadedNote };
+  const opened = { placed: posesOf(editor), note: unloadedWarning(editor) };
   await place(BASEPLATE, 0, 640);
   const id = editor.snapshot().world?.id ?? "";
   const storedPlacements = async () => {
@@ -31796,7 +31905,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       imported: opened.imported,
       laid: opened.editor.dump().laidTrack.length,
       trains: trainsOf(opened.editor),
-      note: opened.editor.snapshot().unloadedNote,
+      note: unloadedWarning(opened.editor),
       ...unloadedOf(opened.editor),
       kept: unknownTrackIn(exported.value.shards),
       indices: exported.value.shards
@@ -31823,7 +31932,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       imported: opened.imported,
       laid: opened.editor.dump().laidTrack.length,
       trains: trainsOf(opened.editor),
-      note: opened.editor.snapshot().unloadedNote,
+      note: unloadedWarning(opened.editor),
       ...unloadedOf(opened.editor),
       kept: exported.value.manifest.consists,
     }).toEqual({
@@ -31939,8 +32048,8 @@ describe("worlds the round-2 critic hand-edited", () => {
       repository.packArchive({ ...archive.value, shards }),
     );
     const opened = {
-      load: first.editor.snapshot().loadNote,
-      unloaded: first.editor.snapshot().unloadedNote,
+      load: movedNote(first.editor),
+      unloaded: unloadedWarning(first.editor),
     };
     const id = first.editor.snapshot().world?.id ?? "";
     const stored = async () => {
@@ -31966,8 +32075,8 @@ describe("worlds the round-2 critic hand-edited", () => {
       opened,
       stored: await stored(),
       reopened: {
-        load: reopened.editor.snapshot().loadNote,
-        unloaded: reopened.editor.snapshot().unloadedNote,
+        load: movedNote(reopened.editor),
+        unloaded: unloadedWarning(reopened.editor),
         saves: saves.count,
       },
     }).toEqual({
@@ -31990,7 +32099,7 @@ describe("worlds the round-2 critic hand-edited", () => {
   it("writes the current part numbers into the stored world when it opens one saved under older numbers, so the note that says so shows once", async () => {
     const storage = new IDBFactory();
     const opened = await openedHandEdited(storage, "club-moved-parts.brr.zip");
-    const note = opened.editor.snapshot().loadNote;
+    const note = movedNote(opened.editor);
     const id = opened.editor.snapshot().world?.id ?? "";
     const storedRefs = async () => {
       const stored = await opened.repository.read(id);
@@ -32009,7 +32118,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       note,
       stored: await storedRefs(),
       reloaded: {
-        note: reloaded.editor.snapshot().loadNote,
+        note: movedNote(reloaded.editor),
         placed: posesOf(reloaded.editor).length,
         laid: reloaded.editor.dump().laidTrack.length,
         trains: trainsOf(reloaded.editor),
@@ -32116,7 +32225,7 @@ it("opens a world whose kept placement resolves once the catalog gains its colou
   const imported = await lacking.editor.importWorld(file);
   const kept = {
     placed: posesOf(lacking.editor),
-    note: lacking.editor.snapshot().unloadedNote,
+    note: unloadedWarning(lacking.editor),
   };
   await placer(lacking.editor, lacking.backend)(BASEPLATE, 640, 0);
   const id = lacking.editor.snapshot().world?.id ?? "";
@@ -32146,7 +32255,7 @@ it("opens a world whose kept placement resolves once the catalog gains its colou
     reopened,
     error: gained.editor.snapshot().fileError,
     placed: posesOf(gained.editor),
-    note: gained.editor.snapshot().unloadedNote,
+    note: unloadedWarning(gained.editor),
     overlaps: plans
       .issues(planId)
       .filter((issue) => issue.rule === "overlap")
@@ -34093,10 +34202,274 @@ it("lays a bridge over laid track wherever its own height clears, reports one lo
   expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
   expect(throughTrain).toMatchObject({
     commit: "laid",
-    block: { kind: "model", label: CABOOSE_NAME, unseated: false },
+    block: { code: TRACK_REASON.runsInto, subjects: [{ kind: "lug:train", name: CABOOSE_NAME }] },
     raised: 1,
   });
   expect(overTrain).toMatchObject({ commit: "laid", block: null, raised: 3, lowClearance: 0 });
+}, 180_000);
+
+function gantry(name: string): Uint8Array {
+  const column = [0, 1, 2, 3].map((k) => `1 4 0 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3005.dat`);
+  const arm = "1 4 0 -80 -70 0 0 -1 0 1 0 1 0 0 3460.dat";
+  return new TextEncoder().encode(
+    [`0 ${name}`, `0 Name: ${name}`, "0 Author: A Builder", ...column, arm, ""].join("\n"),
+  );
+}
+
+async function clearanceEditor(
+  layout: Uint8Array<ArrayBuffer> | null,
+  kernel: LayoutKernel | null = null,
+) {
+  const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+    bound
+      .rebind(ENGINE_MODULE_SOURCES)
+      .toConstantValue(layout ? { layout: { bytes: layout }, compiler: null } : NO_ENGINE_MODULES);
+    if (kernel) bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel });
+  });
+  await vi.waitFor(
+    () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
+    { timeout: 60_000 },
+  );
+  const place = settledPlacer(started.editor, started.backend);
+  for (const x of [-32, 0, 32]) {
+    for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
+  }
+  expect(started.editor.snapshot().placements).toBe(9);
+  return started;
+}
+
+async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(editor.snapshot().trainClearance).toMatchObject({ state: "ready", checking: false });
+    },
+    { timeout: 60_000, interval: 0 },
+  );
+}
+
+it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(
+    await engineModuleBytes("layout"),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  const near = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await place(near, 8 * STUD, -9 * STUD);
+  const far = await importUserFile(editor, "my-far-gantry.ldr", gantry("my-far-gantry.ldr"));
+  await place(far, 8 * STUD, 24 * STUD);
+  editor.chooseItem(null);
+  const listedNow = () =>
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]);
+  await clearanceSettled(editor, frame);
+  const clearance = editor.snapshot().trainClearance;
+  const listed = listedNow();
+  selectAt(editor, backend, 8 * STUD, -9 * STUD);
+  editor.moveSelectionBy(0, -20 * STUD, 0);
+  const whileChecking = listedNow();
+  await clearanceSettled(editor, frame);
+
+  expect(trainsOf(editor)).toEqual([[CABOOSE, true]]);
+  expect(clearance).toMatchObject({ state: "ready", gap: null });
+  expect(clearance.trains).toEqual([expect.stringContaining(TALLEST_TRAIN)]);
+  expect(clearance.blocked).toEqual([
+    { model: "my-gantry.ldr", train: expect.stringContaining(TALLEST_TRAIN), proved: true },
+  ]);
+  expect(listed).toEqual([
+    [
+      "error",
+      expect.stringMatching(
+        /^my-gantry\.ldr .*is in the way of .*10014-1.*: the train sweeps into it as it runs past on a straight\.$/u,
+      ),
+    ],
+  ]);
+  expect(whileChecking).toEqual([["warning", "Checking the trains against the models…"]]);
+  expect(listedNow()).toEqual([]);
+}, 180_000);
+
+const OTHER_TRACK_Z = 32 * STUD;
+
+it("names the train whose track reaches a custom gantry, not a train of the same cars standing on track of its own", async () => {
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(
+    await engineModuleBytes("layout"),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  dragTrack(editor, backend, [-40 * STUD, OTHER_TRACK_Z], [40 * STUD, OTHER_TRACK_Z]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(CABOOSE, -8 * STUD, 0);
+  await place(CABOOSE, -8 * STUD, OTHER_TRACK_Z);
+  await place(CABOOSE, -8 * STUD + 100, OTHER_TRACK_Z);
+  editor.chooseItem(null);
+  const gantryItem = await importUserFile(editor, "my-gantry.ldr", gantry("my-gantry.ldr"));
+  await place(gantryItem, 28 * STUD, OTHER_TRACK_Z - 9 * STUD);
+  editor.chooseItem(null);
+  await clearanceSettled(editor, frame);
+
+  expect(editor.snapshot().trains.map((train) => train.label)).toEqual([
+    CABOOSE_NAME,
+    `${CABOOSE_NAME} + 1`,
+  ]);
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]),
+  ).toEqual([
+    [
+      "error",
+      `my-gantry.ldr at stud 28, 23 is in the way of the ${CABOOSE_NAME} of ${CABOOSE_NAME} + 1: the train sweeps into it as it runs past on a straight.`,
+    ],
+  ]);
+}, 180_000);
+
+it("takes the trains' swept envelope off the plan the moment the track under it changes, and draws it again once the trains are checked", async () => {
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(
+    await engineModuleBytes("layout"),
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  const drawnAgain = async () => {
+    await clearanceSettled(editor, frame);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(backend.envelope).not.toBeNull();
+      },
+      { timeout: 60_000, interval: 0 },
+    );
+    return backend.envelope;
+  };
+  const before = await drawnAgain();
+  selectAt(editor, backend, 32 * STUD, 0);
+  editor.deleteSelection(0);
+  const rightAfter = {
+    envelope: backend.envelope,
+    listed: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => issue.message),
+  };
+  const after = await drawnAgain();
+
+  expect(rightAfter).toEqual({
+    envelope: null,
+    listed: ["Checking the trains against the models…"],
+  });
+  expect(after).not.toBe(before);
+}, 180_000);
+
+it("frees the guideway and says the trains weren't checked when the layout module refuses to build their envelope", async () => {
+  const instance = await WebAssembly.instantiate(
+    await WebAssembly.compile(await engineModuleBytes("layout")),
+    {},
+  );
+  const real = layoutExportsOf(instance);
+  const live = new Set<number>();
+  const refused = -82;
+  const kernel = new LayoutKernel({
+    ...real,
+    brr_layout_guideway_new: (...args: number[]) => {
+      const handle = real.brr_layout_guideway_new(...args);
+      if (handle >= 0) live.add(handle);
+      return handle;
+    },
+    brr_layout_guideway_drop: (handle: number) => {
+      live.delete(handle);
+      return real.brr_layout_guideway_drop(handle);
+    },
+    brr_layout_envelope_new: () => refused,
+  });
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(null, kernel);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(editor.snapshot().trainClearance.state).toBe("failed");
+    },
+    { timeout: 60_000, interval: 0 },
+  );
+  await frame();
+
+  expect({
+    live: live.size,
+    listed: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.message]),
+  }).toEqual({
+    live: 0,
+    listed: [
+      [
+        "warning",
+        expect.stringMatching(
+          /^Trains weren't checked against the models: the layout module couldn't build the trains' envelope: /u,
+        ),
+      ],
+    ],
+  });
+}, 180_000);
+
+it("says under Plan rules that trains weren't checked against the models when the layout engine isn't loaded", async () => {
+  const { editor, backend, catalog, container } = await clearanceEditor(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
+  editor.chooseItem(null);
+  const before = plans.issues(planId).filter((issue) => issue.rule === "trainClearance");
+  await loadCatalogItem(catalog, CABOOSE);
+  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(editor.snapshot().trainClearance.gap).not.toBeNull(), {
+    timeout: 60_000,
+  });
+
+  expect(before).toEqual([]);
+  expect(editor.snapshot().trainClearance.state).toBe("noEngine");
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trainClearance")
+      .map((issue) => [issue.severity, issue.placements, issue.message]),
+  ).toEqual([
+    [
+      "warning",
+      [],
+      "Trains weren't checked against the models: the layout engine didn't load in this browser",
+    ],
+  ]);
 }, 180_000);
 
 const MY_PIER = `0 My viaduct pier
@@ -34849,7 +35222,10 @@ it("lays a downhill curved ramp whose high end rests on a user's own tile-topped
     generated: true,
     placed: expect.objectContaining({ refusedClicks: 0 }),
     lastCommit: null,
-    lastBlock: { kind: "model", label: "my-tiled-pier.ldr", unseated: false },
+    lastBlock: {
+      code: TRACK_REASON.runsInto,
+      subjects: [expect.objectContaining({ kind: "core:placement", name: "my-tiled-pier.ldr" })],
+    },
     laid: [
       [CURVE_PLATES + 1, 0],
       [CURVE_PLATES + 1, 0],
@@ -35604,7 +35980,7 @@ it("refuses a train set where its body meets a model over the track and a model 
     trains: editor.snapshot().trains.length,
   }).toEqual({
     standing: { placements: 0, refusedClicks: 0, reason: null },
-    lowOverTrain: `my-low-tunnel.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
+    lowOverTrain: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
     tallOverTrain: null,
     tunnelsAfterTall: 1,
     underLowTunnel: {
@@ -35663,7 +36039,7 @@ it("takes a station platform beside the track under a train body's overhang, set
   expect({ byPlatform, lowByTrain, highByTrain, trains: editor.snapshot().trains.length }).toEqual({
     byPlatform: { placements: 1, refusedClicks: 0, reason: null },
     lowByTrain: null,
-    highByTrain: `my-high-platform.ldr would cut through ${LOCOMOTIVE_NAME} standing there.`,
+    highByTrain: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
     trains: 2,
   });
 }, 180_000);
@@ -36653,7 +37029,9 @@ function heldBlocks(
   return samples.map(([x, z]) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    return editor.snapshot().track?.held?.blocked ?? null;
+    const block = editor.snapshot().track?.held?.blocked ?? null;
+    if (!block) return null;
+    return { code: block.code, on: block.subjects.map((subject) => subject.name ?? null) };
   });
 }
 
@@ -36933,15 +37311,9 @@ it("keeps track support, clearance, blocking and the trains after every edit of 
     if (unsupported > (previous.unsupported ?? 0)) seen.unsupportedRose++;
     if (unsupported < (previous.unsupported ?? 0)) seen.unsupportedFell++;
     const blocks = [...observed.atGround, ...observed.aboveGroundTrack];
-    if (blocks.some((block) => block?.kind === "model" && block.label === "my-brick.ldr"))
-      seen.brickBlocks++;
-    if (blocks.some((block) => block?.kind === "model" && block.label === "my-platform.ldr"))
-      seen.platformBlocks++;
-    if (
-      observed.aboveGroundTrack.some(
-        (block) => block?.kind === "model" && block.label === LOCOMOTIVE_NAME,
-      )
-    ) {
+    if (blocks.some((block) => block?.on.includes("my-brick.ldr"))) seen.brickBlocks++;
+    if (blocks.some((block) => block?.on.includes("my-platform.ldr"))) seen.platformBlocks++;
+    if (observed.aboveGroundTrack.some((block) => block?.on.includes(LOCOMOTIVE_NAME))) {
       seen.trainBlocks++;
     }
     previous = observed;
@@ -37150,7 +37522,7 @@ describe("the model a refusal names, for a given world however it was reached", 
     }
     const expected = {
       poses: shown[0]?.poses,
-      refusal: `my-tower.ldr overlaps ${lower.name}`,
+      refusal: `Overlaps ${lower.name.replace(/\.ldr$/u, "")}`,
       part: "Brick 1 x 1",
       cell: [30, 30],
     };
@@ -37187,7 +37559,7 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 200 + DROP_BETWEEN_BRICKS_X - GRAB_AT_EAST_EDGE_X,
         z: 1600,
         rot: 0,
-        reason: "brick-2x4 overlaps brick-2x4 at stud 10, 80",
+        reason: "brick-2x4: overlaps brick-2x4 at stud 10, 80",
       },
     };
     expect(shown).toEqual([expected, expected]);
@@ -37222,7 +37594,7 @@ describe("the model a refusal names, for a given world however it was reached", 
         x: 680,
         z: 320,
         rot: 0,
-        reason: "brick-2x4: nothing to rest on",
+        reason: "brick-2x4: nothing here to rest on",
       },
     };
     expect(shown).toEqual([expected, expected]);
@@ -37916,7 +38288,7 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
   }).toEqual({
     justInside: null,
     inTheHull: null,
-    onTheSleepers: `${MY_CURVE_POST} would cross the track laid there`,
+    onTheSleepers: "Crosses the Train Track 9V Curved laid there",
   });
 }, 120_000);
 
@@ -38708,7 +39080,7 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     const tipping = await settledHover(editor, frame);
     expect(tipping?.placement?.pose.yPlates).toBe(PLATFORM_TOP_PLATES);
     expect(tipping?.refusal).toBe(
-      "my-plank.ldr: would tip off my-tiled-platform.ldr, its weight isn't over what it stands on",
+      "Would tip off my-tiled-platform, its weight isn't over what it stands on · press R twice to turn it",
     );
     editor.setPlacementMode("assist");
 
@@ -39101,7 +39473,7 @@ it("refuses a user's own torso with arms, seated by its hip sockets on studs at 
   expect(
     await torsoOnBaseplateStuds(LEGS_X - BASEPLATE_HALF_WIDTH, LEGS_Z - BASEPLATE_HALF_WIDTH),
   ).toEqual({
-    refusal: "my-minifig-torso.ldr would go below the table",
+    refusal: "Would go below the table",
     accepted: false,
     yPlates: BELOW_THE_BASEPLATE_TOP,
     joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
@@ -39111,7 +39483,7 @@ it("refuses a user's own torso with arms, seated by its hip sockets on studs at 
 
 it("refuses a user's own torso with arms, seated by its hip sockets on studs in the middle of a bare 3811 with its hands down in the 3811, as overlapping the 3811, by name", async () => {
   expect(await torsoOnBaseplateStuds(LEGS_X, LEGS_Z)).toEqual({
-    refusal: "my-minifig-torso.ldr overlaps 3811 Baseplate 32 x 32, Green",
+    refusal: "Overlaps 3811 Baseplate 32 × 32, Green",
     accepted: false,
     yPlates: BELOW_THE_BASEPLATE_TOP,
     joints: BASEPLATE_STUDS_IN_THE_HIP_SOCKETS,
