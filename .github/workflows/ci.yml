@@ -412,7 +412,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-wheelset-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the WASM parity steps on byte-identical inputs
@@ -455,17 +455,149 @@ jobs:
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
-        name: Compile every pinned part in the shipped WASM compiler and compare bytes
-        run: pnpm --filter @brr/e2e library-bake-parity
-      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native wheelset rides command
         run: cargo build --release -p brick-compile-cli --bin wheelset-rides
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Ride every library wheelset natively and in the shipped WASM compiler, on decimal and rational rails, and compare
         run: pnpm --filter @brr/e2e wheelset-rides-parity
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Record main's pass of the WASM parity steps for these inputs
+        env:
+          KEY: ${{ steps.wasm-parity.outputs.key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .cache/wasm-parity-pass
+          echo "main ${GITHUB_SHA} passed the wheelset rides parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
+
+  compile-parity:
+    needs: [bundle, library-prebuild]
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: inputs
+        uses: ./.github/actions/pipeline-inputs
+        with:
+          decided: ${{ needs.bundle.outputs.library-bake }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/pnpm-install
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity
+        name: Hash every input of the WASM parity steps
+        run: echo "key=wasm-parity-pass-compile-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity-pass
+        name: Look for main's pass of the compile parity sweep on byte-identical inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
+        name: Reuse main's pass of the compile parity sweep, whose inputs are byte-identical to this run's
+        run: cat .cache/wasm-parity-pass/pass.txt
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/catalog
+          key: library-bake-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
+          restore-keys: library-bake-inputs-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Extract the pinned LDraw library and check it against ldraw.lock.json
+        run: pnpm --filter @brr/asset-pipeline ldraw-library check
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/library-bake
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        name: Build the shipped WASM compiler
+        run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
+        run: pnpm --filter @brr/e2e library-bake-parity
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        name: Record main's pass of the WASM parity steps for these inputs
+        env:
+          KEY: ${{ steps.wasm-parity.outputs.key }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p .cache/wasm-parity-pass
+          echo "main ${GITHUB_SHA} passed the compile parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+      - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
+
+  track-geometry-parity:
+    needs: [bundle, library-prebuild]
+    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: inputs
+        uses: ./.github/actions/pipeline-inputs
+        with:
+          decided: ${{ needs.bundle.outputs.library-bake }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/pnpm-install
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity
+        name: Hash every input of the WASM parity steps
+        run: echo "key=wasm-parity-pass-track-geometry-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: wasm-parity-pass
+        name: Look for main's pass of the track geometry parity sweep on byte-identical inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/wasm-parity-pass
+          key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && steps.wasm-parity-pass.outputs.cache-hit == 'true' }}
+        name: Reuse main's pass of the track geometry parity sweep, whose inputs are byte-identical to this run's
+        run: cat .cache/wasm-parity-pass/pass.txt
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/catalog
+          key: library-bake-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
+          restore-keys: library-bake-inputs-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        name: Extract the pinned LDraw library and check it against ldraw.lock.json
+        run: pnpm --filter @brr/asset-pipeline ldraw-library check
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        uses: ./.github/actions/library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         name: Restore the pinned third-party track sources, which the measured-import parity reads
         run: pnpm --filter @brr/asset-pipeline third-party-track restore
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        name: Build the shipped WASM compiler
+        run: pnpm --filter @brr/engine-wasm build
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
@@ -479,7 +611,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed all three WASM parity sweeps in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed the track geometry parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -498,6 +630,8 @@ jobs:
       - held-out
       - library-connectors
       - library-bake
+      - compile-parity
+      - track-geometry-parity
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -510,8 +644,10 @@ jobs:
           HELD_OUT: ${{ needs.held-out.result }}
           LIBRARY_CONNECTORS: ${{ needs.library-connectors.result }}
           LIBRARY_BAKE: ${{ needs.library-bake.result }}
+          COMPILE_PARITY: ${{ needs.compile-parity.result }}
+          TRACK_GEOMETRY_PARITY: ${{ needs.track-geometry-parity.result }}
         run: |
-          echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE"
-          case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE " in
+          echo "bundle: $BUNDLE, library prebuild: $LIBRARY_PREBUILD, verify: $VERIFY, client tests: $CLIENT_TESTS, e2e: $E2E, held-out: $HELD_OUT, library connectors: $LIBRARY_CONNECTORS, library-bake: $LIBRARY_BAKE, compile parity: $COMPILE_PARITY, track geometry parity: $TRACK_GEOMETRY_PARITY"
+          case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
