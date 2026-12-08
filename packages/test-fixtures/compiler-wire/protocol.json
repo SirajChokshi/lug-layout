@@ -665,6 +665,8 @@
     "readModel read reply.authoredIdentification: object",
     "readModel read reply.blobs.instanceColor: array",
     "readModel read reply.blobs.instanceColor[]: number",
+    "readModel read reply.blobs.instanceLsynth: array",
+    "readModel read reply.blobs.instanceLsynth[]: number",
     "readModel read reply.blobs.instancePart: array",
     "readModel read reply.blobs.instancePart[]: number",
     "readModel read reply.blobs.instanceSubmodel: array",
@@ -687,6 +689,10 @@
     "readModel read reply.looseGeometry[].section: string",
     "readModel read reply.looseGeometry[].triangles: number",
     "readModel read reply.looseGeometry[]: object",
+    "readModel read reply.lsynth: array",
+    "readModel read reply.lsynth[].color: number",
+    "readModel read reply.lsynth[].label: string",
+    "readModel read reply.lsynth[]: object",
     "readModel read reply.parts: array",
     "readModel read reply.parts[]: string",
     "readModel read reply.sections: array",
@@ -951,5 +957,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 6
+  "protocol": 7
 }
