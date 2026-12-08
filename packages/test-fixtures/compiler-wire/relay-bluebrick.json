@@ -1,0 +1,132 @@
+{
+  "reply": {
+    "relay": {
+      "components": [
+        {
+          "pieces": [
+            {
+              "brick": {"brick":0,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["6","0","0","0","6","0","0","0"],"heading":0},
+              "shiftStuds": 0.7071067811865476
+            },
+            {
+              "brick": {"brick":1,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["22","0","0","0","6","0","0","0"],"heading":0},
+              "shiftStuds": 0.7071067811865476
+            }
+          ],
+          "shiftStuds": 0.7071067811865476,
+          "turnDegrees": 0.0
+        },
+        {
+          "pieces": [
+            {
+              "brick": {"brick":2,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["40","0","0","0","8","0","0","0"],"heading":0},
+              "shiftStuds": 0.36238151166967425
+            }
+          ],
+          "shiftStuds": 0.36238151166967425,
+          "turnDegrees": 0.0
+        },
+        {
+          "pieces": [
+            {
+              "brick": {"brick":3,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["40","0","0","0","8","0","0","0"],"heading":0},
+              "shiftStuds": 0.36238151166967425
+            }
+          ],
+          "shiftStuds": 0.36238151166967425,
+          "turnDegrees": -7.300000000000022
+        },
+        {
+          "pieces": [
+            {
+              "brick": {"brick":4,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["0","0","0","0","60","0","0","0"],"heading":0},
+              "shiftStuds": 0.0
+            }
+          ],
+          "shiftStuds": 0.0,
+          "turnDegrees": 0.0
+        },
+        {
+          "pieces": [
+            {
+              "brick": {"brick":5,"layer":0},
+              "piece": 0,
+              "placement": {"coefficients":["16","0","0","0","60","0","0","0"],"heading":4},
+              "shiftStuds": 0.36055512754640107
+            }
+          ],
+          "shiftStuds": 0.36055512754640107,
+          "turnDegrees": 0.0
+        }
+      ],
+      "issues": [
+        {
+          "from": {"brick":2,"connection":1,"layer":0},
+          "kind": "ambiguous",
+          "to": {"brick":3,"connection":0,"layer":0}
+        },
+        {
+          "from": {"brick":4,"connection":1,"layer":0},
+          "kind": "unpaired",
+          "to": {"brick":5,"connection":0,"layer":0}
+        },
+        {"brick":{"brick":7,"layer":0},"kind":"notQuarterTurn","orientation":"45"},
+        {"altitude":"24","brick":{"brick":8,"layer":0},"kind":"altitude"}
+      ],
+      "parts": [
+        {"brick":{"brick":6,"layer":0},"part":0,"rot":3,"shiftStuds":0.5,"x":520,"z":220},
+        {"brick":{"brick":8,"layer":0},"part":0,"rot":2,"shiftStuds":0.0,"x":-320,"z":320}
+      ]
+    },
+    "status": "relayed"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {
+      "op": "relayBlueBrick",
+      "query": {
+        "parts": [{"plan":[-320.0,-320.0,320.0,320.0]}],
+        "pieces": [
+          {
+            "connectors": [
+              {"coefficients":["0","0","0","0","0","0","0","0"],"heading":8},
+              {"coefficients":["16","0","0","0","0","0","0","0"],"heading":0}
+            ],
+            "frame": [160.0,0.0],
+            "hull": [-160.0,0.0,160.0,0.0]
+          },
+          {
+            "connectors": [
+              {"coefficients":["0","0","0","0","0","0","0","0"],"heading":8},
+              {"coefficients":["0","0","0","0","40","-40","0","0"],"heading":1}
+            ],
+            "frame": [156.07225805549513,15.371775436548605],
+            "hull": [-156.07225805549513,-15.371775436548605,150.07448783657674,45.52459855442197]
+          }
+        ],
+        "targets": [
+          {"brick":0,"kind":"track","layer":0,"piece":0},
+          {"brick":1,"kind":"track","layer":0,"piece":0},
+          {"brick":2,"kind":"track","layer":0,"piece":0},
+          {"brick":3,"kind":"track","layer":0,"piece":0},
+          {"brick":4,"kind":"track","layer":0,"piece":0},
+          {"brick":5,"kind":"track","layer":0,"piece":0},
+          {"brick":6,"kind":"part","layer":0,"part":0},
+          {"brick":7,"kind":"part","layer":0,"part":0},
+          {"brick":8,"kind":"part","layer":0,"part":0}
+        ]
+      }
+    },
+    "segments": {"bbm":[0,3711]}
+  }
+}
