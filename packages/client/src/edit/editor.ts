@@ -300,6 +300,7 @@ import {
   restFrameOffset,
   sightRay,
   sightThrough,
+  type LinedConnectors,
   type SeatSight,
 } from "../connect/frame-snap.ts";
 import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
@@ -3529,7 +3530,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
   private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
-  private readonly frameModels: (ModelConnectors | undefined)[] = [];
+  private readonly frameConnectors: (LinedConnectors | undefined)[] = [];
   private pinsStarted = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
   private readonly awaitedPins = new Set<string>();
@@ -6115,7 +6116,7 @@ export class Editor implements IEditor, IEditedWorld {
     const found = this.frameSnap.nearest(
       held,
       rot,
-      this.frameModels,
+      this.frameConnectors,
       this.framePoses,
       count,
       this.ray,
@@ -6154,7 +6155,7 @@ export class Editor implements IEditor, IEditedWorld {
       const connected = this.connected.get(model.placeable.id);
       const handle = model.handle;
       if (!connected || !handle.live) continue;
-      this.frameModels[count] = connected.model;
+      this.frameConnectors[count] = connected.studs;
       this.framePoses[count] = handle;
       this.framePlaced[count] = model;
       count++;
@@ -6165,7 +6166,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private releaseNearRay(count: number): void {
     for (let k = 0; k < count; k++) {
-      this.frameModels[k] = undefined;
+      this.frameConnectors[k] = undefined;
       this.framePoses[k] = undefined;
       this.framePlaced[k] = undefined;
     }

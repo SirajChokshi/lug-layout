@@ -6922,6 +6922,55 @@ function poseOfPlaced(editor: IEditor, ref: string) {
   return { x, z, yPlates: Number((height ?? "").slice(1)), rot: 0 };
 }
 
+interface UsersFile {
+  readonly name: string;
+  readonly lines: ReadonlyArray<string>;
+}
+
+interface PlanBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+async function plateAimedOver(
+  under: UsersFile,
+  plate: UsersFile,
+  aimOver: (box: PlanBox) => { x: number; z: number },
+) {
+  const { editor, backend, frame } = await startServedEditor(new IDBFactory());
+  const underItem = await importUserFile(editor, under.name, moduleFile(under.name, under.lines));
+  const plateItem = await importUserFile(editor, plate.name, moduleFile(plate.name, plate.lines));
+  const place = settledPlacer(editor, backend);
+  expect((await place(underItem, MY_WALL_AT.x, MY_WALL_AT.z)).reason).toBeNull();
+  const underSelected = selectAt(editor, backend, MY_WALL_AT.x, MY_WALL_AT.z);
+  if (underSelected?.kind !== "model") throw new Error(`the user's ${under.name} isn't selectable`);
+  const underBox = underSelected.box;
+  const aim = aimOver(underBox);
+
+  const placed = await place(plateItem, aim.x, aim.z);
+  editor.chooseItem(null);
+  const plateSelected = selectAt(editor, backend, aim.x, aim.z);
+  const placedItem = plateSelected?.kind === "model" ? plateSelected.item : "";
+  const placedPose = poseOfPlaced(editor, placedItem);
+  editor.undo(0);
+  await chosen(editor, placedItem);
+  backend.aim(aim.x, aim.z);
+  editor.pointerMove(0, 0);
+  const again = (await settledHover(editor, frame))?.placement;
+  return {
+    underBox,
+    aim,
+    placedPose,
+    seen: {
+      placed: placed.reason,
+      plateBox: plateSelected?.kind === "model" ? plateSelected.box : null,
+      seatsAgain: { pose: again?.pose, joints: again?.joints, mates: again?.mates.length },
+    },
+  };
+}
+
 it.each([
   ["hollow studs, its file turned half round", "3754.dat", TURNED_HALF_ROUND],
   ["hollow studs, its file not turned", "3754.dat", NOT_TURNED],
@@ -6929,50 +6978,61 @@ it.each([
 ])(
   "seats the user's own 1 x 6 plate on all six studs of the user's own 1 x 6 wall (%s) when aimed at the wall's centre, where it lands and where the placed plate seats again at the same aim",
   async (_studs, wallPart, turn) => {
-    const { editor, backend, frame } = await startServedEditor(new IDBFactory());
-    const wall = await importUserFile(
-      editor,
-      "my-wall.ldr",
-      moduleFile("my-wall.ldr", [`1 4 ${turn} ${wallPart}`]),
+    const { underBox, placedPose, seen } = await plateAimedOver(
+      { name: "my-wall.ldr", lines: [`1 4 ${turn} ${wallPart}`] },
+      { name: "my-plate.ldr", lines: [`1 15 ${turn} 3666.dat`] },
+      (box) => ({ x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 }),
     );
-    const plate = await importUserFile(
-      editor,
-      "my-plate.ldr",
-      moduleFile("my-plate.ldr", [`1 15 ${turn} 3666.dat`]),
-    );
-    const place = settledPlacer(editor, backend);
-    expect((await place(wall, MY_WALL_AT.x, MY_WALL_AT.z)).reason).toBeNull();
-    const wallSelected = selectAt(editor, backend, MY_WALL_AT.x, MY_WALL_AT.z);
-    if (wallSelected?.kind !== "model") throw new Error("the user's wall isn't selectable");
-    const wallBox = wallSelected.box;
-    const centre = { x: (wallBox.minX + wallBox.maxX) / 2, z: (wallBox.minZ + wallBox.maxZ) / 2 };
 
-    const placed = await place(plate, centre.x, centre.z);
-    editor.chooseItem(null);
-    const plateSelected = selectAt(editor, backend, centre.x, centre.z);
-    const placedItem = plateSelected?.kind === "model" ? plateSelected.item : "";
-    const placedPose = poseOfPlaced(editor, placedItem);
-    editor.undo(0);
-    await chosen(editor, placedItem);
-    backend.aim(centre.x, centre.z);
-    editor.pointerMove(0, 0);
-    const again = (await settledHover(editor, frame))?.placement;
-
-    expect({
-      placed: placed.reason,
-      plateBox: plateSelected?.kind === "model" ? plateSelected.box : null,
-      seatsAgain: { pose: again?.pose, joints: again?.joints, mates: again?.mates.length },
-    }).toEqual({
+    expect(seen).toEqual({
       placed: null,
       plateBox: {
-        minX: wallBox.minX,
-        minY: wallBox.maxY,
-        minZ: wallBox.minZ,
-        maxX: wallBox.maxX,
-        maxY: wallBox.maxY + PLATE_LDU,
-        maxZ: wallBox.maxZ,
+        minX: underBox.minX,
+        minY: underBox.maxY,
+        minZ: underBox.minZ,
+        maxX: underBox.maxX,
+        maxY: underBox.maxY + PLATE_LDU,
+        maxZ: underBox.maxZ,
       },
       seatsAgain: { pose: placedPose, joints: STUDS_UNDER_A_1X6_PLATE, mates: 1 },
+    });
+  },
+  240_000,
+);
+
+const BAR_UNDER_A_1X2_PLATE = 1;
+
+it.each([
+  {
+    under:
+      "the open stud of the user's own round 1 x 1 plate, where an anti-stud on that stud holds it by as much",
+    file: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat"],
+  },
+  {
+    under:
+      "the open stud of the user's own round 1 x 1 plate, a stud clear of the 1 x 4 plate of the same file, whose studs would hold it by more but stand off the open stud's line",
+    file: ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 85861.dat", "1 4 70 0 0 1 0 0 0 1 0 0 0 1 3710.dat"],
+  },
+])(
+  "seats the user's own 1 x 2 plate with its bar in $under, centred over it, where it lands and where the placed plate seats again at the same aim",
+  async ({ file }) => {
+    const { underBox, aim, placedPose, seen } = await plateAimedOver(
+      { name: "my-open-stud.ldr", lines: file },
+      { name: "my-plate.ldr", lines: ["1 15 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat"] },
+      (box) => ({ x: box.minX + STUD / 2, z: (box.minZ + box.maxZ) / 2 }),
+    );
+
+    expect(seen).toEqual({
+      placed: null,
+      plateBox: {
+        minX: aim.x - STUD,
+        minY: underBox.maxY,
+        minZ: aim.z - STUD / 2,
+        maxX: aim.x + STUD,
+        maxY: underBox.maxY + PLATE_LDU,
+        maxZ: aim.z + STUD / 2,
+      },
+      seatsAgain: { pose: placedPose, joints: BAR_UNDER_A_1X2_PLATE, mates: 1 },
     });
   },
   240_000,
