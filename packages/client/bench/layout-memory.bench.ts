@@ -11,6 +11,7 @@ import {
   type FrameStats,
   type GuideSegment,
   type NoteShapes,
+  type EnvelopeShape,
   type GroundSettings,
   type GhostVerdict,
   type ISceneBackend,
@@ -349,6 +350,9 @@ class WindowlessBackend implements ISceneBackend {
   }
   setNoteShapes(shapes: NoteShapes): void {
     this.scene.setNoteShapes(shapes);
+  }
+  setEnvelope(shape: EnvelopeShape | null): void {
+    this.scene.setEnvelope(shape);
   }
   projectToNdc(x: number, y: number, z: number, out: Float64Array, offset: number): void {
     this.scene.projectToNdc(x, y, z, out, offset);
