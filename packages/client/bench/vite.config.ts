@@ -16,6 +16,7 @@ export default defineConfig({
         "bench/plan-sync.bench.ts",
         "bench/fill-tool.bench.ts",
         "bench/pointer-moves.bench.ts",
+        "bench/ghost-rebuild.bench.ts",
         "bench/road-scale.bench.ts",
       ],
     },

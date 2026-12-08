@@ -18,6 +18,7 @@ export const BOX_Y_UNREADABLE = 1;
 export const BOX_PLAN_UNREADABLE = 2;
 export const LABEL_AT = 0;
 export const LABEL_NUMBERED = 1;
+export const LABEL_NAMED = 2;
 
 const SEGMENTS = 2;
 const INITIAL_ROWS = 64;
@@ -33,6 +34,7 @@ export function notHeld(held: number): boolean {
 
 export function placementLabel(kind: number, base: string, a: number, b: number): string {
   if (kind === LABEL_NUMBERED) return `${base} #${a}`;
+  if (kind === LABEL_NAMED) return base;
   return `${base} at stud ${a / STUD_LDU}, ${b / STUD_LDU}`;
 }
 
@@ -339,6 +341,10 @@ export class PlanRows {
 
   refOf(row: number): string {
     return this.strings.value(this.ref[row] ?? 0);
+  }
+
+  nameOf(row: number): string {
+    return this.strings.value(this.labelBase[row] ?? 0);
   }
 
   labelOf(row: number): string {

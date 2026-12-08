@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { readZip } from "@brr/storage/zip";
 
 const MODULE_FILE = "my-track-module.ldr";
 const USER_MODULE = [
@@ -67,9 +68,17 @@ async function mainSheetTexts(page: Page): Promise<ReadonlyArray<string>> {
     page.waitForEvent("download"),
     sheets.getByRole("button", { name: "Download sheet" }).click(),
   ]);
-  const bytes = await readFile(await file.path(), "utf8");
+  const bytes = await readFile(await file.path());
   await writeFile(test.info().outputPath(file.suggestedFilename()), bytes);
-  return [...bytes.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? "");
+  const zip = file.suggestedFilename().endsWith(".zip") ? await readZip(bytes) : null;
+  if (zip !== null && !zip.ok) throw new Error(`${file.suggestedFilename()} is not a readable zip`);
+  const pages =
+    zip === null
+      ? [new TextDecoder().decode(bytes)]
+      : [...zip.value.values()].map((entry) => new TextDecoder().decode(entry));
+  return pages.flatMap((svg) =>
+    [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? ""),
+  );
 }
 
 function counted(count: number, one: string, many: string): string {
@@ -99,39 +108,37 @@ async function hallOfTwoPlans(page: Page): Promise<Hall> {
   return { editor, panel };
 }
 
-test("in a hall of two plans, the parts list shows only the list built for the plan it names: switching plans hides it, with its downloads, until it's built for that plan", async ({
+test("in a hall of two plans, the parts list always shows the plan it names: switching plans shows that plan's list and downloads at once, with no list to build", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
   const select = panel.locator("> select");
   const bom = page.getByRole("region", { name: "Parts list" });
-  const shown = async () => ({
-    scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
-    placements: await bom.locator("dl").count(),
-    downloads: await bom.locator(".bom-downloads").count(),
-  });
+  const shown = async () => {
+    await expect(bom).toHaveAttribute("data-parts-list", "current");
+    return {
+      scope: (await bom.locator('label:has(input[value="plan"])').textContent())?.trim(),
+      listed: (await bom.getAttribute("data-scope")) === `plan:${await select.inputValue()}`,
+      placements: await bom.locator("dl").count(),
+      downloads: await bom.locator(".bom-downloads").count(),
+    };
+  };
   await select.selectOption({ index: 0 });
   await bom.locator('input[value="plan"]').check();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan1 = await shown();
+  const plan1 = await shown();
   await select.selectOption({ index: 1 });
   const switchedToPlan2 = await shown();
-  await bom.getByRole("button", { name: "Build parts list" }).click();
-  await expect(bom.locator("dl")).toHaveCount(1);
-  const builtForPlan2 = await shown();
   await select.selectOption({ index: 0 });
   const backToPlan1 = await shown();
 
-  expect([builtForPlan1, switchedToPlan2, builtForPlan2, backToPlan1]).toEqual([
-    { scope: "Plan (Plan 1)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 2)", placements: 0, downloads: 0 },
-    { scope: "Plan (Plan 2)", placements: 1, downloads: 1 },
-    { scope: "Plan (Plan 1)", placements: 0, downloads: 0 },
+  expect([plan1, switchedToPlan2, backToPlan1]).toEqual([
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 2)", listed: true, placements: 1, downloads: 1 },
+    { scope: "Plan (Plan 1)", listed: true, placements: 1, downloads: 1 },
   ]);
 });
 
-test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks its key lists as not made yet", async ({
+test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks it lists as not made yet", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
@@ -140,7 +147,9 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   const errors = Number(await tally.getAttribute("data-plan-errors"));
   const shown = (await tally.textContent()) ?? "";
   const texts = await mainSheetTexts(page);
-  const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
+  const notMadeYet = texts
+    .slice(texts.indexOf("Not checked yet"))
+    .filter((text) => text.startsWith("· ")).length;
   expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
@@ -188,20 +197,44 @@ for (const pointer of [
   });
 }
 
+const PARTS_LIST_STATUS = '[aria-label="Parts list"] [role="status"]';
+const FIRST_STATUS_KEY = "partsListStatusFirstSeen";
+
 test("the parts list's totals are polite status, in a region that is there before the list is built", async ({
   page,
 }) => {
+  await page.addInitScript(
+    ({ selector, key }) => {
+      const observer = new MutationObserver(() => {
+        const region = document.querySelector(selector);
+        if (region === null) return;
+        observer.disconnect();
+        Reflect.set(window, key, { region, text: region.textContent?.trim() ?? "" });
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
   const editor = await EditorPage.open(page);
   await editor.chooseMode("plan");
   const bom = page.getByRole("region", { name: "Parts list" });
   const status = bom.getByRole("status");
-  const before = (await status.allTextContents()).map((text) => text.trim());
-  await bom.getByRole("button", { name: "Build parts list" }).click();
   await expect(bom.locator("dl")).toHaveCount(1);
+  const first = await page.evaluate(
+    ({ selector, key }) => {
+      const seen: unknown = Reflect.get(window, key);
+      if (typeof seen !== "object" || seen === null) return null;
+      return {
+        before: Reflect.get(seen, "text"),
+        sameRegion: Reflect.get(seen, "region") === document.querySelector(selector),
+      };
+    },
+    { selector: PARTS_LIST_STATUS, key: FIRST_STATUS_KEY },
+  );
 
-  expect({ before, totals: await status.locator("dt").allInnerTexts() }).toEqual({
-    before: [""],
-    totals: ["Placements", "Parts (lines)", "Rebrickable", "BrickLink"],
+  expect({ first, totals: await status.locator("dt").allInnerTexts() }).toEqual({
+    first: { before: "", sameRegion: true },
+    totals: ["Placements", "Parts placed", "Parts to get", "Rebrickable file", "BrickLink file"],
   });
 });
 
@@ -233,5 +266,5 @@ test("every Print sheets layer checkbox has a target at least 24 px square: its 
     layers: sides.length,
     tooSmall: sides.filter((side) => side < MIN_TARGET_PX).length,
     toggledFromTheCorner: (await room.isChecked()) !== wasChecked,
-  }).toEqual({ layers: 11, tooSmall: 0, toggledFromTheCorner: true });
+  }).toEqual({ layers: 12, tooSmall: 0, toggledFromTheCorner: true });
 });

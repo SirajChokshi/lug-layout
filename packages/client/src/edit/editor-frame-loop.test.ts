@@ -54,9 +54,11 @@ class RecordingBackend implements ISceneBackend {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(): void {}
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -66,6 +68,7 @@ class RecordingBackend implements ISceneBackend {
   setNoteShapes(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(width: number, height: number): void {
     this.resizes.push([width, height]);
@@ -173,7 +176,7 @@ afterEach(() => {
 });
 
 describe("editor frame loop", () => {
-  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame", async () => {
+  it("renders a frame only when the backend needs one, a frame is to be timed or measured, or it is the first frame, and counts the frames it renders", async () => {
     const { loop, backend, start, settledFrame } = preparedLoop();
     const rendered: boolean[] = [];
     const counted = async (): Promise<void> => {
@@ -193,7 +196,30 @@ describe("editor frame loop", () => {
     loop.measureFrames();
     await counted();
 
-    expect(rendered).toEqual([true, false, true, true, true]);
+    expect({ rendered, renderedFrames: loop.renderedFrames() }).toEqual({
+      rendered: [true, false, true, true, true],
+      renderedFrames: 4,
+    });
+  });
+
+  it("owes a frame while the backend needs one, while a timed frame is pending, and while it waits on the GPU for one, and none once that frame is drawn and presented", async () => {
+    const { loop, backend, frame } = await pastFirstFrame();
+    const owed: boolean[] = [loop.frameOwed()];
+
+    backend.needed = true;
+    owed.push(loop.frameOwed());
+    backend.needed = false;
+    backend.holdGpu = true;
+    loop.timeNextFrame(() => {});
+    owed.push(loop.frameOwed());
+    frame();
+    await settle();
+    owed.push(loop.frameOwed());
+    backend.releaseGpu();
+    await settle();
+    owed.push(loop.frameOwed());
+
+    expect(owed).toEqual([false, true, true, true, false]);
   });
 
   it("schedules the next frame at once after a steady frame, and only after the GPU wait resolves after a timed one", async () => {
@@ -250,7 +276,7 @@ describe("editor frame loop", () => {
     expect(published.map((view) => view.coldStartMs)).toEqual([startMs + RENDER_MS + 3]);
   });
 
-  it("publishes FPS and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
+  it("publishes FPS, timed between frame starts, and the backend's frame stats on their own channel once 500 ms of frames have passed, leaving the loop's view alone", async () => {
     const { backend, published, publishedStats, start, settledFrame } = preparedLoop();
     backend.needed = true;
     start();
@@ -268,7 +294,7 @@ describe("editor frame loop", () => {
 
     const stats = publishedStats.at(-1);
     const frames = framesAfterFirst + 2;
-    const elapsedMs = (framesAfterFirst + 2) * RENDER_MS + (framesAfterFirst + 1) * 100;
+    const elapsedMs = (framesAfterFirst + 1) * (100 + RENDER_MS);
     expect({
       beforeInterval,
       fps: stats?.fps,

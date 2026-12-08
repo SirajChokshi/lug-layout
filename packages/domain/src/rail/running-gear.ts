@@ -22,7 +22,7 @@ export interface VehicleGeometry {
   readonly rearCoupler: CouplerGeometry;
 }
 
-export const VEHICLE_LIFT_START = 9;
+const VEHICLE_LIFT_START = 9;
 export const VEHICLE_POSE_FLOATS = 15;
 const RIGID_POSE_FLOATS = 3;
 const RIGID_LIFT_FLOATS = 2;
@@ -160,7 +160,7 @@ const NEWTON_ITERATIONS = 12;
 const NEWTON_TOLERANCE_LDU = 1e-10;
 const CHORD_SLOPE_FACTOR = 3;
 const HALF = 0.5;
-export const PIVOT_POINT_FLOATS = 4;
+const PIVOT_POINT_FLOATS = 4;
 
 export class RunningGearPoser {
   private readonly geometry = new Float64Array(GEOMETRY_FIELDS);
@@ -208,6 +208,8 @@ export class RunningGearPoser {
     poseStart: number,
     lengths: Float64Array,
     lengthAt: number,
+    leadArcs: Float64Array | null,
+    leadArcStart: number,
   ): void {
     const g = this.geometry;
     this.frontCouplerDistance = 0;
@@ -217,6 +219,7 @@ export class RunningGearPoser {
       const coupled = (g[COUPLED] ?? 0) === 1;
       if (k > 0 && coupled && this.aheadCoupled) this.coupleBehind(path);
       else this.pose(path);
+      if (leadArcs) leadArcs[leadArcStart + v] = this.frontCouplerDistance;
       if (poses) this.lift(path);
       this.emit(v, mirrored, pivots, pivotStart, poses, poseStart);
       const s = this.scratch;

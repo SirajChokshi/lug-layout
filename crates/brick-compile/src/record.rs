@@ -1,10 +1,10 @@
 use crate::compile::CompiledPart;
-use crate::cover::tree_order;
-use crate::flatten::StudReference;
-use crate::mesh::{ColorGroup, Mesh};
 use crate::rolling::RollingSurface;
-use crate::round::{PlacedRound, RoundShape};
+use brick_ldraw::flatten::StudReference;
+use brick_ldraw::round::{PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
+use brick_solid::cover::{tree_order, PartSolid};
+use brick_solid::mesh::{ColorGroup, Mesh};
 
 pub const RECORD_MAGIC: &[u8; 8] = b"BRRBAKE3";
 const NARROW_LIMIT: usize = 1 << 16;
@@ -157,6 +157,11 @@ fn put_indices(
 }
 
 impl BakeRecord {
+    pub fn part_solid(&self) -> Result<PartSolid, RecordError> {
+        PartSolid::from_ordered(&self.mesh, &self.tree_order, &self.rounds)
+            .ok_or(RecordError::Order)
+    }
+
     pub fn of(part: &CompiledPart, whole_bounds: [Vec3; 2]) -> Self {
         let mesh = Mesh {
             positions: part.mesh.positions.clone(),

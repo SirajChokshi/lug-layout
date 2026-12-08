@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use brick_compile::compile::stud_primitives_from_table;
-use brick_compile::wire;
 use serde_json::{json, Map, Value};
 
 use crate::session::Session;
+use crate::wire;
 
 const HEADER_LENGTH_BYTES: usize = wire::frame::HEADER_LENGTH_BYTES;
 const MAX_ROUNDS: usize = 64;

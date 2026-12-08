@@ -30,7 +30,9 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
       return Promise.reject(new LayoutRequests("recorded"));
     },
     blueBrickParts: unused,
+    thumbnail: unused,
     warmCompiler: unused,
+    cancelImports: unused,
   };
 }
 

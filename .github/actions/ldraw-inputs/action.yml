@@ -1,5 +1,5 @@
 name: LDraw inputs
-description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs that aren't pull requests save the cache.
+description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache, the runs where ci.yml's SAVE_CACHES is true.
 runs:
   using: composite
   steps:
@@ -14,11 +14,14 @@ runs:
           .cache/omr
           .cache/catalog
           .cache/third-party
-        key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json') }}
+          .cache/ldraw-starters
+        key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json', 'tools/asset-pipeline/starter-inputs.json') }}
         restore-keys: ldraw-inputs-v4-
     - shell: bash
       run: pnpm --filter @brr/asset-pipeline restore-ldraw
-    - if: ${{ github.event_name != 'pull_request' && steps.restore.outputs.cache-hit != 'true' }}
+    - shell: bash
+      run: pnpm --filter @brr/asset-pipeline starter-inputs restore
+    - if: ${{ env.SAVE_CACHES == 'true' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: |
@@ -29,4 +32,5 @@ runs:
           .cache/omr
           .cache/catalog
           .cache/third-party
+          .cache/ldraw-starters
         key: ${{ steps.restore.outputs.cache-primary-key }}

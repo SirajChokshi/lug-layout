@@ -1,5 +1,6 @@
 import { ConnectorRecords } from "@brr/catalog/connector-records";
 import {
+  BakeCache,
   BundleThenLibraryConnectors,
   IGNORE_PLACEMENT,
   importStudioFile,
@@ -35,9 +36,11 @@ import {
 import { ASSET_CACHE, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
+import type { IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
 import {
   BAKE_HELPER_REGISTRY,
+  BAKE_WRITES,
   COMPILER_LOADER,
   IMPORT_FETCH,
   LDRAW_MIRROR_FACTORY,
@@ -65,6 +68,7 @@ export type ModelImportEngineFactory = (
   helpers: ReadonlyArray<IBakeHelper>,
   shadowLibrary: IShadowLibrary | null,
   glyphs: PlanGlyphCache,
+  bakes: BakeCache,
 ) => ModelImportEngine;
 
 @injectable()
@@ -82,6 +86,7 @@ export class ImportWorkerService implements IImportWorkerService {
     @inject(MODEL_IMPORT_ENGINE_FACTORY) private readonly createEngine: ModelImportEngineFactory,
     @inject(IMPORT_FETCH) private readonly fetchUrl: FetchFunction,
     @inject(ASSET_CACHE) private readonly assetCache: IAssetCache,
+    @inject(BAKE_WRITES) private readonly bakeWrites: IHeldWrites,
   ) {}
 
   private connectorRecords(request: ImportWorkerRequest): ConnectorRecords {
@@ -195,7 +200,6 @@ export class ImportWorkerService implements IImportWorkerService {
       this.libraryListing(request.libraryFiles),
     );
     const shadow = this.shadowLibrary(request.shadowLibrary);
-    const glyphs = new PlanGlyphCache(key, this.assetCache);
     const engine = this.createEngine(
       compiler,
       mirror,
@@ -203,7 +207,8 @@ export class ImportWorkerService implements IImportWorkerService {
       records,
       helpers,
       shadow,
-      glyphs,
+      new PlanGlyphCache(key, this.assetCache),
+      new BakeCache(key, this.bakeWrites),
     );
     switch (input.kind) {
       case "ldraw":
