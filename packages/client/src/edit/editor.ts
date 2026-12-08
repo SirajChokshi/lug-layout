@@ -7605,7 +7605,7 @@ export class Editor implements IEditor, IEditedWorld {
     const withdrawn = this.liftWithdrawn;
     withdrawn.clear();
     for (const id of withheld) withdrawn.add(id);
-    for (const id of lifted.owners) withdrawn.add(id);
+    for (let i = 0; i < lifted.size; i++) withdrawn.add(lifted.ownerAt(i));
     return withdrawn;
   }
 
@@ -12947,7 +12947,11 @@ export class Editor implements IEditor, IEditedWorld {
         withheld,
       );
       if (lift.kind === "withheld") return lift;
-      if (lift.kind === "lifts") for (const model of lift.lifted.values()) lifted.add(model);
+      if (lift.kind !== "lifts") continue;
+      for (let i = 0; i < lift.lifted.size; i++) {
+        const model = lift.lifted.modelAt(i);
+        if (model) lifted.add(model);
+      }
     }
     if (lifted.size === 0) return NO_GROUP_LIFT;
     const exempt = this.groupLiftExempt;
