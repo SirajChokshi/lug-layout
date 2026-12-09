@@ -80,6 +80,7 @@ import {
   type LduRect,
   type RampPart,
   type RoadPlacement,
+  TrackGraph,
   type TrackNetworkIndex,
 } from "@brr/domain";
 import {
@@ -322,6 +323,7 @@ import { assemblyLabel } from "./assembly-labels.ts";
 import type { Placeable } from "./placeable.ts";
 import { Editor, type EditorSnapshot, type IEditor } from "./editor.ts";
 import { ANY_SELECTION, type SelectionFilter } from "./selection-filter.ts";
+import type { ITrackWorld } from "./track-world.ts";
 import type { IWorldSession, ModelFileInput, ModelImportNotice } from "./world-session.ts";
 import {
   TRACK_BLUEPRINT_PREFIX,
@@ -17184,7 +17186,10 @@ type CheckLanding = "hovered before" | "placed before" | "dragged when";
 
 async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   const importer = new GatedModelImporter();
-  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+    network: null,
+    world: null,
+  };
   const { editor, backend, container, frame } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -17192,6 +17197,7 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
     (bound) => {
       bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
       captured.network = bound.get(TRACK_NETWORK);
+      captured.world = bound.get(TRACK_WORLD);
     },
   );
   const name = "my-metal-railed-oval.mpd";
@@ -17229,11 +17235,17 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   if (landing === "hovered before") await place(item, 0, 0);
   editor.chooseItem(null);
   const network = captured.network;
-  if (!network) throw new Error("the editor has no track network");
+  const drawing = captured.world?.drawing();
+  if (!network || !drawing) throw new Error("the editor has no track network or drawing");
+  const track = drawing.playTrack();
   const poses = posesOf(editor);
   return {
+    drawn: graphShape(track.graph),
+    own: graphShape(TrackGraph.of(track.layout)),
     during,
     open: network.openEnds().length,
+    joins: network.joins(),
+    drawnOpen: track.graph.openEnds.length,
     placements: poses.length,
     where:
       landing === "hovered before" || poses.join("\n") === placed.join("\n") ? "placed" : "moved",
@@ -17241,11 +17253,16 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
 }
 
 it.each<CheckLanding>(["hovered before", "placed before", "dragged when"])(
-  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece",
+  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece, and draws the track graph the oval's layout alone builds",
   async (landing) => {
-    expect(await metalRailedOvalAfterItsCheck(landing)).toEqual({
+    const { drawn, own, ...landed } = await metalRailedOvalAfterItsCheck(landing);
+
+    expect(drawn).toEqual(own);
+    expect(landed).toEqual({
       during: "checking",
       open: 0,
+      joins: 20,
+      drawnOpen: 0,
       placements: 1,
       where: "placed",
     });
@@ -27541,6 +27558,69 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
   });
 }, 120_000);
 
+function graphShape(graph: TrackGraph) {
+  return {
+    endPartner: [...graph.endPartner],
+    openEnds: [...graph.openEnds],
+    issues: graph.issues,
+    edgePlacement: [...graph.edgePlacement],
+    edgeRoute: [...graph.edgeRoute],
+    successors: [...graph.successors],
+    switchEnd: [...graph.switchEnd],
+  };
+}
+
+it("reads the track graph from the one track network exactly as the combined layout alone builds it, every combined piece a member, with a laid 9V run joined to a user's crane yard and a user's file of 9V straights apart", async () => {
+  const captured: { network: TrackNetworkIndex | null; world: ITrackWorld | null } = {
+    network: null,
+    world: null,
+  };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    captured.network = bound.get(TRACK_NETWORK);
+    captured.world = bound.get(TRACK_WORLD);
+  });
+  const yard = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  const siding = await importUserFile(
+    editor,
+    "my-gantry-siding.ldr",
+    userRoadFile("my-gantry-siding.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 320 -8 90 0 0 1 0 1 0 -1 0 0 3021.dat",
+      "1 4 -350 -24 50 1 0 0 0 1 0 0 0 1 3004.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(yard, 0, 0);
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  trackDrawer(editor, backend)(
+    [east.xLdu, east.zLdu],
+    [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu],
+  );
+  editor.chooseItem(null);
+  await place(siding, 0, 64 * STUD);
+  const drawing = captured.world?.drawing();
+  const network = captured.network;
+  if (!drawing || !network) throw new Error("the editor has no track drawing or network");
+  const track = drawing.playTrack();
+  const own = TrackGraph.of(track.layout);
+
+  expect(graphShape(track.graph)).toEqual(graphShape(own));
+  expect({ members: network.memberCount, joins: network.joins() }).toEqual({
+    members: track.layout.count,
+    joins: track.graph.endPartner.filter((partner) => partner !== -1).length / 2,
+  });
+  expect(track.graph.openEnds.length).toBeLessThan(track.graph.endPartner.length);
+}, 120_000);
+
 it("makes each of a user's crane yard's own track pieces a whole member of the one track network, its internal joint joined and only its outer ends open, as the track tool reads them", async () => {
   const captured: { network: TrackNetworkIndex | null } = { network: null };
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -27580,6 +27660,56 @@ it("makes each of a user's crane yard's own track pieces a whole member of the o
   });
   expect(pieces).toBeGreaterThan(1);
 }, 120_000);
+
+async function layFromTheYard(cancelledDrags: number) {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  editor.chooseItem(null);
+  const placedAt = editor.dump().placements;
+  const placed = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  expect(selectAt(editor, backend, placed.x, placed.z)?.item).toBe(file);
+  for (let drag = 0; drag < cancelledDrags; drag++) {
+    backend.aim(placed.x, placed.z);
+    editor.pointerMove(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(placed.x + 4 * STUD, placed.z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+  }
+  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  if (!east) throw new Error("my-wagon-in-a-crane-yard.ldr has no open end facing east");
+  trackDrawer(editor, backend)(
+    [east.xLdu, east.zLdu],
+    [east.xLdu + 3 * ONE_STRAIGHT_LDU, east.zLdu],
+  );
+  editor.chooseItem(null);
+  const { joins, openEnds, pieces } = groupOutcome(editor);
+  return { joins, openEnds, pieces, laid: editor.dump().laidTrack.length };
+}
+
+it("lays track from a user's crane yard's own east end after a drag of the yard is cancelled exactly as without the drag, the yard's pieces still in the one track network the track tool reads", async () => {
+  const withoutDrag = await layFromTheYard(0);
+  const afterCancelledDrag = await layFromTheYard(1);
+
+  expect(afterCancelledDrag).toEqual(withoutDrag);
+  expect(withoutDrag).toMatchObject({ laid: 3, openEnds: 2 });
+}, 240_000);
 
 it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
@@ -38912,6 +39042,58 @@ describe("track read from a part's own geometry at import", () => {
         }),
       ]);
     }
+  }, 240_000);
+
+  it("joins a user's own run of 9V straights, two of them its own part, placed while its studs are still being checked, exactly as laid track joins, and the plan lists only the run's two outer ends once the studs land", async () => {
+    const name = "my-straight-run.mpd";
+    const bytes = userPartFile(
+      name,
+      [
+        "1 16 -320 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+        "1 16 320 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      ],
+      [{ name: "my-straight.dat", lines: nineVoltStraightBody() }],
+    );
+    let importer: StudsLandLaterImporter | null = null;
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        importer = new StudsLandLaterImporter(
+          new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)),
+        );
+        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      },
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const planId = plans.createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: -2,
+      originChunkZ: -2,
+    });
+    expect(await editor.importModelFile({ name, bytes })).toBe(true);
+    const item = editor.snapshot().modelImport?.item ?? "";
+    await placer(editor, backend)(item, ...MODEL_AT);
+    const placedWhileChecking = editor.snapshot().studChecks;
+    (importer as StudsLandLaterImporter | null)?.release();
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+    const openEnds = plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "trackOpenEnd")
+      .map((issue) => issue.message);
+    const { pieces, derived, joins } = modelTrackState(editor);
+
+    expect({ placedWhileChecking, pieces, derived, joins, openEnds }).toEqual({
+      placedWhileChecking: 1,
+      pieces: 3,
+      derived: 2,
+      joins: 2,
+      openEnds: [expect.stringMatching(/^Open end at /u), expect.stringMatching(/^Open end at /u)],
+    });
   }, 240_000);
 
   it("derives the library switch 2859c00 and a user's own 9V straight at import, both in system 74746 with unverified connectors, and drawn 9V track joins each exactly", async () => {

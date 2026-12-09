@@ -47,8 +47,8 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    AuthoredIdentification, BakePhases, Cover, Failure, InlineOutcome, InlinePair, Lattice,
+    LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
     GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -1113,7 +1113,7 @@ fn index_range(indices: &[usize], out: &mut Vec<u32>) -> Result<Range, String> {
     Ok((start, indices.len()))
 }
 
-fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleHeader>, String> {
+fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<Vehicle<Range>>, String> {
     let mut members = Vec::new();
     let mut bogie_instances = Vec::new();
     let mut headers = Vec::with_capacity(vehicles.len());
@@ -1122,15 +1122,9 @@ fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleH
         let bogies = vehicle
             .bogies
             .iter()
-            .map(|bogie| {
-                Ok(BogieHeader {
-                    instances: index_range(&bogie.instances, &mut bogie_instances)?,
-                    pivot: bogie.pivot,
-                    axles: bogie.axles.clone(),
-                })
-            })
+            .map(|bogie| index_range(&bogie.instances, &mut bogie_instances))
             .collect::<Result<Vec<_>, String>>()?;
-        headers.push(VehicleHeader::new(vehicle, members_range, bogies));
+        headers.push(vehicle.with_instances(members_range, bogies));
     }
     body.blob(wire::blob::VEHICLE_BODY, &members);
     body.blob(wire::blob::BOGIE_INSTANCES, &bogie_instances);
