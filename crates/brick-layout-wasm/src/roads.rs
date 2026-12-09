@@ -682,3 +682,133 @@ impl State {
 pub fn road_key(low: u32, high: u32) -> u64 {
     key(low, high)
 }
+
+#[cfg(test)]
+mod tests {
+    use lug_engine::roads::NO_STUD;
+
+    use super::{RoadPose, OCCUPIED_SHIFT};
+    use crate::state::tests::bytes_allocated_by;
+    use crate::state::State;
+
+    const PLATE_CELLS: usize = 32;
+    const PLATE_HALF: i32 = 320;
+    const ROAD: u32 = 1;
+    const SIDEWALK_COLUMNS: usize = 6;
+    const REPEATS: usize = 40;
+
+    fn surface_words(sidewalk: bool) -> Vec<u32> {
+        let mut words = Vec::new();
+        for _row in 0..PLATE_CELLS {
+            for column in 0..PLATE_CELLS {
+                let studded = sidewalk
+                    && !(SIDEWALK_COLUMNS..PLATE_CELLS - SIDEWALK_COLUMNS).contains(&column);
+                words.extend_from_slice(&[
+                    0,
+                    if studded { 0 } else { NO_STUD as u32 },
+                    (u32::from(!studded) * ROAD) | (1 << OCCUPIED_SHIFT),
+                ]);
+            }
+        }
+        words
+    }
+
+    fn stage_words(state: &mut State, words: &[u32]) {
+        state.words(words.len());
+        state.words[..words.len()].copy_from_slice(words);
+    }
+
+    fn stage_floats(state: &mut State, floats: &[f64]) {
+        state.floats(floats.len());
+        state.floats[..floats.len()].copy_from_slice(floats);
+    }
+
+    fn place(state: &mut State, world: u32, id: i32, body: u64, at: [i32; 2], half: f64) {
+        let (x, z) = (f64::from(at[0]), f64::from(at[1]));
+        stage_floats(state, &[x - half, x + half, z - half, z + half]);
+        let pose = RoadPose {
+            x: at[0],
+            z: at[1],
+            y: 0,
+            rot: 0,
+        };
+        assert_eq!(state.roads_place(world, id, body, &pose), 0);
+    }
+
+    fn ask_everything(state: &mut State, world: u32, view: u32) {
+        for &(x, z, rot) in &[(0, 960, 0), (1280, 0, 1), (660, 660, 2), (-640, 20, 3)] {
+            let pose = RoadPose { x, z, y: 0, rot };
+            assert!(state.roads_snaps(world, view, 1, 0, 1, [x, z], 4, [0, 0]) >= 0);
+            assert!(state.roads_snaps(world, view, 2, rot, -1, [x, z], 1, [1, 0]) >= 0);
+            assert_eq!(state.roads_fit(world, view, 2, &pose), 0);
+            assert!(state.roads_clean(world, view, 1, &pose, false) >= 0);
+            assert!(state.roads_clean(world, view, 2, &pose, true) >= 0);
+            assert!(state.roads_overlap(world, view, 1, &pose, u32::MAX) >= 0);
+            assert!(state.roads_describe(world, view, 2, &pose, true) >= 0);
+            assert!(state.roads_resting(world, x, z, 0) >= 0);
+        }
+        stage_words(state, &[21, 0, 400, 400, 0, 21, 0, 0, 0, 1, 0, 0, 1, 1, 0]);
+        assert!(state.roads_lift(world, 20, [380, 380], 0, [2, 3]) > 0);
+    }
+
+    #[test]
+    fn answers_road_snaps_fits_meetings_resting_heights_and_lift_cover_allocating_nothing_once_warm(
+    ) {
+        let mut state = State::new(None);
+        let world = state.roads_new() as u32;
+        let road_plate = surface_words(false);
+        stage_words(&mut state, &road_plate);
+        assert_eq!(
+            state.roads_surface(1, [-PLATE_HALF, -PLATE_HALF], PLATE_CELLS, PLATE_CELLS),
+            0
+        );
+        let sidewalked = surface_words(true);
+        stage_words(&mut state, &sidewalked);
+        assert_eq!(
+            state.roads_surface(2, [-PLATE_HALF, -PLATE_HALF], PLATE_CELLS, PLATE_CELLS),
+            0
+        );
+        for (id, surface, at) in [(1, 1, [0, 0]), (2, 2, [640, 0]), (3, 1, [0, 640])] {
+            let pose = RoadPose {
+                x: at[0],
+                z: at[1],
+                y: 0,
+                rot: 0,
+            };
+            assert_eq!(state.roads_add(world, id, surface, &pose), 0);
+        }
+        let half = f64::from(PLATE_HALF);
+        stage_floats(&mut state, &[-half, -half, half, half, 8.0]);
+        assert_eq!(state.roads_body(world, 10, 1, true), 0);
+        stage_floats(&mut state, &[-40.0, -40.0, 40.0, 40.0, 96.0]);
+        assert_eq!(state.roads_body(world, 11, 1, false), 0);
+        for (id, at) in [(1, [0, 0]), (2, [640, 0]), (3, [0, 640])] {
+            place(&mut state, world, id, 10, at, half);
+        }
+        place(&mut state, world, 4, 11, [400, 400], 40.0);
+        let held: Vec<u32> = (0..4u32)
+            .flat_map(|x| (0..4u32).flat_map(move |z| [x, z, 0, 24]))
+            .collect();
+        stage_words(&mut state, &held);
+        assert_eq!(state.roads_cells(world, 20, 16), 0);
+        stage_words(
+            &mut state,
+            &[0, 0, 0, 8, 1, 0, 0, 8, 0, 1, 0, 8, 1, 1, 0, 8],
+        );
+        assert_eq!(state.roads_cells(world, 21, 4), 0);
+        stage_words(&mut state, &[2]);
+        let moved = state.roads_view(world, 1, 1280.0);
+        assert!(moved > 0);
+        for _ in 0..REPEATS {
+            ask_everything(&mut state, world, 0);
+            ask_everything(&mut state, world, moved as u32);
+        }
+        let ((), bytes) = bytes_allocated_by(|| {
+            for _ in 0..REPEATS {
+                ask_everything(&mut state, world, 0);
+                ask_everything(&mut state, world, moved as u32);
+            }
+        });
+        assert_eq!(bytes, 0);
+    }
+}

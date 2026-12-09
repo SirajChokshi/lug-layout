@@ -330,3 +330,103 @@ impl FitSource for Nearby<'_> {
             .describe(candidate, surroundings, into)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CellExtent, RoadIndex, BUCKET_LDU};
+
+    const PLATE_SPAN: f64 = 640.0;
+    const STUD: f64 = 20.0;
+    const SITE_MARGIN: f64 = 12.0 * PLATE_SPAN;
+    const QUERY_STEP: f64 = 7.0 * STUD;
+
+    fn extent(x: f64, z: f64, width: f64, depth: f64) -> CellExtent {
+        CellExtent {
+            min_x: x,
+            max_x: x + width,
+            min_z: z,
+            max_z: z + depth,
+        }
+    }
+
+    fn overlaps(extent: &CellExtent, query: &CellExtent) -> bool {
+        extent.min_x <= query.max_x
+            && extent.max_x >= query.min_x
+            && extent.min_z <= query.max_z
+            && extent.max_z >= query.min_z
+    }
+
+    #[test]
+    fn finds_every_placement_a_query_overlaps_as_a_scan_does_at_the_origin_negative_and_at_the_far_corners_of_its_reach(
+    ) {
+        let reach = f64::from(1 << 20) * BUCKET_LDU;
+        let sites = [
+            (0.0, 0.0),
+            (
+                -38.0 * PLATE_SPAN - 7.0 * STUD,
+                -5.0 * PLATE_SPAN - 13.0 * STUD,
+            ),
+            (reach - SITE_MARGIN, reach - SITE_MARGIN),
+            (-reach + SITE_MARGIN, -reach + SITE_MARGIN),
+            (reach - SITE_MARGIN, -reach + SITE_MARGIN),
+        ];
+        let mut extents = Vec::new();
+        for &(x, z) in &sites {
+            extents.push(extent(
+                x - 3.0 * STUD,
+                z - 7.0 * STUD,
+                3.0 * PLATE_SPAN + 7.0 * STUD,
+                2.0 * PLATE_SPAN,
+            ));
+            for k in 0..9 {
+                let (column, row) = (f64::from(k % 3), f64::from(k / 3));
+                extents.push(extent(
+                    x + 5.0 * PLATE_SPAN + column * PLATE_SPAN,
+                    z + row * PLATE_SPAN,
+                    PLATE_SPAN,
+                    PLATE_SPAN,
+                ));
+            }
+        }
+        let index = RoadIndex::of(&extents);
+        let mut near = Vec::new();
+        let mut sites_over_road = 0;
+        for &(x, z) in &sites {
+            let mut over_road = false;
+            let mut qx = x - 3.0 * PLATE_SPAN;
+            while qx <= x + 9.0 * PLATE_SPAN {
+                let mut qz = z - 3.0 * PLATE_SPAN;
+                while qz <= z + 6.0 * PLATE_SPAN {
+                    for side in [0.0, 3.0 * STUD] {
+                        let query = extent(qx, qz, side, side);
+                        index.near(
+                            query.min_x,
+                            query.max_x,
+                            query.min_z,
+                            query.max_z,
+                            &mut near,
+                        );
+                        let mut found: Vec<u32> = near
+                            .iter()
+                            .copied()
+                            .filter(|&p| overlaps(&extents[p as usize], &query))
+                            .collect();
+                        found.sort_unstable();
+                        found.dedup();
+                        let scanned: Vec<u32> = (0..extents.len() as u32)
+                            .filter(|&p| overlaps(&extents[p as usize], &query))
+                            .collect();
+                        over_road |= !scanned.is_empty();
+                        assert_eq!(found, scanned, "query at {qx}, {qz} side {side}");
+                    }
+                    qz += QUERY_STEP;
+                }
+                qx += QUERY_STEP;
+            }
+            if over_road {
+                sites_over_road += 1;
+            }
+        }
+        assert_eq!(sites_over_road, sites.len());
+    }
+}

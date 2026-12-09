@@ -34,6 +34,7 @@ struct Candidate {
     distance: f64,
     turn: u32,
     y_ldu: i32,
+    order: u32,
 }
 
 #[derive(Default)]
@@ -89,7 +90,7 @@ fn ranked(a: &Candidate, b: &Candidate) -> Ordering {
     } else if better(b, a) {
         Ordering::Greater
     } else {
-        Ordering::Equal
+        a.order.cmp(&b.order)
     }
 }
 
@@ -222,7 +223,7 @@ pub(crate) fn road_snaps_near(
             )?;
         }
     }
-    scratch.candidates.sort_by(ranked);
+    scratch.candidates.sort_unstable_by(ranked);
     for c in 0..scratch.candidates.len() {
         let candidate = scratch.candidates[c];
         let snap = candidate.snap;
@@ -305,6 +306,7 @@ fn consider(
         distance: plane_hypot(cursor_x - x, cursor_z - z),
         turn: turned.turn,
         y_ldu,
+        order: scratch.candidates.len() as u32,
     });
     Ok(())
 }

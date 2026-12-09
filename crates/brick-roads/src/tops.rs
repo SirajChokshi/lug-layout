@@ -297,3 +297,158 @@ pub struct CellVolumes {
     pub bottom_ldu: Vec<i32>,
     pub top_ldu: Vec<i32>,
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::{top_in_sixteenths, PlacedPose, PlacedTops, TopBox, TopsBody};
+    use crate::meeting::Surroundings;
+    use crate::surface::{cos_of, sin_of};
+
+    struct Random(u64);
+
+    impl Random {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, n: u64) -> i64 {
+            (self.next() % n) as i64
+        }
+    }
+
+    struct Model {
+        id: i32,
+        boxes: Vec<TopBox>,
+        road: bool,
+        x: i32,
+        z: i32,
+        y_plates: i32,
+        rot: u8,
+    }
+
+    fn posed(model: &Model, b: &TopBox) -> [f64; 4] {
+        let (cos, sin) = (cos_of(model.rot) as f64, sin_of(model.rot) as f64);
+        let (x, z) = (f64::from(model.x), f64::from(model.z));
+        let ax = x + cos * b.min_x + sin * b.min_z;
+        let az = z - sin * b.min_x + cos * b.min_z;
+        let bx = x + cos * b.max_x + sin * b.max_z;
+        let bz = z - sin * b.max_x + cos * b.max_z;
+        [ax.min(bx), ax.max(bx), az.min(bz), az.max(bz)]
+    }
+
+    fn scanned_top(model: &Model, x: f64, z: f64) -> f64 {
+        model
+            .boxes
+            .iter()
+            .filter(|b| {
+                let [min_x, max_x, min_z, max_z] = posed(model, b);
+                x >= min_x && x <= max_x && z >= min_z && z <= max_z
+            })
+            .map(|b| f64::from(model.y_plates) * 8.0 + b.rest_top)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    fn models(random: &mut Random) -> Vec<Model> {
+        (0..12)
+            .map(|id| {
+                let boxes = (0..1 + random.below(5))
+                    .map(|_| {
+                        let min_x =
+                            (random.below(16) - 8) as f64 * 10.0 + 0.5 * random.below(2) as f64;
+                        let min_z = (random.below(16) - 8) as f64 * 10.0;
+                        TopBox {
+                            min_x,
+                            min_z,
+                            max_x: min_x + (1 + random.below(6)) as f64 * 10.0,
+                            max_z: min_z + (1 + random.below(6)) as f64 * 10.0,
+                            rest_top: (random.below(9) * 4) as f64 + 0.25 * random.below(2) as f64,
+                        }
+                    })
+                    .collect();
+                Model {
+                    id,
+                    boxes,
+                    road: random.below(4) == 0,
+                    x: (random.below(12) - 6) as i32 * 20,
+                    z: (random.below(12) - 6) as i32 * 20,
+                    y_plates: random.below(3) as i32,
+                    rot: random.below(4) as u8,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rests_and_finds_what_stands_beside_a_road_cell_exactly_as_a_scan_of_every_posed_part_box_does_at_every_turn(
+    ) {
+        let mut random = Random(0x70_95);
+        for _ in 0..20 {
+            let layout = models(&mut random);
+            let mut tops = PlacedTops::default();
+            for model in &layout {
+                let body = Rc::new(TopsBody::new(model.boxes.clone(), model.road).unwrap());
+                let rects: Vec<[f64; 4]> = model.boxes.iter().map(|b| posed(model, b)).collect();
+                let pose = PlacedPose {
+                    x: model.x,
+                    z: model.z,
+                    y_plates: model.y_plates,
+                    rot: model.rot,
+                    min_x: rects.iter().map(|r| r[0]).fold(f64::INFINITY, f64::min),
+                    max_x: rects.iter().map(|r| r[1]).fold(f64::NEG_INFINITY, f64::max),
+                    min_z: rects.iter().map(|r| r[2]).fold(f64::INFINITY, f64::min),
+                    max_z: rects.iter().map(|r| r[3]).fold(f64::NEG_INFINITY, f64::max),
+                };
+                tops.place(model.id, body, &pose);
+            }
+            for cell_x in -10..10 {
+                for cell_z in -10..10 {
+                    let (x, z) = (cell_x * 20, cell_z * 20);
+                    let top = layout
+                        .iter()
+                        .map(|model| scanned_top(model, f64::from(x), f64::from(z)))
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    let expected = if top.is_finite() {
+                        (top / 8.0).floor().max(0.0) as i32
+                    } else {
+                        0
+                    };
+                    assert_eq!(
+                        tops.resting_y_plates(x, z, 0),
+                        expected,
+                        "resting at {x}, {z}"
+                    );
+                    let (centre_x, centre_z) = (f64::from(x) + 10.0, f64::from(z) + 10.0);
+                    let (from_x, from_z) = (centre_x + 20.0, centre_z);
+                    let mut beside: Option<(i32, f64)> = None;
+                    for model in layout.iter().filter(|model| !model.road) {
+                        let at = scanned_top(model, centre_x, centre_z);
+                        let highest = beside.map_or(f64::NEG_INFINITY, |(_, top)| top);
+                        if at <= highest || scanned_top(model, from_x, from_z).is_finite() {
+                            continue;
+                        }
+                        beside = Some((model.id, at));
+                    }
+                    assert_eq!(
+                        tops.beside_at(cell_x, cell_z, cell_x + 1, cell_z),
+                        beside.map(|(id, top)| (id, top_in_sixteenths(top))),
+                        "beside {cell_x}, {cell_z}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn identifies_a_top_to_whole_sixteenths_only_within_the_identification_limit() {
+        assert_eq!(top_in_sixteenths(8.0), 128.0);
+        assert_eq!(top_in_sixteenths(8.0 + 0.0004), 128.0);
+        assert_eq!(top_in_sixteenths(8.0 - 0.0004), 128.0);
+        assert_eq!(top_in_sixteenths(-0.5 / 16.0), -0.5);
+        assert_eq!(top_in_sixteenths(8.01), 8.01 * 16.0);
+    }
+}

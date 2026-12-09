@@ -272,3 +272,70 @@ impl LiftCover {
         held.solid || self.mask[(j * width + i) as usize]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{shape_of, LiftCover, LiftVerdict};
+    use crate::tops::CellVolumes;
+
+    fn cells(at: &[(i32, i32)], bottom: i32, top: i32) -> CellVolumes {
+        CellVolumes {
+            cell_x: at.iter().map(|&(x, _)| x).collect(),
+            cell_z: at.iter().map(|&(_, z)| z).collect(),
+            bottom_ldu: vec![bottom; at.len()],
+            top_ldu: vec![top; at.len()],
+        }
+    }
+
+    fn square(side: i32) -> Vec<(i32, i32)> {
+        (0..side)
+            .flat_map(|x| (0..side).map(move |z| (x, z)))
+            .collect()
+    }
+
+    fn verdict(held: &CellVolumes, placed: &CellVolumes, offset: (i64, i64)) -> LiftVerdict {
+        let mut cover = LiftCover::default();
+        cover.cover_with(held, &shape_of(held), 0, 0, 0);
+        let footprint = cover.add_footprint(placed, &shape_of(placed), 0, 0, 0);
+        cover.verdict(footprint, offset.0, offset.1)
+    }
+
+    #[test]
+    fn covers_a_plate_whose_cells_all_lie_under_the_held_models_lowest_cells_and_exposes_one_it_only_partly_covers(
+    ) {
+        let held = cells(&square(4), 0, 24);
+        let plate = cells(&square(2), 0, 8);
+        assert_eq!(verdict(&held, &plate, (0, 0)), LiftVerdict::Covered);
+        assert_eq!(verdict(&held, &plate, (-2, -2)), LiftVerdict::Covered);
+        assert_eq!(verdict(&held, &plate, (1, 0)), LiftVerdict::Exposed);
+        assert_eq!(verdict(&held, &plate, (-3, 0)), LiftVerdict::Exposed);
+        assert_eq!(verdict(&held, &plate, (2, 0)), LiftVerdict::Apart);
+    }
+
+    #[test]
+    fn reads_only_the_held_models_lowest_cells_so_a_plate_under_its_raised_wing_is_exposed() {
+        let mut wing = square(4);
+        wing.retain(|&(x, _)| x < 2);
+        let mut held = cells(&wing, 0, 24);
+        let raised: Vec<(i32, i32)> = square(4).into_iter().filter(|&(x, _)| x >= 2).collect();
+        held.cell_x.extend(raised.iter().map(|&(x, _)| x));
+        held.cell_z.extend(raised.iter().map(|&(_, z)| z));
+        held.bottom_ldu.extend(std::iter::repeat_n(8, raised.len()));
+        held.top_ldu.extend(std::iter::repeat_n(24, raised.len()));
+        let plate = cells(&square(2), 0, 8);
+        assert_eq!(verdict(&held, &plate, (0, 0)), LiftVerdict::Covered);
+        assert_eq!(verdict(&held, &plate, (1, 0)), LiftVerdict::Exposed);
+        assert_eq!(verdict(&held, &plate, (2, 0)), LiftVerdict::Apart);
+    }
+
+    #[test]
+    fn judges_an_ell_shaped_footprint_by_its_own_cells_not_its_bounds() {
+        let held = cells(&square(2), 0, 24);
+        let ell = cells(&[(0, 0), (1, 0), (0, 1)], 0, 8);
+        assert_eq!(verdict(&held, &ell, (0, 0)), LiftVerdict::Covered);
+        let corner = cells(&[(1, 1)], 0, 8);
+        let mut notch = cells(&square(3), 0, 24);
+        notch.top_ldu[4] = 0;
+        assert_eq!(verdict(&notch, &corner, (0, 0)), LiftVerdict::Apart);
+    }
+}

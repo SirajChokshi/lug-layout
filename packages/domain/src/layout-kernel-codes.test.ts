@@ -192,3 +192,19 @@ test("an error code the TypeScript mirror names after a layout module error code
     }),
   ).toEqual([]);
 });
+
+test("the road world's refusals take the −140 decade, each pinned to its value", () => {
+  expect(
+    Object.fromEntries(
+      errors.filter(({ file }) => file === "roads.rs").map(({ name, value }) => [name, value]),
+    ),
+  ).toEqual({
+    UNKNOWN_ROADS: -140,
+    UNKNOWN_ROAD_SURFACE: -141,
+    UNKNOWN_ROAD_BODY: -142,
+    UNKNOWN_ROAD_VIEW: -143,
+    UNKNOWN_ROAD_PLACEMENT: -144,
+    BAD_ROAD_STAGING: -145,
+    BAD_ROAD_POSE: -146,
+  });
+});

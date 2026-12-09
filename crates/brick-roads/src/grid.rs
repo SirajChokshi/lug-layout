@@ -461,3 +461,70 @@ impl CellGrid {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{CellGrid, Cursor, BLOCK_SIZE};
+
+    const TOP: i64 = 128;
+    const PHASE: u16 = 0;
+    const STUD: i64 = 0;
+    const ROAD: u8 = 1;
+
+    fn owners_at(grid: &CellGrid, cell_x: i32, cell_z: i32) -> Vec<i32> {
+        let mut cursor = Cursor::default();
+        let mut owners = Vec::new();
+        let mut found = cursor.seek(grid, cell_x, cell_z, TOP, PHASE);
+        while found {
+            owners.push(cursor.owner(grid));
+            found = cursor.advance(grid);
+        }
+        owners
+    }
+
+    fn claimed(owners: &[i32]) -> CellGrid {
+        let mut grid = CellGrid::default();
+        for &owner in owners {
+            grid.claim(3, 5, owner, TOP, PHASE, STUD, ROAD);
+        }
+        grid
+    }
+
+    #[test]
+    fn keeps_a_cells_remaining_claims_in_the_order_a_grid_given_only_those_claims_holds_them() {
+        let owners = [0, 1, 2, 3, 4];
+        for gone in owners {
+            let mut grid = claimed(&owners);
+            assert!(grid.unclaim(3, 5, gone));
+            let left: Vec<i32> = owners
+                .iter()
+                .copied()
+                .filter(|&owner| owner != gone)
+                .collect();
+            assert_eq!(owners_at(&grid, 3, 5), owners_at(&claimed(&left), 3, 5));
+        }
+    }
+
+    #[test]
+    fn shows_a_cursor_nothing_on_a_block_whose_last_claim_went_even_once_its_slot_holds_claims_elsewhere(
+    ) {
+        let mut grid = CellGrid::default();
+        grid.claim(3, 5, 0, TOP, PHASE, STUD, ROAD);
+        grid.claim(3 + BLOCK_SIZE, 5, 1, TOP, PHASE, STUD, ROAD);
+        let mut cursor = Cursor::default();
+        assert!(cursor.seek(&grid, 3, 5, TOP, PHASE));
+        assert!(grid.unclaim(3 + BLOCK_SIZE, 5, 1));
+        assert!(grid.unclaim(3, 5, 0));
+        grid.claim(3 + 4 * BLOCK_SIZE, 5, 2, TOP, PHASE, STUD, ROAD);
+        assert!(!cursor.seek(&grid, 3, 5, TOP, PHASE));
+        assert_eq!(owners_at(&grid, 3 + 4 * BLOCK_SIZE, 5), vec![2]);
+    }
+
+    #[test]
+    fn refuses_to_unclaim_what_an_owner_never_claimed() {
+        let mut grid = claimed(&[0]);
+        assert!(!grid.unclaim(3, 5, 1));
+        assert!(!grid.unclaim(4, 5, 0));
+        assert_eq!(owners_at(&grid, 3, 5), vec![0]);
+    }
+}
