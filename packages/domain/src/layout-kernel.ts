@@ -2136,7 +2136,10 @@ export class LayoutKernel {
   }
 
   private volumes(status: number): number {
-    if (status >= 0) return status;
+    return status >= 0 ? status : this.volumesFailure(status);
+  }
+
+  private volumesFailure(status: number): number {
     const detail = this.rows(2);
     switch (status) {
       case VOLUMES_UNKNOWN_WORLD:
