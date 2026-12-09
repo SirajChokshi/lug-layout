@@ -350,19 +350,8 @@ export class PlacementQuery<Group> {
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
-    const { model, volumes, boxes, technic, studs } = subject.connected;
     return this.withoutWithheld(subject, () =>
-      this.search.begin(
-        model,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        this.pick,
-        RESTS_ON_TABLE_Y_PLATES,
-        null,
-        out,
-      ),
+      this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
     );
   }
 
@@ -518,17 +507,7 @@ export class PlacementQuery<Group> {
     const startedMs = performance.now();
     const moved = this.show(subject, stage, this.choice);
     if (moved && !moved.accepted && !this.shownShapesWait) {
-      const { model, volumes, boxes, technic, studs } = subject.connected;
-      this.search.check(
-        model,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        this.pick,
-        RESTS_ON_TABLE_Y_PLATES,
-        this.atPick,
-      );
+      this.search.check(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, this.atPick);
       this.show(subject, stage, this.atPick);
     }
     if (this.shown) this.host.showGhost(this.shown.pose);

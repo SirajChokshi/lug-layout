@@ -2,18 +2,29 @@ import type {
   CellVolumes,
   LatticePose,
   LayoutKernel,
+  MateReport,
   NearFootprints,
   OverlapHit,
   OwnerFilter,
   OwnerSkip,
-  PairExcuse,
   PartOverlaps,
   PlacedPartIndex,
   PlacedPartVisitor,
+  SnapMating,
+  TechnicSet,
 } from "@brr/domain";
+import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
-import { KernelBodyIndex } from "./kernel-body-index.ts";
+import type { PartBoxes } from "./part-boxes.ts";
 import type { PosedCells } from "./posed-cells.ts";
+import type { StudSolids } from "./stud-solids.ts";
+
+export interface SearchBody {
+  readonly volumes: CellVolumes;
+  readonly boxes: PartBoxes;
+  readonly technic: TechnicSet;
+  readonly studs: StudSolids;
+}
 
 export interface HeldCells {
   readonly local: CellVolumes;
@@ -23,28 +34,15 @@ export interface HeldCells {
 
 export type TableCellCovered = (cellX: number, cellZ: number) => boolean;
 
-export interface ZoneCovers {
-  covers(owner: number, cellX: number, cellZ: number): boolean;
-  exempts(owner: number, cellX: number, cellZ: number, heldCell: number): boolean;
-  coverRects(): Int32Array;
-  defer(owner: number, cellX: number, cellZ: number, heldCell: number): void;
-}
-
-export interface BodyExemptions {
-  readonly moving: number;
-  readonly withheld: ReadonlySet<number>;
-  readonly zones: ZoneCovers;
-}
-
 export interface IBodyIndex {
-  add(placement: number, local: CellVolumes, pose: LatticePose): void;
+  add(placement: number, body: SearchBody, pose: LatticePose, item: string): void;
   remove(placement: number): void;
   clear(): void;
-  firstOverlapFrom(held: HeldCells, exempt: BodyExemptions, out: OverlapHit): number;
+  withhold(placements: ReadonlySet<number>): void;
   firstOverlapAtHints(
     held: HeldCells,
     hints: ArrayLike<number>,
-    exempt: BodyExemptions,
+    moving: number,
     out: OverlapHit,
   ): number;
   firstOverlapAt(
@@ -52,27 +50,20 @@ export interface IBodyIndex {
     cellX: number,
     cellZ: number,
     heldCell: number,
-    ignore: OwnerFilter,
+    moving: number,
     out: OverlapHit,
   ): boolean;
-  firstUnexcusedOverlap(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
+  collectZones(report: MateReport, body: SearchBody, pose: LatticePose): number;
+  clearZones(): void;
+  firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number;
+  nameBlocker(
+    body: SearchBody,
+    pose: LatticePose,
     heldCell: number,
-    owner: number,
-    excuse: PairExcuse,
+    moving: number,
     out: OverlapHit,
-  ): boolean;
-  firstUnexcusedOverlapExcept(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    excuse: PairExcuse,
-    out: OverlapHit,
-  ): boolean;
+  ): void;
+  pushesIn(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): boolean;
   restingOn(held: HeldCells, moving: number): number[];
   restingOnInto(held: HeldCells, moving: number, out: number[]): number;
   standsOnTable(
@@ -188,35 +179,21 @@ export class PartlyPosedHeld implements HeldCells {
   }
 }
 
-export class LiveExemptions implements BodyExemptions {
-  constructor(
-    private readonly movingOf: () => number,
-    private readonly withheldOf: () => ReadonlySet<number>,
-    readonly zones: ZoneCovers,
-  ) {}
-
-  get moving(): number {
-    return this.movingOf();
-  }
-
-  get withheld(): ReadonlySet<number> {
-    return this.withheldOf();
-  }
-}
-
 export class BodyIndex implements IBodyIndex {
   private installed: KernelBodyIndex | null = null;
 
+  constructor(private readonly mating: SnapMating) {}
+
   useKernel(kernel: LayoutKernel): void {
-    this.installed = new KernelBodyIndex(kernel);
+    this.installed = new KernelBodyIndex(kernel, this.mating);
   }
 
   private get inner(): KernelBodyIndex {
     return this.installed ?? layoutEngineMissing();
   }
 
-  add(placement: number, local: CellVolumes, pose: LatticePose): void {
-    this.inner.add(placement, local, pose);
+  add(placement: number, body: SearchBody, pose: LatticePose, item: string): void {
+    this.inner.add(placement, body, pose, item);
   }
 
   remove(placement: number): void {
@@ -227,17 +204,17 @@ export class BodyIndex implements IBodyIndex {
     this.installed?.clear();
   }
 
-  firstOverlapFrom(held: HeldCells, exempt: BodyExemptions, out: OverlapHit): number {
-    return this.inner.firstOverlapFrom(held, exempt, out);
+  withhold(placements: ReadonlySet<number>): void {
+    this.inner.withhold(placements);
   }
 
   firstOverlapAtHints(
     held: HeldCells,
     hints: ArrayLike<number>,
-    exempt: BodyExemptions,
+    moving: number,
     out: OverlapHit,
   ): number {
-    return this.inner.firstOverlapAtHints(held, hints, exempt, out);
+    return this.inner.firstOverlapAtHints(held, hints, moving, out);
   }
 
   firstOverlapAt(
@@ -245,42 +222,36 @@ export class BodyIndex implements IBodyIndex {
     cellX: number,
     cellZ: number,
     heldCell: number,
-    ignore: OwnerFilter,
+    moving: number,
     out: OverlapHit,
   ): boolean {
-    return this.inner.firstOverlapAt(held, cellX, cellZ, heldCell, ignore, out);
+    return this.inner.firstOverlapAt(held, cellX, cellZ, heldCell, moving, out);
   }
 
-  firstUnexcusedOverlap(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    owner: number,
-    excuse: PairExcuse,
-    out: OverlapHit,
-  ): boolean {
-    return this.inner.firstUnexcusedOverlap(held, cellX, cellZ, heldCell, owner, excuse, out);
+  collectZones(report: MateReport, body: SearchBody, pose: LatticePose): number {
+    return this.inner.collectZones(report, body, pose);
   }
 
-  firstUnexcusedOverlapExcept(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
+  clearZones(): void {
+    this.inner.clearZones();
+  }
+
+  firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number {
+    return this.inner.firstZonedOverlap(body, pose, moving, out);
+  }
+
+  nameBlocker(
+    body: SearchBody,
+    pose: LatticePose,
     heldCell: number,
-    ignore: OwnerFilter,
-    excuse: PairExcuse,
+    moving: number,
     out: OverlapHit,
-  ): boolean {
-    return this.inner.firstUnexcusedOverlapExcept(
-      held,
-      cellX,
-      cellZ,
-      heldCell,
-      ignore,
-      excuse,
-      out,
-    );
+  ): void {
+    this.inner.nameBlocker(body, pose, heldCell, moving, out);
+  }
+
+  pushesIn(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): boolean {
+    return this.inner.pushesIn(body, pose, moving, out);
   }
 
   restingOn(held: HeldCells, moving: number): number[] {

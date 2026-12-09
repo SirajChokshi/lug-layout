@@ -537,6 +537,7 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating } from "./connect/mating.ts";
+export { MateClasses } from "./connect/mate-classes.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
@@ -623,7 +624,8 @@ export {
   CONNECTOR_WORDS,
   VOLUME_CELL_WORDS,
   VOLUME_HIT_WORDS,
-  VOLUME_PAIR_WORDS,
+  VOLUME_ROW_FLOATS,
+  VOLUME_ROW_WORDS,
   NO_ANCHOR,
   NO_TARGET,
   STAGED_FACE_WORDS,
@@ -673,22 +675,13 @@ export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
-  TECHNIC_WAIVER_INTS,
-  firstOtherAxis,
   hasTechnicHole,
   modelTechnic,
-  placeTechnicInto,
-  secondOtherAxis,
-  technicItemsOverlap,
-  technicScratch,
-  PosedTechnicBuffer,
   type PosedTechnic,
   type TechnicSet,
 } from "./technic-fit.ts";
 export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
-  VolumeIndex,
-  FootprintGrid,
   NearFootprints,
   CELL_BOX_INTS,
   HEIGHT_BOX_INTS,
@@ -699,7 +692,6 @@ export {
   type OverlapHit,
   type OwnerFilter,
   type OwnerSkip,
-  type PairExcuse,
   type PartOverlaps,
   type PlacedPartIndex,
   type PlacedPartVisitor,

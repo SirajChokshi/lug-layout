@@ -12,6 +12,7 @@ brick-connect.workspace = true
 brick-extract.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
+brick-outcome.workspace = true
 brick-solid.workspace = true
 num-bigint.workspace = true
 rustc-hash.workspace = true
@@ -21,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+brick-studio.workspace = true
 miniz_oxide.workspace = true
 
 [lints]

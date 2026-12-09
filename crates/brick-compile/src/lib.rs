@@ -4,6 +4,7 @@ pub mod closed_sides;
 pub mod compile;
 pub mod end_faces;
 pub mod end_rails;
+pub mod file_reasons;
 pub mod glb;
 pub mod glyph;
 pub mod inline;

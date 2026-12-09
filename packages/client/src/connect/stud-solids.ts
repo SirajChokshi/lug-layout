@@ -3,22 +3,19 @@ import {
   ALL_COORDINATES,
   AXIS_FREE,
   AXIS_POS_Y,
-  CELL_BOX_INTS,
   GENDER_MALE,
-  HEIGHT_BOX_INTS,
   IdentifiedPoint,
   TRANSFORM_FLOATS,
   axisDimension,
   identifyDirection,
   identifyPoint,
-  type CellParts,
-  type CellVolumes,
   type ConnectorTable,
   type ModelConnectors,
   type PartInstances,
 } from "@brr/domain";
-import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { ConnectorLines, acrossU, acrossV } from "./connector-lines.ts";
+import { boxSixteenths, highSixteenths, lowSixteenths } from "./part-boxes.ts";
 
 export const SOLID_FLOATS = 6;
 const COORDINATES = 3;
@@ -30,7 +27,6 @@ const ROW = 4;
 const TRANSLATION = 3;
 const CORNERS = 8;
 const NO_CONNECTOR = -1;
-const NO_ENTRY = -1;
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
@@ -58,12 +54,6 @@ function outwardOf(box: Float64Array): number {
 
 function baseOf(box: Float64Array): number {
   return outwardOf(box) > 0 ? (box[Y] ?? 0) : (box[MAX + Y] ?? 0);
-}
-
-function identified(ldu: number): number {
-  const sixteenths = Math.round(ldu * SIXTEENTHS_PER_LDU);
-  const residual = Math.abs(ldu * SIXTEENTHS_PER_LDU - sixteenths) / SIXTEENTHS_PER_LDU;
-  return residual <= IDENTIFICATION_ACCEPTED_DEVIATION_LDU ? sixteenths / SIXTEENTHS_PER_LDU : ldu;
 }
 
 function studTransform(matrices: Float32Array, stud: number, out: Float64Array): Float64Array {
@@ -104,7 +94,6 @@ function boundCorners(transform: Float64Array, box: Float64Array, out: Float64Ar
       out[MAX + axis] = Math.max(out[MAX + axis] ?? 0, value);
     }
   }
-  for (let k = 0; k < SOLID_FLOATS; k++) out[k] = identified(out[k] ?? 0);
 }
 
 function isCellCentre(sixteenths: number): boolean {
@@ -149,8 +138,8 @@ function partStuds(
     boundCorners(transform, box, solid);
     const dimension = axisDimension(axis);
     const base = point.sixteenths[dimension] ?? 0;
-    const from = Math.floor((solid[dimension] ?? 0) * SIXTEENTHS_PER_LDU);
-    const to = Math.ceil((solid[MAX + dimension] ?? 0) * SIXTEENTHS_PER_LDU);
+    const from = lowSixteenths(solid[dimension] ?? 0);
+    const to = highSixteenths(solid[MAX + dimension] ?? 0);
     const u = point.sixteenths[acrossU(dimension)] ?? 0;
     const v = point.sixteenths[acrossV(dimension)] ?? 0;
     for (let e = lines.first(dimension, u, v); lines.holds(e, dimension, u, v); e++) {
@@ -184,14 +173,6 @@ function exposes(model: ModelConnectors, at: number, instance: number, connector
   return at < model.count && model.instance[at] === instance && model.connector[at] === connector;
 }
 
-function firstCell(lo: number): number {
-  return Math.floor(lo / STUD_LDU);
-}
-
-function endCell(hi: number): number {
-  return Math.ceil(hi / STUD_LDU);
-}
-
 class StudList {
   readonly instance: number[] = [];
   readonly solid: number[] = [];
@@ -199,7 +180,7 @@ class StudList {
   readonly lineStart: number[] = [];
   readonly lineConnector: number[] = [];
 
-  add(instance: number, solid: Float64Array, axis: number): void {
+  add(instance: number, solid: Int32Array, axis: number): void {
     this.instance.push(instance);
     for (let k = 0; k < SOLID_FLOATS; k++) this.solid.push(solid[k] ?? 0);
     this.axis.push(axis);
@@ -211,118 +192,6 @@ class StudList {
   }
 }
 
-class CellMembers {
-  readonly stud: number[] = [];
-  readonly cellBox: number[] = [];
-  readonly heightBox: number[] = [];
-}
-
-class ReachIndex {
-  private readonly cellX: number[] = [];
-  private readonly cellZ: number[] = [];
-  private readonly bottom: number[] = [];
-  private readonly top: number[] = [];
-  private readonly members: CellMembers[] = [];
-  private readonly entryOfCell = new Map<number, Map<number, number>>();
-
-  constructor(solid: Float64Array, count: number) {
-    for (let s = 0; s < count; s++) this.cover(solid, s);
-  }
-
-  private cover(solid: Float64Array, stud: number): void {
-    const b = stud * SOLID_FLOATS;
-    const x0 = Math.floor((solid[b + X] ?? 0) * SIXTEENTHS_PER_LDU);
-    const z0 = Math.floor((solid[b + Z] ?? 0) * SIXTEENTHS_PER_LDU);
-    const x1 = Math.ceil((solid[b + MAX + X] ?? 0) * SIXTEENTHS_PER_LDU);
-    const z1 = Math.ceil((solid[b + MAX + Z] ?? 0) * SIXTEENTHS_PER_LDU);
-    const bottom = Math.floor((solid[b + Y] ?? 0) * SIXTEENTHS_PER_LDU);
-    const top = Math.ceil((solid[b + MAX + Y] ?? 0) * SIXTEENTHS_PER_LDU);
-    const lo = Math.floor(bottom / SIXTEENTHS_PER_LDU);
-    const hi = Math.ceil(top / SIXTEENTHS_PER_LDU);
-    const toX = endCell(solid[b + MAX + X] ?? 0);
-    const toZ = endCell(solid[b + MAX + Z] ?? 0);
-    for (let z = firstCell(solid[b + Z] ?? 0); z < toZ; z++) {
-      for (let x = firstCell(solid[b + X] ?? 0); x < toX; x++) {
-        const entry = this.entry(x, z, lo, hi);
-        this.bottom[entry] = Math.min(this.bottom[entry] ?? lo, lo);
-        this.top[entry] = Math.max(this.top[entry] ?? hi, hi);
-        const members = this.members[entry];
-        if (!members) continue;
-        members.stud.push(stud);
-        members.cellBox.push(
-          Math.max(x0 - x * STUD_SIXTEENTHS, 0),
-          Math.max(z0 - z * STUD_SIXTEENTHS, 0),
-          Math.min(x1 - x * STUD_SIXTEENTHS, STUD_SIXTEENTHS),
-          Math.min(z1 - z * STUD_SIXTEENTHS, STUD_SIXTEENTHS),
-        );
-        members.heightBox.push(bottom, top);
-      }
-    }
-  }
-
-  private entry(x: number, z: number, lo: number, hi: number): number {
-    let row = this.entryOfCell.get(z);
-    if (!row) {
-      row = new Map<number, number>();
-      this.entryOfCell.set(z, row);
-    }
-    const known = row.get(x) ?? NO_ENTRY;
-    if (known !== NO_ENTRY) return known;
-    const entry = this.members.length;
-    row.set(x, entry);
-    this.cellX.push(x);
-    this.cellZ.push(z);
-    this.bottom.push(lo);
-    this.top.push(hi);
-    this.members.push(new CellMembers());
-    return entry;
-  }
-
-  frozen(): StudCells {
-    const entries = this.members.length;
-    const start = new Int32Array(entries + 1);
-    for (let e = 0; e < entries; e++) {
-      start[e + 1] = (start[e] ?? 0) + (this.members[e]?.stud.length ?? 0);
-    }
-    const total = start[entries] ?? 0;
-    const stud = new Int32Array(total);
-    const cellBox = new Int16Array(total * CELL_BOX_INTS);
-    const heightBox = new Int32Array(total * HEIGHT_BOX_INTS);
-    for (let e = 0; e < entries; e++) {
-      const members = this.members[e];
-      if (!members) continue;
-      const at = start[e] ?? 0;
-      stud.set(members.stud, at);
-      cellBox.set(members.cellBox, at * CELL_BOX_INTS);
-      heightBox.set(members.heightBox, at * HEIGHT_BOX_INTS);
-    }
-    return new StudCells(
-      entries,
-      Int32Array.from(this.cellX),
-      Int32Array.from(this.cellZ),
-      Int32Array.from(this.bottom),
-      Int32Array.from(this.top),
-      Int32Array.from({ length: entries }, (_, e) => e),
-      { start, instance: stud, cellBox, heightBox },
-    );
-  }
-}
-
-export class StudCells implements CellVolumes {
-  readonly turn = 0;
-  readonly sixteenthsUp = 0;
-
-  constructor(
-    readonly count: number,
-    readonly cellX: Int32Array,
-    readonly cellZ: Int32Array,
-    readonly bottomLdu: Int32Array,
-    readonly topLdu: Int32Array,
-    readonly partsAt: Int32Array,
-    readonly parts: CellParts,
-  ) {}
-}
-
 export class StudSolids {
   private connectorLines: ConnectorLines | null = null;
 
@@ -330,11 +199,10 @@ export class StudSolids {
     readonly model: ModelConnectors,
     readonly count: number,
     readonly instance: Int32Array,
-    readonly solid: Float64Array,
+    readonly solid: Int32Array,
     readonly axis: Int8Array,
     readonly lineStart: Int32Array,
     readonly lineConnector: Int32Array,
-    readonly cells: StudCells,
   ) {}
 
   get lines(): ConnectorLines {
@@ -349,6 +217,7 @@ export class StudSolids {
     const transform = new Float64Array(TRANSFORM_FLOATS);
     const local = new Float64Array(TRANSFORM_FLOATS);
     const solid = new Float64Array(SOLID_FLOATS);
+    const sixteenths = new Int32Array(SOLID_FLOATS);
     const base = new IdentifiedPoint();
     for (let i = 0; i < instances.count; i++) {
       const partIndex = instances.partIndex[i] ?? -1;
@@ -370,7 +239,8 @@ export class StudSolids {
         const mates = axis !== AXIS_FREE && male !== NO_CONNECTOR;
         if (mates && !exposes(model, exposedFrom(model, i, male), i, male)) continue;
         boundCorners(transform, box, solid);
-        list.add(i, solid, axis);
+        boxSixteenths(solid, 0, sixteenths);
+        list.add(i, sixteenths, axis);
         if (!mates) continue;
         for (let l = studs.lineStart[s] ?? 0; l < (studs.lineStart[s + 1] ?? 0); l++) {
           const c = studs.lineConnector[l] ?? 0;
@@ -385,16 +255,14 @@ export class StudSolids {
   }
 
   private static indexed(model: ModelConnectors, list: StudList): StudSolids {
-    const solid = Float64Array.from(list.solid);
     return new StudSolids(
       model,
       list.count,
       Int32Array.from(list.instance),
-      solid,
+      Int32Array.from(list.solid),
       Int8Array.from(list.axis),
       Int32Array.from(list.lineStart),
       Int32Array.from(list.lineConnector),
-      new ReachIndex(solid, list.count).frozen(),
     );
   }
 }

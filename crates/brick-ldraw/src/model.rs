@@ -7,7 +7,7 @@ use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use brick_math::affine::Affine;
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
-const MAX_SUBMODEL_DEPTH: usize = 32;
+pub const MAX_SUBMODEL_DEPTH: usize = 32;
 pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
@@ -331,6 +331,13 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
+    NotLdraw {
+        count: usize,
+    },
+    DamagedLines {
+        count: usize,
+    },
+    NoParts,
     SubmodelLoop {
         files: Vec<String>,
     },
@@ -382,6 +389,11 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
+            ModelError::NotLdraw { count } => write!(f, "{count} lines of the file aren't LDraw"),
+            ModelError::DamagedLines { count } => {
+                write!(f, "{count} part or geometry lines are damaged LDraw lines")
+            }
+            ModelError::NoParts => write!(f, "the file has no part or geometry lines"),
             ModelError::SubmodelLoop { files } => write!(
                 f,
                 "submodels refer to each other in a loop: {}",
@@ -430,6 +442,8 @@ struct Section {
     name: String,
     header: Header,
     lines: Vec<Line>,
+    foreign: usize,
+    damaged: usize,
     source_lines: Vec<usize>,
     first_line: usize,
     synth: Vec<SynthMark>,
@@ -438,6 +452,18 @@ struct Section {
 }
 
 impl Section {
+    fn draws(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
+    }
+
     fn has_geometry(&self) -> bool {
         self.lines
             .iter()
@@ -564,6 +590,8 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 name: name.clone(),
                 header: file.header,
                 lines: file.lines,
+                foreign: file.foreign,
+                damaged: file.unparsed,
                 source_lines: file.source_lines,
                 first_line,
                 synth: file.synth,
@@ -641,6 +669,22 @@ fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, Mod
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
+    let draws_nothing = |sections: &[Section]| {
+        let damaged: usize = sections.iter().map(|section| section.damaged).sum();
+        let foreign: usize = sections.iter().map(|section| section.foreign).sum();
+        if damaged > 0 {
+            ModelError::DamagedLines { count: damaged }
+        } else if foreign > 0 {
+            ModelError::NotLdraw { count: foreign }
+        } else if source.trim().is_empty() {
+            ModelError::Empty
+        } else {
+            ModelError::NoParts
+        }
+    };
+    if !sections.iter().any(Section::draws) {
+        return Err(draws_nothing(&sections));
+    }
     let index = section_index(&names);
     let mut out = WalkOutput {
         authored: options
@@ -679,6 +723,9 @@ fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, Mod
         lsynth,
         ..
     } = out;
+    if instances.is_empty() && loose.is_empty() {
+        return Err(draws_nothing(&sections));
+    }
     if let Some(recorded) = options.recorded {
         if let Some(&(kind, line, axis)) = recorded.rows.keys().find(|key| !applied.contains(key)) {
             return Err(ModelError::UnreachedIdentification {
@@ -1604,6 +1651,12 @@ mod tests {
             })
         );
         assert_eq!(model_part_uses(&source).err(), bake_model(&source).err());
+    }
+
+    #[test]
+    fn a_submodel_included_twice_on_different_branches_is_no_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        assert_eq!(bake_model(source).map(|baked| baked.instances.len()), Ok(2));
     }
 
     #[test]

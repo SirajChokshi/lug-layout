@@ -2,6 +2,10 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use brick_outcome::{Code, Reason, CORE};
+
+use crate::file_reasons::OFF_GRID;
+
 use crate::compile::{compile_part, CompileError, CompileOptions, CompiledPart, RollingMode};
 
 use crate::glyph::{Glyph, GlyphBaker, GlyphError, GlyphInstance, StudMeshes};
@@ -29,6 +33,8 @@ use brick_solid::seat::{seat_by, Seating};
 use brick_solid::stud_fit::StudShape;
 use brick_solid::stud_fit::{ReceptorSeats, StudFit};
 use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
+
+pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeError {
@@ -117,6 +123,16 @@ impl PartSource {
             PartSource::Compiled(part) => &part.studs,
             PartSource::Recorded(record) => &record.studs,
         }
+    }
+}
+
+impl BakeError {
+    pub fn reason(&self) -> Reason {
+        let code = match self {
+            BakeError::Voxel(_) => OFF_GRID,
+            _ => BAKE_FAILED,
+        };
+        Reason::new(code)
     }
 }
 

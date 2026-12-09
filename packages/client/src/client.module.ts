@@ -54,7 +54,6 @@ import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
-import { StudClearance } from "./connect/stud-clearance.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
@@ -122,7 +121,6 @@ import {
   CONNECTION_SOLVER,
   HOLE_PINS,
   PLACEMENT_SEARCH,
-  STUD_CLEARANCE,
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
@@ -284,7 +282,7 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(BODY_INDEX)
-    .toDynamicValue(() => new BodyIndex())
+    .toDynamicValue((context) => new BodyIndex(context.get(SNAP_MATING)))
     .inSingletonScope();
   bind(REST_FACES)
     .toDynamicValue(() => new RestFaces())
@@ -303,7 +301,6 @@ const clientModule = new ContainerModule(({ bind }) => {
         ),
     )
     .inSingletonScope();
-  bind(STUD_CLEARANCE).to(StudClearance).inSingletonScope();
   bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();
   bind(CONNECTOR_TABLES).to(ConnectorTables).inSingletonScope();
   bind(CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();

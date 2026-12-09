@@ -190,6 +190,7 @@ import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
   reasonFor,
+  reasonOfError,
   settleOutcome,
   type Change,
   type Outcome,
@@ -372,10 +373,14 @@ import {
 } from "./placement-hover-view.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { ROAD_REASON } from "./road-reasons.ts";
-import { reasonLine, reasonText, subjectLine } from "../outcomes/reason-text.ts";
+import { reasonLine, reasonText } from "../outcomes/reason-text.ts";
 import { builderName } from "../outcomes/builder-name.ts";
 import {
   colourSubject,
+  layoutPieceSubject,
+  ledBy,
+  memberSubject,
+  sameReason,
   modelSubject,
   oldPartSubject,
   partSubject,
@@ -859,6 +864,12 @@ export interface QueuedPlacement {
   readonly x: number;
   readonly z: number;
   readonly rot: number;
+}
+
+interface LedMemberCause {
+  readonly cause: Reason;
+  readonly member: string;
+  readonly told: Reason;
 }
 
 interface QueuedClick extends QueuedPlacement {
@@ -2427,7 +2438,7 @@ function retriesImport(result: ImportedFileResult | null): boolean {
 function checkedSkips(checked: CheckedStuds): ImportSkips {
   const skips = importSkips(checked.report, checked.studio);
   return checked.kind === "failed"
-    ? withReason(skips, explained(`stud check failed: ${checked.failure}`))
+    ? withReason(skips, explained(`stud check failed: ${reasonText(checked.failure)}`))
     : skips;
 }
 const WORLD_FRAME: PlacementPose = { refId: -1, colorId: -1, x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -2576,11 +2587,13 @@ interface UnplacedPiece {
   readonly part: LayoutPart;
   readonly reason: string;
   readonly noLattice: boolean;
+  readonly cause?: Reason;
 }
 
 interface LeftOutMember extends LeftOutAt {
   readonly name: string;
   readonly reason: string;
+  readonly cause?: Reason;
 }
 
 interface HeldLeftOut {
@@ -2592,17 +2605,26 @@ const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
 const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
 
 function unplacedMember(
-  { part, reason, noLattice }: UnplacedPiece,
+  { part, reason, noLattice, cause }: UnplacedPiece,
   anchor: LayoutPiece | undefined,
 ): LeftOutMember {
   const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.placedAt };
   const unseated = noLattice ? unseatedReason(part.placedAt, placement ?? null) : null;
   const anchorShift = anchor ? fileShift(anchor.placeable) : FILE_FRAME;
-  return { name: part.name, reason: unseated ?? reason, ...authoredAt(part.placedAt, anchorShift) };
+  return {
+    name: part.name,
+    reason: unseated ?? reason,
+    ...(unseated === null && cause !== undefined ? { cause } : {}),
+    ...authoredAt(part.placedAt, anchorShift),
+  };
 }
 
 function leftOutText({ name, reason }: { readonly name: string; readonly reason: string }): string {
   return `${name}: ${reason}`;
+}
+
+function leftOutCause({ name, reason, cause }: LeftOutMember): Reason {
+  return ledBy(cause ?? explained(reason), layoutPieceSubject(name));
 }
 
 interface LayoutMembers {
@@ -2988,7 +3010,7 @@ function layoutAction(file: string): OutcomeAction {
 
 function heldLayoutOutcome(
   placeables: ReadonlyArray<Placeable>,
-  omitted: ReadonlyArray<string>,
+  omitted: ReadonlyArray<Reason>,
 ): Outcome {
   const subjects = placeables.map((placeable, index) => ({
     kind: SUBJECT.catalogItem,
@@ -2996,12 +3018,13 @@ function heldLayoutOutcome(
     name: placeable.label,
   }));
   const held: Change = { kind: "extension", code: CHANGE.held, subjects };
-  const skipped: Change[] = omitted.map((_, index) => ({
+  const skipped: Change[] = omitted.map(({ subjects: [piece] }, index) => ({
     kind: "skipped",
+    ...(piece ? { subject: piece } : {}),
     count: 1,
     reason: index,
   }));
-  return settleOutcome([held, ...skipped], omitted.map(explained), "refused");
+  return settleOutcome([held, ...skipped], omitted, "refused");
 }
 
 function explained(detail: string): Reason {
@@ -3379,6 +3402,7 @@ export class Editor implements IEditor, IEditedWorld {
   private boxedPlaced = -1;
   private boxedTrack = -1;
   private boxedBlockers: ReadonlyArray<WorldBox> = NO_BLOCKER_BOXES;
+  private ledMemberCause: LedMemberCause | null = null;
   private readonly blockerModels = new Map<string, PlacedModel>();
   private state: EditorSnapshot = {
     status: "loading",
@@ -3657,17 +3681,7 @@ export class Editor implements IEditor, IEditedWorld {
     const connected = this.liftChecked;
     const pose = this.liftCheckedAt;
     if (!connected || !pose) return;
-    const { model, volumes, boxes, technic, studs } = connected;
-    this.search.check(
-      model,
-      volumes,
-      boxes,
-      technic,
-      studs,
-      pose,
-      RESTS_ON_TABLE_Y_PLATES,
-      this.liftChoice,
-    );
+    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice);
   };
   private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
     this.liftPlanModel?.meetsInPlan(box) ?? false;
@@ -4681,12 +4695,14 @@ export class Editor implements IEditor, IEditedWorld {
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
+        const reason = reasonText(outcome.refusal);
         if (announced) {
-          this.update({ modelImport: { ...reported, status: "refused", reason: outcome.refusal } });
+          this.update({ modelImport: { ...reported, status: "refused", reason } });
         }
         return {
           kind: "refused",
-          reason: outcome.refusal,
+          reason,
+          cause: outcome.refusal,
           ...(outcome.lattice ? { noLattice: true } : {}),
           skips: importSkips(outcome.report, outcome.studio),
         };
@@ -4867,7 +4883,7 @@ export class Editor implements IEditor, IEditedWorld {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
     const trial: number[] = [];
-    const { model, volumes, boxes, technic, studs } = this.connectedOf(fresh);
+    const connected = this.connectedOf(fresh);
     try {
       for (const copy of copies) {
         const { x: atX, z: atZ } = copy.handle;
@@ -4888,16 +4904,7 @@ export class Editor implements IEditor, IEditedWorld {
         }
         const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
-        this.search.add(
-          id,
-          model,
-          volumes,
-          boxes,
-          technic,
-          studs,
-          { x, z, yPlates, rot },
-          fresh.id,
-        );
+        this.search.add(id, connected, { x, z, yPlates, rot }, fresh.id);
         trial.push(id);
         const stranding = this.strandedBy(
           new Set([...around, copy]),
@@ -5060,7 +5067,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       case "failed": {
         const { report, studio, instanceReference } = checked;
-        const reason = `stud check failed: ${checked.failure}`;
+        const reason = `stud check failed: ${reasonText(checked.failure)}`;
         const offLattice =
           report && instanceReference
             ? this.offLatticeOf(pending, { report, instanceReference })
@@ -5963,15 +5970,22 @@ export class Editor implements IEditor, IEditedWorld {
       restTie: null,
     } as const;
     this.update({ modelImport: { ...layout, status: "importing", reason: null } });
-    const parts = await this.catalog.layoutParts(file.name, file.bytes).catch(errorText);
-    if (typeof parts === "string") {
-      const told = reportRefused(this.outcomes, action, explained(parts), "document");
-      this.update({ modelImport: { ...layout, status: "refused", reason: parts, outcome: told } });
+    const read = await this.catalog.layoutParts(file.name, file.bytes).then(
+      (parts) => ({ parts, refused: null }),
+      (error: unknown) => ({
+        parts: [],
+        refused: reasonOfError(error) ?? explained(errorText(error)),
+      }),
+    );
+    if (read.refused !== null) {
+      const told = reportRefused(this.outcomes, action, read.refused, "document");
+      const reason = reasonText(read.refused);
+      this.update({ modelImport: { ...layout, status: "refused", reason, outcome: told } });
       return false;
     }
     const pieces: LayoutPiece[] = [];
     const unplaced: UnplacedPiece[] = [];
-    for (const part of parts) {
+    for (const part of read.parts) {
       const piece = await this.layoutPiece(part);
       if ("reason" in piece) unplaced.push(piece);
       else pieces.push(piece);
@@ -6000,7 +6014,7 @@ export class Editor implements IEditor, IEditedWorld {
       action,
       heldLayoutOutcome(
         members.map(({ placeable }) => placeable),
-        omittedTexts,
+        omitted.map(leftOutCause),
       ),
       "document",
     );
@@ -6255,7 +6269,12 @@ export class Editor implements IEditor, IEditedWorld {
     const bytes = new TextEncoder().encode(part.text);
     const added = await this.session.addModelFile({ name: part.name, bytes }, "quiet");
     if (added.kind === "refused") {
-      return { part, reason: added.reason, noLattice: added.noLattice === true };
+      return {
+        part,
+        reason: added.reason,
+        noLattice: added.noLattice === true,
+        ...(added.cause === undefined ? {} : { cause: added.cause }),
+      };
     }
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
@@ -7027,9 +7046,8 @@ export class Editor implements IEditor, IEditedWorld {
     pose.z = z;
     pose.rot = rot;
     pose.yPlates = this.restingYPlatesAt(x, z);
-    const { model, volumes, boxes, technic, studs } = connected;
     const choice = this.tileChoice;
-    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
     if (!choice.accepted) {
       check.refusal = hitReason(
@@ -8522,30 +8540,29 @@ export class Editor implements IEditor, IEditedWorld {
   ): boolean {
     const { trackJoins } = this.carriedTrackJoins(placeable, pose);
     if (trackJoins <= kept.trackJoins) return false;
-    const { model, volumes, boxes, technic, studs } = connected;
     const choice = this.tileChoice;
-    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     if (!choice.accepted) return false;
     const shapesWait = this.heldShapesWait;
     const refused = this.heldPoseRefusal(placeable, pose) !== null;
     this.heldShapesWait = shapesWait;
     if (refused) return false;
-    this.search.evaluate(model, pose, this.snapMates);
+    this.search.evaluate(connected.model, pose, this.snapMates);
     return this.snapMates.jointCount - trackJoins >= kept.connectorJoints;
   }
 
   private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
-    const { model, volumes, boxes, technic, studs } = this.connectedOf(placeable);
+    const connected = this.connectedOf(placeable);
     const pose = this.tilePose;
     pose.x = snap.x;
     pose.z = snap.z;
     pose.rot = snap.rot;
     pose.yPlates = this.restingYPlatesAt(snap.x, snap.z);
     const choice = this.tileChoice;
-    this.search.check(model, volumes, boxes, technic, studs, pose, RESTS_ON_TABLE_Y_PLATES, choice);
+    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     if (!choice.accepted) return false;
     if (this.heldPoseRefusal(placeable, pose) !== null) return false;
-    this.search.evaluate(model, pose, this.snapMates);
+    this.search.evaluate(connected.model, pose, this.snapMates);
     return this.snapMates.jointCount >= joints;
   }
 
@@ -9004,8 +9021,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
     const held = this.nextSearchId;
-    const { model, volumes, boxes, technic, studs } = connected;
-    this.search.add(held, model, volumes, boxes, technic, studs, pose, placeable.id);
+    this.search.add(held, connected, pose, placeable.id);
     try {
       for (const pair of pairs) {
         let chosen: { readonly title: string; readonly seat: PlacementPose } | null = null;
@@ -9690,9 +9706,21 @@ export class Editor implements IEditor, IEditedWorld {
     fit: RoadCellCounts = NO_ROAD_CELLS,
     subject: string | null = null,
   ): RefusedClick {
-    const text =
-      subject === null ? reasonLine(cause, this.heldContext()) : subjectLine(subject, cause);
-    return refusedAt(item, at, text, fit, cause);
+    if (subject === null) {
+      return refusedAt(item, at, reasonLine(cause, this.heldContext()), fit, cause);
+    }
+    const told = this.memberCause(cause, subject);
+    return refusedAt(item, at, reasonLine(told), fit, told);
+  }
+
+  private memberCause(cause: Reason, member: string): Reason {
+    const known = this.ledMemberCause;
+    if (known !== null && known.member === member && sameReason(known.cause, cause)) {
+      return known.told;
+    }
+    const told = ledBy(cause, memberSubject(member));
+    this.ledMemberCause = { cause, member, told };
+    return told;
   }
 
   private shownCause(): Reason | null {
@@ -11026,8 +11054,8 @@ export class Editor implements IEditor, IEditedWorld {
       if (refused && !there && reason === null) {
         const refusal = placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
-          cause = refusal;
-          reason = subjectLine(placeable.label, refusal);
+          cause = ledBy(refusal, memberSubject(placeable.label));
+          reason = reasonText(cause);
         } else {
           reason = refusal;
         }
@@ -14231,17 +14259,7 @@ export class Editor implements IEditor, IEditedWorld {
       const { yPlates } = pose;
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
-      const { model, volumes, boxes, technic, studs } = connected;
-      this.search.check(
-        model,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        pose,
-        RESTS_ON_TABLE_Y_PLATES,
-        choice,
-      );
+      this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
       const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
       if (hit) {
         const refused = this.refusedFor(
@@ -15089,7 +15107,7 @@ export class Editor implements IEditor, IEditedWorld {
         technic: FrozenTechnic.ofParts(
           parts.map((part) => part.technic),
           placeable.partTransforms,
-          boxes.boxes,
+          boxes,
         ),
         studs: StudSolids.of({
           instances: placeable.partTransforms,
@@ -15118,9 +15136,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.searchIds.has(model.id)) return;
     const { x, z, yPlates, rot } = model.handle;
     const id = this.nextSearchId++;
-    const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(model.placeable);
     const pose = { x, z, yPlates, rot };
-    this.search.add(id, connectors, volumes, boxes, technic, studs, pose, model.placeable.id);
+    this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
@@ -15128,10 +15145,9 @@ export class Editor implements IEditor, IEditedWorld {
 
   private researched(id: number, model: PlacedModel): void {
     const { x, z, yPlates, rot } = model.handle;
-    const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(model.placeable);
     const pose = { x, z, yPlates, rot };
     this.search.remove(id);
-    this.search.add(id, connectors, volumes, boxes, technic, studs, pose, model.placeable.id);
+    this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchModels.set(id, model);
   }
 
@@ -15213,17 +15229,7 @@ export class Editor implements IEditor, IEditedWorld {
     const riders = new Map<number, SupportRider>();
     for (const { placeable, pose } of staged) {
       const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
-      const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(placeable);
-      this.search.add(
-        rider.searchId,
-        connectors,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        rider.pose,
-        placeable.id,
-      );
+      this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, placeable.id);
       riders.set(rider.searchId, rider);
     }
     return riders;
