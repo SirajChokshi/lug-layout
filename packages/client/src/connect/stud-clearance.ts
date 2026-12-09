@@ -20,7 +20,7 @@ import { PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr
 import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
-import { PartlyPosedHeld, type PairScans } from "./body-index.ts";
+import type { HeldCells, PairScans } from "./body-index.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
 import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
 
@@ -101,7 +101,6 @@ export class StudClearance implements PairExcuse {
   private readonly rows = new Map<number, ReachRow>();
   private readonly grids = new TurnedGrids<StudSolids>();
   private readonly cells = new PosedCells(0);
-  private readonly placedHeld = new PartlyPosedHeld(this.cells);
   private readonly bounds = new CellBounds();
   private readonly solid = new Float64Array(SOLID_FLOATS);
   private readonly turned = new Int32Array(COORDINATES);
@@ -210,7 +209,7 @@ export class StudClearance implements PairExcuse {
     if (studs.cells.count === 0) return false;
     this.pushing = HELD_STUDS;
     const world = this.cells.place(studs.cells, pose);
-    const held = this.placedHeld.as(studs.cells, pose);
+    const held: HeldCells = { local: studs.cells, pose, posed: world };
     for (let e = 0; e < world.count; e++) {
       const cellX = world.cellX[e] ?? 0;
       const cellZ = world.cellZ[e] ?? 0;
