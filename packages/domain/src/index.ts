@@ -675,23 +675,13 @@ export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
-  TECHNIC_WAIVER_INTS,
-  firstOtherAxis,
   hasTechnicHole,
   modelTechnic,
-  placeTechnicInto,
-  secondOtherAxis,
-  technicItemsOverlap,
-  technicScratch,
-  PosedTechnicBuffer,
   type PosedTechnic,
   type TechnicSet,
 } from "./technic-fit.ts";
 export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
-  firstOverlapFrom,
-  VolumeIndex,
-  FootprintGrid,
   NearFootprints,
   CELL_BOX_INTS,
   HEIGHT_BOX_INTS,
@@ -702,7 +692,6 @@ export {
   type OverlapHit,
   type OwnerFilter,
   type OwnerSkip,
-  type PairExcuse,
   type PartOverlaps,
   type PlacedPartIndex,
   type PlacedPartVisitor,

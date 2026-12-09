@@ -2505,14 +2505,14 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 
 ## Excuse cases
 
-`packages/test-fixtures/excuse-cases.json` is written by `pnpm --filter @brr/client record:excuse-cases`, and `crates/brick-layout-wasm/src/excuse_cases.rs` replays it. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and mate classes derived from the connector shapes.
+`packages/test-fixtures/excuse-cases.json` is a golden record, replayed by `crates/brick-layout-wasm/src/excuse_cases.rs`. It was recorded once, while the TypeScript excuses still existed, and can't be written again. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and mate classes derived from the connector shapes.
 
 | Input | Author | License |
 |---|---|---|
 | The LDraw files listed above | each file's author | each file's `!LICENSE` line |
 | LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
 | Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
-| `packages/import/test-data/terrain-module.ldr` and the users' files and generated models that `packages/client/src/layout/excuse-cases.test-support.ts` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `packages/import/test-data/terrain-module.ldr` and the users' files and generated models the recording wrote | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
 
 | File |
 |---|
