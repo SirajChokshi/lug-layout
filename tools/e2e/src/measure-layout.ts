@@ -166,6 +166,8 @@ const PLAN_INPUT = 'input[aria-label="Open a .brrplan.zip plan file"]';
 const WORLD_ARCHIVE = /\.brr\.zip$/u;
 const PLAN_ARCHIVE = /\.brrplan\.zip$/u;
 const LIBRARY_BAKE_ROUTE = "/library-bake/";
+const TRACK_PIECE_SELECTION = "track-piece:";
+const ESCAPES_TO_SELECT = 4;
 const LIBRARY_BAKE_ROOT = fileURLToPath(new URL("../../../.cache/library-bake/", import.meta.url));
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".glb": "model/gltf-binary",
@@ -807,8 +809,37 @@ async function trackCycle(
   for (let press = 0; press < script.track.extensions; press++) {
     if (await log.edit("track commit, W", () => page.keyboard.press("w"))) commits++;
   }
+  await deleteLaidPiece(page, map, log, script);
   for (let undo = 0; undo < commits; undo++) {
     await log.edit("undo track", () => page.keyboard.press("Control+z"));
+  }
+}
+
+async function deleteLaidPiece(
+  page: Page,
+  map: ScreenMap,
+  log: LatencyLog,
+  script: EditScript,
+): Promise<void> {
+  for (
+    let press = 0;
+    press < ESCAPES_TO_SELECT && (await editorAttribute(page, "data-mode")) !== "select";
+    press++
+  ) {
+    await page.keyboard.press("Escape");
+  }
+  const middle = await map.aim({
+    x: (script.track.from.x + script.track.to.x) / 2,
+    z: (script.track.from.z + script.track.to.z) / 2,
+  });
+  await page.mouse.click(middle.sx, middle.sy);
+  const selected = await editorAttribute(page, "data-selection");
+  if (!selected.startsWith(TRACK_PIECE_SELECTION)) {
+    log.refused.push(`delete track: the click selected ${selected || "nothing"}, not a laid piece`);
+    return;
+  }
+  if (await log.edit("delete track", () => page.keyboard.press("Delete"))) {
+    await log.edit("undo track delete", () => page.keyboard.press("Control+z"));
   }
 }
 
