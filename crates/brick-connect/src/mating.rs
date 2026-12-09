@@ -22,6 +22,7 @@ struct Reading {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SnapSection {
+    code: u8,
     span: f64,
     size: f64,
     male: Reading,
@@ -110,6 +111,7 @@ impl SnapShape {
                 own
             };
             SnapSection {
+                code: section.code,
                 span: section.length,
                 size: section.size,
                 male,
@@ -137,6 +139,26 @@ impl SnapShape {
 
     pub fn length(&self) -> f64 {
         self.length
+    }
+
+    pub fn caps(&self) -> u8 {
+        self.caps
+    }
+
+    pub fn slides(&self) -> bool {
+        self.slide
+    }
+
+    pub fn group(&self) -> Option<&str> {
+        self.group.as_deref()
+    }
+
+    pub fn sections(&self) -> impl ExactSizeIterator<Item = FaceSection> + '_ {
+        self.sections.iter().map(|section| FaceSection {
+            code: section.code,
+            size: section.size,
+            length: section.span,
+        })
     }
 
     fn capped(&self, cap: u8) -> bool {

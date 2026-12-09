@@ -128,6 +128,8 @@ import {
   BOX_MIN_X,
   BOX_MIN_Y,
   BOX_MIN_Z,
+  CANDIDATE_JOINS,
+  CANDIDATE_WORDS,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -135,7 +137,6 @@ import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
-  QUARTER_TURN_16,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
@@ -146,7 +147,6 @@ import {
   rot90Sin,
   isStudLatticeLdu,
   offStudLatticeLdu,
-  normalizeHeading16,
   composePose16,
   pose16Equals,
   zeta16FloorStuds,
@@ -351,8 +351,6 @@ import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import {
   NO_BRIDGES,
-  NO_CARRIED_TRACK_JOINS,
-  type CarriedTrackJoins,
   type HoverBridgeCount,
   type HoverRefusalHit,
   type LeftJoinView,
@@ -486,7 +484,9 @@ import {
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
+  type TrackJoinCount,
 } from "../placement/placement-query.ts";
+import { HeldEndJoins } from "./held-end-joins.ts";
 import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
@@ -3840,6 +3840,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private readonly heldEndJoins = new HeldEndJoins();
   private matedFor: ReadonlyArray<ModelMember> | null = null;
   private matedGroup: GroupPlacement | null = null;
   private matedOffsets: Int32Array = NO_OFFSETS;
@@ -7358,7 +7359,7 @@ export class Editor implements IEditor, IEditedWorld {
       heldPoseWaits: () => this.heldShapesWait,
       restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
-      trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
+      trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -8497,7 +8498,7 @@ export class Editor implements IEditor, IEditedWorld {
     aim.xLdu = cursor.x;
     aim.zLdu = cursor.z;
     aim.yPlates = yPlates;
-    aim.heading = normalizeHeading16(-QUARTER_TURN_16 * cursor.rot);
+    aim.heading = latticeFrameHeading(cursor.rot);
     aim.reachLdu = drawing.endReachLdu;
     aim.behindLdu = END_PICK_FLOOR_LDU;
     const count = this.connectorSnap.aim(drawing, this.carriedConnectorsOf(carried), aim);
@@ -8510,7 +8511,10 @@ export class Editor implements IEditor, IEditedWorld {
       if (!writeCandidateLatticePose(words, i, spot)) continue;
       posedBoxInto(placeable.box, spot.x, spot.z, spot.yPlates * PLATE_LDU, spot.rot, joined);
       if (!footprintsOverlap(joined, held)) continue;
-      if (this.trackJoinAccepted(placeable, connected, spot, kept)) return this.carriedJoinAt(spot);
+      const trackJoins = words[i * CANDIDATE_WORDS + CANDIDATE_JOINS] ?? 0;
+      if (this.trackJoinAccepted(placeable, connected, spot, trackJoins, kept)) {
+        return this.carriedJoinAt(spot);
+      }
     }
     return null;
   }
@@ -8543,9 +8547,9 @@ export class Editor implements IEditor, IEditedWorld {
     placeable: Placeable,
     connected: Connected,
     pose: LatticePose,
+    trackJoins: number,
     kept: KeptJoints,
   ): boolean {
-    const { trackJoins } = this.carriedTrackJoins(placeable, pose);
     if (trackJoins <= kept.trackJoins) return false;
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
@@ -9652,18 +9656,18 @@ export class Editor implements IEditor, IEditedWorld {
     reportRefused(this.outcomes, action, refusal.cause ?? explained(refusal.reason || DOESNT_FIT));
   }
 
-  private carriedTrackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins {
+  private carriedTrackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void {
     const drawing = this.trackWorld.drawing();
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds ?? [];
-    const frame = ends.length > 0 ? latticeFrame(pose.x, pose.z, pose.rot) : null;
-    if (!drawing || !frame) return NO_CARRIED_TRACK_JOINS;
-    let trackJoins = 0;
-    for (const end of ends) {
-      if (drawing.meetsOpenEnd(composePose16(frame, end.pose), pose.yPlates + end.yPlates)) {
-        trackJoins++;
-      }
-    }
-    return { trackEnds: ends.length, trackJoins };
+    const carried = this.trackWorld.modelTrack(placeable);
+    const xStuds = pose.x / STUD_LDU;
+    const zStuds = pose.z / STUD_LDU;
+    out.trackEnds = 0;
+    out.trackJoins = 0;
+    if (!drawing || !carried || carried.openEnds.length === 0) return;
+    if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return;
+    out.trackEnds = carried.openEnds.length;
+    this.heldEndJoins.prepare(carried, latticeFrameHeading(pose.rot), drawing);
+    out.trackJoins = this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
   }
 
   private trackPlacementReason(

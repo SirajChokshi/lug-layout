@@ -22,8 +22,6 @@ import {
   SOURCE_SHADOW,
   STATUS_VERIFIED,
 } from "../src/connect/connector-table.ts";
-import { KernelLatticeStudFinder } from "../src/connect/kernel-lattice-stud-finder.ts";
-import { KernelSparseConnectorFinder } from "../src/connect/kernel-sparse-connector-finder.ts";
 import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
 import { TrackEndFinder } from "../src/connect/track-end-finder.ts";
 import { TrackNetwork } from "../src/track/track-network.ts";
@@ -467,11 +465,11 @@ async function timed(calls: number, warmup: number, run: (k: number) => void): P
 }
 
 const kernel = freshLayoutKernel();
-const solver = new ConnectionSolver([
-  new KernelLatticeStudFinder(kernel, mating),
-  new KernelSparseConnectorFinder(kernel, mating),
-  new TrackEndFinder(new TrackNetwork()),
-]);
+const solver = new ConnectionSolver(
+  mating,
+  ["studs", "sparse"],
+  [new TrackEndFinder(new TrackNetwork())],
+).useKernel(kernel);
 const plate = one(baseplate());
 const brickPart = slab(2, 4, BRICK_PLATES * PLATE_LDU, BRICK_CAVITY, true);
 const brick = one(brickPart);
@@ -615,11 +613,11 @@ rows.push(
   `| joins part: ${plateLabel} at the cursor pose, to the baseplate under it | ${joins.p50.toFixed(4)} | ${joins.p95.toFixed(4)} | ${joins.gcs} | ${joins.heapGrowthBytes} |`,
 );
 
-const street = new ConnectionSolver([
-  new KernelLatticeStudFinder(kernel, mating),
-  new KernelSparseConnectorFinder(kernel, mating),
-  new TrackEndFinder(new TrackNetwork()),
-]);
+const street = new ConnectionSolver(
+  mating,
+  ["studs", "sparse"],
+  [new TrackEndFinder(new TrackNetwork())],
+).useKernel(kernel);
 const neighbour = one(modular());
 const centre = (MODULAR_STUDS * STUD_LDU) / 2;
 street.insert(neighbour, { x: centre, z: centre, yPlates: 0, rot: 0 }, 1);
@@ -653,11 +651,11 @@ rows.push(
   `| evaluate: synthetic modular flush beside another, at each window pose | ${flushEvaluate.p50.toFixed(4)} | ${flushEvaluate.p95.toFixed(4)} | ${flushEvaluate.gcs} | ${flushEvaluate.heapGrowthBytes} |`,
 );
 
-const yard = new ConnectionSolver([
-  new KernelLatticeStudFinder(kernel, mating),
-  new KernelSparseConnectorFinder(kernel, mating),
-  new TrackEndFinder(new TrackNetwork()),
-]);
+const yard = new ConnectionSolver(
+  mating,
+  ["studs", "sparse"],
+  [new TrackEndFinder(new TrackNetwork())],
+).useKernel(kernel);
 const clipWall = one(
   railFace(CLIP, GENDER_FEMALE, AXIS_POS_Z, AXIS_POS_Y, WALL_ROWS * BRICK_PLATES * PLATE_LDU),
 );

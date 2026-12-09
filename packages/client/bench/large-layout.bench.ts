@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -19,6 +19,7 @@ import { loadCatalogItem } from "../src/catalog/catalog-item.test-support.ts";
 import type { IPlaceableCatalog } from "../src/catalog/placeable-catalog.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { chosen } from "../src/edit/editor-choice.test-support.ts";
+import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import type { Placeable } from "../src/edit/placeable.ts";
 
@@ -44,6 +45,12 @@ const HOVER_CALLS = 2_000;
 const HOVER_WARMUP_CALLS = 200;
 const CLICK_CYCLES = 60;
 const CLICK_WARMUP_CYCLES = 5;
+const SETTLE_TURNS = 20_000;
+const CUSTOM_MODULE = "terrain-module";
+const NEW_ITEMS: ReadonlyArray<readonly [string, string]> = [
+  ["terrain-module, a user's own module file", `generated:${CUSTOM_MODULE}`],
+  ["10020-1, a train set new to the layout", "omr:10020-1"],
+];
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
 const TRACK_CARRIER = "omr:7936-1";
@@ -150,6 +157,7 @@ class HeadlessBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+let scheduledFrame: FrameRequestCallback | null = null;
 let collections = 0;
 const observer = new PerformanceObserver((list) => {
   collections += list.getEntries().length;
@@ -278,7 +286,12 @@ async function startEditor(): Promise<{
   catalog: IPlaceableCatalog;
 }> {
   const backend = new HeadlessBackend();
-  Object.assign(globalThis, { requestAnimationFrame: () => 0 });
+  Object.assign(globalThis, {
+    requestAnimationFrame: (frame: FrameRequestCallback) => {
+      scheduledFrame = frame;
+      return 0;
+    },
+  });
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -288,6 +301,10 @@ async function startEditor(): Promise<{
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  const shipped = container.get(PART_BUNDLE_LOADER);
+  container
+    .rebind(PART_BUNDLE_LOADER)
+    .toConstantValue(new WithFixtureModels(shipped, [CUSTOM_MODULE]));
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -527,6 +544,42 @@ await timeCalls(editor, "select click: pick a placed set", 200, 20, (i) => {
   backend.aim(tileCentre((i % GRID_TILES) & ~1), tileCentre(0));
   editor.click(0, 0, 0);
 });
+
+function hoverSettled(): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.settled === true && placement.turnSettled;
+}
+
+async function firstSettledHover(name: string, item: string, x: number, z: number): Promise<void> {
+  await settle();
+  const start = performance.now();
+  await chosen(editor, item);
+  const picked = performance.now();
+  if (editor.snapshot().activeItem !== item) throw new Error(`${name}: ${item} was not picked`);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  for (let f = 0; f < SETTLE_TURNS && !hoverSettled(); f++) {
+    const frame = scheduledFrame;
+    scheduledFrame = null;
+    frame?.(performance.now());
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (!hoverSettled())
+    throw new Error(`${name}: the hover is unsettled after ${SETTLE_TURNS} turns`);
+  const settled = performance.now();
+  const digest = digestOf([observed(editor)]);
+  record(`pick to first settled hover: ${name}`, Float64Array.of(settled - start), 0, digest);
+  record(
+    `first settled hover after the pick: ${name}`,
+    Float64Array.of(settled - picked),
+    0,
+    digest,
+  );
+}
+
+for (const [name, item] of NEW_ITEMS) {
+  await firstSettledHover(name, item, midX, tileCentre(GRID_TILES / 2 - 1));
+}
 
 const header = [
   `cpu: ${cpus()[0]?.model ?? "unknown"} x${cpus().length}, node ${process.version}`,

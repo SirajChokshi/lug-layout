@@ -815,7 +815,6 @@ async function factsCommand(check: boolean): Promise<void> {
   const curveSources = measuredCurveSources(thirdParty, thirdPartyRoot);
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
-    repoRoot,
     ldraw: ldrawRoot,
     palette: palettePath,
     primitives: primitiveTablePath,
