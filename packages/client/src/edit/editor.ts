@@ -4999,11 +4999,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.cancelGesture();
     }
     let swapped = false;
+    this.connected.delete(checked.id);
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
       if (!replaced) return;
       const id = this.searchIds.get(replaced.id);
-      if (id !== undefined) this.searchModels.set(id, replaced);
+      if (id !== undefined) this.researched(id, replaced);
       this.blockerModels.delete(placementSubjectId(model.handle));
       this.blockerModels.set(placementSubjectId(replaced.handle), replaced);
       if (this.selection.swap(model, replaced)) swapped = true;
@@ -14888,6 +14889,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
+  }
+
+  private researched(id: number, model: PlacedModel): void {
+    const { x, z, yPlates, rot } = model.handle;
+    const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(model.placeable);
+    const pose = { x, z, yPlates, rot };
+    this.search.remove(id);
+    this.search.add(id, connectors, volumes, boxes, technic, studs, pose, model.placeable.id);
+    this.searchModels.set(id, model);
   }
 
   private unsearchable(model: PlacedModel): void {

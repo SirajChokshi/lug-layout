@@ -102,6 +102,16 @@ export function laidMembers(random: Seeded, firstPiece: number): NetworkMember[]
 }
 
 export function modelOf(random: Seeded): ModelConnectors {
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openEndsOf(random));
+}
+
+export function modelWithSomeDoubledEnds(random: Seeded): ModelConnectors {
+  const open = openEndsOf(random);
+  const doubled = random.below(5) === 0 ? open.slice(0, 2) : [];
+  return ModelConnectors.fromParts([], NO_INSTANCES, mating, [...open, ...doubled]);
+}
+
+function openEndsOf(random: Seeded): TrackEnd[] {
   const ends: TrackEnd[] = [];
   run(random, 1 + random.below(4)).forEach(([partId, placement], instance) => {
     for (const connector of piece(partId).connectors) {
@@ -113,6 +123,5 @@ export function modelOf(random: Seeded): ModelConnectors {
       });
     }
   });
-  const open = ends.filter((end) => !ends.some((other) => posesJoin16(end.pose, other.pose)));
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, open);
+  return ends.filter((end) => !ends.some((other) => posesJoin16(end.pose, other.pose)));
 }
