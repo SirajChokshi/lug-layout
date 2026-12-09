@@ -1,5 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { NO_TARGET, type LayoutKernel } from "@brr/domain";
+import { CANDIDATE_JOINS, CANDIDATE_WORDS, NO_TARGET, type LayoutKernel } from "@brr/domain";
 import {
   attachPose16,
   normalizeHeading16,
@@ -16,7 +16,12 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { HeldConnectors, type IConnectorSnap, type SnapWorld } from "../connect/connector-snap.ts";
+import {
+  HeldConnectors,
+  writeCandidateLatticePose,
+  type IConnectorSnap,
+  type SnapWorld,
+} from "../connect/connector-snap.ts";
 import { latticeFrameHeading } from "../connect/model-track-ends.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
@@ -272,6 +277,25 @@ it.for(HELD_MODELS)(
       disagreeing: swept.filter(({ typescript, layoutModule }) => typescript !== layoutModule)
         .length,
     };
+    const connected = editor["connectedOf"](placeable);
+    const snapCandidateJoinsAtTheJoin = (): number | null => {
+      const aimed = vi.spyOn(snap, "aim");
+      host.trackJoinPose(placeable, connected, { x: 0, z: -2 * STUD_LDU, yPlates: 0, rot }, 0, {
+        connectorJoints: 0,
+        trackJoins: 0,
+      });
+      const found = aimed.mock.results.at(-1)?.value ?? 0;
+      aimed.mockRestore();
+      const words = snap.candidates();
+      const spot = { x: 0, z: 0, yPlates: 0, rot: 0 };
+      for (let i = 0; i < found; i++) {
+        if (!writeCandidateLatticePose(words, i, spot)) continue;
+        if (spot.x === 0 && spot.z === 0 && spot.yPlates === 0 && spot.rot === rot) {
+          return words[i * CANDIDATE_WORDS + CANDIDATE_JOINS] ?? null;
+        }
+      }
+      return null;
+    };
     await annotate(
       [
         ...Object.entries(named).map(
@@ -284,7 +308,12 @@ it.for(HELD_MODELS)(
     );
 
     const joinsThere = crowded ? 0 : 1;
-    expect({ layoutModule: editor.snapshot().engine.layout.state, ...named, sweep }).toEqual({
+    expect({
+      layoutModule: editor.snapshot().engine.layout.state,
+      ...named,
+      sweep,
+      snapCandidateJoinsAtTheJoin: snapCandidateJoinsAtTheJoin(),
+    }).toEqual({
       layoutModule: "loaded",
       away: { typescript: 0, layoutModule: 0 },
       atTheJoin: { typescript: joinsThere, layoutModule: joinsThere },
@@ -292,6 +321,7 @@ it.for(HELD_MODELS)(
       aPlateUp: { typescript: 0, layoutModule: 0 },
       turnedAQuarter: { typescript: 0, layoutModule: 0 },
       sweep: { poses: sweep.poses, joining: sweep.joining, disagreeing: 0 },
+      snapCandidateJoinsAtTheJoin: joinsThere,
     });
     expect(sweep.joining > 0).toBe(!crowded);
   },
