@@ -303,6 +303,34 @@ fn ranks_by_gap_then_turn_and_offers_each_pose_once() {
     assert_eq!(bridging.pose, Pose::new(at(0, 0), 0, 0));
 }
 
+fn joins_offered_onto_ends_at_the_origin(headings: &[i64]) -> Vec<u32> {
+    let mut layout = layout();
+    for (placement, &heading) in (1..).zip(headings) {
+        let laid = end(&layout, 0, 0, heading);
+        layout.place(PlacementId(placement), &[laid]).unwrap();
+    }
+    let held = bar(&layout, 8);
+    layout.hold(plugin_lattice(&layout), &held).unwrap();
+    snapped(
+        &mut layout,
+        &query(Pose::new(at(STUD / 2, 0), 0, 0), Some(0)),
+    )
+    .iter()
+    .map(|candidate| candidate.joins)
+    .collect()
+}
+
+#[test]
+fn a_held_end_joins_no_placed_end_that_shares_its_point_with_another() {
+    let alone = joins_offered_onto_ends_at_the_origin(&[0]);
+    let coincident = joins_offered_onto_ends_at_the_origin(&[0, 0]);
+    let crowded = joins_offered_onto_ends_at_the_origin(&[0, 0, 0]);
+
+    assert!(alone.contains(&1));
+    assert!(!coincident.is_empty() && coincident.iter().all(|&joins| joins == 0));
+    assert!(!crowded.is_empty() && crowded.iter().all(|&joins| joins == 0));
+}
+
 #[test]
 fn refuses_an_unknown_kind_a_placement_placed_twice_and_an_unknown_lattice() {
     let mut layout = layout();
