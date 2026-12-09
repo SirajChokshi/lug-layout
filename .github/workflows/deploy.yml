@@ -337,7 +337,7 @@ jobs:
           echo "Library connector records \`$(node -p "require('./tools/asset-pipeline/library-connectors.json').index.sha256")\`, already published before this run: $ALREADY_PUBLISHED" >> "$GITHUB_STEP_SUMMARY"
 
   app:
-    name: Build the app pinned to this commit's bundle, hold every model and open every starter in it, then deploy it to Production
+    name: Build the app pinned to this commit's bundle, gate it, deploy it to Production and check Production
     needs: [status, publish, library-bake-publish, library-connectors-publish]
     if: ${{ !cancelled() && needs.status.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-bake-publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-connectors-publish.result) }}
     runs-on: ubuntu-latest
@@ -347,6 +347,7 @@ jobs:
       deployed: ${{ steps.deploy.outputs.deployed }}
     env:
       HAS_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN != '' }}
+      PRODUCTION_URL: https://brick-railroad.vercel.app/
     steps:
       - name: Report a missing Vercel token
         if: env.HAS_VERCEL_TOKEN != 'true'
@@ -383,14 +384,6 @@ jobs:
         env:
           E2E_APP_DIR: ${{ github.workspace }}/.vercel/output/static
         run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure()
-        with:
-          name: deploy-gate-report
-          path: |
-            tools/e2e/playwright-report
-            tools/e2e/test-results
-          retention-days: 7
       - name: Upload the build output while this commit is main's tip
         id: deploy
         env:
@@ -406,6 +399,28 @@ jobs:
           url=$(vercel deploy --prebuilt --prod)
           echo "deployed=true" >> "$GITHUB_OUTPUT"
           echo "Deployed $GITHUB_SHA to Production: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Wait until Production serves this build
+        if: steps.deploy.outputs.deployed == 'true'
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$PRODUCTION_URL" | cmp -s - .vercel/output/static/index.html; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::$PRODUCTION_URL still doesn't serve this build's index.html after 5 minutes."
+          exit 1
+      - name: Hold every model and open every starter on Production itself
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          E2E_APP_URL: ${{ env.PRODUCTION_URL }}
+        run: pnpm --filter @brr/e2e exec playwright test tests/bundle-models.spec.ts tests/starter-worlds.spec.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: deploy-gate-report
+          path: |
+            tools/e2e/playwright-report
+            tools/e2e/test-results
+          retention-days: 7
 
   pointer:
     name: Record this commit's bundle as the one Production pins, and prune bundles no live app pins

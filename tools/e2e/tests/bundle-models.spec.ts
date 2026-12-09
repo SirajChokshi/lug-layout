@@ -25,6 +25,7 @@ test("every model the app's own bundle ships is picked from the library and held
   const refused: string[] = [];
   for (const item of items) {
     const refusal = await editor.holdModel(item);
+    process.stdout.write(`${refusal === null ? "held" : "refused"} ${item}\n`);
     if (refusal !== null) refused.push(refusal);
   }
 
