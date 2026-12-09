@@ -228,17 +228,21 @@ export class ConnectorSnap implements IConnectorSnap {
     return kernel && this.endKind >= 0 ? kernel : null;
   }
 
+  private readonly placeEnds = (placement: number, ends: ReadonlyArray<SnapEnd>): void => {
+    const kernel = this.kernel;
+    if (!kernel) return;
+    const words = kernel.connectorWords(ends.length);
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e];
+      if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
+    }
+    kernel.place(placement, ends.length);
+  };
+
   private syncWorld(kernel: LayoutKernel, world: SnapWorld): void {
     if (world === this.world && world.version === this.worldVersion) return;
     kernel.clearConnectors();
-    world.forEachPlacedEnds((placement, ends) => {
-      const words = kernel.connectorWords(ends.length);
-      for (let e = 0; e < ends.length; e++) {
-        const end = ends[e];
-        if (end) writeEnd(words, e * CONNECTOR_WORDS, this.endKind, end);
-      }
-      kernel.place(placement, ends.length);
-    });
+    world.forEachPlacedEnds(this.placeEnds);
     this.world = world;
     this.worldVersion = world.version;
   }
