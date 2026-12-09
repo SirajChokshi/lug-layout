@@ -13,6 +13,7 @@ import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const SIDING = "my-gantry-siding.ldr";
 const STRAIGHT = "ldraw:74746";
@@ -54,7 +55,13 @@ export interface ImportedSiding {
 export async function importedSiding(plate: string): Promise<ImportedSiding> {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   container

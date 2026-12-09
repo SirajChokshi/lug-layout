@@ -452,6 +452,10 @@ export class EditorPage {
 
   async reload(): Promise<void> {
     await this.page.reload();
+    await this.reopened();
+  }
+
+  async reopened(): Promise<void> {
     await expect(this.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
     });

@@ -1,6 +1,5 @@
 import {
   KernelLatticeStudFinder,
-  LatticeStudFinder,
   type CandidatePoses,
   type LatticePose,
   type LayoutKernel,
@@ -11,58 +10,41 @@ import {
   type SnapMating,
   type SnapWindow,
 } from "@brr/domain";
-import { PlacedEntries } from "./placed-entries.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 
 export class StudFinder implements PlacementNamingFinder {
   readonly namesPartnerParts = false;
   readonly proposesEveryPose = true;
-  private finder: PlacementNamingFinder;
-  private placed: PlacedEntries | null = new PlacedEntries();
-  private kernelled = false;
+  private installed: KernelLatticeStudFinder | null = null;
 
-  constructor(private readonly mating: SnapMating) {
-    this.finder = new LatticeStudFinder(mating);
-  }
-
-  get onKernel(): boolean {
-    return this.kernelled;
-  }
+  constructor(private readonly mating: SnapMating) {}
 
   useKernel(kernel: LayoutKernel): void {
-    if (this.placed === null) return;
-    const finder = new KernelLatticeStudFinder(kernel, this.mating);
-    this.placed.replay(finder);
-    this.finder = finder;
-    this.placed = null;
-    this.kernelled = true;
+    this.installed = new KernelLatticeStudFinder(kernel, this.mating);
   }
 
-  withoutKernel(): void {
-    this.placed = null;
+  private get finder(): KernelLatticeStudFinder {
+    return this.installed ?? layoutEngineMissing();
   }
 
   insert(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.insert(model, pose, owner);
     this.finder.insert(model, pose, owner);
   }
 
   remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.remove(model, pose, owner);
     this.finder.remove(model, pose, owner);
   }
 
   withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
-    this.placed?.remove(model, pose, owner);
     this.finder.withdraw(model, pose, owner);
   }
 
   clear(): void {
-    this.placed?.clear();
-    this.finder.clear();
+    this.installed?.clear();
   }
 
   placedChanged(): void {
-    this.finder.placedChanged();
+    this.installed?.placedChanged();
   }
 
   reach(): number {
@@ -70,8 +52,7 @@ export class StudFinder implements PlacementNamingFinder {
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
-    this.placed?.pin(models);
-    this.finder.pinModels(models);
+    this.installed?.pinModels(models);
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {

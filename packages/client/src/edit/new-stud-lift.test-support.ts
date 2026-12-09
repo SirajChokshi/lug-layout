@@ -8,12 +8,12 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -45,9 +45,6 @@ const NEW_STUD_WINDOWS = 5;
 const NEW_STUD_WARM_WINDOWS = 12;
 const NEW_STUD_WINDOW_MOVES = 450;
 export const NEW_STUD_BUDGET_MS = 180_000;
-const LOAD_WAIT_MS = 10;
-
-export type LayoutEngine = "module" | "twin";
 
 class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -132,16 +129,15 @@ class AimedBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
-async function startEditor(engine: LayoutEngine) {
+async function startEditor() {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
-  const layout = engine === "module" ? { bytes: await engineModuleBytes("layout") } : null;
   container.load(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      ...(layout ? { engine: { layout, compiler: null } } : {}),
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -156,9 +152,6 @@ async function startEditor(engine: LayoutEngine) {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  while (editor.snapshot().engine.layout.state === "loading") {
-    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
-  }
   return { editor, backend };
 }
 
@@ -199,8 +192,8 @@ function medianOf(values: ReadonlyArray<number>): number {
   return values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 }
 
-export async function newStudLiftReading(engine: LayoutEngine) {
-  const { editor, backend } = await startEditor(engine);
+export async function newStudLiftReading() {
+  const { editor, backend } = await startEditor();
   for (const [x, z] of TABLE_QUARTERS) await place(editor, backend, BASEPLATE, x, z);
   const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
   await chosen(editor, module);
@@ -264,9 +257,9 @@ export async function newStudLiftReading(engine: LayoutEngine) {
   };
 }
 
-export function settledReading(layout: string) {
+export function settledReading() {
   return {
-    layout,
+    layout: "loaded",
     wholeBytesPerMoveOverBareTable: 0,
     overPlates: Array.from({ length: NEW_STUD_WINDOWS }, () => ({
       unsettled: 0,

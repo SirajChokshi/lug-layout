@@ -17,6 +17,7 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -145,7 +146,13 @@ async function startEditor() {
     return 1;
   });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container
