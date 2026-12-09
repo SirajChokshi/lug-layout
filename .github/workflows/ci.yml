@@ -113,6 +113,8 @@ jobs:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
       - run: pnpm lint
+      - name: TypeScript engine files and imports only shrink
+        run: pnpm lint:engine --base HEAD^1
       - run: pnpm lint:boundaries
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
