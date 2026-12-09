@@ -42995,3 +42995,87 @@ it.each(BESIDE_THE_FEET_STUD_OFFSETS)(
   },
   120_000,
 );
+
+const MY_CAPPED_1X2 = [
+  "1 4 0 -24 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 15 0 -32 0 0 0 1 0 1 0 -1 0 0 3023.dat",
+];
+const PINNED_ON_THE_EDGE = [640, 320] as const;
+const HANGING_PAST_THE_EDGE = [660, 320] as const;
+const BESIDE_THE_PINNED_BRICK = [610, 320] as const;
+
+it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS module's edge replaces it while nothing hangs on its pin, and isn't offered it while my own Technic brick hangs there, as lifting it would leave the Technic brick unconnected", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog, frame } = await startNamingEditor(repository, [
+    NAMING_BRICK_MODEL,
+  ]);
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  const pinned = await importUserFile(
+    editor,
+    "my-pinned-brick.ldr",
+    userRoadFile("my-pinned-brick.ldr", PINNED_BRICK),
+  );
+  const hanging = await importUserFile(
+    editor,
+    "my-technic-brick.ldr",
+    userRoadFile("my-technic-brick.ldr", PLAIN_TECHNIC_BRICK),
+  );
+  const held = await importUserFile(
+    editor,
+    "my-capped-1x2.ldr",
+    userRoadFile("my-capped-1x2.ldr", MY_CAPPED_1X2),
+  );
+  const place = placer(editor, backend);
+  const built = await builtWorld(
+    editor,
+    repository,
+    "Pinned",
+    async () => {
+      await place(PLAIN_MODULE, 320, 320);
+      await place(pinned, 1200, 1200);
+      await place(hanging, 1600, 1200);
+    },
+    3,
+  );
+  const onTheModuleTop = (at: readonly [number, number]) => ({
+    x: at[0],
+    z: at[1],
+    yPlates: MODULE_TOP_PLATES,
+    rot: 0,
+  });
+  const nothingHangs = await repository.copyWith(built, "Nothing hangs", (placements) => {
+    const pin = placements.find((placement) => placement.ref === pinned);
+    return pin ? [{ ...pin, ...onTheModuleTop(PINNED_ON_THE_EDGE) }] : [];
+  });
+  const brickHangs = await repository.copyWith(built, "A brick hangs", (placements) => {
+    const pin = placements.find((placement) => placement.ref === pinned);
+    const brick = placements.find((placement) => placement.ref === hanging);
+    if (!pin || !brick) return [];
+    return [
+      { ...pin, ...onTheModuleTop(PINNED_ON_THE_EDGE) },
+      { ...brick, ...onTheModuleTop(HANGING_PAST_THE_EDGE) },
+    ];
+  });
+  const heldBesideThePinnedBrick = async (world: string) => {
+    await openedWorld(editor, world);
+    editor.setPlacementMode("precise");
+    await chosen(editor, held);
+    if (editor.snapshot().ghostRot % 2 === 0) editor.rotate(0, 1);
+    backend.aim(...BESIDE_THE_PINNED_BRICK);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const hover = editor.snapshot().hover;
+    return {
+      lifts: hover?.placement?.lifts.map(({ label }) => label) ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+
+  expect({
+    nothingHangs: await heldBesideThePinnedBrick(nothingHangs),
+    brickHangs: await heldBesideThePinnedBrick(brickHangs),
+  }).toEqual({
+    nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
+    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+  });
+}, 180_000);
