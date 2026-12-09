@@ -1,8 +1,9 @@
 import { AssetResponseError } from "./asset-response-error.ts";
 
-const ATTEMPTS = 6;
 const FIRST_WAIT_MS = 1_000;
-const ALL_WAITS_MS = FIRST_WAIT_MS * (2 ** (ATTEMPTS - 1) - 1);
+const LONGEST_WAIT_MS = 2_000;
+const ALL_WAITS_MS = 31_000;
+const WHOLE_SCHEDULE = Number.POSITIVE_INFINITY;
 const TOO_MANY_REQUESTS = 429;
 const SERVICE_UNAVAILABLE = 503;
 const MS_PER_S = 1_000;
@@ -28,11 +29,17 @@ function wait(ms: number): Promise<void> {
 class RetryBackoff {
   private retries = 0;
   private waitedMs = 0;
+  private networkFailures = 0;
+
+  constructor(private readonly networkRetries: number) {}
 
   afterError(error: unknown): number | null {
     if (error instanceof AssetResponseError)
       return this.afterStatus(error.status, error.retryAfterMs);
-    return error instanceof TypeError && !offline() ? this.next(null) : null;
+    if (!(error instanceof TypeError) || offline()) return null;
+    if (this.networkFailures >= this.networkRetries) return null;
+    this.networkFailures += 1;
+    return this.next(null);
   }
 
   afterStatus(status: number, retryAfter: number | null): number | null {
@@ -40,8 +47,8 @@ class RetryBackoff {
   }
 
   private next(retryAfter: number | null): number | null {
-    if (this.retries + 1 >= ATTEMPTS) return null;
-    const waitMs = Math.max(FIRST_WAIT_MS * 2 ** this.retries, retryAfter ?? 0);
+    const scheduledMs = Math.min(FIRST_WAIT_MS * 2 ** this.retries, LONGEST_WAIT_MS);
+    const waitMs = Math.max(scheduledMs, retryAfter ?? 0);
     if (this.waitedMs + waitMs > ALL_WAITS_MS) return null;
     this.retries += 1;
     this.waitedMs += waitMs;
@@ -50,7 +57,7 @@ class RetryBackoff {
 }
 
 export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
-  const backoff = new RetryBackoff();
+  const backoff = new RetryBackoff(WHOLE_SCHEDULE);
   for (;;) {
     try {
       return await attempt();
@@ -64,9 +71,10 @@ export async function retried<T>(attempt: () => Promise<T>): Promise<T> {
 
 export function retryingFetch(
   fetchUrl: (url: string) => Promise<Response>,
+  networkRetries: number = WHOLE_SCHEDULE,
 ): (url: string) => Promise<Response> {
   return async (url) => {
-    const backoff = new RetryBackoff();
+    const backoff = new RetryBackoff(networkRetries);
     for (;;) {
       let waitMs: number | null;
       try {

@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_compile::ldraw::{parse, LdrawFile};
-use brick_compile::Library;
+use brick_ldraw::ldraw::{parse, LdrawFile};
+use brick_ldraw::Library;
 
 #[derive(Default)]
 pub struct TrackingLibrary {

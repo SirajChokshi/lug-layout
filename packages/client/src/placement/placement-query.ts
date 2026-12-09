@@ -1,4 +1,5 @@
 import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
+import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
 import { PLATE_LDU } from "@brr/math";
 import type { FrozenTechnic } from "../connect/frozen-technic.ts";
 import type { PartBoxes } from "../connect/part-boxes.ts";
@@ -14,9 +15,11 @@ import {
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
+  NO_BRIDGES,
   NO_CARRIED_TRACK_JOINS,
   type AssistNeighbourhood,
   type CarriedTrackJoins,
+  type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
   type MagnetOffset,
@@ -24,7 +27,7 @@ import {
   type PlacementHover,
   type PlacementMode,
 } from "../edit/placement-hover.ts";
-import { refusalText } from "../edit/placement-hover-view.ts";
+import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
 export interface Connected {
@@ -48,6 +51,7 @@ export interface MovedGroup {
   readonly connected: Connected;
   readonly mode: PlacementMode;
   readonly withheld: ReadonlySet<number>;
+  readonly movingPieces: ReadonlySet<number>;
 }
 
 export type PlacementSubject = HeldItem | MovedGroup;
@@ -55,12 +59,13 @@ export type PlacementSubject = HeldItem | MovedGroup;
 export interface LiftOffer {
   readonly pose: LatticePose;
   readonly lifts: ReadonlyArray<PlacedModelView>;
-  readonly withheld: string | null;
+  readonly withheld: Reason | null;
 }
 
 export interface GroupVerdict<Group> {
   readonly pose: LatticePose;
   readonly refusal: string | null;
+  readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly group: Group;
 }
 
@@ -70,11 +75,13 @@ export interface KeptJoints {
 }
 
 export interface PlacementHost<Group> {
-  mateCounts(report: MateReport): ReadonlyArray<HoverMateCount>;
+  mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
+  bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
-  heldPoseRefusal(placeable: Placeable, pose: LatticePose): string | null;
+  heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
+  unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
   trackJoinPose(
     placeable: Placeable,
@@ -90,6 +97,7 @@ export interface PlacementHost<Group> {
     pose: LatticePose,
   ): LiftOffer;
   groupAt(pose: LatticePose): GroupVerdict<Group>;
+  withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
@@ -106,6 +114,7 @@ const UNIT_ALLOWANCE_MS = 2;
 const MIN_FRAME_SLICE_MS = 3;
 const NEXT_TURN = 1;
 const EVERY_TURN = 4;
+const SIXTEENTHS_PER_QUARTER_TURN = SIXTEENTHS_OF_A_TURN / EVERY_TURN;
 const NO_MATES: ReadonlyArray<HoverMateCount> = [];
 const NO_LIFTS: ReadonlyArray<PlacedModelView> = [];
 const NO_TURN_MATES: TurnMates = { turnMates: NO_MATES, turnJoints: 0 };
@@ -131,14 +140,24 @@ class HoverCell {
     pick: CursorPick,
     search: Pick<IPlacementSearch, "revision">,
   ): boolean {
+    return this.holdsAt(subject.placeable, withheldOf(subject), subject.mode, pick, search);
+  }
+
+  holdsAt(
+    placeable: Placeable,
+    withheld: ReadonlySet<number>,
+    mode: PlacementMode,
+    pick: CursorPick,
+    search: Pick<IPlacementSearch, "revision">,
+  ): boolean {
     return (
-      subject.placeable === this.placeable &&
-      withheldOf(subject) === this.withheld &&
+      placeable === this.placeable &&
+      withheld === this.withheld &&
       pick.x === this.x &&
       pick.z === this.z &&
       pick.yPlates === this.yPlates &&
       pick.rot === this.rot &&
-      subject.mode === this.mode &&
+      mode === this.mode &&
       pick.radiusLdu === this.radiusLdu &&
       search.revision() === this.revision
     );
@@ -220,7 +239,7 @@ export class PlacementQuery<Group> {
   private revision = -1;
   private shown: PlacementHover | null = null;
   private shownGroup: Group | null = null;
-  private shownRefusal: string | null = null;
+  private shownReason: Reason | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
   private snapRot = 0;
@@ -238,8 +257,8 @@ export class PlacementQuery<Group> {
     return this.shownGroup;
   }
 
-  get refusal(): string | null {
-    return this.shownRefusal;
+  get reason(): Reason | null {
+    return this.shownReason;
   }
 
   get waitsOnShapes(): boolean {
@@ -257,6 +276,14 @@ export class PlacementQuery<Group> {
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
+  }
+
+  holds(placeable: Placeable, pick: CursorPick, mode: PlacementMode): boolean {
+    return (
+      this.shown !== null &&
+      !this.shownShapesWait &&
+      this.cell.holdsAt(placeable, NOTHING_WITHHELD, mode, pick, this.search)
+    );
   }
 
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
@@ -298,7 +325,7 @@ export class PlacementQuery<Group> {
     this.drop();
     this.shown = null;
     this.shownGroup = null;
-    this.shownRefusal = null;
+    this.shownReason = null;
   }
 
   leave(): void {
@@ -313,8 +340,11 @@ export class PlacementQuery<Group> {
   }
 
   private withoutWithheld<T>(subject: PlacementSubject, during: () => T): T {
-    const withheld = withheldOf(subject);
-    return withheld.size === 0 ? during() : this.search.withdrawn(withheld, during);
+    if (subject.kind !== "group") return during();
+    const { withheld, movingPieces } = subject;
+    return this.host.withoutLaid(movingPieces, () =>
+      withheld.size === 0 ? during() : this.search.withdrawn(withheld, during),
+    );
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
@@ -355,12 +385,20 @@ export class PlacementQuery<Group> {
         this.cell.forget();
         return false;
       }
-      if (subject.kind === "group" || (this.choice.accepted && this.choice.votes > 0)) {
+      if (subject.kind === "group") {
         this.drop();
         this.publish(subject, "final");
         return true;
       }
-      this.publish(subject, "held");
+      if (this.choice.accepted && this.choice.votes > 0) {
+        this.publish(subject, "final");
+        if (this.shownReason === null) {
+          this.drop();
+          return true;
+        }
+      } else {
+        this.publish(subject, "held");
+      }
       this.phase = "turn-next";
       published = true;
     }
@@ -378,19 +416,43 @@ export class PlacementQuery<Group> {
   }
 
   private settleTurn(): void {
-    const connected = this.subject?.connected;
+    const subject = this.subject;
+    const connected = subject?.connected;
     const turned = this.turnChoice;
-    const turnBlocksSnap = turned.accepted && turned.votes > 0 && turned.rot !== this.pick.rot;
     this.snapRot = turned.rot;
     const held = this.shown;
     this.drop();
-    if (!held || !connected) return;
+    if (!held || !connected || !subject) return;
+    const turnFits = subject.kind === "item" && this.turnFits(subject.placeable, held);
+    const turnBlocksSnap = turnFits && turned.votes > 0;
+    if (turnFits && !turnBlocksSnap && !held.accepted) this.offerTurn();
     this.shown = {
       ...held,
       turnBlocksSnap,
       ...(turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES),
       turnSettled: true,
     };
+  }
+
+  private turnFits(placeable: Placeable, held: PlacementHover): boolean {
+    const turned = this.turnChoice;
+    if (!turned.accepted || turned.rot === this.pick.rot) return false;
+    if (held.accepted && turned.votes === 0) return false;
+    const pose = { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot };
+    return this.host.heldPoseRefusal(placeable, pose) === null;
+  }
+
+  private offerTurn(): void {
+    const reason = this.shownReason;
+    if (reason === null) return;
+    const quarterTurns =
+      (((this.turnChoice.rot - this.pick.rot) % EVERY_TURN) + EVERY_TURN) % EVERY_TURN;
+    const turn: Remedy = {
+      code: CORE_REMEDY.turn,
+      subjects: [],
+      turn: quarterTurns * SIXTEENTHS_PER_QUARTER_TURN,
+    };
+    this.shownReason = { ...reason, remedies: [...(reason.remedies ?? []), turn] };
   }
 
   private advance(subject: PlacementSubject, deadlineMs: number): boolean {
@@ -429,7 +491,10 @@ export class PlacementQuery<Group> {
       { x: turned.x, z: turned.z, yPlates: turned.yPlates, rot: turned.rot },
       this.mates,
     );
-    return { turnMates: this.host.mateCounts(this.mates), turnJoints: this.mates.jointCount };
+    return {
+      turnMates: this.host.mateCounts(this.mates, connected.model),
+      turnJoints: this.mates.jointCount,
+    };
   }
 
   private publish(subject: PlacementSubject, stage: HeldStage): void {
@@ -500,7 +565,7 @@ export class PlacementQuery<Group> {
     const pose = joining ?? offered;
     if (joining) this.search.evaluate(connected.model, pose, this.mates);
     const magnet = magnetOffset(this.pick, pose);
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const blocked = joining ? null : offeredBlocked;
     const shapesWait = joining === null && offeredWaits;
@@ -513,6 +578,7 @@ export class PlacementQuery<Group> {
       hit: joining || lifting ? null : hit,
       mates,
       joints,
+      bridges: this.host.bridgeCounts(connected, pose),
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn: this.host.restsOn(connected, pose),
       lifts,
@@ -527,10 +593,8 @@ export class PlacementQuery<Group> {
       ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
     };
     this.shown = shown;
-    this.shownRefusal =
-      joining || lifting
-        ? null
-        : this.refusalOf(placeable, choice, blocked, hit, offer?.withheld ?? null);
+    this.shownReason =
+      joining || lifting ? null : this.reasonOf(choice, blocked, hit, offer?.withheld ?? null);
     return shown.magnetised ? shown : null;
   }
 
@@ -552,7 +616,7 @@ export class PlacementQuery<Group> {
     const { pose } = verdict;
     const magnet = magnetOffset(cursor, pose);
     this.withoutWithheld(subject, () => this.search.evaluate(connected.model, pose, this.mates));
-    const mates = this.host.mateCounts(this.mates);
+    const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
     const restsOn = this.withoutWithheld(subject, () => this.host.restsOn(connected, pose));
     const settled = stage !== "provisional";
@@ -565,9 +629,10 @@ export class PlacementQuery<Group> {
       hit: null,
       mates,
       joints,
+      bridges: NO_BRIDGES,
       lifted: pose.yPlates > RESTS_ON_TABLE_Y_PLATES,
       restsOn,
-      lifts: NO_LIFTS,
+      lifts: verdict.lifts,
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -578,18 +643,18 @@ export class PlacementQuery<Group> {
       turnSettled: settled,
       ...NO_CARRIED_TRACK_JOINS,
     };
-    this.shownRefusal = verdict.refusal;
+    this.shownReason = null;
     this.host.showGhost(pose);
     this.lastPublishMs = performance.now() - startedMs;
   }
 
-  private refusalOf(
-    placeable: Placeable,
+  private reasonOf(
     choice: PlacementChoice,
-    blocked: string | null,
+    blocked: Reason | null,
     hit: HoverRefusalHit | null,
-    liftWithheld: string | null,
-  ): string | null {
-    return choice.accepted ? blocked : refusalText(placeable.label, hit, liftWithheld);
+    liftWithheld: Reason | null,
+  ): Reason | null {
+    if (choice.accepted) return blocked;
+    return liftWithheld ?? hitReason(hit, choice.yPlates, this.host.unsupported(choice));
   }
 }

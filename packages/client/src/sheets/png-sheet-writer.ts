@@ -119,7 +119,7 @@ export class PngSheetWriter implements ISheetWriter {
         for (let column = 0; column < grid.columns; column++) {
           await this.nextTask();
           const tile = this.tile(page, grid.window(column, row), grid.count > 1);
-          const svg = this.svg.pageSvg(tile, document.title, IMAGE_PIXELS_PER_MM);
+          const svg = this.svg.pageSvg(tile, { title: document.title }, IMAGE_PIXELS_PER_MM);
           await this.nextTask();
           entries.push({
             name: grid.count === 1 ? page.name : `${page.name}-${grid.name(column, row)}`,

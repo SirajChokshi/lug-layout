@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{json, Value};
 
-use crate::flatten::Triangle;
+use brick_ldraw::flatten::Triangle;
 use brick_math::affine::Vec3;
-use brick_math::identify::{self, identifies, SIXTEENTHS_PER_LDU};
+use brick_math::identify::{self, identifies};
 use brick_math::trig::acos;
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
 const AXES: [usize; 3] = [0, 1, 2];
 
@@ -1764,7 +1765,8 @@ impl ReadBand {
 }
 
 fn end_sixteenths(end: f64, cylinder: bool, inward: fn(f64) -> f64) -> Option<i32> {
-    sixteenths_of(end).or_else(|| cylinder.then(|| inward(end * 16.0) as i32))
+    sixteenths_of(end)
+        .or_else(|| cylinder.then(|| inward(end * f64::from(SIXTEENTHS_PER_LDU)) as i32))
 }
 
 fn merged(mut bands: Vec<ReadBand>) -> Vec<ReadBand> {

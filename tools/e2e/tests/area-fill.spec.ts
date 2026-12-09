@@ -72,14 +72,15 @@ test("drags a fill of baseplates across a seated one, counts its tile as already
   await editor.placeAt(GREEN_BASEPLATE, { x: 960, z: 320 });
   await editor.press("Shift+G");
   await editor.press("Shift+G");
+  await editor.press("Shift+G");
   expect(await editor.toolHint()).toContain("32-stud grid");
 
   const preview = await dragFill(
     editor,
     testInfo,
     "baseplates",
-    { x: 0, z: 0 },
-    { x: 1900, z: 20 },
+    { x: 320, z: 320 },
+    { x: 1900, z: 340 },
   );
   const filled = await editor.toolHint();
   const placed = heldPoses(await editor.poses(), GREEN_BASEPLATE).map((pose) => pose.x);
@@ -109,6 +110,8 @@ test("fills a dragged area and the plan's table with a user's own model, at its 
   expect(shed.status, shed.text).toBe("placeable");
   await editor.choose(shed.item);
   await editor.press("Shift+G");
+  await editor.press("Shift+G");
+  expect(await editor.toolHint()).toContain("16-stud grid");
 
   const preview = await dragFill(editor, testInfo, "custom", { x: 0, z: 0 }, { x: 1260, z: 600 });
   const dragged = heldPoses(await editor.poses(), shed.item);
