@@ -2,10 +2,10 @@ use brick_layout::connector_words::decode;
 use brick_layout::stud_lattice::{MateClasses, UnknownShape};
 use brick_layout::Gender;
 
-pub const UNKNOWN_SHAPE: i32 = -36;
-pub const SHAPE_OUT_OF_ORDER: i32 = -37;
-pub const SHAPE_WORDS_REFUSED: i32 = -38;
-pub const BAD_GENDER: i32 = -39;
+pub const UNKNOWN_SHAPE: i32 = -120;
+pub const SHAPE_OUT_OF_ORDER: i32 = -121;
+pub const SHAPE_WORDS_REFUSED: i32 = -122;
+pub const BAD_GENDER: i32 = -123;
 
 fn refused(out: &mut Vec<u32>, code: i32, detail: [u32; 2]) -> i32 {
     out.clear();
