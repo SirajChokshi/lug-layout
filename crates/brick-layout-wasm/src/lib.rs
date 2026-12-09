@@ -1,4 +1,5 @@
 mod envelope;
+mod faces;
 mod lattice;
 mod network;
 mod rest;
@@ -77,20 +78,13 @@ pub extern "C" fn brr_layout_plugin_format(index: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_plugin_load(
-    id_length: usize,
-    part_low: u32,
-    part_high: u32,
-    words: usize,
-    format: u32,
+pub extern "C" fn brr_layout_shapes(
+    first: u32,
+    shapes: usize,
+    sections: usize,
+    group_units: usize,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.plugin_load(id_length, part_low, part_high, words, format))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_plugin_unload(id_length: usize, part_low: u32, part_high: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.plugin_unload(id_length, part_low, part_high))
+    STATE.with_borrow_mut(|state| state.shapes_load(first, shapes, sections, group_units))
 }
 
 #[allow(unsafe_code)]
@@ -107,8 +101,8 @@ pub extern "C" fn brr_layout_kind(name_length: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, words: usize) -> i32 {
-    STATE.with_borrow_mut(|state| state.part_load(part_low, part_high, words))
+pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, faces: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.part_load(part_low, part_high, faces))
 }
 
 #[allow(unsafe_code)]
