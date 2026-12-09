@@ -12,6 +12,7 @@ import {
 import * as v from "valibot";
 import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
+import { NO_REMEDIES, Reason, Remedy, Subject } from "../outcome/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
 import * as vehicleSchema from "./vehicle.generated.ts";
@@ -1235,13 +1236,34 @@ export const StudioArchive = v.strictObject({
 });
 export type StudioArchive = v.InferOutput<typeof StudioArchive>;
 
-const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
+const StudioRejectionKind = v.picklist([
+  "empty",
+  "incomplete",
+  "ldrawText",
+  "notZip",
+  "encrypted",
+  "noModel",
+]);
 type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
+
+const CompilerRemedy = v.strictObject({
+  ...v.omit(Remedy, ["turn", "subjects"]).entries,
+  subjects: v.strictTuple([]),
+});
+
+const CompilerSubject = v.omit(Subject, ["at"]);
+
+const CompilerReason = v.strictObject({
+  ...v.omit(Reason, ["at", "detail", "remedies", "subjects"]).entries,
+  subjects: v.array(CompilerSubject),
+  remedies: v.exactOptional(v.pipe(v.array(CompilerRemedy), v.minLength(1, NO_REMEDIES))),
+});
 
 export const StudioRejection = v.strictObject({
   status: v.literal("rejected"),
   kind: StudioRejectionKind,
   message: v.string(),
+  reason: CompilerReason,
 });
 export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 
@@ -2293,6 +2315,7 @@ export const CompilerBaked = v.strictObject({
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
   latticeIssue: v.exactOptional(v.string()),
+  latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
   cover: v.strictObject({
     studs: Count,
@@ -2325,7 +2348,11 @@ export const CompilerBake = v.variant("status", [
 ]);
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
-export const CompilerError = v.strictObject({ status: v.literal("error"), message: v.string() });
+export const CompilerError = v.strictObject({
+  status: v.literal("error"),
+  message: v.string(),
+  reason: v.exactOptional(CompilerReason),
+});
 
 export const CompilerTrackGeometry = v.variant("status", [
   v.strictObject({

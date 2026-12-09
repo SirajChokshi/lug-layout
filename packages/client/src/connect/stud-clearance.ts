@@ -17,12 +17,10 @@ import {
   type SnapMating,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
-import { inject, injectable } from "inversify";
-import { SNAP_MATING } from "../tokens.ts";
 import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
-import { PartlyPosedHeld, type IBodyIndex } from "./body-index.ts";
+import { PartlyPosedHeld, type PairScans } from "./body-index.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
 import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
 
@@ -32,22 +30,6 @@ export interface PlacedStuds {
 }
 
 export type Bystander = (owner: number) => boolean;
-
-export interface IStudClearance {
-  add(placement: number, studs: StudSolids, pose: LatticePose): void;
-  remove(placement: number): void;
-  clear(): void;
-  pushesIn(
-    studs: StudSolids,
-    volumes: CellVolumes,
-    pose: LatticePose,
-    bodies: IBodyIndex,
-    placed: ReadonlyMap<number, PlacedStuds>,
-    bystander: Bystander,
-    ahead: OwnerOrder,
-    out: OverlapHit,
-  ): boolean;
-}
 
 interface ReachRow {
   readonly row: number;
@@ -114,8 +96,7 @@ function solidMeets(solid: Float64Array, axis: number, region: Float64Array): bo
   );
 }
 
-@injectable()
-export class StudClearance implements IStudClearance, PairExcuse {
+export class StudClearance implements PairExcuse {
   private readonly reach = new VolumeIndex();
   private readonly rows = new Map<number, ReachRow>();
   private readonly grids = new TurnedGrids<StudSolids>();
@@ -146,7 +127,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private readonly notAheadOfLeader = (owner: number): boolean =>
     this.bystander(owner) || !this.ahead(owner, this.leader);
 
-  constructor(@inject(SNAP_MATING) private readonly mating: SnapMating) {}
+  constructor(private readonly mating: SnapMating) {}
 
   add(placement: number, studs: StudSolids, pose: LatticePose): void {
     if (this.rows.has(placement)) throw new RangeError(`placement ${placement} already has studs`);
@@ -177,7 +158,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
     studs: StudSolids,
     volumes: CellVolumes,
     pose: LatticePose,
-    bodies: IBodyIndex,
+    bodies: PairScans,
     placed: ReadonlyMap<number, PlacedStuds>,
     bystander: Bystander,
     ahead: OwnerOrder,
@@ -222,7 +203,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private heldStudsPushIn(
     studs: StudSolids,
     pose: LatticePose,
-    bodies: IBodyIndex,
+    bodies: PairScans,
     bystander: Bystander,
     out: OverlapHit,
   ): boolean {
