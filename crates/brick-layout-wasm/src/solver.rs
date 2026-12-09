@@ -8,9 +8,9 @@ use brick_layout::{LatticePose, PartKey};
 use crate::lattice::{class_table, BAD_POSE, BAD_STAGING};
 use crate::state::{lattice_pose, part_key, State};
 
-pub const UNKNOWN_SOLVER: i32 = -100;
-pub const ALREADY_WITHDRAWN: i32 = -101;
-pub const UNKNOWN_FAMILY_KIND: i32 = -102;
+pub const UNKNOWN: i32 = -130;
+pub const ALREADY_WITHDRAWN: i32 = -131;
+pub const UNKNOWN_FAMILY_KIND: i32 = -132;
 pub const KEPT: i32 = 0;
 pub const AFRESH: i32 = 1;
 pub const REMOVED: i32 = 0;
@@ -167,7 +167,7 @@ impl State {
             Err(code) => return code,
         };
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => {
                 solver.set_classes(table);
                 0
@@ -208,7 +208,7 @@ impl State {
                 .map(connector_of),
         );
         let Some(solver) = solvers.get_mut(handle as usize) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         match solver.load(part, connectors, instance_start, transient) {
             Ok(()) => 0,
@@ -218,7 +218,7 @@ impl State {
 
     pub fn solver_unload(&mut self, handle: u32, part: PartKey) -> i32 {
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => {
                 solver.unload(part);
                 0
@@ -237,7 +237,7 @@ impl State {
             .map(|&[low, high]| part_key(low, high))
             .collect();
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => {
                 solver.pin(&parts);
                 0
@@ -255,7 +255,7 @@ impl State {
             pose,
         };
         let Some(solver) = self.solvers.get(handle) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         let answer = if inserting {
             solver.insert(placed).map(|()| REMOVED)
@@ -270,7 +270,7 @@ impl State {
 
     pub fn solver_clear(&mut self, handle: u32) -> i32 {
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => {
                 solver.clear();
                 0
@@ -296,7 +296,7 @@ impl State {
             placed.push(at);
         }
         let Some(solver) = solvers.get_mut(handle as usize) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         match solver.withdraw(placed) {
             Ok(Withdrawing::Kept) => KEPT,
@@ -307,7 +307,7 @@ impl State {
 
     pub fn solver_withdrawn(&mut self, handle: u32) -> i32 {
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => {
                 solver.withdrawn_until_next_edit();
                 0
@@ -317,7 +317,7 @@ impl State {
 
     pub fn solver_restore(&mut self, handle: u32) -> i32 {
         match self.solvers.get(handle).map(ConnectionSolver::restore) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(Ok(())) => 0,
             Some(Err(error)) => report(&mut self.out, error),
         }
@@ -325,7 +325,7 @@ impl State {
 
     pub fn solver_revision(&mut self, handle: u32) -> i32 {
         match self.solvers.get(handle) {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(solver) => (solver.revision() & REVISION_BITS) as i32,
         }
     }
@@ -344,7 +344,7 @@ impl State {
             .get(handle)
             .map(|s| s.votes(aim.part, pose, votes))
         {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(Ok(count)) => count as i32,
             Some(Err(error)) => report(&mut self.out, error),
         }
@@ -365,7 +365,7 @@ impl State {
             .get(handle)
             .map(|solver| solver.joins_part(aim.part, pose, instance, partner));
         match joined {
-            None => UNKNOWN_SOLVER,
+            None => UNKNOWN,
             Some(Ok(joins)) => i32::from(joins),
             Some(Err(error)) => report(&mut self.out, error),
         }
@@ -381,7 +381,7 @@ impl State {
             (family, _) => Mates::Family(family as u32),
         };
         let Some(solver) = self.solvers.get(handle) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         match solver.mates(aim.part, pose, which) {
             Ok(mates) => {
@@ -400,7 +400,7 @@ impl State {
             return BAD_POSE;
         };
         let Some(solver) = self.solvers.get(handle) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         match solver.propose(aim.part, &window) {
             Ok(candidates) => {
@@ -447,7 +447,7 @@ impl State {
             }
         }
         let Some(solver) = solvers.get_mut(handle as usize) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         let staged = (staged != NO_STAGED_CANDIDATES).then_some(from.as_slice());
         match solver.rank(aim.part, &window, staged) {
@@ -494,7 +494,7 @@ impl State {
             solvers, walked, ..
         } = &mut self.solvers;
         let Some(solver) = solvers.get_mut(handle as usize) else {
-            return UNKNOWN_SOLVER;
+            return UNKNOWN;
         };
         let finished = match solver.propose_from(aim.part, &window, &mut progress, budget, walked) {
             Ok(finished) => finished,

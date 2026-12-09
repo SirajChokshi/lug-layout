@@ -63,9 +63,9 @@ export const REST_TOP_WORDS = 3;
 export const REST_BLOCK_WORDS = 8;
 export const NO_REST_PLACEMENT = -76;
 const QUARTER_TURNS = 4;
-const SOLVER_UNKNOWN = -100;
-const SOLVER_ALREADY_WITHDRAWN = -101;
-const SOLVER_UNKNOWN_FAMILY = -102;
+const SOLVER_UNKNOWN = -130;
+const SOLVER_ALREADY_WITHDRAWN = -131;
+const SOLVER_UNKNOWN_FAMILY_KIND = -132;
 const SOLVER_STUDS = 0;
 const SOLVER_SPARSE = 1;
 const SOLVER_CONNECTOR_WORDS = 9;
@@ -1796,7 +1796,7 @@ export class LayoutKernel {
         throw new RangeError("the layout module has no such connection solver");
       case SOLVER_ALREADY_WITHDRAWN:
         throw new Error("connectors are already withdrawn");
-      case SOLVER_UNKNOWN_FAMILY:
+      case SOLVER_UNKNOWN_FAMILY_KIND:
         throw new RangeError("the layout module has no such mate family");
       default:
         return this.sparse(status);
