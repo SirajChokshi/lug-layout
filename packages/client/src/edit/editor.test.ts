@@ -19849,13 +19849,14 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   });
 }
 const CHAIN_ROW_Z = 320;
+const RAISED_PLATES = 1;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
 
 const RAISED_ROW_Z = 1600;
 const CURVE_ROW_Z = 2880;
 
 it("says how far my own track module misses a laid end, a stud short, a plate below or 22.5° off, and joins exactly where it meets one", async () => {
-  const { editor, backend, frame } = await startMilsEditor();
+  const { editor, backend, frame, container, catalog } = await startMilsEditor();
   const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
   const place = placer(editor, backend);
   for (const z of [CHAIN_ROW_Z, RAISED_ROW_Z]) {
@@ -19865,9 +19866,10 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
   dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
   dragTrack(editor, backend, [0, CURVE_ROW_Z], [640, CURVE_ROW_Z]);
   editor.extendTrack("left", 0);
-  editor.raiseTrack(1);
+  editor.raiseTrack(RAISED_PLATES);
   dragTrack(editor, backend, [0, RAISED_ROW_Z], [1280, RAISED_ROW_Z]);
   await piersPlaced(editor);
+  await preparedFlatPier(container, RAISED_PLATES, trackColor(catalog) ?? null);
   const curveEnd = editor
     .dump()
     .trackEnds.filter((end) => end.zLdu < CURVE_ROW_Z + STUD && end.zLdu > CURVE_ROW_Z - 10 * STUD)
@@ -19878,7 +19880,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
     backend.aim(x, z);
     editor.pointerMove(0, 0);
     await settledHover(editor, frame);
-    return toolHints(editor.snapshot()).detail;
+    return shownHint(editor.snapshot()).detail;
   };
 
   const short = await heldAt(1620, CHAIN_ROW_Z);
@@ -19893,7 +19895,7 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
     joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
     below:
-      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
     turned:
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
@@ -32811,6 +32813,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
 
 const WIDE_CURVES_LAID = 12;
 
+const NAMES_LISTED = 3;
 it("names a placement in a sheet's issue only where the issue names it, and only whole, so a curve on the sheet never rewrites part of a longer name off it: a user's own 9V file with twelve third-party wide curves laid from it, the first on the plan and the rest off it", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -32868,8 +32871,8 @@ it("names a placement in a sheet's issue only where the issue names it, and only
     (_, i) => `Fx Bricks Curve R56 #${i + 2}`,
   );
 
-  expect(/Error: 12 × FxTrackR56 .*? poses unverified/u.exec(problems)?.[0]).toBe(
-    `Error: 12 × FxTrackR56 Fx Bricks Curve R56 laid as 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, -1).join(", ")} and ${offThePlan.at(-1) ?? ""}, poses unverified`,
+  expect(/Error: (?:(?!Error: ).)*?joins can't be checked/u.exec(problems)?.[0]).toBe(
+    `Error: 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, NAMES_LISTED - 1).join(", ")} and ${WIDE_CURVES_LAID - NAMES_LISTED} more: their connector poses haven't been verified, so their joins can't be checked`,
   );
 }, 180_000);
 
