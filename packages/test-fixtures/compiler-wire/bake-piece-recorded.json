@@ -10,6 +10,7 @@
       "partBoxes": [300,432],
       "partCell": [156,72],
       "partInstance": [228,72],
+      "unenclosed": [32,0],
       "visibleBits": [732,4]
     },
     "cover": {

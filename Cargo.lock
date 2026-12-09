@@ -123,6 +123,7 @@ dependencies = [
  "brick-rolling",
  "brick-track",
  "lug-engine",
+ "serde_json",
 ]
 
 [[package]]

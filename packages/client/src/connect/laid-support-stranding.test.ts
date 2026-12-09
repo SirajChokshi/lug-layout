@@ -45,7 +45,7 @@ it(
       technic: FrozenTechnic.ofParts(
         catalog.parts().map((part) => part.technic),
         placeable.partTransforms,
-        boxes.boxes,
+        boxes,
       ),
       studs: StudSolids.of({
         instances: NO_INSTANCES,
@@ -58,33 +58,14 @@ it(
     search.insertFixed(LAID_STUDS, brickModel());
     const choice = placementChoice();
     const near = { x: 0, z: 0, yPlates: BRICK_PLATES, rot: 0, cells: 1, plates: 1, turns: 1 };
-    search.search(
-      brick.model,
-      brick.volumes,
-      brick.boxes,
-      brick.technic,
-      brick.studs,
-      { ...near, radiusLdu: 0, firstTurn: 0 },
-      TABLE_Y_PLATES,
-      null,
-      choice,
-    );
+    search.search(brick, { ...near, radiusLdu: 0, firstTurn: 0 }, TABLE_Y_PLATES, null, choice);
     const seat: LatticePose = {
       x: choice.x,
       z: choice.z,
       yPlates: choice.yPlates,
       rot: choice.rot,
     };
-    search.add(
-      SEATED,
-      brick.model,
-      brick.volumes,
-      brick.boxes,
-      brick.technic,
-      brick.studs,
-      seat,
-      "item",
-    );
+    search.add(SEATED, brick, seat, "item");
     const restsOnTable = (owner: number) => owner === SEATED && seat.yPlates <= TABLE_Y_PLATES;
     let solverEdits = 0;
     const insert = solver.insert.bind(solver);

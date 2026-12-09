@@ -27,7 +27,6 @@ import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
 import type { IPlacementSearch } from "./connect/placement-search.ts";
-import type { IStudClearance } from "./connect/stud-clearance.ts";
 import type { RestFaces } from "./connect/rest-faces.ts";
 import type { BodyIndex } from "./connect/body-index.ts";
 import type { SparseFinder } from "./connect/sparse-finder.ts";
@@ -290,9 +289,6 @@ export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
 );
 export const CONNECTION_SOLVER: ServiceIdentifier<ConnectionSolver> = Symbol.for(
   "brr.client.ConnectionSolver",
-);
-export const STUD_CLEARANCE: ServiceIdentifier<IStudClearance> = Symbol.for(
-  "brr.client.StudClearance",
 );
 export const HOLE_PINS: ServiceIdentifier<IHolePins> = Symbol.for("brr.client.HolePins");
 export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
