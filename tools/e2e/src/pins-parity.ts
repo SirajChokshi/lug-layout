@@ -9,6 +9,7 @@ const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const POSE_WORDS = 4;
+const FACE_WORDS = 7;
 
 const { values } = parseArgs({
   options: {
@@ -34,9 +35,17 @@ const Counts = v.object({
   near: v.object({ min: Triple, max: Triple }),
   values: v.array(Word),
 });
+const Shape = v.object({
+  caps: Word,
+  slide: v.boolean(),
+  group: v.nullable(v.string()),
+  sections: v.array(v.tuple([Word, v.number(), v.number()])),
+});
+type Shape = v.InferOutput<typeof Shape>;
 const ParityCase = v.object({
   name: v.string(),
-  parts: v.array(v.object({ key: Whole, words: v.array(Word) })),
+  shapes: v.array(Shape),
+  parts: v.array(v.object({ key: Whole, faces: v.array(v.array(Word)) })),
   placements: v.array(Placement),
   held: v.nullable(Placement),
   near: v.object({ min: Triple, max: Triple }),
@@ -79,11 +88,28 @@ class RawLayout {
     return words.length;
   }
 
-  stageText(text: string): number {
-    const at = this.call("brr_layout_text", text.length) >>> 0;
-    const bytes = new Uint8Array(this.memory.buffer, at, text.length);
-    for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-    return text.length;
+  stageFloats(floats: ReadonlyArray<number>): void {
+    const at = this.call("brr_layout_floats", floats.length) >>> 0;
+    new Float64Array(this.memory.buffer, at, floats.length).set(floats);
+  }
+
+  loadShapes(shapes: ReadonlyArray<Shape>): number {
+    const heads: number[] = [];
+    const codes: number[] = [];
+    const floats: number[] = [];
+    const units: number[] = [];
+    for (const shape of shapes) {
+      const group = shape.group ?? "";
+      heads.push(shape.caps, shape.slide ? 1 : 0, shape.sections.length, group.length);
+      for (let i = 0; i < group.length; i++) units.push(group.charCodeAt(i));
+      for (const [code, size, length] of shape.sections) {
+        codes.push(code);
+        floats.push(size, length);
+      }
+    }
+    this.stageWords([...heads, ...codes, ...units]);
+    this.stageFloats(floats);
+    return this.call("brr_layout_shapes", 0, shapes.length, codes.length, units.length);
   }
 
   plugins(): ReadonlyArray<{ id: string; format: number }> {
@@ -135,26 +161,14 @@ async function throughWasm(entry: ParityCase, protocol: number): Promise<Replaye
   if (!plugins.some((plugin) => plugin.id === "pins")) {
     throw new Error("the layout module doesn't register pins");
   }
+  const shapes = layout.loadShapes(entry.shapes);
+  if (shapes !== entry.shapes.length) {
+    throw new Error(`${entry.name}: the shapes answered ${shapes}`);
+  }
   for (const part of entry.parts) {
-    const loaded = layout.call(
-      "brr_layout_part_load",
-      ...halves(part.key),
-      layout.stageWords(part.words),
-    );
+    const faces = layout.stageWords(part.faces.flat()) / FACE_WORDS;
+    const loaded = layout.call("brr_layout_part_load", ...halves(part.key), faces);
     if (loaded < 0) throw new Error(`${entry.name}: part ${part.key} answered ${loaded}`);
-    for (const plugin of plugins) {
-      const id = layout.stageText(plugin.id);
-      const words = layout.stageWords(part.words);
-      const status = layout.call(
-        "brr_layout_plugin_load",
-        id,
-        ...halves(part.key),
-        words,
-        plugin.format,
-      );
-      if (status !== 0)
-        throw new Error(`${entry.name}: ${plugin.id} answered ${status} for part ${part.key}`);
-    }
   }
   for (const placed of entry.placements) {
     const status = layout.call(

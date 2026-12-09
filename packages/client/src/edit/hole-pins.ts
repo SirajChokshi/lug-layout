@@ -9,7 +9,6 @@ import {
   AXIS_FREE,
   ConnectorTable,
   axisDimension,
-  connectorWords,
   type FaceColumns,
   type KernelCompletion,
   type KernelJoin,
@@ -616,11 +615,7 @@ export class HolePins implements IHolePins {
     const known = this.keys.get(model);
     if (known !== undefined) return known;
     const key = this.nextKey++;
-    const words = connectorWords(model, this.shapes);
-    if (kernel.partLoad(key, words).kind !== "loaded") return null;
-    for (const plugin of kernel.plugins) {
-      if (kernel.pluginLoad(plugin.id, key, words, plugin.format).kind !== "loaded") return null;
-    }
+    if (kernel.partLoad(key, model, this.shapes).kind !== "loaded") return null;
     this.keys.set(model, key);
     return key;
   }

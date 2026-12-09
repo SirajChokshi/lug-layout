@@ -3,12 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile_cli::connector_words::tier_words;
+use brick_compile_cli::layout_inputs::record_faces;
 use brick_compile_cli::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
     record_json, ConnectorExtractor, InferredFeatures, PartRecords, PrimitiveConnectors,
     PrimitiveTable, ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
+use brick_layout::RecordFace;
 use brick_ldraw::ldraw::parse;
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
@@ -95,13 +96,30 @@ fn model_parts(model: &Path) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
+fn face_json(face: &RecordFace) -> Value {
+    json!([
+        face.connector.0,
+        face.gender.code(),
+        face.axis.code(),
+        face.origin,
+        face.shape.caps,
+        face.shape.slide,
+        face.shape.group.as_deref().unwrap_or_default(),
+        face.shape
+            .sections
+            .iter()
+            .map(|section| json!([section.code, section.size, section.length]))
+            .collect::<Vec<_>>(),
+    ])
+}
+
 fn tier_line(part: &str, origin: &str, package: &str, license: &str, record: &TierRecord) -> Value {
     json!({
         "part": part,
         "origin": origin,
         "package": package,
         "record": record_json(part, license, record),
-        "words": tier_words(record),
+        "faces": record_faces(&record.faces).iter().map(face_json).collect::<Vec<_>>(),
     })
 }
 
@@ -166,11 +184,11 @@ fn run(args: &Args) -> Result<usize, String> {
 fn main() -> ExitCode {
     match parse_args().and_then(|args| run(&args)) {
         Ok(count) => {
-            println!("connector words for {count} records");
+            println!("part faces for {count} records");
             ExitCode::SUCCESS
         }
         Err(message) => {
-            eprintln!("connector-words: {message}");
+            eprintln!("part-faces: {message}");
             ExitCode::FAILURE
         }
     }
