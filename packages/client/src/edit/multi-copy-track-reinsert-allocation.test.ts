@@ -95,7 +95,7 @@ async function allocatingStacks(cycle: () => void): Promise<ReadonlyArray<string
 it(
   "withdraws three dragged copies of a user's own track spur from the editor's placement search and settles them back, as the track world does whenever it syncs mid-drag, every copy reinserted and the track network answering as placed, building nothing in either generation per cycle once its windows read steady and hold, with inlining off",
   async () => {
-    const { editor, backend } = await startAimedEditor("layout module");
+    const { editor, backend } = await startAimedEditor();
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     expect(editor.snapshot().engine.layout.state).toBe("loaded");
     const spur = await importUsersBricks(editor, MY_SPUR, mySpur());
