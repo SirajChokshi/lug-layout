@@ -12,6 +12,7 @@ import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
+import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
 import { builderName } from "./builder-name.ts";
 import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
@@ -25,7 +26,8 @@ type PhrasedCode =
   | TrackReasonCode
   | RailReasonCode
   | RoadReasonCode
-  | StudioReasonCode;
+  | StudioReasonCode
+  | WorldFileReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -308,6 +310,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the part library didn't serve ${sectionName(subjects[0])}`,
   [REASON.libraryBusy]: ({ subjects }) =>
     `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.planClosed]: ({ subjects }) => {
+    const plan = subjects[0]?.name;
+    return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
+  },
   [CORE_REASON.emptyFile]: "the file is empty",
   [CORE_REASON.notLdraw]: ({ count }) => notLdrawText(count),
   [CORE_REASON.damagedLines]: ({ count }) =>
@@ -329,6 +335,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [WORLD_FILE_REASON.empty]: "the file is empty",
+  [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
+  [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
+  [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [REASON.unsavedEdits]: ({ subjects, detail }) =>
+    `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
+  [REASON.importsNotStored]: ({ detail }) =>
+    `its model files couldn't be stored on this device${detail === undefined ? "" : ` (${detail})`}, so it can't reopen with them after a reload`,
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.copyCleared]: ({ detail }) =>
     detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
@@ -374,11 +388,21 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.exportAsLdraw]: () =>
     "export it from Studio as LDraw (.mpd) to import its submodels as a layout",
   [REMEDY.tryAgain]: () => "try again",
+  [REMEDY.retrySave]: () => "retry the save",
+  [REMEDY.exportWorld]: () => "export the world",
+  [REMEDY.discardUnsaved]: () => "discard the unsaved edits to go back to its last save",
   [REMEDY.tryInAMinute]: () => "try again in a minute",
+  [REMEDY.reopenPlan]: () => "open it again",
+  [REMEDY.exportAnotherPlan]: () => "export another plan",
 };
 
 function isPhrased(code: string): code is PhrasedCode {
   return Object.hasOwn(PHRASES, code);
+}
+
+function listedRemedies(remedies: ReadonlyArray<string>): string {
+  if (remedies.length <= 2) return remedies.join(REMEDY_JOIN);
+  return `${remedies.slice(0, -1).join(", ")}${REMEDY_JOIN}${remedies.at(-1) ?? ""}`;
 }
 
 function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray<string> {
@@ -450,7 +474,7 @@ function textOf(reason: Reason, context: ReasonContext): string {
         ? said
         : said(reason, context);
   const remedies = remedyTexts(reason.remedies);
-  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${remedies.join(REMEDY_JOIN)}`;
+  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {

@@ -7261,6 +7261,56 @@ describe("adding a member's file to this world", () => {
     });
   }, 120_000);
 
+  it("refuses a member's world made with their own cottage placed when it arrives cut short or with an entry that isn't JSON, added to this world or as a kit, saying what's wrong and to copy it again, and adds nothing", async () => {
+    const { editor, backend, container } = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 640, 0);
+    editor.chooseItem(null);
+    const exported = await editor.exportWorld();
+    const start = posesOf(editor);
+    const outcomes = container.get(OUTCOMES);
+    const kitsBefore = editor.snapshot().kits.length;
+    const halfDownloaded = exported.bytes.slice(0, exported.bytes.length / 2);
+    const manifestNotJson = await withManifestNotJson(exported.bytes);
+
+    const cutShort = await editor.addToWorld({ name: exported.fileName, bytes: halfDownloaded });
+    const cutShortSaid = saidLast(outcomes);
+    const notJson = await editor.addKitFile(manifestNotJson);
+    const notJsonSaid = saidLast(outcomes);
+
+    expect({
+      cutShort,
+      cutShortSaid,
+      notJson,
+      notJsonSaid,
+      held: editor.snapshot().gesture?.kind ?? null,
+      kitsAdded: editor.snapshot().kits.length - kitsBefore,
+      poses: posesOf(editor),
+    }).toEqual({
+      cutShort: false,
+      cutShortSaid: {
+        status: "refused",
+        headline: "Add to this world",
+        detail: "the file is incomplete: it was cut short · download or copy it again",
+      },
+      notJson: false,
+      notJsonSaid: {
+        status: "refused",
+        headline: "Add the kit file",
+        detail: "the file is damaged · download or copy it again",
+      },
+      held: null,
+      kitsAdded: 0,
+      poses: start,
+    });
+  }, 120_000);
+
   it("holds the rest of a member's world with a track piece this app can't lay, lays its other 31 pieces at the cursor, and names the piece it left behind, as opening the world does", async () => {
     const { editor, backend } = await trainLoopEditor(new IDBFactory());
     const added = await editor.addToWorld({
@@ -9238,7 +9288,7 @@ it("saves the plan file of the plan it was asked for when plans are deleted befo
   }).toEqual({
     harbour: "Harbour",
     station: null,
-    error: 'saving the plan failed: "Station" is no longer open',
+    error: 'Save the plan file: "Station" is no longer open · open it again or export another plan',
   });
 }, 240_000);
 
@@ -39858,6 +39908,17 @@ it("lets a user's 1 × 1 post stand just inside a laid 9V curve's arc, and insid
 const PLATFORM_ON_THE_OUTER_STUDS: Ground = [80, 80];
 const UNCHANGED_LAID_MOVES = 8;
 const UTF8 = new TextDecoder();
+
+async function withManifestNotJson(world: Uint8Array): Promise<Uint8Array> {
+  const files = await readZip(world);
+  if (!files.ok) throw new Error("the exported world isn't a readable archive");
+  return writeStoredZip(
+    [...files.value].map(([name, bytes]) => ({
+      name,
+      bytes: name === "manifest.json" ? new TextEncoder().encode("Milk 2L\nEggs\n") : bytes,
+    })),
+  );
+}
 
 async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Array> {
   const files = await readZip(world);
