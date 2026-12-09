@@ -1,27 +1,20 @@
 import {
   HALF_TURN_16,
-  STUD_LDU,
   ZETA16_COEFFICIENT_COUNT,
-  ZETA16_EXACT_NUMBER_BOUND,
   ZETA16_ORDER,
-  composePose16,
   normalizeHeading16,
   pose16,
   rotateZeta16,
   subtractZeta16,
-  writeZeta16NumberStuds,
-  writeZeta16Numbers,
-  zeta16ToStuds,
   type Pose16,
   type Zeta16,
 } from "@brr/math";
-import { latticeFrame, type ModelTrackEnds } from "../connect/model-track-ends.ts";
+import type { ModelTrackEnds } from "../connect/model-track-ends.ts";
 
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const LATTICE_X_POWER = 0;
 const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const NO_DRAWING_VERSION = -1;
-export const NO_HELD_END_PAIR = -1;
 
 export type HeldTrackEnds = Pick<ModelTrackEnds, "openEnds">;
 
@@ -50,17 +43,11 @@ export class HeldEndJoins {
   private drawingVersion = NO_DRAWING_VERSION;
   private turned: ReadonlyArray<Pose16> = [];
   private heldPlates = new Int32Array(0);
-  private coefficients = new Float64Array(0);
-  private inNumbers = new Uint8Array(0);
   private pairStart = new Int32Array(1);
   private pairOpen = new Int32Array(0);
   private pairXStuds = new Float64Array(0);
   private pairZStuds = new Float64Array(0);
   private pairExact = new Uint8Array(0);
-
-  get ends(): number {
-    return this.turned.length;
-  }
 
   prepare(track: HeldTrackEnds, rot: number, drawing: LaidOpenEnds): void {
     if (track !== this.track || rot !== this.rot) {
@@ -90,54 +77,6 @@ export class HeldEndJoins {
     return joins;
   }
 
-  heldPlatesOf(end: number): number {
-    return this.heldPlates[end] ?? 0;
-  }
-
-  writeEndLdu(end: number, xLdu: number, zLdu: number, out: Float64Array): void {
-    const xStuds = xLdu / STUD_LDU;
-    const zStuds = zLdu / STUD_LDU;
-    if (
-      this.inNumbers[end] === 1 &&
-      Math.abs(xStuds) <= ZETA16_EXACT_NUMBER_BOUND &&
-      Math.abs(zStuds) <= ZETA16_EXACT_NUMBER_BOUND
-    ) {
-      writeZeta16NumberStuds(
-        this.coefficients,
-        end * ZETA16_COEFFICIENT_COUNT,
-        xStuds,
-        zStuds,
-        out,
-      );
-    } else {
-      this.writeExactEndStuds(end, xLdu, zLdu, out);
-    }
-    out[0] = (out[0] ?? 0) * STUD_LDU;
-    out[1] = (out[1] ?? 0) * STUD_LDU;
-  }
-
-  pairWithOpenEnd(end: number, open: number): number {
-    const last = this.pairStart[end + 1] ?? 0;
-    for (let pair = this.pairStart[end] ?? 0; pair < last; pair++) {
-      if (this.pairOpen[pair] === open) return pair;
-    }
-    return NO_HELD_END_PAIR;
-  }
-
-  writePairSpotLdu(pair: number, out: Float64Array): void {
-    out[0] = (this.pairXStuds[pair] ?? 0) * STUD_LDU;
-    out[1] = (this.pairZStuds[pair] ?? 0) * STUD_LDU;
-  }
-
-  private writeExactEndStuds(end: number, xLdu: number, zLdu: number, out: Float64Array): void {
-    const own = this.track?.openEnds[end];
-    const frame = latticeFrame(xLdu, zLdu, this.rot);
-    if (!own || !frame) throw new RangeError(`held end ${end} has no lattice frame`);
-    const at = zeta16ToStuds(composePose16(frame, own.pose).position);
-    out[0] = at.x;
-    out[1] = at.z;
-  }
-
   private turnEnds(track: HeldTrackEnds, rot: number): void {
     const ends = track.openEnds;
     const turn = normalizeHeading16(-QUARTER_TURN_STEPS * rot);
@@ -147,10 +86,6 @@ export class HeldEndJoins {
       pose16(rotateZeta16(end.pose.position, turn), turn + end.pose.heading),
     );
     this.heldPlates = Int32Array.from(ends, (end) => end.yPlates);
-    this.coefficients = new Float64Array(ends.length * ZETA16_COEFFICIENT_COUNT);
-    this.inNumbers = Uint8Array.from(this.turned, (end, e) =>
-      writeZeta16Numbers(end.position, this.coefficients, e * ZETA16_COEFFICIENT_COUNT) ? 1 : 0,
-    );
   }
 
   private pairWith(drawing: LaidOpenEnds): void {
