@@ -740,7 +740,8 @@ export class EditorPage {
     await expect
       .poll(
         async () =>
-          (await this.stateDump.getAttribute("data-held-item")) === item ||
+          ((await this.stateDump.getAttribute("data-held-item")) === item &&
+            (await this.heldTables()) === "ready") ||
           (await refusalText()) !== before,
         { timeout: MODEL_IMPORT_TIMEOUT_MS },
       )
