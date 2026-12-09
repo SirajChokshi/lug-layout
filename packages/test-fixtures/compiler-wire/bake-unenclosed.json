@@ -36,7 +36,7 @@
   "request": {
     "library": {
       "absent": ["parts/stud3.dat","stud3.dat"],
-      "files": [{"bytes":[1856,710],"path":"p/stud3.dat"}],
+      "files": [{"bytes":[1938,710],"path":"p/stud3.dat"}],
       "key": "compiler-wire-corpus"
     },
     "request": {
@@ -55,6 +55,7 @@
       "faceGenders": [744,41],
       "faceGroups": [867,124],
       "faceParts": [191,8],
+      "facePieces": [1856,82],
       "faceSectionCodes": [1159,41],
       "faceSectionLengths": [1528,328],
       "faceSectionSizes": [1200,328],

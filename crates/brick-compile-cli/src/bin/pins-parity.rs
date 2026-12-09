@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_words};
+use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_faces};
 use brick_connect::MatingFace;
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
-    QuarterTurn, Region, World,
+    QuarterTurn, RecordFace, Region, Shape, World,
 };
 use brick_math::units::{NEAR_MARGIN_SIXTEENTHS, STUD_LDU};
 use serde_json::{json, Value};
@@ -234,6 +234,44 @@ fn out_words(proposals: &Proposals) -> Vec<u32> {
     out
 }
 
+fn shape_json(shape: &Shape) -> Value {
+    json!({
+        "caps": shape.caps,
+        "slide": shape.slide,
+        "group": shape.group.as_deref(),
+        "sections": shape
+            .sections
+            .iter()
+            .map(|section| json!([section.code, section.size, section.length]))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn staged_faces(record: &[RecordFace], shapes: &mut Vec<Shape>) -> Vec<[u32; 7]> {
+    record
+        .iter()
+        .map(|face| {
+            let shape = shapes
+                .iter()
+                .position(|known| *known == face.shape)
+                .unwrap_or_else(|| {
+                    shapes.push(face.shape.clone());
+                    shapes.len() - 1
+                });
+            let [x, y, z] = face.origin;
+            [
+                face.connector.0,
+                shape as u32,
+                face.gender.code(),
+                u32::from(face.axis.code()),
+                x as u32,
+                y as u32,
+                z as u32,
+            ]
+        })
+        .collect()
+}
+
 fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
     let mut sources: Vec<String> = Vec::new();
     for (_, source) in &case.models {
@@ -243,19 +281,19 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
     sources.sort();
     sources.dedup();
     let parts = part_faces(root, sources.iter().map(String::as_str))?;
-    let mut loads: Vec<(u64, Vec<u32>)> = Vec::new();
+    let mut loads: Vec<(u64, Vec<RecordFace>)> = Vec::new();
     let mut keys: BTreeMap<&str, u64> = BTreeMap::new();
     let mut faces: BTreeMap<&str, Vec<MatingFace>> = BTreeMap::new();
     for (name, source) in &case.models {
         let model = model_faces(source, &parts)?;
         let key = loads.len() as u64 + 1;
-        loads.push((key, record_words(&model)));
+        loads.push((key, record_faces(&model)));
         keys.insert(name, key);
         faces.insert(name, model);
     }
     for (name, own) in &parts {
         if !case.skip.contains(&name.as_str()) {
-            loads.push((loads.len() as u64 + 1, record_words(own)));
+            loads.push((loads.len() as u64 + 1, record_faces(own)));
         }
     }
     let sealed = lug_engine::layout_plugins().map_err(|error| error.to_string())?;
@@ -264,9 +302,9 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
         .filter_map(|index| plugins.descriptor(index))
         .collect();
     let mut world = World::default();
-    for (key, words) in &loads {
+    for (key, record) in &loads {
         world
-            .load_part(PartKey(*key), words)
+            .load_part(PartKey(*key), record)
             .map_err(|error| format!("part {key}: {error:?}"))?;
         for descriptor in &descriptors {
             plugins
@@ -274,7 +312,7 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
                     descriptor.id.as_str(),
                     descriptor.format,
                     PartKey(*key),
-                    words,
+                    record,
                 )
                 .map_err(|error| format!("part {key} in {}: {error:?}", descriptor.id))?;
         }
@@ -386,9 +424,15 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
             })
         }
     };
+    let mut shapes = Vec::new();
+    let parts: Vec<Value> = loads
+        .iter()
+        .map(|(key, record)| json!({ "key": key, "faces": staged_faces(record, &mut shapes) }))
+        .collect();
     Ok(json!({
         "name": case.name,
-        "parts": loads.iter().map(|(key, words)| json!({ "key": key, "words": words })).collect::<Vec<_>>(),
+        "shapes": shapes.iter().map(shape_json).collect::<Vec<_>>(),
+        "parts": parts,
         "placements": placements,
         "held": held,
         "near": { "min": region.min, "max": region.max },

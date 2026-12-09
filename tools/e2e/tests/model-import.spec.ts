@@ -67,7 +67,7 @@ function layoutExportedByLayer(): string {
 }
 
 const FAR_BASEPLATE_X = 20_480;
-const AUTHORING_DUST_LDU = 0.0009;
+const OFF_THE_LATTICE_LDU = 0.1;
 const STRAIGHT_LENGTH_LDU = 320;
 const SINGLE_PRECISION_RESIDUAL_LIMIT_LDU = 8192;
 
@@ -81,7 +81,7 @@ function farLayout(): string {
     `1 2 ${FAR_BASEPLATE_X} 0 0 1 0 0 0 1 0 0 0 1 3811.dat`,
     "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
     `1 16 ${FAR_BASEPLATE_X} 0 -160 1 0 0 0 1 0 0 0 1 74746.dat`,
-    `1 16 ${FAR_BASEPLATE_X + AUTHORING_DUST_LDU} 0 160 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 ${FAR_BASEPLATE_X + OFF_THE_LATTICE_LDU} 0 160 1 0 0 0 1 0 0 0 1 74746.dat`,
     "",
   ].join("\n");
 }
@@ -94,8 +94,8 @@ function offLatticeFile(): string {
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
     "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 4 40.0004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    "1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 80.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 3001.dat",
     "",
   ].join("\r\n");
 }
@@ -106,13 +106,15 @@ function bricksFile(name: string, title: string, bricks: ReadonlyArray<string>):
     `0 Name: ${name}`,
     "0 Author: lug-layout off-lattice probe (generated)",
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    ...bricks.map((at) => `1 4 ${at} 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ...bricks.map((placement) => `1 4 ${placement} 3001.dat`),
     "",
   ].join("\r\n");
 }
 
-const EXACT_BRICKS = ["0 0 0", "40 0 0", "80 0 0"];
-const LOW_BRICK = "0 0.004 40";
+const SQUARE = "1 0 0 0 1 0 0 0 1";
+const TURNED_ON_THE_TABLE = "0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107";
+const EXACT_BRICKS = [`0 0 0 ${SQUARE}`, `40 0 0 ${SQUARE}`, `80 0 0 ${SQUARE}`];
+const LOW_BRICK = `0 0.004 40 ${TURNED_ON_THE_TABLE}`;
 
 async function settledHoverOver(editor: EditorPage, item: string, at: LatticePoint) {
   await editor.hoverPlacementAt(item, at);
@@ -230,7 +232,7 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
     timeout: 120_000,
   });
-  await expect(outcome).toContainText("empty.ldr: brick-compile: model has no content");
+  await expect(outcome).toContainText("empty.ldr: the file is empty");
   await expect(outcome).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -240,9 +242,7 @@ test("several files a builder picks at once are each reported by name in one out
   const card = menu.locator(".world-outcome");
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
-  await expect(card.locator("span")).toContainText(
-    "empty.ldr: brick-compile: model has no content",
-  );
+  await expect(card.locator("span")).toContainText("empty.ldr: the file is empty");
   await expect(card.locator("span")).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -319,11 +319,14 @@ test("a model import that fails names its file in the World menu and in its noti
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const failed = `Import ${SELF_PLACING}`;
+  const reason = `its submodel ${SELF_PLACING} includes itself`;
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".world-menu .world-outcome strong")).toHaveText(failed);
-  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
+  const line = page.locator('.world-menu .model-import[data-status="refused"] .world-outcome');
+  await expect(line.locator("strong")).toHaveText(failed);
+  await expect(line.locator("span")).toHaveText(reason);
+  await expect(page.locator(".toast", { hasText: `${failed}: ${reason}` })).toHaveCount(1);
 });
 
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
@@ -388,7 +391,7 @@ test("a custom model's Import report keeps what a builder reads, its authors, li
   await expect(stats).toContainText("custom-module.ldr");
 });
 
-test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice lists the two beyond the identification residual in its Import report once under their part, with the count, and their own coordinates behind it", async ({
+test("a user's file with bricks 0.0004, 0.3 and 0.4 LDU off the lattice lists the two the identification leaves as authored in its Import report once under their part, with the count, and their own coordinates behind it", async ({
   page,
 }) => {
   const file = test.info().outputPath("off-lattice.ldr");
@@ -411,7 +414,7 @@ test("a user's file with bricks 0.0004, 0.003 and 0.004 LDU off the lattice list
   await expect(brick.locator("> div")).toHaveCount(2);
   await expect(brick.locator("> div").first()).toBeHidden();
   await brick.locator("> summary").click();
-  await expect(brick.locator("> div")).toHaveText(["80.003, 0, 0", "0, -24.004, 0"]);
+  await expect(brick.locator("> div")).toHaveText(["80.4, 0, 0", "0, -24.4, 0"]);
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
     "4 of 4",
   );
@@ -444,7 +447,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
   ).toBeVisible();
 });
 
-test("a user's file whose lowest brick sits 0.004 LDU low rests by the grid offset most of what it stands on shares, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
+test("a user's file whose lowest brick, turned on the table, sits 0.004 LDU low rests by the grid offset most of what it stands on shares, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
   page,
 }) => {
   const alone = test.info().outputPath("exact-three.ldr");
@@ -484,7 +487,10 @@ test("a user's file whose footing splits evenly between two offsets from the 1/1
   const file = test.info().outputPath("tied-bricks.ldr");
   await writeFile(
     file,
-    bricksFile("tied-bricks.ldr", "One exact brick, one a hair low", ["0 0 0", LOW_BRICK]),
+    bricksFile("tied-bricks.ldr", "One exact brick, one turned a hair low", [
+      `0 0 0 ${SQUARE}`,
+      LOW_BRICK,
+    ]),
   );
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
@@ -497,9 +503,9 @@ test("a user's file whose footing splits evenly between two offsets from the 1/1
   await expect(report.locator('[data-kind="restTie"] dd')).toHaveText(
     "Tie: what it stands on splits between 2 offsets from the 1/16 LDU grid, 8 studs each; it rests where the file puts it",
   );
-  await expect(offLattice.locator("> summary")).toHaveText(["3001 × 1"]);
+  await expect(offLattice.locator("> summary")).toHaveText(["3001 × 2"]);
   await offLattice.locator("> summary").click();
-  await expect(offLattice.locator("> div")).toHaveText(["0, 0, 0"]);
+  await expect(offLattice.locator("> div")).toHaveText(["0, 0, 0", "0, 0.004, 40"]);
 });
 
 test("a layout exported layer by layer, imported as a layout, is held as one placement per layer, lands where the file puts each layer, and leaves out a layer that draws nothing", async ({
@@ -513,7 +519,7 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).toBe(
-    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: nothing in the file is drawn",
+    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: it has only comments, no parts",
   );
   await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
@@ -535,7 +541,7 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   await page.screenshot({ path: test.info().outputPath("layers-export-placed.png") });
 });
 
-test("track far from an imported layout's centre is identified from its double-precision transforms, and dust beyond the residual is not", async ({
+test("track far from an imported layout's centre is identified from its double-precision transforms, and a piece a tenth of an LDU off, which the identification leaves as authored, is not", async ({
   page,
 }) => {
   const file = test.info().outputPath("far-layout.ldr");
@@ -555,6 +561,59 @@ test("track far from an imported layout's centre is identified from its double-p
   expect(west?.xLdu ?? 0).toBeGreaterThan(SINGLE_PRECISION_RESIDUAL_LIMIT_LDU);
   expect((east?.xLdu ?? 0) - (west?.xLdu ?? 0)).toBe(STRAIGHT_LENGTH_LDU);
   expect(east?.zLdu).toBe(west?.zLdu);
+});
+
+const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const BROKEN_FILES: ReadonlyArray<readonly [string, string | Uint8Array, string]> = [
+  ["empty.ldr", "", "Import empty.ldr: the file is empty"],
+  [
+    "loop.mpd",
+    [
+      "0 FILE loop.mpd",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "0 FILE a.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE b.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "",
+    ].join("\n"),
+    "Import loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  ["shopping.ldr", "Milk 2L\nEggs\n", "Import shopping.ldr: 2 of its lines aren't LDraw"],
+  [
+    "notes.ldr",
+    "0 A model I haven't built yet\n0 Author: me\n",
+    "Import notes.ldr: it has only comments, no parts",
+  ],
+  [
+    "cut-short.io",
+    Uint8Array.from([...ZIP_LOCAL_HEADER, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]),
+    "Import cut-short.io: the file is incomplete or damaged · download or copy it again",
+  ],
+  [
+    "renamed.io",
+    "0 FILE renamed.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    "Import renamed.io: it's an LDraw text file, not a Studio file · rename it to .ldr and import it again",
+  ],
+];
+
+test("a file the importer can't take is named with what's wrong and what to do: an empty file, a submodel loop, a shopping list, comments only, a cut-short and a renamed Studio file", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const said: string[] = [];
+  for (const [name, contents] of BROKEN_FILES) {
+    const file = test.info().outputPath(name);
+    await writeFile(file, contents);
+    const refused = await editor.importModel(file);
+    said.push(`${refused.status}: ${refused.text}`);
+  }
+
+  expect(said).toEqual(BROKEN_FILES.map(([, , text]) => `refused: ${text}`));
+  expect(await editor.poses()).toEqual([]);
 });
 
 const LOOP_FILE = "my-loop.mpd";
@@ -593,7 +652,7 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu .world-outcome span")).toContainText(
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
   expect(await editor.poses()).toEqual([]);

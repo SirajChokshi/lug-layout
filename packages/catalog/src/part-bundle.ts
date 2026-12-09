@@ -175,6 +175,7 @@ export interface PartModel {
   readonly partTransforms: Float64Array;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
+  readonly vehicleIssue?: string;
   readonly glyph?: Uint8Array;
 }
 
@@ -317,6 +318,7 @@ export interface IPartBundleLoader {
   ): Promise<PartBundle>;
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk>;
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates>;
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>>;
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;

@@ -8,6 +8,8 @@ export const SUBJECT = {
   group: "lug:group",
   selection: "lug:selection-member",
   held: "lug:held",
+  member: "lug:member",
+  layoutPiece: "lug:layout-piece",
   catalogItem: "lug:catalog-item",
   colour: "lug:colour",
   oldPart: "lug:old-part",
@@ -118,12 +120,22 @@ export const REASON = {
   layerHidden: "lug:layer-hidden",
   trackLocked: "lug:track-on-locked-layer",
   replaceStrands: "lug:replace-strands",
+  studioLayout: "lug:studio-layout",
+  libraryUnanswered: "lug:library-unanswered",
+  libraryUnserved: "lug:library-unserved",
+  libraryBusy: "lug:library-busy",
   belowTable: "lug:below-table",
   tipsOff: "lug:tips-off",
   partsMoved: "lug:parts-moved",
   otherTabLetGo: "lug:other-tab-let-go",
   copyCleared: "lug:copy-cleared",
   partsUnloaded: "lug:parts-unloaded",
+} as const;
+
+export const REMEDY = {
+  exportAsLdraw: "lug:export-as-ldraw",
+  tryAgain: "lug:try-again",
+  tryInAMinute: "lug:try-in-a-minute",
 } as const;
 
 export type ReasonCode = (typeof REASON)[keyof typeof REASON];

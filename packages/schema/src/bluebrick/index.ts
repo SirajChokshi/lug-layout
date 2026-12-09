@@ -541,3 +541,38 @@ export const BlueBrickRelayed = v.variant("status", [
   }),
 ]);
 export type BlueBrickRelayed = v.InferOutput<typeof BlueBrickRelayed>;
+
+const Sha256 = v.pipe(v.string(), v.regex(/^[0-9a-f]{64}$/u, "must be a SHA-256 in hex"));
+
+export const BlueBrickAliasProvenance = v.strictObject({
+  repo: v.string(),
+  commit: v.pipe(v.string(), v.regex(/^[0-9a-f]{40}$/u, "must be a full commit SHA")),
+  path: v.string(),
+  sha256: Sha256,
+  description: v.string(),
+  imageUrl: v.string(),
+});
+export type BlueBrickAliasProvenance = v.InferOutput<typeof BlueBrickAliasProvenance>;
+
+export const BlueBrickAlias = v.strictObject({
+  id: v.pipe(v.string(), v.nonEmpty()),
+  part: v.pipe(v.string(), v.startsWith("ldraw:")),
+  bricklink: v.pipe(v.string(), v.nonEmpty()),
+  bluebrick: BlueBrickAliasProvenance,
+});
+export type BlueBrickAlias = v.InferOutput<typeof BlueBrickAlias>;
+
+export const BLUEBRICK_ALIAS_FORMAT = 1;
+
+export const BlueBrickAliasFile = v.pipe(
+  v.strictObject({
+    format: v.literal(BLUEBRICK_ALIAS_FORMAT),
+    rule: v.string(),
+    aliases: list(BlueBrickAlias),
+  }),
+  v.check(
+    ({ aliases }) => new Set(aliases.map((alias) => alias.id)).size === aliases.length,
+    "names each BlueBrick part number once",
+  ),
+);
+export type BlueBrickAliasFile = v.InferOutput<typeof BlueBrickAliasFile>;

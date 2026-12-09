@@ -83,6 +83,7 @@ export interface IBodyIndex {
     out: OverlapHit,
   ): boolean;
   restingOn(held: HeldCells, moving: number): number[];
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number;
   standsOnTable(
     held: HeldCells,
     standing: number,
@@ -221,6 +222,7 @@ function exemptFilter(exempt: BodyExemptions): OwnerFilter {
 
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const NOT_STANDING = -1;
+const NO_RESTING_OWNERS: number[] = [];
 const NOTHING_EXEMPT: OwnerFilter = () => false;
 const BOX_X1 = 2;
 const BOX_Z1 = 3;
@@ -280,6 +282,9 @@ export class TsBodyIndex implements IBodyIndex {
   private readonly contact: VolumeHit = { owner: 0, instance: 0, bottomLdu: 0, topLdu: 0 };
   private standing = NOT_STANDING;
   private readonly isStanding = (owner: number): boolean => owner === this.standing;
+  private restingMoving = NOT_STANDING;
+  private restingOwners: number[] = NO_RESTING_OWNERS;
+  private restingCount = 0;
   private filtered: BodyExemptions | null = null;
   private filter: OwnerFilter = NOTHING_EXEMPT;
   private readonly standingHit: OverlapHit = {
@@ -439,19 +444,36 @@ export class TsBodyIndex implements IBodyIndex {
   }
 
   restingOn(held: HeldCells, moving: number): number[] {
-    const placed = held.posed;
     const owners: number[] = [];
-    const passed = (owner: number): boolean => owner === moving || owners.includes(owner);
-    for (let c = 0; c < placed.count; c++) {
-      if ((placed.topLdu[c] ?? 0) <= (placed.bottomLdu[c] ?? 0)) continue;
-      const x = placed.cellX[c] ?? 0;
-      const z = placed.cellZ[c] ?? 0;
-      while (this.volumes.firstContactBelow(x, z, placed, c, passed, this.contact)) {
-        owners.push(this.contact.owner);
-      }
-    }
+    this.restingOnInto(held, moving, owners);
     return owners;
   }
+
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
+    const placed = held.posed;
+    this.restingMoving = moving;
+    this.restingOwners = out;
+    this.restingCount = 0;
+    try {
+      for (let c = 0; c < placed.count; c++) {
+        if ((placed.topLdu[c] ?? 0) <= (placed.bottomLdu[c] ?? 0)) continue;
+        const x = placed.cellX[c] ?? 0;
+        const z = placed.cellZ[c] ?? 0;
+        while (this.volumes.firstContactBelow(x, z, placed, c, this.restingPassed, this.contact)) {
+          out[this.restingCount++] = this.contact.owner;
+        }
+      }
+    } finally {
+      this.restingOwners = NO_RESTING_OWNERS;
+    }
+    return this.restingCount;
+  }
+
+  private readonly restingPassed = (owner: number): boolean => {
+    if (owner === this.restingMoving) return true;
+    for (let i = 0; i < this.restingCount; i++) if (this.restingOwners[i] === owner) return true;
+    return false;
+  };
 
   standsOnTable(
     held: HeldCells,
@@ -583,6 +605,10 @@ export class BodyIndex implements IBodyIndex {
 
   restingOn(held: HeldCells, moving: number): number[] {
     return this.inner.restingOn(held, moving);
+  }
+
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
+    return this.inner.restingOnInto(held, moving, out);
   }
 
   overlappingParts(

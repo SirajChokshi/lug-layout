@@ -126,9 +126,16 @@ import {
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
 } from "../tokens.ts";
-import { reasonFor, settleOutcome, type Change, type Reason } from "@brr/schema/outcome";
+import {
+  PART_SUBJECT,
+  reasonFor,
+  reasonOfError,
+  settleOutcome,
+  type Change,
+  type Reason,
+} from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
-import { CHANGE, REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import type {
   ISheetSets,
@@ -409,7 +416,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     forPlacement?: boolean,
   ): Promise<ModelFileOutcome>;
   prepareImportedModel(file: ImportedFile): void;
-  frameSource(file: ImportedFile): Promise<FrameSource>;
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   planContents(planId: string): Decoded<PlanContents>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   selectionContents(): Decoded<KitContents>;
@@ -464,7 +471,11 @@ export interface IWorldSession extends IWorldFiles {
   addModelFile(file: ModelFileInput, notice: ModelImportNotice): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
   prepareModelFile(file: ModelFileInput): Promise<void>;
-  addFrameVariant(item: string, offsetSixteenths: ArrayLike<number>): Promise<ModelFileOutcome>;
+  addFrameVariant(
+    item: string,
+    offsetSixteenths: ArrayLike<number>,
+    copyOf: string | null,
+  ): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
 
@@ -506,9 +517,12 @@ function importRetry(error: unknown): { readonly retry?: ImportRetry } {
 }
 
 function importCause(error: unknown): { readonly cause?: Reason } {
-  if (!(error instanceof BundlePartUnloaded)) return {};
-  const part = { kind: SUBJECT.part, id: error.part, name: error.label };
-  return { cause: { code: REASON.partMeshUnloaded, subjects: [part] } };
+  if (error instanceof BundlePartUnloaded) {
+    const part = { kind: SUBJECT.part, id: error.part, name: error.label };
+    return { cause: { code: REASON.partMeshUnloaded, subjects: [part] } };
+  }
+  const carried = reasonOfError(error);
+  return carried === null ? {} : { cause: carried };
 }
 
 class ImportedModelFailure extends Error {
@@ -613,6 +627,30 @@ const EXPORT: OutcomeAction = { name: "Export the world", done: "Exported" };
 
 function failedBecause(detail: string): Reason {
   return { code: REASON.failed, subjects: [], detail };
+}
+
+function libraryFailureReason(
+  code: ReasonCode,
+  part: string,
+  remedy: (typeof REMEDY)[keyof typeof REMEDY],
+): Reason {
+  return {
+    code,
+    subjects: [{ kind: PART_SUBJECT, id: part, name: part }],
+    remedies: [{ code: remedy, subjects: [] }],
+  };
+}
+
+function failureReason(error: unknown, detail: string): Reason {
+  if (error instanceof PartLibraryUnanswered) {
+    return libraryFailureReason(REASON.libraryUnanswered, error.part, REMEDY.tryAgain);
+  }
+  if (error instanceof PartLibraryUnserved) {
+    return error.busy
+      ? libraryFailureReason(REASON.libraryBusy, error.part, REMEDY.tryInAMinute)
+      : libraryFailureReason(REASON.libraryUnserved, error.part, REMEDY.tryAgain);
+  }
+  return importCause(error).cause ?? failedBecause(detail);
 }
 
 function saveRefusal(error: unknown, detail: string): Reason {
@@ -2478,7 +2516,7 @@ export class WorldSession implements IWorldSession {
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
-    outcomeReason: (error: unknown) => Reason = (error) => failedBecause(failureText(error)),
+    outcomeReason: (error: unknown) => Reason = (error) => failureReason(error, failureText(error)),
   ): Promise<FileActionOutcome> {
     const afterTheLastNote = async (): Promise<void> => {
       this.update({ fileNote: null });
@@ -2504,7 +2542,7 @@ export class WorldSession implements IWorldSession {
     failureText: (error: unknown) => string = (error) => `${action} failed: ${errorText(error)}`,
     failureKey: string = action,
     outcomeAction: OutcomeAction = FILE_ACTIONS[action],
-    outcomeReason: (error: unknown) => Reason = (error) => failedBecause(failureText(error)),
+    outcomeReason: (error: unknown) => Reason = (error) => failureReason(error, failureText(error)),
   ): Promise<FileActionOutcome> {
     return this.inFileQueue(async () => {
       if (savesFirst) await this.saveNow();
@@ -3469,7 +3507,7 @@ export class WorldSession implements IWorldSession {
       (error) => modelImportFailureSentence(input.name, error),
       failureKey,
       fileImportAction(input.name),
-      (error) => failedBecause(modelImportFailure(error)),
+      (error) => failureReason(error, modelImportFailure(error)),
     );
     return (
       outcome ??
@@ -3538,6 +3576,7 @@ export class WorldSession implements IWorldSession {
   async addFrameVariant(
     item: string,
     offsetSixteenths: ArrayLike<number>,
+    copyOf: string | null,
   ): Promise<ModelFileOutcome> {
     const source = item.startsWith(IMPORT_REF_PREFIX)
       ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
@@ -3545,7 +3584,7 @@ export class WorldSession implements IWorldSession {
     if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
     let frame: FrameSource;
     try {
-      frame = await this.editedWorld().frameSource(source);
+      frame = await this.editedWorld().frameSource(source, copyOf);
     } catch (error) {
       return { kind: "refused", reason: errorText(error) };
     }

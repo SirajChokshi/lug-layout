@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use brick_compile::bake::ModelBaker;
 use brick_compile::bake::VehiclesError;
 use brick_compile::compile::stud_primitives_from_table;
+use brick_compile::kept_joints::keep_authored_joints;
 use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand, Vehicle};
 use brick_extract::{
     published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
-use brick_ldraw::model::{bake_model, ModelInstance};
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance};
 use brick_ldraw::Library;
 use serde_json::Value;
 
@@ -75,6 +76,7 @@ fn measured_rails() -> Vec<RailHeadBand> {
                 head["from"].as_str().expect("a decimal"),
                 head["to"].as_str().expect("a decimal"),
             )
+            .and_then(|band| band.with_tightest_curve(rail["tightestCurveLdu"].as_f64()))
             .expect("the rail head reads")
         })
         .collect()
@@ -128,7 +130,19 @@ impl Pipeline {
         stud_primitives_from_table(&self.table).expect("stud primitives")
     }
 
-    fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
+    pub fn faces(&self, instances: &[ModelInstance]) -> Vec<Vec<PartFace>> {
+        self.drawn_faces(instances)
+            .into_iter()
+            .zip(instances)
+            .map(|(faces, instance)| {
+                faces.unwrap_or_else(|| {
+                    panic!("{} compiles against the pinned library", instance.part)
+                })
+            })
+            .collect()
+    }
+
+    pub fn drawn_faces(&self, instances: &[ModelInstance]) -> Vec<Option<Vec<PartFace>>> {
         let mut extractor = ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
@@ -142,22 +156,20 @@ impl Pipeline {
                 .expect("the cavity probe measures"),
         );
         let mut baker = self.baker();
-        let mut by_part: HashMap<String, Vec<PartFace>> = HashMap::new();
+        let mut by_part: HashMap<String, Option<Vec<PartFace>>> = HashMap::new();
         instances
             .iter()
             .map(|instance| {
                 by_part
                     .entry(instance.part.clone())
                     .or_insert_with(|| {
-                        let path = baker
-                            .standard_part(&instance.part)
-                            .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
-                            .path
-                            .clone();
-                        published_faces(&extractor.extract(&path))
-                            .iter()
-                            .filter_map(|published| PartFace::of(&published.face))
-                            .collect()
+                        let path = baker.standard_part(&instance.part).ok()?.path.clone();
+                        Some(
+                            published_faces(&extractor.extract(&path))
+                                .iter()
+                                .filter_map(|published| PartFace::of(&published.face))
+                                .collect(),
+                        )
                     })
                     .clone()
             })
@@ -176,10 +188,31 @@ impl Pipeline {
     }
 
     pub fn vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
-        let instances = bake_model(text).expect("the model reads").instances;
-        let faces = self.faces(&instances);
+        self.vehicles_of(&bake_model(text).expect("the model reads").instances)
+    }
+
+    pub fn identified_vehicles(&self, text: &str) -> Result<Vec<Vehicle>, VehiclesError> {
+        self.vehicles_of(&self.identified_model(text).instances)
+    }
+
+    pub fn identified_model(&self, text: &str) -> BakedModel {
+        let identified = BakeOptions {
+            omr_authoring_identification: true,
+            ..BakeOptions::default()
+        };
+        let authored = bake_model(text).expect("the model reads");
+        let faces = self.drawn_faces(&authored.instances);
+        let mask: Vec<bool> = faces.iter().map(Option::is_some).collect();
+        let drawn: Vec<&[PartFace]> = faces.iter().flatten().map(Vec::as_slice).collect();
+        let kept = keep_authored_joints(text, &identified, &mask, &drawn)
+            .expect("the authored joints are kept");
+        bake_model_with(text, kept.options(&identified)).expect("the model reads")
+    }
+
+    fn vehicles_of(&self, instances: &[ModelInstance]) -> Result<Vec<Vehicle>, VehiclesError> {
+        let faces = self.faces(instances);
         let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
-        self.baker().vehicles(&instances, &drawn, &self.rails)
+        self.baker().vehicles(instances, &drawn, &self.rails)
     }
 
     pub fn part_bounds(&self, part: &str) -> [[f64; 3]; 2] {

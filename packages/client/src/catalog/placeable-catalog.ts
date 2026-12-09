@@ -22,6 +22,9 @@ import {
   type PlacementTarget,
 } from "@brr/domain";
 import type {
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
   CompiledSource,
   ImportedTrack,
   ImportReport,
@@ -36,6 +39,7 @@ import type {
   StudioReport,
 } from "@brr/import";
 import { STUD_LDU } from "@brr/math";
+import { colorDisplayName } from "./palette-index.ts";
 import { SCENE_BACKEND, type ChunkInstances, type ISceneBackend } from "@brr/render";
 import {
   isCustomPartId,
@@ -63,7 +67,12 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
-import { originFramedOffsetLdu, type FrameSource } from "../edit/frame-variant.ts";
+import {
+  frameVariantOffsetSixteenths,
+  identificationInFrameVariant,
+  originFramedOffsetLdu,
+  type FrameSource,
+} from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
@@ -98,9 +107,23 @@ import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
-import { withRecordedErrata, type RecordedCorrections } from "./recorded-corrections.ts";
+import {
+  correctedCopyText,
+  framedCopyText,
+  type FramedPinnedFile,
+  type RecordedCorrections,
+} from "./recorded-corrections.ts";
 import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
+import {
+  CORE_REASON,
+  ReasonError,
+  reasonFor,
+  reasonOfError,
+  type Reason,
+} from "@brr/schema/outcome";
+import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -159,7 +182,7 @@ export type CheckedStuds =
   | (ImportReports & { readonly kind: "checked"; readonly placeable: Placeable })
   | {
       readonly kind: "failed";
-      readonly failure: string;
+      readonly failure: Reason;
       readonly report: ImportReport | null;
       readonly studio: StudioReport | null;
       readonly instanceReference: Uint32Array | null;
@@ -178,11 +201,14 @@ export type ImportOutcome =
       readonly pending: Placeable;
       readonly checked: Promise<CheckedStuds>;
     }
-  | (ImportReports & {
+  | {
       readonly kind: "refused";
-      readonly refusal: string;
+      readonly refusal: Reason;
       readonly lattice: boolean;
-    });
+      readonly report: ImportReport | null;
+      readonly studio: StudioReport | null;
+      readonly instanceReference: Uint32Array | null;
+    };
 
 export type PieceOutcome =
   | { readonly kind: "piece"; readonly refId: number; readonly placeable: Placeable }
@@ -238,7 +264,14 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   addImported(file: LibraryImport): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
-  frameSource(file: ImportedFile): Promise<FrameSource>;
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements>;
+  offersPart(ref: string): boolean;
+  colorName(code: number): string;
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   vehicleIssue(placeable: Placeable): string | null;
@@ -313,6 +346,10 @@ function fileOfWhole(id: string): FileOfWhole | null {
   return copyOf !== null && id === setCopyRef(sha256, copyOf) ? { sha256, copyOf } : null;
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, at) => byte === b[at]);
+}
+
 function pieceInstances(assembly: ModelAssembly, spec: PieceSpec): number[] | null {
   const keep = spec.keep === WHOLE_FILE_PIECE ? ASSEMBLY_ROOT : assembly.nodeWithToken(spec.keep);
   const without = spec.without.map((token) => assembly.nodeWithToken(token));
@@ -328,10 +365,15 @@ function vehicleAssembly(vehicle: PartVehicle): AssemblyVehicle {
 }
 
 const FAR_LOD: BundleLod = "far";
-export const NO_LATTICE_REASON = "off the stud grid";
+export const OFF_GRID: Reason = reasonFor(CORE_REASON.offGrid);
+const OFF_GRID_LABEL = "off the stud grid";
 const STUDIO_FILE = /\.io$/iu;
-const STUDIO_LAYOUT_REFUSAL =
-  "a Studio .io imports as one model; export it from Studio as LDraw (.mpd) to import its submodels as a layout";
+const STUDIO_LAYOUT: Reason = {
+  code: REASON.studioLayout,
+  subjects: [],
+  remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }],
+};
+const STUDIO_LAYOUT_MESSAGE = "a Studio .io imports as one model, not as a layout";
 const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
@@ -412,10 +454,35 @@ function withGlyph<M extends PlacementModel>(model: M, bake: Pick<ModelBake, "gl
   return bake.glyph === null ? model : { ...model, glyph: bake.glyph };
 }
 
-function noLatticeReason({ refusedConnectorRecords: { length } }: ImportReport): string {
-  if (length === 0) return NO_LATTICE_REASON;
-  const records = length === 1 ? "1 part's connector record" : `${length} parts' connector records`;
-  return `${NO_LATTICE_REASON}, and ${records} couldn't be read (listed in the import report)`;
+type RefusedImport = Extract<ImportOutcome, { readonly kind: "refused" }>;
+
+function refusedFile(error: unknown): RefusedImport {
+  const refusal = reasonOfError(error);
+  if (refusal === null) throw error;
+  return {
+    kind: "refused",
+    refusal,
+    lattice: false,
+    report: null,
+    studio: null,
+    instanceReference: null,
+  };
+}
+
+function isRefusedImport(value: object): value is RefusedImport {
+  return "refusal" in value;
+}
+
+function latticeRefusal(
+  bake: Pick<ModelBake, "latticeReason" | "latticeIssue"> | null | undefined,
+): Reason | null {
+  const reason = bake?.latticeReason ?? null;
+  const issue = bake?.latticeIssue ?? null;
+  return reason === null || issue === null ? reason : { ...reason, detail: issue };
+}
+
+function noLatticeReason({ refusedConnectorRecords: { length } }: ImportReport): Reason {
+  return length === 0 ? OFF_GRID : { ...OFF_GRID, count: length };
 }
 
 function colorOf(colors: ReadonlyArray<BundleColor>, code: number): BundleColor {
@@ -691,7 +758,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       if (entry.lattice === null) {
         skipped.push({
           item: { ...lazySlot(entry, thumbnails, shelfOf(entry)).view, draggable: false },
-          reason: NO_LATTICE_REASON,
+          reason: OFF_GRID_LABEL,
           credit: { name: entry.name, source: entry.source, sections: entry.sections },
         });
         continue;
@@ -813,6 +880,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       null,
       NO_VARIANT_OFFSET,
     );
+    if (model.vehicleIssue !== undefined) this.vehicleIssues.set(placeable.id, model.vehicleIssue);
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
       this.playModels.set(
@@ -920,26 +988,78 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const manifest = await this.loader.loadManifest(this.lod);
     const entry = manifest.models.find((model) => model.name === copyOf);
     if (!entry) throw new Error(`this bundle has no ${copyOf} to copy its corrections from`);
-    if (entry.sha256 !== sha256) {
-      throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
-    }
     const record = await this.loader.loadModelRecord(this.lod, entry.name);
-    return {
+    const identification =
+      record.identification === null
+        ? undefined
+        : recordedIdentification(entry.name, record.identification);
+    const pinned: RecordedCorrections = {
       model: entry.name,
       errata: entry.errata ?? [],
-      identification:
-        record.identification === null
-          ? undefined
-          : recordedIdentification(entry.name, record.identification),
+      identification,
+      framed: null,
+    };
+    if (entry.sha256 === sha256) return pinned;
+    const framed = this.framedPinnedFile(entry.sha256, sha256, pinned);
+    if (framed === null) {
+      throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
+    }
+    return {
+      ...pinned,
+      identification: identification && identificationInFrameVariant(identification),
+      framed,
     };
   }
 
+  private framedPinnedFile(
+    pinnedSha256: string,
+    sha256: string,
+    corrections: RecordedCorrections,
+  ): FramedPinnedFile | null {
+    const pinned = this.importSources.get(pinnedSha256);
+    const copy = this.importSources.get(sha256);
+    if (!pinned || !copy) return null;
+    const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
+    if (offsetSixteenths === null) return null;
+    const framed = { pinned, offsetSixteenths };
+    const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
+    return sameBytes(wrapped, copy.bytes) ? framed : null;
+  }
+
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
-    if (STUDIO_FILE.test(name)) throw new Error(STUDIO_LAYOUT_REFUSAL);
+    if (STUDIO_FILE.test(name)) {
+      await this.importer.studioSource(name, bytes.slice(), this.lod);
+      throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
+    }
     return this.importer.layoutParts(name, new TextDecoder().decode(bytes));
   }
 
-  async frameSource(file: ImportedFile): Promise<FrameSource> {
+  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
+    return this.importer.blueBrickLayout(bytes.slice());
+  }
+
+  blueBrickParts(
+    bytes: Uint8Array,
+    targets: ReadonlyArray<BlueBrickPartTarget>,
+  ): Promise<BlueBrickPartPlacements> {
+    return this.importer.blueBrickParts(bytes.slice(), targets);
+  }
+
+  offersPart(ref: string): boolean {
+    return this.slots.some((slot) => slot.group === ref);
+  }
+
+  colorName(code: number): string {
+    const color = this.bundleColors.find((entry) => entry.code === code);
+    return color ? colorDisplayName(color.name) : String(code);
+  }
+
+  async frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource> {
+    if (copyOf !== null) {
+      const corrections = await this.recordedCorrections(copyOf, file.sha256);
+      const text = correctedCopyText(new TextDecoder().decode(file.bytes), corrections);
+      return { text, customFiles: [] };
+    }
     if (!STUDIO_FILE.test(file.name)) {
       return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
     }
@@ -1095,9 +1215,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.importing.delete(file.sha256);
     };
     imported.then(settled, settled);
-    const first = await adoption.until(Promise.race([placement, imported.then(() => null)]));
+    const first = await adoption
+      .until(Promise.race([placement, imported.then(() => null)]))
+      .catch((error: unknown) => refusedFile(error));
+    if (first !== null && isRefusedImport(first)) return first;
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
-      const result = await adoption.until(imported);
+      const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
+      if (isRefusedImport(result)) return result;
       return this.completeImport(file, result, await adoption.until(naming), adoption);
     }
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
@@ -1119,7 +1243,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         (result) => this.checkStuds(added.placeable, added.model, result),
         (error: unknown) => ({
           kind: "failed",
-          failure: error instanceof Error ? error.message : String(error),
+          failure: reasonOfError(error) ?? {
+            code: REASON.failed,
+            subjects: [],
+            detail: error instanceof Error ? error.message : String(error),
+          },
           report: null,
           studio: null,
           instanceReference: null,
@@ -1162,7 +1290,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       const { bakeIssue } = result.report;
       if (bakeIssue !== null)
         return { ...reports, kind: "refused", refusal: bakeIssue, lattice: false };
-      const refusal = bake?.latticeIssue ?? noLatticeReason(result.report);
+      const refusal = latticeRefusal(bake) ?? noLatticeReason(result.report);
       return { ...reports, kind: "refused", refusal, lattice: true };
     }
     const placed = { ...result, sections: result.report.sections, bake };
@@ -1351,7 +1479,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.lsynthById.set(pending.id, result.lsynth);
     const { bake } = result;
     if (!bake) {
-      return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? NO_LATTICE_REASON };
+      return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? OFF_GRID };
     }
     const refId = this.placeablesByRefId.indexOf(pending);
     const { credit } = pending;
@@ -1561,20 +1689,20 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       recorded === null
         ? source.bytes.slice()
         : new TextEncoder().encode(
-            withRecordedErrata(new TextDecoder().decode(source.bytes), recorded),
+            correctedCopyText(new TextDecoder().decode(source.bytes), recorded),
           );
     const result = await this.importer.importPiece(
       source.name,
       bytes,
-      { instances, drawn: whole.parts.count },
+      { instances, drawn: whole.parts.count, seat: spec.seat ?? "set" },
       this.lod,
       recorded?.identification,
     );
     const { bake } = result;
     if (!bake || bake.lattice === null || bake.cells === null) {
       const refusal =
-        result.report.bakeIssue ?? bake?.latticeIssue ?? noLatticeReason(result.report);
-      return { kind: "refused", reason: refusal };
+        result.report.bakeIssue ?? latticeRefusal(bake) ?? noLatticeReason(result.report);
+      return { kind: "refused", reason: reasonText(refusal) };
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
@@ -1604,7 +1732,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.colors(),
       null,
       NO_VARIANT_OFFSET,
-      cut.frame,
+      spec.seat === "own" ? null : cut.frame,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };

@@ -15,7 +15,8 @@
     "sectionStarts": "faceSectionStarts",
     "sectionCodes": "faceSectionCodes",
     "sectionSizes": "faceSectionSizes",
-    "sectionLengths": "faceSectionLengths"
+    "sectionLengths": "faceSectionLengths",
+    "pieces": "facePieces"
   },
   "blob": {
     "instancePart": "instancePart",
