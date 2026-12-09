@@ -144,6 +144,8 @@ export {
   GEOMETRY_FIELDS,
   RunningGearPoser,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
   rigidLift,

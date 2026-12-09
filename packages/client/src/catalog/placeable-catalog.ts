@@ -838,6 +838,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       null,
       NO_VARIANT_OFFSET,
     );
+    if (model.vehicleIssue !== undefined) this.vehicleIssues.set(placeable.id, model.vehicleIssue);
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
       this.playModels.set(
