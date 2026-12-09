@@ -55,6 +55,7 @@ import { ModelConnectors, NO_INSTANCE, WORLD_TRACK_RUN } from "./model-connector
 import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
+import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
 import { TrackNetwork } from "../track/track-network.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
@@ -219,6 +220,15 @@ function trackOnly(): ConnectionSolver {
   return new ConnectionSolver(mating, [], [new TrackEndFinder(new TrackNetwork())]).useKernel(
     kernel,
   );
+}
+
+function moduleTrackOnly(): ConnectionSolver {
+  const engine = freshLayoutKernel();
+  return new ConnectionSolver(
+    mating,
+    [],
+    [new TrackEndFinder(new KernelTrackNetwork(engine))],
+  ).useKernel(engine);
 }
 
 function evaluated(engine: ConnectionSolver, piece: ModelConnectors, at: LatticePose): MateReport {
@@ -2172,6 +2182,60 @@ describe("ConnectionSolver with track ends", () => {
     expect(matesAt(solver, curveFacing, pose(10 * STUD_LDU, 0, 0))).toBe(1);
     expect(matesAt(solver, curveFacing, pose(10 * STUD_LDU, 0, 0, 1))).toBe(0);
   });
+
+  it.each([
+    ["the layout module's own track network", moduleTrackOnly],
+    ["its TypeScript twin", trackOnly],
+  ])(
+    "joins a held end only as the second end at its point, facing the first, and refuses it as a third, on %s",
+    (_, solverOf) => {
+      const solver = solverOf();
+      const at = pose(10 * STUD_LDU, 0, 0);
+      const point = [10, 0, 0, 0, 0, 0, 0, 0];
+      const held = trackModel([end(ZETA16_ZERO.map(Number), 8)]);
+      const first = trackModel([end(point, 0)]);
+      const facingFirst = trackModel([end(point, 8)]);
+      const besideFirst = trackModel([end(point, 0)]);
+      const origin = pose(0, 0, 0);
+      solver.insert(first, origin, 1);
+      const joined = evaluated(solver, held, at);
+      const own = joined.instance[0] ?? 0;
+      const theirs = joined.partnerInstance[0] ?? 0;
+      const answers = (): readonly [number, number, boolean] => [
+        solver.votes(held, at),
+        evaluated(solver, held, at).count,
+        solver.joinsPart(held, at, own, 1, theirs),
+      ];
+      const onlyEnd = answers();
+      solver.insert(facingFirst, origin, 2);
+      const thirdBesideAJoint = answers();
+      solver.remove(facingFirst, origin, 2);
+      const aloneAgain = answers();
+      solver.insert(besideFirst, origin, 3);
+      const thirdBesideTwoAlike = answers();
+      solver.remove(besideFirst, origin, 3);
+      const twoHeldEndsAtThePoint = trackModel([
+        end(ZETA16_ZERO.map(Number), 8),
+        end(ZETA16_ZERO.map(Number), 8),
+      ]);
+
+      expect({
+        partner: joined.partner[0],
+        onlyEnd,
+        thirdBesideAJoint,
+        aloneAgain,
+        thirdBesideTwoAlike,
+        twoHeldEndsAtThePoint: solver.votes(twoHeldEndsAtThePoint, at),
+      }).toEqual({
+        partner: 1,
+        onlyEnd: [1, 1, true],
+        thirdBesideAJoint: [0, 0, false],
+        aloneAgain: [1, 1, true],
+        thirdBesideTwoAlike: [0, 0, false],
+        twoHeldEndsAtThePoint: 0,
+      });
+    },
+  );
 
   it("agrees with posesJoin16 for every seeded placement", () => {
     let seed = 20261118;
