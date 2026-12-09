@@ -127,6 +127,8 @@ import {
   BOX_MIN_X,
   BOX_MIN_Y,
   BOX_MIN_Z,
+  CANDIDATE_JOINS,
+  CANDIDATE_WORDS,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -8498,7 +8500,10 @@ export class Editor implements IEditor, IEditedWorld {
       if (!writeCandidateLatticePose(words, i, spot)) continue;
       posedBoxInto(placeable.box, spot.x, spot.z, spot.yPlates * PLATE_LDU, spot.rot, joined);
       if (!footprintsOverlap(joined, held)) continue;
-      if (this.trackJoinAccepted(placeable, connected, spot, kept)) return this.carriedJoinAt(spot);
+      const trackJoins = words[i * CANDIDATE_WORDS + CANDIDATE_JOINS] ?? 0;
+      if (this.trackJoinAccepted(placeable, connected, spot, trackJoins, kept)) {
+        return this.carriedJoinAt(spot);
+      }
     }
     return null;
   }
@@ -8531,9 +8536,9 @@ export class Editor implements IEditor, IEditedWorld {
     placeable: Placeable,
     connected: Connected,
     pose: LatticePose,
+    trackJoins: number,
     kept: KeptJoints,
   ): boolean {
-    const trackJoins = this.heldTrackJoins(placeable, pose);
     if (trackJoins <= kept.trackJoins) return false;
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
@@ -9641,22 +9646,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private carriedTrackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void {
-    const ends = this.trackWorld.modelTrack(placeable)?.openEnds.length ?? 0;
-    const lattice = Number.isInteger(pose.x / STUD_LDU) && Number.isInteger(pose.z / STUD_LDU);
-    const known = ends > 0 && lattice && this.trackWorld.drawing() !== null;
-    out.trackEnds = known ? ends : 0;
-    out.trackJoins = known ? this.heldTrackJoins(placeable, pose) : 0;
-  }
-
-  private heldTrackJoins(placeable: Placeable, pose: LatticePose): number {
     const drawing = this.trackWorld.drawing();
     const carried = this.trackWorld.modelTrack(placeable);
     const xStuds = pose.x / STUD_LDU;
     const zStuds = pose.z / STUD_LDU;
-    if (!drawing || !carried || carried.openEnds.length === 0) return 0;
-    if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return 0;
+    out.trackEnds = 0;
+    out.trackJoins = 0;
+    if (!drawing || !carried || carried.openEnds.length === 0) return;
+    if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return;
+    out.trackEnds = carried.openEnds.length;
     this.heldEndJoins.prepare(carried, pose.rot, drawing);
-    return this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
+    out.trackJoins = this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
   }
 
   private trackPlacementReason(

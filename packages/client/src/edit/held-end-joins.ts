@@ -1,9 +1,8 @@
 import {
   HALF_TURN_16,
+  QUARTER_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
-  ZETA16_ORDER,
   normalizeHeading16,
-  pose16,
   rotateZeta16,
   subtractZeta16,
   type Pose16,
@@ -11,7 +10,6 @@ import {
 } from "@brr/math";
 import type { ModelTrackEnds } from "../connect/model-track-ends.ts";
 
-const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
 const LATTICE_X_POWER = 0;
 const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const NO_DRAWING_VERSION = -1;
@@ -22,6 +20,11 @@ export interface LaidOpenEnds {
   readonly version: number;
   endPoses(): ReadonlyArray<Pose16>;
   endHeight(end: number): number;
+}
+
+interface TurnedEnd {
+  readonly position: Zeta16;
+  readonly heading: number;
 }
 
 function latticeShift(shift: Zeta16): boolean {
@@ -36,33 +39,31 @@ function exactly(value: number, coefficient: bigint): boolean {
   return Number.isFinite(value) && BigInt(value) === coefficient;
 }
 
-class TurnedEndJoins {
-  private readonly turned: ReadonlyArray<Pose16>;
+export class HeldEndJoins {
+  private track: HeldTrackEnds | null = null;
+  private rot = 0;
   private drawing: LaidOpenEnds | null = null;
   private drawingVersion = NO_DRAWING_VERSION;
+  private turned: ReadonlyArray<TurnedEnd> = [];
+  private heldPlates = new Int32Array(0);
   private pairStart = new Int32Array(1);
   private pairOpen = new Int32Array(0);
   private pairXStuds = new Float64Array(0);
   private pairZStuds = new Float64Array(0);
   private pairExact = new Uint8Array(0);
 
-  constructor(track: HeldTrackEnds, rot: number) {
-    const turn = normalizeHeading16(-QUARTER_TURN_STEPS * rot);
-    this.turned = track.openEnds.map((end) =>
-      pose16(rotateZeta16(end.pose.position, turn), turn + end.pose.heading),
-    );
+  prepare(track: HeldTrackEnds, rot: number, drawing: LaidOpenEnds): void {
+    if (track !== this.track || rot !== this.rot) {
+      this.turnEnds(track, rot);
+      this.drawing = null;
+    }
+    if (drawing !== this.drawing || drawing.version !== this.drawingVersion) this.pairWith(drawing);
   }
 
-  joinCount(
-    xStuds: number,
-    zStuds: number,
-    yPlates: number,
-    heldPlates: Int32Array,
-    drawing: LaidOpenEnds,
-  ): number {
+  joinCount(xStuds: number, zStuds: number, yPlates: number, drawing: LaidOpenEnds): number {
     let joins = 0;
     for (let end = 0; end < this.turned.length; end++) {
-      const plates = yPlates + (heldPlates[end] ?? 0);
+      const plates = yPlates + (this.heldPlates[end] ?? 0);
       const last = this.pairStart[end + 1] ?? 0;
       for (let pair = this.pairStart[end] ?? 0; pair < last; pair++) {
         if (
@@ -79,8 +80,16 @@ class TurnedEndJoins {
     return joins;
   }
 
-  refresh(drawing: LaidOpenEnds): void {
-    if (drawing !== this.drawing || drawing.version !== this.drawingVersion) this.pairWith(drawing);
+  private turnEnds(track: HeldTrackEnds, rot: number): void {
+    const ends = track.openEnds;
+    const turn = normalizeHeading16(-QUARTER_TURN_16 * rot);
+    this.track = track;
+    this.rot = rot;
+    this.turned = ends.map((end) => ({
+      position: rotateZeta16(end.pose.position, turn),
+      heading: turn + end.pose.heading,
+    }));
+    this.heldPlates = Int32Array.from(ends, (end) => end.yPlates);
   }
 
   private pairWith(drawing: LaidOpenEnds): void {
@@ -114,31 +123,5 @@ class TurnedEndJoins {
     this.pairExact = Uint8Array.from(exact);
     this.drawing = drawing;
     this.drawingVersion = drawing.version;
-  }
-}
-
-export class HeldEndJoins {
-  private track: HeldTrackEnds | null = null;
-  private heldPlates = new Int32Array(0);
-  private readonly turns = new Map<number, TurnedEndJoins>();
-  private turn: TurnedEndJoins | null = null;
-
-  prepare(track: HeldTrackEnds, rot: number, drawing: LaidOpenEnds): void {
-    if (track !== this.track) {
-      this.track = track;
-      this.heldPlates = Int32Array.from(track.openEnds, (end) => end.yPlates);
-      this.turns.clear();
-    }
-    let turn = this.turns.get(rot);
-    if (!turn) {
-      turn = new TurnedEndJoins(track, rot);
-      this.turns.set(rot, turn);
-    }
-    turn.refresh(drawing);
-    this.turn = turn;
-  }
-
-  joinCount(xStuds: number, zStuds: number, yPlates: number, drawing: LaidOpenEnds): number {
-    return this.turn?.joinCount(xStuds, zStuds, yPlates, this.heldPlates, drawing) ?? 0;
   }
 }
