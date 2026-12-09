@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
-use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
+use brick_compile::vehicle::{Coupler, Guide, Vehicle};
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::flatten::FlattenError;
@@ -20,7 +20,7 @@ use brick_solid::seat::{RefusedSeat, StudIntrusion};
 use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
-use crate::request::Range;
+use crate::request::{CarriedParts, KeptAuthored, Range};
 
 pub type Blobs = BTreeMap<&'static str, Range>;
 
@@ -40,6 +40,8 @@ pub struct AuthoredIdentification {
     rule_version: u32,
     rows: AuthoredRows,
     excluded_rotated: AuthoredLines,
+    excluded_track: AuthoredLines,
+    carried: CarriedParts,
 }
 
 #[derive(Serialize)]
@@ -103,6 +105,15 @@ impl From<AuthoredColumns> for AuthoredIdentification {
             excluded_rotated: AuthoredLines {
                 line: columns.excluded_line,
                 line_kind: columns.excluded_line_kind,
+            },
+            excluded_track: AuthoredLines {
+                line: columns.excluded_track_line,
+                line_kind: columns.excluded_track_line_kind,
+            },
+            carried: CarriedParts {
+                part: columns.carried_part,
+                via: columns.carried_via,
+                onto: columns.carried_onto,
             },
         }
     }
@@ -174,6 +185,8 @@ pub enum Reply {
         glyph: Option<Range>,
         #[serde(skip_serializing_if = "Option::is_none")]
         glyph_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept_authored: Option<KeptAuthored>,
         phases: BakePhases,
         blobs: Blobs,
     },
@@ -554,11 +567,28 @@ pub struct RailContactHeader {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GuideHeader {
+    bogie: Option<usize>,
+    at: Vec3,
+    articulated: bool,
+}
+
+impl From<&Guide> for GuideHeader {
+    fn from(guide: &Guide) -> Self {
+        GuideHeader {
+            bogie: guide.bogie,
+            at: guide.at,
+            articulated: guide.articulated,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VehicleHeader {
     origin: [f64; 2],
     yaw: f64,
-    guide_kind: &'static str,
-    guides: [f64; 2],
+    guides: [GuideHeader; 2],
     body: Range,
     bogies: Vec<BogieHeader>,
     fixed_axles: Vec<Vec3>,
@@ -574,11 +604,7 @@ impl VehicleHeader {
         VehicleHeader {
             origin: vehicle.origin,
             yaw: vehicle.yaw,
-            guide_kind: match vehicle.guide_kind {
-                GuideKind::BogiePivot => "bogiePivot",
-                GuideKind::FixedAxle => "fixedAxle",
-            },
-            guides: vehicle.guides,
+            guides: vehicle.guides.each_ref().map(GuideHeader::from),
             body,
             bogies,
             fixed_axles: vehicle.fixed_axles.clone(),
