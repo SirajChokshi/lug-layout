@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
@@ -7,7 +8,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 13;
+export const LAYOUT_PROTOCOL = 15;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -27,8 +28,6 @@ export const CONNECTOR_HEADING = 2;
 export const CONNECTOR_HEIGHT = 3;
 export const CONNECTOR_POSITION = 4;
 const LOADED = 0;
-const UNKNOWN_PLUGIN = -1;
-const FORMAT_MISMATCH = -2;
 const REFUSED = -3;
 const BAD_ID = -4;
 const REGISTRY_BROKEN = -5;
@@ -89,11 +88,18 @@ const SPARSE_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const POSE_OUT_OF_REACH = -13;
 const MOST_STACKED = 255;
-const WORDS_REFUSED = -14;
+const FACES_REFUSED = -14;
 const PART_PLACED = -15;
 const UNKNOWN_PART = -16;
 const PLACED_TWICE = -17;
 const NOT_LOADED = -48;
+const SHAPES_OUT_OF_STEP = -110;
+const PART_LOADED = -111;
+export const STAGED_SHAPE_WORDS = 4;
+export const STAGED_SECTION_FLOATS = 2;
+export const STAGED_FACE_WORDS = 7;
+const ORIGIN_INTS = 3;
+const FREE_AXIS = COMPILER_WIRE.free.axis;
 const CLEAR = 0;
 const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
@@ -126,7 +132,6 @@ export const SUPPORT_QUERY_HEADING = 1;
 export const SUPPORT_QUERY_COEFFICIENTS = 2;
 export const SUPPORT_QUERY_WORK_LEFT = SUPPORT_QUERY_COEFFICIENTS + ZETA_COEFFICIENTS;
 export const SUPPORT_QUERY_WORDS = SUPPORT_QUERY_WORK_LEFT + 1;
-const PLUGIN_ID = /^[a-z][a-z0-9-]{0,31}$/u;
 const ENVELOPE_CLEAR = 0;
 const ENVELOPE_CONFLICT = 1;
 const ENVELOPE_UNSURE = 2;
@@ -163,8 +168,7 @@ export interface LayoutExports {
   readonly brr_layout_plugins: Call;
   readonly brr_layout_plugin_id: Call;
   readonly brr_layout_plugin_format: Call;
-  readonly brr_layout_plugin_load: Call;
-  readonly brr_layout_plugin_unload: Call;
+  readonly brr_layout_shapes: Call;
   readonly brr_layout_out: Call;
   readonly brr_layout_part_load: Call;
   readonly brr_layout_part_unload: Call;
@@ -292,8 +296,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_plugins",
   "brr_layout_plugin_id",
   "brr_layout_plugin_format",
-  "brr_layout_plugin_load",
-  "brr_layout_plugin_unload",
+  "brr_layout_shapes",
   "brr_layout_out",
   "brr_layout_part_load",
   "brr_layout_part_unload",
@@ -423,18 +426,103 @@ export interface LayoutPluginInfo {
   readonly format: number;
 }
 
-export type PluginLoad =
-  | { readonly kind: "loaded" }
-  | { readonly kind: "unknown" }
-  | { readonly kind: "format"; readonly speaks: number }
-  | { readonly kind: "refused"; readonly code: number }
-  | { readonly kind: "words"; readonly code: number }
-  | { readonly kind: "placed" };
+export interface FaceColumns {
+  readonly count: number;
+  readonly shape: ArrayLike<number>;
+  readonly gender: ArrayLike<number>;
+  readonly origin: ArrayLike<number>;
+  readonly axis: ArrayLike<number>;
+}
+
+export interface KernelShapes {
+  readonly count: number;
+  caps(shape: number): number;
+  slides(shape: number): boolean;
+  firstSection(shape: number): number;
+  sectionCount(shape: number): number;
+  groupName(shape: number): string;
+  internedCode(section: number): number;
+  internedSize(section: number): number;
+  span(section: number): number;
+}
+
+export interface StagedShapeCounts {
+  readonly shapes: number;
+  readonly sections: number;
+  readonly groupUnits: number;
+}
+
+export function stagedFaceCount(faces: FaceColumns): number {
+  let kept = 0;
+  for (let i = 0; i < faces.count; i++) if ((faces.axis[i] ?? FREE_AXIS) !== FREE_AXIS) kept++;
+  return kept;
+}
+
+export function stageFaces(faces: FaceColumns, words: Uint32Array, from: number): void {
+  let at = from;
+  for (let i = 0; i < faces.count; i++) {
+    const axis = faces.axis[i] ?? FREE_AXIS;
+    if (axis === FREE_AXIS) continue;
+    const origin = i * ORIGIN_INTS;
+    words[at] = i;
+    words[at + 1] = faces.shape[i] ?? 0;
+    words[at + 2] = faces.gender[i] ?? 0;
+    words[at + 3] = axis;
+    words[at + 4] = faces.origin[origin] ?? 0;
+    words[at + 5] = faces.origin[origin + 1] ?? 0;
+    words[at + 6] = faces.origin[origin + 2] ?? 0;
+    at += STAGED_FACE_WORDS;
+  }
+}
+
+export function stagedShapeCounts(shapes: KernelShapes, first: number): StagedShapeCounts {
+  let sections = 0;
+  let groupUnits = 0;
+  for (let s = first; s < shapes.count; s++) {
+    sections += shapes.sectionCount(s);
+    groupUnits += shapes.groupName(s).length;
+  }
+  return { shapes: shapes.count - first, sections, groupUnits };
+}
+
+export function stagedShapeWords(counts: StagedShapeCounts): number {
+  return counts.shapes * STAGED_SHAPE_WORDS + counts.sections + counts.groupUnits;
+}
+
+export function stageShapes(
+  shapes: KernelShapes,
+  first: number,
+  counts: StagedShapeCounts,
+  words: Uint32Array,
+  wordsFrom: number,
+  floats: Float64Array,
+  floatsFrom: number,
+): void {
+  let head = wordsFrom;
+  let code = head + counts.shapes * STAGED_SHAPE_WORDS;
+  let unit = code + counts.sections;
+  let float = floatsFrom;
+  for (let s = first; s < shapes.count; s++) {
+    const group = shapes.groupName(s);
+    const firstSection = shapes.firstSection(s);
+    const sectionEnd = firstSection + shapes.sectionCount(s);
+    words[head++] = shapes.caps(s);
+    words[head++] = shapes.slides(s) ? 1 : 0;
+    words[head++] = sectionEnd - firstSection;
+    words[head++] = group.length;
+    for (let k = 0; k < group.length; k++) words[unit++] = group.charCodeAt(k);
+    for (let section = firstSection; section < sectionEnd; section++) {
+      words[code++] = shapes.internedCode(section);
+      floats[float++] = shapes.internedSize(section);
+      floats[float++] = shapes.span(section);
+    }
+  }
+}
 
 export type PartLoad =
   | { readonly kind: "loaded"; readonly faces: number }
-  | { readonly kind: "words"; readonly code: number }
-  | { readonly kind: "placed" };
+  | { readonly kind: "refused"; readonly code: number }
+  | { readonly kind: "already-loaded" };
 
 export type Placing = "placed" | "unknown-part" | "placed-twice";
 
@@ -610,8 +698,7 @@ export interface KernelProposals {
   readonly unmet: ReadonlyArray<readonly [KernelJoin, KernelJoin]>;
 }
 
-const LOADED_RESULT: PluginLoad = { kind: "loaded" };
-const UNKNOWN_RESULT: PluginLoad = { kind: "unknown" };
+const ALREADY_LOADED: PartLoad = { kind: "already-loaded" };
 
 export interface SnapAim {
   xSixteenths: number;
@@ -640,6 +727,8 @@ export class LayoutKernel {
   private floatView = new Float64Array(0);
   private wordView = new Uint32Array(0);
   private solidPrimitives: ReadonlyArray<StudSolid> | null = null;
+  private mirrored: KernelShapes | null = null;
+  private shapesSent = 0;
 
   constructor(private readonly exports: LayoutExports) {
     this.words = new Uint32Array(exports.memory.buffer);
@@ -654,54 +743,41 @@ export class LayoutKernel {
     this.plugins = this.listPlugins();
   }
 
-  pluginLoad(id: string, part: number, words: Uint32Array, format: number): PluginLoad {
-    const length = this.stageId(id);
-    this.stageWords(words);
-    const status = this.exports.brr_layout_plugin_load(
-      length,
-      lowHalf(part),
-      highHalf(part),
-      words.length,
-      format,
-    );
-    switch (status) {
-      case LOADED:
-        return LOADED_RESULT;
-      case UNKNOWN_PLUGIN:
-        return UNKNOWN_RESULT;
-      case WORDS_REFUSED:
-        return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
-      case PART_PLACED:
-        return { kind: "placed" };
-      case FORMAT_MISMATCH:
-        return { kind: "format", speaks: this.exports.brr_layout_detail() >>> 0 };
-      case REFUSED:
-        return { kind: "refused", code: this.exports.brr_layout_detail() >>> 0 };
-      default:
-        throw this.failure(status);
-    }
-  }
-
-  pluginUnload(id: string, part: number): boolean {
-    const status = this.exports.brr_layout_plugin_unload(
-      this.stageId(id),
-      lowHalf(part),
-      highHalf(part),
-    );
-    if (status === LOADED) return true;
-    if (status === UNKNOWN_PLUGIN) return false;
-    throw this.failure(status);
-  }
-
-  partLoad(part: number, words: Uint32Array): PartLoad {
-    this.stageWords(words);
-    const status = this.exports.brr_layout_part_load(lowHalf(part), highHalf(part), words.length);
+  partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
+    const [low, high] = partHalves(part);
+    this.mirror(shapes);
+    const kept = stagedFaceCount(faces);
+    const from = this.reserveWords(kept * STAGED_FACE_WORDS);
+    stageFaces(faces, this.wordView, from);
+    const status = this.exports.brr_layout_part_load(low, high, kept);
     if (status >= 0) return { kind: "loaded", faces: status };
-    if (status === WORDS_REFUSED) {
-      return { kind: "words", code: this.exports.brr_layout_detail() >>> 0 };
-    }
-    if (status === PART_PLACED) return { kind: "placed" };
+    if (status === PART_LOADED) return ALREADY_LOADED;
+    if (status === REFUSED)
+      return { kind: "refused", code: this.exports.brr_layout_detail() >>> 0 };
     throw this.failure(status);
+  }
+
+  private mirror(shapes: KernelShapes): void {
+    if (this.mirrored !== shapes) {
+      if (this.mirrored !== null) {
+        throw new Error("the layout module already mirrors another table of snap shapes");
+      }
+      this.mirrored = shapes;
+    }
+    const first = this.shapesSent;
+    if (shapes.count === first) return;
+    const counts = stagedShapeCounts(shapes, first);
+    const wordsFrom = this.reserveWords(stagedShapeWords(counts));
+    const floatsFrom = this.stageFloats(counts.sections * STAGED_SECTION_FLOATS);
+    stageShapes(shapes, first, counts, this.wordView, wordsFrom, this.floatView, floatsFrom);
+    const status = this.exports.brr_layout_shapes(
+      first,
+      counts.shapes,
+      counts.sections,
+      counts.groupUnits,
+    );
+    if (status !== shapes.count) throw this.failure(status);
+    this.shapesSent = shapes.count;
   }
 
   partUnload(part: number): "unloaded" | "placed" | "unknown" {
@@ -2392,11 +2468,6 @@ export class LayoutKernel {
     return plugins;
   }
 
-  private stageId(id: string): number {
-    if (!PLUGIN_ID.test(id)) throw new RangeError(`"${id}" is not a layout plugin id`);
-    return this.stageText(id);
-  }
-
   private stageText(text: string): number {
     const at = this.exports.brr_layout_text(text.length) >>> 0;
     const bytes = new Uint8Array(this.exports.memory.buffer, at, text.length);
@@ -2448,6 +2519,16 @@ export class LayoutKernel {
         return new Error("the layout module already holds connectors for that placement");
       case NOT_LOADED:
         return new Error("the layout module holds no solid for a part it was just given");
+      case FACES_REFUSED:
+        return new RangeError(
+          `the layout module refused the staged faces or snap shapes (code ${this.exports.brr_layout_detail() >>> 0})`,
+        );
+      case SHAPES_OUT_OF_STEP:
+        return new Error(
+          `the layout module holds ${this.exports.brr_layout_detail() >>> 0} snap shapes, not the ones this driver sent`,
+        );
+      case PART_LOADED:
+        return new Error("the layout module already holds faces for that part");
       default:
         return new Error(`the layout module answered ${status}`);
     }
