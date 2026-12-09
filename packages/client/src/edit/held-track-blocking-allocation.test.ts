@@ -9,6 +9,7 @@ import {
   ZETA16_ORDER,
 } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -84,7 +85,13 @@ it.each(USERS_MODELS)(
   async ({ file, bytes, rot }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
-    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      }),
+    );
     container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
     container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
     container
@@ -98,6 +105,9 @@ it.each(USERS_MODELS)(
       dataset: {},
     } as unknown as HTMLCanvasElement;
     await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
+      timeout: 60_000,
+    });
     expect(await editor.importModelFile({ name: file, bytes: await bytes() })).toBe(true);
     await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
     const item = editor.snapshot().modelImport?.item;
@@ -151,11 +161,13 @@ it.each(USERS_MODELS)(
     };
 
     expect({
+      layoutModule: editor.snapshot().engine.layout.state,
       overTheRun: steadyBytesPerCheck(sweepingFrom(0, 0)),
       awayFromIt: steadyBytesPerCheck(sweepingFrom(FAR_STUDS, FAR_STUDS)),
       blockedSomewhere: blocked > 0,
       clearSomewhere: clear > 0,
     }).toEqual({
+      layoutModule: "loaded",
       overTheRun: { young: 0, old: 0 },
       awayFromIt: { young: 0, old: 0 },
       blockedSomewhere: true,
