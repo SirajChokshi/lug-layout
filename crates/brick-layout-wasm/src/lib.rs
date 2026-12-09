@@ -375,6 +375,12 @@ pub extern "C" fn brr_layout_snap(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_snap_joins(x: i32, z: i32, height: i32, heading: i32) -> i32 {
+    STATE.with_borrow(|state| state.snap_joins(x, z, height, heading))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_lattice_remove(handle: u32, placement: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.lattice_remove(handle, placement))
 }

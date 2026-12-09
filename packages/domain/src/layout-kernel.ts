@@ -8,7 +8,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 13;
+export const LAYOUT_PROTOCOL = 18;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -264,6 +264,7 @@ export interface LayoutExports {
   readonly brr_layout_hold: Call;
   readonly brr_layout_release: Call;
   readonly brr_layout_snap: Call;
+  readonly brr_layout_snap_joins: Call;
   readonly brr_layout_candidates: Call;
   readonly brr_layout_solids_reset: Call;
   readonly brr_layout_part_solid: Call;
@@ -384,6 +385,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_hold",
   "brr_layout_release",
   "brr_layout_snap",
+  "brr_layout_snap_joins",
   "brr_layout_candidates",
   "brr_layout_solids_reset",
   "brr_layout_part_solid",
@@ -895,6 +897,22 @@ export class LayoutKernel {
     );
     if (count < 0) throw this.failure(count);
     return count;
+  }
+
+  snapJoins(
+    xSixteenths: number,
+    zSixteenths: number,
+    heightSixteenths: number,
+    heading: number,
+  ): number {
+    const joins = this.exports.brr_layout_snap_joins(
+      xSixteenths,
+      zSixteenths,
+      heightSixteenths,
+      heading,
+    );
+    if (joins < 0) throw this.failure(joins);
+    return joins;
   }
 
   countHeldPoses(

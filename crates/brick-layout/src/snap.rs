@@ -292,7 +292,7 @@ impl ConnectorWorld {
         }
     }
 
-    fn joins(&self, mates: &Mates, pose: &Pose, held: &[Connector]) -> u32 {
+    pub(crate) fn joins(&self, mates: &Mates, pose: &Pose, held: &[Connector]) -> u32 {
         let mut joins = 0;
         for connector in held {
             let frame = pose.then(connector.frame);

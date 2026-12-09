@@ -146,6 +146,7 @@ export function layoutExportsOf(instance: WebAssembly.Instance): LayoutExports {
     brr_layout_hold: take("brr_layout_hold"),
     brr_layout_release: take("brr_layout_release"),
     brr_layout_snap: take("brr_layout_snap"),
+    brr_layout_snap_joins: take("brr_layout_snap_joins"),
     brr_layout_candidates: take("brr_layout_candidates"),
     brr_layout_solids_reset: take("brr_layout_solids_reset"),
     brr_layout_part_solid: take("brr_layout_part_solid"),
