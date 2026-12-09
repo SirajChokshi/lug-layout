@@ -90,7 +90,7 @@ export class TrackNetworkService implements ITrackNetwork {
   ): void {
     const journal = this.journal;
     if (!journal) return;
-    journal.members.push(member);
+    journal.members.push(member === null ? null : { ...member });
     journal.words.push(kind, owner, piece);
   }
 
@@ -184,5 +184,13 @@ export class TrackNetworkService implements ITrackNetwork {
 
   joins(): number {
     return this.index.joins();
+  }
+
+  partner(owner: number, piece: number, end: number): NetworkEndRef | null {
+    return this.index.partner(owner, piece, end);
+  }
+
+  pointHolders(owner: number, piece: number, end: number): ReadonlyArray<NetworkEndRef> {
+    return this.index.pointHolders(owner, piece, end);
   }
 }

@@ -67,7 +67,12 @@ import type { LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import { assemblyLabel } from "../edit/assembly-labels.ts";
 import { errorText } from "../edit/error-text.ts";
-import { originFramedOffsetLdu, type FrameSource } from "../edit/frame-variant.ts";
+import {
+  frameVariantOffsetSixteenths,
+  identificationInFrameVariant,
+  originFramedOffsetLdu,
+  type FrameSource,
+} from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
@@ -102,7 +107,12 @@ import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, pinnedOmrModel } from "./omr-set-index.ts";
 import { TRACK_PIECE_PREFIX } from "../edit/track-edit-session.ts";
 import { RequestOrder } from "./request-order.ts";
-import { withRecordedErrata, type RecordedCorrections } from "./recorded-corrections.ts";
+import {
+  correctedCopyText,
+  framedCopyText,
+  type FramedPinnedFile,
+  type RecordedCorrections,
+} from "./recorded-corrections.ts";
 import { itemThumbnail, studPrimitiveMeshes, type ItemThumbnail } from "./thumbnail-scene.ts";
 import { thumbnailUrls } from "./thumbnail-urls.ts";
 
@@ -249,7 +259,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   ): Promise<BlueBrickPartPlacements>;
   offersPart(ref: string): boolean;
   colorName(code: number): string;
-  frameSource(file: ImportedFile): Promise<FrameSource>;
+  frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   vehicleIssue(placeable: Placeable): string | null;
@@ -322,6 +332,10 @@ function fileOfWhole(id: string): FileOfWhole | null {
   if (id === importRef(sha256)) return { sha256, copyOf: null };
   const copyOf = pieceOfRef(id)?.copyOf ?? null;
   return copyOf !== null && id === setCopyRef(sha256, copyOf) ? { sha256, copyOf } : null;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, at) => byte === b[at]);
 }
 
 function pieceInstances(assembly: ModelAssembly, spec: PieceSpec): number[] | null {
@@ -824,6 +838,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       null,
       NO_VARIANT_OFFSET,
     );
+    if (model.vehicleIssue !== undefined) this.vehicleIssues.set(placeable.id, model.vehicleIssue);
     if (model.vehicles.length > 0) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
       this.playModels.set(
@@ -931,18 +946,42 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const manifest = await this.loader.loadManifest(this.lod);
     const entry = manifest.models.find((model) => model.name === copyOf);
     if (!entry) throw new Error(`this bundle has no ${copyOf} to copy its corrections from`);
-    if (entry.sha256 !== sha256) {
-      throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
-    }
     const record = await this.loader.loadModelRecord(this.lod, entry.name);
-    return {
+    const identification =
+      record.identification === null
+        ? undefined
+        : recordedIdentification(entry.name, record.identification);
+    const pinned: RecordedCorrections = {
       model: entry.name,
       errata: entry.errata ?? [],
-      identification:
-        record.identification === null
-          ? undefined
-          : recordedIdentification(entry.name, record.identification),
+      identification,
+      framed: null,
     };
+    if (entry.sha256 === sha256) return pinned;
+    const framed = this.framedPinnedFile(entry.sha256, sha256, pinned);
+    if (framed === null) {
+      throw new Error(`this bundle's ${copyOf} is no longer the file this copy was taken from`);
+    }
+    return {
+      ...pinned,
+      identification: identification && identificationInFrameVariant(identification),
+      framed,
+    };
+  }
+
+  private framedPinnedFile(
+    pinnedSha256: string,
+    sha256: string,
+    corrections: RecordedCorrections,
+  ): FramedPinnedFile | null {
+    const pinned = this.importSources.get(pinnedSha256);
+    const copy = this.importSources.get(sha256);
+    if (!pinned || !copy) return null;
+    const offsetSixteenths = frameVariantOffsetSixteenths(new TextDecoder().decode(copy.bytes));
+    if (offsetSixteenths === null) return null;
+    const framed = { pinned, offsetSixteenths };
+    const wrapped = new TextEncoder().encode(framedCopyText(corrections, framed));
+    return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
@@ -970,7 +1009,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return color ? colorDisplayName(color.name) : String(code);
   }
 
-  async frameSource(file: ImportedFile): Promise<FrameSource> {
+  async frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource> {
+    if (copyOf !== null) {
+      const corrections = await this.recordedCorrections(copyOf, file.sha256);
+      const text = correctedCopyText(new TextDecoder().decode(file.bytes), corrections);
+      return { text, customFiles: [] };
+    }
     if (!STUDIO_FILE.test(file.name)) {
       return { text: new TextDecoder().decode(file.bytes), customFiles: [] };
     }
@@ -1592,12 +1636,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       recorded === null
         ? source.bytes.slice()
         : new TextEncoder().encode(
-            withRecordedErrata(new TextDecoder().decode(source.bytes), recorded),
+            correctedCopyText(new TextDecoder().decode(source.bytes), recorded),
           );
     const result = await this.importer.importPiece(
       source.name,
       bytes,
-      { instances, drawn: whole.parts.count },
+      { instances, drawn: whole.parts.count, seat: spec.seat ?? "set" },
       this.lod,
       recorded?.identification,
     );
@@ -1635,7 +1679,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.colors(),
       null,
       NO_VARIANT_OFFSET,
-      cut.frame,
+      spec.seat === "own" ? null : cut.frame,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };

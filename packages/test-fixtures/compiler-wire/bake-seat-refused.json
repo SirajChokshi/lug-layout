@@ -70,8 +70,8 @@
     "library": {
       "absent": ["8/2-4cyli.dat","8/2-4edge.dat","parts/8/2-4cyli.dat","parts/8/2-4edge.dat"],
       "files": [
-        {"bytes":[1013,763],"path":"p/8/2-4cyli.dat"},
-        {"bytes":[1776,406],"path":"p/8/2-4edge.dat"}
+        {"bytes":[1045,763],"path":"p/8/2-4cyli.dat"},
+        {"bytes":[1808,406],"path":"p/8/2-4edge.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -91,6 +91,7 @@
       "faceGenders": [576,16],
       "faceGroups": [624,49],
       "faceParts": [332,24],
+      "facePieces": [1013,32],
       "faceSectionCodes": [741,16],
       "faceSectionLengths": [885,128],
       "faceSectionSizes": [757,128],

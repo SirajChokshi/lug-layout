@@ -7,7 +7,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 12;
+export const LAYOUT_PROTOCOL = 13;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -263,6 +263,8 @@ export interface LayoutExports {
   readonly brr_layout_network_mates: Call;
   readonly brr_layout_network_joins_part: Call;
   readonly brr_layout_network_open_ends: Call;
+  readonly brr_layout_network_partner: Call;
+  readonly brr_layout_network_point: Call;
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
   readonly brr_layout_kind: Call;
@@ -390,6 +392,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_mates",
   "brr_layout_network_joins_part",
   "brr_layout_network_open_ends",
+  "brr_layout_network_partner",
+  "brr_layout_network_point",
   "brr_layout_network_joins",
   "brr_layout_network_members",
   "brr_layout_kind",
@@ -2122,15 +2126,16 @@ export class LayoutKernel {
     frame: number,
     yPlates: number,
     words: Uint32Array,
+    length = words.length,
   ): void {
-    this.stageWords(words);
+    this.stageWords(words, length);
     const status = this.exports.brr_layout_network_insert(
       owner,
       piece,
       instance,
       frame,
       yPlates,
-      words.length,
+      length,
     );
     if (status !== 0) throw this.failure(status);
   }
@@ -2238,6 +2243,24 @@ export class LayoutKernel {
     );
   }
 
+  networkPartner(owner: number, piece: number, end: number): Uint32Array {
+    const count = this.exports.brr_layout_network_partner(owner, piece, end);
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_END_WORDS,
+    );
+  }
+
+  networkPoint(owner: number, piece: number, end: number): Uint32Array {
+    const count = this.exports.brr_layout_network_point(owner, piece, end);
+    return new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_END_WORDS,
+    );
+  }
+
   networkJoins(): number {
     return this.exports.brr_layout_network_joins();
   }
@@ -2245,9 +2268,12 @@ export class LayoutKernel {
   networkMembers(): number {
     return this.exports.brr_layout_network_members();
   }
-  private stageWords(words: Uint32Array): void {
-    const at = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
-    this.memoryWords().set(words, at);
+
+  private stageWords(words: Uint32Array, length = words.length): void {
+    const at = this.exports.brr_layout_words(length) >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    if (length === words.length) memory.set(words, at);
+    else for (let k = 0; k < length; k++) memory[at + k] = words[k] ?? 0;
   }
 
   private stageLeadingWords(words: Uint32Array, length: number): void {

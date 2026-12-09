@@ -205,6 +205,7 @@ export {
   setCopyRef,
   WHOLE_FILE_PIECE,
   type PieceOfFile,
+  type PieceSeat,
   type PieceSpec,
   manifestJson,
   parseImportPath,

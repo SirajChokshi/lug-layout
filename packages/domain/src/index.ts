@@ -144,6 +144,8 @@ export {
   GEOMETRY_FIELDS,
   RunningGearPoser,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
   rigidLift,
@@ -532,6 +534,9 @@ export { MateClasses } from "./connect/mate-classes.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
+  type ModelTrackPieces,
   offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
