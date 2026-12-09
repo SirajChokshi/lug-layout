@@ -15,7 +15,14 @@ export interface LabelSpot {
   readonly inside: Box | null;
 }
 
-function contains(outer: Box, inner: Box): boolean {
+export type LeaderRule = "clear" | "may pass under";
+
+export interface ApartSpots {
+  readonly spots: Iterable<LabelSpot>;
+  readonly leaders: LeaderRule;
+}
+
+export function contains(outer: Box, inner: Box): boolean {
   return (
     inner.x >= outer.x &&
     inner.y >= outer.y &&
@@ -24,9 +31,47 @@ function contains(outer: Box, inner: Box): boolean {
   );
 }
 
+interface Segment {
+  readonly from: Point;
+  readonly to: Point;
+  readonly margin: number;
+}
+
 interface Claim {
   readonly box: Box;
   readonly solid: boolean;
+  readonly segment: Segment | null;
+}
+
+function segmentMeetsBox({ from, to, margin }: Segment, box: Box): boolean {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const edges: ReadonlyArray<readonly [number, number]> = [
+    [-dx, from[0] - (box.x - margin)],
+    [dx, box.x + box.width + margin - from[0]],
+    [-dy, from[1] - (box.y - margin)],
+    [dy, box.y + box.height + margin - from[1]],
+  ];
+  let enter = 0;
+  let leave = 1;
+  for (const [toward, room] of edges) {
+    if (toward === 0) {
+      if (room <= 0) return false;
+      continue;
+    }
+    const at = room / toward;
+    if (toward < 0) enter = Math.max(enter, at);
+    else leave = Math.min(leave, at);
+    if (enter >= leave) return false;
+  }
+  return true;
+}
+
+function claimsMeet(a: Claim, b: Claim): boolean {
+  if (!a.solid && !b.solid) return false;
+  if (a.segment) return segmentMeetsBox(a.segment, b.box);
+  if (b.segment) return segmentMeetsBox(b.segment, a.box);
+  return boxesOverlap(a.box, b.box);
 }
 
 function isSolid(item: DrawItem): boolean {
@@ -62,6 +107,20 @@ class ClaimIndex {
     }
   }
 
+  meets(claim: Claim): boolean {
+    const { box } = claim;
+    const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
+    const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
+    for (let x = Math.floor(box.x / INDEX_CELL_MM); x <= toX; x++) {
+      for (let y = Math.floor(box.y / INDEX_CELL_MM); y <= toY; y++) {
+        const cell = this.cells.get(cellKey(x, y));
+        if (cell === undefined) continue;
+        if (cell.some((taken) => claimsMeet(claim, taken))) return true;
+      }
+    }
+    return false;
+  }
+
   overlaps(box: Box, solidOnly: boolean): boolean {
     const toX = Math.floor((box.x + box.width) / INDEX_CELL_MM);
     const toY = Math.floor((box.y + box.height) / INDEX_CELL_MM);
@@ -81,22 +140,36 @@ class ClaimIndex {
 export class LabelPlacer {
   private readonly taken = new ClaimIndex();
   private readonly keepClear: ClaimIndex;
+  private readonly yielding: ClaimIndex;
 
   constructor(
     private readonly bounds: DrawBounds,
     private readonly area: Box,
     keepClear: ReadonlyArray<Box>,
+    yielding: ReadonlyArray<Box> = [],
   ) {
-    this.keepClear = new ClaimIndex(keepClear.map((box) => ({ box, solid: true })));
+    this.keepClear = new ClaimIndex(keepClear.map((box) => ({ box, solid: true, segment: null })));
+    this.yielding = new ClaimIndex(yielding.map((box) => ({ box, solid: true, segment: null })));
   }
 
   free(box: Box | null, solid: boolean): boolean {
-    return box === null || this.clear(box, solid);
+    return box === null || this.clear(box, solid, false);
   }
 
   place(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
+    return this.placeFirstFree(spots, false);
+  }
+
+  placeOverYielding(spots: Iterable<LabelSpot>): ReadonlyArray<DrawItem> {
+    return this.placeFirstFree(spots, true);
+  }
+
+  private placeFirstFree(
+    spots: Iterable<LabelSpot>,
+    overYielding: boolean,
+  ): ReadonlyArray<DrawItem> {
     for (const spot of spots) {
-      const claims = this.claims(spot);
+      const claims = this.claims(spot, overYielding);
       if (claims === null) continue;
       for (const claim of claims) this.taken.add(claim);
       return spot.items;
@@ -104,37 +177,73 @@ export class LabelPlacer {
     return [];
   }
 
-  placeOrForce(spots: Iterable<LabelSpot>, fallback: LabelSpot): ReadonlyArray<DrawItem> {
+  apart(circle: Box | null): boolean {
+    return (
+      circle === null || this.clearOfTaken({ box: circle, solid: true, segment: null }, "clear")
+    );
+  }
+
+  placeOrForce(
+    spots: Iterable<LabelSpot>,
+    apart: ReadonlyArray<ApartSpots>,
+    fallback: LabelSpot,
+  ): ReadonlyArray<DrawItem> {
     for (const spot of spots) {
-      const claims = this.claims(spot);
+      const claims = this.claims(spot, false);
       if (claims === null) continue;
       for (const claim of claims) this.taken.add(claim);
       return spot.items;
     }
-    for (const item of fallback.items) {
-      const box = this.bounds.boxOf(item);
-      if (box !== null) this.taken.add({ box, solid: isSolid(item) });
+    for (const { spots: candidates, leaders } of apart) {
+      for (const spot of candidates) {
+        const claims = this.claimsOf(spot.items);
+        if (!claims.every((claim) => this.clearOfTaken(claim, leaders))) continue;
+        for (const claim of claims) this.taken.add(claim);
+        return spot.items;
+      }
     }
+    for (const claim of this.claimsOf(fallback.items)) this.taken.add(claim);
     return fallback.items;
   }
 
-  private clear(box: Box, solid: boolean): boolean {
+  private clearOfTaken(claim: Claim, leaders: LeaderRule): boolean {
+    if (!contains(this.area, claim.box)) return false;
+    return (claim.segment !== null && leaders === "may pass under") || !this.taken.meets(claim);
+  }
+
+  private claimsOf(items: ReadonlyArray<DrawItem>): Claim[] {
+    return items.flatMap((item) => {
+      const box = this.bounds.boxOf(item);
+      return box === null ? [] : [this.claimOf(item, box)];
+    });
+  }
+
+  private claimOf(item: DrawItem, box: Box): Claim {
+    const segment =
+      item.kind === "line"
+        ? { from: item.from, to: item.to, margin: item.paint.strokeMm / 2 }
+        : null;
+    return { box, solid: isSolid(item), segment };
+  }
+
+  private clear(box: Box, solid: boolean, overYielding: boolean): boolean {
     return (
       contains(this.area, box) &&
       !this.keepClear.overlaps(box, false) &&
+      (overYielding || !this.yielding.overlaps(box, false)) &&
       !this.taken.overlaps(box, !solid)
     );
   }
 
-  private claims({ items, inside }: LabelSpot): Claim[] | null {
+  private claims({ items, inside }: LabelSpot, overYielding: boolean): Claim[] | null {
     const claims: Claim[] = [];
     for (const item of items) {
       const box = this.bounds.boxOf(item);
       if (box === null) continue;
       const solid = isSolid(item);
       if (inside !== null && item.kind === "text" && !contains(inside, box)) return null;
-      if (!this.clear(box, solid)) return null;
-      claims.push({ box, solid });
+      if (!this.clear(box, solid, overYielding)) return null;
+      claims.push(this.claimOf(item, box));
     }
     return claims;
   }

@@ -2,7 +2,14 @@ import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
+import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
+import type {
+  BlueBrickBundle,
+  BlueBrickLayout,
+  BlueBrickPartPlacements,
+  BlueBrickPartTarget,
+} from "./bluebrick-layout.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
@@ -66,6 +73,20 @@ export interface LayoutPartsRequest {
   readonly text: string;
 }
 
+export interface BlueBrickLayoutRequest {
+  readonly kind: "blueBrickLayout";
+  readonly ldrawLibraryUrl?: string;
+  readonly libraryFiles?: LibraryFilesSource;
+  readonly bytes: Uint8Array;
+  readonly bundle: BlueBrickBundle;
+}
+
+export interface BlueBrickPartsRequest {
+  readonly kind: "blueBrickParts";
+  readonly bytes: Uint8Array;
+  readonly targets: ReadonlyArray<BlueBrickPartTarget>;
+}
+
 export interface StudioSourceRequest {
   readonly kind: "studioSource";
   readonly ldrawLibraryUrl?: string;
@@ -82,11 +103,24 @@ export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
 
+export interface FlushBakesRequest {
+  readonly kind: "flushBakes";
+}
+
+export interface ThumbnailRequest {
+  readonly kind: "thumbnail";
+  readonly scene: ThumbnailScene;
+  readonly colors: ReadonlyArray<ThumbnailColor>;
+}
+
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
   | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
+  | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
+  | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
+  | { readonly kind: "thumbnail"; readonly url: string }
   | {
       readonly kind: "failed";
       readonly message: string;
@@ -97,6 +131,7 @@ export type ImportWorkerResponse =
 export interface PartLibraryFailure {
   readonly kind: "unanswered" | "unserved";
   readonly part: string;
+  readonly status?: number;
 }
 
 export interface ImportWorkerPlaced {
@@ -158,6 +193,7 @@ function connectorBuffers(connectors: PartConnectors): ArrayBufferLike[] {
 export function transferablesOf(model: ImportResult): Transferable[] {
   return [
     model.partIndex.buffer,
+    model.instanceReference.buffer,
     model.ldrawColor.buffer,
     model.matrices.buffer,
     model.partTransforms.buffer,

@@ -1,0 +1,13 @@
+0 my-mixed-corner.ldr, a user's own corner of official parts: a Duplo straight and buffer stop, a Duplo flag, a 5 x 5 corner round brick, a sports field section, a windup motor, a steering arm, a steering wheel bearing, a Znap connector and a 10 x 10 corner round brick
+0 Name: my-mixed-corner.ldr
+0 Author: lug-layout tests
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 6377.dat
+1 4 0 0 240 1 0 0 0 1 0 0 0 1 35967.dat
+1 4 200 0 0 1 0 0 0 1 0 0 0 1 15793.dat
+1 15 300 0 0 1 0 0 0 1 0 0 0 1 24599.dat
+1 2 500 0 0 1 0 0 0 1 0 0 0 1 30489.dat
+1 0 700 0 0 1 0 0 0 1 0 0 0 1 42073c01.dat
+1 7 900 0 0 1 0 0 0 1 0 0 0 1 32069.dat
+1 71 1100 0 0 1 0 0 0 1 0 0 0 1 11949.dat
+1 1 1300 0 0 1 0 0 0 1 0 0 0 1 32221.dat
+1 15 1600 0 0 1 0 0 0 1 0 0 0 1 58846.dat

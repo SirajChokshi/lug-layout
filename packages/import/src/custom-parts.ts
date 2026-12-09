@@ -1,6 +1,6 @@
 import { CUSTOM_PART_NAMESPACE } from "@brr/schema/bundle";
 
-export const CUSTOM_LIBRARY_DIRECTORY = "brr-custom/";
+const CUSTOM_LIBRARY_DIRECTORY = "brr-custom/";
 
 const DIGEST_HEX_DIGITS = 12;
 const RESERVED_PATH_PREFIX = new RegExp(

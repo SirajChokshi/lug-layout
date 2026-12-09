@@ -1,13 +1,13 @@
 #[path = "support/wheel_profiles.rs"]
 mod wheel_profiles;
 
-use brick_compile::exact::ExactRational;
 use brick_compile::rolling::RollingSurface;
 use brick_compile::track_gate::{
     outward_heads, railway_rides, railway_wheelsets, EndRefusal, HeadBand,
 };
 use brick_compile::vehicle::wheelset_rides;
 use brick_compile::wheelset::wheelsets;
+use brick_math::exact::ExactRational;
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
 
 const TECHNIC_RIM: [(i32, i32, [i32; 2]); 4] = [

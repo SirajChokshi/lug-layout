@@ -1,3 +1,4 @@
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   NO_STUD,
   RoadFit,
@@ -6,8 +7,13 @@ import {
   type RoadPlacement,
   type RoadSurface,
 } from "@brr/domain";
+import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import measured from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
+import { mainThreadModules } from "../client.module.ts";
+import { ColorTable } from "../scene/viewer-scene.ts";
+import { builtBundleFetcher, fixtureModel } from "./fixture-model.test-support.ts";
+import { partPlaceable } from "./placeable.ts";
 import {
   ANY_TURN,
   NearbyRoadNetwork,
@@ -16,6 +22,7 @@ import {
   placedRoadsOf,
   roadOverlapCells,
   snapToRoadEdge,
+  type CellExtent,
   type RestingHeights,
 } from "./road-snap.ts";
 
@@ -520,4 +527,134 @@ describe("the road network without the moved models", () => {
     expect(answer).toEqual(whole.fit(besideFar, new RoadFit()));
     expect(answer.joinedCells).toBe(32);
   });
+});
+
+const USER_ROAD_MODEL = "road-baseplates";
+const PALETTE_ROAD_PLATE = "ldraw:44336p04";
+const INDEX_REACH_LDU = 2 ** 20 * 32 * STUD;
+const SITE_MARGIN_LDU = 12 * PLATE_SPAN;
+const PALETTE_LAYOUT_SIDE = 3;
+const PALETTE_LAYOUT_OFFSET = 5 * PLATE_SPAN;
+const QUERY_STEP_LDU = 7 * STUD;
+const QUERY_SIDES_LDU = [0, 3 * STUD];
+const INDEX_TIMEOUT_MS = 60_000;
+const SITES: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [-38 * PLATE_SPAN - 7 * STUD, -5 * PLATE_SPAN - 13 * STUD],
+  [INDEX_REACH_LDU - SITE_MARGIN_LDU, INDEX_REACH_LDU - SITE_MARGIN_LDU],
+  [-INDEX_REACH_LDU + SITE_MARGIN_LDU, -INDEX_REACH_LDU + SITE_MARGIN_LDU],
+  [INDEX_REACH_LDU - SITE_MARGIN_LDU, -INDEX_REACH_LDU + SITE_MARGIN_LDU],
+];
+
+async function userRoadSurface(): Promise<RoadSurface> {
+  const { road } = await fixtureModel(USER_ROAD_MODEL);
+  if (!road) throw new Error(`${USER_ROAD_MODEL} presents no road`);
+  return road;
+}
+
+async function paletteRoadSurface(): Promise<RoadSurface> {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.id === PALETTE_ROAD_PLATE);
+  const index = bundle.parts.findIndex((part) => part.id === PALETTE_ROAD_PLATE);
+  const part = bundle.parts[index];
+  const color = part?.producedColor;
+  if (!part || color === undefined) throw new Error(`${PALETTE_ROAD_PLATE} isn't in the bundle`);
+  const { road } = partPlaceable(
+    part,
+    index,
+    color,
+    String(color),
+    bundle.parts,
+    new ColorTable(bundle),
+    bundle.tablePlane.depthBelowTopLdu,
+  );
+  if (!road) throw new Error(`${PALETTE_ROAD_PLATE} presents no road`);
+  return road;
+}
+
+function overlaps(extent: CellExtent, query: CellExtent): boolean {
+  return (
+    extent.minX <= query.maxX &&
+    extent.maxX >= query.minX &&
+    extent.minZ <= query.maxZ &&
+    extent.maxZ >= query.minZ
+  );
+}
+
+function siteLayout(
+  x: number,
+  z: number,
+  rot: number,
+  userRoad: RoadSurface,
+  paletteRoad: RoadSurface,
+): RoadPlacement[] {
+  const layout: RoadPlacement[] = [{ id: 0, x, z, yLdu: 0, rot, surface: userRoad }];
+  for (let k = 0; k < PALETTE_LAYOUT_SIDE * PALETTE_LAYOUT_SIDE; k++) {
+    layout.push({
+      id: k + 1,
+      x: x + PALETTE_LAYOUT_OFFSET + (k % PALETTE_LAYOUT_SIDE) * PLATE_SPAN,
+      z: z + Math.floor(k / PALETTE_LAYOUT_SIDE) * PLATE_SPAN,
+      yLdu: 0,
+      rot: 0,
+      surface: paletteRoad,
+    });
+  }
+  return layout;
+}
+
+describe("the road index", () => {
+  it(
+    "finds every road placement a query overlaps, as a scan of all of them does, for a user's own road model and a palette road layout at the origin, at negative coordinates and at the far corners of its reach, where bucket keys come near 2^42",
+    async () => {
+      const userRoad = await userRoadSurface();
+      const paletteRoad = await paletteRoadSurface();
+      const layouts = SITES.map(([x, z], site) =>
+        siteLayout(x, z, site % 4, userRoad, paletteRoad),
+      );
+      const extents = layouts.flat().map(cellExtent);
+      const index = RoadIndex.of(extents);
+      const near: number[] = [];
+      const missed: string[] = [];
+      let sitesQueriedOverRoad = 0;
+      for (const layout of layouts) {
+        const own = layout.map(cellExtent);
+        const minX = Math.min(...own.map((e) => e.minX)) - 2 * PLATE_SPAN;
+        const maxX = Math.max(...own.map((e) => e.maxX)) + 2 * PLATE_SPAN;
+        const minZ = Math.min(...own.map((e) => e.minZ)) - 2 * PLATE_SPAN;
+        const maxZ = Math.max(...own.map((e) => e.maxZ)) + 2 * PLATE_SPAN;
+        let overRoad = false;
+        for (let x = minX; x <= maxX; x += QUERY_STEP_LDU) {
+          for (let z = minZ; z <= maxZ; z += QUERY_STEP_LDU) {
+            for (const side of QUERY_SIDES_LDU) {
+              const query = { minX: x, maxX: x + side, minZ: z, maxZ: z + side };
+              const count = index.near(query.minX, query.maxX, query.minZ, query.maxZ, near);
+              const found = new Set<number>();
+              for (let k = 0; k < count; k++) {
+                const p = near[k] ?? -1;
+                const extent = extents[p];
+                if (extent && overlaps(extent, query)) found.add(p);
+              }
+              const scanned = extents.flatMap((extent, p) => (overlaps(extent, query) ? [p] : []));
+              if (scanned.length > 0) overRoad = true;
+              if (scanned.join() !== [...found].toSorted((a, b) => a - b).join()) {
+                missed.push(
+                  `(${x}, ${z}) side ${side}: scan ${scanned.join()}, index ${[...found].join()}`,
+                );
+              }
+            }
+          }
+        }
+        if (overRoad) sitesQueriedOverRoad++;
+      }
+      expect({ missed: missed.slice(0, 5), sitesQueriedOverRoad }).toEqual({
+        missed: [],
+        sitesQueriedOverRoad: SITES.length,
+      });
+    },
+    INDEX_TIMEOUT_MS,
+  );
 });

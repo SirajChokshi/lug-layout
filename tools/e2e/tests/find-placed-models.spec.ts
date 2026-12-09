@@ -17,6 +17,19 @@ const USER_CABIN = [
   "",
 ].join("\n");
 
+async function viewAfterMoving(editor: EditorPage, move: () => Promise<void>): Promise<string> {
+  const before = await editor.restingView();
+  await move();
+  await expect
+    .poll(() => editor.cameraView(), { message: "the camera leaves the view it rested at" })
+    .not.toBe(before);
+  return editor.restingView();
+}
+
+async function viewAfterKey(editor: EditorPage, key: string): Promise<string> {
+  return viewAfterMoving(editor, () => editor.press(key));
+}
+
 test("Ctrl K lists each placed copy of a user's own model at its stud, and choosing one selects that copy and frames it as Frame does", async ({
   page,
 }) => {
@@ -39,9 +52,10 @@ test("Ctrl K lists each placed copy of a user's own model at its stud, and choos
   await expect(placed).toHaveCount(2);
   const listed = await placed.locator(".cmdk-result-title").allTextContents();
   await page.screenshot({ path: test.info().outputPath("placed-copies-listed.png") });
-  await placed.filter({ hasText: `at stud ${EAST.x / STUD}, ${EAST.z / STUD}` }).click();
-  await expect(page.locator(".cmdk")).toHaveCount(0);
-  const framed = await editor.restingView();
+  const framed = await viewAfterMoving(editor, async () => {
+    await placed.filter({ hasText: `at stud ${EAST.x / STUD}, ${EAST.z / STUD}` }).click();
+    await expect(page.locator(".cmdk")).toHaveCount(0);
+  });
   const chosen = {
     item: await editor.root.getAttribute("data-selection"),
     count: await editor.selectionCount(),
@@ -49,10 +63,8 @@ test("Ctrl K lists each placed copy of a user's own model at its stud, and choos
     z: await page.getByLabel("Z studs").inputValue(),
   };
   await page.screenshot({ path: test.info().outputPath("placed-copy-framed.png") });
-  await editor.press("Home");
-  const fitted = await editor.restingView();
-  await editor.press("f");
-  const frameKey = await editor.restingView();
+  const fitted = await viewAfterKey(editor, "Home");
+  const frameKey = await viewAfterKey(editor, "f");
 
   expect(listed.toSorted()).toEqual([
     `${CABIN_FILE} at stud ${WEST.x / STUD}, ${WEST.z / STUD}`,
@@ -85,14 +97,13 @@ test("Frame frames a user's own model to the same view whether or not the Tool H
   await editor.placeAt(cabin.item, EAST);
   await editor.escape();
   await editor.select(EAST);
+  await editor.press("ArrowRight");
+  await editor.press("ArrowLeft");
   const outcome = page.locator(".tool-outcome");
-  await expect(outcome).toHaveText(`Placed ${CABIN_FILE}`);
-  await editor.press("f");
-  const withOutcome = await editor.restingView();
+  await expect(outcome).toHaveText(`Moved ${CABIN_FILE}`);
+  const withOutcome = await viewAfterKey(editor, "f");
   await expect(outcome).toBeEmpty({ timeout: 15_000 });
-  await editor.press("Home");
-  await editor.restingView();
-  await editor.press("f");
+  await viewAfterMoving(editor, () => editor.zoom(600));
 
-  expect(await editor.restingView()).toBe(withOutcome);
+  expect(await viewAfterKey(editor, "f")).toBe(withOutcome);
 });

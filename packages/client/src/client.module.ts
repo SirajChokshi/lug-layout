@@ -14,14 +14,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  LatticeStudFinder,
-  SnapMating,
-  SnapShapes,
-  SparseConnectorFinder,
-  TrackEndFinder,
-} from "@brr/domain";
+import { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
 import { renderModule } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -31,6 +24,7 @@ import { ScaleBar } from "./camera/scale-bar.ts";
 import { CachingAssetFetcher } from "./catalog/caching-asset-fetcher.ts";
 import { CatalogSearch } from "./catalog/catalog-search.ts";
 import { LibraryPartPlacer } from "./catalog/library-part-placer.ts";
+import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
@@ -38,18 +32,27 @@ import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
 import { PaletteDrag } from "./catalog/palette-drag.ts";
 import { LocalStoragePaletteMemoryStore, PaletteMemoryService } from "./catalog/palette-memory.ts";
+import { LocalStorageViewPreferencesStore } from "./view/view-preferences.ts";
 import { LocalStorageLibraryFilterStore } from "./catalog/library-filters.ts";
+import { LocalStorageTrackBrushStore } from "./edit/track-brush-store.ts";
 import { PalettePrefetch } from "./catalog/palette-prefetch.ts";
 import { PaletteSearch } from "./catalog/palette-search.ts";
 import { PaletteThumbnails } from "./catalog/palette-thumbnails.ts";
+import { WorkerThumbnails } from "./catalog/worker-thumbnails.ts";
 import { PlaceableCatalog } from "./catalog/placeable-catalog.ts";
 import { CommandPaletteSearch } from "./commands/command-palette-search.ts";
 import { HotbarService } from "./commands/hotbar.ts";
+import { InputController } from "./input/input-controller.ts";
 import { NoticeService } from "./edit/notices.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { solverFinders } from "./connect/finders.ts";
+import { RestFaces } from "./connect/rest-faces.ts";
+import { BodyIndex } from "./connect/body-index.ts";
+import { SparseFinder } from "./connect/sparse-finder.ts";
+import { StudFinder } from "./connect/stud-finder.ts";
 import { PlacementSearch } from "./connect/placement-search.ts";
 import { StudClearance } from "./connect/stud-clearance.ts";
+import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
@@ -60,6 +63,7 @@ import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
+import { ContributorRoster } from "./contributors/contributor-roster.ts";
 import { LayoutSizeMeter } from "./event/layout-size.ts";
 import { TableGround } from "./ground/table-ground.ts";
 import { ImportWorkerPool, type ImportWorkerFactory } from "./import/import-worker-pool.ts";
@@ -74,9 +78,11 @@ import {
 } from "./engine/engine-modules.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
+import { nextTask } from "./sheets/next-task.ts";
 import { PdfSheetWriter } from "./sheets/pdf-sheet-writer.ts";
 import { PlanDrawing } from "./sheets/plan-drawing.ts";
 import { PngSheetWriter } from "./sheets/png-sheet-writer.ts";
@@ -87,19 +93,19 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
-import { ImportScene } from "./scene/import-scene.ts";
-import { ModelScene } from "./scene/model-scene.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { TrackScene } from "./scene/track-scene.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
+import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
 import { TallestTrainMeter } from "./trains/tallest-train.ts";
 import { TrackPiers } from "./edit/track-piers.ts";
+import { HolePins } from "./edit/hole-pins.ts";
 import { VehicleIds } from "./trains/vehicle-ids.ts";
 import { FetchedStarterFiles } from "./starters/starter-files.ts";
 import { StarterWorlds } from "./starters/starter-worlds.ts";
+import { Showcase } from "./showcase/showcase.ts";
 import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
@@ -107,27 +113,32 @@ import {
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
+  COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
+  HOLE_PINS,
   LATTICE_STUD_FINDER,
   PLACEMENT_SEARCH,
   STUD_CLEARANCE,
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
+  BODY_INDEX,
   SPARSE_CONNECTOR_FINDER,
+  REST_FACES,
   TRACK_END_FINDER,
+  TRACK_NETWORK,
   CREDITS,
   EDITOR,
   EDITOR_CAMERA,
   SCALE_BAR,
   TABLE_GROUND,
-  IMPORT_SCENE,
   IMPORT_BAKE_HELPERS,
   IMPORT_WORKER_FACTORY,
   ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
+  CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   LDRAW_LIBRARY_BASE_URL,
@@ -135,34 +146,38 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
   LIBRARY_PART_PLACER,
+  LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
   OMR_SET_PLACER,
   OMR_SET_SEARCH,
   IMPORT_WORKER_POOL,
   MODEL_IMPORTER,
-  MODEL_SCENE,
   PALETTE,
   PALETTE_CATALOG,
   PALETTE_DRAG,
   HOTBAR,
+  INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
+  TRACK_BRUSH_STORE,
   PALETTE_PREFETCH,
   PALETTE_SEARCH,
   PALETTE_THUMBNAILS,
+  THUMBNAIL_RENDERER,
   PANEL_LAYOUT,
   PANEL_LAYOUT_STORE,
+  VIEW_PREFERENCES_STORE,
   SMART_TRACK_STORE,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
   SIM_WORKER_PORT,
-  TRACK_SCENE,
   TRAIN_PLAY,
   RAIL_YARD,
+  SWITCH_ROUTES,
   TALLEST_TRAIN,
   TRACK_PIERS,
   VEHICLE_IDS,
@@ -176,9 +191,11 @@ import {
   SVG_SHEET_WRITER,
   PDF_SHEET_WRITER,
   PNG_SHEET_WRITER,
+  NEXT_TASK,
   SHEET_SETS,
   EVENT_DETAILS,
   LAYOUT_SIZE,
+  CONTRIBUTOR_ROSTER,
   TRADEMARK_DISCLAIMER,
   PLACEABLE_CATALOG,
   EDITOR_FRAME_LOOP,
@@ -188,6 +205,7 @@ import {
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
+  SHOWCASE,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -203,7 +221,6 @@ function catalogSearch(context: ResolutionContext): CatalogSearch {
 const clientModule = new ContainerModule(({ bind }) => {
   bind(RETRIED_ASSET_FETCHER).to(CachingAssetFetcher).inSingletonScope();
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
-  bind(MODEL_SCENE).to(ModelScene).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
@@ -216,9 +233,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(TABLE_GROUND).to(TableGround).inSingletonScope();
   bind(IMPORT_WORKER_POOL).to(ImportWorkerPool).inSingletonScope();
   bind(MODEL_IMPORTER).to(WorkerModelImporter).inSingletonScope();
-  bind(IMPORT_SCENE).to(ImportScene).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
-  bind(TRACK_SCENE).to(TrackScene).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
   bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
@@ -232,8 +247,10 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SVG_SHEET_WRITER).to(SvgSheetWriter).inSingletonScope();
   bind(PDF_SHEET_WRITER).to(PdfSheetWriter).inSingletonScope();
   bind(PNG_SHEET_WRITER).to(PngSheetWriter).inSingletonScope();
+  bind(NEXT_TASK).toConstantValue(nextTask);
   bind(SHEET_SETS).to(SheetSets).inSingletonScope();
   bind(EVENT_DETAILS).to(EventDetailsService).inSingletonScope();
+  bind(CONTRIBUTOR_ROSTER).to(ContributorRoster).inSingletonScope();
   bind(LAYOUT_SIZE).to(LayoutSizeMeter).inSingletonScope();
   bind(RUNNING_GEAR_OVERRIDES).to(IndexedDbRunningGearOverrideStore).inSingletonScope();
   bind(RUNNING_GEAR).to(RunningGearEditor).inSingletonScope();
@@ -241,8 +258,10 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
+  bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
   bind(TALLEST_TRAIN).to(TallestTrainMeter).inSingletonScope();
   bind(TRACK_PIERS).to(TrackPiers).inSingletonScope();
+  bind(HOLE_PINS).to(HolePins).inSingletonScope();
   bind(ENGINE_MODULE_FETCH)
     .toDynamicValue((context) =>
       retryingFetch(
@@ -253,6 +272,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
   bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
   bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
+  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
+  bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
     .toDynamicValue(() => new SnapShapes())
@@ -261,13 +282,19 @@ const clientModule = new ContainerModule(({ bind }) => {
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
   bind(LATTICE_STUD_FINDER)
-    .toDynamicValue((context) => new LatticeStudFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new StudFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(BODY_INDEX)
+    .toDynamicValue(() => new BodyIndex())
     .inSingletonScope();
   bind(SPARSE_CONNECTOR_FINDER)
-    .toDynamicValue((context) => new SparseConnectorFinder(context.get(SNAP_MATING)))
+    .toDynamicValue((context) => new SparseFinder(context.get(SNAP_MATING)))
+    .inSingletonScope();
+  bind(REST_FACES)
+    .toDynamicValue(() => new RestFaces())
     .inSingletonScope();
   bind(TRACK_END_FINDER)
-    .toDynamicValue(() => new TrackEndFinder())
+    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
     .inSingletonScope();
   bind(CONNECTION_SOLVER)
     .toDynamicValue(
@@ -289,11 +316,16 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_MEMORY_STORE).to(LocalStoragePaletteMemoryStore).inSingletonScope();
   bind(PALETTE_MEMORY).to(PaletteMemoryService).inSingletonScope();
   bind(LIBRARY_FILTER_STORE).to(LocalStorageLibraryFilterStore).inSingletonScope();
+  bind(TRACK_BRUSH_STORE).to(LocalStorageTrackBrushStore).inSingletonScope();
   bind(HOTBAR).to(HotbarService).inSingletonScope();
+  bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
+  bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
+  bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
+  bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
@@ -304,10 +336,12 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(PALETTE_PREFETCH).to(PalettePrefetch).inSingletonScope();
   bind(PALETTE).to(Palette).inSingletonScope();
   bind(PANEL_LAYOUT_STORE).to(LocalStoragePanelLayoutStore).inSingletonScope();
+  bind(VIEW_PREFERENCES_STORE).to(LocalStorageViewPreferencesStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
+  bind(SHOWCASE).to(Showcase).inSingletonScope();
 });
 
 export interface MainThreadConfig {

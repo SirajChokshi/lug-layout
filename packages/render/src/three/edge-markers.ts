@@ -19,8 +19,10 @@ import type { EdgeMarker, MarkerKind } from "../scene-backend.ts";
 import {
   EDGE_STROKES,
   MARKER_COLORS,
+  STROKE_RHYTHM_FLOATS,
   STROKE_RHYTHMS,
   STROKE_SHOWN_THRESHOLD,
+  writeStrokeRhythm,
   type StrokeRhythm,
 } from "./cue-styles.ts";
 import {
@@ -38,9 +40,8 @@ import { EDGE_MARKER_RENDER_ORDER } from "./render-orders.ts";
 
 const UNTURNED = new Quaternion();
 const SLOT_RHYTHM = "slotRhythm";
-const RHYTHM_FLOATS = 2;
 const SLOT_RHYTHM_OFFSET = OVERLAY_SLOT_FLOATS;
-const EDGE_SLOT_FLOATS = SLOT_RHYTHM_OFFSET + RHYTHM_FLOATS;
+const EDGE_SLOT_FLOATS = SLOT_RHYTHM_OFFSET + STROKE_RHYTHM_FLOATS;
 
 interface BoxTemplate {
   readonly positions: TypedArray;
@@ -71,7 +72,7 @@ class EdgeMarkerMaterial extends OverlaySlotMaterial {
   constructor() {
     super();
     this.alphaTest = STROKE_SHOWN_THRESHOLD;
-    const rhythm = varying(attribute(SLOT_RHYTHM, "vec2")).setInterpolation(
+    const rhythm = varying(attribute(SLOT_RHYTHM, "vec4")).setInterpolation(
       InterpolationSamplingType.FLAT,
       InterpolationSamplingMode.EITHER,
     );
@@ -86,12 +87,16 @@ export class EdgeMarkers {
   private readonly kindColors: Readonly<Record<MarkerKind, Color>> = {
     joined: new Color(MARKER_COLORS.joined),
     open: new Color(MARKER_COLORS.open),
+    flush: new Color(MARKER_COLORS.flush),
     mismatch: new Color(MARKER_COLORS.mismatch),
+    ramp: new Color(MARKER_COLORS.ramp),
   };
   private readonly kindRhythms: Readonly<Record<MarkerKind, StrokeRhythm>> = {
     joined: STROKE_RHYTHMS[EDGE_STROKES.joined],
     open: STROKE_RHYTHMS[EDGE_STROKES.open],
+    flush: STROKE_RHYTHMS[EDGE_STROKES.flush],
     mismatch: STROKE_RHYTHMS[EDGE_STROKES.mismatch],
+    ramp: STROKE_RHYTHMS[EDGE_STROKES.ramp],
   };
   private markers: ReadonlyArray<EdgeMarker> = [];
   private markerCount = 0;
@@ -121,9 +126,7 @@ export class EdgeMarkers {
       const { kind } = markerAt(markers, slot);
       const recordOffset = slot * EDGE_SLOT_FLOATS;
       writeSlotColor(this.records, recordOffset, this.kindColors[kind]);
-      const rhythm = this.kindRhythms[kind];
-      this.records[recordOffset + SLOT_RHYTHM_OFFSET] = rhythm.periodLdu;
-      this.records[recordOffset + SLOT_RHYTHM_OFFSET + 1] = rhythm.onLdu;
+      writeStrokeRhythm(this.records, recordOffset + SLOT_RHYTHM_OFFSET, this.kindRhythms[kind]);
     }
     this.mesh.geometry.instanceCount = this.markerCount;
     this.mesh.visible = this.markerCount > 0;
@@ -165,7 +168,7 @@ export class EdgeMarkers {
     addSlotAttributes(geometry, slots);
     geometry.setAttribute(
       SLOT_RHYTHM,
-      new InterleavedBufferAttribute(slots, RHYTHM_FLOATS, SLOT_RHYTHM_OFFSET),
+      new InterleavedBufferAttribute(slots, STROKE_RHYTHM_FLOATS, SLOT_RHYTHM_OFFSET),
     );
     geometry.instanceCount = 0;
     return geometry;

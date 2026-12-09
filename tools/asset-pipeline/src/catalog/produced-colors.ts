@@ -21,7 +21,7 @@ export const REBRICKABLE_EXPORT = {
   },
 } as const satisfies Record<string, RebrickableExportFile>;
 
-export interface ExcludedColor {
+interface ExcludedColor {
   readonly part: string;
   readonly rebrickableColor: number;
   readonly reason: string;

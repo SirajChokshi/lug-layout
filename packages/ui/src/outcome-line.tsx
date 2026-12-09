@@ -15,8 +15,19 @@ export function useLatestOutcome(
   return recent.findLast((reported) => reported.surface === surface) ?? null;
 }
 
+export function useShownOutcome(
+  outcomes: IOutcomes,
+  surface: OutcomeSurface,
+): ReportedOutcome | null {
+  const shown = useSyncExternalStore(
+    (listener) => outcomes.subscribe(listener),
+    () => outcomes.shown(),
+  );
+  return shown.findLast((reported) => reported.surface === surface) ?? null;
+}
+
 export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
-  const latest = useLatestOutcome(outcomes, "canvas");
+  const latest = useShownOutcome(outcomes, "canvas");
   const [expired, setExpired] = useState(0);
   useEffect(() => {
     if (latest === null) return undefined;

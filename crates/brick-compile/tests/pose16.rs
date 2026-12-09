@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use brick_compile::zeta16::{
+use brick_math::zeta16::{
     attach_pose16, compose_pose16, connector_pose, inverse_pose16, poses_join16, Pose16, Zeta16,
     ORDER, ZERO,
 };

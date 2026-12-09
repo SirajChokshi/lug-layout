@@ -1,6 +1,7 @@
 import {
   STUD_LDU,
   type EditorSnapshot,
+  type IContributorRoster,
   type IEditor,
   type INoteEditSession,
   type NoteToolView,
@@ -9,6 +10,7 @@ import {
 } from "@brr/client";
 import type { NoteRecordV2 } from "@brr/schema/world";
 import { useEffect, useRef, useState } from "react";
+import { OwnerField } from "./builders.tsx";
 import { StudField } from "./editor-panels.tsx";
 
 const QUARTER_TURNS = [0, 1, 2, 3] as const;
@@ -93,10 +95,11 @@ function ColorField({ value, onCommit }: ColorFieldProps) {
 
 interface SelectedFieldsProps {
   readonly notes: INoteEditSession;
+  readonly roster: IContributorRoster;
   readonly selected: SelectedNoteView;
 }
 
-function SelectedFields({ notes, selected }: SelectedFieldsProps) {
+function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
   const { id, note } = selected;
   switch (note.kind) {
     case "zone": {
@@ -116,6 +119,16 @@ function SelectedFields({ notes, selected }: SelectedFieldsProps) {
               onCommit={(color) => notes.updateSelected({ ...zone, color })}
             />
           </div>
+          <OwnerField
+            roster={roster}
+            owner={zone.owner ?? null}
+            mixed={false}
+            disabled={false}
+            onChange={(owner) => {
+              const { owner: _previous, ...unowned } = zone;
+              notes.updateSelected(owner === null ? unowned : { ...unowned, owner });
+            }}
+          />
         </>
       );
     }
@@ -237,10 +250,11 @@ function NewNoteFields({ notes, view }: NewNoteFieldsProps) {
 interface NotePanelProps {
   readonly editor: IEditor;
   readonly notes: INoteEditSession;
+  readonly roster: IContributorRoster;
   readonly snapshot: EditorSnapshot;
 }
 
-export function NotePanel({ editor, notes, snapshot }: NotePanelProps) {
+export function NotePanel({ editor, notes, roster, snapshot }: NotePanelProps) {
   const view = snapshot.noteTool;
   if (!view) return null;
   const { selected } = view;
@@ -270,7 +284,7 @@ export function NotePanel({ editor, notes, snapshot }: NotePanelProps) {
       {view.refusal !== null && <p role="alert">{view.refusal}</p>}
       {selected ? (
         <>
-          <SelectedFields notes={notes} selected={selected} />
+          <SelectedFields notes={notes} roster={roster} selected={selected} />
           <div className="selection-actions">
             <button
               type="button"

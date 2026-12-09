@@ -1,6 +1,6 @@
 use serde::{Serialize, Serializer};
 
-use crate::exact::Decimal;
+use brick_math::exact::Decimal;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]

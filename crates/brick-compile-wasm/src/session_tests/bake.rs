@@ -1,3 +1,4 @@
+use brick_compile::record::RECORD_MAGIC;
 use serde_json::{json, Value};
 
 use super::harness::{
@@ -52,8 +53,9 @@ fn one_male_face() -> Vec<(&'static str, Vec<u8>)> {
                 gender: 0,
                 caps: 0,
                 slide: 0,
-                group: "",
+                group: String::new(),
                 sections: Vec::new(),
+                piece: 0,
             }],
             Vec::new(),
         ],
@@ -140,6 +142,43 @@ fn bake_records_are_shelved_under_their_key_and_a_reference_never_sent_is_refuse
     refused(&after_bad_record, "bake record for 3001.dat");
 }
 
+fn in_another_format(record: &[u8]) -> Vec<u8> {
+    let version = RECORD_MAGIC.len() - 1;
+    let mut other = record.to_vec();
+    other[version] = RECORD_MAGIC[version].wrapping_add(1);
+    other
+}
+
+#[test]
+fn a_part_whose_record_is_in_another_format_is_compiled_and_the_rest_bake_from_their_records() {
+    let records = compiled_records(&mut Compiler::new("pinned"));
+    let slope_from_another_compiler = in_another_format(&records[1]);
+    let mixed = Records {
+        key: "records",
+        files: vec![(BRICK, &records[0]), (SLOPE, &slope_from_another_compiler)],
+        references: vec![BRICK, SLOPE],
+    };
+    let mut compiler = Compiler::new("pinned");
+
+    let reply = compiler.served(&bake(&json!({})), &model(no_faces()), Some(&mixed));
+
+    assert_eq!(baked(&reply).count("recordedParts"), DISTINCT_PARTS - 1);
+    let requested: Vec<&str> = compiler
+        .requested
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    assert!(
+        requested.contains(&format!("parts/{SLOPE}").as_str()),
+        "{requested:?}"
+    );
+    assert!(
+        !requested.contains(&format!("parts/{BRICK}").as_str()),
+        "{requested:?}"
+    );
+}
+
 type Segments = Vec<(&'static str, Vec<u8>)>;
 
 fn replaced(segments: &Segments, name: &str, bytes: Vec<u8>) -> Segments {
@@ -175,7 +214,7 @@ fn connector_face_segments_are_all_or_nothing_and_each_malformed_column_is_refus
         (
             "one segment left out",
             without(&faces, "faceCaps"),
-            "got 11 of the 12 connector face segments",
+            "got 12 of the 13 connector face segments",
         ),
         (
             "a gender that is neither male nor female",
@@ -201,6 +240,16 @@ fn connector_face_segments_are_all_or_nothing_and_each_malformed_column_is_refus
             "coordinates that are not whole words",
             replaced(&faces, "faceSixteenths", vec![0; 5]),
             "the faceSixteenths segment is not whole 4-byte values",
+        ),
+        (
+            "pieces that are not whole half-words",
+            replaced(&faces, "facePieces", vec![0; 3]),
+            "the facePieces segment is not whole 2-byte values",
+        ),
+        (
+            "a piece for each of two faces when there is one",
+            replaced(&faces, "facePieces", vec![0; 4]),
+            "the facePieces segment has 2 values for 1 faces",
         ),
         (
             "groups that are not a list of strings",

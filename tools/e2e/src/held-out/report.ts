@@ -2,7 +2,7 @@ import type { BakePhases, ImportTimings } from "@brr/import";
 import { CHECKS, type CheckId, type Finding, type InputChecks } from "./checks.ts";
 import type { ConnectorFamily, PartConnectors } from "./part-connectors.ts";
 
-export const INPUT_SETS = [
+const INPUT_SETS = [
   "corpus, LDraw",
   "corpus, Studio",
   "generated MILS-style modules",

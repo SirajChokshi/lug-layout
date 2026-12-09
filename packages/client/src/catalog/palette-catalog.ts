@@ -2,15 +2,21 @@ import { inject, injectable } from "inversify";
 import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
 import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { EDITOR } from "../tokens.ts";
-import { PaletteIndex } from "./palette-index.ts";
+import { listedInFind, listedOnItsOwn } from "./catalog-listing.ts";
+import { PaletteIndex, type PaletteTerms } from "./palette-index.ts";
 
 export interface PaletteCatalogSnapshot {
   readonly catalog: EditorSnapshot["catalog"];
   readonly index: PaletteIndex;
+  readonly findIndex: PaletteIndex;
   readonly skipped: EditorSnapshot["catalogSkipped"];
   readonly unplaceable: PaletteIndex;
   readonly offeredParts: ReadonlySet<string>;
   readonly itemIds: ReadonlySet<string>;
+  readonly trackBrushes: EditorSnapshot["trackBrushes"];
+  readonly trackCategory: EditorSnapshot["trackCategory"];
+  readonly thirdParty: PaletteIndex;
+  readonly allowThirdParty: boolean;
 }
 
 export interface IPaletteCatalog {
@@ -20,6 +26,7 @@ export interface IPaletteCatalog {
 
 interface IndexedCatalog extends PaletteCatalogSnapshot {
   readonly trackTerms: string;
+  readonly thirdPartyCatalog: EditorSnapshot["thirdPartyCatalog"];
 }
 
 const ELEMENT_NAMESPACE = /^[a-z]+:/u;
@@ -40,19 +47,68 @@ function trackTerms(track: EditorSnapshot["track"]): ReadonlyArray<string> {
   ]);
 }
 
-function indexCatalog(
-  { catalog, catalogSkipped, track, trackTools }: EditorSnapshot,
-  previous: IndexedCatalog | null,
-): IndexedCatalog {
+function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<PaletteTerms> {
+  const terms = new Map(trackBrushes.map((brush) => [brush.brush, [brush.name, ...brush.aliases]]));
+  return catalog.flatMap((item) => {
+    const found = (item.trackBrushes ?? []).flatMap((brush) => terms.get(brush) ?? []);
+    return found.length > 0 ? [{ entryKey: item.id, terms: [...new Set(found)] }] : [];
+  });
+}
+
+function listingIndexes(
+  { catalog }: EditorSnapshot,
+  extraTerms: ReadonlyArray<PaletteTerms>,
+): Pick<PaletteCatalogSnapshot, "index" | "findIndex"> {
+  return {
+    index: new PaletteIndex(catalog.filter(listedOnItsOwn), extraTerms),
+    findIndex: new PaletteIndex(catalog.filter(listedInFind), extraTerms),
+  };
+}
+
+function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null): IndexedCatalog {
+  const {
+    catalog,
+    catalogSkipped,
+    track,
+    trackTools,
+    trackBrushes,
+    trackCategory,
+    thirdPartyCatalog,
+    allowThirdParty,
+  } = snapshot;
   const terms = trackTerms(track);
   const tool = defaultTrackTool(trackTools);
   const key = [tool, ...terms].join("\n");
   const sameSkipped = previous?.skipped === catalogSkipped;
-  if (previous?.catalog === catalog && previous.trackTerms === key && sameSkipped) return previous;
+  const sameIndex =
+    previous?.catalog === catalog &&
+    previous.trackTerms === key &&
+    previous.trackBrushes === trackBrushes;
+  const sameThirdParty = previous?.thirdPartyCatalog === thirdPartyCatalog;
+  if (
+    sameIndex &&
+    sameSkipped &&
+    sameThirdParty &&
+    previous.trackCategory === trackCategory &&
+    previous.allowThirdParty === allowThirdParty
+  ) {
+    return previous;
+  }
   return {
     catalog,
     trackTerms: key,
-    index: new PaletteIndex(catalog, tool === null ? [] : [{ entryKey: tool, terms }]),
+    trackBrushes,
+    trackCategory,
+    thirdPartyCatalog,
+    allowThirdParty,
+    thirdParty:
+      previous && sameThirdParty ? previous.thirdParty : new PaletteIndex(thirdPartyCatalog),
+    ...(sameIndex && previous
+      ? { index: previous.index, findIndex: previous.findIndex }
+      : listingIndexes(snapshot, [
+          ...(tool === null ? [] : [{ entryKey: tool, terms }]),
+          ...brushTerms(snapshot),
+        ])),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped
@@ -92,7 +148,11 @@ export class PaletteCatalog implements IPaletteCatalog {
       snapshot.catalog === from.catalog &&
       snapshot.catalogSkipped === from.catalogSkipped &&
       snapshot.track === from.track &&
-      snapshot.trackTools === from.trackTools
+      snapshot.trackTools === from.trackTools &&
+      snapshot.trackBrushes === from.trackBrushes &&
+      snapshot.trackCategory === from.trackCategory &&
+      snapshot.thirdPartyCatalog === from.thirdPartyCatalog &&
+      snapshot.allowThirdParty === from.allowThirdParty
     ) {
       return;
     }

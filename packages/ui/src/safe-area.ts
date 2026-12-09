@@ -1,29 +1,34 @@
 import { safeInsets, type IEditorCamera } from "@brr/client";
 import { useEffect } from "react";
 
-const OVERLAY_PANELS = [
+const FRAME_PANELS = [
   ".chrome",
-  ".library",
-  ".side-panel",
-  ".tool-hud",
+  ".hotbar-dock",
   ".tool-outcome-overlay",
+  ".showcase-bar",
   "footer",
-].join(", ");
-const TOOL_HUD = ".tool-hud";
-const TOOL_HUD_BLOCK = "--tool-hud-block";
+];
+const COLUMN_PANELS = [".library", ".side-panel"];
+const OVERLAY_PANELS = [...FRAME_PANELS, ...COLUMN_PANELS].join(", ");
+const HOTBAR_DOCK = ".hotbar-dock";
+const HOTBAR_BLOCK = "--hotbar-block";
 
-function placeAboveToolHud(root: HTMLElement): void {
-  const hud = root.querySelector(TOOL_HUD)?.getBoundingClientRect();
-  if (hud) root.style.setProperty(TOOL_HUD_BLOCK, `${hud.height}px`);
+function framingPanels(root: HTMLElement): string {
+  return root.dataset["layout"] === "narrow" ? FRAME_PANELS.join(", ") : OVERLAY_PANELS;
+}
+
+function placeAboveHotbar(root: HTMLElement): void {
+  const dock = root.querySelector(HOTBAR_DOCK)?.getBoundingClientRect();
+  root.style.setProperty(HOTBAR_BLOCK, `${dock?.height ?? 0}px`);
 }
 
 export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): void {
   useEffect(() => {
     if (!root) return;
     const measure = (): void => {
-      placeAboveToolHud(root);
-      const panels = [...root.querySelectorAll(OVERLAY_PANELS)].map((panel) =>
-        panel.getBoundingClientRect(),
+      placeAboveHotbar(root);
+      const panels = [...root.querySelectorAll(framingPanels(root))].map((element) =>
+        element.getBoundingClientRect(),
       );
       const insets = safeInsets(window.innerWidth, window.innerHeight, panels);
       camera.setSafeArea(insets.left, insets.top, insets.right, insets.bottom);
