@@ -22,7 +22,7 @@ import { SNAP_MATING } from "../tokens.ts";
 import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 import { copyBlocker, type OwnerOrder } from "./mate-zones.ts";
 import { posedBox } from "./part-boxes.ts";
-import type { HeldCells, IBodyIndex } from "./body-index.ts";
+import { PartlyPosedHeld, type IBodyIndex } from "./body-index.ts";
 import { CellBounds, PosedCells, TurnedGrids } from "./posed-cells.ts";
 import { SOLID_FLOATS, type StudSolids } from "./stud-solids.ts";
 
@@ -120,6 +120,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
   private readonly rows = new Map<number, ReachRow>();
   private readonly grids = new TurnedGrids<StudSolids>();
   private readonly cells = new PosedCells(0);
+  private readonly placedHeld = new PartlyPosedHeld(this.cells);
   private readonly bounds = new CellBounds();
   private readonly solid = new Float64Array(SOLID_FLOATS);
   private readonly turned = new Int32Array(COORDINATES);
@@ -228,7 +229,7 @@ export class StudClearance implements IStudClearance, PairExcuse {
     if (studs.cells.count === 0) return false;
     this.pushing = HELD_STUDS;
     const world = this.cells.place(studs.cells, pose);
-    const held: HeldCells = { local: studs.cells, pose, posed: world };
+    const held = this.placedHeld.as(studs.cells, pose);
     for (let e = 0; e < world.count; e++) {
       const cellX = world.cellX[e] ?? 0;
       const cellZ = world.cellZ[e] ?? 0;

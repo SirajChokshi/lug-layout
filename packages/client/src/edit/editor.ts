@@ -144,7 +144,6 @@ import {
   rot90Sin,
   isStudLatticeLdu,
   offStudLatticeLdu,
-  normalizeHeading16,
   composePose16,
   pose16Equals,
   zeta16FloorStuds,
