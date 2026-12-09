@@ -1,3 +1,4 @@
+import { isRot90 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -45,7 +46,6 @@ const LATTICE_NOT_IN_CELL = -30;
 const LATTICE_UNKNOWN_PLACEMENT = -22;
 const LATTICE_PLACED_TWICE = -23;
 const LATTICE_PLACED_ELSEWHERE = -34;
-const SPARSE_UNKNOWN_FINDER = -50;
 const SPARSE_UNKNOWN_PART = -51;
 const SPARSE_BAD_AXIS = -52;
 const SPARSE_BAD_INSTANCE = -53;
@@ -61,10 +61,41 @@ const REST_BAD_BLOCK = -75;
 export const REST_TOP_WORDS = 3;
 export const REST_BLOCK_WORDS = 8;
 export const NO_REST_PLACEMENT = -76;
-export const SPARSE_ROW_WORDS = 15;
-export const SPARSE_PROGRESS_WORDS = 6;
-const SPARSE_PROGRESS_IN_WORDS = 5;
-const SPARSE_NO_BUDGET = -57;
+const QUARTER_TURNS = 4;
+const SOLVER_UNKNOWN = -130;
+const SOLVER_ALREADY_WITHDRAWN = -131;
+const SOLVER_UNKNOWN_FAMILY_KIND = -132;
+const SOLVER_STUDS = 0;
+const SOLVER_SPARSE = 1;
+const SOLVER_CONNECTOR_WORDS = 9;
+const SOLVER_PLACED_WORDS = 7;
+const SOLVER_RANKED_WORDS = 5;
+const SOLVER_PROGRESS_IN_WORDS = 6;
+const SOLVER_NO_BUDGET = -57;
+const SOLVER_NO_STAGED_CANDIDATES = -58;
+const SOLVER_FORGOTTEN = 1;
+const SOLVER_AFRESH = 1;
+const SOLVER_PROGRESS_WORDS = 7;
+const SOLVER_POSE_WORDS = 4;
+export const SOLVER_MATE_RUN = { family: 0, rows: 1, stride: 2, words: 3 } as const;
+export const SOLVER_MATE_ROW = {
+  connector: 0,
+  partnerClass: 1,
+  provenance: 2,
+  partner: 3,
+  partnerInstance: 4,
+  partnerShape: 5,
+  offset: 6,
+  axis: 7,
+  at: 8,
+  partnerAt: 11,
+} as const;
+export const SOLVER_STUD_ROW_WORDS = 4;
+export const SOLVER_ENGAGED_ROW_WORDS = 14;
+export const SOLVER_STATUS_SHIFT = 8;
+export const SOLVER_SOURCE_MASK = 0xff;
+export const SOLVER_NO_FAMILY = -59;
+export const SOLVER_VOTES = { all: 0, dense: 1, proposed: 2 } as const;
 const VOLUMES_UNKNOWN_WORLD = -60;
 const VOLUMES_UNKNOWN = -61;
 const VOLUMES_NOT_INDEXED = -62;
@@ -85,7 +116,7 @@ export const VOLUME_CELL_WORDS = 5;
 export const VOLUME_HIT_WORDS = 9;
 export const VOLUME_ROW_WORDS = 6;
 export const VOLUME_ROW_FLOATS = 5;
-const SPARSE_MOST_BUDGET = 0x7fffffff;
+const SOLVER_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const POSE_OUT_OF_REACH = -13;
 const MOST_STACKED = 255;
@@ -200,32 +231,24 @@ export interface LayoutExports {
   readonly brr_layout_envelope_resume: Call;
   readonly brr_layout_envelope_outline: Call;
   readonly brr_layout_envelope_drop: Call;
-  readonly brr_layout_lattice_new: Call;
-  readonly brr_layout_lattice_drop: Call;
-  readonly brr_layout_lattice_classes: Call;
-  readonly brr_layout_lattice_load: Call;
-  readonly brr_layout_lattice_unload: Call;
-  readonly brr_layout_lattice_pin: Call;
-  readonly brr_layout_lattice_insert: Call;
-  readonly brr_layout_lattice_remove: Call;
-  readonly brr_layout_lattice_clear: Call;
-  readonly brr_layout_lattice_count: Call;
-  readonly brr_layout_lattice_mates: Call;
-  readonly brr_layout_lattice_propose: Call;
-  readonly brr_layout_sparse_new: Call;
-  readonly brr_layout_sparse_drop: Call;
-  readonly brr_layout_sparse_classes: Call;
-  readonly brr_layout_sparse_load: Call;
-  readonly brr_layout_sparse_unload: Call;
-  readonly brr_layout_sparse_pin: Call;
-  readonly brr_layout_sparse_insert: Call;
-  readonly brr_layout_sparse_remove: Call;
-  readonly brr_layout_sparse_clear: Call;
-  readonly brr_layout_sparse_changed: Call;
-  readonly brr_layout_sparse_count: Call;
-  readonly brr_layout_sparse_mates: Call;
-  readonly brr_layout_sparse_joins: Call;
-  readonly brr_layout_sparse_propose: Call;
+  readonly brr_layout_solver_new: Call;
+  readonly brr_layout_solver_classes: Call;
+  readonly brr_layout_solver_load: Call;
+  readonly brr_layout_solver_unload: Call;
+  readonly brr_layout_solver_pin: Call;
+  readonly brr_layout_solver_insert: Call;
+  readonly brr_layout_solver_remove: Call;
+  readonly brr_layout_solver_clear: Call;
+  readonly brr_layout_solver_withdraw: Call;
+  readonly brr_layout_solver_withdrawn: Call;
+  readonly brr_layout_solver_restore: Call;
+  readonly brr_layout_solver_revision: Call;
+  readonly brr_layout_solver_votes: Call;
+  readonly brr_layout_solver_mates: Call;
+  readonly brr_layout_solver_joins: Call;
+  readonly brr_layout_solver_propose: Call;
+  readonly brr_layout_solver_rank: Call;
+  readonly brr_layout_solver_propose_from: Call;
   readonly brr_layout_rest_new: Call;
   readonly brr_layout_rest_drop: Call;
   readonly brr_layout_rest_load: Call;
@@ -329,32 +352,24 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_resume",
   "brr_layout_envelope_outline",
   "brr_layout_envelope_drop",
-  "brr_layout_lattice_new",
-  "brr_layout_lattice_drop",
-  "brr_layout_lattice_classes",
-  "brr_layout_lattice_load",
-  "brr_layout_lattice_unload",
-  "brr_layout_lattice_pin",
-  "brr_layout_lattice_insert",
-  "brr_layout_lattice_remove",
-  "brr_layout_lattice_clear",
-  "brr_layout_lattice_count",
-  "brr_layout_lattice_mates",
-  "brr_layout_lattice_propose",
-  "brr_layout_sparse_new",
-  "brr_layout_sparse_drop",
-  "brr_layout_sparse_classes",
-  "brr_layout_sparse_load",
-  "brr_layout_sparse_unload",
-  "brr_layout_sparse_pin",
-  "brr_layout_sparse_insert",
-  "brr_layout_sparse_remove",
-  "brr_layout_sparse_clear",
-  "brr_layout_sparse_changed",
-  "brr_layout_sparse_count",
-  "brr_layout_sparse_mates",
-  "brr_layout_sparse_joins",
-  "brr_layout_sparse_propose",
+  "brr_layout_solver_new",
+  "brr_layout_solver_classes",
+  "brr_layout_solver_load",
+  "brr_layout_solver_unload",
+  "brr_layout_solver_pin",
+  "brr_layout_solver_insert",
+  "brr_layout_solver_remove",
+  "brr_layout_solver_clear",
+  "brr_layout_solver_withdraw",
+  "brr_layout_solver_withdrawn",
+  "brr_layout_solver_restore",
+  "brr_layout_solver_revision",
+  "brr_layout_solver_votes",
+  "brr_layout_solver_mates",
+  "brr_layout_solver_joins",
+  "brr_layout_solver_propose",
+  "brr_layout_solver_rank",
+  "brr_layout_solver_propose_from",
   "brr_layout_rest_new",
   "brr_layout_rest_drop",
   "brr_layout_rest_load",
@@ -482,12 +497,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_envelope_resume: take("brr_layout_envelope_resume"),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline"),
     brr_layout_envelope_drop: take("brr_layout_envelope_drop"),
-    brr_layout_lattice_new: take("brr_layout_lattice_new"),
-    brr_layout_lattice_drop: take("brr_layout_lattice_drop"),
-    brr_layout_lattice_classes: take("brr_layout_lattice_classes"),
-    brr_layout_lattice_load: take("brr_layout_lattice_load"),
-    brr_layout_lattice_unload: take("brr_layout_lattice_unload"),
-    brr_layout_lattice_pin: take("brr_layout_lattice_pin"),
     brr_layout_volumes_new: take("brr_layout_volumes_new"),
     brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
     brr_layout_volumes_load: take("brr_layout_volumes_load"),
@@ -511,26 +520,24 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
     brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
-    brr_layout_sparse_new: take("brr_layout_sparse_new"),
-    brr_layout_sparse_drop: take("brr_layout_sparse_drop"),
-    brr_layout_sparse_classes: take("brr_layout_sparse_classes"),
-    brr_layout_sparse_load: take("brr_layout_sparse_load"),
-    brr_layout_sparse_unload: take("brr_layout_sparse_unload"),
-    brr_layout_sparse_pin: take("brr_layout_sparse_pin"),
-    brr_layout_sparse_insert: take("brr_layout_sparse_insert"),
-    brr_layout_sparse_remove: take("brr_layout_sparse_remove"),
-    brr_layout_sparse_clear: take("brr_layout_sparse_clear"),
-    brr_layout_sparse_changed: take("brr_layout_sparse_changed"),
-    brr_layout_sparse_count: take("brr_layout_sparse_count"),
-    brr_layout_sparse_mates: take("brr_layout_sparse_mates"),
-    brr_layout_sparse_joins: take("brr_layout_sparse_joins"),
-    brr_layout_sparse_propose: take("brr_layout_sparse_propose"),
-    brr_layout_lattice_insert: take("brr_layout_lattice_insert"),
-    brr_layout_lattice_remove: take("brr_layout_lattice_remove"),
-    brr_layout_lattice_clear: take("brr_layout_lattice_clear"),
-    brr_layout_lattice_count: take("brr_layout_lattice_count"),
-    brr_layout_lattice_mates: take("brr_layout_lattice_mates"),
-    brr_layout_lattice_propose: take("brr_layout_lattice_propose"),
+    brr_layout_solver_new: take("brr_layout_solver_new"),
+    brr_layout_solver_classes: take("brr_layout_solver_classes"),
+    brr_layout_solver_load: take("brr_layout_solver_load"),
+    brr_layout_solver_unload: take("brr_layout_solver_unload"),
+    brr_layout_solver_pin: take("brr_layout_solver_pin"),
+    brr_layout_solver_insert: take("brr_layout_solver_insert"),
+    brr_layout_solver_remove: take("brr_layout_solver_remove"),
+    brr_layout_solver_clear: take("brr_layout_solver_clear"),
+    brr_layout_solver_withdraw: take("brr_layout_solver_withdraw"),
+    brr_layout_solver_withdrawn: take("brr_layout_solver_withdrawn"),
+    brr_layout_solver_restore: take("brr_layout_solver_restore"),
+    brr_layout_solver_revision: take("brr_layout_solver_revision"),
+    brr_layout_solver_votes: take("brr_layout_solver_votes"),
+    brr_layout_solver_mates: take("brr_layout_solver_mates"),
+    brr_layout_solver_joins: take("brr_layout_solver_joins"),
+    brr_layout_solver_propose: take("brr_layout_solver_propose"),
+    brr_layout_solver_rank: take("brr_layout_solver_rank"),
+    brr_layout_solver_propose_from: take("brr_layout_solver_propose_from"),
     brr_layout_rest_new: take("brr_layout_rest_new"),
     brr_layout_rest_drop: take("brr_layout_rest_drop"),
     brr_layout_rest_load: take("brr_layout_rest_load"),
@@ -684,12 +691,50 @@ export type PartLoad =
 
 export type Placing = "placed" | "unknown-part" | "placed-twice";
 
-export interface KernelSparseProgress {
+export type SolverFamily = "studs" | "sparse";
+
+export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
+
+export interface KernelProposalProgress {
+  finder: number;
   turn: number;
   cell: number;
   slot: number;
   resumed: boolean;
   revision: number;
+}
+
+export interface KernelConnectorColumns {
+  readonly count: number;
+  readonly origin: Int32Array;
+  readonly axis: Int8Array;
+  readonly source: Uint8Array;
+  readonly status: Uint8Array;
+  readonly instance: Uint32Array;
+  readonly shape: Uint16Array;
+  readonly instanceStart: Int32Array;
+  readonly transient: boolean;
+}
+
+export type KernelWithdrawn<T> = readonly [
+  number,
+  { readonly model: T; readonly pose: KernelPose },
+];
+
+export interface KernelKeyOf<T> {
+  keyOf(model: T): number;
+}
+
+export interface KernelCandidates {
+  readonly count: number;
+  readonly x: Int32Array;
+  readonly z: Int32Array;
+  readonly yPlates: Int32Array;
+  readonly rot: Uint8Array;
+  readonly votes: Int32Array;
+  clear(): void;
+  add(x: number, z: number, yPlates: number, rot: number): void;
+  setVotes(index: number, votes: number): void;
 }
 
 export interface KernelVolumesShape {
@@ -700,7 +745,7 @@ export interface KernelVolumesShape {
   readonly sixteenthsUp: number;
 }
 
-export interface KernelSparseWindow extends KernelPose {
+export interface KernelSnapWindow extends KernelPose {
   readonly turns: number;
   readonly cells: number;
   readonly plates: number;
@@ -871,12 +916,30 @@ export interface SnapAim {
   target: number;
 }
 
+function checkWindow(window: KernelSnapWindow): void {
+  const whole =
+    Number.isInteger(window.x) &&
+    Number.isInteger(window.z) &&
+    Number.isInteger(window.yPlates) &&
+    Number.isInteger(window.cells) &&
+    Number.isInteger(window.plates) &&
+    Number.isInteger(window.turns);
+  const inRange =
+    window.cells >= 0 && window.plates >= 0 && window.turns >= 1 && window.turns <= QUARTER_TURNS;
+  if (!whole || !inRange || !isRot90(window.rot)) {
+    throw new RangeError(
+      `snap window at ${window.x}, ${window.z}, ${window.yPlates} of ${window.cells} cells, ${window.plates} plates and ${window.turns} turns from rotation ${window.rot} is not valid`,
+    );
+  }
+}
+
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;
   private words: Uint32Array;
   private ints: Int32Array;
   private floats: Float64Array;
-  private readonly progressWords = new Uint32Array(SPARSE_PROGRESS_IN_WORDS);
+  private readonly progressWords = new Uint32Array(SOLVER_PROGRESS_IN_WORDS);
+  private withdrawnKeys = new Float64Array(0);
   private rowBuffer: ArrayBuffer | null = null;
   private rowAt = -1;
   private rowView = new Int32Array(0);
@@ -1526,19 +1589,20 @@ export class LayoutKernel {
     return new Float64Array(this.exports.memory.buffer, at, count);
   }
 
-  latticeNew(provenances: number): number {
-    return this.latticeStatus(this.exports.brr_layout_lattice_new(provenances));
+  solverNew(families: ReadonlyArray<SolverFamily>): number {
+    const at = this.exports.brr_layout_words(families.length) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    for (let f = 0; f < families.length; f++) {
+      words[at + f] = families[f] === "sparse" ? SOLVER_SPARSE : SOLVER_STUDS;
+    }
+    return this.solver(this.exports.brr_layout_solver_new(families.length));
   }
 
-  latticeDrop(finder: number): void {
-    this.exports.brr_layout_lattice_drop(finder);
-  }
-
-  latticeClasses(finder: number, tables: MateClassTables): void {
+  solverClasses(handle: number, tables: MateClassTables): void {
     this.stageClassTables(tables);
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_classes(
-        finder,
+    this.solver(
+      this.exports.brr_layout_solver_classes(
+        handle,
         tables.pairStart.length - 1,
         tables.pairClass.length,
         tables.rangeLow.length,
@@ -1546,174 +1610,56 @@ export class LayoutKernel {
     );
   }
 
-  latticeLoad(
-    finder: number,
+  solverLoad(
+    handle: number,
     part: number,
-    connectors: Uint32Array,
-    count: number,
-    transient: boolean,
+    model: KernelConnectorColumns,
+    classes: Int32Array,
   ): void {
-    this.stageWords(connectors);
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_load(
-        finder,
-        lowHalf(part),
-        highHalf(part),
-        count,
-        transient ? 1 : 0,
-      ),
-    );
-  }
-
-  latticePin(finder: number, parts: ReadonlyArray<number>): void {
-    const words = new Uint32Array(parts.length * 2);
-    parts.forEach((part, i) => words.set(partHalves(part), i * 2));
-    this.stageWords(words);
-    this.latticeStatus(this.exports.brr_layout_lattice_pin(finder, parts.length));
-  }
-
-  latticeUnload(finder: number, part: number): void {
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_unload(finder, lowHalf(part), highHalf(part)),
-    );
-  }
-
-  latticeInsert(finder: number, placement: number, part: number, pose: KernelPose): void {
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_insert(
-        finder,
-        placement,
-        lowHalf(part),
-        highHalf(part),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-      ),
-    );
-  }
-
-  latticeRemove(finder: number, placement: number, part: number, pose: KernelPose): void {
-    this.latticeStatus(
-      this.exports.brr_layout_lattice_remove(
-        finder,
-        placement,
-        lowHalf(part),
-        highHalf(part),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-      ),
-    );
-  }
-
-  latticeClear(finder: number): void {
-    this.latticeStatus(this.exports.brr_layout_lattice_clear(finder));
-  }
-
-  latticeCount(finder: number, part: number, pose: KernelPose): number {
-    return this.latticeStatus(
-      this.exports.brr_layout_lattice_count(
-        finder,
-        lowHalf(part),
-        highHalf(part),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-      ),
-    );
-  }
-
-  latticeMates(finder: number, part: number, pose: KernelPose): number {
-    return this.latticeStatus(
-      this.exports.brr_layout_lattice_mates(
-        finder,
-        lowHalf(part),
-        highHalf(part),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-      ),
-    );
-  }
-
-  latticePropose(
-    finder: number,
-    part: number,
-    window: KernelPose,
-    turns: number,
-    plates: number,
-  ): number {
-    return this.latticeStatus(
-      this.exports.brr_layout_lattice_propose(
-        finder,
-        lowHalf(part),
-        highHalf(part),
-        window.x,
-        window.z,
-        window.yPlates,
-        window.rot,
-        turns,
-        plates,
-      ),
-    );
-  }
-
-  sparseNew(): number {
-    return this.sparse(this.exports.brr_layout_sparse_new());
-  }
-
-  sparseDrop(finder: number): void {
-    this.exports.brr_layout_sparse_drop(finder);
-  }
-
-  sparseClasses(finder: number, tables: MateClassTables): void {
-    const classes = tables.pairStart.length - 1;
-    const pairs = tables.pairClass.length;
-    const ranges = tables.rangeLow.length;
-    this.stageClassTables(tables);
-    this.sparse(this.exports.brr_layout_sparse_classes(finder, classes, pairs, ranges));
-  }
-
-  sparseLoad(
-    finder: number,
-    part: number,
-    words: Uint32Array,
-    count: number,
-    instances: number,
-    transient: boolean,
-  ): void {
-    this.stageWords(words);
-    this.sparse(
-      this.exports.brr_layout_sparse_load(
-        finder,
+    const count = model.count;
+    const instances = model.instanceStart.length - 1;
+    const at = this.exports.brr_layout_words(count * SOLVER_CONNECTOR_WORDS + instances + 1);
+    const words = this.memoryWords();
+    let w = at >>> WORD_SHIFT;
+    for (let i = 0; i < count; i++) {
+      words[w++] = model.origin[i * 3] ?? 0;
+      words[w++] = model.origin[i * 3 + 1] ?? 0;
+      words[w++] = model.origin[i * 3 + 2] ?? 0;
+      words[w++] = model.axis[i] ?? 0;
+      words[w++] = classes[i] ?? 0;
+      words[w++] = model.source[i] ?? 0;
+      words[w++] = model.status[i] ?? 0;
+      words[w++] = model.instance[i] ?? 0;
+      words[w++] = model.shape[i] ?? 0;
+    }
+    for (let k = 0; k <= instances; k++) words[w++] = model.instanceStart[k] ?? 0;
+    this.solver(
+      this.exports.brr_layout_solver_load(
+        handle,
         lowHalf(part),
         highHalf(part),
         count,
         instances,
-        transient ? 1 : 0,
+        model.transient ? 1 : 0,
       ),
     );
   }
 
-  sparseUnload(finder: number, part: number): void {
-    this.sparse(this.exports.brr_layout_sparse_unload(finder, lowHalf(part), highHalf(part)));
+  solverUnload(handle: number, part: number): void {
+    this.solver(this.exports.brr_layout_solver_unload(handle, lowHalf(part), highHalf(part)));
   }
 
-  sparsePin(finder: number, parts: ReadonlyArray<number>): void {
+  solverPin(handle: number, parts: ReadonlyArray<number>): void {
     const words = new Uint32Array(parts.length * 2);
     parts.forEach((part, i) => words.set(partHalves(part), i * 2));
     this.stageWords(words);
-    this.sparse(this.exports.brr_layout_sparse_pin(finder, parts.length));
+    this.solver(this.exports.brr_layout_solver_pin(handle, parts.length));
   }
 
-  sparseInsert(finder: number, part: number, pose: KernelPose, owner: number): void {
-    this.sparse(
-      this.exports.brr_layout_sparse_insert(
-        finder,
+  solverInsert(handle: number, part: number, pose: KernelPose, owner: number): void {
+    this.solver(
+      this.exports.brr_layout_solver_insert(
+        handle,
         lowHalf(part),
         highHalf(part),
         pose.x,
@@ -1725,59 +1671,109 @@ export class LayoutKernel {
     );
   }
 
-  sparseRemove(finder: number, part: number, pose: KernelPose, owner: number): void {
-    this.sparse(
-      this.exports.brr_layout_sparse_remove(
-        finder,
+  solverRemove(handle: number, part: number, pose: KernelPose, owner: number): boolean {
+    return (
+      this.solver(
+        this.exports.brr_layout_solver_remove(
+          handle,
+          lowHalf(part),
+          highHalf(part),
+          pose.x,
+          pose.z,
+          pose.yPlates,
+          pose.rot,
+          owner,
+        ),
+      ) === SOLVER_FORGOTTEN
+    );
+  }
+
+  solverClear(handle: number): void {
+    this.solver(this.exports.brr_layout_solver_clear(handle));
+  }
+
+  solverWithdraw<T extends object>(
+    handle: number,
+    placements: ReadonlyArray<KernelWithdrawn<T> | undefined>,
+    count: number,
+    keys: KernelKeyOf<T>,
+  ): boolean {
+    let staged = 0;
+    if (this.withdrawnKeys.length < count) this.withdrawnKeys = new Float64Array(count * 2);
+    for (let k = 0; k < count; k++) {
+      const entry = placements[k];
+      if (entry) this.withdrawnKeys[k] = keys.keyOf(entry[1].model);
+    }
+    let w = this.exports.brr_layout_words(count * SOLVER_PLACED_WORDS) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    for (let k = 0; k < count; k++) {
+      const entry = placements[k];
+      if (!entry) continue;
+      const { pose } = entry[1];
+      const part = this.withdrawnKeys[k] ?? 0;
+      words[w++] = entry[0];
+      words[w++] = lowHalf(part);
+      words[w++] = highHalf(part);
+      words[w++] = pose.x;
+      words[w++] = pose.z;
+      words[w++] = pose.yPlates;
+      words[w++] = pose.rot;
+      staged++;
+    }
+    return this.solver(this.exports.brr_layout_solver_withdraw(handle, staged)) === SOLVER_AFRESH;
+  }
+
+  solverWithdrawn(handle: number): void {
+    this.solver(this.exports.brr_layout_solver_withdrawn(handle));
+  }
+
+  solverRestore(handle: number): void {
+    this.solver(this.exports.brr_layout_solver_restore(handle));
+  }
+
+  solverRevision(handle: number): number {
+    return this.solver(this.exports.brr_layout_solver_revision(handle));
+  }
+
+  solverVotes(handle: number, part: number, pose: KernelPose, which: number): number {
+    return this.solver(
+      this.exports.brr_layout_solver_votes(
+        handle,
         lowHalf(part),
         highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
         pose.rot,
-        owner,
+        which,
       ),
     );
   }
 
-  sparseClear(finder: number): void {
-    this.sparse(this.exports.brr_layout_sparse_clear(finder));
-  }
-
-  sparseChanged(finder: number): void {
-    this.sparse(this.exports.brr_layout_sparse_changed(finder));
-  }
-
-  sparseCount(finder: number, part: number, pose: KernelPose): number {
-    return this.sparse(
-      this.exports.brr_layout_sparse_count(
-        finder,
+  solverMates(
+    handle: number,
+    part: number,
+    pose: KernelPose,
+    family: number,
+    naming: boolean,
+  ): number {
+    return this.solver(
+      this.exports.brr_layout_solver_mates(
+        handle,
         lowHalf(part),
         highHalf(part),
         pose.x,
         pose.z,
         pose.yPlates,
         pose.rot,
+        family,
+        naming ? 1 : 0,
       ),
     );
   }
 
-  sparseMates(finder: number, part: number, pose: KernelPose): number {
-    return this.sparse(
-      this.exports.brr_layout_sparse_mates(
-        finder,
-        lowHalf(part),
-        highHalf(part),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-      ),
-    );
-  }
-
-  sparseJoins(
-    finder: number,
+  solverJoins(
+    handle: number,
     part: number,
     pose: KernelPose,
     instance: number,
@@ -1785,9 +1781,9 @@ export class LayoutKernel {
     partnerInstance: number,
   ): boolean {
     return (
-      this.sparse(
-        this.exports.brr_layout_sparse_joins(
-          finder,
+      this.solver(
+        this.exports.brr_layout_solver_joins(
+          handle,
           lowHalf(part),
           highHalf(part),
           pose.x,
@@ -1802,27 +1798,16 @@ export class LayoutKernel {
     );
   }
 
-  sparsePropose(
-    finder: number,
+  solverPropose(
+    handle: number,
     part: number,
-    window: KernelSparseWindow,
-    progress: KernelSparseProgress,
-    latticeOnly: boolean,
-    slotBudget: number,
-  ): number {
-    const words = this.progressWords;
-    words[0] = progress.turn;
-    words[1] = progress.cell;
-    words[2] = progress.slot >>> 0;
-    words[3] = progress.resumed ? 1 : 0;
-    words[4] = progress.revision >>> 0;
-    this.stageWords(words);
-    const budget = Number.isFinite(slotBudget)
-      ? Math.max(0, Math.min(SPARSE_MOST_BUDGET, Math.floor(slotBudget)))
-      : SPARSE_NO_BUDGET;
-    return this.sparse(
-      this.exports.brr_layout_sparse_propose(
-        finder,
+    window: KernelSnapWindow,
+    out: KernelCandidates,
+  ): void {
+    checkWindow(window);
+    const proposed = this.solver(
+      this.exports.brr_layout_solver_propose(
+        handle,
         lowHalf(part),
         highHalf(part),
         window.x,
@@ -1832,10 +1817,122 @@ export class LayoutKernel {
         window.turns,
         window.cells,
         window.plates,
-        latticeOnly ? 1 : 0,
+      ),
+    );
+    this.readPoses(proposed, 0, SOLVER_POSE_WORDS, out);
+  }
+
+  solverRank(
+    handle: number,
+    part: number,
+    window: KernelSnapWindow,
+    staged: boolean,
+    out: KernelCandidates,
+  ): void {
+    checkWindow(window);
+    if (staged) {
+      let w = this.exports.brr_layout_words(out.count * SOLVER_RANKED_WORDS) >>> WORD_SHIFT;
+      const words = this.memoryWords();
+      for (let i = 0; i < out.count; i++) {
+        words[w++] = out.x[i] ?? 0;
+        words[w++] = out.z[i] ?? 0;
+        words[w++] = out.yPlates[i] ?? 0;
+        words[w++] = out.rot[i] ?? 0;
+        words[w++] = out.votes[i] ?? 0;
+      }
+    }
+    const ranked = this.solver(
+      this.exports.brr_layout_solver_rank(
+        handle,
+        lowHalf(part),
+        highHalf(part),
+        window.x,
+        window.z,
+        window.yPlates,
+        window.rot,
+        window.turns,
+        window.cells,
+        window.plates,
+        staged ? out.count : SOLVER_NO_STAGED_CANDIDATES,
+      ),
+    );
+    out.clear();
+    const rows = this.readPoses(ranked, 0, SOLVER_RANKED_WORDS, out);
+    for (let i = 0; i < ranked; i++) {
+      out.setVotes(i, rows[i * SOLVER_RANKED_WORDS + SOLVER_POSE_WORDS] ?? 0);
+    }
+  }
+
+  solverProposeFrom(
+    handle: number,
+    part: number,
+    window: KernelSnapWindow,
+    progress: KernelProposalProgress,
+    slotBudget: number,
+    out: KernelCandidates,
+  ): void {
+    checkWindow(window);
+    const words = this.progressWords;
+    words[0] = progress.finder;
+    words[1] = progress.turn;
+    words[2] = progress.cell;
+    words[3] = progress.slot >>> 0;
+    words[4] = progress.resumed ? 1 : 0;
+    words[5] = progress.revision >>> 0;
+    this.stageWords(words);
+    const budget = Number.isFinite(slotBudget)
+      ? Math.max(0, Math.min(SOLVER_MOST_BUDGET, Math.floor(slotBudget)))
+      : SOLVER_NO_BUDGET;
+    const walked = this.solver(
+      this.exports.brr_layout_solver_propose_from(
+        handle,
+        lowHalf(part),
+        highHalf(part),
+        window.x,
+        window.z,
+        window.yPlates,
+        window.rot,
+        window.turns,
+        window.cells,
+        window.plates,
         budget,
       ),
     );
+    const view = this.readPoses(walked, SOLVER_PROGRESS_WORDS, SOLVER_POSE_WORDS, out);
+    progress.finder = view[1] ?? 0;
+    progress.turn = view[2] ?? 0;
+    progress.cell = view[3] ?? 0;
+    progress.slot = view[4] ?? 0;
+    progress.resumed = view[5] === 1;
+    progress.revision = (view[6] ?? 0) >>> 0;
+  }
+
+  private readPoses(
+    count: number,
+    first: number,
+    stride: number,
+    out: KernelCandidates,
+  ): Int32Array {
+    const rows = this.rows(first + count * stride);
+    for (let i = 0; i < count; i++) {
+      const at = first + i * stride;
+      out.add(rows[at] ?? 0, rows[at + 1] ?? 0, rows[at + 2] ?? 0, rows[at + 3] ?? 0);
+    }
+    return rows;
+  }
+
+  private solver(status: number): number {
+    if (status >= 0) return status;
+    switch (status) {
+      case SOLVER_UNKNOWN:
+        throw new RangeError("the layout module has no such connection solver");
+      case SOLVER_ALREADY_WITHDRAWN:
+        throw new Error("connectors are already withdrawn");
+      case SOLVER_UNKNOWN_FAMILY_KIND:
+        throw new RangeError("the layout module has no such mate family");
+      default:
+        return this.sparse(status);
+    }
   }
 
   restNew(): number {
@@ -2277,8 +2374,6 @@ export class LayoutKernel {
     if (status >= 0) return status;
     const detail = this.rows(3);
     switch (status) {
-      case SPARSE_UNKNOWN_FINDER:
-        throw new RangeError("the layout module has no such sparse finder");
       case SPARSE_UNKNOWN_PART:
         throw new RangeError("the layout module's sparse finder has no such part");
       case SPARSE_BAD_AXIS:

@@ -1,17 +1,14 @@
-import { LAYOUT_PROTOCOL, type LayoutKernel, type LayoutPluginInfo } from "@brr/domain";
+import {
+  LAYOUT_PROTOCOL,
+  type ConnectionSolver,
+  type LayoutKernel,
+  type LayoutPluginInfo,
+} from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable } from "../engine/engine-modules.ts";
 import type { RestFaces } from "../connect/rest-faces.ts";
 import type { BodyIndex } from "../connect/body-index.ts";
-import type { SparseFinder } from "../connect/sparse-finder.ts";
-import type { StudFinder } from "../connect/stud-finder.ts";
-import {
-  BODY_INDEX,
-  LATTICE_STUD_FINDER,
-  LAYOUT_KERNEL_LOADER,
-  REST_FACES,
-  SPARSE_CONNECTOR_FINDER,
-} from "../tokens.ts";
+import { BODY_INDEX, CONNECTION_SOLVER, LAYOUT_KERNEL_LOADER, REST_FACES } from "../tokens.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
 
 export type LayoutModuleStatus =
@@ -60,8 +57,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
 
   constructor(
     @inject(LAYOUT_KERNEL_LOADER) private readonly loader: ILayoutKernelLoader,
-    @inject(LATTICE_STUD_FINDER) private readonly studs: StudFinder,
-    @inject(SPARSE_CONNECTOR_FINDER) private readonly sparseFinder: SparseFinder,
+    @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(REST_FACES) private readonly restFaces: RestFaces,
     @inject(BODY_INDEX) private readonly bodies: BodyIndex,
   ) {}
@@ -91,8 +87,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
         this.current = ABSENT;
         return this.current;
       }
-      this.studs.useKernel(kernel);
-      this.sparseFinder.useKernel(kernel);
+      this.solver.useKernel(kernel);
       this.restFaces.useKernel(kernel);
       this.bodies.useKernel(kernel);
       this.loaded = kernel;
