@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
-use brick_compile::vehicle::{Coupler, Guide, Vehicle};
+use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::flatten::FlattenError;
@@ -185,7 +185,7 @@ pub enum Reply {
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
         #[serde(skip_serializing_if = "Option::is_none")]
-        vehicles: Option<Vec<VehicleHeader>>,
+        vehicles: Option<Vec<Vehicle<Range>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicle_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -538,116 +538,6 @@ impl From<&ModelCover> for Cover {
                 size: [cells.width, cells.depth],
                 bottom_y: cells.bottom_y,
             }),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BogieHeader {
-    pub instances: Range,
-    pub pivot: Vec3,
-    pub axles: Vec<Vec3>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WheelsetHeader {
-    instance: usize,
-    centre: Vec3,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CouplerHeader {
-    instance: usize,
-    face: Vec3,
-    bogie: Option<usize>,
-    obsolete_sources: Vec<String>,
-}
-
-impl From<&Coupler> for CouplerHeader {
-    fn from(coupler: &Coupler) -> Self {
-        CouplerHeader {
-            instance: coupler.instance,
-            face: coupler.face,
-            bogie: coupler.bogie,
-            obsolete_sources: coupler.obsolete_sources.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RailContactHeader {
-    rail_part: String,
-    rail_top_y: f64,
-    spread_ldu: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GuideHeader {
-    bogie: Option<usize>,
-    at: Vec3,
-    articulated: bool,
-}
-
-impl From<&Guide> for GuideHeader {
-    fn from(guide: &Guide) -> Self {
-        GuideHeader {
-            bogie: guide.bogie,
-            at: guide.at,
-            articulated: guide.articulated,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VehicleHeader {
-    origin: [f64; 2],
-    yaw: f64,
-    guides: [GuideHeader; 2],
-    body: Range,
-    bogies: Vec<BogieHeader>,
-    fixed_axles: Vec<Vec3>,
-    wheelsets: Vec<WheelsetHeader>,
-    front_coupler: Option<CouplerHeader>,
-    rear_coupler: Option<CouplerHeader>,
-    rail_contacts: Vec<RailContactHeader>,
-    ends: [f64; 2],
-}
-
-impl VehicleHeader {
-    pub fn new(vehicle: &Vehicle, body: Range, bogies: Vec<BogieHeader>) -> Self {
-        VehicleHeader {
-            origin: vehicle.origin,
-            yaw: vehicle.yaw,
-            guides: vehicle.guides.each_ref().map(GuideHeader::from),
-            body,
-            bogies,
-            fixed_axles: vehicle.fixed_axles.clone(),
-            wheelsets: vehicle
-                .wheelsets
-                .iter()
-                .map(|wheelset| WheelsetHeader {
-                    instance: wheelset.instance,
-                    centre: wheelset.centre,
-                })
-                .collect(),
-            front_coupler: vehicle.front_coupler.as_ref().map(CouplerHeader::from),
-            rear_coupler: vehicle.rear_coupler.as_ref().map(CouplerHeader::from),
-            rail_contacts: vehicle
-                .rail_contacts
-                .iter()
-                .map(|contact| RailContactHeader {
-                    rail_part: contact.rail_part.clone(),
-                    rail_top_y: contact.rail_top_y,
-                    spread_ldu: contact.spread,
-                })
-                .collect(),
-            ends: vehicle.ends,
         }
     }
 }

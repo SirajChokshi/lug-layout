@@ -4009,6 +4009,10 @@ export class Editor implements IEditor, IEditedWorld {
     private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {
     this.frameSnap = new FrameSnap(mating);
+    this.trackWorld.setTrackOwners(
+      (model) => this.searchIds.get(model.id),
+      () => this.search.settleWithdrawn(),
+    );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
@@ -5025,11 +5029,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.cancelGesture();
     }
     let swapped = false;
+    this.connected.delete(checked.id);
     view.removed.forEach((model, index) => {
       const replaced = view.added[index];
       if (!replaced) return;
       const id = this.searchIds.get(replaced.id);
-      if (id !== undefined) this.searchModels.set(id, replaced);
+      if (id !== undefined) this.researched(id, replaced);
       this.blockerModels.delete(placementSubjectId(model.handle));
       this.blockerModels.set(placementSubjectId(replaced.handle), replaced);
       if (this.selection.swap(model, replaced)) swapped = true;
@@ -14891,10 +14896,12 @@ export class Editor implements IEditor, IEditedWorld {
       if (!tables) throw new Error(`${placeable.id} has no connector tables loaded yet`);
       const parts = this.catalog.parts();
       const boxes = partBoxes(placeable.partBoxes);
+      const track = this.trackWorld.modelTrack(placeable);
       const model = this.search.model(
         tables.tables,
         placeable.partTransforms,
-        this.trackWorld.modelTrack(placeable)?.openEnds ?? [],
+        track?.openEnds ?? [],
+        track?.modelPieces ?? [],
       );
       connected = {
         model,
@@ -14938,6 +14945,15 @@ export class Editor implements IEditor, IEditedWorld {
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
+  }
+
+  private researched(id: number, model: PlacedModel): void {
+    const { x, z, yPlates, rot } = model.handle;
+    const { model: connectors, volumes, boxes, technic, studs } = this.connectedOf(model.placeable);
+    const pose = { x, z, yPlates, rot };
+    this.search.remove(id);
+    this.search.add(id, connectors, volumes, boxes, technic, studs, pose, model.placeable.id);
+    this.searchModels.set(id, model);
   }
 
   private unsearchable(model: PlacedModel): void {
