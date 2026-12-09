@@ -82,6 +82,7 @@ import {
   SETTLED_AT_ONCE,
   placementChoice,
   type IPlacementSearch,
+  type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
 } from "./placement-search.ts";
@@ -359,7 +360,7 @@ function partsOf(
         partIndex: boxes.map((_, i) => i),
         matrices: Float64Array.from(boxes.flatMap(() => IDENTITY)),
       },
-      measured.boxes,
+      measured,
     ),
   };
 }
@@ -383,6 +384,23 @@ function studsOf(piece: Piece): StudSolids {
   return studs;
 }
 
+const bodies = new WeakMap<Piece, PlacementBody>();
+
+function bodyOf(piece: Piece): PlacementBody {
+  let body = bodies.get(piece);
+  if (!body) {
+    body = {
+      model: piece.connectors,
+      volumes: piece.volumes,
+      boxes: piece.parts.boxes,
+      technic: piece.parts.technic,
+      studs: studsOf(piece),
+    };
+    bodies.set(piece, body);
+  }
+  return body;
+}
+
 function place(
   f: Fixture,
   owner: number,
@@ -390,16 +408,7 @@ function place(
   pose: LatticePose = ORIGIN,
   item: string = TEST_ITEM,
 ): void {
-  f.search.add(
-    owner,
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    pose,
-    item,
-  );
+  f.search.add(owner, bodyOf(piece), pose, item);
 }
 
 function choose(
@@ -409,17 +418,7 @@ function choose(
   moving: number | null = null,
 ): PlacementChoice {
   const choice = placementChoice();
-  f.search.search(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    moving,
-    choice,
-  );
+  f.search.search(bodyOf(piece), at, TABLE_Y_PLATES, moving, choice);
   return choice;
 }
 
@@ -433,17 +432,7 @@ function chooseInSlices(
   betweenSlices: () => void = () => {},
 ): SlicedChoice {
   const choice = placementChoice();
-  const ticket = f.search.begin(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    null,
-    choice,
-  );
+  const ticket = f.search.begin(bodyOf(piece), at, TABLE_Y_PLATES, null, choice);
   let slices = 1;
   if (ticket !== SETTLED_AT_ONCE) {
     while (f.search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
@@ -1107,16 +1096,7 @@ describe("PlacementSearch mate zones", () => {
       };
       const answer = (pose: LatticePose) => {
         const choice = placementChoice();
-        f.search.check(
-          held.connectors,
-          held.volumes,
-          held.parts.boxes,
-          held.parts.technic,
-          studsOf(held),
-          pose,
-          TABLE_Y_PLATES,
-          choice,
-        );
+        f.search.check(bodyOf(held), pose, TABLE_Y_PLATES, choice);
         return choice.accepted
           ? { accepted: true, owner: null, cellX: null, cellZ: null }
           : {
@@ -1634,16 +1614,7 @@ class LiveWorld {
     this.listed.get(placement)?.pose.yPlates === TABLE_Y_PLATES;
 
   place(placement: number, piece: Piece, pose: LatticePose, item: string = TEST_ITEM): void {
-    this.search.add(
-      placement,
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
-      pose,
-      item,
-    );
+    this.search.add(placement, bodyOf(piece), pose, item);
     this.listed.set(placement, { piece, pose, item });
   }
 
@@ -2345,7 +2316,7 @@ async function officialParts() {
         technic: FrozenTechnic.ofParts(
           catalog.parts().map((part) => part.technic),
           placeable.partTransforms,
-          boxes.boxes,
+          boxes,
         ),
       },
     };
@@ -2434,17 +2405,7 @@ function turnedOnItsSide(matrix: ReadonlyArray<number>, liftLdu: number): number
 
 function seatedNear(live: LiveWorld, piece: Piece, at: PlacementWindow): LatticePose {
   const choice = placementChoice();
-  live.search.search(
-    piece.connectors,
-    piece.volumes,
-    piece.parts.boxes,
-    piece.parts.technic,
-    studsOf(piece),
-    at,
-    TABLE_Y_PLATES,
-    null,
-    choice,
-  );
+  live.search.search(bodyOf(piece), at, TABLE_Y_PLATES, null, choice);
   if (!choice.accepted || choice.votes === 0) {
     throw new Error(`no mated pose near ${at.x}, ${at.z}, ${at.yPlates}`);
   }
@@ -3728,17 +3689,7 @@ class NamingHistory {
   insert(name: string): void {
     const { piece, pose } = this.entry(name);
     const id = this.next++;
-    const { boxes, technic } = piece.parts;
-    this.parts.search.add(
-      id,
-      piece.connectors,
-      piece.volumes,
-      boxes,
-      technic,
-      studsOf(piece),
-      pose,
-      piece.item,
-    );
+    this.parts.search.add(id, bodyOf(piece), pose, piece.item);
     this.ids.set(name, id);
     this.names.set(id, name);
     this.linked.push(name);
@@ -3765,11 +3716,7 @@ class NamingHistory {
   carry(held: NamedEntry, moving: string): void {
     const { piece, pose } = held;
     this.parts.search.search(
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
+      bodyOf(piece),
       window(pose.x, pose.z, 2, pose.yPlates),
       TABLE_Y_PLATES,
       this.idOf(moving),
@@ -3786,16 +3733,7 @@ class NamingHistory {
   overlap(held: NamedEntry): string {
     const { piece, pose } = held;
     const choice = placementChoice();
-    this.parts.search.check(
-      piece.connectors,
-      piece.volumes,
-      piece.parts.boxes,
-      piece.parts.technic,
-      studsOf(piece),
-      pose,
-      TABLE_Y_PLATES,
-      choice,
-    );
+    this.parts.search.check(bodyOf(piece), pose, TABLE_Y_PLATES, choice);
     if (choice.accepted || choice.overlap.owner < 0) return NOT_BLOCKED;
     return this.describe(choice.overlap);
   }
@@ -4014,7 +3952,7 @@ async function namedPieceLoader(container: Container) {
         technic: FrozenTechnic.ofParts(
           catalog.parts().map((part) => part.technic),
           partTransforms,
-          boxes.boxes,
+          boxes,
         ),
       },
       partOf: (instance) => {
@@ -4423,16 +4361,7 @@ function answersAfterReAdd(history: CanonicalHistory, kept: ReadonlyArray<number
   const search = history.live.search;
   const answers: unknown[] = recipeQueries(history.recipe).map((query) => {
     const checked = placementChoice();
-    search.check(
-      query.piece.connectors,
-      query.piece.volumes,
-      query.piece.parts.boxes,
-      query.piece.parts.technic,
-      studsOf(query.piece),
-      query.pose,
-      TABLE_Y_PLATES,
-      checked,
-    );
+    search.check(bodyOf(query.piece), query.pose, TABLE_Y_PLATES, checked);
     return [
       query.name,
       history.raw(history.evaluate(query)),

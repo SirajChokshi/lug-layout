@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
 import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
+import { renderExcuseCasesAttribution } from "./excuse-cases-attribution.ts";
 import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
 import type { ThirdPartyTrackFile } from "./third-party/third-party-sources.ts";
@@ -24,6 +25,7 @@ export async function renderCommittedFixtureAttribution(
     await renderTestDataAttribution(repoRoot, TEST_DATA_DIRECTORIES),
     await renderHandEditedWorldsAttribution(repoRoot),
     await renderCompilerWireAttribution(repoRoot, connectivity, thirdParty),
+    await renderExcuseCasesAttribution(repoRoot, connectivity),
     await renderBlueBrickAttribution(repoRoot),
   ];
 }
