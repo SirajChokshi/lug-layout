@@ -1,5 +1,6 @@
 import {
   ASSET_FETCHER,
+  AssetStalledError,
   BUNDLE_LODS,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   FETCH_POOL_POLICY,
@@ -221,7 +222,6 @@ import type { IOutcomes } from "../outcomes/outcome-channel.ts";
 import { spokenText } from "../outcomes/outcome-text.ts";
 import {
   ANNOTATION_SERVICE,
-  BODY_INDEX,
   BOM_SERVICE,
   EVENT_DETAILS,
   CONNECTION_SOLVER,
@@ -229,6 +229,7 @@ import {
   CONNECTOR_TABLES,
   CONTRIBUTOR_ROSTER,
   EDITOR,
+  ENGINE_MODULE_FETCH,
   ENGINE_MODULE_SOURCES,
   EDITOR_CAMERA,
   HOTBAR,
@@ -244,8 +245,6 @@ import {
   TRACK_NETWORK,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
-  LATTICE_STUD_FINDER,
-  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
@@ -273,7 +272,7 @@ import type { IInputController, InputShell, PointerInput } from "../input/input-
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { layoutEngine, TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
@@ -365,9 +364,8 @@ import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { NO_ENGINE_MODULES } from "../engine/engine-modules.ts";
+import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import type { FinderEngine } from "../layout/layout-kernel-installer.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
@@ -938,55 +936,159 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
-it("reaches ready while the layout module's fetch never answers, shows the module loading, and shows it loaded once the fetch answers", async () => {
-  const layoutUrl = "/assets/brick-layout-hanging.wasm";
+it("waits for the layout module's fetch before it opens the world, then opens it with the module loaded", async () => {
+  const layoutUrl = "/assets/brick-layout-late.wasm";
+  const bytes = await engineModuleBytes("layout");
   const fetched: string[] = [];
-  const response = Promise.withResolvers<Response>();
-  vi.stubGlobal("fetch", (url: string) => {
-    fetched.push(url);
-    return response.promise;
-  });
-  const { editor } = await startEditor([PLACEABLE_SET], new BundleDirectoryFetcher(), [], (bound) =>
-    bound
-      .rebind(ENGINE_MODULE_SOURCES)
-      .toConstantValue({ layout: { url: layoutUrl }, compiler: null }),
+  const statusWhenAnswered: string[] = [];
+  const { editor } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+      const starting = bound.get(EDITOR);
+      vi.stubGlobal("fetch", async (url: string) => {
+        fetched.push(url);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        statusWhenAnswered.push(starting.snapshot().status);
+        return new Response(bytes);
+      });
+    },
   );
 
-  expect(fetched).toEqual([layoutUrl]);
-  expect(editor.snapshot().status).toBe("ready");
-  expect(editor.snapshot().engine.layout).toEqual({ state: "loading" });
-  const settled = new Promise((resolve) => {
-    const unsubscribe = editor.subscribe(() => {
-      const layout = editor.snapshot().engine.layout;
-      if (layout.state === "loading") return;
-      unsubscribe();
-      resolve(layout);
-    });
+  expect({
+    fetched,
+    statusWhenAnswered,
+    status: editor.snapshot().status,
+    layout: editor.snapshot().engine.layout,
+  }).toEqual({
+    fetched: [layoutUrl],
+    statusWhenAnswered: ["loading"],
+    status: "ready",
+    layout: expect.objectContaining({ state: "loaded", protocol: LAYOUT_PROTOCOL }),
   });
-  response.resolve(new Response(await engineModuleBytes("layout")));
-  expect(await settled).toEqual(
-    expect.objectContaining({ state: "loaded", protocol: LAYOUT_PROTOCOL }),
-  );
-  expect(editor.snapshot().status).toBe("ready");
 }, 120_000);
 
-it("says track snapping is off while a track piece is held, when the layout module fails to load", async () => {
-  const notAModule = Uint8Array.of(0, 0x61, 0x73, 0x6d, 0xff, 0xff, 0xff, 0xff);
-  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
-    bound
-      .rebind(ENGINE_MODULE_SOURCES)
-      .toConstantValue({ layout: { bytes: notAModule }, compiler: null }),
-  );
-  await layoutModuleSettled(editor);
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
-  backend.aim(0, 0);
-  editor.pointerMove(0, 0);
-  const { tone, detail } = toolHints(editor.snapshot());
+it.each([
+  ["stalls", "stall"],
+  ["fails on the network", "network"],
+  ["answers 503", "unavailable"],
+] as const)(
+  "keeps waiting for a layout module whose fetch %s, saying so, and opens the world once it arrives, never stopping on an error",
+  async (_, failure) => {
+    const layoutUrl = "/assets/brick-layout-unreachable.wasm";
+    const STALLED_FOR_MS = 55_000;
+    const UNAVAILABLE = 503;
+    const bytes = await engineModuleBytes("layout");
+    const failures = 3;
+    let fetches = 0;
+    const seen = new Set<string>();
+    const { editor } = await startEditor(
+      [PLACEABLE_SET],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(ENGINE_MODULE_SOURCES)
+          .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+        bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async (url: string) => {
+          fetches++;
+          if (fetches > failures) return new Response(bytes);
+          if (failure === "stall") throw new AssetStalledError(url, STALLED_FOR_MS);
+          if (failure === "network") throw new TypeError("Failed to fetch");
+          return new Response(null, { status: UNAVAILABLE });
+        });
+        const starting = bound.get(EDITOR);
+        starting.subscribe(() => {
+          const { status, startNotice } = starting.snapshot();
+          seen.add(`${status} ${startNotice ?? "none"}`);
+          if (startNotice === "engine-waiting") starting.retryStart();
+        });
+      },
+    );
 
-  expect({ layout: editor.snapshot().engine.layout.state, tone, detail }).toEqual({
+    expect({
+      fetches,
+      stoppedOnError: [...seen].some((state) => state.startsWith("error")),
+      saidItsWaiting: seen.has("loading engine-waiting"),
+      status: editor.snapshot().status,
+      layout: editor.snapshot().engine.layout.state,
+    }).toEqual({
+      fetches: failures + 1,
+      stoppedOnError: false,
+      saidItsWaiting: true,
+      status: "ready",
+      layout: "loaded",
+    });
+  },
+  120_000,
+);
+
+it("stops on a layout module its url doesn't serve, naming the answer, and says to reload", async () => {
+  const layoutUrl = "/assets/brick-layout-gone.wasm";
+  const NOT_FOUND = 404;
+  let fetches = 0;
+  const { editor } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { url: layoutUrl }, compiler: null });
+      bound.rebind(ENGINE_MODULE_FETCH).toConstantValue(async () => {
+        fetches++;
+        return new Response(null, { status: NOT_FOUND });
+      });
+    },
+    false,
+  );
+  const { title } = toolHints(editor.snapshot());
+
+  expect({
+    fetches,
+    status: editor.snapshot().status,
+    startNotice: editor.snapshot().startNotice,
+    error: editor.snapshot().error,
+    title,
+  }).toEqual({
+    fetches: 1,
+    status: "error",
+    startNotice: "engine",
+    error: `the layout module at ${layoutUrl} answered 404`,
+    title: "The layout engine didn't load. Reload the page to try again.",
+  });
+}, 120_000);
+
+it("stops before opening a world when the layout module fails to load, and says to reload instead of editing without it", async () => {
+  const notAModule = Uint8Array.of(0, 0x61, 0x73, 0x6d, 0xff, 0xff, 0xff, 0xff);
+  const { editor } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(ENGINE_MODULE_SOURCES)
+        .toConstantValue({ layout: { bytes: notAModule }, compiler: null }),
+    false,
+  );
+  const { tone, title } = toolHints(editor.snapshot());
+
+  expect({
+    status: editor.snapshot().status,
+    startNotice: editor.snapshot().startNotice,
+    layout: editor.snapshot().engine.layout.state,
+    tone,
+    title,
+  }).toEqual({
+    status: "error",
+    startNotice: "engine",
     layout: "failed",
-    tone: "caution",
-    detail: "Track snapping is off: the layout engine didn't load",
+    tone: "warn",
+    title: "The layout engine didn't load. Reload the page to try again.",
   });
 }, 120_000);
 
@@ -7159,6 +7261,56 @@ describe("adding a member's file to this world", () => {
     });
   }, 120_000);
 
+  it("refuses a member's world made with their own cottage placed when it arrives cut short or with an entry that isn't JSON, added to this world or as a kit, saying what's wrong and to copy it again, and adds nothing", async () => {
+    const { editor, backend, container } = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 640, 0);
+    editor.chooseItem(null);
+    const exported = await editor.exportWorld();
+    const start = posesOf(editor);
+    const outcomes = container.get(OUTCOMES);
+    const kitsBefore = editor.snapshot().kits.length;
+    const halfDownloaded = exported.bytes.slice(0, exported.bytes.length / 2);
+    const manifestNotJson = await withManifestNotJson(exported.bytes);
+
+    const cutShort = await editor.addToWorld({ name: exported.fileName, bytes: halfDownloaded });
+    const cutShortSaid = saidLast(outcomes);
+    const notJson = await editor.addKitFile(manifestNotJson);
+    const notJsonSaid = saidLast(outcomes);
+
+    expect({
+      cutShort,
+      cutShortSaid,
+      notJson,
+      notJsonSaid,
+      held: editor.snapshot().gesture?.kind ?? null,
+      kitsAdded: editor.snapshot().kits.length - kitsBefore,
+      poses: posesOf(editor),
+    }).toEqual({
+      cutShort: false,
+      cutShortSaid: {
+        status: "refused",
+        headline: "Add to this world",
+        detail: "the file is incomplete: it was cut short · download or copy it again",
+      },
+      notJson: false,
+      notJsonSaid: {
+        status: "refused",
+        headline: "Add the kit file",
+        detail: "the file is damaged · download or copy it again",
+      },
+      held: null,
+      kitsAdded: 0,
+      poses: start,
+    });
+  }, 120_000);
+
   it("holds the rest of a member's world with a track piece this app can't lay, lays its other 31 pieces at the cursor, and names the piece it left behind, as opening the world does", async () => {
     const { editor, backend } = await trainLoopEditor(new IDBFactory());
     const added = await editor.addToWorld({
@@ -9136,7 +9288,7 @@ it("saves the plan file of the plan it was asked for when plans are deleted befo
   }).toEqual({
     harbour: "Harbour",
     station: null,
-    error: 'saving the plan failed: "Station" is no longer open',
+    error: 'Save the plan file: "Station" is no longer open · open it again or export another plan',
   });
 }, 240_000);
 
@@ -12812,7 +12964,13 @@ class HeldElsewhereLocks implements IWorldLocks {
 it("offers none of the world's editing commands in a world another tab holds, and shows its saved tables without drawing more", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const realLoader = container.get(PART_BUNDLE_LOADER);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
@@ -12829,6 +12987,7 @@ it("offers none of the world's editing commands in a world another tab holds, an
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   const selectBaseplate = () => {
     editor.chooseItem(null);
     backend.aim(0, 0);
@@ -14336,7 +14495,13 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
 it("saves the world without a track run once it is undone, and with it again once it is redone", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const realLoader = container.get(PART_BUNDLE_LOADER);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
@@ -14351,6 +14516,7 @@ it("saves the world without a track run once it is undone, and with it again onc
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
 
   await placer(editor, backend)(BASEPLATE, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -14504,7 +14670,13 @@ it.each([
   async ({ refused, reason }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
-    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "disclaimer",
+        engine: await layoutEngine(),
+      }),
+    );
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
     const realLoader = container.get(PART_BUNDLE_LOADER);
     container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
@@ -14519,6 +14691,7 @@ it.each([
       dataset: {},
     } as unknown as HTMLCanvasElement;
     await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+    await container.get(HOLE_PINS).start();
     await chosen(editor, BASEPLATE);
 
     const imported = await editor.importModelFile({
@@ -18628,7 +18801,13 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
   const userModel = "brick-2x4";
   const record = await fixtureBundleLoader().loadModelRecord("standard", userModel);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container
     .rebind(ASSET_FETCHER)
     .toConstantValue(
@@ -18647,6 +18826,7 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   const imported = await editor.importModelFile({
     name: `${userModel}.ldr`,
     bytes: new TextEncoder().encode(`0 ${userModel}\n`),
@@ -18681,7 +18861,13 @@ it("draws nothing in place of a part whose mesh fails to load and names it, and 
 it("shows only the world that is open: no studs or far models after New World, the placed ones again on reopening", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const realLoader = container.get(PART_BUNDLE_LOADER);
   container
@@ -18698,6 +18884,7 @@ it("shows only the world that is open: no studs or far models after New World, t
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   expect((await farTierSettled(editor)).farTier).toBe("ready");
   const set = `omr:${PLACEABLE_SET}`;
   await loadCatalogItem(container.get(PLACEABLE_CATALOG), set);
@@ -20189,7 +20376,7 @@ async function pinImportsSettled(editor: IEditor): Promise<void> {
   await vi.waitFor(() => expect(editor["awaitedPins"].size).toBe(0), { timeout: 30_000 });
 }
 
-it("places a baseplate at once while the layout module is still loading, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
+it("places a baseplate at once while the pin parts are still being measured, while a click on my own module with empty Technic holes beside its reopened copy waits for the hole world, then places it with the pins that fit both holes", async () => {
   const first = await startPinEditor();
   const module = await importUserFile(
     first.editor,
@@ -20198,14 +20385,14 @@ it("places a baseplate at once while the layout module is still loading, while a
   );
   await placer(first.editor, first.backend)(module, 0, 0);
   const { bytes } = await first.editor.exportWorld();
-  const arrival = Promise.withResolvers<LayoutKernel>();
+  const pinPool = Promise.withResolvers<void>();
+  const engine = await layoutEngine();
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+    holdPinPool(bound, engine, pinPool.promise);
   });
   const opened = await editor.importWorld(bytes);
   const clickedWhileLoading = async (item: string, x: number, z: number) => {
@@ -20217,7 +20404,7 @@ it("places a baseplate at once while the layout module is still loading, while a
   };
   const baseplate = await clickedWhileLoading(BASEPLATE, 0, 1280);
   const holed = await clickedWhileLoading(module, 660, 0);
-  arrival.resolve(await new TestLayoutKernelLoader().load());
+  pinPool.resolve();
   await queueSettled(editor);
   const placed = groupedPoses(editor);
 
@@ -20238,15 +20425,26 @@ it("places a baseplate at once while the layout module is still loading, while a
   });
 }, 120_000);
 
+function holdPinPool(bound: Container, engine: EngineModuleSources, measured: Promise<void>): void {
+  bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(engine);
+  const library = bound.get(LIBRARY_PART_CATALOG);
+  bound.rebind(LIBRARY_PART_CATALOG).toConstantValue({
+    load: async () => {
+      await measured;
+      return library.load();
+    },
+  });
+}
+
 async function holdingMyModuleWhileTheHoleWorldLoads() {
-  const arrival = Promise.withResolvers<LayoutKernel>();
+  const pinPool = Promise.withResolvers<void>();
+  const engine = await layoutEngine();
   const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-    bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-    bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
+    holdPinPool(bound, engine, pinPool.promise);
   });
   const module = await importUserFile(
     editor,
@@ -20260,7 +20458,7 @@ async function holdingMyModuleWhileTheHoleWorldLoads() {
     editor.click(0, 0, 0);
   };
   const holeWorldLoaded = async () => {
-    arrival.resolve(await new TestLayoutKernelLoader().load());
+    pinPool.resolve();
     await queueSettled(editor);
   };
   return { editor, module, clickAt, holeWorldLoaded };
@@ -25497,7 +25695,13 @@ async function startStreamingEditor({
 }: StreamingEditorOptions) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
   const realLoader = container.get(PART_BUNDLE_LOADER);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader(realLoader));
@@ -25512,6 +25716,7 @@ async function startStreamingEditor({
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier });
+  await container.get(HOLE_PINS).start();
   expect(editor.snapshot().status).toBe("ready");
   return { editor, backend, catalog: container.get(PLACEABLE_CATALOG) };
 }
@@ -25812,7 +26017,13 @@ describe("part mesh streaming", () => {
 it("loads and applies a placed set's far model once, however often the set is placed, even while its far mesh is still loading", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = new HeldFarLoader(container.get(PART_BUNDLE_LOADER), [PLACEABLE_SET]);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
@@ -25825,6 +26036,7 @@ it("loads and applies a placed set's far model once, however often the set is pl
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   await loadCatalogItem(container.get(PLACEABLE_CATALOG), SET);
   const place = placer(editor, backend);
   const farModels = () => ({
@@ -26895,15 +27107,9 @@ it("lets a run start from or close onto the open end of a user's track model and
   expect(crossing.lastBlock).toMatchObject({ code: TRACK_REASON.crossesPiece });
 }, 120_000);
 
-describe.each([
-  ["without the layout module", NO_ENGINE_MODULES],
-  ["on the layout module's track network", null],
-])("laid track and a held model's own track in one track network, %s", (_, engine) => {
+describe("laid track and a held model's own track in one track network, on the layout module's track network", () => {
   it("snaps a user's file of 9V straights beside a brick hut onto a laid run's open end exactly, joins it when placed, and offers no join turned off the end's heading", async () => {
-    const sources = engine ?? {
-      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
-      compiler: null,
-    };
+    const sources = await layoutEngine();
     const { editor, backend, frame } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -26948,7 +27154,7 @@ describe.each([
     editor.rotate(0);
     const turned = await offered(2 * STUD, STUD);
 
-    expect(editor.snapshot().engine.layout.state).toBe(engine ? "absent" : "loaded");
+    expect(editor.snapshot().engine.layout.state).toBe("loaded");
     expect({ poses: apart.poses, openEnds: apart.openEnds }).toEqual({ poses: [], openEnds: 2 });
     const snapped = { pose: { x: 0, z: 0, yPlates: 0, rot: 0 }, accepted: true, joints: 1 };
     expect(nearby).toEqual([snapped, snapped]);
@@ -26961,10 +27167,7 @@ describe.each([
   }, 120_000);
 
   it("constructs no typed array once warm while that file hovers along the run it joins", async () => {
-    const sources = engine ?? {
-      layout: { bytes: new Uint8Array(await engineModuleBytes("layout")) },
-      compiler: null,
-    };
+    const sources = await layoutEngine();
     const { editor, backend, frame } = await startEditor(
       [],
       new BundleDirectoryFetcher(),
@@ -29329,15 +29532,12 @@ interface CarAhead {
   readonly x: number;
 }
 
-async function myRunWithAWideCurve(engine: ConsistEngine): Promise<SplitScene> {
-  return myRunWithAWideCurveUnder(engine, [await myFlatbedAhead()]);
+async function myRunWithAWideCurve(): Promise<SplitScene> {
+  return myRunWithAWideCurveUnder([await myFlatbedAhead()]);
 }
 
-async function myRunWithAWideCurveUnder(
-  engine: ConsistEngine,
-  ahead: ReadonlyArray<CarAhead>,
-): Promise<SplitScene> {
-  const { editor, backend, container } = await startEditorOn(engine);
+async function myRunWithAWideCurveUnder(ahead: ReadonlyArray<CarAhead>): Promise<SplitScene> {
+  const { editor, backend, container } = await startEditorOn();
   const run = await importUserFile(
     editor,
     "my-long-9v-run.ldr",
@@ -29367,15 +29567,9 @@ async function myRunWithAWideCurveUnder(
   return { editor, backend, container, coupled: trainLabels(editor) };
 }
 
-type ConsistEngine = "layout module" | "TypeScript volumes";
-const CONSIST_ENGINES: ReadonlyArray<ConsistEngine> = ["layout module", "TypeScript volumes"];
-
-function layoutModuleOn(engine: ConsistEngine): string {
-  return engine === "layout module" ? "loaded" : "absent";
-}
 const MY_YARD_WAGONS_FROM_ITS_WEST_END = 700;
 
-async function startEditorOn(engine: ConsistEngine) {
+async function startEditorOn() {
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -29385,14 +29579,11 @@ async function startEditorOn(engine: ConsistEngine) {
           servedConnectors(bound.get(PART_BUNDLE_LOADER)),
         ),
       );
-    if (engine === "TypeScript volumes") {
-      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-    }
   });
 }
 
-async function myYard(engine: ConsistEngine) {
-  const started = await startEditorOn(engine);
+async function myYard() {
+  const started = await startEditorOn();
   const { editor, backend } = started;
   const yard = await importUserFile(editor, "my-twin-line-yard.ldr", await readFile(USERS_YARD));
   editor.setPlacementMode("precise");
@@ -29401,11 +29592,8 @@ async function myYard(engine: ConsistEngine) {
   return started;
 }
 
-async function myYardWith(
-  engine: ConsistEngine,
-  ahead: ReadonlyArray<CarAhead>,
-): Promise<SplitScene> {
-  const { editor, backend, container } = await myYard(engine);
+async function myYardWith(ahead: ReadonlyArray<CarAhead>): Promise<SplitScene> {
+  const { editor, backend, container } = await myYard();
   const west = editor
     .dump()
     .trackEnds.filter((end) => end.heading === ZETA16_ORDER / 2)
@@ -29579,146 +29767,130 @@ const FRONT_TAKE_OUT: Omit<CurveSplitAction, "spot"> = {
 };
 const WAGONS_ONLY = (member: number) => member >= 1;
 
-it.each(CONSIST_ENGINES)(
-  "takes a user's flatbed out from the front of the user's wagons where its joint lies in the last fraction of a third-party wide curve, on a user's 9V file with 9V curves past it, standing the wagons' head at the start of the next piece instead of refusing, with the %s",
-  async (engine) => {
-    const takeOut = await splitOnCurves(await myRunWithAWideCurve(engine), {
-      ...FRONT_TAKE_OUT,
-      spot: { kind: "carried", earlierLdu: 0 },
-    });
-    const { joint } = takeOut;
+it("takes a user's flatbed out from the front of the user's wagons where its joint lies in the last fraction of a third-party wide curve, on a user's 9V file with 9V curves past it, standing the wagons' head at the start of the next piece instead of refusing, with the layout module", async () => {
+  const takeOut = await splitOnCurves(await myRunWithAWideCurve(), {
+    ...FRONT_TAKE_OUT,
+    spot: { kind: "carried", earlierLdu: 0 },
+  });
+  const { joint } = takeOut;
 
-    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
-    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
-    expect({
-      stoodAt: takeOut.stoodAt,
-      inLastFraction: joint.forwardLdu > Math.floor(joint.length),
-    }).toEqual({ stoodAt: takeOut.target, inLastFraction: true });
-    expect(takeOut.picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
-    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
-    expect(takeOut.anchors).toEqual([
-      takeOut.anchorAt({ edge: takeOut.successor(joint.edge), offsetLdu: 0 }),
-    ]);
-    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
-  },
-  120_000,
-);
+  expect(takeOut.layoutModule).toBe("loaded");
+  expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+  expect({
+    stoodAt: takeOut.stoodAt,
+    inLastFraction: joint.forwardLdu > Math.floor(joint.length),
+  }).toEqual({ stoodAt: takeOut.target, inLastFraction: true });
+  expect(takeOut.picked).toMatchObject({ kind: "vehicle", position: 1, count: 2 });
+  expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+  expect(takeOut.anchors).toEqual([
+    takeOut.anchorAt({ edge: takeOut.successor(joint.edge), offsetLdu: 0 }),
+  ]);
+  expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+}, 120_000);
 
-it.each(CONSIST_ENGINES)(
-  "takes a user's flatbed out from the front of the user's wagons on a third-party wide curve with 9V curves past it, its joint inside the curve one LDU before its last fraction, moving the wagons forward by less than an LDU and never back, with the %s",
-  async (engine) => {
-    const takeOut = await splitOnCurves(await myRunWithAWideCurve(engine), {
-      ...FRONT_TAKE_OUT,
-      spot: { kind: "carried", earlierLdu: 1 },
-    });
-    const { joint } = takeOut;
+it("takes a user's flatbed out from the front of the user's wagons on a third-party wide curve with 9V curves past it, its joint inside the curve one LDU before its last fraction, moving the wagons forward by less than an LDU and never back, with the layout module", async () => {
+  const takeOut = await splitOnCurves(await myRunWithAWideCurve(), {
+    ...FRONT_TAKE_OUT,
+    spot: { kind: "carried", earlierLdu: 1 },
+  });
+  const { joint } = takeOut;
 
-    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
-    expect({
-      stoodAt: takeOut.stoodAt,
-      insideTheCurve: joint.forwardLdu < Math.floor(joint.length),
-    }).toEqual({ stoodAt: takeOut.target, insideTheCurve: true });
-    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
-    expect(takeOut.anchors).toEqual([
-      takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
-    ]);
-    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
-  },
-  120_000,
-);
+  expect(takeOut.layoutModule).toBe("loaded");
+  expect({
+    stoodAt: takeOut.stoodAt,
+    insideTheCurve: joint.forwardLdu < Math.floor(joint.length),
+  }).toEqual({ stoodAt: takeOut.target, insideTheCurve: true });
+  expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+  expect(takeOut.anchors).toEqual([
+    takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
+  ]);
+  expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+}, 120_000);
 
 async function myFlatbedAhead(): Promise<CarAhead> {
   return { file: MY_FLATBED_FILE, bytes: await readFile(MY_FLATBED), x: MY_WAGONS_HALF_LDU };
 }
 
-it.each(CONSIST_ENGINES)(
-  "takes a user's flatbed out from the front of the user's wagons with its joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, with the %s",
-  async (engine) => {
-    const scene = await myYardWith(engine, [await myFlatbedAhead()]);
-    const takeOut = await splitOnCurves(scene, { ...FRONT_TAKE_OUT, spot: { kind: "mid-curve" } });
-    const { joint } = takeOut;
+it("takes a user's flatbed out from the front of the user's wagons with its joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, with the layout module", async () => {
+  const scene = await myYardWith([await myFlatbedAhead()]);
+  const takeOut = await splitOnCurves(scene, { ...FRONT_TAKE_OUT, spot: { kind: "mid-curve" } });
+  const { joint } = takeOut;
 
-    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
-    expect({
-      stoodAt: takeOut.stoodAt,
-      onACurve: !Number.isInteger(joint.length),
-      insideIt: joint.forwardLdu < Math.floor(joint.length),
-    }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
-    expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
-    expect(takeOut.anchors).toEqual([
-      takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
-    ]);
-    expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
-  },
-  120_000,
-);
+  expect(scene.editor.snapshot().engine.layout.state).toBe("loaded");
+  expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
+  expect({
+    stoodAt: takeOut.stoodAt,
+    onACurve: !Number.isInteger(joint.length),
+    insideIt: joint.forwardLdu < Math.floor(joint.length),
+  }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
+  expect(takeOut.done).toEqual({ labels: [MY_WAGONS_LABEL], refusal: null, undo: "delete" });
+  expect(takeOut.anchors).toEqual([
+    takeOut.anchorAt({ edge: joint.edge, offsetLdu: Math.ceil(joint.forwardLdu) }),
+  ]);
+  expectMovedForwardUnderAnLdu(takeOut.moves(WAGONS_ONLY), 2);
+}, 120_000);
 
 const MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU = 900;
 
-it.each(CONSIST_ENGINES)(
-  "couples the user's wagons in front of the user's caboose whose tail stands at the end of the user's own yard, held over its 9V curves, instead of refusing, the caboose moving forward by less than an LDU, with the %s",
-  async (engine) => {
-    const { editor, backend, container } = await myYard(engine);
-    const end = editor.dump().trackEnds.find(({ heading }) => heading === ZETA16_ORDER / 4);
-    if (!end) throw new Error("the user's yard has no open end past its curves");
-    const caboose = await importUserFile(editor, "my-blue-caboose.mpd", await myBlueCaboose());
-    const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
-    await chosen(editor, caboose);
-    editor.rotate(0, 1);
-    placerNow(editor, backend)(caboose, end.xLdu, end.zLdu);
-    const yard = container.get(RAIL_YARD);
-    const [standing] = yard.trains();
-    const before = standing ? yard.seatOf(standing.handle) : null;
-    const rails = yard.rails();
-    if (!before || !rails) throw new Error("the user's caboose isn't standing in the user's yard");
-    const tailBehind = rails.network.reachBehind(
-      before.head.edge,
-      before.head.offsetLdu,
-      2 * before.lengthLdu,
-    );
-    const drawnBefore = standingPoses(backend);
-    await chosen(editor, wagons);
-    editor.rotate(0, 1);
-    backend.aim(end.xLdu, end.zLdu - MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU);
-    editor.pointerMove(0, 0);
-    const hover = editor.snapshot().hover;
-    editor.click(0, 0, 0);
-    editor.chooseItem(null);
-    const [coupled] = yard.trains();
-    const after = coupled ? yard.seatOf(coupled.handle) : null;
-    const last = (after?.consist.vehicles.length ?? 0) - 1;
-    const forward = after ? towardTheFront(after.poses, last) : { x: Number.NaN, z: Number.NaN };
-    const seatMoved = after
-      ? withMove(NO_MOVES, bodyAt(before.poses, 0), bodyAt(after.poses, last), forward)
-      : NO_MOVES;
-    const drawnAfter = standingPoses(backend);
-    const drawnMoved = drawnBefore.reduce((moves, pose) => {
-      const from = drawnPlanar(pose);
-      const to = nearestOf(drawnAfter, from, drawnPlanar);
-      return to ? withMove(moves, from, drawnPlanar(to), forward) : moves;
-    }, NO_MOVES);
+it("couples the user's wagons in front of the user's caboose whose tail stands at the end of the user's own yard, held over its 9V curves, instead of refusing, the caboose moving forward by less than an LDU, with the layout module", async () => {
+  const { editor, backend, container } = await myYard();
+  const end = editor.dump().trackEnds.find(({ heading }) => heading === ZETA16_ORDER / 4);
+  if (!end) throw new Error("the user's yard has no open end past its curves");
+  const caboose = await importUserFile(editor, "my-blue-caboose.mpd", await myBlueCaboose());
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  await chosen(editor, caboose);
+  editor.rotate(0, 1);
+  placerNow(editor, backend)(caboose, end.xLdu, end.zLdu);
+  const yard = container.get(RAIL_YARD);
+  const [standing] = yard.trains();
+  const before = standing ? yard.seatOf(standing.handle) : null;
+  const rails = yard.rails();
+  if (!before || !rails) throw new Error("the user's caboose isn't standing in the user's yard");
+  const tailBehind = rails.network.reachBehind(
+    before.head.edge,
+    before.head.offsetLdu,
+    2 * before.lengthLdu,
+  );
+  const drawnBefore = standingPoses(backend);
+  await chosen(editor, wagons);
+  editor.rotate(0, 1);
+  backend.aim(end.xLdu, end.zLdu - MY_WAGONS_HELD_AHEAD_OF_MY_CABOOSE_LDU);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const [coupled] = yard.trains();
+  const after = coupled ? yard.seatOf(coupled.handle) : null;
+  const last = (after?.consist.vehicles.length ?? 0) - 1;
+  const forward = after ? towardTheFront(after.poses, last) : { x: Number.NaN, z: Number.NaN };
+  const seatMoved = after
+    ? withMove(NO_MOVES, bodyAt(before.poses, 0), bodyAt(after.poses, last), forward)
+    : NO_MOVES;
+  const drawnAfter = standingPoses(backend);
+  const drawnMoved = drawnBefore.reduce((moves, pose) => {
+    const from = drawnPlanar(pose);
+    const to = nearestOf(drawnAfter, from, drawnPlanar);
+    return to ? withMove(moves, from, drawnPlanar(to), forward) : moves;
+  }, NO_MOVES);
 
-    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect({
-      tailAtTheEnd: tailBehind - before.lengthLdu,
-      couples: hover?.couples ?? null,
-      refusal: hover?.refusal ?? null,
-      trains: trainLabels(editor),
-    }).toEqual({
-      tailAtTheEnd: 0,
-      couples: { end: "front", train: "my-blue-caboose.mpd" },
-      refusal: null,
-      trains: [`${MY_WAGONS_FILE} + 1`],
-    });
-    expect(seatMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
-    expect(seatMoved.farthest).toBeLessThan(1);
-    expect(drawnMoved.vehicles).toBeGreaterThan(0);
-    expect(drawnMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
-    expect(drawnMoved.farthest).toBeLessThan(1);
-  },
-  120_000,
-);
+  expect(editor.snapshot().engine.layout.state).toBe("loaded");
+  expect({
+    tailAtTheEnd: tailBehind - before.lengthLdu,
+    couples: hover?.couples ?? null,
+    refusal: hover?.refusal ?? null,
+    trains: trainLabels(editor),
+  }).toEqual({
+    tailAtTheEnd: 0,
+    couples: { end: "front", train: "my-blue-caboose.mpd" },
+    refusal: null,
+    trains: [`${MY_WAGONS_FILE} + 1`],
+  });
+  expect(seatMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+  expect(seatMoved.farthest).toBeLessThan(1);
+  expect(drawnMoved.vehicles).toBeGreaterThan(0);
+  expect(drawnMoved.leastForward).toBeGreaterThanOrEqual(-UNROUNDED_TOLERANCE_LDU);
+  expect(drawnMoved.farthest).toBeLessThan(1);
+}, 120_000);
 it("names the vehicle a take-out removes, from the front or the rear of a user's train, in what it says and in the Undo title: a user's flatbed in front of the user's wagons on a user's own 9V run", async () => {
   const { editor, backend, container, wagons } = await startTrainEditor([], null);
   const outcomes = container.get(OUTCOMES);
@@ -29807,8 +29979,8 @@ async function holdAndClickAt(
   return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
 }
 
-async function myCabooseOnMyStraightRun(engine: ConsistEngine, cabooseX: number) {
-  const { editor, backend } = await startEditorOn(engine);
+async function myCabooseOnMyStraightRun(cabooseX: number) {
+  const { editor, backend } = await startEditorOn();
   const run = await importUserFile(
     editor,
     "my-long-9v-run.ldr",
@@ -29825,113 +29997,99 @@ async function myCabooseOnMyStraightRun(engine: ConsistEngine, cabooseX: number)
   return { editor, backend, wagons };
 }
 
-it.each(CONSIST_ENGINES)(
-  "still refuses the user's wagons held in front of the user's caboose where the user's straight 9V run ends ahead of it, saying the track ends there, with the %s",
-  async (engine) => {
-    const eastEnd = MY_LONG_RUN_EAST_END_X;
-    const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
-      engine,
-      eastEnd - MY_CABOOSE_SHORT_OF_THE_END_LDU - MY_CABOOSE_HALF_LDU,
-    );
-    const held = await holdAndClickAt(
-      editor,
-      backend,
-      wagons,
-      eastEnd - HELD_SHORT_OF_THE_END_LDU,
-      0,
-    );
+it("still refuses the user's wagons held in front of the user's caboose where the user's straight 9V run ends ahead of it, saying the track ends there, with the layout module", async () => {
+  const eastEnd = MY_LONG_RUN_EAST_END_X;
+  const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
+    eastEnd - MY_CABOOSE_SHORT_OF_THE_END_LDU - MY_CABOOSE_HALF_LDU,
+  );
+  const held = await holdAndClickAt(
+    editor,
+    backend,
+    wagons,
+    eastEnd - HELD_SHORT_OF_THE_END_LDU,
+    0,
+  );
 
-    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect({ ...held, trains: trainLabels(editor) }).toEqual({
-      couples: null,
-      refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
-      trains: [MY_BLUE_CABOOSE_FILE],
-    });
-  },
-  120_000,
-);
+  expect(editor.snapshot().engine.layout.state).toBe("loaded");
+  expect({ ...held, trains: trainLabels(editor) }).toEqual({
+    couples: null,
+    refusal: `${MY_WAGONS_FILE} doesn't fit in front of ${MY_BLUE_CABOOSE_FILE}: the track ends there.`,
+    trains: [MY_BLUE_CABOOSE_FILE],
+  });
+}, 120_000);
 
-it.each(CONSIST_ENGINES)(
-  "still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the %s",
-  async (engine) => {
-    const westEnd = -MY_LONG_RUN_EAST_END_X;
-    const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
-      engine,
-      westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
-    );
-    const held = await holdAndClickAt(
-      editor,
-      backend,
-      wagons,
-      westEnd + HELD_SHORT_OF_THE_END_LDU,
-      0,
-    );
+it("still refuses the user's wagons held behind the user's caboose where the user's straight 9V run ends too close behind it, saying the coupled train is longer than the track, with the layout module", async () => {
+  const westEnd = -MY_LONG_RUN_EAST_END_X;
+  const { editor, backend, wagons } = await myCabooseOnMyStraightRun(
+    westEnd + MY_CABOOSE_SHORT_OF_THE_END_LDU + MY_CABOOSE_HALF_LDU,
+  );
+  const held = await holdAndClickAt(
+    editor,
+    backend,
+    wagons,
+    westEnd + HELD_SHORT_OF_THE_END_LDU,
+    0,
+  );
 
-    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect({ ...held, trains: trainLabels(editor) }).toEqual({
-      couples: null,
-      refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
-      trains: [MY_BLUE_CABOOSE_FILE],
-    });
-  },
-  120_000,
-);
+  expect(editor.snapshot().engine.layout.state).toBe("loaded");
+  expect({ ...held, trains: trainLabels(editor) }).toEqual({
+    couples: null,
+    refusal: `${MY_BLUE_CABOOSE_FILE} + 1 is longer than this loop of track.`,
+    trains: [MY_BLUE_CABOOSE_FILE],
+  });
+}, 120_000);
 
 const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
 const MY_WAGONS_ON_THE_OVAL = 4;
 const HELD_BEHIND_THE_TAIL_LDU = 150;
 
-it.each(CONSIST_ENGINES)(
-  "still refuses a fifth set of the user's wagons coupled behind four on a drawn 9V oval that's shorter than the five, saying the train is longer than this loop, with the %s",
-  async (engine) => {
-    const { editor, backend, container } = await startEditorOn(engine);
-    drawOval(editor, backend, TRACK_ITEM_ID, MY_SHORT_OVAL_HALF_STRAIGHT_LDU);
-    const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
-    const yard = container.get(RAIL_YARD);
-    const walker = railWalker(container);
-    const { network } = walker;
-    let loopLdu = 0;
-    for (let edge = 0; edge < network.edgeCount; edge += 2) loopLdu += network.edgeLength(edge);
-    await placer(editor, backend)(wagons, 0, 0);
-    const standing = () => {
-      const [train] = yard.trains();
-      const seat = train ? yard.seatOf(train.handle) : null;
-      if (!seat) throw new Error("the user's wagons aren't standing on the oval");
-      return seat;
-    };
-    const oneSetLdu = standing().lengthLdu;
-    const holdBehind = async () => {
-      const seat = standing();
-      const at = pointBehind(
-        walker,
-        seat.head.edge,
-        seat.head.offsetLdu,
-        seat.lengthLdu + HELD_BEHIND_THE_TAIL_LDU,
-      );
-      if (!at) throw new Error("the oval has no track behind the user's train");
-      await chosen(editor, wagons);
-      backend.aim(at.xLdu, at.zLdu);
-      editor.pointerMove(0, 0);
-      const hover = editor.snapshot().hover;
-      editor.click(0, 0, 0);
-      editor.chooseItem(null);
-      return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
-    };
-    for (let set = 1; set < MY_WAGONS_ON_THE_OVAL; set++) await holdBehind();
-    const four = { trains: trainLabels(editor), lengthLdu: standing().lengthLdu };
-    const fifth = await holdBehind();
+it("still refuses a fifth set of the user's wagons coupled behind four on a drawn 9V oval that's shorter than the five, saying the train is longer than this loop, with the layout module", async () => {
+  const { editor, backend, container } = await startEditorOn();
+  drawOval(editor, backend, TRACK_ITEM_ID, MY_SHORT_OVAL_HALF_STRAIGHT_LDU);
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  const yard = container.get(RAIL_YARD);
+  const walker = railWalker(container);
+  const { network } = walker;
+  let loopLdu = 0;
+  for (let edge = 0; edge < network.edgeCount; edge += 2) loopLdu += network.edgeLength(edge);
+  await placer(editor, backend)(wagons, 0, 0);
+  const standing = () => {
+    const [train] = yard.trains();
+    const seat = train ? yard.seatOf(train.handle) : null;
+    if (!seat) throw new Error("the user's wagons aren't standing on the oval");
+    return seat;
+  };
+  const oneSetLdu = standing().lengthLdu;
+  const holdBehind = async () => {
+    const seat = standing();
+    const at = pointBehind(
+      walker,
+      seat.head.edge,
+      seat.head.offsetLdu,
+      seat.lengthLdu + HELD_BEHIND_THE_TAIL_LDU,
+    );
+    if (!at) throw new Error("the oval has no track behind the user's train");
+    await chosen(editor, wagons);
+    backend.aim(at.xLdu, at.zLdu);
+    editor.pointerMove(0, 0);
+    const hover = editor.snapshot().hover;
+    editor.click(0, 0, 0);
+    editor.chooseItem(null);
+    return { couples: hover?.couples ?? null, refusal: hover?.refusal ?? null };
+  };
+  for (let set = 1; set < MY_WAGONS_ON_THE_OVAL; set++) await holdBehind();
+  const four = { trains: trainLabels(editor), lengthLdu: standing().lengthLdu };
+  const fifth = await holdBehind();
 
-    expect(editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect(four.trains).toEqual([`${MY_WAGONS_FILE} + 3`]);
-    expect(four.lengthLdu + oneSetLdu).toBeGreaterThan(loopLdu);
-    expect({ ...fifth, trains: trainLabels(editor) }).toEqual({
-      couples: null,
-      refusal: `${MY_WAGONS_FILE} + 4 is longer than this loop of track.`,
-      trains: [`${MY_WAGONS_FILE} + 3`],
-    });
-  },
-  120_000,
-);
+  expect(editor.snapshot().engine.layout.state).toBe("loaded");
+  expect(four.trains).toEqual([`${MY_WAGONS_FILE} + 3`]);
+  expect(four.lengthLdu + oneSetLdu).toBeGreaterThan(loopLdu);
+  expect({ ...fifth, trains: trainLabels(editor) }).toEqual({
+    couples: null,
+    refusal: `${MY_WAGONS_FILE} + 4 is longer than this loop of track.`,
+    trains: [`${MY_WAGONS_FILE} + 3`],
+  });
+}, 120_000);
 
 async function myCabooseThenFlatbedAhead(): Promise<ReadonlyArray<CarAhead>> {
   return [
@@ -29979,19 +30137,17 @@ function expectMovedBackUnderAnLdu({ seat, drawn }: PartMoves, vehicles: number)
 
 const LEFT_BY_THE_MIDDLE_TAKE_OUT = [MY_FLATBED_FILE, MY_WAGONS_LABEL].toSorted();
 
-it.each(
-  CONSIST_ENGINES.flatMap((engine) => [0, 1].map((earlierLdu) => [engine, earlierLdu] as const)),
-)(
-  "takes the user's caboose out from between the user's flatbed and the user's wagons on a third-party wide curve with 9V curves past it, on the %s with the wagons' joint %i LDU before it lies in the curve's last fraction, moving the wagons forward by less than an LDU and never back, and the flatbed not at all",
-  async (engine, earlierLdu) => {
+it.each([0, 1])(
+  "takes the user's caboose out from between the user's flatbed and the user's wagons on a third-party wide curve with 9V curves past it, on the layout module with the wagons' joint %i LDU before it lies in the curve's last fraction, moving the wagons forward by less than an LDU and never back, and the flatbed not at all",
+  async (earlierLdu) => {
     const takeOut = await splitOnCurves(
-      await myRunWithAWideCurveUnder(engine, await myCabooseThenFlatbedAhead()),
+      await myRunWithAWideCurveUnder(await myCabooseThenFlatbedAhead()),
       { ...MIDDLE_TAKE_OUT, spot: { kind: "carried", earlierLdu } },
     );
     const { joint } = takeOut;
     const carried = joint.forwardLdu > Math.floor(joint.length);
 
-    expect(takeOut.layoutModule).toBe(layoutModuleOn(engine));
+    expect(takeOut.layoutModule).toBe("loaded");
 
     expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 2`]);
     expect({ stoodAt: takeOut.stoodAt, carried }).toEqual({
@@ -30017,44 +30173,38 @@ it.each(
   120_000,
 );
 
-it.each(CONSIST_ENGINES)(
-  "takes the user's caboose out from between the user's flatbed and the user's wagons with the wagons' joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, and the flatbed not at all, with the %s",
-  async (engine) => {
-    const scene = await myYardWith(engine, await myCabooseThenFlatbedAhead());
-    const takeOut = await splitOnCurves(scene, { ...MIDDLE_TAKE_OUT, spot: { kind: "mid-curve" } });
-    const { joint } = takeOut;
+it("takes the user's caboose out from between the user's flatbed and the user's wagons with the wagons' joint in the middle of a 9V curve of the user's own yard, moving the wagons forward by less than an LDU and never back, and the flatbed not at all, with the layout module", async () => {
+  const scene = await myYardWith(await myCabooseThenFlatbedAhead());
+  const takeOut = await splitOnCurves(scene, { ...MIDDLE_TAKE_OUT, spot: { kind: "mid-curve" } });
+  const { joint } = takeOut;
 
-    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 2`]);
-    expect({
-      stoodAt: takeOut.stoodAt,
-      onACurve: !Number.isInteger(joint.length),
-      insideIt: joint.forwardLdu < Math.floor(joint.length),
-    }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
-    expect({ ...takeOut.done, labels: takeOut.done.labels.toSorted() }).toEqual({
-      labels: LEFT_BY_THE_MIDDLE_TAKE_OUT,
-      refusal: null,
-      undo: "delete",
-    });
-    expectMovedForwardUnderAnLdu(takeOut.moves(BEHIND_THE_CABOOSE), 2);
-    expectStoodStill(takeOut.moves(THE_FRONT), 1);
-  },
-  120_000,
-);
+  expect(scene.editor.snapshot().engine.layout.state).toBe("loaded");
+  expect(takeOut.coupled).toEqual([`${MY_FLATBED_FILE} + 2`]);
+  expect({
+    stoodAt: takeOut.stoodAt,
+    onACurve: !Number.isInteger(joint.length),
+    insideIt: joint.forwardLdu < Math.floor(joint.length),
+  }).toEqual({ stoodAt: takeOut.target, onACurve: true, insideIt: true });
+  expect({ ...takeOut.done, labels: takeOut.done.labels.toSorted() }).toEqual({
+    labels: LEFT_BY_THE_MIDDLE_TAKE_OUT,
+    refusal: null,
+    undo: "delete",
+  });
+  expectMovedForwardUnderAnLdu(takeOut.moves(BEHIND_THE_CABOOSE), 2);
+  expectStoodStill(takeOut.moves(THE_FRONT), 1);
+}, 120_000);
 
 const LEFT_BY_THE_UNCOUPLE = [MY_FLATBED_FILE, MY_WAGONS_LABEL].toSorted();
 
-it.each(
-  CONSIST_ENGINES.flatMap((engine) => [0, 1].map((earlierLdu) => [engine, earlierLdu] as const)),
-)(
-  "uncouples the user's wagons from behind the user's flatbed where they stand on a third-party wide curve with 9V curves past it, on the %s with the joint %i LDU before it lies in the curve's last fraction, the wagons moving back by less than an LDU and never forward, and the flatbed not at all",
-  async (engine, earlierLdu) => {
-    const uncoupled = await splitOnCurves(await myRunWithAWideCurve(engine), {
+it.each([0, 1])(
+  "uncouples the user's wagons from behind the user's flatbed where they stand on a third-party wide curve with 9V curves past it, on the layout module with the joint %i LDU before it lies in the curve's last fraction, the wagons moving back by less than an LDU and never forward, and the flatbed not at all",
+  async (earlierLdu) => {
+    const uncoupled = await splitOnCurves(await myRunWithAWideCurve(), {
       ...UNCOUPLE_BEHIND_THE_FRONT,
       spot: { kind: "carried", earlierLdu },
     });
 
-    expect(uncoupled.layoutModule).toBe(layoutModuleOn(engine));
+    expect(uncoupled.layoutModule).toBe("loaded");
 
     expect(uncoupled.coupled).toEqual([`${MY_FLATBED_FILE} + 1`]);
     expect(uncoupled.stoodAt).toEqual(uncoupled.target);
@@ -30070,36 +30220,31 @@ it.each(
   120_000,
 );
 
-it.each(CONSIST_ENGINES)(
-  "uncouples the user's wagons from behind the user's flatbed with their joint in the middle of a 9V curve of the user's own yard, the wagons moving back by less than an LDU and never forward, and the flatbed not at all, with the %s",
-  async (engine) => {
-    const scene = await myYardWith(engine, [await myFlatbedAhead()]);
-    const uncoupled = await splitOnCurves(scene, {
-      ...UNCOUPLE_BEHIND_THE_FRONT,
-      spot: { kind: "mid-curve" },
-    });
-    const { joint } = uncoupled;
+it("uncouples the user's wagons from behind the user's flatbed with their joint in the middle of a 9V curve of the user's own yard, the wagons moving back by less than an LDU and never forward, and the flatbed not at all, with the layout module", async () => {
+  const scene = await myYardWith([await myFlatbedAhead()]);
+  const uncoupled = await splitOnCurves(scene, {
+    ...UNCOUPLE_BEHIND_THE_FRONT,
+    spot: { kind: "mid-curve" },
+  });
+  const { joint } = uncoupled;
 
-    expect(scene.editor.snapshot().engine.layout.state).toBe(layoutModuleOn(engine));
-    expect({
-      stoodAt: uncoupled.stoodAt,
-      onACurve: !Number.isInteger(joint.length),
-      insideIt: joint.forwardLdu < Math.floor(joint.length),
-    }).toEqual({ stoodAt: uncoupled.target, onACurve: true, insideIt: true });
-    expect({ ...uncoupled.done, labels: uncoupled.done.labels.toSorted() }).toEqual({
-      labels: LEFT_BY_THE_UNCOUPLE,
-      refusal: null,
-      undo: "move",
-    });
-    expectMovedBackUnderAnLdu(uncoupled.moves(WAGONS_ONLY), 2);
-    expectStoodStill(uncoupled.moves(THE_FRONT), 1);
-  },
-  120_000,
-);
+  expect(scene.editor.snapshot().engine.layout.state).toBe("loaded");
+  expect({
+    stoodAt: uncoupled.stoodAt,
+    onACurve: !Number.isInteger(joint.length),
+    insideIt: joint.forwardLdu < Math.floor(joint.length),
+  }).toEqual({ stoodAt: uncoupled.target, onACurve: true, insideIt: true });
+  expect({ ...uncoupled.done, labels: uncoupled.done.labels.toSorted() }).toEqual({
+    labels: LEFT_BY_THE_UNCOUPLE,
+    refusal: null,
+    undo: "move",
+  });
+  expectMovedBackUnderAnLdu(uncoupled.moves(WAGONS_ONLY), 2);
+  expectStoodStill(uncoupled.moves(THE_FRONT), 1);
+}, 120_000);
 
 it("names the user's caboose when it's taken out from between the user's flatbed and the user's wagons, in what it says and in the Undo title", async () => {
   const { editor, backend, container } = await myRunWithAWideCurveUnder(
-    "layout module",
     await myCabooseThenFlatbedAhead(),
   );
   const outcomes = container.get(OUTCOMES);
@@ -30181,13 +30326,11 @@ const MY_LONG_9V_RUN = [-1120, -800, -480, -160, 160].map(
 );
 const LONG_RUN_CENTRE_X = -480;
 const AHEAD_OF_THE_CABOOSE_X = -200;
-const COUPLING_ENGINES = ["layout module", "TypeScript volumes"] as const;
-type CouplingEngine = (typeof COUPLING_ENGINES)[number];
 const WAGONS_HELD_X = 100;
 const CABOOSE_FIRST_X = -700;
 const NINE_VOLT_CURVES_STROKE_RADIANS = Math.PI / 2;
 
-async function startCouplingEditor(engine: CouplingEngine) {
+async function startCouplingEditor() {
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -30197,9 +30340,6 @@ async function startCouplingEditor(engine: CouplingEngine) {
           servedConnectors(bound.get(PART_BUNDLE_LOADER)),
         ).declaringOutsideParts([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]),
       );
-    if (engine === "TypeScript volumes") {
-      bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-    }
   });
   const { editor, backend } = started;
   const run = await importUserFile(
@@ -30252,8 +30392,8 @@ function strokeNineVoltCurvesOnFrom(
   strokeTrack(editor, backend, points);
 }
 
-async function coupleAheadPastTheCurvesEnd(engine: CouplingEngine, curvesFollow: boolean) {
-  const { editor, backend, caboose, wagons, yard } = await startCouplingEditor(engine);
+async function coupleAheadPastTheCurvesEnd(curvesFollow: boolean) {
+  const { editor, backend, caboose, wagons, yard } = await startCouplingEditor();
   if (curvesFollow) {
     const curveEnd = editor.dump().trackEnds.find(({ xLdu }) => xLdu > ONE_STRAIGHT_LDU);
     if (!curveEnd) throw new Error("the wide curve has no open end");
@@ -30298,81 +30438,69 @@ async function coupleAheadPastTheCurvesEnd(engine: CouplingEngine, curvesFollow:
   };
 }
 
-it.each(COUPLING_ENGINES)(
-  "couples a user's own wagons in front of a user's own caboose whose tail stands at the very end of a third-party wide curve on a user's own 9V run, the coupled train's head on a whole LDU, with the %s",
-  async (engine) => {
-    const { editor, backend, caboose, wagons, yard } = await startCouplingEditor(engine);
-    const [curveEndX, curveEndZ] = eastmostEnd(editor);
-    await chosen(editor, caboose);
-    editor.rotate(0, 1);
-    placerNow(editor, backend)(caboose, curveEndX, curveEndZ);
-    const seat = standingSeat(yard);
-    if (!seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
-    await chosen(editor, wagons);
-    editor.rotate(0, 1);
-    backend.aim(AHEAD_OF_THE_CABOOSE_X, 0);
-    editor.pointerMove(0, 0);
-    const hover = editor.snapshot().hover;
-    editor.click(0, 0, 0);
-    editor.chooseItem(null);
+it("couples a user's own wagons in front of a user's own caboose whose tail stands at the very end of a third-party wide curve on a user's own 9V run, the coupled train's head on a whole LDU, with the layout module", async () => {
+  const { editor, backend, caboose, wagons, yard } = await startCouplingEditor();
+  const [curveEndX, curveEndZ] = eastmostEnd(editor);
+  await chosen(editor, caboose);
+  editor.rotate(0, 1);
+  placerNow(editor, backend)(caboose, curveEndX, curveEndZ);
+  const seat = standingSeat(yard);
+  if (!seat) throw new Error("my-blue-caboose.mpd isn't standing on the curve");
+  await chosen(editor, wagons);
+  editor.rotate(0, 1);
+  backend.aim(AHEAD_OF_THE_CABOOSE_X, 0);
+  editor.pointerMove(0, 0);
+  const hover = editor.snapshot().hover;
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
 
-    expect({
-      tailAtTheCurveEnd: seat.head.offsetLdu - seat.lengthLdu,
-      couples: hover?.couples ?? null,
-      refusal: hover?.refusal ?? null,
-      trains: editor.snapshot().trains.map((train) => train.label),
-      wholeHead: Number.isInteger(standingSeat(yard)?.head.offsetLdu),
-    }).toEqual({
-      tailAtTheCurveEnd: 0,
-      couples: { end: "front", train: "my-blue-caboose.mpd" },
-      refusal: null,
-      trains: [`${MY_WAGONS_FILE} + 1`],
-      wholeHead: true,
-    });
-  },
-  240_000,
-);
+  expect({
+    tailAtTheCurveEnd: seat.head.offsetLdu - seat.lengthLdu,
+    couples: hover?.couples ?? null,
+    refusal: hover?.refusal ?? null,
+    trains: editor.snapshot().trains.map((train) => train.label),
+    wholeHead: Number.isInteger(standingSeat(yard)?.head.offsetLdu),
+  }).toEqual({
+    tailAtTheCurveEnd: 0,
+    couples: { end: "front", train: "my-blue-caboose.mpd" },
+    refusal: null,
+    trains: [`${MY_WAGONS_FILE} + 1`],
+    wholeHead: true,
+  });
+}, 240_000);
 
-it.each(COUPLING_ENGINES)(
-  "couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that ends the user's line, flooring the head onto the curve and moving the caboose less than an LDU, with the %s",
-  async (engine) => {
-    const { reached, cabooseShift, ...coupled } = await coupleAheadPastTheCurvesEnd(engine, false);
+it("couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that ends the user's line, flooring the head onto the curve and moving the caboose less than an LDU, with the layout module", async () => {
+  const { reached, cabooseShift, ...coupled } = await coupleAheadPastTheCurvesEnd(false);
 
-    expect(coupled).toEqual({
-      laid: [WIDE_CURVE],
-      successor: NO_EDGE,
-      couples: { end: "front", train: "my-blue-caboose.mpd" },
-      refusal: null,
-      trains: [`${MY_WAGONS_FILE} + 1`],
-      head: { edge: reached.edge, offsetLdu: Math.floor(reached.at) },
-    });
-    expect(cabooseShift).toBeLessThan(1);
-  },
-  240_000,
-);
+  expect(coupled).toEqual({
+    laid: [WIDE_CURVE],
+    successor: NO_EDGE,
+    couples: { end: "front", train: "my-blue-caboose.mpd" },
+    refusal: null,
+    trains: [`${MY_WAGONS_FILE} + 1`],
+    head: { edge: reached.edge, offsetLdu: Math.floor(reached.at) },
+  });
+  expect(cabooseShift).toBeLessThan(1);
+}, 240_000);
 
-it.each(COUPLING_ENGINES)(
-  "couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that 9V curves follow, carrying the head to the start of the next curve and moving the caboose less than an LDU, with the %s",
-  async (engine) => {
-    const {
-      reached: _reached,
-      successor,
-      cabooseShift,
-      ...coupled
-    } = await coupleAheadPastTheCurvesEnd(engine, true);
+it("couples a user's own wagons in front of a user's own caboose where the coupled head's next whole LDU lies past the end of a third-party wide curve that 9V curves follow, carrying the head to the start of the next curve and moving the caboose less than an LDU, with the layout module", async () => {
+  const {
+    reached: _reached,
+    successor,
+    cabooseShift,
+    ...coupled
+  } = await coupleAheadPastTheCurvesEnd(true);
 
-    expect(successor).not.toBe(NO_EDGE);
-    expect(coupled).toEqual({
-      laid: [WIDE_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE],
-      couples: { end: "front", train: "my-blue-caboose.mpd" },
-      refusal: null,
-      trains: [`${MY_WAGONS_FILE} + 1`],
-      head: { edge: successor, offsetLdu: 0 },
-    });
-    expect(cabooseShift).toBeLessThan(1);
-  },
-  240_000,
-);
+  expect(successor).not.toBe(NO_EDGE);
+  expect(coupled).toEqual({
+    laid: [WIDE_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE, NINE_VOLT_CURVE],
+    couples: { end: "front", train: "my-blue-caboose.mpd" },
+    refusal: null,
+    trains: [`${MY_WAGONS_FILE} + 1`],
+    head: { edge: successor, offsetLdu: 0 },
+  });
+  expect(cabooseShift).toBeLessThan(1);
+}, 240_000);
 
 const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
@@ -35619,37 +35747,6 @@ it("frees the guideway and says the trains weren't checked when the layout modul
   });
 }, 180_000);
 
-it("says under Plan rules that trains weren't checked against the models when the layout engine isn't loaded", async () => {
-  const { editor, backend, catalog, container } = await clearanceEditor(null);
-  const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [-40 * STUD, 0], [40 * STUD, 0]);
-  editor.chooseItem(null);
-  const before = plans.issues(planId).filter((issue) => issue.rule === "trainClearance");
-  await loadCatalogItem(catalog, CABOOSE);
-  await placer(editor, backend)(CABOOSE, -8 * STUD, 0);
-  editor.chooseItem(null);
-  await vi.waitFor(() => expect(editor.snapshot().trainClearance.gap).not.toBeNull(), {
-    timeout: 60_000,
-  });
-
-  expect(before).toEqual([]);
-  expect(editor.snapshot().trainClearance.state).toBe("noEngine");
-  expect(
-    plans
-      .issues(planId)
-      .filter((issue) => issue.rule === "trainClearance")
-      .map((issue) => [issue.severity, issue.placements, issue.message]),
-  ).toEqual([
-    [
-      "warning",
-      [],
-      "Trains weren't checked against the models: the layout engine didn't load in this browser",
-    ],
-  ]);
-}, 180_000);
-
 const MY_PIER = `0 My viaduct pier
 0 Name: my-viaduct-pier.ldr
 0 Author: A Builder
@@ -39812,6 +39909,17 @@ const PLATFORM_ON_THE_OUTER_STUDS: Ground = [80, 80];
 const UNCHANGED_LAID_MOVES = 8;
 const UTF8 = new TextDecoder();
 
+async function withManifestNotJson(world: Uint8Array): Promise<Uint8Array> {
+  const files = await readZip(world);
+  if (!files.ok) throw new Error("the exported world isn't a readable archive");
+  return writeStoredZip(
+    [...files.value].map(([name, bytes]) => ({
+      name,
+      bytes: name === "manifest.json" ? new TextEncoder().encode("Milk 2L\nEggs\n") : bytes,
+    })),
+  );
+}
+
 async function liftedOnePlate(world: Uint8Array, ref: string): Promise<Uint8Array> {
   const files = await readZip(world);
   if (!files.ok) throw new Error("the exported world isn't a readable archive");
@@ -40314,59 +40422,6 @@ it("holds the middle of three straights in a row, a user's own 9V straight and t
   });
 }, 300_000);
 
-const KERNEL_PARITY_BASEPLATES = [
-  [320, 320],
-  [960, 320],
-  [320, 960],
-  [960, 960],
-] as const;
-const ON_BASEPLATES = [
-  [320, 320],
-  [330, 350],
-  [640, 640],
-  [700, 590],
-  [960, 330],
-  [1010, 990],
-  [250, 900],
-  [600, 1000],
-] as const;
-
-interface ParityStep {
-  readonly item: string;
-  readonly turns: number;
-  readonly cursors: ReadonlyArray<readonly [number, number]>;
-  readonly clicks: ReadonlySet<number>;
-}
-
-const KERNEL_PARITY_STEPS: ReadonlyArray<ParityStep> = [
-  { item: SET, turns: 0, cursors: ON_BASEPLATES, clicks: new Set([1, 4]) },
-  {
-    item: PLAIN_MODULE,
-    turns: 0,
-    cursors: [[1600, 320], [1610, 330], [1600, 960], ...ON_BASEPLATES],
-    clicks: new Set([0, 2]),
-  },
-  {
-    item: SET,
-    turns: 1,
-    cursors: [
-      [1600, 320],
-      [1620, 340],
-      [1590, 950],
-    ],
-    clicks: new Set([0]),
-  },
-  { item: RECESSED_ROAD_PLATE, turns: 2, cursors: ON_BASEPLATES, clicks: new Set([5]) },
-  {
-    item: BASEPLATE,
-    turns: 1,
-    cursors: [[1600, 960], [2240, 320], ...ON_BASEPLATES],
-    clicks: new Set([1]),
-  },
-];
-const KERNEL_PARITY_MIN_MATE_CALLS = 50;
-const KERNEL_PARITY_MIN_PLACEMENTS = 9;
-
 function layoutSettled(editor: IEditor): Promise<void> {
   return new Promise((resolve) => {
     const check = (): void => {
@@ -40378,138 +40433,6 @@ function layoutSettled(editor: IEditor): Promise<void> {
     check();
   });
 }
-
-async function shippedLayoutKernel(): Promise<LayoutKernel> {
-  return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-}
-
-async function latticeSession(
-  kernel: LayoutKernel,
-  finders: FinderEngine,
-  arrivesAfterBaseplates = false,
-) {
-  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  const arrival = Promise.withResolvers<LayoutKernel>();
-  try {
-    const { editor, backend, frame, catalog, container } = await startEditor(
-      [PLAIN_MODULE_MODEL, PLACEABLE_SET],
-      new BundleDirectoryFetcher(),
-      [],
-      (bound) => {
-        bound.rebind(ENGINE_MODULE_SOURCES).toConstantValue(NO_ENGINE_MODULES);
-        bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: () => arrival.promise });
-      },
-    );
-    const studs = container.get(LATTICE_STUD_FINDER);
-    const sparse = container.get(SPARSE_CONNECTOR_FINDER);
-    const bodies = container.get(BODY_INDEX);
-    if (finders === "typescript") {
-      studs.withoutKernel();
-      sparse.withoutKernel();
-      bodies.withoutKernel();
-    }
-    if (!arrivesAfterBaseplates) {
-      arrival.resolve(kernel);
-      await layoutSettled(editor);
-    }
-    await loadCatalogItem(catalog, PLAIN_MODULE);
-    await loadCatalogItem(catalog, SET);
-    const finderCalls = {
-      insert: vi.spyOn(studs, "insert"),
-      remove: vi.spyOn(studs, "remove"),
-      count: vi.spyOn(studs, "count"),
-      mates: vi.spyOn(studs, "mates"),
-      proposeOnLattice: vi.spyOn(studs, "proposeOnLattice"),
-      sparseCount: vi.spyOn(sparse, "count"),
-      sparseMates: vi.spyOn(sparse, "mates"),
-      sparsePropose: vi.spyOn(sparse, "propose"),
-      sparseProposeOnLattice: vi.spyOn(sparse, "proposeOnLattice"),
-      sparseJoinsPart: vi.spyOn(sparse, "joinsPart"),
-    };
-    const place = settledPlacer(editor, backend);
-    const placed = [];
-    for (const [x, z] of KERNEL_PARITY_BASEPLATES) placed.push(await place(BASEPLATE, x, z));
-    const installer = container.get(LAYOUT_KERNEL_INSTALLER);
-    const engineAtBaseplates = [installer.lattice, installer.sparse, installer.volumes];
-    arrival.resolve(kernel);
-    await layoutSettled(editor);
-    const hovers = [];
-    for (const { item, turns, cursors, clicks } of KERNEL_PARITY_STEPS) {
-      await chosen(editor, item);
-      for (let turn = 0; turn < turns; turn++) editor.rotate(0);
-      for (const [k, [x, z]] of cursors.entries()) {
-        backend.aim(x, z);
-        editor.pointerMove(0, 0);
-        const hover = await settledHover(editor, frame);
-        hovers.push({ item, hover, snap: editor.snapshot().snap?.state ?? null });
-        if (clicks.has(k)) {
-          editor.click(0, 0, 0);
-          await queueSettled(editor);
-        }
-      }
-    }
-    editor.undo(0);
-    editor.undo(0);
-    editor.redo(0);
-    return {
-      engineAtBaseplates,
-      lattice: container.get(LAYOUT_KERNEL_INSTALLER).lattice,
-      sparse: container.get(LAYOUT_KERNEL_INSTALLER).sparse,
-      volumes: container.get(LAYOUT_KERNEL_INSTALLER).volumes,
-      placed,
-      hovers,
-      placements: editor.dump().placements,
-      finderCalls: Object.fromEntries(
-        Object.entries(finderCalls).map(([name, spy]) => [name, spy.mock.calls.length]),
-      ),
-    };
-  } finally {
-    clock.mockRestore();
-  }
-}
-
-describe("the editor on the brick-layout stud lattice and sparse finder", () => {
-  it("offers, places, undoes and calls both finders exactly as on the TypeScript finders, for a set, a user's own module file, a road plate and baseplates", async () => {
-    const oracle = await latticeSession(await shippedLayoutKernel(), "typescript");
-    const kernel = await latticeSession(await shippedLayoutKernel(), "rust");
-    expect([oracle.lattice, kernel.lattice]).toEqual(["typescript", "rust"]);
-    expect([oracle.sparse, kernel.sparse]).toEqual(["typescript", "rust"]);
-    expect([oracle.volumes, kernel.volumes]).toEqual(["typescript", "rust"]);
-    expect(kernel.placed).toEqual(oracle.placed);
-    expect(kernel.hovers).toEqual(oracle.hovers);
-    expect(kernel.placements).toEqual(oracle.placements);
-    expect(kernel.finderCalls).toEqual(oracle.finderCalls);
-    expect(oracle.finderCalls["mates"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
-    expect(oracle.finderCalls["sparseCount"]).toBeGreaterThan(KERNEL_PARITY_MIN_MATE_CALLS);
-    expect(oracle.placements.x.length).toBeGreaterThanOrEqual(KERNEL_PARITY_MIN_PLACEMENTS);
-  }, 600_000);
-
-  it("switches both finders to the brick-layout module when it arrives after baseplates are placed, and offers, places and calls them as on the TypeScript finders from then on", async () => {
-    const oracle = await latticeSession(await shippedLayoutKernel(), "typescript", true);
-    const late = await latticeSession(await shippedLayoutKernel(), "rust", true);
-    expect([
-      oracle.lattice,
-      oracle.sparse,
-      oracle.volumes,
-      late.engineAtBaseplates,
-      late.lattice,
-      late.sparse,
-      late.volumes,
-    ]).toEqual([
-      "typescript",
-      "typescript",
-      "typescript",
-      ["typescript", "typescript", "typescript"],
-      "rust",
-      "rust",
-      "rust",
-    ]);
-    expect(late.placed).toEqual(oracle.placed);
-    expect(late.hovers).toEqual(oracle.hovers);
-    expect(late.placements).toEqual(oracle.placements);
-    expect(late.finderCalls).toEqual(oracle.finderCalls);
-  }, 600_000);
-});
 
 const TILED_PLATFORM = [
   "1 71 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",

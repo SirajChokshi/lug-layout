@@ -9,7 +9,6 @@ import {
   ZETA16_ORDER,
 } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -20,6 +19,7 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -89,7 +89,7 @@ it.each(USERS_MODELS)(
       ...mainThreadModules({
         bundleBaseUrl: "unused",
         disclaimer: "unused",
-        engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+        engine: await layoutEngine(),
       }),
     );
     container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

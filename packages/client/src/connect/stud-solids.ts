@@ -3,16 +3,12 @@ import {
   ALL_COORDINATES,
   AXIS_FREE,
   AXIS_POS_Y,
-  CELL_BOX_INTS,
   GENDER_MALE,
-  HEIGHT_BOX_INTS,
   IdentifiedPoint,
   TRANSFORM_FLOATS,
   axisDimension,
   identifyDirection,
   identifyPoint,
-  type CellParts,
-  type CellVolumes,
   type ConnectorTable,
   type ModelConnectors,
   type PartInstances,
@@ -31,7 +27,6 @@ const ROW = 4;
 const TRANSLATION = 3;
 const CORNERS = 8;
 const NO_CONNECTOR = -1;
-const NO_ENTRY = -1;
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
@@ -178,14 +173,6 @@ function exposes(model: ModelConnectors, at: number, instance: number, connector
   return at < model.count && model.instance[at] === instance && model.connector[at] === connector;
 }
 
-function firstCell(lo: number): number {
-  return Math.floor(lo / STUD_SIXTEENTHS);
-}
-
-function endCell(hi: number): number {
-  return Math.ceil(hi / STUD_SIXTEENTHS);
-}
-
 class StudList {
   readonly instance: number[] = [];
   readonly solid: number[] = [];
@@ -205,118 +192,6 @@ class StudList {
   }
 }
 
-class CellMembers {
-  readonly stud: number[] = [];
-  readonly cellBox: number[] = [];
-  readonly heightBox: number[] = [];
-}
-
-class ReachIndex {
-  private readonly cellX: number[] = [];
-  private readonly cellZ: number[] = [];
-  private readonly bottom: number[] = [];
-  private readonly top: number[] = [];
-  private readonly members: CellMembers[] = [];
-  private readonly entryOfCell = new Map<number, Map<number, number>>();
-
-  constructor(solid: Int32Array, count: number) {
-    for (let s = 0; s < count; s++) this.cover(solid, s);
-  }
-
-  private cover(solid: Int32Array, stud: number): void {
-    const b = stud * SOLID_FLOATS;
-    const x0 = solid[b + X] ?? 0;
-    const z0 = solid[b + Z] ?? 0;
-    const x1 = solid[b + MAX + X] ?? 0;
-    const z1 = solid[b + MAX + Z] ?? 0;
-    const bottom = solid[b + Y] ?? 0;
-    const top = solid[b + MAX + Y] ?? 0;
-    const lo = Math.floor(bottom / SIXTEENTHS_PER_LDU);
-    const hi = Math.ceil(top / SIXTEENTHS_PER_LDU);
-    const toX = endCell(x1);
-    const toZ = endCell(z1);
-    for (let z = firstCell(z0); z < toZ; z++) {
-      for (let x = firstCell(x0); x < toX; x++) {
-        const entry = this.entry(x, z, lo, hi);
-        this.bottom[entry] = Math.min(this.bottom[entry] ?? lo, lo);
-        this.top[entry] = Math.max(this.top[entry] ?? hi, hi);
-        const members = this.members[entry];
-        if (!members) continue;
-        members.stud.push(stud);
-        members.cellBox.push(
-          Math.max(x0 - x * STUD_SIXTEENTHS, 0),
-          Math.max(z0 - z * STUD_SIXTEENTHS, 0),
-          Math.min(x1 - x * STUD_SIXTEENTHS, STUD_SIXTEENTHS),
-          Math.min(z1 - z * STUD_SIXTEENTHS, STUD_SIXTEENTHS),
-        );
-        members.heightBox.push(bottom, top);
-      }
-    }
-  }
-
-  private entry(x: number, z: number, lo: number, hi: number): number {
-    let row = this.entryOfCell.get(z);
-    if (!row) {
-      row = new Map<number, number>();
-      this.entryOfCell.set(z, row);
-    }
-    const known = row.get(x) ?? NO_ENTRY;
-    if (known !== NO_ENTRY) return known;
-    const entry = this.members.length;
-    row.set(x, entry);
-    this.cellX.push(x);
-    this.cellZ.push(z);
-    this.bottom.push(lo);
-    this.top.push(hi);
-    this.members.push(new CellMembers());
-    return entry;
-  }
-
-  frozen(): StudCells {
-    const entries = this.members.length;
-    const start = new Int32Array(entries + 1);
-    for (let e = 0; e < entries; e++) {
-      start[e + 1] = (start[e] ?? 0) + (this.members[e]?.stud.length ?? 0);
-    }
-    const total = start[entries] ?? 0;
-    const stud = new Int32Array(total);
-    const cellBox = new Int16Array(total * CELL_BOX_INTS);
-    const heightBox = new Int32Array(total * HEIGHT_BOX_INTS);
-    for (let e = 0; e < entries; e++) {
-      const members = this.members[e];
-      if (!members) continue;
-      const at = start[e] ?? 0;
-      stud.set(members.stud, at);
-      cellBox.set(members.cellBox, at * CELL_BOX_INTS);
-      heightBox.set(members.heightBox, at * HEIGHT_BOX_INTS);
-    }
-    return new StudCells(
-      entries,
-      Int32Array.from(this.cellX),
-      Int32Array.from(this.cellZ),
-      Int32Array.from(this.bottom),
-      Int32Array.from(this.top),
-      Int32Array.from({ length: entries }, (_, e) => e),
-      { start, instance: stud, cellBox, heightBox },
-    );
-  }
-}
-
-export class StudCells implements CellVolumes {
-  readonly turn = 0;
-  readonly sixteenthsUp = 0;
-
-  constructor(
-    readonly count: number,
-    readonly cellX: Int32Array,
-    readonly cellZ: Int32Array,
-    readonly bottomLdu: Int32Array,
-    readonly topLdu: Int32Array,
-    readonly partsAt: Int32Array,
-    readonly parts: CellParts,
-  ) {}
-}
-
 export class StudSolids {
   private connectorLines: ConnectorLines | null = null;
 
@@ -328,7 +203,6 @@ export class StudSolids {
     readonly axis: Int8Array,
     readonly lineStart: Int32Array,
     readonly lineConnector: Int32Array,
-    readonly cells: StudCells,
   ) {}
 
   get lines(): ConnectorLines {
@@ -381,16 +255,14 @@ export class StudSolids {
   }
 
   private static indexed(model: ModelConnectors, list: StudList): StudSolids {
-    const solid = Int32Array.from(list.solid);
     return new StudSolids(
       model,
       list.count,
       Int32Array.from(list.instance),
-      solid,
+      Int32Array.from(list.solid),
       Int8Array.from(list.axis),
       Int32Array.from(list.lineStart),
       Int32Array.from(list.lineConnector),
-      new ReachIndex(solid, list.count).frozen(),
     );
   }
 }

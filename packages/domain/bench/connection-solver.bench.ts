@@ -22,8 +22,9 @@ import {
   SOURCE_SHADOW,
   STATUS_VERIFIED,
 } from "../src/connect/connector-table.ts";
-import { LatticeStudFinder } from "../src/connect/lattice-stud-finder.ts";
-import { SparseConnectorFinder } from "../src/connect/sparse-connector-finder.ts";
+import { KernelLatticeStudFinder } from "../src/connect/kernel-lattice-stud-finder.ts";
+import { KernelSparseConnectorFinder } from "../src/connect/kernel-sparse-connector-finder.ts";
+import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
 import { TrackEndFinder } from "../src/connect/track-end-finder.ts";
 import { TrackNetwork } from "../src/track/track-network.ts";
 import { MateReport } from "../src/connect/mate-report.ts";
@@ -465,9 +466,10 @@ async function timed(calls: number, warmup: number, run: (k: number) => void): P
   };
 }
 
+const kernel = freshLayoutKernel();
 const solver = new ConnectionSolver([
-  new LatticeStudFinder(mating),
-  new SparseConnectorFinder(mating),
+  new KernelLatticeStudFinder(kernel, mating),
+  new KernelSparseConnectorFinder(kernel, mating),
   new TrackEndFinder(new TrackNetwork()),
 ]);
 const plate = one(baseplate());
@@ -614,8 +616,8 @@ rows.push(
 );
 
 const street = new ConnectionSolver([
-  new LatticeStudFinder(mating),
-  new SparseConnectorFinder(mating),
+  new KernelLatticeStudFinder(kernel, mating),
+  new KernelSparseConnectorFinder(kernel, mating),
   new TrackEndFinder(new TrackNetwork()),
 ]);
 const neighbour = one(modular());
@@ -652,8 +654,8 @@ rows.push(
 );
 
 const yard = new ConnectionSolver([
-  new LatticeStudFinder(mating),
-  new SparseConnectorFinder(mating),
+  new KernelLatticeStudFinder(kernel, mating),
+  new KernelSparseConnectorFinder(kernel, mating),
   new TrackEndFinder(new TrackNetwork()),
 ]);
 const clipWall = one(

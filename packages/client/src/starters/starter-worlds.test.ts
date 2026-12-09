@@ -66,7 +66,7 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -81,6 +81,7 @@ import {
 } from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 import { copiedChunk } from "../edit/copied-chunk.test-support.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -388,7 +389,13 @@ async function startEditor(
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      engine: await layoutEngine(),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const shipped = container.get(PART_BUNDLE_LOADER);
   const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
@@ -413,6 +420,7 @@ async function startEditor(
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  await container.get(HOLE_PINS).start();
   return { container, editor, backend, repository, starters };
 }
 

@@ -62,9 +62,9 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
     this.kernel.latticeInsert(this.finder, owner, this.keyOf(model), pose);
   }
 
-  remove(_model: ModelConnectors, pose: LatticePose, owner: number): void {
+  remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    this.kernel.latticeRemove(this.finder, owner);
+    this.kernel.latticeRemove(this.finder, owner, this.keyOf(model), pose);
   }
 
   withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {

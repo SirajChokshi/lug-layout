@@ -20,6 +20,7 @@ pub const NOT_IN_CELL: i32 = -30;
 pub const BAD_TABLE: i32 = -31;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
+pub const PLACED_ELSEWHERE: i32 = -34;
 pub const CLASS_OUT_OF_RANGE: i32 = -35;
 
 const CONNECTOR_WORDS: usize = 6;
@@ -74,6 +75,7 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     let (code, a, b) = match error {
         StudLatticeError::UnknownPart(part) => (UNKNOWN_PART, part.0 as u32, (part.0 >> 32) as u32),
         StudLatticeError::UnknownPlacement(placement) => (UNKNOWN_PLACEMENT, placement.0, 0),
+        StudLatticeError::PlacedElsewhere(placement) => (PLACED_ELSEWHERE, placement.0, 0),
         StudLatticeError::PlacedTwice(placement) => (PLACED_TWICE, placement.0, 0),
         StudLatticeError::ProvenanceOutOfRange(provenance) => {
             (PROVENANCE_OUT_OF_RANGE, u32::from(provenance), 0)
@@ -269,10 +271,13 @@ impl State {
         }
     }
 
-    pub fn lattice_remove(&mut self, handle: u32, placement: u32) -> i32 {
+    pub fn lattice_remove(&mut self, handle: u32, placement: u32, at: Option<At>) -> i32 {
+        let Some(at) = at else {
+            return BAD_POSE;
+        };
         match self.lattices.finder_mut(handle) {
             None => UNKNOWN_FINDER,
-            Some(finder) => match finder.remove(PlacementId(placement)) {
+            Some(finder) => match finder.remove(PlacementId(placement), at.part, at.pose) {
                 Ok(()) => 0,
                 Err(error) => report(&mut self.out, error),
             },
