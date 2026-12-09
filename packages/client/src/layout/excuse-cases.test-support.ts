@@ -339,6 +339,10 @@ class DualBodyIndex implements IBodyIndex {
     return this.oracle.restingOn(held, moving);
   }
 
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
+    return this.oracle.restingOnInto(held, moving, out);
+  }
+
   standsOnTable(
     held: HeldCells,
     standing: number,

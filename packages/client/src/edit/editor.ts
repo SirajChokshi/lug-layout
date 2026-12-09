@@ -11,6 +11,7 @@ import {
   type ILinkProgress,
   type IPartBundleLoader,
   type ModelCells,
+  type PartAsset,
   type PartModelLattice,
 } from "@brr/catalog";
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
@@ -434,6 +435,8 @@ import {
   PlacedChunks,
   posedBox,
   posedBoxInto,
+  writePosedWorldBox,
+  type MutableWorldBox,
   posedSeatsStudAt,
   writePosedPartBoxes,
   NO_PART_HIT,
@@ -443,6 +446,7 @@ import {
   type StudTotals,
   type ViewUpdate,
 } from "./placed-chunks.ts";
+import { HeldSupport, LiftedModels } from "./lift-scratch.ts";
 import {
   childKey,
   keptChildren,
@@ -494,7 +498,6 @@ import {
   REACHES,
   obstaclesOver,
   seatsPending,
-  supportModelAt,
   withVacated,
   type SupportModel,
   type TrackPartsOf,
@@ -2224,12 +2227,74 @@ const NO_LEFT_JOINS: ReadonlyArray<LeftJoinView> = [];
 const TRACK_KEPT: SupportAfter = { kind: "kept" };
 
 type LiftUnder =
-  | { readonly kind: "lifts"; readonly lifted: ReadonlyMap<number, PlacedModel> }
+  | { readonly kind: "lifts"; readonly lifted: LiftedModels }
   | { readonly kind: "withheld"; readonly reason: Reason }
   | { readonly kind: "none" };
 
 const NO_LIFT: LiftUnder = { kind: "none" };
 const NO_SEARCH_IDS: ReadonlySet<number> = new Set();
+
+class LiftUnderScratch {
+  readonly lifted = new LiftedModels();
+  readonly lifts: LiftUnder = { kind: "lifts", lifted: this.lifted };
+}
+
+class LiftOffered implements LiftOffer {
+  pose: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  lifts: ReadonlyArray<PlacedModelView> = [];
+  withheld: Reason | null = null;
+}
+
+interface OwnerSource {
+  ownerAt(index: number): number;
+}
+
+class OwnerList implements OwnerSource {
+  readonly list: number[] = [];
+
+  ownerAt(index: number): number {
+    return this.list[index] ?? -1;
+  }
+}
+
+class KeptPlacedView {
+  constructor(
+    readonly handle: PlacementHandle,
+    readonly view: PlacedModelView,
+  ) {}
+}
+
+class PlacedViewList {
+  private last: ReadonlyArray<PlacedModelView> = [];
+
+  of(
+    owners: OwnerSource,
+    count: number,
+    viewOf: (owner: number) => PlacedModelView | null,
+  ): ReadonlyArray<PlacedModelView> {
+    let shown = 0;
+    let same = true;
+    for (let i = 0; i < count; i++) {
+      const view = viewOf(owners.ownerAt(i));
+      if (view === null) continue;
+      if (this.last[shown] !== view) same = false;
+      shown++;
+    }
+    if (same && shown === this.last.length) return this.last;
+    const views: PlacedModelView[] = [];
+    for (let i = 0; i < count; i++) {
+      const view = viewOf(owners.ownerAt(i));
+      if (view !== null) views.push(view);
+    }
+    this.last = views;
+    return views;
+  }
+}
+
+function foundBefore(found: ReadonlyArray<number>, count: number, value: number): boolean {
+  for (let i = 0; i < count; i++) if (found[i] === value) return true;
+  return false;
+}
 
 type SeatsAfter =
   | { readonly kind: "kept" }
@@ -2411,10 +2476,14 @@ function poseOf(model: PlacedModel): TaggedPose {
   };
 }
 
+const PART_TOPS = new Float64Array(2);
+const BASE_TOP = 0;
+const HIGHEST_TOP = 1;
+
 function partTopsLdu({
   partBoxes: boxes,
   restDipLdu,
-}: Pick<Placeable, "partBoxes" | "restDipLdu">): readonly [number, number] {
+}: Pick<Placeable, "partBoxes" | "restDipLdu">): Float64Array {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
   for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
@@ -2422,7 +2491,9 @@ function partTopsLdu({
     lowest = Math.min(lowest, top);
     highest = Math.max(highest, top);
   }
-  return [restPlaneLdu(restDipLdu, lowest), restPlaneLdu(restDipLdu, highest)];
+  PART_TOPS[BASE_TOP] = restPlaneLdu(restDipLdu, lowest);
+  PART_TOPS[HIGHEST_TOP] = restPlaneLdu(restDipLdu, highest);
+  return PART_TOPS;
 }
 
 function restsOnTopOf(parts: Float64Array, b: number, under: Float64Array): boolean {
@@ -2451,7 +2522,7 @@ function lowestPartBottomLdu({
 }
 
 function topOfLdu(model: PlacedModel): number {
-  const [, highest] = partTopsLdu(model.placeable);
+  const highest = partTopsLdu(model.placeable)[HIGHEST_TOP] ?? 0;
   return model.handle.yPlates * PLATE_LDU + highest;
 }
 
@@ -3550,13 +3621,51 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pierGround = new PierGround({
     touching: (box, out) => this.placed.touching(box, out),
   });
-  private liftPlateBoxes = new Float64Array(0);
-  private liftPartBoxes = new Float64Array(0);
+  private readonly liftSupportModels: SupportModel[] = [];
+  private readonly liftPlateBoxes = new Map<number, Float64Array>();
+  private readonly liftPartBoxes = new Map<number, Float64Array>();
   private readonly liftCover = new LiftCover();
   private readonly flatCover = new LiftCover();
   private readonly liftNearby: PlacedModel[] = [];
+  private liftNearbyCount = 0;
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
+  private readonly liftPieces: number[] = [];
+  private readonly cursorLift = new LiftUnderScratch();
+  private readonly stepLift = new LiftUnderScratch();
+  private readonly liftStrandIds = new LiftedModels();
+  private readonly liftStepPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private readonly liftQueryBox: MutableWorldBox = {
+    minX: 0,
+    minY: 0,
+    minZ: 0,
+    maxX: 0,
+    maxY: 0,
+    maxZ: 0,
+  };
+  private readonly liftOffered = new LiftOffered();
+  private readonly liftViews = new PlacedViewList();
+  private readonly restingViews = new PlacedViewList();
+  private readonly restingOwners = new OwnerList();
+  private liftHeldSupport: HeldSupport | null = null;
+  private liftChecked: Connected | null = null;
+  private liftCheckedAt: LatticePose | null = null;
+  private liftPlanModel: PlacedModel | null = null;
+  private readonly placedViews = new Map<number, KeptPlacedView>();
+  private readonly checkLiftedPose = (): void => {
+    const connected = this.liftChecked;
+    const pose = this.liftCheckedAt;
+    if (!connected || !pose) return;
+    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice);
+  };
+  private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
+    this.liftPlanModel?.meetsInPlan(box) ?? false;
+  private readonly restsOnTable = (other: number): boolean => {
+    const model = this.searchModels.get(other);
+    return model === undefined || lowestOnTable(model.placeable, model.handle.yPlates);
+  };
+  private readonly viewOfPlaced = (owner: number): PlacedModelView | null =>
+    this.placedViewOf(owner);
   private readonly memberMates = new MateReport();
   private cursorAimX = 0;
   private cursorAimZ = 0;
@@ -3569,8 +3678,6 @@ export class Editor implements IEditor, IEditedWorld {
   private leftHeld: HeldGroup | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
-  private readonly liftModels = new Set<PlacedModel>();
-  private readonly liftModelList: PlacedModel[] = [];
   private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
   private readonly strandIds = new Set<number>();
   private readonly refusalIds = new Set<number>();
@@ -3579,7 +3686,7 @@ export class Editor implements IEditor, IEditedWorld {
   private refusalEdit: GroupEdit | null = null;
   private refusalTargets: GroupTargets | null = null;
   private readonly groupLifted = new Set<PlacedModel>();
-  private readonly groupLiftUnder = new Map<number, PlacedModel>();
+  private readonly groupLiftUnder = new LiftUnderScratch();
   private readonly groupLiftExempt = new Set<PlacedModel>();
   private solidBoxes = new Float64Array(0);
   private solidRects = new Float64Array(0);
@@ -3985,6 +4092,10 @@ export class Editor implements IEditor, IEditedWorld {
     private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {
     this.frameSnap = new FrameSnap(mating);
+    this.trackWorld.setTrackOwners(
+      (model) => this.searchIds.get(model.id),
+      () => this.search.settleWithdrawn(),
+    );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
@@ -7193,12 +7304,10 @@ export class Editor implements IEditor, IEditedWorld {
         mateCounts(report, this.shapes, this.studShapes, placedView, held, seats),
       bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
       refusalHit: (overlap) => this.refusalHit(overlap),
+      liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       heldPoseWaits: () => this.heldShapesWait,
-      restsOn: (connected, pose) =>
-        this.search
-          .restingOn(connected.volumes, pose, null)
-          .flatMap((owner) => this.placedViewOf(owner) ?? []),
+      restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose) => this.carriedTrackJoins(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
@@ -7274,7 +7383,7 @@ export class Editor implements IEditor, IEditedWorld {
     return (
       this.layers.activeLayerReason() ??
       this.heldTrackReason(placeable, pose, lifted) ??
-      this.roadOverlap(placeable, this.roadsWithout(lifted), pose)?.reason ??
+      this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
       this.standingTrainCut(placeable, pose)
     );
   }
@@ -7285,14 +7394,16 @@ export class Editor implements IEditor, IEditedWorld {
     window: PlacementWindow,
     pose: LatticePose,
   ): LiftOffer {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
+    const tops = partTopsLdu(placeable);
+    const baseTopLdu = tops[BASE_TOP] ?? 0;
+    const topLdu = tops[HIGHEST_TOP] ?? 0;
     if (window.cells === 0 || topLdu <= baseTopLdu) {
-      return this.offerOf(pose, this.liftUnder(placeable, connected, pose));
+      return this.offerOf(pose, this.liftUnder(placeable, connected, pose, this.cursorLift));
     }
     this.measureLiftCover(placeable, connected, pose, window.radiusLdu, baseTopLdu);
     let cursorLift: LiftUnder | undefined;
     if (this.mayLiftCleanly(0, 0)) {
-      cursorLift = this.liftUnder(placeable, connected, pose);
+      cursorLift = this.liftUnder(placeable, connected, pose, this.cursorLift);
       if (cursorLift.kind === "lifts" && this.liftCovered(cursorLift.lifted, 0, 0)) {
         return this.offerOf(pose, cursorLift);
       }
@@ -7304,35 +7415,40 @@ export class Editor implements IEditor, IEditedWorld {
       const dz = (step % across) - window.cells;
       const dx = (Math.floor(step / across) % across) - window.cells;
       if (!this.mayLiftCleanly(dx, dz)) continue;
-      const at = {
-        x: pose.x + dx * STUD_LDU,
-        z: pose.z + dz * STUD_LDU,
-        yPlates: pose.yPlates,
-        rot: pose.rot,
-      };
-      const clean = this.liftUnder(placeable, connected, at);
+      const at = this.liftStepPose;
+      at.x = pose.x + dx * STUD_LDU;
+      at.z = pose.z + dz * STUD_LDU;
+      at.yPlates = pose.yPlates;
+      at.rot = pose.rot;
+      const clean = this.liftUnder(placeable, connected, at, this.stepLift);
       if (clean.kind === "lifts" && this.liftCovered(clean.lifted, dx, dz)) {
         return this.offerOf(at, clean);
       }
     }
     return this.offerOf(
       pose,
-      cursorLift === undefined ? this.liftUnder(placeable, connected, pose) : cursorLift,
+      cursorLift === undefined
+        ? this.liftUnder(placeable, connected, pose, this.cursorLift)
+        : cursorLift,
     );
   }
 
   private offerOf(pose: LatticePose, lift: LiftUnder): LiftOffer {
+    const offer = this.liftOffered;
+    offer.pose = pose;
     switch (lift.kind) {
       case "lifts":
-        return {
-          pose,
-          lifts: [...lift.lifted.keys()].flatMap((owner) => this.placedViewOf(owner) ?? []),
-          withheld: null,
-        };
+        offer.lifts = this.liftViews.of(lift.lifted, lift.lifted.size, this.viewOfPlaced);
+        offer.withheld = null;
+        return offer;
       case "withheld":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: lift.reason };
+        offer.lifts = NO_PLACED_VIEWS;
+        offer.withheld = lift.reason;
+        return offer;
       case "none":
-        return { pose, lifts: NO_PLACED_VIEWS, withheld: null };
+        offer.lifts = NO_PLACED_VIEWS;
+        offer.withheld = null;
+        return offer;
       default: {
         const exhaustive: never = lift;
         throw new Error(`unhandled lift ${String(exhaustive)}`);
@@ -7350,29 +7466,30 @@ export class Editor implements IEditor, IEditedWorld {
     const cover = this.liftCover;
     cover.coverWith(connected.volumes, pose.x, pose.z, pose.rot);
     const yLdu = pose.yPlates * PLATE_LDU;
-    const box = posedBox(placeable.box, pose.x, pose.z, yLdu, pose.rot);
-    this.placed.touching(
-      {
-        minX: box.minX - reachLdu,
-        minY: box.minY,
-        minZ: box.minZ - reachLdu,
-        maxX: box.maxX + reachLdu,
-        maxY: box.maxY,
-        maxZ: box.maxZ + reachLdu,
-      },
-      this.liftNearby,
+    const box = writePosedWorldBox(
+      placeable.box,
+      pose.x,
+      pose.z,
+      yLdu,
+      pose.rot,
+      this.liftQueryBox,
     );
+    box.minX -= reachLdu;
+    box.minZ -= reachLdu;
+    box.maxX += reachLdu;
+    box.maxZ += reachLdu;
+    const touching = this.placed.touchingInto(box, this.liftNearby);
     const bottomLdu = yLdu + lowestPartBottomLdu(placeable);
     const nearby = this.liftNearby;
     let kept = 0;
-    for (let n = 0; n < nearby.length; n++) {
+    for (let n = 0; n < touching; n++) {
       const model = nearby[n];
       if (!model || !liesUnder(model, yLdu + baseTopLdu) || topOfLdu(model) <= bottomLdu) continue;
       nearby[kept++] = model;
       const { x, z, rot } = model.handle;
       cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
     }
-    nearby.length = kept;
+    this.liftNearbyCount = kept;
   }
 
   private orderLiftSteps(window: PlacementWindow): number {
@@ -7396,7 +7513,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private mayLiftCleanly(dx: number, dz: number): boolean {
     let covered = false;
-    for (let f = 0; f < this.liftNearby.length; f++) {
+    for (let f = 0; f < this.liftNearbyCount; f++) {
       const verdict = this.liftCover.verdict(f, dx, dz);
       if (verdict === "exposed") return false;
       if (verdict === "covered") covered = true;
@@ -7404,68 +7521,67 @@ export class Editor implements IEditor, IEditedWorld {
     return covered;
   }
 
-  private liftCovered(lifted: ReadonlyMap<number, PlacedModel>, dx: number, dz: number): boolean {
-    for (const model of lifted.values()) {
-      const footprint = this.liftNearby.indexOf(model);
+  private liftCovered(lifted: LiftedModels, dx: number, dz: number): boolean {
+    for (let i = 0; i < lifted.size; i++) {
+      const footprint = this.liftNearbyIndexOf(lifted.modelAt(i));
       if (footprint < 0 || this.liftCover.verdict(footprint, dx, dz) !== "covered") return false;
     }
     return true;
+  }
+
+  private liftNearbyIndexOf(model: PlacedModel | undefined): number {
+    for (let f = 0; f < this.liftNearbyCount; f++) if (this.liftNearby[f] === model) return f;
+    return -1;
   }
 
   private liftUnder(
     placeable: Placeable,
     connected: Connected,
     pose: LatticePose,
+    into: LiftUnderScratch,
     withheld: ReadonlySet<number> = NO_SEARCH_IDS,
-    lifted: Map<number, PlacedModel> = new Map<number, PlacedModel>(),
   ): LiftUnder {
-    const [baseTopLdu, topLdu] = partTopsLdu(placeable);
-    const flat = topLdu <= baseTopLdu;
+    const tops = partTopsLdu(placeable);
+    const baseTopLdu = tops[BASE_TOP] ?? 0;
+    const flat = (tops[HIGHEST_TOP] ?? 0) <= baseTopLdu;
+    const lifted = into.lifted;
     lifted.clear();
     const choice = this.liftChoice;
-    const withdrawn = this.liftWithdrawn;
-    for (;;) {
-      withdrawn.clear();
-      for (const id of withheld) withdrawn.add(id);
-      for (const id of lifted.keys()) withdrawn.add(id);
-      this.search.withdrawn(withdrawn, () =>
-        this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice),
-      );
-      if (choice.accepted) break;
-      const blocker = this.searchModels.get(choice.overlap.owner);
-      if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
-      lifted.set(choice.overlap.owner, blocker);
-    }
-    const models = this.liftModels;
-    const listed = this.liftModelList;
-    models.clear();
-    listed.length = 0;
-    let locked = false;
-    for (const lift of lifted.values()) {
-      models.add(lift);
-      listed.push(lift);
-      locked ||= this.layers.isLocked(lift.handle.layer);
+    this.liftChecked = connected;
+    this.liftCheckedAt = pose;
+    try {
+      for (;;) {
+        this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
+        if (choice.accepted) break;
+        const blocker = this.searchModels.get(choice.overlap.owner);
+        if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
+        lifted.set(choice.overlap.owner, blocker);
+      }
+    } finally {
+      this.liftChecked = null;
+      this.liftCheckedAt = null;
     }
     if (
       !choice.accepted ||
-      models.size === 0 ||
-      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, models)) ||
-      locked ||
-      this.heldPoseRefusal(placeable, pose, models) !== null
+      lifted.size === 0 ||
+      (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted)) ||
+      this.anyLiftLocked(lifted) ||
+      this.heldPoseRefusal(placeable, pose, lifted) !== null
     ) {
       return NO_LIFT;
     }
-    const held = supportModelAt(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
-    const seats = this.seatsAfterLift(held, models);
+    const support = (this.liftHeldSupport ??= new HeldSupport(placeable));
+    const held = support.at(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot);
+    const seats = this.seatsAfterLift(held, lifted);
     if (seats.kind === "pending") return NO_LIFT;
     if (seats.kind === "lost") {
       return { kind: "withheld", reason: liftStrandsReason(modelSubject(seats.model)) };
     }
-    if (this.groupBlock(listed, NO_PIECES, "delete") !== null) return NO_LIFT;
-    const track = this.trackAfterLift(held, models);
+    if (this.liftBlocked(lifted)) return NO_LIFT;
+    const track = this.trackAfterLift(held, lifted);
     switch (track.kind) {
       case "kept":
-        return { kind: "lifts", lifted };
+        return into.lifts;
       case "pending":
         return NO_LIFT;
       case "lost":
@@ -7480,15 +7596,69 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private liftWithdrawnFor(
+    withheld: ReadonlySet<number>,
+    lifted: LiftedModels,
+  ): ReadonlySet<number> {
+    if (withheld.size === 0) return lifted.owners;
+    const withdrawn = this.liftWithdrawn;
+    withdrawn.clear();
+    for (const id of withheld) withdrawn.add(id);
+    for (let i = 0; i < lifted.size; i++) withdrawn.add(lifted.ownerAt(i));
+    return withdrawn;
+  }
+
+  private anyLiftLocked(lifted: LiftedModels): boolean {
+    for (let i = 0; i < lifted.size; i++) {
+      const lift = lifted.modelAt(i);
+      if (lift && this.layers.isLocked(lift.handle.layer)) return true;
+    }
+    return false;
+  }
+
+  private liftBlocked(lifted: LiftedModels): boolean {
+    if (lifted.size === 0) return false;
+    const ids = this.liftStrandIds;
+    ids.clear();
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      const id = model && this.searchIds.get(model.id);
+      if (model && id !== undefined) ids.set(id, model);
+    }
+    if (
+      ids.size > 0 &&
+      this.search.strandedByRemoval(ids.owners, this.restsOnTable).kind !== "none"
+    ) {
+      return true;
+    }
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (model && this.trainStandsOnTrackOf(model)) return true;
+    }
+    return false;
+  }
+
+  private trainStandsOnTrackOf(model: PlacedModel): boolean {
+    const range = this.trackWorld.carriedRange(model);
+    if (!range) return false;
+    const laid = this.trackWorld.pieceCount;
+    for (let p = laid + range[0]; p < laid + range[1]; p++) {
+      if (this.railYard.standingOn(p)) return true;
+    }
+    return false;
+  }
+
   private swapsForCoveredPlates(
     placeable: Placeable,
     held: FrozenVolumes,
     pose: LatticePose,
-    lifted: ReadonlySet<PlacedModel>,
+    lifted: LiftedModels,
   ): boolean {
     const cover = this.flatCover;
     cover.coverWith(held, pose.x, pose.z, pose.rot);
-    for (const model of lifted) {
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (!model) continue;
       if (model.placeable.id === placeable.id && sameLatticePose(poseOf(model), pose)) return false;
       const { x, z, rot } = model.handle;
       const footprint = cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
@@ -7497,12 +7667,15 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private seatsAfterLift(held: SupportModel, lifted: ReadonlySet<PlacedModel>): SeatsAfter {
-    for (const plate of lifted) {
+  private seatsAfterLift(held: SupportModel, lifted: LiftedModels): SeatsAfter {
+    for (let i = 0; i < lifted.size; i++) {
+      const plate = lifted.modelAt(i);
+      if (!plate) continue;
       const plateBoxes = this.posedPartBoxesOf(plate, "plate");
-      this.placed.touching(plate.box, this.liftNeighbours);
-      for (const model of this.liftNeighbours) {
-        if (lifted.has(model)) continue;
+      const neighbours = this.placed.touchingInto(plate.box, this.liftNeighbours);
+      for (let n = 0; n < neighbours; n++) {
+        const model = this.liftNeighbours[n];
+        if (!model || lifted.has(model)) continue;
         const parts = this.posedPartBoxesOf(model, "part");
         for (let b = 0; b < parts.length; b += BOX_FLOATS) {
           if (!restsOnTopOf(parts, b, plateBoxes)) continue;
@@ -7519,27 +7692,38 @@ export class Editor implements IEditor, IEditedWorld {
     parts: Float64Array,
     b: number,
     held: SupportModel,
-    lifted: ReadonlySet<PlacedModel>,
+    lifted: LiftedModels,
   ): "kept" | "lost" | "pending" {
     const x0 = parts[b] ?? 0;
     const bottom = parts[b + 1] ?? 0;
     const z0 = parts[b + 2] ?? 0;
     const x1 = parts[b + 3] ?? 0;
     const z1 = parts[b + 5] ?? 0;
-    this.placed.touching(
-      { minX: x0, minY: bottom, minZ: z0, maxX: x1, maxY: parts[b + 4] ?? bottom, maxZ: z1 },
-      this.liftSupports,
-    );
-    const supports: SupportModel[] = this.liftSupports.filter((model) => !lifted.has(model));
-    supports.push(held);
-    if (supports.some((model) => model.placeable.studsPending)) return "pending";
+    const box = this.liftQueryBox;
+    box.minX = x0;
+    box.minY = bottom;
+    box.minZ = z0;
+    box.maxX = x1;
+    box.maxY = parts[b + 4] ?? bottom;
+    box.maxZ = z1;
+    const touching = this.placed.touchingInto(box, this.liftSupports);
+    const supports = this.liftSupportModels;
+    let count = 0;
+    for (let t = 0; t < touching; t++) {
+      const model = this.liftSupports[t];
+      if (model && !lifted.has(model)) supports[count++] = model;
+    }
+    supports[count++] = held;
+    for (let m = 0; m < count; m++) if (supports[m]?.placeable.studsPending) return "pending";
     const cellX0 = Math.floor((x0 - HALF_STUD_LDU) / STUD_LDU) + 1;
     const cellX1 = Math.ceil((x1 - HALF_STUD_LDU) / STUD_LDU) - 1;
     const cellZ0 = Math.floor((z0 - HALF_STUD_LDU) / STUD_LDU) + 1;
     const cellZ1 = Math.ceil((z1 - HALF_STUD_LDU) / STUD_LDU) - 1;
     for (let cellZ = cellZ0; cellZ <= cellZ1; cellZ++) {
       for (let cellX = cellX0; cellX <= cellX1; cellX++) {
-        for (const model of supports) if (model.seatsStudAt(cellX, cellZ, bottom)) return "kept";
+        for (let m = 0; m < count; m++) {
+          if (supports[m]?.seatsStudAt(cellX, cellZ, bottom)) return "kept";
+        }
       }
     }
     return "lost";
@@ -7548,15 +7732,13 @@ export class Editor implements IEditor, IEditedWorld {
   private posedPartBoxesOf(model: PlacedModel, scratch: "plate" | "part"): Float64Array {
     const local = model.placeable.partBoxes;
     const { x, z, yPlates, rot } = model.handle;
-    if (scratch === "plate") {
-      if (this.liftPlateBoxes.length !== local.length) {
-        this.liftPlateBoxes = new Float64Array(local.length);
-      }
-      return writePosedPartBoxes(local, x, z, yPlates * PLATE_LDU, rot, this.liftPlateBoxes);
+    const kept = scratch === "plate" ? this.liftPlateBoxes : this.liftPartBoxes;
+    let out = kept.get(local.length);
+    if (!out) {
+      out = new Float64Array(local.length);
+      kept.set(local.length, out);
     }
-    if (this.liftPartBoxes.length !== local.length)
-      this.liftPartBoxes = new Float64Array(local.length);
-    return writePosedPartBoxes(local, x, z, yPlates * PLATE_LDU, rot, this.liftPartBoxes);
+    return writePosedPartBoxes(local, x, z, yPlates * PLATE_LDU, rot, out);
   }
 
   private partInModel(model: PlacedModel, instance: number): string {
@@ -7565,15 +7747,24 @@ export class Editor implements IEditor, IEditedWorld {
     return `${part?.title ?? part?.id ?? "a part"} in ${model.placeable.label}`;
   }
 
-  private trackAfterLift(held: SupportModel, lifted: ReadonlySet<PlacedModel>): SupportAfter {
+  private trackAfterLift(held: SupportModel, lifted: LiftedModels): SupportAfter {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
-    const pieces: number[] = [];
-    for (const model of lifted) {
-      track.placementsWithin((box) => model.meetsInPlan(box), this.liftTrack);
-      for (const piece of this.liftTrack) if (!pieces.includes(piece)) pieces.push(piece);
+    const found = this.liftPieces;
+    let count = 0;
+    for (let i = 0; i < lifted.size; i++) {
+      const model = lifted.modelAt(i);
+      if (!model) continue;
+      this.liftPlanModel = model;
+      const within = track.placementsWithinInto(this.meetsLiftedInPlan, this.liftTrack);
+      this.liftPlanModel = null;
+      for (let w = 0; w < within; w++) {
+        const piece = this.liftTrack[w] ?? 0;
+        if (!foundBefore(found, count, piece)) found[count++] = piece;
+      }
     }
-    if (pieces.length === 0) return TRACK_KEPT;
+    if (count === 0) return TRACK_KEPT;
+    const pieces = found.slice(0, count);
     const staying = this.placed.models().filter((model) => !lifted.has(model));
     const vacated = [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
@@ -7873,6 +8064,13 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private restingViewsOf(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView> {
+    const owners = this.restingOwners;
+    const count = this.search.restingOnInto(connected.volumes, pose, null, owners.list);
+    if (count === 0) return NO_PLACED_VIEWS;
+    return this.restingViews.of(owners, count, this.viewOfPlaced);
+  }
+
   private placedConnectorsOf(owner: number): ModelConnectors | null {
     const model = this.searchModels.get(owner);
     return model ? this.connectedOf(model.placeable).model : null;
@@ -7882,23 +8080,39 @@ export class Editor implements IEditor, IEditedWorld {
     const model = this.searchModels.get(owner);
     if (!model) return null;
     const { x, z, yPlates, rot } = model.handle;
-    return {
-      id: modelSubject(model).id,
-      item: model.placeable.id,
-      label: model.placeable.label,
-      pose: { x, z, yPlates, rot },
-    };
+    const { id: item, label } = model.placeable;
+    const kept = this.placedViews.get(owner);
+    if (
+      kept !== undefined &&
+      kept.handle === model.handle &&
+      kept.view.item === item &&
+      kept.view.label === label
+    ) {
+      return kept.view;
+    }
+    const view = { id: modelSubject(model).id, item, label, pose: { x, z, yPlates, rot } };
+    this.placedViews.set(owner, new KeptPlacedView(model.handle, view));
+    return view;
+  }
+
+  private refusalHitAsset(overlap: OverlapHit): PartAsset | null {
+    const model = this.searchModels.get(overlap.owner);
+    if (!model) return null;
+    const partIndex = model.placeable.partTransforms.partIndex[overlap.instance];
+    const asset = this.catalog.parts()[partIndex ?? -1];
+    if (!asset) {
+      throw new Error(
+        `${model.placeable.label} has no catalogue part at instance ${overlap.instance}`,
+      );
+    }
+    return asset;
   }
 
   private refusalHit(overlap: OverlapHit): HoverRefusalHit | null {
     const model = this.searchModels.get(overlap.owner);
+    const asset = this.refusalHitAsset(overlap);
     const placed = this.placedViewOf(overlap.owner);
-    if (!model || !placed) return null;
-    const partIndex = model.placeable.partTransforms.partIndex[overlap.instance];
-    const asset = this.catalog.parts()[partIndex ?? -1];
-    if (!asset) {
-      throw new Error(`${placed.label} has no catalogue part at instance ${overlap.instance}`);
-    }
+    if (!model || !asset || !placed) return null;
     return {
       placed,
       part: asset.id,
@@ -8331,6 +8545,15 @@ export class Editor implements IEditor, IEditedWorld {
     probe.rot = pose.rot;
     probe.surface = surface;
     return probe;
+  }
+
+  private roadOverlapWithout(
+    placeable: Placeable,
+    lifted: ReadonlySet<PlacedModel>,
+    pose: LatticePose,
+  ): RoadOverlap | null {
+    if (!(this.state.snapRoads ? placeable.road : null)) return null;
+    return this.roadOverlap(placeable, this.roadsWithout(lifted), pose);
   }
 
   private roadOverlap(
@@ -9401,8 +9624,7 @@ export class Editor implements IEditor, IEditedWorld {
     skip: TrackSkip | null = null,
   ): TrackBlock | null {
     const { x, z, yPlates, rot } = pose;
-    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
-    return this.modelTrackBlock(placeable, x, z, rot, yPlates, skipped);
+    return this.modelTrackBlock(placeable, x, z, rot, yPlates, skip, exempt);
   }
 
   private heldTrackReason(
@@ -9518,20 +9740,22 @@ export class Editor implements IEditor, IEditedWorld {
     z: number,
     rot: number,
     yPlates: number,
-    skip: TrackSkip,
+    skip: TrackSkip | null,
+    exempt: ReadonlySet<PlacedModel> = NO_MODELS,
   ): TrackBlock | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing) return null;
     const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
+    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
     this.trackWorld.ensureObstacles();
     this.trackShapes.kind = "clear";
     this.trackShapes.part = NO_CLASH_PART;
     return drawing.modelBlocker(
       this.solidRectsIn,
       held,
-      skip.moving,
-      skip.owners,
+      skipped.moving,
+      skipped.owners,
       this.probeSeatsStud,
       this.probeTakesStud,
       this.probeMeetsTrack,
@@ -9780,7 +10004,7 @@ export class Editor implements IEditor, IEditedWorld {
     { pose, lifts }: PlacementHover,
   ): ReadonlyArray<PlacedModel> | null {
     if (lifts.length === 0) return NO_LIFTED;
-    const lift = this.liftUnder(placeable, this.connectedOf(placeable), pose);
+    const lift = this.liftUnder(placeable, this.connectedOf(placeable), pose, this.stepLift);
     return lift.kind === "lifts" ? [...lift.lifted.values()] : null;
   }
 
@@ -12778,11 +13002,15 @@ export class Editor implements IEditor, IEditedWorld {
         member.placeable,
         this.connectedOf(member.placeable),
         target,
-        withheld,
         this.groupLiftUnder,
+        withheld,
       );
       if (lift.kind === "withheld") return lift;
-      if (lift.kind === "lifts") for (const model of lift.lifted.values()) lifted.add(model);
+      if (lift.kind !== "lifts") continue;
+      for (let i = 0; i < lift.lifted.size; i++) {
+        const model = lift.lifted.modelAt(i);
+        if (model) lifted.add(model);
+      }
     }
     if (lifted.size === 0) return NO_GROUP_LIFT;
     const exempt = this.groupLiftExempt;
@@ -14875,6 +15103,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.searchIds.delete(model.id);
     this.searchModels.delete(id);
+    this.placedViews.delete(id);
     this.blockerModels.delete(placementSubjectId(model.handle));
   }
 
@@ -15511,6 +15740,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncedLaidRevision = UNSYNCED_LAID_REVISION;
     this.searchIds.clear();
     this.searchModels.clear();
+    this.placedViews.clear();
     this.blockerModels.clear();
     this.tracks.resetWorld();
     this.world = world;

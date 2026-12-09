@@ -1,12 +1,12 @@
 import {
   ASSET_FETCHER,
+  BUNDLE_MANIFEST_FILE,
   CATALOG_API_BASE_URL,
   DEFAULT_BUNDLE_MANIFEST_FILE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
 import { BundleIndex, OMR_SETS_FORMAT, Palette, type OmrSetsFile } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { importRef } from "@brr/schema/world";
 import { renderThumbnail, THUMBNAIL_PX } from "@brr/catalog/thumbnail";
@@ -202,8 +202,7 @@ class UnseatedSetFetcher extends BundleDirectoryFetcher {
 
 class PublishedBundleFetcher extends BundleDirectoryFetcher {
   override async text(path: string): Promise<string> {
-    if (path === BUNDLE_POINTER_FILE) return JSON.stringify({ manifestFile: PUBLISHED_MANIFEST });
-    return super.text(path.replace(PUBLISHED_MANIFEST, "manifest.json"));
+    return super.text(path.replace(PUBLISHED_MANIFEST, DEFAULT_BUNDLE_MANIFEST_FILE));
   }
 }
 
@@ -585,6 +584,7 @@ function workerAnswering(ids: ReadonlyArray<string>): Array<string | null> {
 
 function withCatalogWorker(loading: Container): void {
   loading.rebind(ASSET_FETCHER).toConstantValue(new PublishedBundleFetcher());
+  loading.rebind(BUNDLE_MANIFEST_FILE).toConstantValue(PUBLISHED_MANIFEST);
   loading.bind(CATALOG_API_BASE_URL).toConstantValue(CATALOG_WORKER);
 }
 

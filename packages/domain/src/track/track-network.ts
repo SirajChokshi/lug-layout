@@ -185,11 +185,18 @@ export function latticeNetworkFrame(pose: LatticePose): Pose16 | null {
   return pose16(zeta16(position), headingOfTurn(pose.rot));
 }
 
+function isIdentity(pose: Pose16): boolean {
+  return pose.heading === 0 && pose.position.every((coefficient) => coefficient === 0n);
+}
+
 function composedEnd(member: NetworkMember, local: Pose16): Pose16 {
   return composePose16(composePose16(member.ownerFrame, member.placement), local);
 }
 
 export function memberEnds(member: NetworkMember): ReadonlyArray<Pose16> {
+  if (isIdentity(member.ownerFrame) && isIdentity(member.placement)) {
+    return member.ends.map((end) => end.pose);
+  }
   const piece = composePose16(member.ownerFrame, member.placement);
   return member.ends.map((end) => composePose16(piece, end.pose));
 }
