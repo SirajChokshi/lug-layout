@@ -160,7 +160,14 @@ export {
 export { pierCourses } from "./track/pier-courses.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
-export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
+export {
+  NO_EDGE,
+  NO_END,
+  NO_SWITCH,
+  TrackGraph,
+  type GraphMember,
+  type GraphMembers,
+} from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
@@ -621,9 +628,21 @@ export {
   VOLUME_PAIR_WORDS,
   NO_ANCHOR,
   NO_TARGET,
+  STAGED_FACE_WORDS,
+  STAGED_SECTION_FLOATS,
+  STAGED_SHAPE_WORDS,
+  stageFaces,
+  stageShapes,
+  stagedFaceCount,
+  stagedShapeCounts,
+  stagedShapeWords,
+  type FaceColumns,
+  type KernelShapes,
+  type StagedShapeCounts,
   type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
+  type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
   type KernelCompletion,
@@ -631,7 +650,6 @@ export {
   type KernelProposals,
   type KernelRegion,
 } from "./layout-kernel.ts";
-export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {

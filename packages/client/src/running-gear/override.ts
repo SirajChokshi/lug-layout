@@ -4,8 +4,8 @@ import {
   RunningGearOverride,
   type BogieOverride,
   type Vec3,
-  type VehicleCoupler,
-  type VehicleGuide,
+  type ModelCoupler,
+  type ModelGuide,
   type VehicleOverride,
 } from "@brr/schema/bundle";
 import { decode } from "@brr/schema/decode";
@@ -195,12 +195,12 @@ export function effectiveVehicle(
       detectedGuide.bogie === choice.bogie
     );
   };
-  const guide = (choice: GuideChoice, end: 0 | 1): VehicleGuide => ({
+  const guide = (choice: GuideChoice, end: 0 | 1): ModelGuide => ({
     bogie: choice.bogie,
     at: toFrame(frame, choice.at),
     articulated: articulated(choice, end),
   });
-  const placed = (coupler: VehicleCoupler | null): VehicleCoupler | null =>
+  const placed = (coupler: ModelCoupler | null): ModelCoupler | null =>
     coupler && {
       instance: coupler.instance,
       face: toFrame(frame, toModelFrame(baked, faces.get(coupler.instance) ?? coupler.face)),
@@ -214,7 +214,7 @@ export function effectiveVehicle(
     pivot: toFrame(frame, modelPivots[b] ?? bogie.pivot),
     axles: (bogieAxles[b] ?? []).map((axle) => toFrame(frame, axle)),
   }));
-  const ends = baked.ends ? endsInFrame(frame, members, corners) : null;
+  const ends = endsInFrame(frame, members, corners);
   const vehicle: PartVehicle = {
     ...baked,
     ...(ends ? { ends } : {}),

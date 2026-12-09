@@ -1,8 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
 const PORT = 4173;
-const BASE_URL = `http://127.0.0.1:${PORT}/`;
+const PREVIEW_URL = `http://127.0.0.1:${PORT}/`;
 const chromePath = process.env["CHROME"];
+const appDir = process.env["E2E_APP_DIR"];
+const appUrl = process.env["E2E_APP_URL"];
 const SWIFTSHADER_PIXEL_RATIO = 0.5;
 
 export default defineConfig({
@@ -19,7 +21,7 @@ export default defineConfig({
     : "list",
   outputDir: "test-results",
   use: {
-    baseURL: BASE_URL,
+    baseURL: appUrl ?? PREVIEW_URL,
     viewport: { width: 1600, height: 900 },
     deviceScaleFactor: SWIFTSHADER_PIXEL_RATIO,
     screenshot: "only-on-failure",
@@ -29,10 +31,14 @@ export default defineConfig({
       args: ["--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     },
   },
-  webServer: {
-    command: `pnpm --filter @brr/web exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
-    url: BASE_URL,
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  ...(appUrl === undefined
+    ? {
+        webServer: {
+          command: `pnpm --filter @brr/web exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort${appDir ? ` --outDir ${appDir}` : ""}`,
+          url: PREVIEW_URL,
+          reuseExistingServer: false,
+          timeout: 60_000,
+        },
+      }
+    : {}),
 });

@@ -1,6 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
-  CONNECTOR_WORDS_FORMAT,
   ConnectorTable,
   ModelConnectors,
   SnapMating,
@@ -70,7 +69,8 @@ const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
 
 async function kernelHoldingAPartWithNoFaces(): Promise<LayoutKernel> {
   const layout = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  expect(layout.partLoad(HELD_PART, Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, 0))).toEqual({
+  const noFaces = { count: 0, shape: [], gender: [], origin: [], axis: [] };
+  expect(layout.partLoad(HELD_PART, noFaces, new SnapShapes())).toEqual({
     kind: "loaded",
     faces: 0,
   });

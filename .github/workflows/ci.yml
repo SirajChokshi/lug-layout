@@ -124,6 +124,9 @@ jobs:
       - name: The compiler protocol moves on whenever the wire changes
         run: pnpm wire-protocol:check --base HEAD^1
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+        name: The vehicle schema is what Rust generates
+        run: pnpm vehicle-schema:check
+      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust
       - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm test:wasm
@@ -143,8 +146,8 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
-        run: pnpm --filter @brr/asset-pipeline connector-words-parity
+      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false' }}
+        run: pnpm --filter @brr/asset-pipeline part-faces-parity
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
         run: cargo build --release -p brick-compile-cli --bin library-connectors
       - if: ${{ needs.bundle.outputs.verify-code != 'false' }}

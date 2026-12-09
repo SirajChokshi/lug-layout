@@ -733,6 +733,28 @@ export class EditorPage {
     await expect(this.stateDump).not.toHaveAttribute("data-held-tables", "loading");
   }
 
+  async holdModel(item: string): Promise<string | null> {
+    await showDrawer(this.page, "toggle-library");
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    const refusal = this.page.locator(".world-menu p.error");
+    const refusalText = async () =>
+      (await refusal.count()) > 0 ? await refusal.textContent() : null;
+    const before = await refusalText();
+    await button.click();
+    await expect
+      .poll(
+        async () =>
+          ((await this.stateDump.getAttribute("data-held-item")) === item &&
+            (await this.heldTables()) === "ready") ||
+          (await refusalText()) !== before,
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    const after = await refusalText();
+    await this.escape();
+    return after === before ? null : after;
+  }
+
   async heldTables(): Promise<string | null> {
     return this.stateDump.getAttribute("data-held-tables");
   }

@@ -194,6 +194,7 @@ export interface ITrackWorld extends PlanTrackSource {
   apply(change: TrackChange): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void;
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
@@ -330,6 +331,8 @@ export class TrackWorld implements ITrackWorld {
   private readonly clashed = clashOut();
   private clash: PartClash | null = null;
   private awaitingSolids = false;
+  private trackOwnerOf: (model: PlacedModel) => number | undefined = () => undefined;
+  private settleTrackOwners: () => void = () => undefined;
   private visibility: LayerVisibility = LayerTable.base;
   private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
   private withdrawn = new Int32Array(WITHDRAWN_CAPACITY);
@@ -350,7 +353,10 @@ export class TrackWorld implements ITrackWorld {
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
-    private readonly network: Pick<ITrackNetwork, "syncLaid" | "insert" | "remove">,
+    private readonly network: Pick<
+      ITrackNetwork,
+      "syncLaid" | "insert" | "remove" | "partner" | "pointHolders"
+    >,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
@@ -1016,8 +1022,25 @@ export class TrackWorld implements ITrackWorld {
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);
+    drawing.useWorldNetwork({
+      network: this.network,
+      syncLaid: (members) => {
+        this.settleTrackOwners();
+        this.laidMembers = members;
+        this.network.syncLaid(members);
+      },
+      carrierOwner: (carrier) => {
+        const model = this.heldTrackModels[carrier];
+        return model ? this.trackOwnerOf(model) : undefined;
+      },
+    });
     if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;
+  }
+
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void {
+    this.trackOwnerOf = ownerOf;
+    this.settleTrackOwners = settle;
   }
 
   private readonly meetsModel: ModelMeets = (owner, part, xStuds, zStuds, heading, yPlates) => {
