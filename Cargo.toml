@@ -35,6 +35,7 @@ brick-extract = { path = "crates/brick-extract" }
 brick-geom = { path = "crates/brick-geom" }
 brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
+brick-outcome = { path = "crates/brick-outcome" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-rolling = { path = "crates/brick-rolling" }
 brick-solid = { path = "crates/brick-solid" }

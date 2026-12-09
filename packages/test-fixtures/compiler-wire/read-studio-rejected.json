@@ -2,6 +2,11 @@
   "reply": {
     "kind": "encrypted",
     "message": "this .io file is an encrypted archive written by an older Studio; open it in a current Studio, save it again, and import the new file",
+    "reason": {
+      "code": "brick-studio:encrypted",
+      "remedies": [{"code":"brick-studio:resave","subjects":[]}],
+      "subjects": []
+    },
     "status": "rejected"
   },
   "request": {

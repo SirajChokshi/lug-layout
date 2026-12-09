@@ -7,6 +7,7 @@ use crate::subject::Subject;
 
 pub const TURN: Code = Code::new(CORE, "turn");
 pub const CLEAR: Code = Code::new(CORE, "clear");
+pub const COPY_AGAIN: Code = Code::new(CORE, "copy-again");
 
 pub const SIXTEENTHS_OF_A_TURN: u8 = 16;
 
