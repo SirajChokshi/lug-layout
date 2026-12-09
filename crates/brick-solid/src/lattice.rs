@@ -431,7 +431,13 @@ pub fn model_lattice_by(
     let mut studs = PhaseLayers::new();
     let mut spans = PhaseSpans::new();
     for instance in instances {
-        count_vertical(&mut studs, &mut spans, instance.matrix, instance.studs, phases);
+        count_vertical(
+            &mut studs,
+            &mut spans,
+            instance.matrix,
+            instance.studs,
+            phases,
+        );
     }
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
