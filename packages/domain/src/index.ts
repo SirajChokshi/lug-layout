@@ -533,6 +533,9 @@ export { SnapMating } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
+  type ModelTrackPieces,
   offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
