@@ -105,8 +105,7 @@ export interface IInputController {
   pointerModifiers(altKey: boolean, ctrlKey: boolean, typing: boolean): void;
   blur(): void;
   pointerDown(pointer: PointerInput): boolean;
-  pointerMove(pointer: PointerInput): boolean;
-  decideTwoFingers(): void;
+  pointerMove(pointer: PointerInput): void;
   pointerUp(pointer: PointerInput, cancelled: boolean): void;
   pointerLeave(): void;
   hover(ndcX: number, ndcY: number): void;
@@ -481,18 +480,14 @@ export class InputController implements IInputController {
     return true;
   }
 
-  decideTwoFingers(): void {
-    this.twoFingers.decide(this.camera.snapshot().mode === "plan");
-    this.showTwoFingerGesture();
-  }
-
   private showTwoFingerGesture(): void {
     const gesture = this.twoFingers.gesture;
     if (gesture !== null && gesture !== this.state.drag) this.publish({ drag: gesture });
   }
 
   private liftTwoFingers(pointerId: number): void {
-    this.decideTwoFingers();
+    this.twoFingers.decide(this.camera.snapshot().mode === "plan");
+    this.showTwoFingerGesture();
     this.ignoredTouches.add(this.twoFingers.otherFinger(pointerId));
     this.twoFingers.end();
     this.publish({ drag: null });
@@ -547,14 +542,14 @@ export class InputController implements IInputController {
     if (selectDrag) active.kind = selectDrag;
   }
 
-  pointerMove(pointer: PointerInput): boolean {
+  pointerMove(pointer: PointerInput): void {
     if (this.twoFingers.holds(pointer.pointerId)) {
       const undecided = this.twoFingers.gesture === null;
-      if (this.twoFingers.move(pointer)) return true;
+      this.twoFingers.move(pointer);
       if (undecided) this.showTwoFingerGesture();
-      return false;
+      return;
     }
-    if (this.ignoredTouches.has(pointer.pointerId)) return false;
+    if (this.ignoredTouches.has(pointer.pointerId)) return;
     const { ndcX, ndcY } = pointer;
     this.editor.releaseKeyboard();
     this.lastNdcX = ndcX;
@@ -580,14 +575,13 @@ export class InputController implements IInputController {
       active.lastNdcY = ndcY;
     }
     this.editor.pointerMove(ndcX, ndcY);
-    if (!active) return false;
+    if (!active) return;
     if (active.kind === "tool") this.editor.dragMove(ndcX, ndcY);
     if (active.kind === "box" || active.kind === "move") this.editor.selectDragMove(ndcX, ndcY);
     this.publish({
       drag: active.kind,
       marquee: active.kind === "box" ? marqueeOf(active, pointer.clientX, pointer.clientY) : null,
     });
-    return false;
   }
 
   pointerUp(pointer: PointerInput, cancelled: boolean): void {
