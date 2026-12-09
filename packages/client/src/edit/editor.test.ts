@@ -43259,3 +43259,114 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
   });
 }, 180_000);
+
+const MY_HUNG_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 50 -32 10 1 0 0 0 1 0 0 0 1 3005.dat",
+];
+const MY_TALL_STACK_BRICKS = 10;
+const MY_TALL_STACK = Array.from(
+  { length: MY_TALL_STACK_BRICKS },
+  (_, k) => `1 15 10 ${-24 * k} 10 1 0 0 0 1 0 0 0 1 3005.dat`,
+);
+const STAGED_AT = [
+  [2000, 2000],
+  [2040, 2000],
+  [2080, 2000],
+] as const;
+const SLOPE_UNDER_THE_BRICK_AT = [400, 400] as const;
+const SLOPE_UNDER_THE_HUNG_ONE_AT = [440, 400] as const;
+const OVER_THE_SLOPES = [382, 402] as const;
+const RING_CELLS_X = { from: 17, to: 23 };
+const RING_CELLS_Z = { from: 18, to: 21 };
+
+function underTheHungBrick(cx: number, cz: number): boolean {
+  return (cx >= 18 && cx <= 21 && cz >= 19 && cz <= 20) || (cx === 22 && cz === 19);
+}
+
+function stacksRingingTheHungBrick(): Array<readonly [number, number]> {
+  const poses: Array<readonly [number, number]> = [];
+  for (let cz = RING_CELLS_Z.from; cz <= RING_CELLS_Z.to; cz++) {
+    for (let cx = RING_CELLS_X.from; cx <= RING_CELLS_X.to; cx++) {
+      if (!underTheHungBrick(cx, cz)) poses.push([STUD * cx, STUD * (cz + 1)]);
+    }
+  }
+  return poses;
+}
+
+function onTheTable(at: readonly [number, number]) {
+  return { x: at[0], z: at[1], yPlates: 0, rot: 0 };
+}
+
+it("my own hung brick, a 2x4 with a 1x1 held a plate up past its end, held over my own two cheese slopes inside a ring of my own tall stacks, is offered both slopes where no nearby step lifts cleanly, and the click replaces exactly the slopes the hover offered", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, frame } = await startNamingEditor(repository, [NAMING_BRICK_MODEL]);
+  const held = await importUserFile(
+    editor,
+    "my-hung-brick.ldr",
+    userRoadFile("my-hung-brick.ldr", MY_HUNG_BRICK),
+  );
+  const underTheBrick = await importUserFile(
+    editor,
+    "my-1x1-under-the-brick.ldr",
+    userRoadFile("my-1x1-under-the-brick.ldr", ["1 14 10 0 10 1 0 0 0 1 0 0 0 1 54200.dat"]),
+  );
+  const underTheHungOne = await importUserFile(
+    editor,
+    "my-1x1-under-the-hung-one.ldr",
+    userRoadFile("my-1x1-under-the-hung-one.ldr", ["1 2 10 0 10 1 0 0 0 1 0 0 0 1 54200.dat"]),
+  );
+  const stack = await importUserFile(
+    editor,
+    "my-tall-stack.ldr",
+    userRoadFile("my-tall-stack.ldr", MY_TALL_STACK),
+  );
+  const place = placer(editor, backend);
+  const staged = await builtWorld(
+    editor,
+    repository,
+    "Staged",
+    async () => {
+      const [first, second, third] = STAGED_AT;
+      await place(underTheBrick, ...first);
+      await place(underTheHungOne, ...second);
+      await place(stack, ...third);
+    },
+    STAGED_AT.length,
+  );
+  const ringed = await repository.copyWith(staged, "Ringed", (placements) => {
+    const brickSlope = placements.find((placement) => placement.ref === underTheBrick);
+    const hungSlope = placements.find((placement) => placement.ref === underTheHungOne);
+    const tall = placements.find((placement) => placement.ref === stack);
+    if (!brickSlope || !hungSlope || !tall) return [];
+    return [
+      { ...brickSlope, ...onTheTable(SLOPE_UNDER_THE_BRICK_AT) },
+      { ...hungSlope, ...onTheTable(SLOPE_UNDER_THE_HUNG_ONE_AT) },
+      ...stacksRingingTheHungBrick().map((at) => ({ ...tall, ...onTheTable(at) })),
+    ];
+  });
+  await openedWorld(editor, ringed);
+  editor.setPlacementMode("assist");
+  const table = posesOf(editor);
+  await chosen(editor, held);
+  backend.aim(...OVER_THE_SLOPES);
+  editor.pointerMove(0, 0);
+  const offer = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const placed = posesOf(editor);
+
+  expect({
+    offered: offer
+      ? { pose: offer.pose, lifts: offer.lifts.map(({ label }) => label).toSorted() }
+      : null,
+    replaced: table.filter((pose) => !placed.includes(pose)),
+    added: placed.filter((pose) => !table.includes(pose)),
+  }).toEqual({
+    offered: {
+      pose: { x: 380, z: 400, yPlates: 0, rot: 0 },
+      lifts: ["my-1x1-under-the-brick.ldr", "my-1x1-under-the-hung-one.ldr"],
+    },
+    replaced: [`${underTheBrick} 400,400 y0`, `${underTheHungOne} 440,400 y0`].toSorted(),
+    added: [`${held} 380,400 y0`],
+  });
+}, 180_000);
