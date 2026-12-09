@@ -156,7 +156,15 @@ function answers(network: TrackNetworkIndex, seed: number): Answers {
     ...placed
       .filter(([, , owner]) => owner !== removed?.[2])
       .flatMap(([model, , owner]) =>
-        Array.from({ length: model.trackEndCount }, (_, e) => [owner, e, 1] as const),
+        Array.from(
+          { length: model.trackPieces.count },
+          (_, k) =>
+            [
+              owner,
+              k,
+              (model.trackPieces.endStart[k + 1] ?? 0) - (model.trackPieces.endStart[k] ?? 0),
+            ] as const,
+        ),
       ),
   ];
   for (const [owner, pieceId, ends] of askedAbout) {
@@ -271,6 +279,40 @@ function restoredAnswers(
   return log;
 }
 
+const REUSED_SEED = 7;
+const REUSED_POSES = 3;
+const ARRIVES_AFTER_ALL = Number.POSITIVE_INFINITY;
+
+function reusedPlacementAnswers(
+  network: TrackNetworkService,
+  arrivesAt: number,
+  kernel: LayoutKernel,
+): { readonly answers: string; readonly members: number } {
+  const random = new Seeded(REUSED_SEED);
+  const finder = new TrackEndFinder(network);
+  const model = modelWithSomeDoubledEnds(random);
+  const poses = Array.from({ length: REUSED_POSES }, () => latticePose(random));
+  const [first, second, third] = poses;
+  if (!first || !second || !third) throw new Error("three poses were drawn");
+  const steps = [
+    () => finder.insert(model, first, 1),
+    () => finder.remove(model, first, 1),
+    () => finder.insert(model, second, 2),
+    () => finder.insert(model, third, 3),
+    () => finder.remove(model, second, 2),
+    () => finder.insert(model, first, 4),
+  ];
+  steps.forEach((step, k) => {
+    if (k === arrivesAt) network.useKernel(kernel);
+    step();
+  });
+  if (arrivesAt >= steps.length) network.useKernel(kernel);
+  return {
+    answers: JSON.stringify([network.openEnds(), network.joins()]),
+    members: network.memberCount,
+  };
+}
+
 describe("the track network in the layout module and its TypeScript twin", () => {
   it("answer every held query, placed models asked about in place, open ends, joins, partners and the ends at each point alike over seeded runs of real catalog track, laid, duplicated where ends crowd one point, and carried by models", async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
@@ -300,5 +342,17 @@ describe("the track network in the layout module and its TypeScript twin", () =>
       asked += twin.length;
     }
     expect(asked).toBeGreaterThan(SEEDS * RESTORE_ROUNDS);
+  });
+
+  it("replay a placement's track the same way when the finder reuses its records for a later owner, whenever the module arrives", async () => {
+    const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
+    const twin = reusedPlacementAnswers(new TrackNetworkService(), NEVER_ARRIVES, kernel);
+    const arrivals = [ARRIVES_FIRST, ARRIVES_MID_EDIT, ARRIVES_AFTER_ALL];
+    const modules = arrivals.map((arrivesAt) =>
+      reusedPlacementAnswers(new TrackNetworkService(), arrivesAt, kernel),
+    );
+
+    expect(twin.members).toBeGreaterThan(0);
+    expect(modules).toEqual(arrivals.map(() => twin));
   });
 });
