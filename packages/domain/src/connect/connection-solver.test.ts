@@ -42,8 +42,6 @@ import {
   oppositeAxis,
 } from "./connector-table.ts";
 import { isLatticeStud } from "./lattice-frame.ts";
-import { KernelLatticeStudFinder } from "./kernel-lattice-stud-finder.ts";
-import { KernelSparseConnectorFinder } from "./kernel-sparse-connector-finder.ts";
 import { MATE_PASS_MODEL, MATE_PASS_PART, MATE_PASS_SUBMODEL, MatePairs } from "./mate-pairs.ts";
 import {
   ENGAGED_U,
@@ -57,6 +55,7 @@ import { ModelConnectors, NO_INSTANCE, WORLD_TRACK_RUN } from "./model-connector
 import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
+import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
 import { TrackNetwork } from "../track/track-network.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
@@ -209,14 +208,26 @@ function pose(x: number, z: number, yPlates: number, rot: QuarterTurn = 0): Latt
 }
 
 function latticeOnly(): ConnectionSolver {
-  return new ConnectionSolver([new KernelLatticeStudFinder(kernel, mating)]);
+  return new ConnectionSolver(mating, ["studs"]).useKernel(kernel);
 }
 
 function allFamilies(): ConnectionSolver {
-  return new ConnectionSolver([
-    new KernelLatticeStudFinder(kernel, mating),
-    new KernelSparseConnectorFinder(kernel, mating),
-  ]);
+  return new ConnectionSolver(mating, ["studs", "sparse"]).useKernel(kernel);
+}
+
+function trackOnly(): ConnectionSolver {
+  return new ConnectionSolver(mating, [], [new TrackEndFinder(new TrackNetwork())]).useKernel(
+    kernel,
+  );
+}
+
+function moduleTrackOnly(): ConnectionSolver {
+  const engine = freshLayoutKernel();
+  return new ConnectionSolver(
+    mating,
+    [],
+    [new TrackEndFinder(new KernelTrackNetwork(engine))],
+  ).useKernel(engine);
 }
 
 function evaluated(engine: ConnectionSolver, piece: ModelConnectors, at: LatticePose): MateReport {
@@ -965,7 +976,7 @@ function edgePins(): ConnectorTable {
 }
 
 function sparseOnly(): ConnectionSolver {
-  return new ConnectionSolver([new KernelSparseConnectorFinder(kernel, mating)]);
+  return new ConnectionSolver(mating, ["sparse"]).useKernel(kernel);
 }
 
 function proposedOnLattice(
@@ -2131,7 +2142,7 @@ describe("ConnectionSolver with track ends", () => {
   });
 
   it("joins track ends exactly where their ℤ[ζ₁₆] poses meet, including off-lattice curve ends", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const curveExit = [0, 0, 0, 40, -40, 0, 0, 0];
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end(curveExit, 2)]),
@@ -2165,6 +2176,60 @@ describe("ConnectionSolver with track ends", () => {
     expect(matesAt(solver, curveFacing, pose(10 * STUD_LDU, 0, 0, 1))).toBe(0);
   });
 
+  it.each([
+    ["the layout module's own track network", moduleTrackOnly],
+    ["its TypeScript twin", trackOnly],
+  ])(
+    "joins a held end only as the second end at its point, facing the first, and refuses it as a third, on %s",
+    (_, solverOf) => {
+      const solver = solverOf();
+      const at = pose(10 * STUD_LDU, 0, 0);
+      const point = [10, 0, 0, 0, 0, 0, 0, 0];
+      const held = trackModel([end(ZETA16_ZERO.map(Number), 8)]);
+      const first = trackModel([end(point, 0)]);
+      const facingFirst = trackModel([end(point, 8)]);
+      const besideFirst = trackModel([end(point, 0)]);
+      const origin = pose(0, 0, 0);
+      solver.insert(first, origin, 1);
+      const joined = evaluated(solver, held, at);
+      const own = joined.instance[0] ?? 0;
+      const theirs = joined.partnerInstance[0] ?? 0;
+      const answers = (): readonly [number, number, boolean] => [
+        solver.votes(held, at),
+        evaluated(solver, held, at).count,
+        solver.joinsPart(held, at, own, 1, theirs),
+      ];
+      const onlyEnd = answers();
+      solver.insert(facingFirst, origin, 2);
+      const thirdBesideAJoint = answers();
+      solver.remove(facingFirst, origin, 2);
+      const aloneAgain = answers();
+      solver.insert(besideFirst, origin, 3);
+      const thirdBesideTwoAlike = answers();
+      solver.remove(besideFirst, origin, 3);
+      const twoHeldEndsAtThePoint = trackModel([
+        end(ZETA16_ZERO.map(Number), 8),
+        end(ZETA16_ZERO.map(Number), 8),
+      ]);
+
+      expect({
+        partner: joined.partner[0],
+        onlyEnd,
+        thirdBesideAJoint,
+        aloneAgain,
+        thirdBesideTwoAlike,
+        twoHeldEndsAtThePoint: solver.votes(twoHeldEndsAtThePoint, at),
+      }).toEqual({
+        partner: 1,
+        onlyEnd: [1, 1, true],
+        thirdBesideAJoint: [0, 0, false],
+        aloneAgain: [1, 1, true],
+        thirdBesideTwoAlike: [0, 0, false],
+        twoHeldEndsAtThePoint: 0,
+      });
+    },
+  );
+
   it("agrees with posesJoin16 for every seeded placement", () => {
     let seed = 20261118;
     const next = (span: number): number => {
@@ -2179,7 +2244,7 @@ describe("ConnectionSolver with track ends", () => {
       );
     const randomPose = (): LatticePose =>
       pose((next(7) - 3) * STUD_LDU, (next(7) - 3) * STUD_LDU, next(2), next(4) as QuarterTurn);
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const placed: TrackEnd[] = [];
     for (let m = 0; m < 40; m++) {
       const local = [randomEnd(), randomEnd()];
@@ -2333,11 +2398,7 @@ function pinEngaged(z: number): number[] {
 
 describe("ConnectionSolver mate partners", () => {
   it("names the placement and part each sparse and track mate joins, with the sparse mate's engaged span, and the placement alone for a stud mate", () => {
-    const solver = new ConnectionSolver([
-      new KernelLatticeStudFinder(kernel, mating),
-      new KernelSparseConnectorFinder(kernel, mating),
-      new TrackEndFinder(new TrackNetwork()),
-    ]);
+    const solver = solverOfThreeFamilies();
     const holes = single(edgeHoles());
     const elsewhere = 40 * STUD_LDU;
     solver.insert(holes, pose(0, 0, 0), 7);
@@ -2420,7 +2481,7 @@ describe("ConnectionSolver mate partners", () => {
   });
 
   it("joins a held track piece to the placed piece whose end it meets, and not to another placed piece", () => {
-    const solver = new ConnectionSolver([new TrackEndFinder(new TrackNetwork())]);
+    const solver = trackOnly();
     const laid = trackModel([{ ...end([10, 0, 0, 0, 0, 0, 0, 0], 0), instance: 0 }]);
     solver.insert(laid, pose(0, 0, 0), 28);
     solver.insert(laid, pose(0, 40 * STUD_LDU, 0), 29);
@@ -3251,11 +3312,9 @@ function solverOfThreeFamilies(
   track: TrackNetwork = new TrackNetwork(),
   engine = kernel,
 ): ConnectionSolver {
-  return new ConnectionSolver([
-    new KernelLatticeStudFinder(engine, mating),
-    new KernelSparseConnectorFinder(engine, mating),
-    new TrackEndFinder(track),
-  ]);
+  return new ConnectionSolver(mating, ["studs", "sparse"], [new TrackEndFinder(track)]).useKernel(
+    engine,
+  );
 }
 
 function onAxis(axis: number, x: number, z: number, shapeId: number, gender: number): Spec {

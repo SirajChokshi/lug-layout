@@ -75,14 +75,12 @@ import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
-  LATTICE_STUD_FINDER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
   REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
-  SPARSE_CONNECTOR_FINDER,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -177,8 +175,7 @@ function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const layoutKernel = freshLayoutKernel();
-  container.get(LATTICE_STUD_FINDER).useKernel(layoutKernel);
-  container.get(SPARSE_CONNECTOR_FINDER).useKernel(layoutKernel);
+  container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
   container.get(REST_FACES).useKernel(layoutKernel);
   container.get(BODY_INDEX).useKernel(layoutKernel);
   return container;

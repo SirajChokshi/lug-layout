@@ -52,8 +52,7 @@ pub struct State {
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
-    pub(crate) lattices: crate::lattice::Lattices,
-    pub(crate) sparse: crate::sparse::Sparse,
+    pub(crate) solvers: crate::solver::Solvers,
     pub(crate) tracks: Tracks,
     pub(crate) envelopes: Envelopes,
     pub(crate) network: Network,
@@ -188,8 +187,7 @@ impl State {
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
-            lattices: crate::lattice::Lattices::default(),
-            sparse: crate::sparse::Sparse::default(),
+            solvers: crate::solver::Solvers::default(),
             tracks: Tracks::default(),
             envelopes: Envelopes::default(),
             network: Network::default(),
@@ -1505,45 +1503,61 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn refuses_a_stud_lattice_part_naming_a_shape_the_module_lacks_or_a_gender_it_has_not_before_sizing_buckets(
+    fn refuses_a_solver_part_naming_a_shape_the_module_lacks_or_a_gender_it_has_not_before_sizing_buckets(
     ) {
         let mut state = State::new(None);
-        let finder = state.lattice_new(1) as u32;
+        let solver = new_solver(&mut state, &[0]);
         let stud = round_shape(CAP_ROOT, false, 4.0);
         let receptor = round_shape(CAP_FAR, false, 4.0);
         assert_eq!(load_shapes(&mut state, std::slice::from_ref(&stud)), 1);
-        let up = u32::from(Axis::PosY.code());
-        let unknown = [0, 128, 0, up, 0, 1, Gender::Female.code()];
-        staged(&mut state, &unknown);
         let part = part_key(9, 0);
+        let receptor_at_origin = [0, 0, 0, POS_Y, FEMALE, SHADOW, 0, 0, 1];
+        staged(
+            &mut state,
+            &[receptor_at_origin.as_slice(), &[0, 1]].concat(),
+        );
         assert_eq!(
-            (state.lattice_load(finder, part, 1, false), &state.out[..2]),
+            (
+                state.solver_load(solver, part, 1, 1, false),
+                &state.out[..2]
+            ),
             (crate::mate::UNKNOWN_SHAPE, &[1, 1][..])
         );
-        let ungendered = [0, 128, 0, up, 0, 0, 2];
-        staged(&mut state, &ungendered);
+        let ungendered = [0, 0, 0, POS_Y, 2, SHADOW, 0, 0, 0];
+        staged(&mut state, &[ungendered.as_slice(), &[0, 1]].concat());
         assert_eq!(
-            (state.lattice_load(finder, part, 1, false), state.out[0]),
+            (state.solver_load(solver, part, 1, 1, false), state.out[0]),
             (crate::mate::BAD_GENDER, 2)
         );
-        let at = crate::lattice::At::of(part, 0, 0, 0, 0);
-        let (inserted, bytes) = bytes_allocated_by(|| state.lattice_insert(finder, 1, at));
+        let (inserted, bytes) =
+            bytes_allocated_by(|| state.solver_place(solver, aim(part, 0, 0), 1, true));
         assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
         assert!(bytes < 1024, "{bytes} bytes allocated");
         assert_eq!(load_shapes(&mut state, std::slice::from_ref(&receptor)), 2);
-        staged(&mut state, &unknown);
-        assert_eq!(state.lattice_load(finder, part, 1, false), 0);
-        assert_eq!(state.lattice_insert(finder, 1, at), 0);
-        assert_eq!(state.lattice_reach(finder), 0);
+        load(
+            &mut state,
+            solver,
+            part,
+            &[receptor_at_origin],
+            &[0, 1],
+            false,
+        );
+        assert_eq!(state.solver_place(solver, aim(part, 0, 0), 1, true), 0);
+        assert_eq!(state.solver_reach(solver), 0);
     }
 
-    const SPARSE_PIN: u32 = 0;
-    const SPARSE_HOLE: u32 = 1;
-    const SPARSE_OTHER_HOLE: u32 = 2;
-    const SPARSE_POS_X: u32 = 0;
-    const SPARSE_NEG_X: u32 = 1;
+    const PIN: u32 = 0;
+    const HOLE: u32 = 1;
+    const OTHER_HOLE: u32 = 2;
+    const POS_X: u32 = 0;
+    const NEG_X: u32 = 1;
+    const POS_Y: u32 = 2;
+    const SHADOW: u32 = 1;
     const MALE: u32 = 0;
     const FEMALE: u32 = 1;
+    const PIN_LENGTH_LDU: f64 = 20.0;
+    const HOLE_LENGTH_LDU: f64 = 10.0;
+    const PIN_IN_HOLE_REACH: i32 = 160;
     const WARM_COUNTS: usize = 8;
     const REPEATED_COUNTS: usize = 100;
 
@@ -1552,16 +1566,29 @@ pub(crate) mod tests {
         state.words[..words.len()].copy_from_slice(words);
     }
 
-    fn sparse_connector(x: u32, z: u32, axis: u32, shape: u32, instance: u32) -> [u32; 8] {
-        let gender = if shape == SPARSE_PIN { MALE } else { FEMALE };
-        [x, 64, z, axis, gender, 0, instance, shape]
+    fn new_solver(state: &mut State, families: &[u32]) -> u32 {
+        staged(state, families);
+        let solver = state.solver_new(families.len());
+        assert!(solver >= 0, "{solver}");
+        solver as u32
     }
 
-    fn load_sparse(
+    fn connector(x: u32, z: u32, axis: u32, shape: u32, instance: u32) -> [u32; 9] {
+        let gender = if shape == PIN { MALE } else { FEMALE };
+        [x, 64, z, axis, gender, SHADOW, 0, instance, shape]
+    }
+
+    fn stage_pin_and_holes(state: &mut State) {
+        let pin = round_shape(CAP_ROOT, false, PIN_LENGTH_LDU);
+        let hole = round_shape(0, false, HOLE_LENGTH_LDU);
+        assert_eq!(load_shapes(state, &[pin, hole.clone(), hole]), 3);
+    }
+
+    fn load(
         state: &mut State,
-        finder: u32,
+        solver: u32,
         part: PartKey,
-        connectors: &[[u32; 8]],
+        connectors: &[[u32; 9]],
         instance_start: &[u32],
         transient: bool,
     ) {
@@ -1572,108 +1599,140 @@ pub(crate) mod tests {
             .copied()
             .collect();
         staged(state, &words);
-        let load = crate::sparse::Load {
-            part,
-            count: connectors.len(),
-            instances: instance_start.len() - 1,
-            transient,
-        };
-        assert_eq!(state.sparse_load(finder, load), 0);
+        let instances = instance_start.len() - 1;
+        assert_eq!(
+            state.solver_load(solver, part, connectors.len(), instances, transient),
+            0
+        );
+    }
+
+    fn aim(part: PartKey, x: i32, z: i32) -> crate::solver::Aim {
+        crate::solver::Aim::of(part.0 as u32, (part.0 >> 32) as u32, x, z, 0, 0)
     }
 
     #[test]
     fn counts_a_transient_held_model_again_and_again_without_allocating_and_rebuilds_it_once_when_the_class_table_grows(
     ) {
         let mut state = State::new(None);
-        let finder = state.sparse_new() as u32;
-        let pin = round_shape(0, true, 20.0);
-        let hole = round_shape(0, true, 10.0);
-        let other_hole = round_shape(0, false, 10.0);
-        assert_eq!(load_shapes(&mut state, &[pin, hole, other_hole]), 3);
+        let solver = new_solver(&mut state, &[1]);
+        stage_pin_and_holes(&mut state);
         let (pins, holes, other_holes) = (part_key(1, 0), part_key(2, 0), part_key(3, 0));
         let pin_connectors = [
-            sparse_connector(0, 0, SPARSE_POS_X, SPARSE_PIN, 0),
-            sparse_connector(0, 320, SPARSE_POS_X, SPARSE_PIN, 0),
-            sparse_connector(160, 640, SPARSE_POS_X, SPARSE_PIN, 1),
+            connector(0, 0, POS_X, PIN, 0),
+            connector(0, 320, POS_X, PIN, 0),
+            connector(160, 640, POS_X, PIN, 1),
         ];
         let hole_connectors = [
-            sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_HOLE, 0),
-            sparse_connector(0, 320, SPARSE_NEG_X, SPARSE_HOLE, 0),
+            connector(0, 0, NEG_X, HOLE, 0),
+            connector(0, 320, NEG_X, HOLE, 0),
         ];
-        load_sparse(&mut state, finder, holes, &hole_connectors, &[0, 2], false);
-        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
-        let holes_at = crate::sparse::sparse_pose(10, 0, 0, 0);
-        assert_eq!(state.sparse_place(finder, holes, holes_at, 7, true), 0);
-        let pins_at = crate::sparse::sparse_pose(5, 0, 0, 0);
+        load(&mut state, solver, holes, &hole_connectors, &[0, 2], false);
+        load(&mut state, solver, pins, &pin_connectors, &[0, 2, 3], true);
+        assert_eq!(state.solver_place(solver, aim(holes, 10, 0), 7, true), 0);
         let counted = |state: &mut State, times: usize| {
             bytes_allocated_by(|| {
                 let mut seen = (i32::MAX, i32::MIN);
                 for _ in 0..times {
-                    let count = state.sparse_count(finder, pins, pins_at);
+                    let count = state.solver_votes(solver, aim(pins, 5, 0), 0);
                     seen = (seen.0.min(count), seen.1.max(count));
                 }
                 seen
             })
         };
-
         counted(&mut state, WARM_COUNTS);
         let repeated = counted(&mut state, REPEATED_COUNTS);
-        let reach_before_growing = state.sparse_reach(finder);
-        let other_hole_connectors = [sparse_connector(0, 0, SPARSE_NEG_X, SPARSE_OTHER_HOLE, 0)];
-        load_sparse(
-            &mut state,
-            finder,
-            other_holes,
-            &other_hole_connectors,
-            &[0, 1],
-            false,
-        );
+        let reach_before_growing = state.solver_reach(solver);
+        let other_hole = [connector(0, 0, NEG_X, OTHER_HOLE, 0)];
+        load(&mut state, solver, other_holes, &other_hole, &[0, 1], false);
         let after_growing = counted(&mut state, 1);
         let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
-        load_sparse(&mut state, finder, pins, &pin_connectors, &[0, 2, 3], true);
+        load(&mut state, solver, pins, &pin_connectors, &[0, 2, 3], true);
         let (_, one_build) = counted(&mut state, 1);
-
         assert!(one_build > 0);
         assert_eq!(
             (repeated, after_growing, repeated_after_growing),
             (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
         );
-        let sliding_pin_through_short_hole = 319;
         assert_eq!(
-            (reach_before_growing, state.sparse_reach(finder)),
-            (
-                sliding_pin_through_short_hole,
-                sliding_pin_through_short_hole
-            )
+            (reach_before_growing, state.solver_reach(solver)),
+            (PIN_IN_HOLE_REACH, PIN_IN_HOLE_REACH)
         );
     }
 
     #[test]
-    fn refuses_sparse_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+    fn answers_held_moves_through_the_solver_without_allocating_once_warm() {
         let mut state = State::new(None);
-        let finder = state.sparse_new() as u32;
-        state.words(1);
-        state.words[0] = 0;
-        let load = |count, instances| crate::sparse::Load {
-            part: part_key(3, 0),
-            count,
-            instances,
-            transient: false,
+        let solver = new_solver(&mut state, &[0, 1]);
+        stage_pin_and_holes(&mut state);
+        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        let hole_row: Vec<[u32; 9]> = (0..6)
+            .map(|k| connector(0, 160 + k * 320, NEG_X, HOLE, 0))
+            .collect();
+        let pin_row: Vec<[u32; 9]> = (0..4)
+            .map(|k| connector(0, 160 + k * 320, POS_X, PIN, 0))
+            .collect();
+        load(&mut state, solver, holes, &hole_row, &[0, 6], false);
+        load(&mut state, solver, pins, &pin_row, &[0, 4], false);
+        for owner in 0..4 {
+            let placed = state.solver_place(solver, aim(holes, 10, owner * 200), owner, true);
+            assert_eq!(placed, 0);
+        }
+        let reach = crate::solver::Reach {
+            turns: 2,
+            cells: 2,
+            plates: 1,
         };
+        let moved = [3, holes.0 as u32, 0, 10, 600, 0, 0];
+        let fresh_walk = [0, 0, 0, u32::MAX, 0, 0];
+        let hover = |state: &mut State, x: i32| {
+            staged(state, &moved);
+            let withdrawal = state.solver_withdraw(solver, 1);
+            let votes = state.solver_votes(solver, aim(pins, x, 0), 0);
+            let mates = state.solver_mates(solver, aim(pins, x, 0), -59, false);
+            staged(state, &fresh_walk);
+            let walked = state.solver_propose_from(solver, aim(pins, x, 0), reach, 7);
+            assert_eq!(state.solver_withdrawn(solver), 0);
+            [withdrawal, votes, mates, walked]
+        };
+        let positions = |k: usize| (k % WARM_COUNTS) as i32 * 5;
+        let warm: Vec<[i32; 4]> = (0..WARM_COUNTS)
+            .map(|k| hover(&mut state, positions(k)))
+            .collect();
+        let (answers, bytes) = bytes_allocated_by(|| {
+            (0..REPEATED_COUNTS).fold([0; 4], |seen, k| {
+                let answer = hover(&mut state, positions(k));
+                std::array::from_fn(|at| seen[at] + answer[at].signum())
+            })
+        });
+        assert!(warm
+            .iter()
+            .all(|answer| answer.iter().all(|&word| word >= 0)));
+        assert_eq!(warm[0][0], crate::solver::AFRESH);
+        let [withdrawn_afresh, voted, mated, proposed] = answers;
+        assert!(voted > 0 && mated > 0 && proposed > 0, "{answers:?}");
+        assert_eq!((withdrawn_afresh, bytes), (0, 0));
+    }
+
+    #[test]
+    fn refuses_load_counts_whose_words_overflow_without_reserving_and_keeps_loading() {
+        let mut state = State::new(None);
+        let solver = new_solver(&mut state, &[0, 1]);
+        staged(&mut state, &[0]);
         for (count, instances) in [
             (usize::MAX / 2 + 1, 0),
             (0, usize::MAX),
             (1, usize::MAX - 1),
         ] {
-            let (status, bytes) =
-                bytes_allocated_by(|| state.sparse_load(finder, load(count, instances)));
+            let (status, bytes) = bytes_allocated_by(|| {
+                state.solver_load(solver, part_key(3, 0), count, instances, false)
+            });
             assert_eq!(
                 (status, bytes),
                 (crate::lattice::BAD_STAGING, 0),
                 "{count} connectors, {instances} instances"
             );
         }
-        assert_eq!(state.sparse_load(finder, load(0, 0)), 0);
+        assert_eq!(state.solver_load(solver, part_key(3, 0), 0, 0, false), 0);
     }
 
     #[test]

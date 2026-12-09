@@ -18,6 +18,7 @@ pub mod rest;
 pub mod shapes;
 pub mod snap;
 pub mod solid_contact;
+pub mod solver;
 pub mod sparse;
 pub mod stud_clearance;
 pub mod stud_lattice;

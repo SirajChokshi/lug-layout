@@ -71,7 +71,7 @@ async function placementPathShapes(): Promise<{
   region.copy(joinWindow);
   const candidates = new CandidatePoses();
   candidates.add(member.x, member.z, member.yPlates, member.rot);
-  const candidate = solver["pose"].read(candidates, 0);
+  const candidate = solver["at"](candidates, 0);
 
   return {
     votesAt: (pose) => solver.votes(model, pose),

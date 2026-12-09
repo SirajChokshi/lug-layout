@@ -7,10 +7,11 @@ import { EngineModuleUnreachable, type EngineModuleSources } from "../engine/eng
 import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
-const NO_SUCH_SPARSE_FINDER = 99;
-const SPARSE_CONNECTOR_WORDS = 8;
+const NO_SUCH_SOLVER = 99;
 const SPARSE_PART = 3;
 const TWO_CONNECTORS = 2;
+const ORIGIN_INTS = 3;
+const ALL_VOTES = 0;
 const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const REST_PART = 5;
 const PAST_REACH_LDU = 2 ** 30;
@@ -26,10 +27,19 @@ function oneRoundShape(): SnapShapes {
   return shapes;
 }
 
-function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
-  const words = new Uint32Array(TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS + starts.length);
-  words.set(starts, TWO_CONNECTORS * SPARSE_CONNECTOR_WORDS);
-  return words;
+function twoConnectorsStarting(starts: readonly number[]) {
+  return {
+    count: TWO_CONNECTORS,
+    origin: new Int32Array(TWO_CONNECTORS * ORIGIN_INTS),
+    axis: new Int8Array(TWO_CONNECTORS),
+    gender: new Uint8Array(TWO_CONNECTORS),
+    source: new Uint8Array(TWO_CONNECTORS),
+    status: new Uint8Array(TWO_CONNECTORS),
+    instance: new Uint32Array(TWO_CONNECTORS),
+    shape: new Uint16Array(TWO_CONNECTORS),
+    instanceStart: Int32Array.from(starts),
+    transient: false,
+  };
 }
 
 async function kernel() {
@@ -96,37 +106,30 @@ describe("the brick-layout module through its driver", () => {
     );
   });
 
-  it("refuses a sparse finder it never made", async () => {
+  it("refuses a connection solver it never made", async () => {
     const layout = await kernel();
-    layout.sparseNew();
+    layout.solverNew(["studs", "sparse"]);
 
-    expect(() => layout.sparseCount(NO_SUCH_SPARSE_FINDER, SPARSE_PART, ORIGIN)).toThrow(
-      "the layout module has no such sparse finder",
+    expect(() => layout.solverVotes(NO_SUCH_SOLVER, SPARSE_PART, ORIGIN, ALL_VOTES)).toThrow(
+      "the layout module has no such connection solver",
     );
   });
 
   it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
     const layout = await kernel();
-    const finder = layout.sparseNew();
+    const solver = layout.solverNew(["sparse"]);
     layout.mirror(oneRoundShape());
     const load = (starts: readonly number[]) => () =>
-      layout.sparseLoad(
-        finder,
-        SPARSE_PART,
-        twoConnectorsStarting(starts),
-        TWO_CONNECTORS,
-        starts.length - 1,
-        false,
-      );
+      layout.solverLoad(solver, SPARSE_PART, twoConnectorsStarting(starts));
 
     expect(load([0, 1, 3])).toThrow("instance start 2 breaks the run");
     expect(load([0, 2, 1])).toThrow("instance start 2 breaks the run");
     expect(load([1, 2])).toThrow("instance start 0 breaks the run");
-    expect(() => layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toThrow(
+    expect(() => layout.solverVotes(solver, SPARSE_PART, ORIGIN, ALL_VOTES)).toThrow(
       "the layout module's sparse finder has no such part",
     );
     load([0, 1, 2])();
-    expect(layout.sparseCount(finder, SPARSE_PART, ORIGIN)).toBe(0);
+    expect(layout.solverVotes(solver, SPARSE_PART, ORIGIN, ALL_VOTES)).toBe(0);
   });
 
   it("refuses a rest pose past the module's reach, where a part at the origin is placed and rested on", async () => {
