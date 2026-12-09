@@ -19830,7 +19830,7 @@ async function heldSearchInputs(container: Container, item: string) {
     technic: FrozenTechnic.ofParts(
       parts.map((part) => part.technic),
       placeable.partTransforms,
-      boxes.boxes,
+      boxes,
     ),
     studs: StudSolids.of({
       instances: placeable.partTransforms,
@@ -19894,11 +19894,11 @@ it("a plan check that withdraws the only placed module whose empty holes line up
   const search = container.get(PLACEMENT_SEARCH);
   await container.get(HOLE_PINS).start();
   const neighbour = onlyPlacement(search);
-  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const held = await heldSearchInputs(container, module);
   const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
   const verdictBeside = () => {
     const choice = placementChoice();
-    search.check(model, volumes, boxes, technic, studs, beside, RESTS_ON_TABLE_Y_PLATES, choice);
+    search.check(held, beside, RESTS_ON_TABLE_Y_PLATES, choice);
     return searchVerdict(choice);
   };
   const before = verdictBeside();
@@ -19932,7 +19932,7 @@ it("a sliced assist search with hole snapping on settles where the whole search 
   const search = container.get(PLACEMENT_SEARCH);
   await container.get(HOLE_PINS).start();
   const neighbour = onlyPlacement(search);
-  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const held = await heldSearchInputs(container, module);
   const turnedToFace = 2;
   const cells = 3;
   const beside = { x: -640, z: 0, yPlates: 0, rot: turnedToFace };
@@ -19946,35 +19946,16 @@ it("a sliced assist search with hole snapping on settles where the whole search 
     firstTurn: 0,
   };
   const whole = placementChoice();
-  search.search(model, volumes, boxes, technic, studs, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
+  search.search(held, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
   const sliced = placementChoice();
   const checked = placementChoice();
   const withdrawnBridges: number[] = [];
-  const ticket = search.begin(
-    model,
-    volumes,
-    boxes,
-    technic,
-    studs,
-    at,
-    RESTS_ON_TABLE_Y_PLATES,
-    null,
-    sliced,
-  );
+  const ticket = search.begin(held, at, RESTS_ON_TABLE_Y_PLATES, null, sliced);
   let slices = 1;
   if (ticket !== SETTLED_AT_ONCE) {
     while (search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
       search.withdrawn(new Set([neighbour]), () => {
-        search.check(
-          model,
-          volumes,
-          boxes,
-          technic,
-          studs,
-          beside,
-          RESTS_ON_TABLE_Y_PLATES,
-          checked,
-        );
+        search.check(held, beside, RESTS_ON_TABLE_Y_PLATES, checked);
         withdrawnBridges.push(checked.votes);
       });
       slices++;
@@ -40013,7 +39994,7 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
   await settledHover(editor, frame);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
-  const platformId = added.mock.calls.filter((call) => call[7] === platform).at(-1)?.[0];
+  const platformId = added.mock.calls.filter((call) => call[3] === platform).at(-1)?.[0];
   if (platformId === undefined) throw new Error("the platform never entered the placement search");
   const laidOwners = new Set(insertedFixed.mock.calls.map(([owner]) => owner));
   const partners = new Set<number>();
@@ -42381,6 +42362,141 @@ it("counts a user's model's placed copies through place, delete, undo, redo, ope
     checkedOne: false,
   });
 }, 240_000);
+
+const MY_WALL_TURNED_FILE = "my-1x6x5-wall-turned.ldr";
+const MY_WALL_TURNED = moduleFile(MY_WALL_TURNED_FILE, ["1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat"]);
+const MY_CAP_FILE = "my-1x6-cap.ldr";
+const MY_CAP = moduleFile(MY_CAP_FILE, ["1 15 0 0 0 -1 0 0 0 1 0 0 0 -1 3666.dat"]);
+const WALL_POSE = { x: 320, z: 320, yPlates: 0, rot: 0 };
+const WALL_CENTRE = { x: 300, z: 310 };
+const WALL_ANTI_STUDS = 6;
+const WALL_FRAME_SHIFT_AS_SAVED = [-20, -10];
+const WALL_BOX_AS_SAVED = { minX: 240, minY: 0, minZ: 300, maxX: 360, maxY: 120, maxZ: 320 };
+
+function startStoringConnectingEditor() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+function placedBoxes(container: Container) {
+  return container
+    .get(PLAN_SERVICE)
+    .materialize()
+    .placements.map(({ ref, label, box }) => ({ ref, label, box }))
+    .toSorted((a, b) => a.label.localeCompare(b.label));
+}
+
+it("keeps today's pivot for a user's 1 x 6 x 5 wall turned half round, whose footprint now takes all six of its anti-studs, the three under its open studs too", async () => {
+  const { editor, backend } = await startStoringConnectingEditor();
+  const wall = await importUserFile(editor, MY_WALL_TURNED_FILE, MY_WALL_TURNED);
+  expect((await placer(editor, backend)(wall, WALL_POSE.x, WALL_POSE.z)).reason).toBeNull();
+  const { covers, frameShifts } = editor.dump();
+  const at = covers.findIndex((cover) => cover.id === wall);
+  const shift = frameShifts[at];
+  const selected = selectAt(editor, backend, WALL_CENTRE.x, WALL_CENTRE.z);
+
+  expect({
+    anti: covers[at]?.footprintCells,
+    frameShift: shift && [shift[0], shift[2]],
+    box: selected?.kind === "model" ? selected.box : null,
+  }).toEqual({
+    anti: WALL_ANTI_STUDS,
+    frameShift: WALL_FRAME_SHIFT_AS_SAVED,
+    box: WALL_BOX_AS_SAVED,
+  });
+}, 120_000);
+
+it("reopens a world saved before unenclosed cells joined the footprint with a user's turned 1 x 6 x 5 wall, and the user's cap seated on its studs, every brick where it stood", async () => {
+  const saving = await startStoringConnectingEditor();
+  const wall = await importUserFile(saving.editor, MY_WALL_TURNED_FILE, MY_WALL_TURNED);
+  const cap = await importUserFile(saving.editor, MY_CAP_FILE, MY_CAP);
+  const place = settledPlacer(saving.editor, saving.backend);
+  expect((await place(wall, WALL_POSE.x, WALL_POSE.z)).reason).toBeNull();
+  const capped = await place(cap, WALL_CENTRE.x, WALL_CENTRE.z);
+  saving.editor.chooseItem(null);
+  const repository = saving.container.get(WORLD_REPOSITORY);
+  const archive = await repository.readArchive((await saving.editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const saved = archive.value.shards.flatMap((shard) => shard.placements);
+  const savedWall = saved.find((placement) => placement.ref === wall);
+  const savedBoxes = placedBoxes(saving.container);
+
+  const reopening = await startStoringConnectingEditor();
+  expect(await reopening.editor.importWorld(repository.packArchive(archive.value))).toBe(true);
+  await vi.waitFor(() => expect(reopening.editor.snapshot().opening).toBeNull(), {
+    timeout: 60_000,
+  });
+  await vi.waitFor(() => expect(reopening.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  const reopened = placedBoxes(reopening.container);
+  const reopenedWall = reopened.find(({ ref }) => ref === wall)?.box;
+  const reopenedCap = reopened.find(({ label }) => label.startsWith(`${MY_CAP_FILE} `))?.box;
+
+  expect({
+    capped: capped.reason,
+    savedWall: savedWall && {
+      x: savedWall.x,
+      z: savedWall.z,
+      yPlates: savedWall.yPlates,
+      rot: savedWall.rot,
+    },
+    wall: reopenedWall,
+    capOnTheWall: reopenedCap && {
+      minX: reopenedCap.minX,
+      maxX: reopenedCap.maxX,
+      minZ: reopenedCap.minZ,
+      maxZ: reopenedCap.maxZ,
+      minY: reopenedCap.minY,
+    },
+    poses: posesOf(reopening.editor),
+    boxes: reopened,
+  }).toEqual({
+    capped: null,
+    savedWall: WALL_POSE,
+    wall: WALL_BOX_AS_SAVED,
+    capOnTheWall: {
+      minX: WALL_BOX_AS_SAVED.minX,
+      maxX: WALL_BOX_AS_SAVED.maxX,
+      minZ: WALL_BOX_AS_SAVED.minZ,
+      maxZ: WALL_BOX_AS_SAVED.maxZ,
+      minY: WALL_BOX_AS_SAVED.maxY,
+    },
+    poses: posesOf(saving.editor),
+    boxes: savedBoxes,
+  });
+}, 240_000);
+
+const WALL_ON_THE_BASEPLATE = { x: 100, z: 100 };
+const STUDS_UNDER_THE_WALLS_ENCLOSED_CELLS = 3;
+
+it("keeps drawing a baseplate's studs under a user's turned 1 x 6 x 5 wall's open studs, and culls only those under the cells the wall encloses", async () => {
+  const { editor, backend } = await startStoringConnectingEditor();
+  const wall = await importUserFile(editor, MY_WALL_TURNED_FILE, MY_WALL_TURNED);
+  expect((await settledPlacer(editor, backend)(BASEPLATE, 0, 0)).reason).toBeNull();
+  const placed = await placer(editor, backend)(
+    wall,
+    WALL_ON_THE_BASEPLATE.x,
+    WALL_ON_THE_BASEPLATE.z,
+  );
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+
+  expect({
+    placed: placed.reason,
+    wall: posesOf(editor).filter((pose) => pose.startsWith(wall)),
+    culled: editor.dump().studs.culledUnderFootprints,
+  }).toEqual({
+    placed: null,
+    wall: [`${wall} ${WALL_ON_THE_BASEPLATE.x},${WALL_ON_THE_BASEPLATE.z} y0`],
+    culled: STUDS_UNDER_THE_WALLS_ENCLOSED_CELLS,
+  });
+}, 180_000);
 
 const SHOWCASE_CLICKED_BUTTON: KeyFocus = {
   kind: "control",

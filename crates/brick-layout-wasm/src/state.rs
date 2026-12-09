@@ -13,7 +13,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 13;
+pub const PROTOCOL: u32 = 14;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -764,7 +764,7 @@ pub struct Aim {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
     use crate::faces::{StagingError, FACE_WORDS, SHAPE_WORDS};
@@ -825,7 +825,7 @@ mod tests {
     #[global_allocator]
     static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-    fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    pub(crate) fn bytes_allocated_by<T>(run: impl FnOnce() -> T) -> (T, usize) {
         ALLOCATED.with(|allocated| allocated.set(0));
         COUNTING.with(|counting| counting.set(true));
         let result = run();
@@ -1719,16 +1719,31 @@ mod tests {
                 "{cells} cells, {groups} groups, {entries} entries"
             );
         }
-        for (withheld, zones) in [(usize::MAX, 1), (0, usize::MAX / 2 + 1)] {
-            let (status, bytes) = bytes_allocated_by(|| state.volumes_exemptions(withheld, zones));
+        for withheld in [usize::MAX, 2] {
+            let (status, bytes) = bytes_allocated_by(|| state.volumes_withhold(world, withheld));
             assert_eq!(
                 (status, bytes),
                 (crate::lattice::BAD_STAGING, 0),
-                "{withheld} withheld, {zones} zones"
+                "{withheld} withheld"
             );
         }
+        for header in [
+            [u32::MAX, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, u32::MAX, 0, 0],
+        ] {
+            state.words(header.len());
+            state.words[..header.len()].copy_from_slice(&header);
+            let (status, bytes) =
+                bytes_allocated_by(|| state.volumes_body(world, 4, 3, header.len()));
+            assert_eq!(
+                (status, bytes),
+                (crate::lattice::BAD_STAGING, 0),
+                "{header:?}"
+            );
+        }
+        state.words[0] = 0;
         assert_eq!(state.volumes_load(world, load(0, 0, 0)), 0);
-        assert_eq!(state.volumes_exemptions(1, 0), 0);
+        assert_eq!(state.volumes_withhold(world, 1), 0);
     }
 
     #[test]

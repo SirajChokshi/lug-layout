@@ -2475,6 +2475,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
 | `packages/test-fixtures/compiler-wire/bake-seated.json` |
+| `packages/test-fixtures/compiler-wire/bake-unenclosed.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
@@ -2502,6 +2503,21 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+
+## Excuse cases
+
+`packages/test-fixtures/excuse-cases.json` is written by `pnpm --filter @brr/client record:excuse-cases`, and `crates/brick-layout-wasm/src/excuse_cases.rs` replays it. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and mate classes derived from the connector shapes.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
+| `packages/import/test-data/terrain-module.ldr` and the users' files and generated models that `packages/client/src/layout/excuse-cases.test-support.ts` writes | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/excuse-cases.json` |
 
 ## BlueBrick maps
 
