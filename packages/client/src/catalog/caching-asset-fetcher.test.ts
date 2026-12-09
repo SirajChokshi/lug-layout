@@ -2,10 +2,8 @@ import {
   ASSET_FETCHER,
   AssetResponseError,
   NETWORK_ASSET_FETCHER,
-  PART_BUNDLE_LOADER,
   type IAssetFetcher,
 } from "@brr/catalog";
-import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { ASSET_CACHE, INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -14,7 +12,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 
 const utf8 = new TextEncoder();
-const HTTP_UNAVAILABLE = 503;
 const HTTP_NOT_FOUND = 404;
 
 function addressed(stem: string, extension: string, body: string): readonly [string, string] {
@@ -28,7 +25,7 @@ const FILES: ReadonlyArray<readonly [string, string]> = [
   [GLB, GLB_BODY],
   [MANIFEST, MANIFEST_BODY],
 ];
-const FALLBACK_MANIFEST = "manifest.0000000000000000.json";
+const PINNED_MANIFEST = "manifest.0000000000000000.json";
 
 class FakeNetwork implements IAssetFetcher {
   readonly requests: string[] = [];
@@ -71,7 +68,7 @@ function session(network: FakeNetwork, indexedDb?: IDBFactory) {
   container.load(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
-      bundleManifestFile: FALLBACK_MANIFEST,
+      bundleManifestFile: PINNED_MANIFEST,
       disclaimer: "unused",
     }),
   );
@@ -79,13 +76,8 @@ function session(network: FakeNetwork, indexedDb?: IDBFactory) {
   if (indexedDb !== undefined) container.rebind(INDEXED_DB).toConstantValue(indexedDb);
   return {
     fetcher: container.get(ASSET_FETCHER),
-    loader: container.get(PART_BUNDLE_LOADER),
     cache: container.get(ASSET_CACHE),
   };
-}
-
-function pointerTo(manifestFile: string): readonly [string, string] {
-  return [BUNDLE_POINTER_FILE, JSON.stringify({ manifestFile })];
 }
 
 function decoded(bytes: ArrayBuffer): string {
@@ -108,22 +100,6 @@ describe("caching asset fetcher", () => {
     expect(decoded(await later.bytes(GLB))).toBe(GLB_BODY);
     expect(await later.text(MANIFEST)).toBe(MANIFEST_BODY);
     expect(offline.requests).toEqual([]);
-  });
-
-  it("follows the pointer the network names while online, and reloads offline from the manifest it last named, but not after an HTTP error", async () => {
-    const indexedDb = new IDBFactory();
-    const offline = new FakeNetwork([], false);
-    for (const named of ["manifest.aaaaaaaaaaaaaaaa.json", "manifest.bbbbbbbbbbbbbbbb.json"]) {
-      const online = session(new FakeNetwork([pointerTo(named)]), indexedDb);
-      expect(await online.loader.loadManifestFile()).toBe(named);
-      await online.cache.get(BUNDLE_POINTER_FILE);
-      expect(await session(offline, indexedDb).loader.loadManifestFile()).toBe(named);
-    }
-    const unavailable = new FakeNetwork([[BUNDLE_POINTER_FILE, HTTP_UNAVAILABLE]]);
-    expect(await session(unavailable, indexedDb).loader.loadManifestFile()).toBe(FALLBACK_MANIFEST);
-    expect(await session(offline, new IDBFactory()).loader.loadManifestFile()).toBe(
-      FALLBACK_MANIFEST,
-    );
   });
 
   it("never keeps a failed response or a body that doesn't match its content address", async () => {

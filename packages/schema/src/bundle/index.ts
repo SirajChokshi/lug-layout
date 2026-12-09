@@ -14,6 +14,7 @@ import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
+import * as vehicleSchema from "./vehicle.generated.ts";
 
 const MATRIX_FLOATS = 12;
 const STUD_PHASES = 20;
@@ -1749,89 +1750,45 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-const vehicleGuideEntries = { bogie: v.nullable(Count), at: Vec3, articulated: v.boolean() };
-export const VehicleGuide = v.object(vehicleGuideEntries);
-export type VehicleGuide = v.InferOutput<typeof VehicleGuide>;
-const CompilerGuide = v.strictObject(vehicleGuideEntries);
+function withVehicleInvariants<
+  const TVehicle extends typeof vehicleSchema.ModelVehicle | typeof vehicleSchema.CompilerVehicle,
+>(shape: TVehicle) {
+  return v.pipe(
+    shape,
+    v.check(
+      ({ ends: [front, rear] }) => rear < front,
+      "a vehicle's front end must lie ahead of its rear end",
+    ),
+    v.check(
+      ({ bogies, frontCoupler, rearCoupler }) =>
+        [frontCoupler, rearCoupler].every(
+          (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
+        ),
+      "a coupler names a bogie the vehicle does not have",
+    ),
+    v.check(
+      ({ bogies, guides }) =>
+        guides.every(
+          (guide) =>
+            (guide.bogie === null || guide.bogie < bogies.length) &&
+            (!guide.articulated || guide.bogie !== null),
+        ),
+      "a guide names a bogie the vehicle does not have, or is articulated without one",
+    ),
+    v.check(
+      ({ guides, frontCoupler, rearCoupler }) =>
+        !(guides[0].articulated && frontCoupler !== null) &&
+        !(guides[1].articulated && rearCoupler !== null),
+      "an articulated end also has a coupler",
+    ),
+  );
+}
 
-const vehicleCouplerEntries = {
-  instance: Count,
-  face: Vec3,
-  bogie: v.nullable(Count),
-  obsoleteSources: v.array(v.string()),
-};
-export const VehicleCoupler = v.object(vehicleCouplerEntries);
-export type VehicleCoupler = v.InferOutput<typeof VehicleCoupler>;
-const CompilerCoupler = v.strictObject(vehicleCouplerEntries);
-
-const VehicleBogie = v.object({
-  instances: v.array(Count),
-  pivot: Vec3,
-  axles: v.array(Vec3),
-});
-type VehicleBogie = v.InferOutput<typeof VehicleBogie>;
-
-const vehicleWheelsetEntries = { instance: Count, centre: Vec3 };
-const VehicleWheelset = v.object(vehicleWheelsetEntries);
-type VehicleWheelset = v.InferOutput<typeof VehicleWheelset>;
-const CompilerWheelset = v.strictObject(vehicleWheelsetEntries);
-
-const vehicleRailContactEntries = {
-  railPart: v.string(),
-  railTopY: Finite,
-  spreadLdu: Finite,
-};
-const VehicleRailContact = v.object(vehicleRailContactEntries);
-type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
-const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
-
-const VehicleEnds = v.pipe(
-  v.tuple([Finite, Finite]),
-  v.check(([front, rear]) => rear < front, "a vehicle's front end must lie ahead of its rear end"),
-);
-type VehicleEnds = v.InferOutput<typeof VehicleEnds>;
-
-export const ModelVehicle = v.pipe(
-  v.object({
-    origin: v.tuple([Finite, Finite]),
-    yaw: Finite,
-    guides: v.tuple([VehicleGuide, VehicleGuide]),
-    body: v.array(Count),
-    bogies: v.array(VehicleBogie),
-    fixedAxles: v.array(Vec3),
-    wheelsets: v.array(VehicleWheelset),
-    frontCoupler: v.nullable(VehicleCoupler),
-    rearCoupler: v.nullable(VehicleCoupler),
-    railContacts: v.array(VehicleRailContact),
-    ends: v.exactOptional(VehicleEnds),
-  }),
-  v.check(
-    ({ bogies, frontCoupler, rearCoupler }) =>
-      [frontCoupler, rearCoupler].every(
-        (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
-      ),
-    "a coupler names a bogie the vehicle does not have",
-  ),
-  v.check(
-    ({ bogies, guides }) =>
-      guides.every(
-        (guide) =>
-          (guide.bogie === null || guide.bogie < bogies.length) &&
-          (!guide.articulated || guide.bogie !== null),
-      ),
-    "a guide names a bogie the vehicle does not have, or is articulated without one",
-  ),
-  v.check(
-    ({ guides, frontCoupler, rearCoupler }) =>
-      !(guides[0].articulated && frontCoupler !== null) &&
-      !(guides[1].articulated && rearCoupler !== null),
-    "an articulated end also has a coupler",
-  ),
-);
+export type { ModelCoupler, ModelGuide } from "./vehicle.generated.ts";
+export const ModelVehicle = withVehicleInvariants(vehicleSchema.ModelVehicle);
 export type ModelVehicle = v.InferOutput<typeof ModelVehicle>;
 
 const ByteRange = v.pipe(v.tuple([Count, Count]), v.readonly());
-const IndexRange = v.tuple([Count, Count]);
 
 const StringList = v.pipe(v.array(v.string()), v.readonly());
 
@@ -2302,19 +2259,7 @@ export const CompilerCompile = v.strictObject({
 });
 export type CompilerCompile = v.InferOutput<typeof CompilerCompile>;
 
-export const CompilerVehicle = v.strictObject({
-  origin: v.tuple([Finite, Finite]),
-  yaw: Finite,
-  guides: v.tuple([CompilerGuide, CompilerGuide]),
-  body: IndexRange,
-  bogies: v.array(v.strictObject({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
-  fixedAxles: v.array(Vec3),
-  wheelsets: v.array(CompilerWheelset),
-  frontCoupler: v.nullable(CompilerCoupler),
-  rearCoupler: v.nullable(CompilerCoupler),
-  railContacts: v.array(CompilerRailContact),
-  ends: VehicleEnds,
-});
+export const CompilerVehicle = withVehicleInvariants(vehicleSchema.CompilerVehicle);
 export type CompilerVehicle = v.InferOutput<typeof CompilerVehicle>;
 
 const Duration = v.pipe(Finite, v.minValue(0));
