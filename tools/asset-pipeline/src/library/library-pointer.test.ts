@@ -104,16 +104,16 @@ it("references a commit's index and every file it lists by full SHA-256, and ref
   await expect(adapter.references(mirror("c".repeat(40)), read)).rejects.toThrow("is not stored");
 });
 
-it("reads the commits the bundles the live app and the app it replaced pin name, and refuses without the bundle pointer or a manifest", async () => {
+it("reads the commits the bundles the live app and the app it replaced pin name, once each, and refuses without the bundle pointer or a manifest", async () => {
   const bundles = new MemoryStore();
   const read = (key: string) => bundles.get(key);
   await expect(liveBundleSources(read)).rejects.toThrow("current/latest.json is not served");
   publishBundle(bundles, "a", "1".repeat(40));
   publishBundle(bundles, "b", "2".repeat(40));
-  publishBundle(bundles, "c", "3".repeat(40));
+  publishBundle(bundles, "c", "2".repeat(40));
   await pointBundles(bundles, ["a", "b", "c"]);
 
-  expect(await liveBundleSources(read)).toEqual([mirror("3".repeat(40)), mirror("2".repeat(40))]);
+  expect(await liveBundleSources(read)).toEqual([mirror("2".repeat(40))]);
 
   bundles.objects.delete(`low/${manifestFile("b")}`);
   await expect(liveBundleSources(read)).rejects.toThrow(`low/${manifestFile("b")} is not served`);
