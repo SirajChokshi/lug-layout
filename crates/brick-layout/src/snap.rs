@@ -296,21 +296,19 @@ impl ConnectorWorld {
         let mut joins = 0;
         for connector in held {
             let frame = pose.then(connector.frame);
-            let Some(rows) = self.by_point.get(&point_of(&frame)) else {
+            let Some(&[row]) = self.by_point.get(&point_of(&frame)).map(Vec::as_slice) else {
                 continue;
             };
-            let joined = rows.iter().any(|&row| {
-                let slot = row as usize;
-                self.mated[slot] == 0
-                    && self.connector[slot].is_some_and(|placed| {
-                        placed.group == connector.group
-                            && mates.mate(
-                                connector.kind,
-                                placed.kind,
-                                turn_between(frame.heading(), placed.frame.heading()),
-                            )
-                    })
-            });
+            let slot = row as usize;
+            let joined = self.mated[slot] == 0
+                && self.connector[slot].is_some_and(|placed| {
+                    placed.group == connector.group
+                        && mates.mate(
+                            connector.kind,
+                            placed.kind,
+                            turn_between(frame.heading(), placed.frame.heading()),
+                        )
+                });
             joins += u32::from(joined);
         }
         joins

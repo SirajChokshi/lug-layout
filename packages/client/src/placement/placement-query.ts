@@ -16,9 +16,7 @@ import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
   NO_BRIDGES,
-  NO_CARRIED_TRACK_JOINS,
   type AssistNeighbourhood,
-  type CarriedTrackJoins,
   type HoverBridgeCount,
   type HoverMateCount,
   type HoverRefusalHit,
@@ -74,6 +72,11 @@ export interface KeptJoints {
   readonly trackJoins: number;
 }
 
+export interface TrackJoinCount {
+  trackEnds: number;
+  trackJoins: number;
+}
+
 export interface PlacementHost<Group> {
   mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
@@ -83,7 +86,7 @@ export interface PlacementHost<Group> {
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
-  trackJoins(placeable: Placeable, pose: LatticePose): CarriedTrackJoins;
+  trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -235,6 +238,9 @@ export class PlacementQuery<Group> {
   private readonly turnChoice = placementChoice();
   private readonly atPick = placementChoice();
   private readonly mates = new MateReport();
+  private readonly offeredTrack: TrackJoinCount = { trackEnds: 0, trackJoins: 0 };
+  private readonly joinedTrack: TrackJoinCount = { trackEnds: 0, trackJoins: 0 };
+  private readonly kept = { connectorJoints: 0, trackJoins: 0 };
   private readonly cell = new HoverCell();
   private sliceSinceFrame = false;
   private lastPublishMs = 0;
@@ -542,11 +548,11 @@ export class PlacementQuery<Group> {
     this.search.evaluate(connected.model, offered, this.mates);
     const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
     const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();
-    const offeredTrack = this.host.trackJoins(placeable, offered);
-    const kept = {
-      connectorJoints: this.mates.jointCount - offeredTrack.trackJoins,
-      trackJoins: choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0,
-    };
+    const offeredTrack = this.offeredTrack;
+    this.host.trackJoins(placeable, offered, offeredTrack);
+    const kept = this.kept;
+    kept.connectorJoints = this.mates.jointCount - offeredTrack.trackJoins;
+    kept.trackJoins = choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0;
     const joining =
       lifting ||
       stage === "provisional" ||
@@ -555,7 +561,11 @@ export class PlacementQuery<Group> {
         ? null
         : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
     const pose = joining ?? offered;
-    if (joining) this.search.evaluate(connected.model, pose, this.mates);
+    const track = joining ? this.joinedTrack : offeredTrack;
+    if (joining) {
+      this.search.evaluate(connected.model, pose, this.mates);
+      this.host.trackJoins(placeable, pose, track);
+    }
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model);
     const joints = this.mates.jointCount;
@@ -582,7 +592,8 @@ export class PlacementQuery<Group> {
       assistNeighbourhood: this.host.neighbourhood(),
       settled: stage !== "provisional" && !shapesWait,
       turnSettled: stage === "final" && !shapesWait,
-      ...(joining ? this.host.trackJoins(placeable, pose) : offeredTrack),
+      trackEnds: track.trackEnds,
+      trackJoins: track.trackJoins,
     };
     this.shown = shown;
     this.shownReason =
@@ -633,7 +644,8 @@ export class PlacementQuery<Group> {
       assistNeighbourhood: this.host.neighbourhood(),
       settled,
       turnSettled: settled,
-      ...NO_CARRIED_TRACK_JOINS,
+      trackEnds: 0,
+      trackJoins: 0,
     };
     this.shownReason = null;
     this.host.showGhost(pose);
