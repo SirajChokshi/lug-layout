@@ -13,7 +13,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 19;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -57,6 +57,7 @@ pub struct State {
     pub(crate) envelopes: Envelopes,
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
+    pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     pub(crate) shapes: Shapes,
@@ -192,6 +193,7 @@ impl State {
             envelopes: Envelopes::default(),
             network: Network::default(),
             rests: crate::rest::Rests::default(),
+            roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
             shapes: Shapes::default(),

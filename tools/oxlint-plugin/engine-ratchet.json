@@ -33,7 +33,6 @@
     "packages/client/src/edit/held-sides.ts": 85,
     "packages/client/src/edit/join-targets.ts": 29,
     "packages/client/src/edit/lattice-seats.ts": 64,
-    "packages/client/src/edit/lift-cover.ts": 258,
     "packages/client/src/edit/loop-closer.ts": 141,
     "packages/client/src/edit/moved-track-ends.ts": 227,
     "packages/client/src/edit/off-lattice-parts.ts": 57,
@@ -42,7 +41,6 @@
     "packages/client/src/edit/pier-kit.ts": 219,
     "packages/client/src/edit/pier-sites.ts": 383,
     "packages/client/src/edit/placeable.ts": 892,
-    "packages/client/src/edit/road-snap.ts": 810,
     "packages/client/src/edit/road-surface.ts": 374,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 428,
@@ -78,10 +76,9 @@
     "packages/domain/src/plan/plan-rules.ts": 2210,
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 751,
-    "packages/domain/src/road-cell-grid.ts": 514,
-    "packages/domain/src/road-fit.ts": 112,
-    "packages/domain/src/road-joins.ts": 1230,
-    "packages/domain/src/road-meeting.ts": 72,
+    "packages/domain/src/road-fit.ts": 18,
+    "packages/domain/src/road-joins.ts": 122,
+    "packages/domain/src/road-meeting.ts": 28,
     "packages/domain/src/solid-contact.ts": 656,
     "packages/domain/src/technic-fit.ts": 230,
     "packages/domain/src/track/clear-closure.ts": 537,
@@ -198,19 +195,11 @@
       "packages/client/src/edit/between-frames.ts#BetweenFrames",
       "packages/client/src/edit/component-support.ts#ComponentSupport",
       "packages/client/src/edit/held-sides.ts#HeldSides",
-      "packages/client/src/edit/lift-cover.ts#LiftCover",
       "packages/client/src/edit/moved-track-ends.ts#MovedTrackEnds",
       "packages/client/src/edit/off-lattice-parts.ts#NO_OFF_LATTICE_PARTS",
       "packages/client/src/edit/off-lattice-parts.ts#offLatticeParts",
       "packages/client/src/edit/pier-ground.ts#PierGround",
       "packages/client/src/edit/placeable.ts#restPlaneLdu",
-      "packages/client/src/edit/road-snap.ts#ANY_TURN",
-      "packages/client/src/edit/road-snap.ts#HELD_TURN",
-      "packages/client/src/edit/road-snap.ts#NO_ROAD_SURFACE",
-      "packages/client/src/edit/road-snap.ts#overlapsPlacedRoad",
-      "packages/client/src/edit/road-snap.ts#roadOverlapCells",
-      "packages/client/src/edit/road-snap.ts#roadSnapsNear",
-      "packages/client/src/edit/road-snap.ts#snapToRoadEdge",
       "packages/client/src/edit/track-obstacles.ts#OBSTACLE_RECT_FLOATS",
       "packages/client/src/edit/track-obstacles.ts#REACHES",
       "packages/client/src/edit/track-obstacles.ts#obstaclesOver",
@@ -293,13 +282,6 @@
       "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU",
       "packages/math/src/cyclotomic.ts#IDENTIFICATION_REPRESENTATION_GUARD_LDU"
     ],
-    "packages/client/src/edit/live-roads.ts": [
-      "packages/client/src/edit/road-snap.ts#NearbyRoadNetwork",
-      "packages/client/src/edit/road-snap.ts#RoadIndex",
-      "packages/client/src/edit/road-snap.ts#cellExtent",
-      "packages/client/src/edit/road-snap.ts#placedRoadsOf",
-      "packages/domain/src/road-joins.ts#RoadNetwork"
-    ],
     "packages/client/src/edit/member-ranking.ts": [
       "packages/client/src/connect/placement-order.ts#placementBefore"
     ],
@@ -376,10 +358,6 @@
     ],
     "packages/client/src/edit/plan-shapes.ts": [
       "packages/client/src/connect/placeable-volumes.ts#FrozenVolumes"
-    ],
-    "packages/client/src/edit/road-surroundings.ts": [
-      "packages/domain/src/road-meeting.ts#NOTHING_BESIDE",
-      "packages/math/src/cyclotomic.ts#IDENTIFICATION_ACCEPTED_DEVIATION_LDU"
     ],
     "packages/client/src/edit/smart-run.ts": [
       "packages/domain/src/track/clear-closure.ts#shortClearClosure",

@@ -1,0 +1,548 @@
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+use crate::placed::{
+    cell_extent, cell_extent_of, CellExtent, FitSource, PlacedRoads, RoadPlacement,
+};
+use crate::surface::{
+    cos_of, sin_of, PoseError, RoadSurface, HALF_STUD, NO_TOP, QUARTER_TURNS, STUD,
+};
+
+pub const ANY_TURN: u32 = QUARTER_TURNS as u32;
+
+const STUD_F: f64 = STUD as f64;
+const HALF_STUD_F: f64 = HALF_STUD as f64;
+const SIXTEENTHS_PER_LDU: i64 = brick_math::units::SIXTEENTHS_PER_LDU as i64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoadSnap {
+    pub x: i32,
+    pub z: i32,
+    pub rot: u8,
+    pub met_cells: u32,
+    pub joined_cells: u32,
+    pub joined_road_cells: u32,
+}
+
+pub(crate) trait RestingHeights {
+    fn resting_y_ldu(&self, x: i32, z: i32) -> i32;
+}
+
+#[derive(Clone, Copy)]
+struct Candidate {
+    snap: RoadSnap,
+    distance: f64,
+    turn: u32,
+    y_ldu: i32,
+}
+
+#[derive(Default)]
+pub(crate) struct SnapScratch {
+    near: Vec<u32>,
+    nearby: Vec<u32>,
+    reachable: Vec<u32>,
+    seen: Vec<u32>,
+    stamp: u32,
+    candidates: Vec<Candidate>,
+    pub snaps: Vec<RoadSnap>,
+}
+
+pub(crate) fn plane_hypot(dx: f64, dz: f64) -> f64 {
+    let x = dx.abs();
+    let z = dz.abs();
+    if x == f64::INFINITY {
+        return x;
+    }
+    if z == f64::INFINITY {
+        return z;
+    }
+    if x.is_nan() || z.is_nan() {
+        return x + z;
+    }
+    let largest = if x > z { x } else { z };
+    if largest == 0.0 {
+        return largest;
+    }
+    let a = x / largest;
+    let b = z / largest;
+    (a * a + b * b).sqrt() * largest
+}
+
+fn quarter_turned(rot: u8, turns: i64) -> u8 {
+    let quarter = i64::from(QUARTER_TURNS);
+    (((i64::from(rot) + turns) % quarter + quarter) % quarter) as u8
+}
+
+fn better(candidate: &Candidate, best: &Candidate) -> bool {
+    if candidate.snap.joined_road_cells != best.snap.joined_road_cells {
+        return candidate.snap.joined_road_cells > best.snap.joined_road_cells;
+    }
+    if candidate.distance != best.distance {
+        return candidate.distance < best.distance;
+    }
+    candidate.turn < best.turn
+}
+
+fn ranked(a: &Candidate, b: &Candidate) -> Ordering {
+    if better(a, b) {
+        Ordering::Less
+    } else if better(b, a) {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+fn whole(ldu: f64) -> Option<i32> {
+    (ldu.fract() == 0.0 && ldu >= f64::from(i32::MIN) && ldu <= f64::from(i32::MAX))
+        .then_some(ldu as i32)
+}
+
+fn steps_between(from: f64, to: f64) -> u32 {
+    ((to - from) / STUD_F).ceil().max(0.0) as u32
+}
+
+fn side_x(placed: &CellExtent, ghost: &CellExtent, index: u32, z_steps: u32) -> f64 {
+    if index < 2 * z_steps {
+        return if index.is_multiple_of(2) {
+            placed.max_x - ghost.min_x
+        } else {
+            placed.min_x - ghost.max_x
+        };
+    }
+    let step = f64::from((index - 2 * z_steps) / 2);
+    placed.min_x - ghost.max_x + STUD_F + step * STUD_F
+}
+
+fn side_z(placed: &CellExtent, ghost: &CellExtent, index: u32, z_steps: u32) -> f64 {
+    if index < 2 * z_steps {
+        return placed.min_z - ghost.max_z + STUD_F + f64::from(index / 2) * STUD_F;
+    }
+    if (index - 2 * z_steps).is_multiple_of(2) {
+        placed.max_z - ghost.min_z
+    } else {
+        placed.min_z - ghost.max_z
+    }
+}
+
+fn keeps_cursor_along(
+    placed: &CellExtent,
+    ghost: &CellExtent,
+    x: f64,
+    z: f64,
+    cursor_x: f64,
+    cursor_z: f64,
+) -> bool {
+    let beside_x = x + ghost.min_x == placed.max_x || x + ghost.max_x == placed.min_x;
+    if beside_x {
+        z == cursor_z
+    } else {
+        x == cursor_x
+    }
+}
+
+fn within(extent: &CellExtent, ghost: &CellExtent, x: f64, z: f64) -> bool {
+    let width = ghost.max_x - ghost.min_x;
+    let depth = ghost.max_z - ghost.min_z;
+    x >= extent.min_x - width
+        && x <= extent.max_x + width
+        && z >= extent.min_z - depth
+        && z <= extent.max_z + depth
+}
+
+pub(crate) struct SnapQuery<'a> {
+    pub surface: &'a Rc<RoadSurface>,
+    pub preferred_rot: u8,
+    pub direction: i64,
+    pub cursor_x: f64,
+    pub cursor_z: f64,
+    pub turns: u32,
+}
+
+struct Turned<'a> {
+    query: &'a SnapQuery<'a>,
+    turn: u32,
+    rot: u8,
+    ghost: CellExtent,
+}
+
+pub(crate) fn road_snaps_near(
+    roads: &PlacedRoads,
+    network: &mut dyn FitSource,
+    heights: &dyn RestingHeights,
+    query: &SnapQuery<'_>,
+    scratch: &mut SnapScratch,
+) -> Result<(), PoseError> {
+    scratch.candidates.clear();
+    scratch.snaps.clear();
+    for turn in 0..query.turns {
+        let rot = quarter_turned(query.preferred_rot, query.direction * i64::from(turn));
+        let ghost = cell_extent_of(query.surface, 0.0, 0.0, rot);
+        let turned = Turned {
+            query,
+            turn,
+            rot,
+            ghost,
+        };
+        let width = ghost.max_x - ghost.min_x;
+        let depth = ghost.max_z - ghost.min_z;
+        roads.index.near(
+            query.cursor_x - width,
+            query.cursor_x + width,
+            query.cursor_z - depth,
+            query.cursor_z + depth,
+            &mut scratch.near,
+        );
+        scratch.nearby.clear();
+        for n in 0..scratch.near.len() {
+            let placement = scratch.near[n];
+            let extent = &roads.extents[placement as usize];
+            if !within(extent, &ghost, query.cursor_x, query.cursor_z) {
+                continue;
+            }
+            if !scratch.nearby.contains(&placement) {
+                scratch.nearby.push(placement);
+            }
+        }
+        for n in 0..scratch.nearby.len() {
+            let placement = scratch.nearby[n] as usize;
+            beside_extent(
+                &turned,
+                &roads.extents[placement],
+                network,
+                heights,
+                scratch,
+            )?;
+            along_open_runs(
+                &turned,
+                &roads.placements[placement],
+                network,
+                heights,
+                scratch,
+            )?;
+        }
+    }
+    scratch.candidates.sort_by(ranked);
+    for c in 0..scratch.candidates.len() {
+        let candidate = scratch.candidates[c];
+        let snap = candidate.snap;
+        if scratch
+            .snaps
+            .iter()
+            .any(|other| other.x == snap.x && other.z == snap.z && other.rot == snap.rot)
+        {
+            continue;
+        }
+        let probe = RoadPlacement {
+            id: -1,
+            x: snap.x,
+            z: snap.z,
+            y_ldu: candidate.y_ldu,
+            rot: snap.rot,
+            surface: Rc::clone(query.surface),
+        };
+        if overlapping_road_cells(roads, &probe, u32::MAX, scratch) == 0 {
+            scratch.snaps.push(snap);
+        }
+    }
+    scratch.candidates.clear();
+    Ok(())
+}
+
+fn consider(
+    turned: &Turned<'_>,
+    x: f64,
+    z: f64,
+    contact_with: Option<&CellExtent>,
+    network: &mut dyn FitSource,
+    heights: &dyn RestingHeights,
+    scratch: &mut SnapScratch,
+) -> Result<(), PoseError> {
+    let Turned {
+        query, ghost, rot, ..
+    } = turned;
+    let (cursor_x, cursor_z) = (query.cursor_x, query.cursor_z);
+    let inside = cursor_x >= x + ghost.min_x
+        && cursor_x <= x + ghost.max_x
+        && cursor_z >= z + ghost.min_z
+        && cursor_z <= z + ghost.max_z;
+    if !inside {
+        return Ok(());
+    }
+    let (Some(at_x), Some(at_z)) = (whole(x), whole(z)) else {
+        return Err(PoseError::Lattice);
+    };
+    let y_ldu = heights.resting_y_ldu(at_x, at_z);
+    let probe = RoadPlacement {
+        id: -1,
+        x: at_x,
+        z: at_z,
+        y_ldu,
+        rot: *rot,
+        surface: Rc::clone(query.surface),
+    };
+    let fit = match network.clean_fit(&probe)? {
+        Some(fit) => Some(fit),
+        None => match contact_with {
+            Some(placed) if keeps_cursor_along(placed, ghost, x, z, cursor_x, cursor_z) => {
+                network.clean_contact(&probe)?
+            }
+            _ => None,
+        },
+    };
+    let Some(fit) = fit else {
+        return Ok(());
+    };
+    scratch.candidates.push(Candidate {
+        snap: RoadSnap {
+            x: at_x,
+            z: at_z,
+            rot: *rot,
+            met_cells: fit.met_cells,
+            joined_cells: fit.joined_cells,
+            joined_road_cells: fit.joined_road_cells,
+        },
+        distance: plane_hypot(cursor_x - x, cursor_z - z),
+        turn: turned.turn,
+        y_ldu,
+    });
+    Ok(())
+}
+
+fn beside_extent(
+    turned: &Turned<'_>,
+    extent: &CellExtent,
+    network: &mut dyn FitSource,
+    heights: &dyn RestingHeights,
+    scratch: &mut SnapScratch,
+) -> Result<(), PoseError> {
+    let ghost = &turned.ghost;
+    let z_steps = steps_between(
+        extent.min_z - ghost.max_z + STUD_F,
+        extent.max_z - ghost.min_z,
+    );
+    let x_steps = steps_between(
+        extent.min_x - ghost.max_x + STUD_F,
+        extent.max_x - ghost.min_x,
+    );
+    for p in 0..2 * z_steps + 2 * x_steps {
+        let x = side_x(extent, ghost, p, z_steps);
+        let z = side_z(extent, ghost, p, z_steps);
+        consider(turned, x, z, Some(extent), network, heights, scratch)?;
+    }
+    Ok(())
+}
+
+fn along_open_runs(
+    turned: &Turned<'_>,
+    placed: &RoadPlacement,
+    network: &mut dyn FitSource,
+    heights: &dyn RestingHeights,
+    scratch: &mut SnapScratch,
+) -> Result<(), PoseError> {
+    let ghost = &turned.ghost;
+    let (cursor_x, cursor_z) = (turned.query.cursor_x, turned.query.cursor_z);
+    let cos = cos_of(placed.rot);
+    let sin = sin_of(placed.rot);
+    let (px, pz) = (i64::from(placed.x), i64::from(placed.z));
+    for run in &placed.surface.open_runs {
+        let (ax, az) = if run.across_x {
+            (run.line, run.from)
+        } else {
+            (run.from, run.line)
+        };
+        let (bx, bz) = if run.across_x {
+            (run.line, run.to)
+        } else {
+            (run.to, run.line)
+        };
+        let (normal_x, normal_z) = if run.across_x {
+            (run.outward, 0)
+        } else {
+            (0, run.outward)
+        };
+        let world_normal_x = cos * normal_x + sin * normal_z;
+        let world_normal_z = -sin * normal_x + cos * normal_z;
+        let from_x = px + cos * ax + sin * az;
+        let from_z = pz - sin * ax + cos * az;
+        let to_x = px + cos * bx + sin * bz;
+        let to_z = pz - sin * bx + cos * bz;
+        let across_x = world_normal_x != 0;
+        let outward = if across_x {
+            world_normal_x
+        } else {
+            world_normal_z
+        };
+        let line = (if across_x { from_x } else { from_z }) as f64;
+        let from = (if across_x {
+            from_z.min(to_z)
+        } else {
+            from_x.min(to_x)
+        }) as f64;
+        let to = (if across_x {
+            from_z.max(to_z)
+        } else {
+            from_x.max(to_x)
+        }) as f64;
+        let near = if across_x { ghost.min_x } else { ghost.min_z };
+        let far = if across_x { ghost.max_x } else { ghost.max_z };
+        let low_along = if across_x { ghost.min_z } else { ghost.min_x };
+        let high_along = if across_x { ghost.max_z } else { ghost.max_x };
+        let across = if outward > 0 { line - near } else { line - far };
+        let cursor_along = if across_x { cursor_z } else { cursor_x };
+        let first = from - high_along + STUD_F;
+        let low = first.max(cursor_along - high_along);
+        let high = (to - low_along - STUD_F).min(cursor_along - low_along);
+        let mut along = first + ((low - first) / STUD_F).ceil() * STUD_F;
+        while along <= high {
+            if across_x {
+                consider(turned, across, along, None, network, heights, scratch)?;
+            } else {
+                consider(turned, along, across, None, network, heights, scratch)?;
+            }
+            along += STUD_F;
+        }
+    }
+    Ok(())
+}
+
+fn reachable_placements(
+    roads: &PlacedRoads,
+    reach: &CellExtent,
+    scratch: &mut SnapScratch,
+) -> usize {
+    roads.index.near(
+        reach.min_x,
+        reach.max_x,
+        reach.min_z,
+        reach.max_z,
+        &mut scratch.near,
+    );
+    if scratch.seen.len() < roads.placements.len() {
+        scratch.seen.clear();
+        scratch.seen.resize(roads.placements.len(), 0);
+        scratch.stamp = 0;
+    }
+    scratch.stamp = scratch.stamp.wrapping_add(1);
+    if scratch.stamp == 0 {
+        scratch.seen.fill(0);
+        scratch.stamp = 1;
+    }
+    scratch.reachable.clear();
+    for n in 0..scratch.near.len() {
+        let p = scratch.near[n] as usize;
+        if scratch.seen[p] == scratch.stamp {
+            continue;
+        }
+        scratch.seen[p] = scratch.stamp;
+        if roads.extents[p].overlaps(reach.min_x, reach.max_x, reach.min_z, reach.max_z) {
+            scratch.reachable.push(p as u32);
+        }
+    }
+    scratch.reachable.len()
+}
+
+fn road_at_top(
+    other: &RoadPlacement,
+    min_x: f64,
+    max_x: f64,
+    min_z: f64,
+    max_z: f64,
+    top: i64,
+) -> bool {
+    let cos = cos_of(other.rot) as f64;
+    let sin = sin_of(other.rot) as f64;
+    let (ox, oz) = (f64::from(other.x), f64::from(other.z));
+    let (from_x, to_x, from_z, to_z) = (min_x - ox, max_x - ox, min_z - oz, max_z - oz);
+    let ax = cos * from_x - sin * from_z;
+    let bx = cos * to_x - sin * to_z;
+    let az = sin * from_x + cos * from_z;
+    let bz = sin * to_x + cos * to_z;
+    let surface = &other.surface;
+    let (surface_x, surface_z) = (surface.min_x as f64, surface.min_z as f64);
+    let from_column = ((ax.min(bx) - surface_x) / STUD_F).floor().max(0.0);
+    let to_column =
+        (((ax.max(bx) - surface_x) / STUD_F).ceil() - 1.0).min(surface.columns as f64 - 1.0);
+    let from_row = ((az.min(bz) - surface_z) / STUD_F).floor().max(0.0);
+    let to_row = (((az.max(bz) - surface_z) / STUD_F).ceil() - 1.0).min(surface.rows as f64 - 1.0);
+    if to_column < from_column || to_row < from_row {
+        return false;
+    }
+    let lift = i64::from(other.y_ldu) * SIXTEENTHS_PER_LDU;
+    for row in from_row as usize..=to_row as usize {
+        for column in from_column as usize..=to_column as usize {
+            let cell = row * surface.columns + column;
+            if surface.road[cell] != 1 {
+                continue;
+            }
+            let cell_top = surface.top[cell];
+            if cell_top != NO_TOP && lift + i64::from(cell_top) == top {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn road_under(
+    roads: &PlacedRoads,
+    reachable: &[u32],
+    centre_x: f64,
+    centre_z: f64,
+    top: i64,
+) -> bool {
+    let (min_x, max_x) = (centre_x - HALF_STUD_F, centre_x + HALF_STUD_F);
+    let (min_z, max_z) = (centre_z - HALF_STUD_F, centre_z + HALF_STUD_F);
+    reachable.iter().any(|&p| {
+        let p = p as usize;
+        roads.extents[p].overlaps(min_x, max_x, min_z, max_z)
+            && road_at_top(&roads.placements[p], min_x, max_x, min_z, max_z, top)
+    })
+}
+
+pub(crate) fn overlapping_road_cells(
+    roads: &PlacedRoads,
+    held: &RoadPlacement,
+    enough: u32,
+    scratch: &mut SnapScratch,
+) -> u32 {
+    let reach = cell_extent(held);
+    if reachable_placements(roads, &reach, scratch) == 0 {
+        return 0;
+    }
+    let surface = &held.surface;
+    let cos = cos_of(held.rot) as f64;
+    let sin = sin_of(held.rot) as f64;
+    let lift = i64::from(held.y_ldu) * SIXTEENTHS_PER_LDU;
+    let (hx, hz) = (f64::from(held.x), f64::from(held.z));
+    let mut overlapping = 0;
+    for row in 0..surface.rows {
+        for column in 0..surface.columns {
+            let cell = row * surface.columns + column;
+            if surface.road[cell] != 1 {
+                continue;
+            }
+            let top = surface.top[cell];
+            if top == NO_TOP {
+                continue;
+            }
+            let local_x = (surface.min_x + column as i64 * STUD + HALF_STUD) as f64;
+            let local_z = (surface.min_z + row as i64 * STUD + HALF_STUD) as f64;
+            let centre_x = hx + cos * local_x + sin * local_z;
+            let centre_z = hz - sin * local_x + cos * local_z;
+            if road_under(
+                roads,
+                &scratch.reachable,
+                centre_x,
+                centre_z,
+                lift + i64::from(top),
+            ) {
+                overlapping += 1;
+            }
+            if overlapping >= enough {
+                return overlapping;
+            }
+        }
+    }
+    overlapping
+}

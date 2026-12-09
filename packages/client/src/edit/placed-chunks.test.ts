@@ -285,7 +285,7 @@ function identified(ldu: number): number {
     : ldu;
 }
 
-it("finds the highest part top over a point, the parts meeting a plan rectangle and the models over a box exactly as a scan of every part box does, at every turn", async () => {
+it("finds the parts meeting a plan rectangle and the models over a box exactly as a scan of every part box does, at every turn", async () => {
   const placeables = [
     await fixtureModelPlaceable("switch-then-reversed-curve"),
     await fixtureModelPlaceable(ROAD_PLATES),
@@ -348,11 +348,9 @@ it("finds the highest part top over a point, the parts meeting a plan rectangle 
     }
     for (const model of models) {
       const boxes = model.worldPartBoxes();
-      let top = Number.NEGATIVE_INFINITY;
       let meets = false;
       for (let b = 0; b < boxes.length; b += 6) {
-        const [minX = 0, , minZ = 0, maxX = 0, maxY = 0, maxZ = 0] = boxes.subarray(b, b + 6);
-        if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) top = Math.max(top, maxY);
+        const [minX = 0, , minZ = 0, maxX = 0, , maxZ = 0] = boxes.subarray(b, b + 6);
         const inPlan =
           identified(minX) < rect.maxX &&
           identified(maxX) > rect.minX &&
@@ -363,13 +361,7 @@ it("finds the highest part top over a point, the parts meeting a plan rectangle 
         }
       }
       const at = `model ${model.id} at ${x}, ${z} ± ${span}`;
-      const highest = Float64Array.of(Number.NEGATIVE_INFINITY);
-      model.raiseToTopOver(x, z, highest);
-      expect({ at, top: highest[0], meets: model.meetsInPlan(rect) }).toEqual({
-        at,
-        top,
-        meets,
-      });
+      expect({ at, meets: model.meetsInPlan(rect) }).toEqual({ at, meets });
     }
   }
 }, 120_000);

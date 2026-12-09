@@ -1,35 +1,56 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
+  KernelRoadWorld,
+  LIVE_ROAD_VIEW,
   NO_STUD,
   RoadFit,
-  RoadNetwork,
-  type RoadFitSource,
+  type RoadFitCounts,
+  type RoadHeight,
   type RoadPlacement,
   type RoadSurface,
 } from "@brr/domain";
-import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import measured from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
-import { mainThreadModules } from "../client.module.ts";
-import { ColorTable } from "../scene/viewer-scene.ts";
-import { builtBundleFetcher, fixtureModel } from "./fixture-model.test-support.ts";
-import { partPlaceable } from "./placeable.ts";
-import {
-  ANY_TURN,
-  NearbyRoadNetwork,
-  RoadIndex,
-  cellExtent,
-  placedRoadsOf,
-  roadOverlapCells,
-  snapToRoadEdge,
-  type CellExtent,
-  type RestingHeights,
-} from "./road-snap.ts";
+import { ANY_TURN, PlacedRoads } from "./kernel-roads.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
 
 const STUD = 20;
 const PLATE_SPAN = 640;
 const QUARTER_TURNS = [0, 1, 2, 3];
-const ON_THE_TABLE: RestingHeights = { restingYLdu: () => 0 };
+const ON_THE_TABLE: RoadHeight = { fixedYLdu: 0, tablePlates: 0 };
+const RESTING: RoadHeight = { fixedYLdu: null, tablePlates: 0 };
+const TOP_BOX_FLOATS = 5;
+
+interface CellExtent {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+function cellExtent(placement: RoadPlacement): CellExtent {
+  const { surface, rot } = placement;
+  const cos = [1, 0, -1, 0][rot] ?? 1;
+  const sin = [0, 1, 0, -1][rot] ?? 0;
+  const half = STUD / 2;
+  const corners = [
+    [0, 0],
+    [surface.columns - 1, 0],
+    [0, surface.rows - 1],
+    [surface.columns - 1, surface.rows - 1],
+  ].map(([column = 0, row = 0]) => {
+    const localX = surface.minX + column * STUD + half;
+    const localZ = surface.minZ + row * STUD + half;
+    return [placement.x + cos * localX + sin * localZ, placement.z - sin * localX + cos * localZ];
+  });
+  return {
+    minX: Math.min(...corners.map(([x = 0]) => x)) - half,
+    maxX: Math.max(...corners.map(([x = 0]) => x)) + half,
+    minZ: Math.min(...corners.map(([, z = 0]) => z)) - half,
+    maxZ: Math.max(...corners.map(([, z = 0]) => z)) + half,
+  };
+}
 
 function roadBaseplate(part: string): RoadSurface {
   const zones = measured.roadStudZones.find((entry) => entry.part === part);
@@ -86,12 +107,19 @@ function rowsOf(surface: RoadSurface, from: number, count: number): RoadSurface 
   };
 }
 
-function world(placements: ReadonlyArray<RoadPlacement>) {
-  return placedRoadsOf(new RoadNetwork(placements), placements);
+function roadWorld(placements: ReadonlyArray<RoadPlacement>): KernelRoadWorld {
+  const roads = new KernelRoadWorld(kernel);
+  for (const placement of placements) roads.add(placement);
+  return roads;
+}
+
+function world(placements: ReadonlyArray<RoadPlacement>): PlacedRoads {
+  const roads = roadWorld(placements);
+  return PlacedRoads.live(() => roads);
 }
 
 function counted(pieces: ReadonlyArray<RoadPlacement>, at: RoadPlacement): number {
-  return roadOverlapCells(world(pieces), at);
+  return world(pieces).overlapCells(at);
 }
 
 describe("road overlap at the pose's own height", () => {
@@ -203,25 +231,15 @@ describe("road-edge snap", () => {
     surface: roadBaseplate("44336"),
   };
   const roads = world([straight]);
-  const { network } = roads;
   const curve = roadBaseplate("44342");
   const openEnd = cellExtent(straight).maxZ;
 
   it("turns a curve to whichever quarter turn joins its lanes to an open straight end, from any starting rotation", () => {
     for (const preferred of QUARTER_TURNS) {
-      const snap = snapToRoadEdge(
-        roads,
-        curve,
-        preferred,
-        1,
-        ON_THE_TABLE,
-        0,
-        openEnd + 200,
-        ANY_TURN,
-      );
+      const snap = roads.snapToEdge(curve, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
       expect(snap).not.toBeNull();
       if (!snap) continue;
-      const fit = network.fit(
+      const fit = roads.fit(
         { id: 1, x: snap.x, z: snap.z, yLdu: 0, rot: snap.rot, surface: curve },
         new RoadFit(),
       );
@@ -239,8 +257,7 @@ describe("road-edge snap", () => {
     "offers the curve's other lane-joining turn when the user asks for the %s rotation",
     (_, direction) => {
       for (const preferred of QUARTER_TURNS) {
-        const first = snapToRoadEdge(
-          roads,
+        const first = roads.snapToEdge(
           curve,
           preferred,
           1,
@@ -251,8 +268,7 @@ describe("road-edge snap", () => {
         );
         if (!first) throw new Error("the curve does not snap to the open end");
         const turned = (first.rot + direction + 4) % 4;
-        const next = snapToRoadEdge(
-          roads,
+        const next = roads.snapToEdge(
           curve,
           turned,
           direction,
@@ -270,30 +286,21 @@ describe("road-edge snap", () => {
   it("snaps a turned non-square end strip flush onto the open end at a turn whose lanes meet it, and never into the end", () => {
     const strip = rowsOf(roadBaseplate("44336"), 0, 2);
     for (const preferred of QUARTER_TURNS) {
-      const snap = snapToRoadEdge(
-        roads,
-        strip,
-        preferred,
-        1,
-        ON_THE_TABLE,
-        0,
-        openEnd + 30,
-        ANY_TURN,
-      );
+      const snap = roads.snapToEdge(strip, preferred, 1, ON_THE_TABLE, 0, openEnd + 30, ANY_TURN);
       expect(snap, `preferred ${preferred}`).not.toBeNull();
       if (!snap) continue;
       const placed = { id: -1, x: snap.x, z: snap.z, yLdu: 0, rot: snap.rot, surface: strip };
       expect(snap.rot % 2).toBe(0);
       expect(cellExtent(placed).minZ).toBe(openEnd);
-      expect(roadOverlapCells(roads, placed)).toBe(0);
-      expect(network.fit(placed, new RoadFit()).mismatchedCells).toBe(0);
+      expect(roads.overlapCells(placed)).toBe(0);
+      expect(roads.fit(placed, new RoadFit()).mismatchedCells).toBe(0);
     }
   });
 
   it("snaps a piece beside a sidewalk at the stud under the cursor, part-way along it as well as flush with its corner, meeting exactly the cells that overlap", () => {
     const sideX = cellExtent(straight).maxX;
     for (const cursorZ of [-260, -60, 0, 140, 300]) {
-      const snap = snapToRoadEdge(roads, curve, 0, 1, ON_THE_TABLE, sideX + 300, cursorZ, ANY_TURN);
+      const snap = roads.snapToEdge(curve, 0, 1, ON_THE_TABLE, sideX + 300, cursorZ, ANY_TURN);
       expect(snap).toEqual({
         x: sideX + PLATE_SPAN / 2,
         z: cursorZ,
@@ -310,8 +317,7 @@ describe("road-edge snap", () => {
     const sideX = cellExtent(straight).maxX;
     for (const preferred of QUARTER_TURNS) {
       for (const cursorZ of [-260, 0, 300]) {
-        const snap = snapToRoadEdge(
-          roads,
+        const snap = roads.snapToEdge(
           crossroads,
           preferred,
           1,
@@ -337,33 +343,32 @@ describe("road-edge snap", () => {
         surface: roadBaseplate("44343"),
       };
       const both = world([turned, crossroads]);
-      const snap = snapToRoadEdge(both, straight.surface, 0, 1, ON_THE_TABLE, -400, -160, ANY_TURN);
+      const snap = both.snapToEdge(straight.surface, 0, 1, ON_THE_TABLE, -400, -160, ANY_TURN);
       expect(snap).toMatchObject({ x: -PLATE_SPAN, z: 0, joinedRoadCells: 20 });
     }
   });
 
   it("never snaps a piece onto the footprint of a road plate raised above it, where the joining pose isn't there", () => {
     const raised: RoadPlacement = { ...straight, id: 1, z: PLATE_SPAN, yLdu: 8 };
-    const both = world([straight, raised]);
+    const placed = roadWorld([straight, raised]);
     const raisedExtent = cellExtent(raised);
-    const restingOnTheRaisedPlate: RestingHeights = {
-      restingYLdu: (x, z, rot) => {
-        const ghost = cellExtent({ ...straight, x, z, rot });
-        const under =
-          ghost.minX < raisedExtent.maxX &&
-          ghost.maxX > raisedExtent.minX &&
-          ghost.minZ < raisedExtent.maxZ &&
-          ghost.maxZ > raisedExtent.minZ;
-        return under ? raised.yLdu : 0;
-      },
-    };
+    const key = placed.newKey();
+    const top = [
+      raisedExtent.minX,
+      raisedExtent.minZ,
+      raisedExtent.maxX,
+      raisedExtent.maxZ,
+      raised.yLdu,
+    ];
+    placed.body(key, top, top.length / TOP_BOX_FLOATS, false);
+    placed.place(raised.id, key, { x: 0, z: 0, yPlates: 0, rot: 0 }, raisedExtent);
+    const both = PlacedRoads.live(() => placed);
     for (const preferred of QUARTER_TURNS) {
-      const snap = snapToRoadEdge(
-        both,
+      const snap = both.snapToEdge(
         straight.surface,
         preferred,
         1,
-        restingOnTheRaisedPlate,
+        RESTING,
         0,
         openEnd + 200,
         ANY_TURN,
@@ -376,8 +381,7 @@ describe("road-edge snap", () => {
     for (const offsetZ of [-7, 7]) {
       const offset: RoadPlacement = { ...straight, id: 1, x: PLATE_SPAN, z: PLATE_SPAN + offsetZ };
       const both = world([straight, offset]);
-      const snap = snapToRoadEdge(
-        both,
+      const snap = both.snapToEdge(
         straight.surface,
         0,
         1,
@@ -400,16 +404,7 @@ describe("road-edge snap", () => {
   it("never snaps an 8-stud dual carriageway end onto a 6-stud road end, whatever the rotation", () => {
     const dual = roadBaseplate("30225b");
     for (const preferred of QUARTER_TURNS) {
-      const snap = snapToRoadEdge(
-        roads,
-        dual,
-        preferred,
-        1,
-        ON_THE_TABLE,
-        0,
-        openEnd + 200,
-        ANY_TURN,
-      );
+      const snap = roads.snapToEdge(dual, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
       expect(snap).toBeNull();
     }
   });
@@ -429,16 +424,47 @@ function pick<T>(random: () => number, choices: ReadonlyArray<T>): T {
   return choice;
 }
 
-function nearby(recorded: ReadonlyArray<RoadPlacement>, margin: number): NearbyRoadNetwork {
-  const extents = recorded.map(cellExtent);
-  return new NearbyRoadNetwork(recorded, extents, RoadIndex.of(extents), margin);
+type Ask = (view: number, roads: KernelRoadWorld, at: RoadPlacement) => RoadFitCounts | null;
+
+const FAR_EXEMPT_LDU = 1_000_000;
+const EXEMPT_ID = -7;
+const EXEMPT_SIDE = STUD;
+
+function nearby(recorded: ReadonlyArray<RoadPlacement>, margin: number) {
+  const exempt: RoadPlacement = {
+    id: EXEMPT_ID,
+    x: FAR_EXEMPT_LDU,
+    z: FAR_EXEMPT_LDU,
+    yLdu: 0,
+    rot: 0,
+    surface: allRoad(1, 1),
+  };
+  const roads = roadWorld([...recorded, exempt]);
+  return { roads, view: roads.view([EXEMPT_ID], 1, margin - EXEMPT_SIDE) };
 }
 
-const ASKS = [
-  (source: RoadFitSource, at: RoadPlacement) => source.fit(at, new RoadFit()),
-  (source: RoadFitSource, at: RoadPlacement) => source.cleanFit(at, new RoadFit()),
-  (source: RoadFitSource, at: RoadPlacement) => source.cleanContact(at, new RoadFit()),
+function whole(recorded: ReadonlyArray<RoadPlacement>) {
+  return { roads: roadWorld(recorded), view: LIVE_ROAD_VIEW };
+}
+
+const ASKS: ReadonlyArray<Ask> = [
+  (view, roads, at) => roads.fit(view, at, new RoadFit()),
+  (view, roads, at) => roads.cleanFit(view, at, new RoadFit()),
+  (view, roads, at) => roads.cleanContact(view, at, new RoadFit()),
 ];
+
+function asked(
+  ask: Ask,
+  { roads, view }: { roads: KernelRoadWorld; view: number },
+  at: RoadPlacement,
+) {
+  return ask(view, roads, at);
+}
+
+function fitIn({ roads, view }: { roads: KernelRoadWorld; view: number }, at: RoadPlacement) {
+  return roads.fit(view, at, new RoadFit());
+}
+
 const PROBES = 600;
 const COVERING_PLATES = 81;
 const NEARBY_TIMEOUT_MS = 60_000;
@@ -463,7 +489,7 @@ describe("the road network without the moved models", () => {
       for (const margin of [0, STUD, 3 * STUD, 64 * STUD]) {
         const recorded = scattered(random);
         const regional = nearby(recorded, margin);
-        const whole = new RoadNetwork(recorded);
+        const all = whole(recorded);
         let x = 0;
         let z = 0;
         for (let probe = 0; probe < PROBES; probe++) {
@@ -478,7 +504,7 @@ describe("the road network without the moved models", () => {
             surface: pick(random, recorded).surface,
           };
           const ask = pick(random, ASKS);
-          expect(ask(regional, at)).toEqual(ask(whole, at));
+          expect(asked(ask, regional, at)).toEqual(asked(ask, all, at));
         }
       }
     },
@@ -492,10 +518,10 @@ describe("the road network without the moved models", () => {
     const edge: RoadPlacement = { ...first, x: 2 * STUD };
     const beside: RoadPlacement = { id: 7, x: 2 * STUD + side, z: 0, yLdu: 0, rot: 0, surface };
     const regional = nearby([beside], 2 * STUD);
-    const whole = new RoadNetwork([beside]);
-    expect(regional.fit(first, new RoadFit())).toEqual(whole.fit(first, new RoadFit()));
-    const joined = regional.fit(edge, new RoadFit());
-    expect(joined).toEqual(whole.fit(edge, new RoadFit()));
+    const all = whole([beside]);
+    expect(fitIn(regional, first)).toEqual(fitIn(all, first));
+    const joined = fitIn(regional, edge);
+    expect(joined).toEqual(fitIn(all, edge));
     expect(joined.joinedCells).toBe(4);
   });
 
@@ -512,7 +538,7 @@ describe("the road network without the moved models", () => {
     const far: RoadPlacement = { id: 500, x: 100 * PLATE_SPAN, z: 0, yLdu: 0, rot: 0, surface };
     const recorded = [...grid, far];
     const regional = nearby(recorded, 9 * PLATE_SPAN);
-    const whole = new RoadNetwork(recorded);
+    const all = whole(recorded);
     const centre: RoadPlacement = {
       id: -1,
       x: 4 * PLATE_SPAN,
@@ -521,140 +547,10 @@ describe("the road network without the moved models", () => {
       rot: 0,
       surface,
     };
-    expect(regional.fit(centre, new RoadFit())).toEqual(whole.fit(centre, new RoadFit()));
+    expect(fitIn(regional, centre)).toEqual(fitIn(all, centre));
     const besideFar: RoadPlacement = { ...centre, x: 101 * PLATE_SPAN, z: 0 };
-    const answer = regional.fit(besideFar, new RoadFit());
-    expect(answer).toEqual(whole.fit(besideFar, new RoadFit()));
+    const answer = fitIn(regional, besideFar);
+    expect(answer).toEqual(fitIn(all, besideFar));
     expect(answer.joinedCells).toBe(32);
   });
-});
-
-const USER_ROAD_MODEL = "road-baseplates";
-const PALETTE_ROAD_PLATE = "ldraw:44336p04";
-const INDEX_REACH_LDU = 2 ** 20 * 32 * STUD;
-const SITE_MARGIN_LDU = 12 * PLATE_SPAN;
-const PALETTE_LAYOUT_SIDE = 3;
-const PALETTE_LAYOUT_OFFSET = 5 * PLATE_SPAN;
-const QUERY_STEP_LDU = 7 * STUD;
-const QUERY_SIDES_LDU = [0, 3 * STUD];
-const INDEX_TIMEOUT_MS = 60_000;
-const SITES: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [-38 * PLATE_SPAN - 7 * STUD, -5 * PLATE_SPAN - 13 * STUD],
-  [INDEX_REACH_LDU - SITE_MARGIN_LDU, INDEX_REACH_LDU - SITE_MARGIN_LDU],
-  [-INDEX_REACH_LDU + SITE_MARGIN_LDU, -INDEX_REACH_LDU + SITE_MARGIN_LDU],
-  [INDEX_REACH_LDU - SITE_MARGIN_LDU, -INDEX_REACH_LDU + SITE_MARGIN_LDU],
-];
-
-async function userRoadSurface(): Promise<RoadSurface> {
-  const { road } = await fixtureModel(USER_ROAD_MODEL);
-  if (!road) throw new Error(`${USER_ROAD_MODEL} presents no road`);
-  return road;
-}
-
-async function paletteRoadSurface(): Promise<RoadSurface> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  const bundle = await container
-    .get(PART_BUNDLE_LOADER)
-    .load("standard", (part) => part.id === PALETTE_ROAD_PLATE);
-  const index = bundle.parts.findIndex((part) => part.id === PALETTE_ROAD_PLATE);
-  const part = bundle.parts[index];
-  const color = part?.producedColor;
-  if (!part || color === undefined) throw new Error(`${PALETTE_ROAD_PLATE} isn't in the bundle`);
-  const { road } = partPlaceable(
-    part,
-    index,
-    color,
-    String(color),
-    bundle.parts,
-    new ColorTable(bundle),
-    bundle.tablePlane.depthBelowTopLdu,
-  );
-  if (!road) throw new Error(`${PALETTE_ROAD_PLATE} presents no road`);
-  return road;
-}
-
-function overlaps(extent: CellExtent, query: CellExtent): boolean {
-  return (
-    extent.minX <= query.maxX &&
-    extent.maxX >= query.minX &&
-    extent.minZ <= query.maxZ &&
-    extent.maxZ >= query.minZ
-  );
-}
-
-function siteLayout(
-  x: number,
-  z: number,
-  rot: number,
-  userRoad: RoadSurface,
-  paletteRoad: RoadSurface,
-): RoadPlacement[] {
-  const layout: RoadPlacement[] = [{ id: 0, x, z, yLdu: 0, rot, surface: userRoad }];
-  for (let k = 0; k < PALETTE_LAYOUT_SIDE * PALETTE_LAYOUT_SIDE; k++) {
-    layout.push({
-      id: k + 1,
-      x: x + PALETTE_LAYOUT_OFFSET + (k % PALETTE_LAYOUT_SIDE) * PLATE_SPAN,
-      z: z + Math.floor(k / PALETTE_LAYOUT_SIDE) * PLATE_SPAN,
-      yLdu: 0,
-      rot: 0,
-      surface: paletteRoad,
-    });
-  }
-  return layout;
-}
-
-describe("the road index", () => {
-  it(
-    "finds every road placement a query overlaps, as a scan of all of them does, for a user's own road model and a palette road layout at the origin, at negative coordinates and at the far corners of its reach, where bucket keys come near 2^42",
-    async () => {
-      const userRoad = await userRoadSurface();
-      const paletteRoad = await paletteRoadSurface();
-      const layouts = SITES.map(([x, z], site) =>
-        siteLayout(x, z, site % 4, userRoad, paletteRoad),
-      );
-      const extents = layouts.flat().map(cellExtent);
-      const index = RoadIndex.of(extents);
-      const near: number[] = [];
-      const missed: string[] = [];
-      let sitesQueriedOverRoad = 0;
-      for (const layout of layouts) {
-        const own = layout.map(cellExtent);
-        const minX = Math.min(...own.map((e) => e.minX)) - 2 * PLATE_SPAN;
-        const maxX = Math.max(...own.map((e) => e.maxX)) + 2 * PLATE_SPAN;
-        const minZ = Math.min(...own.map((e) => e.minZ)) - 2 * PLATE_SPAN;
-        const maxZ = Math.max(...own.map((e) => e.maxZ)) + 2 * PLATE_SPAN;
-        let overRoad = false;
-        for (let x = minX; x <= maxX; x += QUERY_STEP_LDU) {
-          for (let z = minZ; z <= maxZ; z += QUERY_STEP_LDU) {
-            for (const side of QUERY_SIDES_LDU) {
-              const query = { minX: x, maxX: x + side, minZ: z, maxZ: z + side };
-              const count = index.near(query.minX, query.maxX, query.minZ, query.maxZ, near);
-              const found = new Set<number>();
-              for (let k = 0; k < count; k++) {
-                const p = near[k] ?? -1;
-                const extent = extents[p];
-                if (extent && overlaps(extent, query)) found.add(p);
-              }
-              const scanned = extents.flatMap((extent, p) => (overlaps(extent, query) ? [p] : []));
-              if (scanned.length > 0) overRoad = true;
-              if (scanned.join() !== [...found].toSorted((a, b) => a - b).join()) {
-                missed.push(
-                  `(${x}, ${z}) side ${side}: scan ${scanned.join()}, index ${[...found].join()}`,
-                );
-              }
-            }
-          }
-        }
-        if (overRoad) sitesQueriedOverRoad++;
-      }
-      expect({ missed: missed.slice(0, 5), sitesQueriedOverRoad }).toEqual({
-        missed: [],
-        sitesQueriedOverRoad: SITES.length,
-      });
-    },
-    INDEX_TIMEOUT_MS,
-  );
 });

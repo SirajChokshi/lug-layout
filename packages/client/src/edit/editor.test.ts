@@ -67,10 +67,9 @@ import {
   MateReport,
   modelEnd,
   ProposalProgress,
-  NOTHING_BESIDE,
+  KernelRoadWorld,
   NO_EDGE,
   RAIL_SPOT_FLOATS,
-  RoadNetwork,
   SPOT_EDGE,
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
@@ -78,7 +77,7 @@ import {
   type CrossingTrack,
   type LatticePose,
   type RailNetwork,
-  type RoadSurroundings,
+  type RoadJoinReport,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -102,11 +101,8 @@ import {
   STUD_LDU,
   composePose16,
   exactRationalToFloat64,
-  isRot90,
   parseExactRational,
   pose16,
-  rot90Cos,
-  rot90Sin,
   subtractExactRational,
   UNROUNDED_TOLERANCE_LDU,
   zeta16,
@@ -319,7 +315,6 @@ import {
 } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
-import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { assemblyLabel } from "./assembly-labels.ts";
 import type { Placeable } from "./placeable.ts";
@@ -348,7 +343,7 @@ import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
-import { posedBox } from "./placed-chunks.ts";
+import { posedBox, topBoxesOf, writePosedWorldBox } from "./placed-chunks.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import {
   TYPED_ARRAYS,
@@ -37839,91 +37834,59 @@ function crossingRampParts(catalog: IPlaceableCatalog): ReadonlyArray<RampPart> 
   });
 }
 
-interface DumpedModel {
-  readonly x: number;
-  readonly z: number;
-  readonly yLdu: number;
-  readonly rot: number;
-  readonly boxes: Float32Array;
-}
+const TOPS_IDS_FROM = 1_000_000;
+const TOP_BOX_FLOATS = 5;
 
-function topOver({ x, z, yLdu, rot, boxes }: DumpedModel, atX: number, atZ: number): number {
-  if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn`);
-  const cos = rot90Cos(rot);
-  const sin = rot90Sin(rot);
-  let top = Number.NEGATIVE_INFINITY;
-  for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
-    const loX = boxes[b] ?? 0;
-    const loZ = boxes[b + 2] ?? 0;
-    const hiX = boxes[b + 3] ?? 0;
-    const hiZ = boxes[b + 5] ?? 0;
-    const ax = x + cos * loX + sin * loZ;
-    const az = z - sin * loX + cos * loZ;
-    const bx = x + cos * hiX + sin * hiZ;
-    const bz = z - sin * hiX + cos * hiZ;
-    const over =
-      atX >= Math.min(ax, bx) &&
-      atX <= Math.max(ax, bx) &&
-      atZ >= Math.min(az, bz) &&
-      atZ <= Math.max(az, bz);
-    if (over) top = Math.max(top, yLdu + (boxes[b + 4] ?? 0));
-  }
-  return top;
-}
-
-function cellCentre(cell: number): number {
-  return cell * STUD + STUD / 2;
-}
-
-class DumpedSurroundings implements RoadSurroundings {
-  private readonly models: ReadonlyArray<DumpedModel>;
-
-  constructor(editor: IEditor, catalog: IPlaceableCatalog) {
-    const { refs, placements } = editor.dump();
-    this.models = placements.refId.flatMap((ref, i) => {
-      const refId = catalog.itemRefId(refs[ref] ?? "");
-      const placeable = refId === null ? undefined : catalog.placeables()[refId];
-      if (!placeable || placeable.road !== null) return [];
-      return [
-        {
-          x: placements.x[i] ?? 0,
-          z: placements.z[i] ?? 0,
-          yLdu: (placements.yPlates[i] ?? 0) * PLATE_LDU,
-          rot: placements.rot[i] ?? 0,
-          boxes: placeable.partBoxes,
-        },
-      ];
-    });
-  }
-
-  besideAt(
-    cellX: number,
-    cellZ: number,
-    fromX: number,
-    fromZ: number,
-    topSixteenths: Float64Array,
-  ): number {
-    let beside = NOTHING_BESIDE;
-    let top = Number.NEGATIVE_INFINITY;
-    this.models.forEach((model, index) => {
-      const at = topOver(model, cellCentre(cellX), cellCentre(cellZ));
-      const under =
-        topOver(model, cellCentre(fromX), cellCentre(fromZ)) !== Number.NEGATIVE_INFINITY;
-      if (at <= top || under) return;
-      top = at;
-      beside = index;
-    });
-    if (beside !== NOTHING_BESIDE) topSixteenths[0] = Math.round(top * SIXTEENTHS_PER_LDU);
-    return beside;
-  }
+function rebuiltRoadReport(
+  editor: IEditor,
+  container: Container,
+  catalog: IPlaceableCatalog,
+  roads: ReadonlyArray<RoadPlacement>,
+): RoadJoinReport {
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (kernel === null) throw new Error("the editor has no layout module");
+  const world = new KernelRoadWorld(kernel);
+  const { refs, placements } = editor.dump();
+  placements.refId.forEach((ref, i) => {
+    const refId = catalog.itemRefId(refs[ref] ?? "");
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    if (!placeable) return;
+    const pose = {
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    };
+    const box = writePosedWorldBox(
+      placeable.box,
+      pose.x,
+      pose.z,
+      pose.yPlates * PLATE_LDU,
+      pose.rot,
+      {
+        minX: 0,
+        minY: 0,
+        minZ: 0,
+        maxX: 0,
+        maxY: 0,
+        maxZ: 0,
+      },
+    );
+    const key = world.newKey();
+    const tops = topBoxesOf(placeable);
+    world.body(key, tops, tops.length / TOP_BOX_FLOATS, placeable.road !== null);
+    world.place(TOPS_IDS_FROM + i, key, pose, box);
+  });
+  for (const road of roads) world.add(road);
+  const report = world.report();
+  world.dispose();
+  return report;
 }
 
 function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlaceableCatalog) {
   const dump = editor.dump();
   const roads = rankedRoads(editor, catalog);
-  expect(dump.roads).toEqual(
-    new RoadNetwork(roads, new DumpedSurroundings(editor, catalog)).report(),
-  );
+  expect(dump.roads).toEqual(rebuiltRoadReport(editor, container, catalog, roads));
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);

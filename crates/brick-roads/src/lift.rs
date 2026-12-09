@@ -1,0 +1,274 @@
+use brick_math::units::STUD_LDU;
+
+use crate::surface::{cos_of, sin_of, QUARTER_TURNS};
+use crate::tops::CellVolumes;
+
+const STUD: f64 = STUD_LDU as f64;
+const HALF_STUD: f64 = STUD / 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiftVerdict {
+    Apart,
+    Covered,
+    Exposed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Bounds {
+    x0: i64,
+    z0: i64,
+    x1: i64,
+    z1: i64,
+    solid: bool,
+}
+
+impl Bounds {
+    fn width(&self) -> i64 {
+        self.x1 - self.x0 + 1
+    }
+
+    fn depth(&self) -> i64 {
+        self.z1 - self.z0 + 1
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shape {
+    all: Bounds,
+    lowest: Bounds,
+    lowest_bottom: i32,
+}
+
+fn filled(cells: &CellVolumes, c: usize) -> bool {
+    cells.top_ldu[c] > cells.bottom_ldu[c]
+}
+
+fn measure(cells: &CellVolumes, keep: impl Fn(usize) -> bool) -> Bounds {
+    let (mut x0, mut z0, mut x1, mut z1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    let mut count = 0i64;
+    for c in 0..cells.cell_x.len() {
+        if !keep(c) {
+            continue;
+        }
+        let (x, z) = (i64::from(cells.cell_x[c]), i64::from(cells.cell_z[c]));
+        x0 = x0.min(x);
+        z0 = z0.min(z);
+        x1 = x1.max(x);
+        z1 = z1.max(z);
+        count += 1;
+    }
+    if count == 0 {
+        return Bounds {
+            x0: 0,
+            z0: 0,
+            x1: -1,
+            z1: 0,
+            solid: false,
+        };
+    }
+    Bounds {
+        x0,
+        z0,
+        x1,
+        z1,
+        solid: count == (x1 - x0 + 1) * (z1 - z0 + 1),
+    }
+}
+
+pub(crate) fn shape_of(cells: &CellVolumes) -> Shape {
+    let all = measure(cells, |c| filled(cells, c));
+    let lowest = (0..cells.cell_x.len())
+        .filter(|&c| filled(cells, c))
+        .map(|c| cells.bottom_ldu[c])
+        .min();
+    let lowest_bounds = measure(cells, |c| {
+        filled(cells, c) && Some(cells.bottom_ldu[c]) == lowest
+    });
+    Shape {
+        all,
+        lowest: lowest_bounds,
+        lowest_bottom: lowest.unwrap_or(0),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CellTurn {
+    cos: f64,
+    sin: f64,
+    x: f64,
+    z: f64,
+}
+
+impl CellTurn {
+    fn at(x: i32, z: i32, rot: u32) -> CellTurn {
+        let turn = if rot < u32::from(QUARTER_TURNS) {
+            rot as u8
+        } else {
+            0
+        };
+        CellTurn {
+            cos: cos_of(turn) as f64,
+            sin: sin_of(turn) as f64,
+            x: f64::from(x),
+            z: f64::from(z),
+        }
+    }
+
+    fn cell_x(&self, local_x: i64, local_z: i64) -> i64 {
+        let cx = local_x as f64 * STUD + HALF_STUD;
+        let cz = local_z as f64 * STUD + HALF_STUD;
+        ((self.cos * cx + self.sin * cz + self.x) / STUD).floor() as i64
+    }
+
+    fn cell_z(&self, local_x: i64, local_z: i64) -> i64 {
+        let cx = local_x as f64 * STUD + HALF_STUD;
+        let cz = local_z as f64 * STUD + HALF_STUD;
+        ((-self.sin * cx + self.cos * cz + self.z) / STUD).floor() as i64
+    }
+
+    fn bounds(&self, local: &Bounds) -> Bounds {
+        let ax = self.cell_x(local.x0, local.z0);
+        let az = self.cell_z(local.x0, local.z0);
+        let bx = self.cell_x(local.x1, local.z1);
+        let bz = self.cell_z(local.x1, local.z1);
+        Bounds {
+            x0: ax.min(bx),
+            z0: az.min(bz),
+            x1: ax.max(bx),
+            z1: az.max(bz),
+            solid: local.solid,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct LiftCover {
+    held: Bounds,
+    mask: Vec<bool>,
+    cells: Vec<(i64, i64)>,
+    starts: Vec<usize>,
+    bounds: Vec<Bounds>,
+}
+
+impl LiftCover {
+    pub(crate) fn cover_with(
+        &mut self,
+        held: &CellVolumes,
+        shape: &Shape,
+        x: i32,
+        z: i32,
+        rot: u32,
+    ) {
+        let turn = CellTurn::at(x, z, rot);
+        self.bounds.clear();
+        self.cells.clear();
+        self.starts.clear();
+        self.starts.push(0);
+        self.held = turn.bounds(&shape.lowest);
+        let width = self.held.width();
+        let depth = self.held.depth();
+        if width <= 0 || self.held.solid {
+            return;
+        }
+        let area = (width * depth) as usize;
+        self.mask.clear();
+        self.mask.resize(area, false);
+        for c in 0..held.cell_x.len() {
+            if !filled(held, c) || held.bottom_ldu[c] != shape.lowest_bottom {
+                continue;
+            }
+            let (local_x, local_z) = (i64::from(held.cell_x[c]), i64::from(held.cell_z[c]));
+            let i = turn.cell_x(local_x, local_z) - self.held.x0;
+            let j = turn.cell_z(local_x, local_z) - self.held.z0;
+            self.mask[(j * width + i) as usize] = true;
+        }
+    }
+
+    pub(crate) fn add_footprint(
+        &mut self,
+        placed: &CellVolumes,
+        shape: &Shape,
+        x: i32,
+        z: i32,
+        rot: u32,
+    ) -> usize {
+        let turn = CellTurn::at(x, z, rot);
+        let footprint = self.bounds.len();
+        self.bounds.push(turn.bounds(&shape.all));
+        if !shape.all.solid {
+            for c in 0..placed.cell_x.len() {
+                if !filled(placed, c) {
+                    continue;
+                }
+                let (local_x, local_z) = (i64::from(placed.cell_x[c]), i64::from(placed.cell_z[c]));
+                self.cells
+                    .push((turn.cell_x(local_x, local_z), turn.cell_z(local_x, local_z)));
+            }
+        }
+        self.starts.push(self.cells.len());
+        footprint
+    }
+
+    pub fn verdict(&self, footprint: usize, dx_cells: i64, dz_cells: i64) -> LiftVerdict {
+        let held = self.held;
+        let bound = self.bounds[footprint];
+        if held.width() <= 0 || bound.width() <= 0 {
+            return LiftVerdict::Apart;
+        }
+        let (hx0, hz0) = (held.x0 + dx_cells, held.z0 + dz_cells);
+        let (hx1, hz1) = (held.x1 + dx_cells, held.z1 + dz_cells);
+        if bound.x1 < hx0 || bound.x0 > hx1 || bound.z1 < hz0 || bound.z0 > hz1 {
+            return LiftVerdict::Apart;
+        }
+        let inside = bound.x0 >= hx0 && bound.x1 <= hx1 && bound.z0 >= hz0 && bound.z1 <= hz1;
+        if bound.solid && held.solid {
+            return if inside {
+                LiftVerdict::Covered
+            } else {
+                LiftVerdict::Exposed
+            };
+        }
+        let mut met = false;
+        let mut missed = false;
+        if bound.solid {
+            for z in bound.z0..=bound.z1 {
+                for x in bound.x0..=bound.x1 {
+                    if self.under(x - dx_cells, z - dz_cells) {
+                        met = true;
+                    } else {
+                        missed = true;
+                    }
+                    if met && missed {
+                        return LiftVerdict::Exposed;
+                    }
+                }
+            }
+        } else {
+            for &(x, z) in &self.cells[self.starts[footprint]..self.starts[footprint + 1]] {
+                if self.under(x - dx_cells, z - dz_cells) {
+                    met = true;
+                } else {
+                    missed = true;
+                }
+                if met && missed {
+                    return LiftVerdict::Exposed;
+                }
+            }
+        }
+        if met {
+            LiftVerdict::Covered
+        } else {
+            LiftVerdict::Apart
+        }
+    }
+
+    fn under(&self, x: i64, z: i64) -> bool {
+        let held = self.held;
+        let (i, j) = (x - held.x0, z - held.z0);
+        let width = held.width();
+        if i < 0 || j < 0 || i >= width || j >= held.depth() {
+            return false;
+        }
+        held.solid || self.mask[(j * width + i) as usize]
+    }
+}
