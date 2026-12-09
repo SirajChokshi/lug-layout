@@ -156,7 +156,7 @@ function bucketOf(ldu: number): number {
 }
 
 export class RoadIndex {
-  private readonly queryKey = new Float64Array(1);
+  private readonly probe = new Float64Array(1);
 
   private constructor(
     private readonly keys: Float64Array,
@@ -209,8 +209,8 @@ export class RoadIndex {
   }
 
   private find(bucketX: number, bucketZ: number): number {
-    writeBucketKey(bucketX, bucketZ, this.queryKey, 0);
-    const key = this.queryKey[0] ?? 0;
+    writeBucketKey(bucketX, bucketZ, this.probe, 0);
+    const key = this.probe[0] ?? 0;
     let low = 0;
     let high = this.keys.length - 1;
     while (low <= high) {

@@ -10,7 +10,7 @@ export type UnverifiableReason =
   | "part-and-color"
   | "unlisted";
 
-export interface CheckedElement {
+interface CheckedElement {
   readonly part: string;
   readonly ldrawColor: number;
   readonly quantity: number;
@@ -26,7 +26,7 @@ export interface UnverifiableElement extends CheckedElement {
   readonly reason: UnverifiableReason;
 }
 
-export type RealElementsLevel = "real" | "unverifiable" | "never-produced";
+type RealElementsLevel = "real" | "unverifiable" | "never-produced";
 
 export interface RealElements {
   readonly level: RealElementsLevel;

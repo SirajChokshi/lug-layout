@@ -59,7 +59,7 @@ export function CanvasKey({ snapshot, shellMode }: CanvasKeyProps) {
   const groups = canvasKey(snapshot, shellMode);
   if (groups.length === 0) return null;
   return (
-    <details className="canvas-key" open>
+    <details className="canvas-key">
       <summary>Key</summary>
       {groups.map((group) => (
         <section key={group.title} className="canvas-key-group" aria-label={group.title}>

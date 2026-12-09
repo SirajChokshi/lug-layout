@@ -9,6 +9,8 @@ interface Part {
   readonly category: string;
   readonly keywords?: ReadonlyArray<string>;
   readonly rebrickable?: string;
+  readonly group?: string;
+  readonly uses?: number;
   readonly colors: ReadonlyArray<number>;
 }
 
@@ -16,6 +18,7 @@ const COLORS: ReadonlyArray<BundleColor> = [
   { code: 1, name: "Blue", rgb: "#1E5AA8", alpha: 255 },
   { code: 2, name: "Green", rgb: "#00852B", alpha: 255 },
   { code: 4, name: "Red", rgb: "#B40000", alpha: 255 },
+  { code: 10, name: "Bright_Green", rgb: "#4B9F4A", alpha: 255 },
   { code: 15, name: "White", rgb: "#F4F4F4", alpha: 255 },
   { code: 71, name: "Light_Bluish_Grey", rgb: "#A0A5A9", alpha: 255 },
 ];
@@ -86,22 +89,84 @@ const SET_PARTS: ReadonlyArray<Part> = [
   },
 ];
 
+const GROUPED: ReadonlyArray<Part> = [
+  {
+    id: "3471",
+    title: "Plant Tree Pyramidal 4 x 4 x 6.667 Type 1",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 40,
+    colors: [2],
+  },
+  {
+    id: "3470",
+    title: "Plant Tree Oval 4 x 4 x 6",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 900,
+    colors: [2],
+  },
+  {
+    id: "3741",
+    title: "Plant Flower Stem",
+    category: "Plant",
+    group: "Plants & Trees",
+    uses: 900,
+    colors: [2],
+  },
+  {
+    id: "3626c",
+    title: "Minifig Head",
+    category: "Minifig",
+    group: "Minifig Heads",
+    uses: 5000,
+    colors: [15],
+  },
+  {
+    id: "3001",
+    title: "Brick  2 x  4",
+    category: "Brick",
+    group: "Bricks",
+    uses: 9000,
+    colors: [4],
+  },
+  { id: "3010", title: "Brick  1 x  4", category: "Brick", group: "Bricks", uses: 80, colors: [4] },
+  {
+    id: "3004",
+    title: "Brick  1 x  2",
+    category: "Brick",
+    group: "Bricks",
+    uses: 7000,
+    colors: [4],
+  },
+  {
+    id: "4066bp2i",
+    title: "Duplo Brick  1 x  2 x  2 with Pineapples Pattern",
+    category: "Duplo",
+    colors: [15],
+  },
+];
+
 function index(parts: ReadonlyArray<Part> = PARTS): LibraryPartIndex {
   const categories = [...new Set(parts.map((part) => part.category))].toSorted();
+  const groups = [...new Set(parts.flatMap((part) => part.group ?? []))].toSorted();
   return new LibraryPartIndex({
     colors: COLORS,
     file: {
       format: LIBRARY_PARTS_FORMAT,
       sources: {},
       categories,
+      groups,
       parts: {
         id: parts.map((part) => part.id),
         title: parts.map((part) => part.title),
         category: parts.map((part) => categories.indexOf(part.category)),
         keywords: parts.map((part) => [...(part.keywords ?? [])]),
         rebrickable: parts.map((part) => part.rebrickable ?? part.id),
+        group: parts.map((part) => (part.group === undefined ? null : groups.indexOf(part.group))),
         colorCount: parts.map((part) => part.colors.length),
         colors: parts.flatMap((part) => part.colors),
+        uses: parts.map((part) => part.uses ?? 0),
         inventoryCount: parts.map((part) => part.colors.length),
       },
     },
@@ -118,6 +183,15 @@ function ids(
   return index(parts)
     .search(LibraryQuery.parse(query), 10, excluded)
     .hits.map((hit) => hit.part.id);
+}
+
+function matches(
+  query: string,
+  parts: ReadonlyArray<Part>,
+): ReadonlyArray<readonly [string, string, ReadonlyArray<number>]> {
+  return index(parts)
+    .search(LibraryQuery.parse(query), 10, NOTHING)
+    .hits.map((hit) => [hit.part.id, hit.quality, hit.colors.map((color) => color.code)]);
 }
 
 function colorsOf(query: string): ReadonlyArray<number> {
@@ -173,6 +247,66 @@ describe("library part search", () => {
     expect(ids("green brick")).toEqual([]);
   });
 
+  it("gives a word that only starts a part's title the same match and rank whether or not it also starts one of the part's colour names, and a whole colour word still narrows to its colour", () => {
+    const brightBrick: Part = { id: "3002", title: "Brick 2 x 3", category: "Brick", colors: [10] };
+    const redBrick: Part = { id: "3001", title: "Brick 2 x 4", category: "Brick", colors: [4] };
+
+    expect(
+      matches("bri", [
+        { ...brightBrick, uses: 100 },
+        { ...redBrick, uses: 200 },
+      ]),
+    ).toEqual([
+      ["3001", "prefix", [4]],
+      ["3002", "prefix", [10]],
+    ]);
+    expect(
+      matches("bri", [
+        { ...brightBrick, uses: 200 },
+        { ...redBrick, uses: 100 },
+      ]),
+    ).toEqual([
+      ["3002", "prefix", [10]],
+      ["3001", "prefix", [4]],
+    ]);
+    expect(matches("bright brick", [brightBrick, redBrick])).toEqual([["3002", "exact", [10]]]);
+  });
+
+  it("counts a word that only starts a colour name as a prefix match scored like a title word it only starts, and a whole colour word still narrows exactly", () => {
+    const tree: Part = {
+      id: "3470",
+      title: "Plant Tree Oval 4 x 4 x 6",
+      category: "Plant",
+      colors: [2, 10],
+    };
+    const bridgeTile: Part = {
+      id: "3068bp01",
+      title: "Tile 2 x 2 with Tree and Bridge Pattern",
+      category: "Tile",
+      colors: [4],
+    };
+
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 100 },
+        { ...bridgeTile, uses: 200 },
+      ]),
+    ).toEqual([
+      ["3068bp01", "prefix", [4]],
+      ["3470", "prefix", [10]],
+    ]);
+    expect(
+      matches("tree bri", [
+        { ...tree, uses: 200 },
+        { ...bridgeTile, uses: 100 },
+      ]),
+    ).toEqual([
+      ["3470", "prefix", [10]],
+      ["3068bp01", "prefix", [4]],
+    ]);
+    expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "exact", [10]]]);
+  });
+
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
     expect(ids("red")).toEqual(["3004prc"]);
     expect(colorsOf("brick 2 x 4")).toEqual([4, 15, 1, 71]);
@@ -197,5 +331,52 @@ describe("library part search", () => {
 
   it("collapses LDraw's padded titles for display", () => {
     expect(index().part("3001")?.title).toBe("Brick 2 x 4");
+  });
+
+  it("finds a part by the plural of a word of its title, as exactly as by the word itself", () => {
+    expect(ids("trees", NOTHING, GROUPED)).toEqual(ids("tree", NOTHING, GROUPED));
+    expect(ids("bricks 1 x", NOTHING, GROUPED)).toEqual(["3004", "3010", "4066bp2i"]);
+  });
+
+  it("ranks a part whose title and category both name the word above a more used part whose title only mentions it", () => {
+    const treeTile: Part = {
+      id: "98138p0n",
+      title: "Tile 1 x 1 Round with Tree Stump Pattern",
+      category: "Tile",
+      group: "Tiles Round and Curved",
+      uses: 9000,
+      colors: [2],
+    };
+    expect(ids("tree", NOTHING, [...GROUPED, treeTile])).toEqual([
+      "3470",
+      "3471",
+      "98138p0n",
+      "3741",
+    ]);
+  });
+
+  it("finds a part by the words of its Rebrickable part category", () => {
+    expect(ids("plants", NOTHING, GROUPED)).toEqual(["3741", "3470", "3471"]);
+    expect(ids("heads", NOTHING, GROUPED)).toEqual(["3626c"]);
+  });
+
+  it("ranks parts that match equally by how many inventories list them, after every part whose own title matches better", () => {
+    expect(ids("brick 1 x", NOTHING, GROUPED)).toEqual(["3004", "3010", "4066bp2i"]);
+    expect(ids("tree", NOTHING, GROUPED)).toEqual(["3470", "3471", "3741"]);
+  });
+});
+
+describe("library part shelves", () => {
+  it("shelves the parts by Rebrickable part category in name order, the most used first on each shelf, and parts with no category last", () => {
+    const shelves = index(GROUPED)
+      .shelves()
+      .map(({ group, parts }) => [group, parts.map((part) => part.id)]);
+
+    expect(shelves).toEqual([
+      ["Bricks", ["3001", "3004", "3010"]],
+      ["Minifig Heads", ["3626c"]],
+      ["Plants & Trees", ["3741", "3470", "3471"]],
+      [null, ["4066bp2i"]],
+    ]);
   });
 });

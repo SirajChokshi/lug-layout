@@ -8,7 +8,7 @@ interface WrittenInterval {
   readonly to: string;
 }
 
-export interface RailSection {
+interface RailSection {
   readonly x: string;
   readonly z: string;
   readonly across: PartAxis;

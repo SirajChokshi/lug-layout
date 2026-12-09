@@ -4,6 +4,8 @@ import { EditorPage } from "./editor-page.ts";
 
 const NINE_VOLT = "rebrickable-theme:236";
 const PLASTIC = "rebrickable-theme:66";
+const DARK_GREY = 8;
+const DARK_GREY_NINE_VOLT = `${NINE_VOLT}@${DARK_GREY}`;
 const NINE_VOLT_PIECES = new Set(["ldraw:74746", "ldraw:74747"]);
 const PLASTIC_PIECES = new Set(["ldraw:53401", "ldraw:53400"]);
 
@@ -33,7 +35,7 @@ test("the track tool draws with the system picked on it, a run of either system 
   await editor.escape();
 
   await page.locator('[data-action="draw-track"]').click();
-  const panel = page.locator("section.track-brush-panel");
+  const panel = page.locator(".track-brush-panel");
   await expect(panel).toHaveAttribute("data-track-brush", NINE_VOLT);
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await expect(panel).toHaveAttribute("data-track-brush", PLASTIC);
@@ -56,8 +58,151 @@ test("the track tool draws with the system picked on it, a run of either system 
   await panel.locator(`[data-brush="${PLASTIC}"]`).click();
   await editor.reload();
   await page.locator('[data-action="draw-track"]').click();
-  await expect(page.locator("section.track-brush-panel")).toHaveAttribute(
-    "data-track-brush",
-    PLASTIC,
+  await expect(page.locator(".track-brush-panel")).toHaveAttribute("data-track-brush", PLASTIC);
+});
+
+test("the systems the track tool can't draw with are named in visible text under its system choice, and that text is the choice's description", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  await page.locator('[data-action="draw-track"]').click();
+  const choice = page.getByRole("radiogroup", { name: "Draw with" });
+  const note = page.locator(".track-brush-panel .property-note");
+
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText(/^Not drawable: .+\(.+\)$/u);
+  await expect(choice).toHaveAccessibleDescription((await note.textContent()) ?? "");
+});
+
+test("the library's Track tab asks for a track system before it lists any piece, then lists only that system's, while a search lists every system's pieces named with their system, picking a result of another system leaves the picked system listed, and third-party pieces a search matches are counted while they're off", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  const palette = page.locator(".palette");
+  const pieces = palette.locator('.palette-pieces [data-item^="track-piece:"]');
+  await palette.locator('[role="tab"][data-filter="track"]').click();
+  await expect(palette.locator("[data-track-category-prompt]")).toBeVisible();
+  await expect(pieces).toHaveCount(0);
+
+  await editor.chooseTrackSystem(PLASTIC);
+  const plasticPieces = await pieces.evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("data-item")),
   );
+
+  await palette.locator(".palette-search").fill("curved");
+  const results = palette.locator(".palette-results [data-group]");
+  const curved = await results.evaluateAll((rows) =>
+    rows.map((row) => [
+      row.getAttribute("data-group"),
+      row.querySelector("[data-track-brush-tag]")?.textContent ?? null,
+    ]),
+  );
+  await palette
+    .locator('.palette-results [data-group="track-piece:ldraw:74747"] .palette-result-main')
+    .click();
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await palette.locator(".palette-search").fill("");
+
+  expect(plasticPieces).toEqual(["track-piece:ldraw:53401", "track-piece:ldraw:53400"]);
+  expect(curved).toEqual(
+    expect.arrayContaining([
+      ["track-piece:ldraw:74747", "9V"],
+      ["track-piece:ldraw:53400", "RC / Powered Up"],
+    ]),
+  );
+  await expect(palette.locator(`[data-track-category="${PLASTIC}"]`)).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(page.locator(".tool-hud")).toContainText("9V track, not the RC / Powered Up");
+  await expect(pieces).toHaveCount(2);
+
+  await editor.escape();
+  await palette.locator(".palette-search").fill("R56");
+  const hidden = palette.locator("[data-hidden-third-party]");
+  await expect(hidden).toHaveAttribute("data-hidden-third-party", "1");
+  await hidden.locator("[data-third-party-toggle]").click();
+  const wide = palette.locator('.palette-results [data-group="track-piece:fxbricks:FxTrackR56"]');
+  await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
+  await expect(wide.locator('[data-badge="third-party"]')).toBeVisible();
+  await expect(hidden).toHaveCount(0);
+});
+
+test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is still there after a reload", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(500);
+  await page.locator('[data-action="draw-track"]').click();
+  const panel = page.locator(".track-brush-panel");
+  await panel.locator(`[data-brush="${DARK_GREY_NINE_VOLT}"]`).click();
+  await expect(panel).toHaveAttribute("data-track-brush", DARK_GREY_NINE_VOLT);
+  const run = await editor.dragTrack({ x: -480, z: 0 }, { x: 480, z: 0 });
+  const laid = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+  await editor.saved();
+  await editor.reload();
+  const reopened = (await editor.laidTrack()).map(({ ref, color }) => ({ ref, color }));
+
+  expect(run.lastCommit).toBe("laid");
+  expect(laid.length).toBeGreaterThan(0);
+  expect(laid).toEqual(laid.map(() => ({ ref: "ldraw:74746", color: DARK_GREY })));
+  expect(reopened).toEqual(laid);
+});
+
+const LIBRARY_VIEWPORTS = [
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+];
+const STUDS_META = /^\d+×\d+ studs$/u;
+const SVG_SKETCH = /^data:image\/svg\+xml,/u;
+const RENDERED_THUMBNAIL = /^data:image\/png;base64,/u;
+const NINE_VOLT_OVAL = "track-blueprint:oval:ldraw:74746";
+
+for (const viewport of LIBRARY_VIEWPORTS) {
+  test(`at ${viewport.width}×${viewport.height} the library lists a picked system's blueprints under a Blueprints heading above its single pieces, each with its rendered thumbnail and its size in studs, all in view without scrolling`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const editor = await EditorPage.open(page);
+    const palette = page.locator(".palette");
+    await palette.locator('[role="tab"][data-filter="track"]').click();
+    await editor.chooseTrackSystem(NINE_VOLT);
+    const group = palette.locator('section[aria-label="Track blueprints"]');
+    const blueprints = group.locator('[data-item^="track-blueprint:"]');
+    const pieces = palette.locator('section[aria-label="Single track pieces"]');
+
+    await expect(group.locator(".palette-shelf-title")).toContainText("Blueprints");
+    expect(await blueprints.count()).toBeGreaterThan(0);
+    const tiles = () =>
+      blueprints.evaluateAll((buttons) =>
+        buttons.map((button) => ({
+          thumbnail: button.querySelector("img.palette-thumb")?.getAttribute("src") ?? "",
+          size: button.querySelector(".catalog-meta")?.textContent?.trim() ?? "",
+        })),
+      );
+    await expect
+      .poll(async () =>
+        (await tiles()).filter(({ thumbnail }) => !RENDERED_THUMBNAIL.test(thumbnail)),
+      )
+      .toEqual([]);
+    expect((await tiles()).filter(({ size }) => !STUDS_META.test(size))).toEqual([]);
+    for (const tile of await blueprints.all()) await expect(tile).toBeInViewport({ ratio: 1 });
+    const groupBox = await group.boundingBox();
+    const piecesBox = await pieces.boundingBox();
+    expect(groupBox && piecesBox && groupBox.y + groupBox.height <= piecesBox.y).toBe(true);
+  });
+}
+
+test("a blueprint found by search shows its parts rendered in the library and its plan sketch in its hotbar slot", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.searchPalette("oval");
+  const result = page.locator(`.palette-results [data-group="${NINE_VOLT_OVAL}"]`);
+  const thumbnail = result.locator(`img.palette-thumb[data-thumb="${NINE_VOLT_OVAL}"]`);
+
+  await expect.poll(() => thumbnail.getAttribute("src")).toMatch(RENDERED_THUMBNAIL);
+  await result.locator(".palette-result-main").click();
+  const slot = page.locator(`.hotbar .hotbar-slot[data-item="${NINE_VOLT_OVAL}"]`);
+  await expect(slot.locator("img.hotbar-sketch")).toHaveAttribute("src", SVG_SKETCH);
 });

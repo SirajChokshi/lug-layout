@@ -2,22 +2,25 @@
 
 use std::collections::BTreeMap;
 
-use brick_compile::authored::AUTHORED_RULE_VERSION;
+use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
-use brick_compile::cover::{CellsCause, ModelCover};
-use brick_compile::flatten::FlattenError;
 use brick_compile::inline::InlineComparison;
-use brick_compile::lattice::{Malformation, MalformedGeometry, ModelLattice};
-use brick_compile::ldraw::Header;
-use brick_compile::model::{AuthoredColumns, RationalText};
-use brick_compile::seat::{RefusedSeat, StudIntrusion};
-use brick_compile::studio::{StudioArchive, StudioError};
-use brick_compile::vehicle::{Coupler, GuideKind, Vehicle};
+use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
+use brick_ldraw::authored::AUTHORED_RULE_VERSION;
+use brick_ldraw::flatten::FlattenError;
+use brick_ldraw::ldraw::Header;
+use brick_ldraw::malformed::{Malformation, MalformedGeometry};
+use brick_ldraw::model::{AuthoredColumns, RationalText};
 use brick_math::affine::Vec3;
+use brick_solid::cover::{CellsCause, ModelCover};
+use brick_solid::lattice::ModelLattice;
+use brick_solid::seat::{RefusedSeat, StudIntrusion};
+#[cfg(feature = "studio")]
+use brick_studio::{StudioArchive, StudioError};
 use serde::Serialize;
 
-use crate::request::Range;
+use crate::request::{CarriedParts, KeptAuthored, Range};
 
 pub type Blobs = BTreeMap<&'static str, Range>;
 
@@ -37,6 +40,8 @@ pub struct AuthoredIdentification {
     rule_version: u32,
     rows: AuthoredRows,
     excluded_rotated: AuthoredLines,
+    excluded_track: AuthoredLines,
+    carried: CarriedParts,
 }
 
 #[derive(Serialize)]
@@ -101,6 +106,15 @@ impl From<AuthoredColumns> for AuthoredIdentification {
                 line: columns.excluded_line,
                 line_kind: columns.excluded_line_kind,
             },
+            excluded_track: AuthoredLines {
+                line: columns.excluded_track_line,
+                line_kind: columns.excluded_track_line_kind,
+            },
+            carried: CarriedParts {
+                part: columns.carried_part,
+                via: columns.carried_via,
+                onto: columns.carried_onto,
+            },
         }
     }
 }
@@ -111,14 +125,17 @@ pub enum Reply {
     #[serde(rename = "read")]
     ModelRead {
         sections: Vec<Section>,
+        submodel_names: Vec<String>,
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
         instances: usize,
+        lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
         authored_identification: Option<AuthoredIdentification>,
         blobs: Blobs,
     },
+    #[cfg(feature = "studio")]
     #[serde(rename = "read")]
     StudioRead {
         entry: String,
@@ -130,12 +147,15 @@ pub enum Reply {
         custom_parts: Vec<String>,
         custom_files: Vec<CustomFileReply>,
     },
+    #[cfg(feature = "studio")]
     #[serde(rename = "rejected")]
     StudioRejected { kind: &'static str, message: String },
     #[serde(rename = "read")]
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
     BlueBrickRejected { kind: &'static str, message: String },
+    #[serde(rename = "relayed")]
+    BlueBrickRelayed { relay: Relay },
     #[serde(rename = "compiled")]
     Compiled {
         parts: Vec<PartOutcome>,
@@ -158,13 +178,15 @@ pub enum Reply {
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
         #[serde(skip_serializing_if = "Option::is_none")]
-        vehicles: Option<Vec<VehicleHeader>>,
+        vehicles: Option<Vec<Vehicle<Range>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicle_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         glyph: Option<Range>,
         #[serde(skip_serializing_if = "Option::is_none")]
         glyph_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        kept_authored: Option<KeptAuthored>,
         phases: BakePhases,
         blobs: Blobs,
     },
@@ -206,10 +228,17 @@ impl From<&Header> for Section {
     }
 }
 
+#[cfg(feature = "studio")]
 #[derive(Serialize)]
 pub struct CustomFileReply {
     name: String,
     text: String,
+}
+
+#[derive(Serialize)]
+pub struct LsynthGroup {
+    pub label: String,
+    pub color: u32,
 }
 
 #[derive(Serialize)]
@@ -436,6 +465,12 @@ pub struct Lattice {
     aabb: Aabb,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     framed: bool,
+    #[serde(skip_serializing_if = "unmoved")]
+    seat_offset: [f64; 2],
+}
+
+fn unmoved(offset: &[f64; 2]) -> bool {
+    *offset == [0.0, 0.0]
 }
 
 impl From<&ModelLattice> for Lattice {
@@ -450,6 +485,7 @@ impl From<&ModelLattice> for Lattice {
                 max: lattice.aabb_max,
             },
             framed: lattice.framed,
+            seat_offset: lattice.seat_offset,
         }
     }
 }
@@ -486,101 +522,7 @@ impl From<&ModelCover> for Cover {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BogieHeader {
-    pub instances: Range,
-    pub pivot: Vec3,
-    pub axles: Vec<Vec3>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WheelsetHeader {
-    instance: usize,
-    centre: Vec3,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CouplerHeader {
-    instance: usize,
-    face: Vec3,
-    bogie: Option<usize>,
-    obsolete_sources: Vec<String>,
-}
-
-impl From<&Coupler> for CouplerHeader {
-    fn from(coupler: &Coupler) -> Self {
-        CouplerHeader {
-            instance: coupler.instance,
-            face: coupler.face,
-            bogie: coupler.bogie,
-            obsolete_sources: coupler.obsolete_sources.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RailContactHeader {
-    rail_part: String,
-    rail_top_y: f64,
-    spread_ldu: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VehicleHeader {
-    origin: [f64; 2],
-    yaw: f64,
-    guide_kind: &'static str,
-    guides: [f64; 2],
-    body: Range,
-    bogies: Vec<BogieHeader>,
-    fixed_axles: Vec<Vec3>,
-    wheelsets: Vec<WheelsetHeader>,
-    front_coupler: Option<CouplerHeader>,
-    rear_coupler: Option<CouplerHeader>,
-    rail_contacts: Vec<RailContactHeader>,
-}
-
-impl VehicleHeader {
-    pub fn new(vehicle: &Vehicle, body: Range, bogies: Vec<BogieHeader>) -> Self {
-        VehicleHeader {
-            origin: vehicle.origin,
-            yaw: vehicle.yaw,
-            guide_kind: match vehicle.guide_kind {
-                GuideKind::BogiePivot => "bogiePivot",
-                GuideKind::FixedAxle => "fixedAxle",
-            },
-            guides: vehicle.guides,
-            body,
-            bogies,
-            fixed_axles: vehicle.fixed_axles.clone(),
-            wheelsets: vehicle
-                .wheelsets
-                .iter()
-                .map(|wheelset| WheelsetHeader {
-                    instance: wheelset.instance,
-                    centre: wheelset.centre,
-                })
-                .collect(),
-            front_coupler: vehicle.front_coupler.as_ref().map(CouplerHeader::from),
-            rear_coupler: vehicle.rear_coupler.as_ref().map(CouplerHeader::from),
-            rail_contacts: vehicle
-                .rail_contacts
-                .iter()
-                .map(|contact| RailContactHeader {
-                    rail_part: contact.rail_part.clone(),
-                    rail_top_y: contact.rail_top_y,
-                    spread_ldu: contact.spread,
-                })
-                .collect(),
-        }
-    }
-}
-
+#[cfg(feature = "studio")]
 impl From<StudioArchive> for Reply {
     fn from(archive: StudioArchive) -> Self {
         Reply::StudioRead {
@@ -612,6 +554,7 @@ impl From<BlueBrickError> for Reply {
     }
 }
 
+#[cfg(feature = "studio")]
 impl From<StudioError> for Reply {
     fn from(error: StudioError) -> Self {
         Reply::StudioRejected {

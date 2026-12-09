@@ -7,7 +7,6 @@ import {
   CAP_ROOT,
   ConnectionSolver,
   ConnectorTable,
-  FootprintGrid,
   GENDER_FEMALE,
   GENDER_MALE,
   LatticeStudFinder,
@@ -21,7 +20,7 @@ import {
   SnapShapes,
   SparseConnectorFinder,
   TrackEndFinder,
-  VolumeIndex,
+  TrackNetwork,
   modelTechnic,
   type CellVolumes,
   type LatticePose,
@@ -29,6 +28,7 @@ import {
 } from "@brr/domain";
 import type { PartTechnic } from "@brr/schema/bundle";
 import { MateZones, type PlacedParts } from "../src/connect/mate-zones.ts";
+import { TsBodyIndex } from "../src/connect/body-index.ts";
 import { partBoxes } from "../src/connect/part-boxes.ts";
 
 const STUD = 20;
@@ -50,7 +50,7 @@ const mating = new SnapMating(shapes);
 const solver = new ConnectionSolver([
   new LatticeStudFinder(mating),
   new SparseConnectorFinder(mating),
-  new TrackEndFinder(),
+  new TrackEndFinder(new TrackNetwork()),
 ]);
 const boreEnd = shapes.intern(
   0,
@@ -168,7 +168,7 @@ function translated(x: number, z: number): number[] {
 }
 
 const placed = new Map<number, PlacedParts>();
-const index = new VolumeIndex();
+const index = new TsBodyIndex();
 const origin: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 for (let p = 0; p < PINS; p++) {
   const instances = {
@@ -179,9 +179,7 @@ for (let p = 0; p < PINS; p++) {
   const block = [p * PITCH, 0, 0, p * PITCH + 2 * STUD, BRICK, STUD];
   const boxes = partBoxes(block);
   const footprint = cellVolumes(block);
-  const x0 = Math.min(...Array.from(footprint.cellX));
-  const z0 = Math.min(...Array.from(footprint.cellZ));
-  index.add(p, FootprintGrid.of(footprint, x0, z0, footprint.count, 1, 0), x0, z0, 0);
+  index.add(p, footprint, origin);
   const technic = modelTechnic([bored], instances, boxes.boxes);
   solver.insert(ModelConnectors.fromParts([blockTable], instances, mating), origin, p);
   placed.set(p, { boxes, technic, pose: origin });
@@ -221,6 +219,7 @@ const exempted = Array.from({ length: 2 * PINS }, (_, k) => {
 });
 const candidateTechnic = modelTechnic([pin, null], instances, candidateBoxes.boxes);
 const candidate = ModelConnectors.fromParts([pinTable, null], instances, mating);
+const heldCells = { local: held, pose: origin, posed: held };
 const report = new MateReport();
 const zones = new MateZones();
 const hit: OverlapHit = {
@@ -248,7 +247,7 @@ function hover(): void {
   solver.evaluate(candidate, origin, report);
   zones.collect(report, candidateBoxes, candidateTechnic, origin, placed);
   for (const [owner, cellX, heldCell] of exempted) zones.exempts(owner, cellX, 0, heldCell);
-  if (zones.firstOverlap(index, held, hit) === NO_OVERLAP) clear++;
+  if (zones.firstOverlap(index, heldCells, hit) === NO_OVERLAP) clear++;
 }
 
 function settle(): Promise<void> {

@@ -3,12 +3,30 @@ import { inject, injectable } from "inversify";
 import type { IEditor } from "../edit/editor.ts";
 import { errorText } from "../edit/error-text.ts";
 import { EDITOR } from "../tokens.ts";
-import { importRefusal } from "./library-part-placer.ts";
+import { importRefusal, importTransient } from "./library-part-placer.ts";
 import { omrModelTitle, type OmrModelView, type OmrSetView } from "./omr-set-index.ts";
+
+export interface OmrPlacementRefusal {
+  readonly file: string;
+  readonly reason: string;
+  readonly transient: boolean;
+}
 
 export interface OmrPlacementView {
   readonly pending: string | null;
-  readonly refused: { readonly file: string; readonly reason: string } | null;
+  readonly refused: OmrPlacementRefusal | null;
+}
+
+interface Undownloaded {
+  readonly reason: string;
+  readonly transient: boolean;
+}
+
+const HTTP_SERVER_ERROR = 500;
+const HTTP_TOO_MANY_REQUESTS = 429;
+
+function transientStatus(status: number): boolean {
+  return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
 export interface IOmrSetPlacer {
@@ -17,17 +35,29 @@ export interface IOmrSetPlacer {
   place(set: OmrSetView, model: OmrModelView): Promise<boolean>;
 }
 
-async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | string> {
+async function pinnedBytes(model: OmrModelView): Promise<Uint8Array | Undownloaded> {
   let response: Response;
   try {
     response = await fetch(model.url);
   } catch (error) {
-    return `its LDraw model couldn't be downloaded: ${errorText(error)}`;
+    return {
+      reason: `its LDraw model couldn't be downloaded: ${errorText(error)}`,
+      transient: true,
+    };
   }
-  if (!response.ok) return `its LDraw model couldn't be downloaded (HTTP ${response.status})`;
+  if (!response.ok) {
+    return {
+      reason: `its LDraw model couldn't be downloaded (HTTP ${response.status})`,
+      transient: transientStatus(response.status),
+    };
+  }
   const bytes = new Uint8Array(await response.arrayBuffer());
   const pinned = bytes.length === model.bytes && (await contentSha256(bytes)) === model.sha256;
-  return pinned ? bytes : `the downloaded ${model.file} isn't the file its SHA-256 pins`;
+  if (pinned) return bytes;
+  return {
+    reason: `the downloaded ${model.file} isn't the file its SHA-256 pins`,
+    transient: false,
+  };
 }
 
 @injectable()
@@ -58,10 +88,16 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     this.set({ pending: model.file, refused: null });
     const bytes = await pinnedBytes(model);
     const name = `${omrModelTitle(set, model)}.mpd`;
-    const placed =
-      typeof bytes !== "string" && (await this.editor.importModelFile({ name, bytes }));
-    const reason = typeof bytes === "string" ? bytes : importRefusal(this.editor, name);
-    this.set({ pending: null, refused: placed ? null : { file: model.file, reason } });
+    const downloaded = bytes instanceof Uint8Array;
+    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }));
+    const refused: OmrPlacementRefusal = downloaded
+      ? {
+          file: model.file,
+          reason: importRefusal(this.editor, name),
+          transient: importTransient(this.editor, name),
+        }
+      : { file: model.file, ...bytes };
+    this.set({ pending: null, refused: placed ? null : refused });
     return placed;
   }
 

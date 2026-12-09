@@ -58,6 +58,12 @@ export class PosedCells implements CellVolumes {
   }
 
   place(local: CellVolumes, pose: LatticePose): this {
+    this.prepare(local, pose);
+    for (let c = 0; c < local.count; c++) placeCell(local, pose, c, this, c);
+    return this;
+  }
+
+  prepare(local: CellVolumes, pose: LatticePose): this {
     if (this.cellX.length < local.count) {
       this.cellX = new Int32Array(local.count);
       this.cellZ = new Int32Array(local.count);
@@ -66,7 +72,6 @@ export class PosedCells implements CellVolumes {
       this.partsAt = new Int32Array(local.count);
     }
     this.posedAs(local, pose);
-    for (let c = 0; c < local.count; c++) placeCell(local, pose, c, this, c);
     this.count = local.count;
     return this;
   }
@@ -85,17 +90,28 @@ export function placeCell(
   out: PosedCells,
   at: number,
 ): void {
-  const rot = isRot90(pose.rot) ? pose.rot : 0;
-  const cos = rot90Cos(rot);
-  const sin = rot90Sin(rot);
   const yLdu = pose.yPlates * PLATE_LDU;
-  const cx = (local.cellX[c] ?? 0) * STUD_LDU + HALF_STUD_LDU;
-  const cz = (local.cellZ[c] ?? 0) * STUD_LDU + HALF_STUD_LDU;
-  out.cellX[at] = Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU);
-  out.cellZ[at] = Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU);
+  const cellX = local.cellX[c] ?? 0;
+  const cellZ = local.cellZ[c] ?? 0;
+  out.cellX[at] = posedCellX(cellX, cellZ, pose);
+  out.cellZ[at] = posedCellZ(cellX, cellZ, pose);
   out.bottomLdu[at] = (local.bottomLdu[c] ?? 0) + yLdu;
   out.topLdu[at] = (local.topLdu[c] ?? 0) + yLdu;
   out.partsAt[at] = local.partsAt[c] ?? 0;
+}
+
+export function posedCellX(cellX: number, cellZ: number, pose: LatticePose): number {
+  const rot = isRot90(pose.rot) ? pose.rot : 0;
+  const cx = cellX * STUD_LDU + HALF_STUD_LDU;
+  const cz = cellZ * STUD_LDU + HALF_STUD_LDU;
+  return Math.floor((rot90Cos(rot) * cx + rot90Sin(rot) * cz + pose.x) / STUD_LDU);
+}
+
+export function posedCellZ(cellX: number, cellZ: number, pose: LatticePose): number {
+  const rot = isRot90(pose.rot) ? pose.rot : 0;
+  const cx = cellX * STUD_LDU + HALF_STUD_LDU;
+  const cz = cellZ * STUD_LDU + HALF_STUD_LDU;
+  return Math.floor((-rot90Sin(rot) * cx + rot90Cos(rot) * cz + pose.z) / STUD_LDU);
 }
 
 export class TurnedGrids<Key extends object> {

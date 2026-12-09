@@ -1,0 +1,9 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME"]
+    }
+  }
+}
