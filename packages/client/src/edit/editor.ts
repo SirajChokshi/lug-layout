@@ -9659,7 +9659,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing || !carried || carried.openEnds.length === 0) return;
     if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return;
     out.trackEnds = carried.openEnds.length;
-    this.heldEndJoins.prepare(carried, pose.rot, drawing);
+    this.heldEndJoins.prepare(carried, latticeFrameHeading(pose.rot), drawing);
     out.trackJoins = this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
   }
 
