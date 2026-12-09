@@ -5,6 +5,7 @@ import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -44,6 +45,7 @@ function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
 async function liftScene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -61,7 +63,7 @@ async function liftScene() {
       technic: FrozenTechnic.ofParts(
         catalog.parts().map((part) => part.technic),
         placeable.partTransforms,
-        boxes.boxes,
+        boxes,
       ),
       studs: StudSolids.of({
         instances: NO_INSTANCES,
@@ -76,18 +78,14 @@ async function liftScene() {
   const brick = await piece(OFFICIAL_BRICK);
   const yPlates = new Int32Array(STACKED + 1);
   const place = (owner: number, held: typeof brick, pose: LatticePose): void => {
-    search.add(owner, held.model, held.volumes, held.boxes, held.technic, held.studs, pose, "item");
+    search.add(owner, held, pose, "item");
     yPlates[owner] = pose.yPlates;
   };
   const seat = (owner: number, x: number, z: number, onYPlates: number): LatticePose => {
     const choice = placementChoice();
     const at = { x, z, yPlates: onYPlates, rot: 0, cells: 1, plates: 1, turns: 1 };
     search.search(
-      brick.model,
-      brick.volumes,
-      brick.boxes,
-      brick.technic,
-      brick.studs,
+      brick,
       { ...at, radiusLdu: STUD_LDU, firstTurn: 0 },
       TABLE_Y_PLATES,
       null,

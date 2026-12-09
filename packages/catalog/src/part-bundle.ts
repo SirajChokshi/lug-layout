@@ -137,6 +137,7 @@ export interface ModelCells {
   readonly restY: number;
   readonly footprint: Uint32Array;
   readonly flat: Uint32Array;
+  readonly unenclosed: Uint32Array;
   readonly columnBottom: Int16Array;
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;
@@ -174,6 +175,7 @@ export interface PartModel {
   readonly partTransforms: Float64Array;
   readonly submodels: PartModelSubmodels;
   readonly vehicles: ReadonlyArray<PartVehicle>;
+  readonly vehicleIssue?: string;
   readonly glyph?: Uint8Array;
 }
 
@@ -316,6 +318,7 @@ export interface IPartBundleLoader {
   ): Promise<PartBundle>;
   loadCrosswalk(lod: BundleLod): Promise<CatalogCrosswalk>;
   loadBricklinkParts(lod: BundleLod): Promise<BricklinkPartCandidates>;
+  loadBlueBrickParts(lod: BundleLod): Promise<Readonly<Record<string, string>>>;
   loadRollingDiagnostics(lod: BundleLod): Promise<RollingDiagnosticsFile | null>;
   loadLibraryParts(lod: BundleLod): Promise<LibraryPartsFile | null>;
   loadOmrSets(lod: BundleLod): Promise<OmrSetsFile | null>;

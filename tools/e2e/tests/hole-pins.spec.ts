@@ -22,6 +22,7 @@ const HINT_TIMEOUT_MS = 60_000;
 const FINDING_PINS = `Finding pins to join ${MODULE_FILE}`;
 const PIN_RECORDS = "**/library-bake/records/**";
 const LAYOUT_MODULE = "**/brick-layout*.wasm";
+const LAYOUT_MODULE_FILE = /\/brick-layout[^/]*\.wasm$/u;
 
 async function heldRequests(page: Page, url: string): Promise<() => void> {
   const { promise: released, resolve: release } = Promise.withResolvers<void>();
@@ -122,21 +123,25 @@ test("while the pins that fit a held module's lined-up empty holes are still loa
   await page.screenshot({ path: test.info().outputPath("hole-pins-pins-named.png") });
 });
 
-test("a click while the layout module is still loading after a reload waits for hole pins, then places the module with the pins that fit both holes", async ({
+test("a reload while the layout module is still loading waits for it without stopping on an error, then reopens the world, and a click places the module with the pins that fit both holes", async ({
   page,
 }) => {
   const { editor, module } = await placedFirstCopy(page);
   await editor.saved();
   const release = await heldRequests(page, LAYOUT_MODULE);
-  await editor.reload();
+  const moduleAsked = page.waitForRequest((request) => LAYOUT_MODULE_FILE.test(request.url()));
+  await page.reload();
+  await moduleAsked;
+  await expect(editor.root).toHaveAttribute("data-status", "loading");
+  const whileLoading = await editor.root.getAttribute("data-status");
+  await page.screenshot({ path: test.info().outputPath("hole-pins-reload-waits-for-layout.png") });
+  release();
+  await editor.reopened();
   await editor.serveLdrawLibrary();
   await editor.choose(module);
   const aim = await editor.screenOf({ x: MODULE_LDU + STUD, z: 0 });
   await page.mouse.move(aim.sx, aim.sy);
   await page.mouse.click(aim.sx, aim.sy);
-  const whileLoading = (await editor.poses()).length;
-  await page.screenshot({ path: test.info().outputPath("hole-pins-click-while-loading.png") });
-  release();
   await expect
     .poll(async () => (await editor.poses()).length, { timeout: HINT_TIMEOUT_MS })
     .toBe(8);
@@ -152,7 +157,7 @@ test("a click while the layout module is still loading after a reload waits for 
       .map(({ x, z }) => [x, z])
       .toSorted((a, b) => (a[1] ?? 0) - (b[1] ?? 0)),
   }).toEqual({
-    whileLoading: 1,
+    whileLoading: "loading",
     modules: [
       [0, 0],
       [MODULE_LDU, 0],

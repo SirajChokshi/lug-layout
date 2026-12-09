@@ -15,7 +15,8 @@
     "sectionStarts": "faceSectionStarts",
     "sectionCodes": "faceSectionCodes",
     "sectionSizes": "faceSectionSizes",
-    "sectionLengths": "faceSectionLengths"
+    "sectionLengths": "faceSectionLengths",
+    "pieces": "facePieces"
   },
   "blob": {
     "instancePart": "instancePart",
@@ -28,6 +29,7 @@
     "visibleBits": "visibleBits",
     "footprint": "footprint",
     "flat": "flat",
+    "unenclosed": "unenclosed",
     "columnBottom": "columnBottom",
     "columnTop": "columnTop",
     "footingInstance": "footingInstance",

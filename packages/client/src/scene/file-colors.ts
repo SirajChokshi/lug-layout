@@ -4,6 +4,10 @@ import type { ColorTable } from "./viewer-scene.ts";
 
 export type FileColorCodes = ReadonlyMap<number, number>;
 
+export interface FileColored {
+  readonly fileColorCodes?: FileColorCodes;
+}
+
 const HEX_RADIX = 16;
 
 function srgbOf(hex: string): number {
@@ -38,6 +42,14 @@ export function recolored(ldrawColor: Uint32Array, codes: FileColorCodes): Uint3
     drawn[i] = codes.get(code) ?? code;
   }
   return drawn;
+}
+
+export function withFileColorCodes<T extends object>(
+  value: T,
+  colored: FileColored,
+): T & FileColored {
+  const codes = colored.fileColorCodes;
+  return codes === undefined ? value : { ...value, fileColorCodes: codes };
 }
 
 export function recoloredGlyph(glyph: PlanGlyph, codes: FileColorCodes | undefined): PlanGlyph {

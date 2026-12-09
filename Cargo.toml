@@ -35,6 +35,7 @@ brick-extract = { path = "crates/brick-extract" }
 brick-geom = { path = "crates/brick-geom" }
 brick-ldraw = { path = "crates/brick-ldraw" }
 brick-math = { path = "crates/brick-math" }
+brick-outcome = { path = "crates/brick-outcome" }
 brick-plugin = { path = "crates/brick-plugin" }
 brick-rolling = { path = "crates/brick-rolling" }
 brick-solid = { path = "crates/brick-solid" }
@@ -49,6 +50,7 @@ libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }
 rustc-hash = "2.1.3"
 quick-xml = "0.42.0"
+schemars = "1.2.3"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std"] }
 
 [profile.wasi-test]

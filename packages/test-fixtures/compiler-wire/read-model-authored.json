@@ -1,18 +1,20 @@
 {
   "reply": {
     "authoredIdentification": {
+      "carried": {"onto":[0],"part":[1],"via":[1]},
       "excludedRotated": {"line":[],"lineKind":[]},
+      "excludedTrack": {"line":[],"lineKind":[]},
       "rows": {
         "axis": [0,2,0,1,2,0,2],
-        "grid": ["whole","whole","whole","whole","unidentified","eighth","unidentified"],
+        "grid": ["whole","whole","whole","whole","unidentified","whole","whole"],
         "identified": [
           {"denominator":"1","numerator":"10"},
           {"denominator":"1","numerator":"-7"},
           {"denominator":"1","numerator":"10"},
           {"denominator":"1","numerator":"-24"},
           null,
-          {"denominator":"8","numerator":"25"},
-          null
+          {"denominator":"1","numerator":"3"},
+          {"denominator":"1","numerator":"0"}
         ],
         "line": [0,0,0,0,0,1,1],
         "lineKind": ["placement","placement","instance","instance","instance","instance","instance"],
@@ -23,11 +25,11 @@
           {"denominator":"50","numerator":"-1"},
           {"denominator":"100","numerator":"3"},
           null,
-          {"denominator":"200","numerator":"-1"},
-          null
+          {"denominator":"100","numerator":"-13"},
+          {"denominator":"200","numerator":"-37"}
         ]
       },
-      "ruleVersion": 1
+      "ruleVersion": 6
     },
     "blobs": {
       "instanceColor": [8,8],
@@ -59,7 +61,16 @@
   },
   "request": {
     "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
-    "request": {"omrAuthoringIdentification":true,"op":"readModel"},
+    "request": {
+      "keptAuthored": {
+        "axis": [2],
+        "carried": {"onto":[0],"part":[1],"via":[1]},
+        "line": [0],
+        "lineKind": ["instance"]
+      },
+      "omrAuthoringIdentification": true,
+      "op": "readModel"
+    },
     "segments": {"source":[0,340]}
   }
 }

@@ -28,7 +28,10 @@ const SETTLED_STATUS = /^(?:ready|error)$/u;
 const STUDS_META = /(\d+)×(\d+)/u;
 const MODEL_IMPORT_TIMEOUT_MS = 180_000;
 const GITHUB_RAW = "https://raw.githubusercontent.com/**";
-const PINNED_LDRAW = new URL("../../../.cache/ldraw/", import.meta.url);
+const PINNED_LDRAW: ReadonlyArray<URL> = [
+  new URL("../../../.cache/ldraw/", import.meta.url),
+  new URL("../../../.cache/ldraw-audit/", import.meta.url),
+];
 const HTTP_NOT_FOUND = 404;
 const PLACEABLE = "placeable";
 
@@ -40,6 +43,14 @@ function samplesSpanRows(samples: ReadonlyArray<GroundSample>): boolean {
 
 function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
+}
+
+async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
+  for (const root of PINNED_LDRAW) {
+    const bytes = await readFile(new URL(path, root)).catch(() => null);
+    if (bytes !== null) return bytes;
+  }
+  return null;
 }
 
 interface EditStateElement extends HTMLElement {
@@ -55,8 +66,7 @@ export function editStateText(page: Page): Promise<string> {
 export function pinnedLdrawFetch(): FetchFunction {
   return async (url) => {
     const path = pinnedLdrawPath(url);
-    const bytes =
-      path === undefined ? null : await readFile(new URL(path, PINNED_LDRAW)).catch(() => null);
+    const bytes = path === undefined ? null : await pinnedFile(path);
     return bytes === null ? new Response(null, { status: HTTP_NOT_FOUND }) : new Response(bytes);
   };
 }
@@ -354,10 +364,15 @@ function libraryReference(path: string): string {
 }
 
 async function pinned(path: string): Promise<boolean> {
-  return access(new URL(path, PINNED_LDRAW)).then(
-    () => true,
-    () => false,
+  const held = await Promise.all(
+    PINNED_LDRAW.map((root) =>
+      access(new URL(path, root)).then(
+        () => true,
+        () => false,
+      ),
+    ),
   );
+  return held.includes(true);
 }
 
 async function unpinnedReference(path: string): Promise<string | null> {
@@ -437,6 +452,10 @@ export class EditorPage {
 
   async reload(): Promise<void> {
     await this.page.reload();
+    await this.reopened();
+  }
+
+  async reopened(): Promise<void> {
     await expect(this.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
     });
@@ -712,6 +731,28 @@ export class EditorPage {
   async choose(item: string): Promise<void> {
     await this.pick(item);
     await expect(this.stateDump).not.toHaveAttribute("data-held-tables", "loading");
+  }
+
+  async holdModel(item: string): Promise<string | null> {
+    await showDrawer(this.page, "toggle-library");
+    const button = this.page.locator(`.palette [data-item="${item}"]`);
+    const refusal = this.page.locator(".world-menu p.error");
+    const refusalText = async () =>
+      (await refusal.count()) > 0 ? await refusal.textContent() : null;
+    const before = await refusalText();
+    await button.click();
+    await expect
+      .poll(
+        async () =>
+          ((await this.stateDump.getAttribute("data-held-item")) === item &&
+            (await this.heldTables()) === "ready") ||
+          (await refusalText()) !== before,
+        { timeout: MODEL_IMPORT_TIMEOUT_MS },
+      )
+      .toBe(true);
+    const after = await refusalText();
+    await this.escape();
+    return after === before ? null : after;
   }
 
   async heldTables(): Promise<string | null> {
@@ -1037,10 +1078,7 @@ export class EditorPage {
     await this.page.context().route(GITHUB_RAW, async (route) => {
       const url = route.request().url();
       const path = pinnedLdrawPath(url);
-      const text =
-        path === undefined
-          ? undefined
-          : await readFile(new URL(path, PINNED_LDRAW), "utf8").catch(() => undefined);
+      const text = path === undefined ? undefined : (await pinnedFile(path))?.toString("utf8");
       if (text !== undefined) {
         served += 1;
         await route.fulfill({ status: 200, body: text });
@@ -1050,7 +1088,7 @@ export class EditorPage {
       if (missing !== null && !usersOwnParts.has(missing) && !reported.has(missing)) {
         reported.add(missing);
         expect
-          .soft(false, `the editor asked for ${path ?? url}, which .cache/ldraw doesn't hold`)
+          .soft(false, `the editor asked for ${path ?? url}, which no pinned LDraw closure holds`)
           .toBe(true);
       }
       await route.fulfill({ status: HTTP_NOT_FOUND });
@@ -1072,6 +1110,23 @@ export class EditorPage {
     await UsersOwnParts.of(this.page.context()).learn(file);
     await this.page.locator("input.layout-file-import").setInputFiles(file);
     return this.importOutcome(basename(file));
+  }
+
+  async importBlueBrickMap(file: string): Promise<ModelImport> {
+    await this.page.locator("input.bluebrick-file-import").setInputFiles(file);
+    return this.importOutcome(basename(file));
+  }
+
+  async dropFile(file: string): Promise<ModelImport> {
+    const dropped = { name: basename(file), bytes: [...(await readFile(file))] };
+    const transfer = await this.page.evaluateHandle(({ name, bytes }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([new Uint8Array(bytes)], name));
+      return data;
+    }, dropped);
+    await this.canvas.dispatchEvent("dragover", { dataTransfer: transfer });
+    await this.canvas.dispatchEvent("drop", { dataTransfer: transfer });
+    return this.importOutcome(dropped.name);
   }
 
   async openPlanFile(file: string): Promise<void> {

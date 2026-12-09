@@ -1,5 +1,6 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
 import type { LibraryConnectorsIndexRef, ShadowLibraryIndexRef } from "@brr/schema/bundle";
@@ -124,6 +125,7 @@ export type ImportWorkerResponse =
       readonly kind: "failed";
       readonly message: string;
       readonly libraryFailure?: PartLibraryFailure;
+      readonly reason?: Reason;
     };
 
 export interface PartLibraryFailure {

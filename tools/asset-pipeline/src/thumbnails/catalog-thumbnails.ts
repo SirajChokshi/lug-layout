@@ -85,7 +85,7 @@ class SceneBuilder {
       meshes: this.meshes,
       count: this.mesh.length,
       mesh: Uint32Array.from(this.mesh),
-      color: Uint16Array.from(this.color),
+      color: Uint32Array.from(this.color),
       matrices: Float32Array.from(this.matrices),
       box,
     };

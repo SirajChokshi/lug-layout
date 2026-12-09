@@ -838,10 +838,10 @@ function rows(transforms: Float64Array, instances: ReadonlyArray<number>): numbe
 describe.each([
   { file: "on its studs", platformX: 0, brickX: 70, seatOffset: [0, 0] },
   {
-    file: "0.3 LDU off its studs, with a loose brick 0.4 LDU off",
-    platformX: 0.3,
-    brickX: 70.4,
-    seatOffset: [-0.3, 0],
+    file: "0.4 LDU off its studs, past the dust bound, with a loose brick 0.5 LDU off",
+    platformX: 0.4,
+    brickX: 70.5,
+    seatOffset: [-0.4, 0],
   },
 ])("a piece of a user's model $file", ({ platformX, brickX, seatOffset }) => {
   it("bakes in the whole model's frame: the same lattice, seat and rest plane, only its own parts where the seated model puts them, and the studs the rest of the model covered shown again", async () => {
@@ -884,6 +884,31 @@ describe.each([
     );
   }, 240_000);
 });
+
+const MY_CRANE_ARM_ON_A_BRICK = [
+  "0 FILE my-crane-arm-on-a-brick.ldr",
+  "0 !LDRAW_ORG Model",
+  "1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 2780.dat",
+  "1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+].join("\n");
+const CRANE_ARM = 1;
+
+it("takes my crane arm out of a model that keeps it as authored beside its turned pin, landing it on the whole model's row at x 216.937", async () => {
+  const name = "my-crane-arm-on-a-brick.ldr";
+  const whole = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK);
+  const arm = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK, {
+    piece: { instances: [CRANE_ARM], drawn: whole.instanceCount },
+  });
+
+  expect({
+    wholeArmX: translation(whole.partTransforms, CRANE_ARM)[0],
+    piece: Array.from(arm.partTransforms),
+  }).toEqual({
+    wholeArmX: 216.937,
+    piece: rows(whole.partTransforms, [CRANE_ARM]),
+  });
+}, 240_000);
 
 const myFuelPumpFile = new URL("../test-data/my-fuel-pump.ldr", import.meta.url);
 const FUEL_PUMP_FIRST_PART_LINE = 5;
@@ -934,22 +959,119 @@ it("lists a user's own LSynth hose with the piece that draws it and with no othe
   });
 }, 240_000);
 
-it("keeps a user model's authored positions, because the import never applies the OMR authoring identification", async () => {
+const WAITING_FIGURE_PARTS = [
+  "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3816.dat",
+  "1 1 0 -28 0 1 0 0 0 1 0 0 0 1 3817.dat",
+  "1 1 0 -40 0 1 0 0 0 1 0 0 0 1 3815.dat",
+  "1 4 0 -72 0 1 0 0 0 1 0 0 0 1 973.dat",
+  "1 14 0 -96 0 1 0 0 0 1 0 0 0 1 3626b.dat",
+];
+
+const WAITING_FIGURE = [
+  "0 FILE my-waiting-figure.mpd",
+  "0 !LDRAW_ORG Model",
+  "1 7 0 0 0 1 0 0 0 1 0 0 0 1 stand.ldr",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+  "0 FILE stand.ldr",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0 FILE figure.ldr",
+  ...WAITING_FIGURE_PARTS,
+].join("\n");
+
+it("bakes a piece of a user's model on its own seat exactly as the same parts saved as a file of their own, while the set-frame piece keeps the model's frame", async () => {
+  const name = "my-waiting-figure.mpd";
+  const figure = [1, 2, 3, 4, 5];
+  const whole = await importWith(pinnedMirror, name, WAITING_FIGURE);
+  const own = await importWith(pinnedMirror, name, WAITING_FIGURE, {
+    piece: { instances: figure, drawn: 6, seat: "own" },
+  });
+  const set = await importWith(pinnedMirror, name, WAITING_FIGURE, {
+    piece: { instances: figure, drawn: 6 },
+  });
+  const alone = await importWith(pinnedMirror, "my-figure.ldr", WAITING_FIGURE_PARTS.join("\n"));
+
+  expect(frameOf(alone)).not.toEqual(frameOf(whole));
+  expect({
+    ownFrame: frameOf(own),
+    setFrame: frameOf(set),
+    ownRows: Array.from(own.partTransforms),
+    ownCover: own.bake?.studCover,
+    ownCells: own.bake?.cells,
+    counts: [own.instanceCount, set.instanceCount],
+  }).toEqual({
+    ownFrame: frameOf(alone),
+    setFrame: frameOf(whole),
+    ownRows: Array.from(alone.partTransforms),
+    ownCover: alone.bake?.studCover,
+    ownCells: alone.bake?.cells,
+    counts: [5, 5],
+  });
+}, 240_000);
+
+function submodelFile(mpd: string, name: string): string {
+  const lines = mpd.split(/\r?\n/u);
+  const start = lines.findIndex((line) => line.trim().toLowerCase() === `0 file ${name}`);
+  const end = lines.findIndex((line, at) => at > start && /^0 FILE /iu.test(line.trim()));
+  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+}
+
+it("bakes a set's minifig on its own seat exactly as the same sub-model, where the set puts it, saved as a file of its own", async () => {
+  const mpd = await readFile(new URL("2150-1.mpd", omrRoot), "utf8");
+  const minifig = "2150 - minifig 2.ldr";
+  const whole = await importWith(pinnedMirror, "2150-1.mpd", mpd);
+  const submodel = whole.submodels.names.findIndex((name) => name.toLowerCase() === minifig);
+  const instances = Array.from(whole.submodels.ofPart).flatMap((holder, instance) =>
+    holder === submodel ? [instance] : [],
+  );
+  const own = await importWith(pinnedMirror, "2150-1.mpd", mpd, {
+    piece: { instances, drawn: whole.instanceCount, seat: "own" },
+  });
+  const alone = await importWith(
+    pinnedMirror,
+    "minifig-2-alone.mpd",
+    [
+      "0 FILE minifig-2-alone.mpd",
+      "0 !LDRAW_ORG Model",
+      `1 16 0 -48 -140 1 0 0 0 1 0 0 0 1 ${minifig}`,
+      submodelFile(mpd, minifig),
+    ].join("\n"),
+  );
+
+  expect(instances.length).toBeGreaterThan(0);
+  expect(frameOf(alone)).not.toEqual(frameOf(whole));
+  expect({
+    frame: frameOf(own),
+    rows: Array.from(own.partTransforms),
+    cover: own.bake?.studCover,
+    cells: own.bake?.cells,
+  }).toEqual({
+    frame: frameOf(alone),
+    rows: Array.from(alone.partTransforms),
+    cover: alone.bake?.studCover,
+    cells: alone.bake?.cells,
+  });
+}, 240_000);
+
+it("identifies a user's own model's authoring dust as it does an official OMR file's, whatever its print, and keeps a fraction beyond the dust bound as authored", async () => {
   const text = [
     "0 FILE dusty.ldr",
     "0 !LDRAW_ORG Model",
     "1 16 40.02 0 0 1 0 0 0 1 0 0 0 1 cab.ldr",
     "1 4 10.02 0 3.13 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 0 4.4 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0.25 -24 4.1 1 0 0 0 1 0 0 0 1 3001.dat",
     "0 FILE cab.ldr",
     "1 4 0 -24 0.01 1 0 0 0 1 0 0 0 1 3003.dat",
   ].join("\n");
 
   const { submodels, partTransforms } = await importWith(nothingFound, "dusty.mpd", text);
 
-  expect(translation(submodels.matrices, 0)).toEqual([40.02, 0, 0]);
-  expect([0, 1].map((i) => translation(partTransforms, i))).toEqual([
-    [40.02, 24, -0.01],
-    [10.02, 0, -3.13],
+  expect(translation(submodels.matrices, 0)).toEqual([40, 0, 0]);
+  expect([0, 1, 2, 3].map((i) => translation(partTransforms, i))).toEqual([
+    [40, 24, 0],
+    [10, 0, -3],
+    [0, 0, -4.4],
+    [0, 24, -4],
   ]);
 });
 
@@ -2165,16 +2287,16 @@ it(
 );
 
 const OFF_GRID_FIGURE = [
-  "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
-  "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
-  "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
-  "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
-  "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
-  "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
-  "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
-  "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
-  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
-  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "1 6 -5.4707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 -5.4707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+  "1 1 -5.4707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 2 -5.4707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 1 -5.4707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 -5.4707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 4.5293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 4.5293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+  "1 2 -5.4707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 -5.4707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
   "",
 ].join("\n");
 
@@ -2252,6 +2374,7 @@ it.each([0, 2])(
         bottomY: bake.cells.restY,
         footprint: [...bake.cells.footprint],
         flat: [...bake.cells.flat],
+        unenclosed: [...bake.cells.unenclosed],
         columnBottom: [...bake.cells.columnBottom],
         columnTop: [...bake.cells.columnTop],
         footing: {
@@ -2599,12 +2722,32 @@ it(
 
     expect(result.instanceCount).toBe(2);
     expect(result.bake).toBeNull();
-    expect(result.report.bakeIssue).toBe(
-      `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
-    );
+    expect(result.report.bakeIssue).toEqual({
+      code: "core:bake-failed",
+      subjects: [],
+      detail: `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
+    });
   },
   BAKE_TIMEOUT_MS,
 );
+
+it("refuses a user's file whose only part the library doesn't have as one that draws nothing, and lists that part", async () => {
+  const result = await importWith(
+    nothingFound,
+    "my-own-part-only.ldr",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-own-part.dat",
+  );
+
+  expect({
+    bake: result.bake,
+    bakeIssue: result.report.bakeIssue,
+    parts: result.report.parts.map((part) => [part.kind, part.reference]),
+  }).toEqual({
+    bake: null,
+    bakeIssue: { code: "core:nothing-drawn", subjects: [] },
+    parts: [["notInLibrary", "my-own-part.dat"]],
+  });
+});
 
 const MY_STAMPED_PARTS = [
   "0 FILE my-stamped-parts.ldr",

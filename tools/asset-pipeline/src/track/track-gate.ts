@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { formatExactRational } from "@brr/math";
 import * as v from "valibot";
 import type { LdrawLibrary } from "../ldraw/library.ts";
@@ -10,6 +11,7 @@ import { interval, type Interval } from "./plan-geometry.ts";
 import type { MeasuredCurveSource } from "./track-catalog.ts";
 
 const LDRAW_NAMESPACE = "ldraw";
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 export interface GateCandidate {
   readonly part: string;
@@ -38,7 +40,6 @@ export const TrackGate = v.object({
 export type TrackGate = v.InferOutput<typeof TrackGate>;
 
 export interface TrackGatePaths {
-  readonly repoRoot: string;
   readonly ldraw: string;
   readonly palette: string;
   readonly primitives: string;
@@ -125,7 +126,7 @@ export function runTrackGate(
         "--out",
         output,
       ],
-      { cwd: paths.repoRoot, stdio: "inherit" },
+      { cwd: REPO_ROOT, stdio: "inherit" },
     );
     if (result.status !== 0) {
       throw new Error(`track-gate exited with ${result.status ?? result.signal ?? "no status"}`);

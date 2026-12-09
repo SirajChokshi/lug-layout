@@ -41,6 +41,7 @@ import {
   recordBundleBuild,
   type BundleBuildKey,
 } from "./built-bundle.ts";
+import { blueBrickParts, readBlueBrickAliases } from "./catalog/bluebrick-aliases.ts";
 import { deriveCrosswalk, LDRAW_NAMESPACE, type LdrawPartFacts } from "./catalog/crosswalk.ts";
 import {
   deriveElementExistence,
@@ -814,7 +815,6 @@ async function factsCommand(check: boolean): Promise<void> {
   const curveSources = measuredCurveSources(thirdParty, thirdPartyRoot);
   const measuredLibrary = new LdrawLibrary([auditRoot, ldrawRoot]);
   const gate = runTrackGate(trackGateCandidates(measuredLibrary, palette, curveSources), {
-    repoRoot,
     ldraw: ldrawRoot,
     palette: palettePath,
     primitives: primitiveTablePath,
@@ -1109,6 +1109,14 @@ async function fileSha256(path: string): Promise<string> {
   return createHash("sha256")
     .update(await readFile(path))
     .digest("hex");
+}
+
+async function trackCatalogParts(): Promise<ReadonlySet<string>> {
+  const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
+  const catalog: unknown = JSON.parse(await readFile(catalogPath, "utf8"));
+  return new Set(
+    decodedOrThrow(decode(TrackCatalog, catalog), catalogPath).pieces.map((piece) => piece.part),
+  );
 }
 
 async function addVerifiedFacts(directory: string, palettePathOfBuild: string): Promise<void> {
@@ -1448,7 +1456,15 @@ async function bundleCommand(): Promise<void> {
   const lock = await readLock();
   const catalog = catalogLock(lock);
   const crosswalkInputs = await readCrosswalkInputs(catalog, catalogRoot, lock.source, ldrawRoot);
-  const crosswalk = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const derived = deriveCrosswalk(crosswalkInputs, crosswalkSources(catalog));
+  const crosswalk = {
+    ...derived,
+    bluebrickParts: blueBrickParts(
+      await readBlueBrickAliases(join(repoRoot, BUNDLE_DATA_FILES.blueBrickAliases)),
+      derived.bricklinkParts,
+      await trackCatalogParts(),
+    ),
+  };
   const categories = await readLdrawCategories(
     catalogSourceDirectory(catalogRoot, PART_CATEGORY_SOURCE),
   );
@@ -1714,9 +1730,6 @@ switch (command) {
       process.argv.includes("--check"),
     );
     break;
-  case "manifest-file":
-    process.stdout.write(`${currentManifestFile()}\n`);
-    break;
   case "published":
     await publishedCommand();
     break;
@@ -1728,7 +1741,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

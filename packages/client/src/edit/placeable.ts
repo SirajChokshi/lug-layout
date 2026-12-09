@@ -25,7 +25,6 @@ import {
 } from "@brr/math";
 import type { Vec3 } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS, type StudInstances } from "@brr/render";
-import type { FileColorCodes } from "../scene/file-colors.ts";
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { bakedVisible, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
@@ -87,7 +86,6 @@ export interface Placeable {
   readonly flatTopSixteenths: number | null;
   readonly slabBoxes: Float32Array;
   readonly glyph: Uint8Array | null;
-  readonly fileColorCodes?: FileColorCodes;
   readonly restTie: RestTie | null;
   readonly restDipLdu: number;
 }
@@ -105,12 +103,12 @@ const NO_SEAT_OFFSET_3D: Vec3 = [0, 0, 0];
 export const NO_VARIANT_OFFSET: Vec3 = [0, 0, 0];
 export type PlacementModel = Omit<PartModel, "studCover"> & {
   readonly studCover: ModelStudCover | null;
-  readonly fileColorCodes?: FileColorCodes;
 };
 
 export const FOOTPRINT_NONE = 0;
 export const FOOTPRINT_ANTI_STUD = 1;
 export const FOOTPRINT_FLAT = 2;
+export const FOOTPRINT_UNENCLOSED = 3;
 
 function instanceBoxes(
   instances: ChunkPartInstances,
@@ -272,6 +270,7 @@ function modelCells(cells: ModelCells, shift: Vec3, label: string): PlaceableCel
   const footprint = new Uint8Array(cells.width * cells.depth);
   for (const cell of cells.footprint) footprint[cell] = FOOTPRINT_ANTI_STUD;
   for (const cell of cells.flat) footprint[cell] = FOOTPRINT_FLAT;
+  for (const cell of cells.unenclosed) footprint[cell] = FOOTPRINT_UNENCLOSED;
   const columnBottom = new Int16Array(cells.columnBottom.length);
   const columnTop = new Int16Array(cells.columnTop.length);
   let heightPlates = 0;
@@ -338,13 +337,17 @@ interface PlanBounds {
   readonly maxZ: number;
 }
 
-function footprintBounds(cells: ModelCells): PlanBounds | null {
-  if (cells.footprint.length === 0) return null;
+function enclosedFootprintBounds(cells: ModelCells): PlanBounds | null {
   let minI = Number.POSITIVE_INFINITY;
   let maxI = Number.NEGATIVE_INFINITY;
   let minJ = Number.POSITIVE_INFINITY;
   let maxJ = Number.NEGATIVE_INFINITY;
+  let unenclosed = 0;
   for (const cell of cells.footprint) {
+    while (unenclosed < cells.unenclosed.length && (cells.unenclosed[unenclosed] ?? 0) < cell) {
+      unenclosed++;
+    }
+    if (cells.unenclosed[unenclosed] === cell) continue;
     const i = cell % cells.width;
     const j = Math.floor(cell / cells.width);
     minI = Math.min(minI, i);
@@ -352,6 +355,7 @@ function footprintBounds(cells: ModelCells): PlanBounds | null {
     minJ = Math.min(minJ, j);
     maxJ = Math.max(maxJ, j);
   }
+  if (minI > maxI) return null;
   return {
     minX: cells.originX + minI * STUD_LDU,
     maxX: cells.originX + (maxI + 1) * STUD_LDU,
@@ -627,7 +631,7 @@ function modelFrameShift(
 ): Vec3 {
   const shiftX = phaseShift(lattice.phaseX);
   const shiftZ = phaseShift(lattice.phaseZ);
-  const plan = footprintBounds(cells) ?? {
+  const plan = enclosedFootprintBounds(cells) ?? {
     minX: lattice.aabbMin[0],
     maxX: lattice.aabbMax[0],
     minZ: lattice.aabbMin[2],
@@ -786,7 +790,6 @@ export function modelPlaceable(
     flatTopSixteenths,
     slabBoxes: belowRestPlane(local, partBoxes, rest.dipLdu),
     glyph: model.glyph ?? null,
-    ...(model.fileColorCodes === undefined ? {} : { fileColorCodes: model.fileColorCodes }),
     restTie: rest.tie,
     restDipLdu: rest.dipLdu,
   };

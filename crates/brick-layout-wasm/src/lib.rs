@@ -1,7 +1,11 @@
 mod envelope;
+#[cfg(test)]
+mod excuse_cases;
+mod faces;
 mod lattice;
 mod network;
 mod rest;
+mod solver;
 mod sparse;
 mod state;
 mod track;
@@ -77,20 +81,13 @@ pub extern "C" fn brr_layout_plugin_format(index: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_plugin_load(
-    id_length: usize,
-    part_low: u32,
-    part_high: u32,
-    words: usize,
-    format: u32,
+pub extern "C" fn brr_layout_shapes(
+    first: u32,
+    shapes: usize,
+    sections: usize,
+    group_units: usize,
 ) -> i32 {
-    STATE.with_borrow_mut(|state| state.plugin_load(id_length, part_low, part_high, words, format))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_plugin_unload(id_length: usize, part_low: u32, part_high: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.plugin_unload(id_length, part_low, part_high))
+    STATE.with_borrow_mut(|state| state.shapes_load(first, shapes, sections, group_units))
 }
 
 #[allow(unsafe_code)]
@@ -107,8 +104,8 @@ pub extern "C" fn brr_layout_kind(name_length: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, words: usize) -> i32 {
-    STATE.with_borrow_mut(|state| state.part_load(part_low, part_high, words))
+pub extern "C" fn brr_layout_part_load(part_low: u32, part_high: u32, faces: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.part_load(part_low, part_high, faces))
 }
 
 #[allow(unsafe_code)]
@@ -274,79 +271,14 @@ pub extern "C" fn brr_layout_propose(
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_lattice_new(provenances: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_new(provenances))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_layout_hold(lattice: u32, count: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.hold(lattice, count))
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_lattice_drop(handle: u32) {
-    STATE.with_borrow_mut(|state| state.lattice_drop(handle));
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_layout_release() -> i32 {
     STATE.with_borrow_mut(State::release)
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_classes(
-    handle: u32,
-    classes: usize,
-    pairs: usize,
-    ranges: usize,
-) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_classes(handle, classes, pairs, ranges))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_load(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    count: usize,
-    transient: u32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.lattice_load(handle, part_key(part_low, part_high), count, transient != 0)
-    })
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_unload(handle, part_key(part_low, part_high)))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_pin(handle: u32, count: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_pin(handle, count as usize))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_insert(
-    handle: u32,
-    placement: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    turn: u32,
-) -> i32 {
-    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
-    STATE.with_borrow_mut(|state| state.lattice_insert(handle, placement, at))
 }
 
 #[allow(unsafe_code)]
@@ -377,266 +309,6 @@ pub extern "C" fn brr_layout_snap(
         target,
     };
     STATE.with_borrow_mut(|state| state.snap(&aim))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_remove(handle: u32, placement: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_remove(handle, placement))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_clear(handle: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_clear(handle))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_count(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    turn: u32,
-) -> i32 {
-    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
-    STATE.with_borrow_mut(|state| state.lattice_count(handle, at))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_mates(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    turn: u32,
-) -> i32 {
-    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
-    STATE.with_borrow_mut(|state| state.lattice_mates(handle, at))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_lattice_propose(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    turn: u32,
-    turns: u32,
-    plates: i32,
-) -> i32 {
-    let window = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
-    STATE.with_borrow_mut(|state| state.lattice_propose(handle, window, turns, plates))
-}
-
-fn sparse_at(x: i32, z: i32, y_plates: i32, rot: u32) -> Option<brick_layout::sparse::SparsePose> {
-    sparse::sparse_pose(x, z, y_plates, rot)
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_new() -> i32 {
-    STATE.with_borrow_mut(state::State::sparse_new)
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_drop(handle: u32) {
-    STATE.with_borrow_mut(|state| state.sparse_drop(handle));
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_classes(
-    handle: u32,
-    classes: u32,
-    pairs: u32,
-    ranges: u32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.sparse_classes(handle, classes as usize, pairs as usize, ranges as usize)
-    })
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_load(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    count: u32,
-    instances: u32,
-    transient: u32,
-) -> i32 {
-    let load = sparse::Load {
-        part: part_key(part_low, part_high),
-        count: count as usize,
-        instances: instances as usize,
-        transient: transient != 0,
-    };
-    STATE.with_borrow_mut(|state| state.sparse_load(handle, load))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.sparse_unload(handle, part_key(part_low, part_high)))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_pin(handle: u32, count: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.sparse_pin(handle, count as usize))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_insert(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    owner: i32,
-) -> i32 {
-    let pose = sparse_at(x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| {
-        state.sparse_place(handle, part_key(part_low, part_high), pose, owner, true)
-    })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_remove(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    owner: i32,
-) -> i32 {
-    let pose = sparse_at(x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| {
-        state.sparse_place(handle, part_key(part_low, part_high), pose, owner, false)
-    })
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_clear(handle: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.sparse_clear(handle, false))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_changed(handle: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.sparse_clear(handle, true))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_count(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-) -> i32 {
-    let pose = sparse_at(x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.sparse_count(handle, part_key(part_low, part_high), pose))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_mates(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-) -> i32 {
-    let pose = sparse_at(x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.sparse_mates(handle, part_key(part_low, part_high), pose))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_joins(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    instance: u32,
-    owner: i32,
-    partner_instance: i32,
-) -> i32 {
-    let pose = sparse_at(x, z, y_plates, rot);
-    let partner = brick_layout::sparse::PartnerFilter::of(owner, partner_instance);
-    STATE.with_borrow_mut(|state| {
-        state.sparse_joins(
-            handle,
-            part_key(part_low, part_high),
-            pose,
-            instance,
-            partner,
-        )
-    })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_sparse_propose(
-    handle: u32,
-    part_low: u32,
-    part_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    turns: u32,
-    cells: i32,
-    plates: i32,
-    lattice_only: u32,
-    budget: i32,
-) -> i32 {
-    let Some(pose) = sparse_at(x, z, y_plates, rot) else {
-        return lattice::BAD_POSE;
-    };
-    let Ok(turns) = u8::try_from(turns) else {
-        return lattice::BAD_POSE;
-    };
-    let propose = sparse::Propose {
-        part: part_key(part_low, part_high),
-        window: brick_layout::sparse::SparseWindow {
-            pose,
-            cells,
-            plates,
-            turns,
-        },
-        lattice_only: lattice_only != 0,
-        budget,
-    };
-    STATE.with_borrow_mut(|state| state.sparse_propose(handle, propose))
 }
 
 fn held_at(
@@ -705,9 +377,52 @@ pub extern "C" fn brr_layout_volumes_add(
     z: i32,
     y_plates: i32,
     rot: u32,
+    item: u32,
 ) -> i32 {
     let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.volumes_add(handle, owner, held))
+    STATE.with_borrow_mut(|state| state.volumes_add(handle, owner, held, item))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_body(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    volumes_low: u32,
+    volumes_high: u32,
+    words: u32,
+) -> i32 {
+    let (key, volumes) = (
+        part_key(key_low, key_high).0,
+        part_key(volumes_low, volumes_high).0,
+    );
+    STATE.with_borrow_mut(|state| state.volumes_body(handle, key, volumes, words as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_body_unload(handle: u32, key_low: u32, key_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_body_unload(handle, part_key(key_low, key_high).0))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_item(handle: u32, item: u32, units: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_item(handle, item, units as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_classes(
+    handle: u32,
+    classes: u32,
+    pairs: u32,
+    ranges: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.volumes_classes(handle, classes as usize, pairs as usize, ranges as usize)
+    })
 }
 
 #[allow(unsafe_code)]
@@ -724,8 +439,8 @@ pub extern "C" fn brr_layout_volumes_clear(handle: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_volumes_exemptions(withheld: u32, zones: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.volumes_exemptions(withheld as usize, zones as usize))
+pub extern "C" fn brr_layout_volumes_withhold(handle: u32, owners: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_withhold(handle, owners as usize))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -739,13 +454,100 @@ pub extern "C" fn brr_layout_volumes_first_overlap(
     y_plates: i32,
     rot: u32,
     moving: i32,
-    hint: i32,
     hints: u32,
 ) -> i32 {
     let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.volumes_first_overlap(handle, held, moving, hints as usize))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_overlap_at(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    cell_x: i32,
+    cell_z: i32,
+    held_cell: i32,
+    moving: i32,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
     STATE.with_borrow_mut(|state| {
-        state.volumes_first_overlap(handle, held, moving, hint, hints as usize)
+        state.volumes_overlap_at(handle, held, [cell_x, cell_z], held_cell, moving)
     })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_zones(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    rows: u32,
+    joints: u32,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.volumes_zones(handle, held, rows as usize, joints))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_blocking(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    moving: i32,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.volumes_blocking(handle, held, moving))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_name_blocker(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    held_cell: i32,
+    zoned: u32,
+    moving: i32,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| {
+        state.volumes_name_blocker(handle, held, held_cell, zoned != 0, moving)
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_pushes_in(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    moving: i32,
+) -> i32 {
+    let held = held_at(key_low, key_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.volumes_pushes_in(handle, held, moving))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -782,24 +584,6 @@ pub extern "C" fn brr_layout_volumes_standing_cell(
     STATE.with_borrow_mut(|state| {
         state.volumes_standing_cell(handle, held, standing, table_ldu, from as usize)
     })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_pairs(
-    handle: u32,
-    key_low: u32,
-    key_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    cell_x: i32,
-    cell_z: i32,
-    held_cell: i32,
-) -> i32 {
-    let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.volumes_pairs(handle, held, [cell_x, cell_z], held_cell))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -1252,6 +1036,18 @@ pub extern "C" fn brr_layout_network_open_ends() -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_network_partner(owner: u32, piece: u32, end: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_partner(owner, piece, end))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_point(owner: u32, piece: u32, end: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.network_point(owner, piece, end))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_network_joins() -> i32 {
     STATE.with_borrow(State::network_joins)
 }
@@ -1259,4 +1055,240 @@ pub extern "C" fn brr_layout_network_joins() -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_network_members() -> i32 {
     STATE.with_borrow(State::network_members)
+}
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_new(families: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_new(families as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_classes(
+    handle: u32,
+    classes: u32,
+    pairs: u32,
+    ranges: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_classes(handle, classes as usize, pairs as usize, ranges as usize)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_load(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    count: u32,
+    instances: u32,
+    transient: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_load(
+            handle,
+            part_key(part_low, part_high),
+            count as usize,
+            instances as usize,
+            transient != 0,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_unload(handle, part_key(part_low, part_high)))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_pin(handle: u32, count: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_pin(handle, count as usize))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_insert(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    owner: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_place(handle, aim, owner, true))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_remove(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    owner: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_place(handle, aim, owner, false))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_clear(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_clear(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_withdraw(handle: u32, count: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_withdraw(handle, count as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_withdrawn(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_withdrawn(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_restore(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_restore(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_revision(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_revision(handle))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_votes(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    which: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_votes(handle, aim, which))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_mates(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    family: i32,
+    naming: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_mates(handle, aim, family, naming != 0))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_joins(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    instance: u32,
+    owner: i32,
+    partner_instance: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    let partner = brick_layout::sparse::PartnerFilter::of(owner, partner_instance);
+    STATE.with_borrow_mut(|state| state.solver_joins(handle, aim, instance, partner))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_propose(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    turns: u32,
+    cells: i32,
+    plates: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    let reach = solver::Reach {
+        turns,
+        cells,
+        plates,
+    };
+    STATE.with_borrow_mut(|state| state.solver_propose(handle, aim, reach))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_rank(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    turns: u32,
+    cells: i32,
+    plates: i32,
+    staged: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    let reach = solver::Reach {
+        turns,
+        cells,
+        plates,
+    };
+    STATE.with_borrow_mut(|state| state.solver_rank(handle, aim, reach, staged))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_propose_from(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+    turns: u32,
+    cells: i32,
+    plates: i32,
+    budget: i32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    let reach = solver::Reach {
+        turns,
+        cells,
+        plates,
+    };
+    STATE.with_borrow_mut(|state| state.solver_propose_from(handle, aim, reach, budget))
 }

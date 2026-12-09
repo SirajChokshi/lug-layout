@@ -7,7 +7,6 @@ import {
   TrackClearance,
   WORLD_TRACK_FRAME,
   SYNCHRONOUS_CLEAR_CLOSURE,
-  trackEndsJoin,
   type LayoutKernel,
   type LatticePose,
   type LevelCrossing,
@@ -42,6 +41,7 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  openEndsAmong,
   placedCatalogSubParts,
   withPlacedTrackParts,
   type PlacedTrackSubPart,
@@ -65,6 +65,7 @@ import {
   PartClash,
   PosedPlaceable,
   clashOut,
+  type ClashOut,
   type SolidKernel,
 } from "../trains/part-clash.ts";
 import type { RailCarrier } from "../trains/rail-track.ts";
@@ -83,6 +84,7 @@ import type {
 import {
   TrackDrawing,
   writePieceSolidMatrix,
+  type KitPart,
   type ModelMeets,
   type LowClearance,
   type PlacedTrackPiece,
@@ -192,6 +194,7 @@ export interface ITrackWorld extends PlanTrackSource {
   apply(change: TrackChange): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void;
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
@@ -201,6 +204,16 @@ export interface ITrackWorld extends PlanTrackSource {
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
+  heldClash(
+    placeable: Placeable,
+    pose: LatticePose,
+    part: KitPart,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
+    yPlates: number,
+    out: ClashOut,
+  ): void;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null;
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
@@ -318,6 +331,8 @@ export class TrackWorld implements ITrackWorld {
   private readonly clashed = clashOut();
   private clash: PartClash | null = null;
   private awaitingSolids = false;
+  private trackOwnerOf: (model: PlacedModel) => number | undefined = () => undefined;
+  private settleTrackOwners: () => void = () => undefined;
   private visibility: LayerVisibility = LayerTable.base;
   private laidMembers: ReadonlyArray<NetworkMember> = NO_LAID_MEMBERS;
   private withdrawn = new Int32Array(WITHDRAWN_CAPACITY);
@@ -338,7 +353,10 @@ export class TrackWorld implements ITrackWorld {
     private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
-    private readonly network: Pick<ITrackNetwork, "syncLaid" | "insert" | "remove">,
+    private readonly network: Pick<
+      ITrackNetwork,
+      "syncLaid" | "insert" | "remove" | "partner" | "pointHolders"
+    >,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
@@ -575,7 +593,7 @@ export class TrackWorld implements ITrackWorld {
         ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
       }
     }
-    return ends.filter((end) => !ends.some((other) => other !== end && trackEndsJoin(end, other)));
+    return openEndsAmong(ends);
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
@@ -1004,35 +1022,67 @@ export class TrackWorld implements ITrackWorld {
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);
+    drawing.useWorldNetwork({
+      network: this.network,
+      syncLaid: (members) => {
+        this.settleTrackOwners();
+        this.laidMembers = members;
+        this.network.syncLaid(members);
+      },
+      carrierOwner: (carrier) => {
+        const model = this.heldTrackModels[carrier];
+        return model ? this.trackOwnerOf(model) : undefined;
+      },
+    });
     if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;
+  }
+
+  setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void {
+    this.trackOwnerOf = ownerOf;
+    this.settleTrackOwners = settle;
   }
 
   private readonly meetsModel: ModelMeets = (owner, part, xStuds, zStuds, heading, yPlates) => {
     const model = this.placed.models()[owner];
     if (!model) return true;
+    this.heldClash(
+      model.placeable,
+      model.handle,
+      part,
+      xStuds,
+      zStuds,
+      heading,
+      yPlates,
+      this.clashed,
+    );
+    return this.clashed.kind !== "clear";
+  };
+
+  heldClash(
+    placeable: Placeable,
+    pose: LatticePose,
+    part: KitPart,
+    xStuds: number,
+    zStuds: number,
+    heading: number,
+    yPlates: number,
+    out: ClashOut,
+  ): void {
     const solids = this.catalog.partSolids();
     const piece = this.posedPiece;
     writePieceSolidMatrix(piece.matrices, part, xStuds, zStuds, heading, yPlates);
     piece.partIndex[0] = part.partIndex;
     posedBoxBounds(piece.matrices, 0, solids.box(part.partIndex), 0, piece.boxes, 0);
     piece.bounds.set(piece.boxes);
-    const { x, z, yPlates: plates, rot } = model.handle;
-    this.posedModel.place(model.placeable, x, z, plates * PLATE_LDU, rot, solids);
+    this.posedModel.place(placeable, pose.x, pose.z, pose.yPlates * PLATE_LDU, pose.rot, solids);
     this.clash ??= new PartClash(solids, this.layoutKernel ?? WITHOUT_LAYOUT_MODULE);
-    this.clash.first(
-      piece,
-      NO_SKIP,
-      this.posedModel,
-      this.carriedParts(model.placeable),
-      this.clashed,
-    );
-    if (this.clashed.kind === "waiting") {
+    this.clash.first(piece, NO_SKIP, this.posedModel, this.carriedParts(placeable), out);
+    if (out.kind === "waiting") {
       this.awaitingSolids = true;
       this.catalog.requestMeshes([part.partIndex]);
     }
-    return this.clashed.kind !== "clear";
-  };
+  }
 
   solidsAwaited(): boolean {
     return this.awaitingSolids;

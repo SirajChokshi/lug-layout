@@ -6,8 +6,9 @@ use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
 use brick_math::affine::Affine;
+use brick_math::identify::{decimal_sixteenths, sixteenths};
 
-const MAX_SUBMODEL_DEPTH: usize = 32;
+pub const MAX_SUBMODEL_DEPTH: usize = 32;
 const EDGE_COLOR: u32 = 24;
 const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
@@ -17,11 +18,15 @@ const PART_FILE_EXTENSION: &str = ".dat";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const TRANSLATION_ENTRIES: [usize; 3] = [3, 7, 11];
+const EXACT_PRINT_DECIMALS: u32 = 2;
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions<'a> {
     pub omr_authoring_identification: bool,
+    pub authored_pose_parts: BTreeSet<String>,
+    pub kept_authored: BTreeSet<AuthoredCoordinate>,
+    pub carried: Vec<Carry>,
     pub recorded: Option<&'a RecordedIdentification>,
 }
 
@@ -37,12 +42,14 @@ pub struct RecordedRow {
 pub struct RecordedIdentification {
     model: String,
     rows: BTreeMap<RecordedKey, RecordedRow>,
+    carried: Vec<Carry>,
 }
 
 impl RecordedIdentification {
     pub fn new(
         model: &str,
         rows: impl IntoIterator<Item = (RecordedKey, RecordedRow)>,
+        carried: Vec<Carry>,
     ) -> Result<Self, String> {
         let mut kept = BTreeMap::new();
         for ((kind, line, axis), row) in rows {
@@ -63,6 +70,7 @@ impl RecordedIdentification {
         Ok(RecordedIdentification {
             model: model.to_string(),
             rows: kept,
+            carried,
         })
     }
 }
@@ -73,6 +81,29 @@ pub fn axis_name(axis: u8) -> &'static str {
         1 => "y",
         _ => "z",
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carry {
+    pub parts: Vec<usize>,
+    pub via: usize,
+    pub onto: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AuthoredCoordinate {
+    pub kind: AuthoredLineKind,
+    pub line: usize,
+    pub axis: u8,
+}
+
+pub fn pose_part_key(reference: &str) -> String {
+    let lower = reference.to_ascii_lowercase().replace('\\', "/");
+    let in_parts = lower.strip_prefix("parts/").unwrap_or(&lower);
+    in_parts
+        .strip_suffix(PART_FILE_EXTENSION)
+        .unwrap_or(in_parts)
+        .to_owned()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -94,6 +125,19 @@ impl AuthoredLineKind {
 pub enum AuthoredPrinted {
     Decimal(PrintedDecimal),
     Float(f64),
+}
+
+impl AuthoredPrinted {
+    pub fn exact(&self) -> bool {
+        match *self {
+            AuthoredPrinted::Decimal(decimal) => {
+                decimal.scale < EXACT_PRINT_DECIMALS
+                    || decimal_sixteenths(decimal.units, decimal.scale)
+                        .is_ok_and(|steps| steps.is_some())
+            }
+            AuthoredPrinted::Float(value) => sixteenths(value).is_some(),
+        }
+    }
 }
 
 impl std::fmt::Display for AuthoredPrinted {
@@ -128,6 +172,8 @@ pub struct AuthoredRow {
 pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
+    pub excluded_track: Vec<(AuthoredLineKind, usize)>,
+    pub carried: Vec<Carry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -141,6 +187,11 @@ pub struct AuthoredColumns {
     pub residual: Vec<Option<RationalText>>,
     pub excluded_line: Vec<usize>,
     pub excluded_line_kind: Vec<&'static str>,
+    pub excluded_track_line: Vec<usize>,
+    pub excluded_track_line_kind: Vec<&'static str>,
+    pub carried_part: Vec<usize>,
+    pub carried_via: Vec<usize>,
+    pub carried_onto: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,6 +212,24 @@ impl From<Rational> for RationalText {
 const UNIDENTIFIED_GRID: &str = "unidentified";
 
 impl AuthoredIdentification {
+    pub fn moved(&self) -> impl Iterator<Item = AuthoredCoordinate> + '_ {
+        self.moved_rows().map(|(coordinate, _)| coordinate)
+    }
+
+    pub fn moved_rows(&self) -> impl Iterator<Item = (AuthoredCoordinate, &AuthoredRow)> + '_ {
+        self.rows.iter().filter_map(|row| match row.outcome {
+            Authored::Identified { residual, .. } if residual.numerator != 0 => Some((
+                AuthoredCoordinate {
+                    kind: row.kind,
+                    line: row.line,
+                    axis: row.axis,
+                },
+                row,
+            )),
+            _ => None,
+        })
+    }
+
     pub fn columns(&self, drawn_instance: impl Fn(usize) -> Option<usize>) -> AuthoredColumns {
         let line_of = |kind: AuthoredLineKind, line: usize| match kind {
             AuthoredLineKind::Instance => drawn_instance(line),
@@ -196,6 +265,23 @@ impl AuthoredIdentification {
             if let Some(line) = line_of(kind, line) {
                 columns.excluded_line.push(line);
                 columns.excluded_line_kind.push(kind.name());
+            }
+        }
+        for &(kind, line) in &self.excluded_track {
+            if let Some(line) = line_of(kind, line) {
+                columns.excluded_track_line.push(line);
+                columns.excluded_track_line_kind.push(kind.name());
+            }
+        }
+        for carry in &self.carried {
+            let (Some(via), Some(onto)) = (drawn_instance(carry.via), drawn_instance(carry.onto))
+            else {
+                continue;
+            };
+            for part in carry.parts.iter().filter_map(|&part| drawn_instance(part)) {
+                columns.carried_part.push(part);
+                columns.carried_via.push(via);
+                columns.carried_onto.push(onto);
             }
         }
         columns
@@ -256,6 +342,13 @@ pub struct InlinePart {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Empty,
+    NotLdraw {
+        count: usize,
+    },
+    DamagedLines {
+        count: usize,
+    },
+    NoParts,
     SubmodelLoop {
         files: Vec<String>,
     },
@@ -269,6 +362,10 @@ pub enum ModelError {
         axis: u8,
         recorded: String,
         found: String,
+    },
+    CarriedInstanceMissing {
+        instance: usize,
+        instances: usize,
     },
     UnreachedIdentification {
         model: String,
@@ -304,6 +401,11 @@ impl std::fmt::Display for ModelError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ModelError::Empty => write!(f, "model has no content"),
+            ModelError::NotLdraw { count } => write!(f, "{count} lines of the file aren't LDraw"),
+            ModelError::DamagedLines { count } => {
+                write!(f, "{count} part or geometry lines are damaged LDraw lines")
+            }
+            ModelError::NoParts => write!(f, "the file has no part or geometry lines"),
             ModelError::SubmodelLoop { files } => write!(
                 f,
                 "submodels refer to each other in a loop: {}",
@@ -312,6 +414,13 @@ impl std::fmt::Display for ModelError {
             ModelError::SubmodelTooDeep { file } => write!(
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
+            ModelError::CarriedInstanceMissing {
+                instance,
+                instances,
+            } => write!(
+                f,
+                "a carry names instance {instance}, but the model has {instances} instances"
             ),
             ModelError::StaleIdentification {
                 model,
@@ -349,6 +458,8 @@ struct Section {
     name: String,
     header: Header,
     lines: Vec<Line>,
+    foreign: usize,
+    damaged: usize,
     source_lines: Vec<usize>,
     first_line: usize,
     colours: Vec<ColourDefinition>,
@@ -358,6 +469,18 @@ struct Section {
 }
 
 impl Section {
+    fn draws(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
+    }
+
     fn has_geometry(&self) -> bool {
         self.lines
             .iter()
@@ -503,6 +626,8 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 name: name.clone(),
                 header: file.header,
                 lines: file.lines,
+                foreign: file.foreign,
+                damaged: file.unparsed,
                 source_lines: file.source_lines,
                 first_line,
                 colours: ldraw::colour_definitions(body),
@@ -528,15 +653,87 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
+    let carried = options
+        .recorded
+        .map_or(&options.carried, |recorded| &recorded.carried)
+        .clone();
+    let mut baked = bake_identified(source, options)?;
+    if !carried.is_empty() {
+        let unidentified = bake_identified(source, BakeOptions::default())?;
+        carry(&mut baked.instances, &unidentified.instances, &carried)?;
+        if let Some(authored) = baked.authored_identification.as_mut() {
+            authored.carried = carried;
+        }
+    }
+    Ok(baked)
+}
+
+fn carry(
+    instances: &mut [ModelInstance],
+    authored: &[ModelInstance],
+    carried: &[Carry],
+) -> Result<(), ModelError> {
+    let translation =
+        |instance: &ModelInstance| TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry]);
+    for group in carried {
+        let missing = std::iter::once(group.via)
+            .chain([group.onto])
+            .chain(group.parts.iter().copied())
+            .find(|&instance| instance >= instances.len());
+        if let Some(instance) = missing {
+            return Err(ModelError::CarriedInstanceMissing {
+                instance,
+                instances: instances.len(),
+            });
+        }
+        let [via, onto] = [group.via, group.onto].map(|at| translation(&instances[at]));
+        let [via_authored, onto_authored] =
+            [group.via, group.onto].map(|at| translation(&authored[at]));
+        let shift: [f64; 3] = std::array::from_fn(|axis| {
+            onto[axis] + (via_authored[axis] - onto_authored[axis]) - via[axis]
+        });
+        for &part in &group.parts {
+            for (&entry, delta) in TRANSLATION_ENTRIES.iter().zip(shift) {
+                instances[part].matrix.m[entry] += delta;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
     let (names, sections) = parsed_sections(source);
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
+    let draws_nothing = |sections: &[Section]| {
+        let damaged: usize = sections.iter().map(|section| section.damaged).sum();
+        let foreign: usize = sections.iter().map(|section| section.foreign).sum();
+        if damaged > 0 {
+            ModelError::DamagedLines { count: damaged }
+        } else if foreign > 0 {
+            ModelError::NotLdraw { count: foreign }
+        } else if source.trim().is_empty() {
+            ModelError::Empty
+        } else {
+            ModelError::NoParts
+        }
+    };
+    if !sections.iter().any(Section::draws) {
+        return Err(draws_nothing(&sections));
+    }
     let index = section_index(&names);
+    let main = main_section(&sections);
     let mut out = WalkOutput {
         authored: options
             .omr_authoring_identification
             .then(AuthoredIdentification::default),
+        authored_pose_parts: options
+            .authored_pose_parts
+            .iter()
+            .map(|part| pose_part_key(part))
+            .collect(),
+        kept_authored: options.kept_authored,
         recorded: options.recorded,
         ..WalkOutput::default()
     };
@@ -546,7 +743,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
             index: &index,
             names: &names,
         },
-        main_section(&sections),
+        main,
         &Affine::IDENTITY,
         Paint::INHERITED,
         None,
@@ -567,6 +764,9 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         lsynth,
         ..
     } = out;
+    if instances.is_empty() && loose.is_empty() {
+        return Err(draws_nothing(&sections));
+    }
     if let Some(recorded) = options.recorded {
         if let Some(&(kind, line, axis)) = recorded.rows.keys().find(|key| !applied.contains(key)) {
             return Err(ModelError::UnreachedIdentification {
@@ -631,7 +831,7 @@ pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel,
         file_colours,
         authored_identification: authored,
         lsynth,
-        framed_by_origin: sections.first().is_some_and(|main| main.frames_by_origin),
+        framed_by_origin: sections.get(main).is_some_and(|main| main.frames_by_origin),
     })
 }
 
@@ -714,6 +914,8 @@ struct WalkOutput<'a> {
     colour_uses: BTreeMap<DefinitionAt, usize>,
     translucent_paints: Vec<(usize, DefinitionAt)>,
     scope: Vec<ScopedColour>,
+    authored_pose_parts: BTreeSet<String>,
+    kept_authored: BTreeSet<AuthoredCoordinate>,
     recorded: Option<&'a RecordedIdentification>,
     applied: BTreeSet<RecordedKey>,
     lsynth: LsynthWalk,
@@ -768,6 +970,8 @@ impl WalkOutput<'_> {
         printed: &[Option<PrintedDecimal>; 3],
         kind: AuthoredLineKind,
         line: usize,
+        keeps_pose: bool,
+        exact_frame: bool,
     ) -> Result<Affine, ModelError> {
         if let Some(recorded) = self.recorded {
             return self.recorded_line(recorded, line_matrix, printed, kind, line);
@@ -779,10 +983,31 @@ impl WalkOutput<'_> {
             authored.excluded_rotated.push((kind, line));
             return Ok(*line_matrix);
         }
+        if keeps_pose {
+            authored.excluded_track.push((kind, line));
+            return Ok(*line_matrix);
+        }
         let mut identified = *line_matrix;
         for (axis, (&entry, &decimal)) in TRANSLATION_ENTRIES.iter().zip(printed).enumerate() {
             let authored_value = line_matrix.m[entry];
-            let outcome = identify_authored(decimal, authored_value);
+            let outcome = if self.kept_authored.contains(&AuthoredCoordinate {
+                kind,
+                line,
+                axis: axis as u8,
+            }) {
+                Authored::Unidentified
+            } else {
+                identify_authored(decimal, authored_value)
+            };
+            let outcome = if exact_frame
+                && outcome
+                    .value()
+                    .is_some_and(|value| value.to_f64() != authored_value)
+            {
+                Authored::Unidentified
+            } else {
+                outcome
+            };
             if let Some(value) = outcome.value() {
                 identified.m[entry] = value.to_f64();
             }
@@ -929,8 +1154,15 @@ fn walk(
         } else {
             (AuthoredLineKind::Instance, out.instances.len())
         };
-        let line_matrix =
-            out.identified_line(line_matrix, printed_translation, kind, line_index)?;
+        let keeps_pose = !placement && out.authored_pose_parts.contains(&pose_part_key(reference));
+        let line_matrix = out.identified_line(
+            line_matrix,
+            printed_translation,
+            kind,
+            line_index,
+            keeps_pose,
+            section == main_section(model.sections) && current.frames_by_origin,
+        )?;
         let child_matrix = matrix.then(&line_matrix);
         let part_instance = |lsynth_part: bool| SynthInstance {
             at,
@@ -1209,6 +1441,9 @@ mod tests {
 
     const OMR: BakeOptions = BakeOptions {
         omr_authoring_identification: true,
+        authored_pose_parts: BTreeSet::new(),
+        kept_authored: BTreeSet::new(),
+        carried: Vec::new(),
         recorded: None,
     };
 
@@ -1226,9 +1461,10 @@ mod tests {
     type Provenance = Option<(&'static str, Option<RationalText>, Option<RationalText>)>;
 
     #[test]
-    fn omr_identification_takes_whole_ldu_within_r1_and_finer_grids_only_within_the_print_bound() {
+    fn omr_identification_takes_whole_ldu_within_the_dust_bound_whatever_the_print_then_sixteenths_and_finer_grids_only_within_the_print_bound(
+    ) {
         let identity = "1 0 0 0 1 0 0 0 1";
-        let cases: [(&str, f64, Provenance); 12] = [
+        let cases: [(&str, f64, Provenance); 16] = [
             (
                 "10.02",
                 10.0,
@@ -1241,26 +1477,58 @@ mod tests {
             ),
             (
                 "10.06",
-                10.0625,
-                Some(("sixteenth", rational(161, 16), rational(1, 400))),
+                10.0,
+                Some(("whole", rational(10, 1), rational(-3, 50))),
             ),
             (
                 "3.13",
-                3.125,
-                Some(("eighth", rational(25, 8), rational(-1, 200))),
+                3.0,
+                Some(("whole", rational(3, 1), rational(-13, 100))),
             ),
-            ("0.185", 0.185, Some(("unidentified", None, None))),
-            ("4.1", 4.1, Some(("unidentified", None, None))),
-            ("20.063", 20.0625, None),
+            (
+                "0.185",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-37, 200))),
+            ),
+            (
+                "4.1",
+                4.0,
+                Some(("whole", rational(4, 1), rational(-1, 10))),
+            ),
+            (
+                "0.25",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-1, 4))),
+            ),
+            (
+                "20.063",
+                20.0,
+                Some(("whole", rational(20, 1), rational(-63, 1000))),
+            ),
+            (
+                "0.3",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-3, 10))),
+            ),
+            ("0.3125", 0.3125, None),
+            (
+                "7.31",
+                7.3125,
+                Some(("sixteenth", rational(117, 16), rational(1, 400))),
+            ),
+            ("4.4", 4.4, Some(("unidentified", None, None))),
             ("5.5", 5.5, None),
             (
                 "3.125e-2",
                 0.0,
                 Some(("whole", rational(0, 1), rational(-1, 32))),
             ),
-            ("6.3e-2", 0.0625, None),
-            ("1.3e-1", 0.13, Some(("unidentified", None, None))),
-            ("5.8e-2", 0.058, Some(("unidentified", None, None))),
+            (
+                "2.5e-1",
+                0.0,
+                Some(("whole", rational(0, 1), rational(-1, 4))),
+            ),
+            ("3.5e-1", 0.35, Some(("unidentified", None, None))),
         ];
         let source: String = std::iter::once("0 FILE main.ldr\n0 !LDRAW_ORG Model\n".to_string())
             .chain(cases.iter().map(|(x, _, _)| part_line(x, identity)))
@@ -1319,6 +1587,129 @@ mod tests {
         assert_eq!(
             (columns.excluded_line, columns.excluded_line_kind),
             (vec![1], vec!["instance"])
+        );
+    }
+
+    #[test]
+    fn a_line_whose_part_keeps_its_pose_is_left_as_authored_and_recorded_while_the_rest_are_identified(
+    ) {
+        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 74746.dat\n1 4 40.02 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 16 0.03 0 0 0 0 1 0 1 0 -1 0 0 parts/74746.DAT\n";
+        let options = BakeOptions {
+            authored_pose_parts: BTreeSet::from(["74746".to_owned()]),
+            ..OMR
+        };
+        let baked = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+
+        assert_eq!(
+            baked
+                .instances
+                .iter()
+                .map(|instance| instance.matrix.m[3])
+                .collect::<Vec<_>>(),
+            vec![706.146652, 40.0, 0.03]
+        );
+        assert_eq!(
+            authored.excluded_track,
+            vec![
+                (AuthoredLineKind::Instance, 0),
+                (AuthoredLineKind::Instance, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_kept_coordinate_stays_as_authored_and_is_recorded_unidentified_while_its_line_s_other_axes_are_identified(
+    ) {
+        let source =
+            "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 4 40.25 0 0.25 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let options = BakeOptions {
+            kept_authored: BTreeSet::from([AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 2,
+            }]),
+            ..OMR
+        };
+        let baked = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        let columns = authored.columns(Some);
+
+        assert_eq!(
+            [
+                baked.instances[0].matrix.m[3],
+                baked.instances[0].matrix.m[11]
+            ],
+            [40.0, -0.25]
+        );
+        assert_eq!(
+            (columns.axis, columns.grid),
+            (vec![0, 2], vec!["whole", "unidentified"])
+        );
+        assert_eq!(
+            authored.moved().collect::<Vec<_>>(),
+            vec![AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_carried_group_moves_so_its_via_part_keeps_its_authored_offset_from_onto_and_is_recorded() {
+        let turned = "0.866025 0 0.5 0 1 0 -0.5 0 0.866025";
+        let source = format!(
+            "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 4 10.12 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 10.12 -24 0 {turned} 3001.dat\n1 4 50.12 -48 0 {turned} 3001.dat\n"
+        );
+        let carry = Carry {
+            parts: vec![1, 2],
+            via: 1,
+            onto: 0,
+        };
+        let carrying =
+            |carried: Vec<Carry>| bake_model_with(&source, BakeOptions { carried, ..OMR });
+        let baked = carrying(vec![carry.clone()]).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        let columns = authored.columns(Some);
+
+        assert_eq!(
+            baked
+                .instances
+                .iter()
+                .map(|instance| instance.matrix.m[3])
+                .collect::<Vec<_>>(),
+            vec![10.0, 10.0, 50.0]
+        );
+        assert_eq!(authored.carried, vec![carry]);
+        assert_eq!(
+            (
+                columns.carried_part,
+                columns.carried_via,
+                columns.carried_onto
+            ),
+            (vec![1, 2], vec![1, 1], vec![0, 0])
+        );
+        assert_eq!(
+            carrying(vec![Carry {
+                parts: vec![3],
+                via: 1,
+                onto: 0,
+            }])
+            .err(),
+            Some(ModelError::CarriedInstanceMissing {
+                instance: 3,
+                instances: 3,
+            })
         );
     }
 
@@ -1544,6 +1935,12 @@ mod tests {
     }
 
     #[test]
+    fn a_submodel_included_twice_on_different_branches_is_no_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        assert_eq!(bake_model(source).map(|baked| baked.instances.len()), Ok(2));
+    }
+
+    #[test]
     fn each_submodel_instance_names_the_file_it_places_under_its_holder() {
         let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Station.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE Station.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 figure.ldr\n1 16 0 0 20 1 0 0 0 1 0 0 0 1 3003.dat\n0 FILE figure.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
         let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
@@ -1586,6 +1983,7 @@ mod tests {
                     },
                 )
             }),
+            authored.carried.clone(),
         )
         .unwrap_or_else(|e| panic!("records: {e}"))
     }
@@ -1603,8 +2001,8 @@ mod tests {
         let replayed = bake_model_with(
             NESTED,
             BakeOptions {
-                omr_authoring_identification: false,
                 recorded: Some(&recorded),
+                ..BakeOptions::default()
             },
         )
         .unwrap_or_else(|e| panic!("replays: {e}"));
@@ -1619,6 +2017,35 @@ mod tests {
     }
 
     #[test]
+    fn a_recorded_identification_replays_its_carries_too() {
+        let carrying = BakeOptions {
+            carried: vec![Carry {
+                parts: vec![1],
+                via: 1,
+                onto: 0,
+            }],
+            ..OMR
+        };
+        let identified = bake_model_with(NESTED, carrying).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let recorded = recorded_from(&identified);
+        let replayed = bake_model_with(
+            NESTED,
+            BakeOptions {
+                recorded: Some(&recorded),
+                ..BakeOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("replays: {e}"));
+        let uncarried = bake_model_with(NESTED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let matrices = |model: &BakedModel| -> Vec<[f64; 12]> {
+            model.instances.iter().map(|i| i.matrix.m).collect()
+        };
+
+        assert_eq!(matrices(&replayed), matrices(&identified));
+        assert_ne!(matrices(&identified), matrices(&uncarried));
+    }
+
+    #[test]
     fn recorded_identification_refuses_a_line_whose_authored_value_changed() {
         let identified = bake_model_with(NESTED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
         let recorded = recorded_from(&identified);
@@ -1626,8 +2053,8 @@ mod tests {
         let refused = bake_model_with(
             &edited,
             BakeOptions {
-                omr_authoring_identification: false,
                 recorded: Some(&recorded),
+                ..BakeOptions::default()
             },
         );
         assert_eq!(
@@ -1644,8 +2071,8 @@ mod tests {
         let refused = bake_model_with(
             &shorter,
             BakeOptions {
-                omr_authoring_identification: false,
                 recorded: Some(&recorded),
+                ..BakeOptions::default()
             },
         );
         assert!(
@@ -1656,15 +2083,32 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_s_exact_offset_stays_as_printed_while_the_model_it_frames_is_identified_as_on_its_own(
+    ) {
+        let framed = "0 FILE brr-frame-legs.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 1.25 1 0 0 0 1 0 0 0 1 legs.ldr\n0 FILE legs.ldr\n1 4 0 -40 0.27 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let plain = framed.replace("0 !BRR FRAME ORIGIN\n", "");
+        let z = |text: &str| {
+            let baked = bake_model_with(text, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+            [
+                baked.submodels[0].matrix.m[11],
+                baked.instances[0].matrix.m[11],
+            ]
+        };
+
+        assert_eq!([z(framed), z(&plain)], [[-1.25, -1.25], [-1.0, -1.0]]);
+    }
+
+    #[test]
     fn a_model_is_framed_by_its_origin_only_when_its_main_file_carries_the_frame_meta() {
         let framed = |text: &str| bake_model(text).expect("bakes").framed_by_origin;
         let wrapper = "0 FILE head-at-1.ldr\n0 !BRR FRAME ORIGIN\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
         let in_a_submodel = "0 FILE outer.ldr\n1 16 1 0 0 1 0 0 0 1 0 0 0 1 head.ldr\n0 FILE head.ldr\n0 !BRR FRAME ORIGIN\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
         let longer = "0 !BRR FRAME ORIGIN NOW\n1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
         let plain = "1 14 0 0 0 1 0 0 0 1 0 0 0 1 3626b.dat\n";
+        let titled = format!("0 My head, with a title line first\n{wrapper}");
         assert_eq!(
-            [wrapper, in_a_submodel, longer, plain].map(framed),
-            [true, false, false, false]
+            [wrapper, in_a_submodel, longer, plain, &titled].map(framed),
+            [true, false, false, false, true]
         );
     }
 }

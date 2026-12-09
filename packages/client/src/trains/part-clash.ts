@@ -4,12 +4,12 @@ import {
   boxesCross,
   composeAffine,
   posedBoxBounds,
-  solidsCross,
   type LayoutKernel,
 } from "@brr/domain";
 import { isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { Placeable } from "../edit/placeable.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 
 export interface SolidKernel {
   readonly kernel: LayoutKernel | null;
@@ -191,11 +191,8 @@ export class PartClash {
     }
     const solidA = solids.solid(pa);
     const solidB = solids.solid(pb);
-    const kernel = this.layout.kernel;
-    const crosses = kernel
-      ? kernel.solidsCross(pa, solidA, a.matrices, am, pb, solidB, b.matrices, bm)
-      : solidsCross(solidA, a.matrices, am, solidB, b.matrices, bm);
-    if (!crosses) return false;
+    const kernel = this.layout.kernel ?? layoutEngineMissing();
+    if (!kernel.solidsCross(pa, solidA, a.matrices, am, pb, solidB, b.matrices, bm)) return false;
     out.kind = "clash";
     out.part = NO_CLASH_PART;
     return true;

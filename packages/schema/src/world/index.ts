@@ -1,3 +1,4 @@
+export { WORLD_FILE_REASON, issuesReason, type WorldFileReasonCode } from "./file-reasons.ts";
 export {
   CREDITS_FILE,
   CatalogRef,
@@ -205,6 +206,7 @@ export {
   setCopyRef,
   WHOLE_FILE_PIECE,
   type PieceOfFile,
+  type PieceSeat,
   type PieceSpec,
   manifestJson,
   parseImportPath,

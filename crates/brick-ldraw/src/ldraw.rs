@@ -173,6 +173,7 @@ pub struct LdrawFile {
     pub source_lines: Vec<usize>,
     pub exact: Vec<ExactNumbers>,
     pub unparsed: usize,
+    pub foreign: usize,
     pub synth: Vec<SynthMark>,
     pub lsynth: LsynthMeta,
 }
@@ -294,6 +295,7 @@ fn parse_meta(tokens: &[&str], header: &mut Header) -> Option<Line> {
 
 const SUBFILE_NUMBER_COUNT: usize = 12;
 const GEOMETRY_KINDS: [&str; 4] = ["1", "2", "3", "4"];
+const LINE_KINDS: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
 const LSYNTH: &str = "lsynth";
 const SYNTH_META: &str = "SYNTH";
 const KEYWORDS_META: &str = "!KEYWORDS";
@@ -390,6 +392,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
     let mut source_lines = Vec::new();
     let mut exact = Vec::new();
     let mut unparsed = 0;
+    let mut foreign = 0;
     let mut synth = Vec::new();
     let mut lsynth = LsynthMeta::default();
     for (index, raw) in source.lines().enumerate() {
@@ -435,6 +438,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
                 source_lines.push(index);
             }
             None if GEOMETRY_KINDS.contains(kind) => unparsed += 1,
+            None if !LINE_KINDS.contains(kind) => foreign += 1,
             None => {}
         }
     }
@@ -444,6 +448,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         source_lines,
         exact,
         unparsed,
+        foreign,
         synth,
         lsynth,
     }

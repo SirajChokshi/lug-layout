@@ -14,6 +14,7 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { latticeFrame } from "../connect/model-track-ends.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
 import {
   QUAD_FLOATS,
@@ -31,9 +32,10 @@ function pose(x: number, z: number, rot: Rot90, yPlates = 0): PlacementPose {
   return { refId: 0, colorId: 0, x, z, yPlates, rot };
 }
 
-function poseChecks(): (pose: LatticePose) => number {
+async function poseChecks(): Promise<(pose: LatticePose) => number> {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  await installTestLayoutKernel(container);
   const solver = container.get(CONNECTION_SOLVER);
   const model = ModelConnectors.fromParts(
     [],
@@ -146,14 +148,14 @@ describe("a pose relative to another", () => {
     }
   });
 
-  it("keeps an offset across the whole int32 world exact, turns -0 into 0, and passes a fraction through for the pose checks to refuse", () => {
+  it("keeps an offset across the whole int32 world exact, turns -0 into 0, and passes a fraction through for the pose checks to refuse", async () => {
     const acrossTheWorld = relativePose(
       pose(2 ** 31 - 1, -(2 ** 31), 1, 3),
       pose(-(2 ** 31), 2 ** 31 - 1, 0),
     );
     const halfTurnedAbove = relativePose(pose(5, -5, 0), pose(5, 0, 2));
     const fractional = relativePose(pose(20.5, 0, 0), pose(0, 0, 0));
-    const votesAt = poseChecks();
+    const votesAt = await poseChecks();
 
     expect({
       acrossTheWorld,

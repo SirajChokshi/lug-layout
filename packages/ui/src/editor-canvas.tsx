@@ -8,7 +8,7 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import { carriesFiles, importModelFiles } from "./model-files.ts";
+import { blueBrickFile, carriesFiles, importModelFiles, openBlueBrickFile } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -158,7 +158,6 @@ export function EditorCanvas({
       timeStampMs: 0,
       view,
     };
-    const decideTwoFingers = (): void => input.decideTwoFingers();
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
       if (input.pointerDown(readPointer(pointer, event))) {
@@ -166,7 +165,7 @@ export function EditorCanvas({
       }
     };
     const onPointerMove = (event: PointerEvent): void => {
-      if (input.pointerMove(readPointer(pointer, event))) requestAnimationFrame(decideTwoFingers);
+      input.pointerMove(readPointer(pointer, event));
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -222,9 +221,14 @@ export function EditorCanvas({
       if (carriesFiles(event)) {
         event.preventDefault();
         showcase.setOn(false);
+        const files = [...(event.dataTransfer?.files ?? [])];
+        const map = blueBrickFile(files);
+        if (map) {
+          void openBlueBrickFile(editor, map);
+          return;
+        }
         const x = ndcX(view, event.clientX);
         const y = ndcY(view, event.clientY);
-        const files = [...(event.dataTransfer?.files ?? [])];
         void importModelFiles(editor, files).then(({ held }) => {
           if (held === null || files.length !== 1) return;
           input.hover(x, y);

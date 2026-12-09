@@ -609,6 +609,30 @@ function latestSaid(outcomes: IOutcomes) {
   return { status: latest.outcome.status, headline, detail };
 }
 
+function saidWithReasons(outcomes: IOutcomes) {
+  const latest = outcomes.latest();
+  return (
+    latest && { ...latestSaid(outcomes), reasons: latest.outcome.reasons.map(({ code }) => code) }
+  );
+}
+
+const CUT_SHORT = "the file is incomplete: it was cut short · download or copy it again";
+const DAMAGED = "the file is damaged · download or copy it again";
+const ZIP_LOCAL_HEADER_BYTES = 30;
+const ZIP_NAME_LENGTH_AT = 26;
+const ZIP_EXTRA_LENGTH_AT = 28;
+
+function flippedFirstEntryByte(archive: Uint8Array): Uint8Array {
+  const header = new DataView(archive.buffer, archive.byteOffset, archive.byteLength);
+  const at =
+    ZIP_LOCAL_HEADER_BYTES +
+    header.getUint16(ZIP_NAME_LENGTH_AT, true) +
+    header.getUint16(ZIP_EXTRA_LENGTH_AT, true);
+  const flipped = archive.slice();
+  flipped[at] = (flipped[at] ?? 0) ^ 0xff;
+  return flipped;
+}
+
 const SAVES_ITSELF =
   "every change is saved in this browser as you go; Export .brr.zip makes a file to keep or share";
 
@@ -727,7 +751,7 @@ describe("unsaved edits after a failed save", () => {
     expect(edited.placements).toBe(2);
     expect(view.unsavedEdits).toBe(true);
     expect(view.fileError).toContain(
-      "has edits that weren't saved (the disk failed). Retry the save, export the world, or discard the unsaved edits to go back to its last save.",
+      `"World 1" has edits that weren't saved (the disk failed) · retry the save, export the world or discard the unsaved edits to go back to its last save`,
     );
   });
 
@@ -810,7 +834,7 @@ describe("unsaved edits after a failed save", () => {
       error: view.fileError,
     }).toEqual({
       leftForNew: false,
-      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full). Retry the save or export the world.`,
+      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full) · retry the save or export the world`,
       discarded: false,
       world: "World 1",
       kept: 2,
@@ -854,7 +878,7 @@ describe("unsaved edits after a failed save", () => {
       error:
         "discarding the unsaved edits failed: this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
       leftForNew: false,
-      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full). Retry the save or export the world.`,
+      refusal: `Can't start a new world yet: "World 1" has edits that weren't saved (this browser's storage for the site is full) · retry the save or export the world`,
       world: "World 1",
       kept: 2,
       unsaved: true,
@@ -3307,6 +3331,36 @@ describe("plan files", () => {
       storedBufferBytes: files.map((file) => file.bytes.byteLength),
     });
   });
+
+  it("refuses a plan file carrying a builder's own model that arrives cut short, saying it was cut short and to copy it again, and opens nothing", async () => {
+    const edited = new PlanOpeningWorld(() => 0);
+    const { session, repository, container } = await sessionOnIndexedDb({ edited });
+    const plan = repository.packPlanArchive(
+      planCarrying([await customModel("my-station.mpd", 40)]),
+    );
+
+    const opened = await session.openPlan({
+      name: "my-plan.brrplan.zip",
+      bytes: plan.subarray(0, plan.length / 2),
+    });
+
+    expect({
+      opened,
+      openedNothing: Number.isNaN(edited.importOpensWhenPlaced),
+      fileError: session.view().fileError,
+      said: saidWithReasons(container.get(OUTCOMES)),
+    }).toEqual({
+      opened: false,
+      openedNothing: true,
+      fileError: `Open the plan file: ${CUT_SHORT}`,
+      said: {
+        status: "refused",
+        headline: "Open the plan file",
+        detail: CUT_SHORT,
+        reasons: ["lug:file-incomplete"],
+      },
+    });
+  });
 });
 
 class StoredModelWorld extends BaseplateWorld {
@@ -4227,5 +4281,34 @@ describe("kits", () => {
     );
 
     expect(session.view().fileNote).toBe(LEFT_BEHIND);
+  });
+
+  it("refuses to place a kit whose stored copy was damaged, saying the file is damaged and to copy it again, and holds nothing", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    edited.place(0);
+    edited.place(1);
+    const saved = await session.saveKit("Yard", "personal");
+    const [kit] = session.view().kits;
+    if (!saved || !kit) throw new Error("the kit wasn't saved");
+    await repository.putKit(kit, flippedFirstEntryByte(saved.bytes));
+
+    const placed = await session.placeKit(kit.id);
+
+    expect({
+      placed,
+      held: edited.heldKits.length,
+      fileError: session.view().fileError,
+      said: saidWithReasons(container.get(OUTCOMES)),
+    }).toEqual({
+      placed: false,
+      held: 0,
+      fileError: `Place the kit: ${DAMAGED}`,
+      said: {
+        status: "refused",
+        headline: "Place the kit",
+        detail: DAMAGED,
+        reasons: ["lug:file-damaged"],
+      },
+    });
   });
 });
