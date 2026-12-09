@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
 import {
   BUNDLE_MANIFEST_FILE_PATTERN,
-  BUNDLE_POINTER_FILE,
   EDITOR_LOD,
   PANEL_LAYOUT_STORAGE_KEY,
   PANEL_LAYOUT_VERSION,
@@ -42,11 +41,15 @@ function htmlText(text: string): string {
   return text.replace(/[&<>"]/gu, (char) => HTML_ESCAPES[char] ?? char);
 }
 
-function bundleIndexWarmUp(bundleBaseUrl: string): HtmlTagDescriptor[] {
-  const base = new URL(bundleBaseUrl.replace(/\/?$/u, "/"));
-  const pointer = JSON.stringify(new URL(BUNDLE_POINTER_FILE, base).href);
-  const manifests = JSON.stringify(new URL(`${EDITOR_LOD}/`, base).href);
-  const warmUp = `fetch(${pointer}).then((r) => (r.ok ? r.json() : null)).then((p) => ${BUNDLE_MANIFEST_FILE_PATTERN}.test(p?.manifestFile) ? fetch(${manifests} + p.manifestFile).then((r) => r.arrayBuffer()) : null).catch(() => null);`;
+interface RemoteBundle {
+  readonly baseUrl: string;
+  readonly manifestFile: string;
+}
+
+function bundleIndexWarmUp({ baseUrl, manifestFile }: RemoteBundle): HtmlTagDescriptor[] {
+  const base = new URL(baseUrl.replace(/\/?$/u, "/"));
+  const manifest = JSON.stringify(new URL(`${EDITOR_LOD}/${manifestFile}`, base).href);
+  const warmUp = `fetch(${manifest}).then((r) => r.arrayBuffer()).catch(() => null);`;
   return [
     {
       tag: "link",
@@ -85,7 +88,7 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
 })();`,
 };
 
-function startupShell(remoteBundle: string | null): Plugin {
+function startupShell(bundle: RemoteBundle | null): Plugin {
   return {
     name: "brr-startup-shell",
     transformIndexHtml: {
@@ -96,10 +99,7 @@ function startupShell(remoteBundle: string | null): Plugin {
         }
         return {
           html: html.replace(DISCLAIMER_SLOT, htmlText(TRADEMARK_DISCLAIMER)),
-          tags: [
-            ...(remoteBundle === null ? [] : bundleIndexWarmUp(remoteBundle)),
-            shellBeforeTheApp,
-          ],
+          tags: [...(bundle === null ? [] : bundleIndexWarmUp(bundle)), shellBeforeTheApp],
         };
       },
     },
@@ -171,18 +171,21 @@ const bundleCacheHeaders: Plugin = {
   },
 };
 
-function remoteBundleBaseUrl(env: Record<string, string>): string | null {
-  const base = env["VITE_BUNDLE_BASE_URL"] ?? "";
-  const remote = ABSOLUTE_HTTP_URL.test(base);
+function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
+  const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
+  const remote = ABSOLUTE_HTTP_URL.test(baseUrl);
   if (process.env["VERCEL"] && !remote) {
     throw new Error("Vercel builds load the part bundle from R2: set VITE_BUNDLE_BASE_URL");
   }
-  if (remote && !env["VITE_BUNDLE_MANIFEST_FILE"]) {
+  if (!remote) return null;
+  const manifestFile = env["VITE_BUNDLE_MANIFEST_FILE"] ?? "";
+  const pinned = BUNDLE_MANIFEST_FILE_PATTERN.test(manifestFile);
+  if (manifestFile === "" || (process.env["VERCEL"] && !pinned)) {
     throw new Error(
-      "VITE_BUNDLE_MANIFEST_FILE must name a published manifest for when current/latest.json can't be read: manifest_file in infra/cloudflare/bundle-fallback.json",
+      `VITE_BUNDLE_MANIFEST_FILE must name the manifest of the bundle built from this commit, which \`node tools/asset-pipeline/src/input-key-cli.ts manifest-file\` prints; it is "${manifestFile}"`,
     );
   }
-  return remote ? base : null;
+  return { baseUrl, manifestFile };
 }
 
 function ldrawLibraryPublished(): boolean {
@@ -204,15 +207,15 @@ function requireRemoteLdrawLibrary(env: Record<string, string>): void {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, appRoot, "VITE_");
   requireRemoteLdrawLibrary(env);
-  const remoteBundle = remoteBundleBaseUrl(env);
-  const shell = startupShell(remoteBundle);
+  const remote = remoteBundleOf(env);
+  const shell = startupShell(remote);
   return {
     plugins:
-      remoteBundle === null
+      remote === null
         ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
         : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
     worker: { plugins: () => [wasmModulesBuilt] },
-    publicDir: remoteBundle === null ? assetBundleRoot : false,
+    publicDir: remote === null ? assetBundleRoot : false,
     build: {
       target: "es2022",
       assetsInlineLimit: (file: string) =>

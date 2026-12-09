@@ -42,11 +42,8 @@ async function libraryReferences(
   return { indexes: [key], files };
 }
 
-export async function liveBundleSources(
-  readBundle: ObjectReader,
-  fallbackPath: string,
-): Promise<GithubMirror[]> {
-  const values = await liveBundleManifestValues(readBundle, fallbackPath, BundleManifestSource);
+export async function liveBundleSources(readBundle: ObjectReader): Promise<GithubMirror[]> {
+  const values = await liveBundleManifestValues(readBundle, BundleManifestSource);
   return values.map(({ source }) => source);
 }
 
