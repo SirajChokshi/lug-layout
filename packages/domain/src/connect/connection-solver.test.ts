@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
   PLATE_LDU,
@@ -12,6 +14,7 @@ import {
   rotateZeta16,
   subtractZeta16,
   zeta16,
+  type Pose16,
 } from "@brr/math";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
@@ -48,7 +51,7 @@ import {
   NOT_ENGAGED,
 } from "./mate-report.ts";
 import { SnapMating } from "./mating.ts";
-import { ModelConnectors, NO_INSTANCE } from "./model-connectors.ts";
+import { ModelConnectors, NO_INSTANCE, WORLD_TRACK_RUN } from "./model-connectors.ts";
 import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
@@ -2072,6 +2075,60 @@ function placedEnd(at: LatticePose, local: TrackEnd): TrackEnd {
   };
 }
 
+function alongX(studs: number, heading: number): Pose16 {
+  return pose16(zeta16([studs, 0, 0, 0, 0, 0, 0, 0].map(BigInt)), heading);
+}
+
+function twoStraightsModel(): ModelConnectors {
+  return ModelConnectors.fromParts(
+    [],
+    { count: 0, partIndex: [], matrices: new Float64Array(0) },
+    mating,
+    [end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([32, 0, 0, 0, 0, 0, 0, 0], 0)],
+    [
+      { ends: [alongX(0, 8), alongX(16, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 0 },
+      { ends: [alongX(16, 8), alongX(32, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 1 },
+    ],
+  );
+}
+
+function placedAndDropped(finder: TrackEndFinder): ReadonlyArray<WeakRef<ModelConnectors>> {
+  const removed = twoStraightsModel();
+  const cleared = trackModel([end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([16, 0, 0, 0, 0, 0, 0, 0], 0)]);
+  const first = pose(0, 0, 0);
+  const second = pose(40 * STUD_LDU, 0, 0);
+  finder.insert(removed, first, 1);
+  finder.insert(removed, second, 2);
+  finder.insert(cleared, pose(0, 40 * STUD_LDU, 0), 3);
+  finder.remove(removed, first, 1);
+  finder.insert(removed, first, 1);
+  finder.remove(removed, first, 1);
+  finder.remove(removed, second, 2);
+  finder.clear();
+  return [new WeakRef(removed), new WeakRef(cleared)];
+}
+
+describe("TrackEndFinder", () => {
+  it("keeps nothing of a placement once it's removed or the finder is cleared, so the models can be collected", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const network = new TrackNetwork();
+    const finder = new TrackEndFinder(network);
+    const dropped = placedAndDropped(finder);
+    const emptied = network.memberCount;
+    await new Promise((settled) => setTimeout(settled, 0));
+    collect();
+    const kept = dropped.filter((reference) => reference.deref() !== undefined).length;
+    finder.insert(twoStraightsModel(), pose(0, 0, 0), 1);
+
+    expect({ emptied, kept, placedAgain: network.memberCount }).toEqual({
+      emptied: 0,
+      kept: 0,
+      placedAgain: 2,
+    });
+  });
+});
+
 describe("ConnectionSolver with track ends", () => {
   it("refuses a run-frame end as a model connector, so it can never join another model's track", () => {
     const inRun: TrackEnd = {
@@ -3194,12 +3251,13 @@ function seededPick(seed: number): (below: number) => number {
   };
 }
 
-function solverOfThreeFamilies(engine = kernel): ConnectionSolver {
-  return new ConnectionSolver(
-    mating,
-    ["studs", "sparse"],
-    [new TrackEndFinder(new TrackNetwork())],
-  ).useKernel(engine);
+function solverOfThreeFamilies(
+  track: TrackNetwork = new TrackNetwork(),
+  engine = kernel,
+): ConnectionSolver {
+  return new ConnectionSolver(mating, ["studs", "sparse"], [new TrackEndFinder(track)]).useKernel(
+    engine,
+  );
 }
 
 function onAxis(axis: number, x: number, z: number, shapeId: number, gender: number): Spec {
@@ -3415,7 +3473,8 @@ function turnedAbout(at: LatticePose, pivot: LatticePose): LatticePose {
 }
 
 class CarryRun {
-  readonly subject = solverOfThreeFamilies();
+  readonly subjectTrack = new TrackNetwork();
+  readonly subject = solverOfThreeFamilies(this.subjectTrack);
   readonly oracle = solverOfThreeFamilies();
   readonly ops: Op[] = [];
   readonly subjectLog: string[] = [];
@@ -3428,6 +3487,7 @@ class CarryRun {
   halfStudLattice = 0;
   sideStudSparse = 0;
   stackedTrackHolders = 0;
+  crowdedTrackPoints = 0;
   chainWitnesses = 0;
   private nextOwner = CARRY_FIRST_OWNER;
 
@@ -3498,6 +3558,12 @@ class CarryRun {
   }
 
   survey(): void {
+    for (const [owner, placed] of this.world) {
+      const ends = this.kinds[placed.kind]?.model.trackEndCount ?? 0;
+      for (let e = 0; e < ends; e++) {
+        if (this.subjectTrack.pointHolders(owner, e, 0).length >= 2) this.crowdedTrackPoints++;
+      }
+    }
     const everyModel = [...this.world.values()].flatMap((placed) => [
       ...queriesAt(placed.pose, placed.kind, false),
       ...queriesAt(placed.pose, this.kinds[placed.kind]?.partner ?? 0, false),
@@ -3743,7 +3809,7 @@ function replayed(
   upto: number,
   withdrawn: ReadonlyArray<CarriedEntry>,
 ): ConnectionSolver {
-  const solver = solverOfThreeFamilies(freshLayoutKernel());
+  const solver = solverOfThreeFamilies(new TrackNetwork(), freshLayoutKernel());
   for (let k = 0; k < upto; k++) {
     const op = ops[k];
     if (!op) continue;
@@ -3833,13 +3899,15 @@ describe("ConnectionSolver withdrawals", () => {
         halfStudLatticeMates: run.halfStudLattice > 0,
         sideStudMates: run.sideStudSparse > 0,
         trackHoldersTwoDeep: run.stackedTrackHolders > 0,
+        crowdedTrackPointsSeen: run.crowdedTrackPoints > 0,
         restoredOrderSeen: run.chainWitnesses > 0,
         skippedMoveOrderSeen: skipped,
       }).toEqual({
         families: [LATTICE_FAMILY, SPARSE_FAMILY, TRACK_FAMILY],
         halfStudLatticeMates: true,
         sideStudMates: true,
-        trackHoldersTwoDeep: true,
+        trackHoldersTwoDeep: false,
+        crowdedTrackPointsSeen: true,
         restoredOrderSeen: true,
         skippedMoveOrderSeen: true,
       });

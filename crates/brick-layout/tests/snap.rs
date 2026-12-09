@@ -4,7 +4,7 @@ use brick_layout::units::{PLATE_SIXTEENTHS, STUD_SIXTEENTHS};
 use brick_layout::{
     Candidate, Connector, ConnectorKind, HoldError, LatticeId, LatticePose, Layout, LayoutError,
     LayoutPlugin, LayoutPlugins, MatingError, MatingRule, PartKey, PlaceError, PlacementId,
-    PluginRefusal, Pose, PoseLattice, QuarterTurn, SnapQuery, Turns, CANDIDATES,
+    PluginRefusal, Pose, PoseLattice, QuarterTurn, RecordFace, SnapQuery, Turns, CANDIDATES,
 };
 use brick_plugin::{Described, Descriptor, PluginId, Registry};
 
@@ -26,7 +26,7 @@ impl Described for Hooks {
 }
 
 impl LayoutPlugin for Hooks {
-    fn load(&mut self, _: PartKey, _: &[u32]) -> Result<(), PluginRefusal> {
+    fn load(&mut self, _: PartKey, _: &[RecordFace]) -> Result<(), PluginRefusal> {
         Ok(())
     }
 
@@ -412,7 +412,7 @@ fn refuses_a_rule_that_is_not_symmetric_and_a_lattice_named_like_the_built_in_on
         }
     }
     impl LayoutPlugin for Lopsided {
-        fn load(&mut self, _: PartKey, _: &[u32]) -> Result<(), PluginRefusal> {
+        fn load(&mut self, _: PartKey, _: &[RecordFace]) -> Result<(), PluginRefusal> {
             Ok(())
         }
         fn unload(&mut self, _: PartKey) {}

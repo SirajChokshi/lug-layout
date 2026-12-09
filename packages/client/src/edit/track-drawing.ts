@@ -144,6 +144,8 @@ import {
   ObstacleSkips,
   type NetworkMember,
   type ClearedBlock,
+  type GraphMembers,
+  type TrackNetworkIndex,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -789,6 +791,23 @@ function endKeyOf(pose: Pose16, yPlates: number): string {
   return `${pose.position.join(",")}@${yPlates}`;
 }
 
+function endsAtPointOf(ends: ReadonlyArray<TrackEnd>): Int32Array {
+  const ring = new Int32Array(ends.length);
+  const first = new Map<string, number>();
+  ends.forEach((end, index) => {
+    const key = endKeyOf(end.pose, end.yPlates);
+    const head = first.get(key);
+    if (head === undefined) {
+      first.set(key, index);
+      ring[index] = index;
+      return;
+    }
+    ring[index] = ring[head] ?? head;
+    ring[head] = index;
+  });
+  return ring;
+}
+
 function joinedCells(lists: ReadonlyArray<Int32Array>): Int32Array {
   return Int32Array.from(lists.flatMap((cells) => Array.from(cells)));
 }
@@ -973,6 +992,14 @@ export interface TrackOwner {
   readonly placeable: { readonly label: string };
   readonly box: WorldBox;
 }
+
+export interface WorldTrackNetwork {
+  readonly network: Pick<TrackNetworkIndex, "partner" | "pointHolders">;
+  syncLaid(members: ReadonlyArray<NetworkMember>): void;
+  carrierOwner(carrier: number): number | undefined;
+}
+
+const NOT_IN_COMBINED = -1;
 
 export interface TrackCarrier {
   readonly model: TrackOwner;
@@ -1523,6 +1550,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
   private heldCarrier = new Int32Array(0);
+  private world: WorldTrackNetwork | null = null;
   private carrierSkips: Array<SmartSkip | undefined> = [];
   private combined: TrackLayout;
   private readonly placements = new TrackPlacements();
@@ -1557,6 +1585,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private ends: Pose16[] = [];
   private endPlates: number[] = [];
   private endOwners: number[] = [];
+  private endJoinable: boolean[] = [];
+  private endsAtPoint: Int32Array = new Int32Array(0);
   private placedEnds: ReadonlyArray<PieceEnds> = [];
   private endSlotStart = new Int32Array(1);
   private openEndOfSlot = new Int32Array(0);
@@ -2379,7 +2409,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       for (const index of this.openEndsAt(endKeyOf(end.pose, end.yPlates))) {
         const open = this.ends[index];
         if (!open || !posesJoin16(open, end.pose) || joined.includes(index)) continue;
-        if (!moving.has(this.endOwners[index] ?? NO_END)) joined.push(index);
+        if (this.aloneAtPoint(index, moving)) joined.push(index);
       }
     }
     return joined.toSorted((a, b) => a - b);
@@ -2519,8 +2549,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   meetsOpenEnd(end: Pose16, yPlates: number): boolean {
     return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
       const open = this.ends[index];
-      return open !== undefined && posesJoin16(open, end);
+      return open !== undefined && this.endJoinable[index] === true && posesJoin16(open, end);
     });
+  }
+
+  private aloneAtPoint(index: number, without: ReadonlySet<number>): boolean {
+    if (without.has(this.endOwners[index] ?? NO_END)) return false;
+    if (without.size === 0) return this.endJoinable[index] === true;
+    let others = 0;
+    for (
+      let at = this.endsAtPoint[index] ?? index;
+      at !== index;
+      at = this.endsAtPoint[at] ?? index
+    ) {
+      if (!without.has(this.endOwners[at] ?? NO_END)) others++;
+    }
+    return others === 0;
   }
 
   private openEndsAt(key: string): ReadonlyArray<number> {
@@ -2581,7 +2625,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
-      if (index === except) continue;
+      if (index === except || !this.endJoinable[index]) continue;
       const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
@@ -3367,7 +3411,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         const open = this.ends[index];
         const placed = this.endOwners[index];
         if (!open || this.endPlates[index] !== plates || !posesJoin16(open, end)) continue;
-        if (placed !== undefined && moving.has(placed)) continue;
+        if (!this.aloneAtPoint(index, moving)) continue;
         const owner = field.pieceOwner(placed);
         if (!joined.includes(owner)) joined.push(owner);
       }
@@ -3494,6 +3538,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   placementsWithin(contains: (box: WorldBox) => boolean, out: number[]): void {
     out.length = 0;
+    this.placementsWithinInto(contains, out);
+  }
+
+  placementsWithinInto(contains: (box: WorldBox) => boolean, out: number[]): number {
+    let count = 0;
     const boxes = this.pieceBoxes;
     const box = this.scratchBox;
     for (let p = 0; p < this.layout.count; p++) {
@@ -3504,8 +3553,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       box.maxX = boxes[at + 3] ?? 0;
       box.maxY = boxes[at + 4] ?? 0;
       box.maxZ = boxes[at + 5] ?? 0;
-      if (contains(box)) out.push(p);
+      if (contains(box)) out[count++] = p;
     }
+    return count;
   }
 
   connectorPose(catalogIndex: number, placement: Pose16, connector: number): Pose16 {
@@ -4363,6 +4413,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const start = this.ends[from];
     const goal = this.ends[to];
     if (!start || !goal) throw new RangeError(`no open ends ${from} and ${to} to join`);
+    if (!this.endJoinable[from] || !this.endJoinable[to]) {
+      return { kind: "refused", refusal: "impossible", blocked: null };
+    }
     const startPlates = this.endHeight(from);
     const { field, pending } = this.bands.laying(startPlates, startPlates);
     if (pending) return { kind: "refused", refusal: "pending", blocked: null };
@@ -4427,7 +4480,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private openEndJoining(end: Pose16, plates: number): number | null {
     const joined = this.ends.findIndex(
-      (open, index) => this.endPlates[index] === plates && posesJoin16(end, open),
+      (open, index) =>
+        this.endPlates[index] === plates &&
+        this.endJoinable[index] === true &&
+        posesJoin16(end, open),
     );
     return joined < 0 ? null : joined;
   }
@@ -5112,7 +5168,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const open = this.ends[index];
       const owner = this.endOwners[index];
       if (!open || owner === undefined || this.endPlates[index] !== GROUND_PLATES) continue;
-      if (!posesJoin16(open, end) || this.combined.rise(owner) !== 0) continue;
+      if (!this.endJoinable[index] || !posesJoin16(open, end)) continue;
+      if (this.combined.rise(owner) !== 0) continue;
       const band = this.bands.laying(GROUND_PLATES, GROUND_PLATES);
       if (this.levelVerdicts.of(this.placements.at(owner), support, band).held) return true;
     }
@@ -5513,6 +5570,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
+  endMayJoin(end: number): boolean {
+    return this.endJoinable[end] === true;
+  }
+
   forEachPlacedEnds(visit: (placement: number, ends: ReadonlyArray<SnapEnd>) => void): void {
     for (let p = 0; p < this.placedEnds.length; p++) {
       const piece = this.placedEnds[p];
@@ -5576,6 +5637,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         if (
           open &&
           this.endPlates[index] === yPlates &&
+          this.endJoinable[index] === true &&
           sameStuds(endX, endZ, at.x, at.z) &&
           posesJoin16(open, pose)
         ) {
@@ -5728,7 +5790,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const end = composePose16(placement, local);
       for (const index of this.openEndsAt(endKeyOf(end, yPlates))) {
         const open = this.ends[index];
-        if (!open || replaces.has(this.endOwners[index] ?? -1) || !posesJoin16(open, end)) continue;
+        if (!open || !this.aloneAtPoint(index, replaces)) continue;
+        if (!posesJoin16(open, end)) continue;
         mated++;
         break;
       }
@@ -6407,6 +6470,53 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return false;
   }
 
+  useWorldNetwork(world: WorldTrackNetwork): void {
+    this.world = world;
+    this.recomputeEnds();
+  }
+
+  private graphOf(ends: ReadonlyArray<PieceEnds>): TrackGraph {
+    const world = this.world;
+    const members = world ? this.worldMembers(world) : null;
+    if (!world || !members) return TrackGraph.fromEnds(this.combined, ends);
+    world.syncLaid(this.laidMembers());
+    return TrackGraph.fromNetwork(this.combined, ends, members);
+  }
+
+  private worldMembers(world: WorldTrackNetwork): GraphMembers | null {
+    const laid = this.layout.count;
+    const carriers = this.carriers;
+    const owners = new Float64Array(carriers.length);
+    const firstHeld = new Int32Array(carriers.length);
+    const carrierOf = new Map<number, number>();
+    let next = 0;
+    for (let c = 0; c < carriers.length; c++) {
+      firstHeld[c] = next;
+      const held = carriers[c]?.held ?? 0;
+      next += held;
+      if (held === 0) continue;
+      const owner = world.carrierOwner(c);
+      if (owner === undefined) return null;
+      owners[c] = owner;
+      carrierOf.set(owner, c);
+    }
+    const heldCarrier = this.heldCarrier;
+    return {
+      network: world.network,
+      member: (placement) => {
+        if (placement < laid) return { owner: LAID_TRACK_OWNER, piece: placement };
+        const c = heldCarrier[placement - laid] ?? 0;
+        return { owner: owners[c] ?? 0, piece: placement - laid - (firstHeld[c] ?? 0) };
+      },
+      placementOf: (owner, piece) => {
+        if (owner === LAID_TRACK_OWNER) return piece < laid ? piece : NOT_IN_COMBINED;
+        const c = carrierOf.get(owner);
+        if (c === undefined || piece >= (carriers[c]?.held ?? 0)) return NOT_IN_COMBINED;
+        return laid + (firstHeld[c] ?? 0) + piece;
+      },
+    };
+  }
+
   private combine(): TrackLayout {
     if (this.held.length === 0) return this.layout;
     const combined = new TrackLayout(this.pieceSpecs);
@@ -6436,7 +6546,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const ends = Array.from({ length: this.combined.count }, (_, p) =>
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
-    this.graph = TrackGraph.fromEnds(this.combined, ends);
+    this.graph = this.graphOf(ends);
     if (this.smartOn) prepareInsertions(this.graph, this.combined);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
@@ -6447,6 +6557,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const world: TrackEnd[] = [];
     const inRunFrames: TrackEnd[] = [];
     const owners: number[] = [];
+    const joinable: boolean[] = [];
+    const crowded = new Set(this.graph.issues.flatMap((issue) => issue.ends));
     const worldWidths: Array<number | null> = [];
     const inRunFrameWidths: Array<number | null> = [];
     for (const end of this.graph.openEnds) {
@@ -6465,12 +6577,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         (this.endSlotStart[placement] ?? 0) + (this.graph.endConnector[end] ?? 0)
       ] = world.length;
       owners.push(placement);
+      joinable.push(!crowded.has(end));
       world.push(open);
       worldWidths.push(this.trackWidthAt(placement, connector));
     }
     this.ends = world.map((end) => end.pose);
     this.endPlates = world.map((end) => end.yPlates);
     this.endOwners = owners;
+    this.endJoinable = joinable;
+    this.endsAtPoint = endsAtPointOf(world);
     this.openEndCoefficients = null;
     this.openList = [...world, ...inRunFrames];
     this.openEndWidthList = [...worldWidths, ...inRunFrameWidths];

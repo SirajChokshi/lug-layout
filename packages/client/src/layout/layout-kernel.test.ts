@@ -1,4 +1,4 @@
-import { LAYOUT_PROTOCOL, LayoutKernel } from "@brr/domain";
+import { LAYOUT_PROTOCOL, LayoutKernel, SnapShapes } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const REST_PART = 5;
 const PAST_REACH_LDU = 2 ** 30;
 const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
+const NO_FACES = { count: 0, shape: [], gender: [], origin: [], axis: [] };
 
 function twoConnectorsStarting(starts: readonly number[]) {
   return {
@@ -48,26 +49,21 @@ function installer(engine?: EngineModuleSources) {
 }
 
 describe("the brick-layout module through its driver", () => {
-  it("lists the plugins the module registers and answers a load for any other id as unknown", async () => {
+  it("lists the plugins the module registers", async () => {
     const layout = await kernel();
     expect(layout.plugins).toEqual([
       { id: "pins", format: 1 },
       { id: "track", format: 1 },
     ]);
-    expect(layout.pluginLoad("tracks", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
-      kind: "unknown",
-    });
-    expect(layout.pluginLoad("pins-2", 1, new Uint32Array(0), 1)).toEqual({ kind: "unknown" });
-    expect(layout.pluginUnload("tracks", 0)).toBe(false);
   });
 
-  it("refuses an id PluginId can't register, and a part key past 2^53 - 1, before the module sees them", async () => {
+  it("refuses a part key past 2^53 - 1 before the module sees it", async () => {
     const layout = await kernel();
-    for (const id of ["Pins", "1pins", "-pins", "", "p".repeat(33), "pins_2"]) {
-      expect(() => layout.pluginLoad(id, 1, new Uint32Array(0), 1)).toThrow(RangeError);
-    }
-    expect(() => layout.pluginLoad("pins", 2 ** 53, new Uint32Array(0), 1)).toThrow(RangeError);
-    expect(() => layout.pluginUnload("pins", -1)).toThrow(RangeError);
+    const shapes = new SnapShapes();
+    expect(() => layout.partLoad(2 ** 53, NO_FACES, shapes)).toThrow(RangeError);
+    expect(() => layout.partLoad(-1, NO_FACES, shapes)).toThrow(RangeError);
+    expect(() => layout.partUnload(-1)).toThrow(RangeError);
+    expect(layout.partLoad(2 ** 53 - 1, NO_FACES, shapes)).toEqual({ kind: "loaded", faces: 0 });
   });
 
   it("names a volume world it has dropped or never made, rather than a stud lattice status", async () => {

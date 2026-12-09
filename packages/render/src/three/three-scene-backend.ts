@@ -21,6 +21,7 @@ import {
   Mesh,
   MeshBasicNodeMaterial,
   NearestFilter,
+  NodeFrame,
   NoColorSpace,
   Object3D,
   OrthographicCamera,
@@ -576,6 +577,16 @@ function webGl2Context(backend: unknown): WebGL2RenderingContext | undefined {
   return typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext
     ? gl
     : undefined;
+}
+
+function nodeFrameOf(renderer: WebGPURenderer): NodeFrame {
+  const nodes: unknown = Reflect.get(renderer, "_nodes");
+  const frame: unknown =
+    typeof nodes === "object" && nodes !== null && "nodeFrame" in nodes
+      ? nodes.nodeFrame
+      : undefined;
+  if (frame instanceof NodeFrame) return frame;
+  throw new Error("this three.js renderer keeps no node frame to start each drawn frame on");
 }
 
 class PartGeometries {
@@ -1407,6 +1418,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostMarks = new Uint8Array(0);
   private spareGhostMarks = new Uint8Array(0);
   private pipeline: LookPipeline | undefined;
+  private nodeFrame: NodeFrame | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
   private shadowStale = true;
@@ -1565,6 +1577,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     this.renderer = renderer;
+    this.nodeFrame = nodeFrameOf(renderer);
     renderer.setOpaqueSort(opaqueSort);
     renderer.setTransparentSort(transparentSort);
     this.materials = new PlasticMaterials(config.look.plastic, 1, this.studLookups);
@@ -3930,6 +3943,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private draw(renderer: WebGPURenderer): void {
+    this.nodeFrame?.update();
     this.showFarModels();
     const flat = this.camera === this.orthographic;
     if (!flat) this.refreshShadows();

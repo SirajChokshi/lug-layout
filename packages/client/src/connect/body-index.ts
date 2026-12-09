@@ -74,6 +74,7 @@ export interface IBodyIndex {
     out: OverlapHit,
   ): boolean;
   restingOn(held: HeldCells, moving: number): number[];
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number;
   standsOnTable(
     held: HeldCells,
     standing: number,
@@ -284,6 +285,10 @@ export class BodyIndex implements IBodyIndex {
 
   restingOn(held: HeldCells, moving: number): number[] {
     return this.inner.restingOn(held, moving);
+  }
+
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
+    return this.inner.restingOnInto(held, moving, out);
   }
 
   overlappingParts(

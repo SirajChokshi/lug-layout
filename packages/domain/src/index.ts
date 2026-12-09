@@ -144,6 +144,8 @@ export {
   GEOMETRY_FIELDS,
   RunningGearPoser,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
   rigidLift,
@@ -158,7 +160,14 @@ export {
 export { pierCourses } from "./track/pier-courses.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
-export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
+export {
+  NO_EDGE,
+  NO_END,
+  NO_SWITCH,
+  TrackGraph,
+  type GraphMember,
+  type GraphMembers,
+} from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
@@ -531,6 +540,9 @@ export { SnapMating } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
+  type ModelTrackPieces,
   offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
@@ -614,9 +626,21 @@ export {
   VOLUME_PAIR_WORDS,
   NO_ANCHOR,
   NO_TARGET,
+  STAGED_FACE_WORDS,
+  STAGED_SECTION_FLOATS,
+  STAGED_SHAPE_WORDS,
+  stageFaces,
+  stageShapes,
+  stagedFaceCount,
+  stagedShapeCounts,
+  stagedShapeWords,
+  type FaceColumns,
+  type KernelShapes,
+  type StagedShapeCounts,
   type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
+  type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
   type KernelCompletion,
@@ -626,7 +650,6 @@ export {
   SOLVER_FAMILIES,
   type SolverFamily,
 } from "./layout-kernel.ts";
-export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
