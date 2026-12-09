@@ -32,7 +32,12 @@ const HELD_END: TrackEnd = {
 
 function laidEndAt(xStuds: bigint): LaidOpenEnds {
   const poses: ReadonlyArray<Pose16> = [pose16(latticePoint(xStuds, 0n), EAST + HALF_TURN_16)];
-  return { version: 1, endPoses: () => poses, endHeight: () => ON_THE_TABLE };
+  return {
+    version: 1,
+    endPoses: () => poses,
+    endHeight: () => ON_THE_TABLE,
+    endMayJoin: () => true,
+  };
 }
 
 function joinsExactly(laid: LaidOpenEnds, frameXStuds: number): boolean {

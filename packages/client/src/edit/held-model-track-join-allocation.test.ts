@@ -80,12 +80,16 @@ function fromThePalette(item: string): HeldItem {
   return async () => item;
 }
 
+const wideHalt = usersImport("my-wide-halt.ldr", async () => WIDE_HALT);
+
 const HELD_MODELS = [
   {
     model: "a user's my-wide-halt.ldr",
-    item: usersImport("my-wide-halt.ldr", async () => WIDE_HALT),
+    item: wideHalt,
     straight: "ldraw:53401",
     rot: 0,
+    run: "a laid run",
+    crowded: false,
   },
   {
     model: "a user's my-twin-line-yard.ldr",
@@ -95,12 +99,24 @@ const HELD_MODELS = [
     ),
     straight: "ldraw:74746",
     rot: 1,
+    run: "a laid run",
+    crowded: false,
   },
   {
     model: "palette 7936-1, a level crossing with road of its own,",
     item: fromThePalette("omr:7936-1"),
     straight: "ldraw:53401",
     rot: 0,
+    run: "a laid run",
+    crowded: false,
+  },
+  {
+    model: "a user's my-wide-halt.ldr",
+    item: wideHalt,
+    straight: "ldraw:53401",
+    rot: 0,
+    run: "a run whose first straight is doubled",
+    crowded: true,
   },
 ] as const;
 
@@ -120,8 +136,8 @@ function steadyBytesPerFrame(frame: () => void, windowSweeps = WINDOW_SWEEPS) {
 }
 
 it.each(HELD_MODELS)(
-  "draws $model held at $rot quarter turns, onto the exact join its track makes with a laid run, and asks it held away from the run, at the join and two studs off, where it's drawn onto the join, building nothing in either generation per assist frame once its windows read steady and hold, with the layout module loaded and inlining off",
-  async ({ model, item: heldItem, straight, rot }) => {
+  "asks $model held at $rot quarter turns beside $run for its joins held away, at the join and two studs off, drawing it onto the exact join only where that end is alone, and builds nothing in either generation per assist frame once its windows read steady and hold, with the layout module loaded and inlining off",
+  async ({ model, item: heldItem, straight, rot, crowded }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
     container.load(
@@ -170,7 +186,8 @@ it.each(HELD_MODELS)(
       attachPose16(entry, turnedEnd),
       Array.from({ length: RUN_STRAIGHTS }, () => straight),
     );
-    for (const [partId, placement] of run) {
+    const laid = crowded ? [...run, ...run.slice(0, 1)] : run;
+    for (const [partId, placement] of laid) {
       const catalogIndex = bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId));
       drawing.applyTrack(
         drawing.arrangementChange(drawing.arrangementOfPiece(catalogIndex), placement, end.yPlates),
@@ -218,8 +235,8 @@ it.each(HELD_MODELS)(
     }).toEqual({
       layoutModule: "loaded",
       away: { trackJoins: 0, joinedAt: null },
-      atTheJoin: { trackJoins: 1, joinedAt: null },
-      twoStudsOff: { trackJoins: 0, joinedAt: { x: 0, z: 0 } },
+      atTheJoin: { trackJoins: crowded ? 0 : 1, joinedAt: null },
+      twoStudsOff: { trackJoins: 0, joinedAt: crowded ? null : { x: 0, z: 0 } },
     });
     expect({
       away: steadyBytesPerFrame(sweepingAway),

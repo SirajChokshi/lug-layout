@@ -20,6 +20,7 @@ export interface LaidOpenEnds {
   readonly version: number;
   endPoses(): ReadonlyArray<Pose16>;
   endHeight(end: number): number;
+  endMayJoin(end: number): boolean;
 }
 
 interface TurnedEnd {
@@ -102,6 +103,7 @@ export class HeldEndJoins {
     this.turned.forEach((held, end) => {
       starts[end] = opens.length;
       open.forEach((laid, index) => {
+        if (!drawing.endMayJoin(index)) return;
         if (normalizeHeading16(laid.heading - held.heading) !== HALF_TURN_16) return;
         const shift = subtractZeta16(laid.position, held.position);
         if (!latticeShift(shift)) return;
