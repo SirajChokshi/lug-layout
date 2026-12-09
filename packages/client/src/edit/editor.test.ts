@@ -19904,11 +19904,7 @@ it("sizes my MILS straight by the stud field it stands on and what its pins reac
     "my-brick.ldr",
     usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
   );
-  const wagons = await importUserFile(
-    editor,
-    "my-container-and-tank-wagons.ldr",
-    new Uint8Array(await readFile(MY_WAGONS)),
-  );
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
   const listed = (item: string) => {
     const view = editor.snapshot().catalog.find((entry) => entry.id === item);
     return view ? [sizeText(view.size), sizeText(view.size, "compact")] : null;

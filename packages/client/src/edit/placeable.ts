@@ -868,12 +868,19 @@ function footingStuds({ width, depth, footprint }: PlaceableCells): StudPair | n
   return [Math.max(...xs) - Math.min(...xs) + 1, Math.max(...zs) - Math.min(...zs) + 1];
 }
 
-export function placeableSize({ baseStuds, box }: Pick<Placeable, "baseStuds" | "box">): ItemSize {
-  return {
+const PLACEABLE_SIZE = new WeakMap<Pick<Placeable, "baseStuds" | "box">, ItemSize>();
+
+export function placeableSize(placeable: Pick<Placeable, "baseStuds" | "box">): ItemSize {
+  const known = PLACEABLE_SIZE.get(placeable);
+  if (known !== undefined) return known;
+  const { baseStuds, box } = placeable;
+  const size: ItemSize = {
     kind: "field",
     studs: baseStuds,
     reachLdu: [box.max[0] - box.min[0], box.max[2] - box.min[2]],
   };
+  PLACEABLE_SIZE.set(placeable, size);
+  return size;
 }
 
 function restPlaneY(lowestY: number, studLayerY: number | null, tableDepthLdu: number): number {

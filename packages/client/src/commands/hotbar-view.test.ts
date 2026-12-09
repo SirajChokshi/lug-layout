@@ -133,7 +133,13 @@ describe("hotbar view", () => {
         label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
         caption: "Plant Tree Oval 4 x 4 x 6",
         captionNumber: null,
-        footprint: { studsWide: 4, studsDeep: 4, wideShare: 0.125, deepShare: 0.125 },
+        footprint: {
+          studsWide: 4,
+          studsDeep: 4,
+          sizeLabel: "4×4",
+          wideShare: 0.125,
+          deepShare: 0.125,
+        },
         color: GREEN.rgb,
         sketch: null,
         pinned: false,
@@ -185,6 +191,7 @@ describe("hotbar view", () => {
     expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual({
       studsWide: 32,
       studsDeep: 32,
+      sizeLabel: "32×32",
       wideShare: 32 / 120,
       deepShare: 32 / 120,
     });

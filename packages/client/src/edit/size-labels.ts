@@ -127,7 +127,10 @@ export function sizeText(size: ItemSize, style: SizeStyle = "full"): string {
   }
 }
 
-function measuredText(size: ItemSize): string {
+const MEASURED_TEXT = new WeakMap<ItemSize, string>();
+const TURNED_SIZE = new WeakMap<ItemSize, ItemSize>();
+
+function measured(size: ItemSize): string {
   if (size.kind !== "field") return sizeText(size);
   const [wide, deep] = size.studs?.map((studs) => studs * STUD_LDU) ?? size.reachLdu;
   const cm = `${cmText(wide)} × ${cmText(deep)} cm`;
@@ -136,32 +139,40 @@ function measuredText(size: ItemSize): string {
   return [`${base} (${cm})`, ...rest].join(REACH_LEAD);
 }
 
+function measuredText(size: ItemSize): string {
+  const known = MEASURED_TEXT.get(size);
+  if (known !== undefined) return known;
+  const text = measured(size);
+  MEASURED_TEXT.set(size, text);
+  return text;
+}
+
 export function sizedBoxLabel(
   id: string,
   kind: LabelKind,
   box: WorldBox,
   size: ItemSize,
 ): LabelView {
-  return { ...boxLabel(id, kind, box), text: measuredText(size) };
-}
-
-export function turnedSize(size: ItemSize, rot: number): ItemSize {
-  if (size.kind !== "field" || rot % 2 === 0) return size;
-  const [reachWide, reachDeep] = size.reachLdu;
-  return {
-    kind: "field",
-    studs: size.studs && [size.studs[1], size.studs[0]],
-    reachLdu: [reachDeep, reachWide],
-  };
-}
-
-export function boxLabel(id: string, kind: LabelKind, box: WorldBox): LabelView {
   return {
     id,
     kind,
-    text: areaText(box.maxX - box.minX, box.maxZ - box.minZ),
+    text: measuredText(size),
     x: (box.minX + box.maxX) / 2,
     y: box.maxY,
     z: (box.minZ + box.maxZ) / 2,
   };
+}
+
+export function turnedSize(size: ItemSize, rot: number): ItemSize {
+  if (size.kind !== "field" || rot % 2 === 0) return size;
+  const known = TURNED_SIZE.get(size);
+  if (known !== undefined) return known;
+  const [reachWide, reachDeep] = size.reachLdu;
+  const turned: ItemSize = {
+    kind: "field",
+    studs: size.studs && [size.studs[1], size.studs[0]],
+    reachLdu: [reachDeep, reachWide],
+  };
+  TURNED_SIZE.set(size, turned);
+  return turned;
 }
