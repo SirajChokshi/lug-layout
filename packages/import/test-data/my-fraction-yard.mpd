@@ -1,12 +1,12 @@
 0 FILE my-fraction-yard.mpd
-0 My fraction yard: a base on whole LDU, a shed half an LDU off, a sign a sixteenth off, a crate 0.0004 LDU off and a bench 10 LDU off the stud grid
+0 My fraction yard: a base on whole LDU, a shed half an LDU off, a sign seven sixteenths off, a crate 0.0004 LDU off and a bench 10 LDU off the stud grid
 0 Name: my-fraction-yard.mpd
 0 Author: screening worker 4
 0 !LDRAW_ORG Model
 0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 base.ldr
 1 16 140.5 0 0 1 0 0 0 1 0 0 0 1 shed.ldr
-1 16 -140 0 100.0625 1 0 0 0 1 0 0 0 1 sign.ldr
+1 16 -140 0 100.4375 1 0 0 0 1 0 0 0 1 sign.ldr
 1 16 0.0004 0 -140 1 0 0 0 1 0 0 0 1 crate.ldr
 1 16 130 0 -130 1 0 0 0 1 0 0 0 1 bench.ldr
 0

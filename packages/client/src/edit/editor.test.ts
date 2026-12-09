@@ -81,6 +81,7 @@ import {
   type LduRect,
   type RampPart,
   type RoadPlacement,
+  type TrackNetworkIndex,
 } from "@brr/domain";
 import {
   decodeCatalogPack,
@@ -97,6 +98,7 @@ import {
   PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
+  composePose16,
   exactRationalToFloat64,
   isRot90,
   parseExactRational,
@@ -108,6 +110,7 @@ import {
   zeta16,
   zeta16ToStuds,
   ZETA16_ZERO,
+  type Pose16,
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
@@ -236,6 +239,7 @@ import {
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_PIERS,
+  TRACK_NETWORK,
   TRACK_WORLD,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
@@ -293,7 +297,13 @@ import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type { IConnectorTables, PlaceableConnectorTables } from "../connect/connector-tables.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
-import { chainedPoses, instancesAt } from "../connect/track-instances.test-support.ts";
+import {
+  chainedPoses,
+  connectorPose16,
+  instancesAt,
+  laidFrom,
+  type ChainStep,
+} from "../connect/track-instances.test-support.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { partBoxes } from "../connect/part-boxes.ts";
 import { FrozenVolumes } from "../connect/placeable-volumes.ts";
@@ -2225,6 +2235,7 @@ it("lists every vehicle of a train under Rolling stock, a set's locomotive and t
 }, 240_000);
 
 const HOPPER = "omr:10017-1";
+const AHEAD_OF_THE_LOCOMOTIVE_LDU = 100;
 const FREIGHT_STATION = new URL("../../../import/test-data/4557-1.mpd", import.meta.url);
 const MY_ODD_PARTS = new URL("../../../import/test-data/my-odd-parts.ldr", import.meta.url);
 const MY_OLD_MINIFIG = new URL("../../../import/test-data/my-old-minifig.ldr", import.meta.url);
@@ -2303,7 +2314,7 @@ it("credits every imported file a world archive or plan file carries, with the l
   for (const item of [LOCOMOTIVE, HOPPER]) await loadCatalogItem(catalog, item);
   const place = placer(editor, backend);
   await place(LOCOMOTIVE, 0, 0);
-  await place(HOPPER, 0, 0);
+  await place(HOPPER, AHEAD_OF_THE_LOCOMOTIVE_LDU, 0);
   await editor.importModelFile({ name: "4557-1.mpd", bytes: await readFile(FREIGHT_STATION) });
   const station = editor.snapshot().modelImport?.item ?? "";
   await editor.importModelFile({ name: "my-odd-parts.ldr", bytes: await readFile(MY_ODD_PARTS) });
@@ -6891,26 +6902,21 @@ describe("a user's own import of a palette set's pinned file", () => {
     });
   }, 480_000);
 
-  it("imports the identical bytes of 10264-1's pinned file as the user's own file with the 0.0005 identification and none of the set's recorded whole-LDU identification or errata, so instance 541 keeps its printed x -26.015 and z 16.01", async () => {
+  it("imports the identical bytes of 10264-1's pinned file as the user's own file, identified by the one rule the set's record was made with, so every part lands where the set's copy puts it, instance 541 at x -26 and z 16 for its printed -26.015 and 16.01, with none of the set's recorded errata", async () => {
     const { differences } = await ownImportOfPinnedSet("10264-1");
-    const moves = [...differences.values()].flatMap((difference) => {
-      const moved = / moved by (?<by>.+)$/u.exec(difference)?.groups?.["by"];
-      return moved === undefined ? [] : moved.split(", ").map(Number);
-    });
+    const moved = [...differences.values()].filter((difference) => / moved by /u.test(difference));
 
     expect({
       instance541: differences.get(541),
       errata: [318, 319, 321, 322].map((at) => differences.get(at)),
-      everyMoveWithinTheWholeLduRule: moves.every((ldu) => Math.abs(ldu) <= 0.05),
-      moved: moves.some((ldu) => ldu !== 0),
+      moved,
     }).toEqual({
-      instance541: "ldraw:98138 in 86 moved by 0.015, 0, 0.01",
+      instance541: undefined,
       errata: Array.from(
         { length: 4 },
         () => "ldraw:11253 in 80 where the set has ldraw:11253 in 179",
       ),
-      everyMoveWithinTheWholeLduRule: true,
-      moved: true,
+      moved: [],
     });
   }, 480_000);
 });
@@ -7985,7 +7991,7 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.25 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
+      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z. Left out: lamp.ldr: sits 0.375 LDU in x between whole LDU from platform.ldr, at x = -150, z = 95.",
   });
   expect(saving.editor.snapshot()).toMatchObject({ placements: 2, refusedClicks: 0 });
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(SEATED_YARD_AS_AUTHORED);
@@ -7995,7 +8001,7 @@ it("keeps layout pieces that share a seat offset exactly where the file puts the
 const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
 const FRACTION_YARD_SHED = "sits 0.5 LDU in x between whole LDU from base.ldr, at x = 140.5, z = 0";
 const FRACTION_YARD_SIGN =
-  "sits 0.0625 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.0625";
+  "sits 0.4375 LDU in z between whole LDU from base.ldr, at x = -140, z = 100.4375";
 const FRACTION_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
 
 function fractionYardPiece(name: string, reason: string) {
@@ -8123,7 +8129,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     opened: `"World 1" opened as a world: Kept as authored, off the stud grid: bench.ldr by 10 LDU in x and 10 LDU in z. Left out: shed.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SHED}; sign.ldr from my-fraction-yard.mpd: ${FRACTION_YARD_SIGN}.`,
     openedReport: [shed, sign],
     apart: [
-      [280.5, 100.0625],
+      [280.5, 100.4375],
       [0, 0],
     ],
     gaps: expectedGaps,
@@ -16249,7 +16255,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
 
@@ -16266,7 +16272,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
     status: "check-failed",
     reason: `stud check failed: ${FAILED_STUD_CHECK}`,
     reported: true,
-    offLattice: [{ part: "3001.dat", at: [160.004, 0, 0] }],
+    offLattice: [{ part: "3001.dat", at: [160.4, 0, 0] }],
   });
 }, 120_000);
 
@@ -16400,7 +16406,7 @@ it.each(["0.004", "0.04"])(
   180_000,
 );
 
-it("keeps a user's rest tie in the Import report when the model's stud check fails", async () => {
+it("keeps a user's rest tie, between a brick and one turned on the table 0.004 LDU lower, in the Import report when the model's stud check fails", async () => {
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -16418,7 +16424,7 @@ it("keeps a user's rest tie in the Import report when the model's stud check fai
     "my-tied-bricks.ldr",
     usersBricks("my-tied-bricks.ldr", [
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 0.004 40 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.004 40 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
     ]),
   );
 
@@ -16468,18 +16474,18 @@ it("rests a user's bricks exactly on the offset most of them share, so bricks wi
   });
 }, 180_000);
 
-it("rests a user's file on the underside most of what it stands on shares, though one brick stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
+it("rests a user's file on the underside most of what it stands on shares, though one brick, turned on the table, stands 0.04 LDU lower, so its exact bricks join a baseplate and each takes a brick on top", async () => {
   const { editor, backend, frame } = await startEditorImportingInThread();
   await placer(editor, backend)(BASEPLATE_32, 320, 320);
   editor.chooseItem(null);
   const stepped = await importUserFile(
     editor,
-    "my-step-0.04.ldr",
-    usersBricks("my-step-0.04.ldr", [
+    "my-turned-step-0.04.ldr",
+    usersBricks("my-turned-step-0.04.ldr", [
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 0 40 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 0 80 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 0.04 120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 0 0.04 120 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 3001.dat",
     ]),
   );
   const offLattice = offLatticeShown(editor);
@@ -16550,8 +16556,8 @@ async function shedWithEmbeddedCopy(): Promise<Uint8Array> {
       "0 Author: lug-layout test",
       `0 !LICENSE ${CC_BY_4}`,
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 80.003 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      `1 4 0 -24.004 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
+      "1 4 80.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 4 0 -24.4 0 1 0 0 0 1 0 0 0 1 ${STUDIO_STYLE_COPY}`,
       "0 NOFILE",
       `0 FILE ${STUDIO_STYLE_COPY}`,
       ...official.split(/\r?\n/u),
@@ -16590,8 +16596,8 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
       [STUDIO_STYLE_COPY, "ldraw:3001"],
     ],
     offLattice: [
-      { part: "3001.dat", at: [80.003, 0, 0] },
-      { part: STUDIO_STYLE_COPY, at: [0, -24.004, 0] },
+      { part: "3001.dat", at: [80.4, 0, 0] },
+      { part: STUDIO_STYLE_COPY, at: [0, -24.4, 0] },
     ],
   });
 }, 120_000);
@@ -16644,7 +16650,7 @@ it("records a user's off-lattice parts in the saved import report when the model
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
     ]),
   );
   const live = editor.snapshot().modelImport;
@@ -16670,7 +16676,7 @@ it("records a failed import's off-lattice list from its own report, not a later 
       name: MY_FAILS_LATER_FILE,
       bytes: usersBricks(MY_FAILS_LATER_FILE, [
         "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-        "1 4 40.004 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 40.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
         "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
       ]),
     }),
@@ -17291,6 +17297,84 @@ it("places an import while its studs are checked, offers none of them to the sta
   expect(drawnPending - (editor.snapshot().studs?.drawn ?? 0)).toBe(2 * covered);
   expect(posesOf(editor)).toEqual(posesPending);
 }, 120_000);
+
+const MY_METAL_RAILED_OVAL = new URL(
+  "../../../import/test-data/my-metal-railed-oval.mpd",
+  import.meta.url,
+);
+
+type CheckLanding = "hovered before" | "placed before" | "dragged when";
+
+async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
+  const importer = new GatedModelImporter();
+  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+      captured.network = bound.get(TRACK_NETWORK);
+    },
+  );
+  const name = "my-metal-railed-oval.mpd";
+  const text = await readFile(MY_METAL_RAILED_OVAL, "utf8");
+  const compiled = new InThreadModelImporter(container.get(PART_BUNDLE_LOADER));
+  importer.serve(await compiled.importText(name, text));
+  await editor.importModelFile({ name, bytes: new TextEncoder().encode(text) });
+  const item = editor.snapshot().modelImport?.item ?? "";
+  const place = placer(editor, backend);
+  if (landing === "hovered before") {
+    await chosen(editor, item);
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+  } else {
+    await place(item, 0, 0);
+    editor.chooseItem(null);
+  }
+  const placedAt = editor.dump().placements;
+  const at = { x: placedAt.x[0] ?? 0, z: placedAt.z[0] ?? 0 };
+  const placed = posesOf(editor);
+  if (landing === "dragged when") {
+    selectAt(editor, backend, at.x, at.z);
+    backend.aim(at.x, at.z);
+    editor.pointerMove(0, 0);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(at.x + 4 * STUD, at.z);
+    editor.selectDragMove(0, 0);
+    await settledHover(editor, frame);
+  }
+  const during = editor.snapshot().modelImport?.status;
+  importer.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+  if (landing === "dragged when") editor.selectDragEnd(0, 0, 0);
+  if (landing === "hovered before") await place(item, 0, 0);
+  editor.chooseItem(null);
+  const network = captured.network;
+  if (!network) throw new Error("the editor has no track network");
+  const poses = posesOf(editor);
+  return {
+    during,
+    open: network.openEnds().length,
+    placements: poses.length,
+    where:
+      landing === "hovered before" || poses.join("\n") === placed.join("\n") ? "placed" : "moved",
+  };
+}
+
+it.each<CheckLanding>(["hovered before", "placed before", "dragged when"])(
+  "leaves no open end in the one track network for a user's closed oval of plastic curves and custom 9V straights %s its stud check lands, as its checked track joins every piece",
+  async (landing) => {
+    expect(await metalRailedOvalAfterItsCheck(landing)).toEqual({
+      during: "checking",
+      open: 0,
+      placements: 1,
+      where: "placed",
+    });
+  },
+  240_000,
+);
 
 it("counts a kept, unplaced import once across a fill drag of several copies while its reopen stud check is still running, keeping the count through undo and redo", async () => {
   const repository = new MemoryRepository();
@@ -18246,7 +18330,7 @@ const MY_THREE_BOGIE_WAGON = moduleFile("my-three-bogie-wagon.ldr", [
   ]),
 ]);
 const THREE_BOGIES_REFUSED =
-  "a vehicle in it rides on 3 bogies and no fixed axles, but a vehicle runs only on two bogies, or on two or more fixed axles with no bogies";
+  "on the tightest ldraw:74746 curve (radius 800 LDU) a wheelset in it 60.0 LDU from the middle of its guides would sit 23.1 LDU off the rails, but its flanges hold only 3.4 LDU";
 
 it("says why a user's own wagon on three bogies won't run, from the reason its import computed: in the import report, while it is held, and in Play's list once it is placed", async () => {
   const { editor, backend, frame } = await startConnectingEditor();
@@ -37537,29 +37621,79 @@ function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlac
 }
 
 const LDRAW_DECIMALS = 6;
-const RUN_OFF_THE_LATTICE_LDU = 0.3;
+const RUN_OFF_THE_LATTICE_LDU = 0.35;
 const RUN_STRAIGHT = "ldraw:74746";
 const BASEPLATE_UNDER_THE_RUN = "1 2 320 0 160 1 0 0 0 1 0 0 0 1 3811.dat";
+
+function trackFileLines(
+  bundle: PartBundle,
+  pieces: ReadonlyArray<readonly [string, Pose16]>,
+  shiftXLdu: number,
+): ReadonlyArray<string> {
+  const { count, partIndex, matrices } = instancesAt(bundle, pieces);
+  return Array.from({ length: count }, (_, i) => {
+    const m = Array.from(matrices.subarray(i * 12, i * 12 + 12));
+    const at = (row: number, column: number) => m[row * 4 + column] ?? 0;
+    const part = bundle.parts[partIndex[i] ?? 0]?.id.replace("ldraw:", "") ?? "";
+    const entries = [at(0, 3) + shiftXLdu, -at(1, 3), -at(2, 3)];
+    entries.push(at(0, 0), -at(0, 1), -at(0, 2));
+    entries.push(-at(1, 0), at(1, 1), at(1, 2));
+    entries.push(-at(2, 0), at(2, 1), at(2, 2));
+    return `1 7 ${entries.map((value) => value.toFixed(LDRAW_DECIMALS)).join(" ")} ${part}.dat`;
+  });
+}
 
 async function offLatticeRunFile(loader: IPartBundleLoader): Promise<Uint8Array> {
   const bundle = await loader.load("standard", (part) => part.role === "track");
   const origin = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
-  const { count, partIndex, matrices } = instancesAt(
+  const lines = trackFileLines(
     bundle,
     chainedPoses(bundle, origin, [RUN_STRAIGHT, RUN_STRAIGHT]),
+    RUN_OFF_THE_LATTICE_LDU,
   );
-  const lines = Array.from({ length: count }, (_, i) => {
-    const m = Array.from(matrices.subarray(i * 12, i * 12 + 12));
-    const at = (row: number, column: number) => m[row * 4 + column] ?? 0;
-    const part = bundle.parts[partIndex[i] ?? 0]?.id.replace("ldraw:", "") ?? "";
-    const entries = [at(0, 3) + RUN_OFF_THE_LATTICE_LDU, -at(1, 3), at(2, 3)];
-    entries.push(at(0, 0), -at(0, 1), at(0, 2));
-    entries.push(-at(1, 0), at(1, 1), -at(1, 2));
-    entries.push(at(2, 0), -at(2, 1), at(2, 2));
-    return `1 7 ${entries.map((value) => value.toFixed(LDRAW_DECIMALS)).join(" ")} ${part}.dat`;
-  });
   return userRoadFile("my-off-lattice-run.ldr", [BASEPLATE_UNDER_THE_RUN, ...lines]);
 }
+
+const SWITCH_9V = "ldraw:75541-f2";
+const CURVE_9V = "ldraw:74747";
+const SWITCH_ENTRY = 0;
+const SWITCH_STRAIGHT = 1;
+const TURNING_RIGHT: ChainStep = [CURVE_9V, 1, 0];
+const TURNING_LEFT: ChainStep = [CURVE_9V, 0, 1];
+const ALONG: ChainStep = [RUN_STRAIGHT, 0, 1];
+
+function switchedLayout(bundle: PartBundle): ReadonlyArray<readonly [string, Pose16]> {
+  const turnout = pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), 0);
+  const leaving = (exit: number) =>
+    composePose16(turnout, connectorPose16(bundle, SWITCH_9V, exit));
+  return [
+    [SWITCH_9V, turnout],
+    ...laidFrom(bundle, leaving(SWITCH_ENTRY), [ALONG]),
+    ...laidFrom(bundle, leaving(SWITCH_STRAIGHT), [TURNING_RIGHT, TURNING_LEFT, ALONG, ALONG]),
+  ];
+}
+
+it("keeps the track of a user's own layout where the file places it, so beyond its switch an S-bend of curves that make no quarter turn joins every inner end though the straights after it stand off the lattice", async () => {
+  const { editor, backend, container } = await startEditorImportingInThread();
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const layout = switchedLayout(bundle);
+  const name = "my-switched-layout.ldr";
+  const item = await importUserFile(
+    editor,
+    name,
+    userRoadFile(name, trackFileLines(bundle, layout, 0)),
+  );
+  await placer(editor, backend)(item, 0, 0);
+  const [, lastStraight] = layout.at(-1) ?? [];
+  if (!lastStraight) throw new Error("the layout has no pieces");
+
+  expect(
+    Number.isInteger(zeta16ToStuds(lastStraight.position).z * STUD_LDU * SIXTEENTHS_PER_LDU),
+  ).toBe(false);
+  expect(editor.dump().trackEnds).toHaveLength(3);
+}, 120_000);
 
 function rampsByCrossing(editor: IEditor) {
   return new Map(

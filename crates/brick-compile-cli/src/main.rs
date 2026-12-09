@@ -3,15 +3,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker};
+use brick_compile::bake::{BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError};
 use brick_compile::compile::{
     modified_note, required_stud_roundness, stud_primitives_from_table, RollingMode, MODIFIED_NOTE,
 };
 use brick_compile::glb::{self, UintArray};
 use brick_compile::glyph::Glyph;
 use brick_compile::inline::compare_inline_part;
+use brick_compile::kept_joints::{keep_authored_joints, KeptJoints};
 use brick_compile::pier_course::{pier_cap, pier_course, PierCourse};
-use brick_compile::vehicle::{GuideKind, PartFace, Vehicle};
+use brick_compile::vehicle::{PartFace, Vehicle};
 use brick_compile::{compile_part, CompileOptions, CompiledPart};
 use brick_compile_cli::errata::{apply_omr_errata, OmrErratum, PinnedModel};
 use brick_compile_cli::ldconfig::ldconfig_colors_json;
@@ -141,6 +142,11 @@ fn authored_identification_json(columns: &AuthoredColumns) -> Value {
         "excludedRotated": {
             "line": columns.excluded_line,
             "lineKind": columns.excluded_line_kind,
+        },
+        "carried": {
+            "part": columns.carried_part,
+            "via": columns.carried_via,
+            "onto": columns.carried_onto,
         },
     })
 }
@@ -418,8 +424,7 @@ fn vehicle_json(vehicle: &Vehicle) -> Value {
     json!({
         "origin": vehicle.origin,
         "yaw": vehicle.yaw,
-        "guideKind": match vehicle.guide_kind { GuideKind::BogiePivot => "bogiePivot", GuideKind::FixedAxle => "fixedAxle" },
-        "guides": vehicle.guides,
+        "guides": vehicle.guides.iter().map(|g| json!({ "bogie": g.bogie, "at": g.at, "articulated": g.articulated })).collect::<Vec<_>>(),
         "body": vehicle.body,
         "bogies": vehicle.bogies.iter().map(|b| json!({ "instances": b.instances, "pivot": b.pivot, "axles": b.axles })).collect::<Vec<_>>(),
         "fixedAxles": vehicle.fixed_axles,
@@ -862,7 +867,7 @@ fn run(args: &Args) -> Result<(), String> {
             json!({
                 "railHeads": rail_texts
                     .iter()
-                    .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer }))
+                    .map(|rail| json!({ "railPart": rail.rail_part, "inner": rail.inner, "outer": rail.outer, "tightestCurveLdu": rail.tightest_curve }))
                     .collect::<Vec<_>>(),
             }),
         );
@@ -889,7 +894,7 @@ fn run(args: &Args) -> Result<(), String> {
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
-                    recorded: None,
+                    ..BakeOptions::default()
                 },
             ),
             Some("generated") => (&args.fixtures, BakeOptions::default()),
@@ -905,7 +910,7 @@ fn run(args: &Args) -> Result<(), String> {
         let (text, applied_errata) =
             apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
                 .map_err(|e| format!("{name}: {e}"))?;
-        let baked = bake_model_with(&text, options).map_err(|e| format!("{file}: {e}"))?;
+        let baked = bake_model_with(&text, options.clone()).map_err(|e| format!("{file}: {e}"))?;
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         let mut not_drawn: Vec<Value> = Vec::new();
         let mut used: HashSet<String> = HashSet::new();
@@ -1050,6 +1055,20 @@ fn run(args: &Args) -> Result<(), String> {
             .iter()
             .map(|&index| &shapes[index])
             .collect();
+        let drawn_mask: Vec<bool> = baked.instances.iter().map(is_drawn).collect();
+        let kept = keep_authored_joints(&text, &options, &drawn_mask, &drawn_faces)
+            .map_err(|e| format!("{file}: {e}"))?;
+        let baked = if kept == KeptJoints::default() {
+            baked
+        } else {
+            bake_model_with(&text, kept.options(&options)).map_err(|e| format!("{file}: {e}"))?
+        };
+        let drawn: Vec<ModelInstance> = baked
+            .instances
+            .iter()
+            .filter(|instance| is_drawn(instance))
+            .cloned()
+            .collect();
         let seated = if baked.framed_by_origin {
             baker.framed_by_origin(&drawn, &drawn_shapes)
         } else {
@@ -1069,12 +1088,15 @@ fn run(args: &Args) -> Result<(), String> {
             instance_matrices.extend(instance.matrix.m.map(|v| v as f32));
             part_transforms.extend(instance.matrix.m);
         }
-        let vehicles: Vec<Value> = baker
-            .vehicles(&drawn, &drawn_faces, &rails)
-            .map_err(|e| format!("{file}: {e}"))?
-            .iter()
-            .map(vehicle_json)
-            .collect();
+        let (vehicles, vehicle_issue): (Vec<Value>, Option<String>) =
+            match baker.vehicles(&drawn, &drawn_faces, &rails) {
+                Ok(detected) => (detected.iter().map(vehicle_json).collect(), None),
+                Err(VehiclesError::Detection(refusal)) => {
+                    eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
+                    (Vec::new(), Some(refusal.to_string()))
+                }
+                Err(error) => Err(format!("{file}: {error}"))?,
+            };
         let total_studs = baker
             .stud_total(&drawn, &drawn_shapes)
             .map_err(|e| format!("{file}: {e}"))?;
@@ -1167,6 +1189,9 @@ fn run(args: &Args) -> Result<(), String> {
         });
         if !not_drawn.is_empty() {
             model["notDrawn"] = json!(not_drawn);
+        }
+        if let Some(issue) = vehicle_issue {
+            model["vehicleIssue"] = json!(issue);
         }
         if let Some(authored) = &baked.authored_identification {
             model["authoredIdentification"] =

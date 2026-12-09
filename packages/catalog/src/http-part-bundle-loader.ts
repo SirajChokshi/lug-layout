@@ -917,6 +917,7 @@ function partModel(file: ModelFile): PartModel {
         instances: Uint32Array.from(bogie.instances),
       })),
     })),
+    ...(file.vehicleIssue === undefined ? {} : { vehicleIssue: file.vehicleIssue }),
   };
 }
 
