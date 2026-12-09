@@ -272,7 +272,15 @@ export class TrackEndFinder implements PartNamingFinder {
 
   private placementAt(model: ModelConnectors, pose: LatticePose, owner: number): Placement {
     const mine = this.placementsOf(model);
-    const placement = this.takeSpare(mine, owner) ?? this.newPlacement(model, pose);
+    let before: Placement | null = null;
+    let spare = mine.spare;
+    while (spare?.nextSpare && spare.owner !== owner) {
+      before = spare;
+      spare = spare.nextSpare;
+    }
+    if (before) before.nextSpare = spare?.nextSpare ?? null;
+    else if (spare) mine.spare = spare.nextSpare;
+    const placement = spare ?? this.newPlacement(model, pose);
     placement.nextSpare = null;
     if (placement.x !== pose.x || placement.z !== pose.z || placement.rot !== pose.rot) {
       placement.frame = latticeNetworkFrame(pose) ?? placement.frame;
@@ -283,21 +291,6 @@ export class TrackEndFinder implements PartNamingFinder {
     placement.owner = owner;
     placement.yPlates = pose.yPlates;
     return placement;
-  }
-
-  private takeSpare(mine: ModelPlacements, owner: number): Placement | null {
-    let before: Placement | null = null;
-    for (let spare = mine.spare; spare; spare = spare.nextSpare) {
-      if (spare.owner === owner) {
-        if (before) before.nextSpare = spare.nextSpare;
-        else mine.spare = spare.nextSpare;
-        return spare;
-      }
-      before = spare;
-    }
-    const newest = mine.spare;
-    if (newest) mine.spare = newest.nextSpare;
-    return newest;
   }
 
   private newPlacement(model: ModelConnectors, pose: LatticePose): Placement {
