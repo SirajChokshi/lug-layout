@@ -36,6 +36,11 @@ fn shape(value: &Value) -> SnapShape {
     .expect("the vector's shape reads")
 }
 
+fn add(shapes: &mut Vec<SnapShape>, shape: SnapShape) -> u32 {
+    shapes.push(shape);
+    shapes.len() as u32 - 1
+}
+
 fn engaged(value: &Value) -> Vec<[i32; 2]> {
     value
         .as_array()
@@ -65,32 +70,33 @@ struct Loaded {
 }
 
 fn load(pairs: &[Value], batches: usize) -> Loaded {
+    let mut shapes = Vec::new();
     let mut classes = MateClasses::default();
     let mut table = MateClassTable::default();
     let mut loaded = Vec::new();
     let per_batch = pairs.len().div_ceil(batches);
     for batch in pairs.chunks(per_batch) {
         for pair in batch {
-            let male = classes.add_shape(shape(&pair["male"]));
-            let female = classes.add_shape(shape(&pair["female"]));
+            let male = add(&mut shapes, shape(&pair["male"]));
+            let female = add(&mut shapes, shape(&pair["female"]));
             loaded.push((
                 classes
-                    .class_of(male, Gender::Male)
+                    .class_of(&shapes, male, Gender::Male)
                     .expect("a staged shape"),
                 classes
-                    .class_of(female, Gender::Female)
+                    .class_of(&shapes, female, Gender::Female)
                     .expect("a staged shape"),
                 engaged(&pair["engaged"]),
                 pair["name"].as_str().unwrap_or_default().to_string(),
             ));
             classes
-                .class_of(male, Gender::Female)
+                .class_of(&shapes, male, Gender::Female)
                 .expect("a staged shape");
             classes
-                .class_of(female, Gender::Male)
+                .class_of(&shapes, female, Gender::Male)
                 .expect("a staged shape");
         }
-        if let Some(grown) = classes.refresh() {
+        if let Some(grown) = classes.refresh(&shapes) {
             table = grown;
         }
     }
@@ -143,16 +149,15 @@ fn reaches_as_far_as_the_farthest_offset_its_pair_engages_at() {
             .flat_map(|[low, high]| [low.abs(), high.abs()])
             .max()
             .unwrap_or(0);
+        let shapes = [shape(&pair["male"]), shape(&pair["female"])];
         let mut classes = MateClasses::default();
-        let male = classes.add_shape(shape(&pair["male"]));
-        let female = classes.add_shape(shape(&pair["female"]));
         classes
-            .class_of(male, Gender::Male)
+            .class_of(&shapes, 0, Gender::Male)
             .expect("a staged shape");
         classes
-            .class_of(female, Gender::Female)
+            .class_of(&shapes, 1, Gender::Female)
             .expect("a staged shape");
-        classes.refresh();
+        classes.refresh(&shapes);
         assert_eq!(classes.reach(), farthest, "{}", pair["name"]);
     }
 }
@@ -160,21 +165,21 @@ fn reaches_as_far_as_the_farthest_offset_its_pair_engages_at() {
 #[test]
 fn numbers_classes_in_the_order_they_are_first_asked_for_and_refuses_a_shape_it_was_not_given() {
     let pairs = vectors();
+    let shapes = [shape(&pairs[0]["male"]), shape(&pairs[0]["female"])];
+    let (stud, receptor) = (0, 1);
     let mut classes = MateClasses::default();
-    let stud = classes.add_shape(shape(&pairs[0]["male"]));
-    let receptor = classes.add_shape(shape(&pairs[0]["female"]));
-    assert_eq!(classes.class_of(receptor, Gender::Female), Ok(0));
-    assert_eq!(classes.class_of(stud, Gender::Male), Ok(1));
-    assert_eq!(classes.class_of(receptor, Gender::Female), Ok(0));
+    assert_eq!(classes.class_of(&shapes, receptor, Gender::Female), Ok(0));
+    assert_eq!(classes.class_of(&shapes, stud, Gender::Male), Ok(1));
+    assert_eq!(classes.class_of(&shapes, receptor, Gender::Female), Ok(0));
     assert_eq!(classes.member(1), Some((stud, Gender::Male)));
     assert_eq!(classes.member(2), None);
     assert_eq!(
-        classes.class_of(2, Gender::Male),
+        classes.class_of(&shapes, 2, Gender::Male),
         Err(UnknownShape {
             shape: 2,
             shapes: 2
         })
     );
-    assert!(classes.refresh().is_some());
-    assert_eq!(classes.refresh(), None);
+    assert!(classes.refresh(&shapes).is_some());
+    assert_eq!(classes.refresh(&shapes), None);
 }

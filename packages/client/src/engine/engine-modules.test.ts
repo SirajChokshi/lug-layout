@@ -5,10 +5,15 @@ import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ENGINE_MODULES } from "../tokens.ts";
-import type { EngineModuleSources, IEngineModules } from "./engine-modules.ts";
+import {
+  EngineModuleUnreachable,
+  type EngineModuleSources,
+  type IEngineModules,
+} from "./engine-modules.ts";
 
 const HTTP_NOT_FOUND = 404;
 const HTTP_UNAVAILABLE = 503;
+const HTTP_SERVER_ERROR = 500;
 const ALL_WAITS_MS = 31_000;
 const SILENCE_LIMIT_MS = 55_000;
 const LAYOUT_URL = "https://app.test/assets/brick-layout-0123abcd.wasm";
@@ -128,6 +133,34 @@ describe("engine modules from the sources a composition root passes", () => {
 
     await expect(stalled).rejects.toThrow(`GET ${LAYOUT_URL} sent nothing for 55 s`);
   });
+
+  it.each([
+    ["a dropped connection", "network error", true],
+    ["a 503", HTTP_UNAVAILABLE, true],
+    ["a 500", HTTP_SERVER_ERROR, true],
+    ["55 s of silence", "silence", true],
+    ["a 404", HTTP_NOT_FOUND, false],
+  ] as const)(
+    "after %s outlasts the fetch's retries, calls the module unreachable, to wait for, only when it can come back",
+    async (_, answer, unreachable) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      answering([answer]);
+      const loading = engineModules({ layout: { url: LAYOUT_URL }, compiler: null }).module(
+        "layout",
+      );
+      const settled = loading.then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS + ALL_WAITS_MS);
+      const error = await settled;
+
+      expect({
+        failed: error instanceof Error,
+        unreachable: error instanceof EngineModuleUnreachable,
+      }).toEqual({ failed: true, unreachable });
+    },
+  );
 
   it("forgets a module that failed, so the next request downloads it afresh", async () => {
     const network = answering([HTTP_NOT_FOUND, await engineModuleBytes("layout")]);

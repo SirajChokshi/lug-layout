@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 10 },
+  "protocol": { "version": 13 },
   "frame": { "headerLengthBytes": 4 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
   "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn", "piece": "piece" },
@@ -15,7 +15,8 @@
     "sectionStarts": "faceSectionStarts",
     "sectionCodes": "faceSectionCodes",
     "sectionSizes": "faceSectionSizes",
-    "sectionLengths": "faceSectionLengths"
+    "sectionLengths": "faceSectionLengths",
+    "pieces": "facePieces"
   },
   "blob": {
     "instancePart": "instancePart",
@@ -28,6 +29,7 @@
     "visibleBits": "visibleBits",
     "footprint": "footprint",
     "flat": "flat",
+    "unenclosed": "unenclosed",
     "columnBottom": "columnBottom",
     "columnTop": "columnTop",
     "footingInstance": "footingInstance",

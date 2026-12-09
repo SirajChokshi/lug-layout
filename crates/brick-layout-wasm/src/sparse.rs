@@ -6,7 +6,7 @@ use brick_layout::stud_lattice::MateClasses;
 use brick_layout::PartKey;
 
 use crate::lattice::{BAD_POSE, BAD_STAGING};
-use crate::mate::{add_shapes, classes_of, partner};
+use crate::mate::{classes_of, partner};
 use crate::state::{part_key, State};
 
 pub const UNKNOWN_SPARSE: i32 = -50;
@@ -144,16 +144,6 @@ impl State {
         }
     }
 
-    pub fn sparse_shapes(&mut self, handle: u32, first: u32, count: usize) -> i32 {
-        let Some(words) = self.words.get(..count) else {
-            return BAD_STAGING;
-        };
-        match self.sparse.slot_mut(handle) {
-            None => UNKNOWN_SPARSE,
-            Some(slot) => add_shapes(&mut slot.classes, first, words, &mut self.out),
-        }
-    }
-
     pub fn sparse_reach(&self, handle: u32) -> i32 {
         self.sparse
             .finders
@@ -180,11 +170,12 @@ impl State {
         let faces = staged_connectors(staged)
             .iter()
             .map(|&[_, _, _, _, gender, _, _, shape]| (shape, gender));
-        let classes = match classes_of(&mut slot.classes, faces, &mut self.out) {
+        let shapes = self.shapes.all();
+        let classes = match classes_of(&mut slot.classes, shapes, faces, &mut self.out) {
             Ok(classes) => classes,
             Err(code) => return code,
         };
-        if let Some(table) = slot.classes.refresh() {
+        if let Some(table) = slot.classes.refresh(shapes) {
             slot.finder.set_classes(table);
         }
         let connectors = connectors_of(staged, &classes);

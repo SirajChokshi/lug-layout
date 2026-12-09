@@ -4,7 +4,7 @@ use brick_layout::stud_lattice::{
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{Axis, LatticePose, PartKey, PlacementId, Probes, QuarterTurn};
 
-use crate::mate::{add_shapes, classes_of, partner};
+use crate::mate::{classes_of, partner};
 use crate::state::{part_key, State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_FINDER: i32 = -20;
@@ -20,6 +20,7 @@ pub const NOT_IN_TILE: i32 = -29;
 pub const NOT_IN_CELL: i32 = -30;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
+pub const PLACED_ELSEWHERE: i32 = -34;
 pub const CLASS_OUT_OF_RANGE: i32 = -35;
 
 const CONNECTOR_WORDS: usize = 7;
@@ -87,6 +88,7 @@ fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     let (code, a, b) = match error {
         StudLatticeError::UnknownPart(part) => (UNKNOWN_PART, part.0 as u32, (part.0 >> 32) as u32),
         StudLatticeError::UnknownPlacement(placement) => (UNKNOWN_PLACEMENT, placement.0, 0),
+        StudLatticeError::PlacedElsewhere(placement) => (PLACED_ELSEWHERE, placement.0, 0),
         StudLatticeError::PlacedTwice(placement) => (PLACED_TWICE, placement.0, 0),
         StudLatticeError::ProvenanceOutOfRange(provenance) => {
             (PROVENANCE_OUT_OF_RANGE, u32::from(provenance), 0)
@@ -167,16 +169,6 @@ impl State {
         }
     }
 
-    pub fn lattice_shapes(&mut self, handle: u32, first: u32, count: usize) -> i32 {
-        let Some(words) = self.words.get(..count) else {
-            return BAD_STAGING;
-        };
-        match self.lattices.slot_mut(handle) {
-            None => UNKNOWN_FINDER,
-            Some(slot) => add_shapes(&mut slot.classes, first, words, &mut self.out),
-        }
-    }
-
     pub fn lattice_reach(&self, handle: u32) -> i32 {
         self.lattices
             .slot(handle)
@@ -202,11 +194,12 @@ impl State {
         let Some(slot) = self.lattices.slot_mut(handle) else {
             return UNKNOWN_FINDER;
         };
-        let classes = match classes_of(&mut slot.classes, faces_of(words), &mut self.out) {
+        let shapes = self.shapes.all();
+        let classes = match classes_of(&mut slot.classes, shapes, faces_of(words), &mut self.out) {
             Ok(classes) => classes,
             Err(code) => return code,
         };
-        if let Some(table) = slot.classes.refresh() {
+        if let Some(table) = slot.classes.refresh(shapes) {
             slot.finder.set_classes(table);
         }
         let facts = StudFacts {
@@ -262,10 +255,13 @@ impl State {
         }
     }
 
-    pub fn lattice_remove(&mut self, handle: u32, placement: u32) -> i32 {
+    pub fn lattice_remove(&mut self, handle: u32, placement: u32, at: Option<At>) -> i32 {
+        let Some(at) = at else {
+            return BAD_POSE;
+        };
         match self.lattices.finder_mut(handle) {
             None => UNKNOWN_FINDER,
-            Some(finder) => match finder.remove(PlacementId(placement)) {
+            Some(finder) => match finder.remove(PlacementId(placement), at.part, at.pose) {
                 Ok(()) => 0,
                 Err(error) => report(&mut self.out, error),
             },

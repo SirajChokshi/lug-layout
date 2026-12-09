@@ -78,6 +78,7 @@ export interface PlacementHost<Group> {
   mateCounts(report: MateReport, held: ModelConnectors): ReadonlyArray<HoverMateCount>;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
   refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   heldPoseWaits(): boolean;
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
@@ -229,6 +230,7 @@ export class PlacementQuery<Group> {
   private subject: PlacementSubject | null = null;
   private readonly window = new CursorPick();
   private readonly pick = new CursorPick();
+  private readonly chosen = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly choice = placementChoice();
   private readonly turnChoice = placementChoice();
   private readonly atPick = placementChoice();
@@ -348,19 +350,8 @@ export class PlacementQuery<Group> {
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
-    const { model, volumes, boxes, technic, studs } = subject.connected;
     return this.withoutWithheld(subject, () =>
-      this.search.begin(
-        model,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        this.pick,
-        RESTS_ON_TABLE_Y_PLATES,
-        null,
-        out,
-      ),
+      this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
     );
   }
 
@@ -516,17 +507,7 @@ export class PlacementQuery<Group> {
     const startedMs = performance.now();
     const moved = this.show(subject, stage, this.choice);
     if (moved && !moved.accepted && !this.shownShapesWait) {
-      const { model, volumes, boxes, technic, studs } = subject.connected;
-      this.search.check(
-        model,
-        volumes,
-        boxes,
-        technic,
-        studs,
-        this.pick,
-        RESTS_ON_TABLE_Y_PLATES,
-        this.atPick,
-      );
+      this.search.check(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, this.atPick);
       this.show(subject, stage, this.atPick);
     }
     if (this.shown) this.host.showGhost(this.shown.pose);
@@ -538,15 +519,26 @@ export class PlacementQuery<Group> {
     stage: HeldStage,
     choice: PlacementChoice,
   ): PlacementHover | null {
-    const chosen = { x: choice.x, z: choice.z, yPlates: choice.yPlates, rot: choice.rot };
-    const hit = choice.accepted ? null : this.host.refusalHit(choice.overlap);
+    const chosen = this.chosen;
+    chosen.x = choice.x;
+    chosen.z = choice.z;
+    chosen.yPlates = choice.yPlates;
+    chosen.rot = choice.rot;
+    const liftable = !choice.accepted && this.host.liftable(choice.overlap);
     const offer =
-      hit && stage !== "provisional"
+      liftable && stage !== "provisional"
         ? this.host.lift(placeable, connected, this.pick, chosen)
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const offered = offer && lifting ? offer.pose : chosen;
+    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap);
+    const shownPose = offer && lifting ? offer.pose : chosen;
+    const offered = {
+      x: shownPose.x,
+      z: shownPose.z,
+      yPlates: shownPose.yPlates,
+      rot: shownPose.rot,
+    };
     this.search.evaluate(connected.model, offered, this.mates);
     const offeredBlocked = choice.accepted ? this.host.heldPoseRefusal(placeable, offered) : null;
     const offeredWaits = offeredBlocked !== null && this.host.heldPoseWaits();

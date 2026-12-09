@@ -1,5 +1,4 @@
 import { STUD_LDU } from "@brr/math";
-import { connectorWords } from "../connector-words.ts";
 import type { LayoutKernel } from "../layout-kernel.ts";
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { AXIS_FREE, SOURCES, STATUSES, VECTOR_FLOATS } from "./connector-table.ts";
@@ -9,7 +8,6 @@ import type { MateReport } from "./mate-report.ts";
 import type { SnapMating } from "./mating.ts";
 import { NO_INSTANCE, type ModelConnectors } from "./model-connectors.ts";
 import type { ProposalProgress } from "./proposal-progress.ts";
-import type { SnapShapes } from "./snap-shapes.ts";
 
 const PROVENANCES = SOURCES.length * STATUSES.length;
 const CONNECTOR_WORDS = 7;
@@ -22,13 +20,6 @@ const ROW_PROVENANCE = 3;
 const ROW_OWNER = 4;
 const LEVEL_WORDS = 2;
 
-export function shapeWordsFrom(shapes: SnapShapes, first: number): Uint32Array<ArrayBuffer> {
-  const count = shapes.count - first;
-  const shape = Uint16Array.from({ length: count }, (_, k) => first + k);
-  const zero = new Int32Array(count * VECTOR_FLOATS);
-  return connectorWords({ count, shape, gender: zero, origin: zero, axis: zero }, shapes);
-}
-
 function provenanceOf(source: number, status: number): number {
   return SOURCES.indexOf(source) * STATUSES.length + status;
 }
@@ -40,7 +31,6 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   private readonly keys = new WeakMap<ModelConnectors, number>();
   private readonly released: FinalizationRegistry<number>;
   private nextKey = 1;
-  private sentShapes = 0;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
   private transientModel: ModelConnectors | null = null;
@@ -61,9 +51,9 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
     this.kernel.latticeInsert(this.finder, owner, this.keyOf(model), pose);
   }
 
-  remove(_model: ModelConnectors, pose: LatticePose, owner: number): void {
+  remove(model: ModelConnectors, pose: LatticePose, owner: number): void {
     checkPose(pose);
-    this.kernel.latticeRemove(this.finder, owner);
+    this.kernel.latticeRemove(this.finder, owner, this.keyOf(model), pose);
   }
 
   withdraw(model: ModelConnectors, pose: LatticePose, owner: number): void {
@@ -193,11 +183,7 @@ export class KernelLatticeStudFinder implements PlacementNamingFinder {
   }
 
   private load(model: ModelConnectors, key: number): void {
-    const shapes = this.mating.shapes;
-    if (shapes.count > this.sentShapes) {
-      const staged = shapeWordsFrom(shapes, this.sentShapes);
-      this.sentShapes = this.kernel.latticeShapes(this.finder, this.sentShapes, staged);
-    }
+    this.kernel.mirror(this.mating.shapes);
     const words = this.scratch(model.count * CONNECTOR_WORDS);
     for (let i = 0; i < model.count; i++) {
       const at = i * CONNECTOR_WORDS;

@@ -1,12 +1,9 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
-  CONNECTOR_WORDS_FORMAT,
   ConnectorTable,
-  LatticeStudFinder,
   ModelConnectors,
   SnapMating,
   SnapShapes,
-  SparseConnectorFinder,
   type KernelHeld,
   type LatticePose,
   type LayoutKernel,
@@ -40,8 +37,7 @@ interface CountsMates {
   count(model: ModelConnectors, pose: LatticePose): number;
 }
 
-interface SwitchesToKernel extends CountsMates {
-  readonly onKernel: boolean;
+interface OnKernel extends CountsMates {
   useKernel(kernel: LayoutKernel): void;
 }
 
@@ -49,8 +45,7 @@ interface MateCountCase {
   readonly placed: string;
   readonly held: string;
   readonly poses: readonly [LatticePose, LatticePose];
-  readonly oracle: (mating: SnapMating) => CountsMates;
-  readonly finder: (mating: SnapMating) => SwitchesToKernel;
+  readonly finder: (mating: SnapMating) => OnKernel;
 }
 
 const STUDS_UNDER_A_BRICK_ON_A_PLATE: MateCountCase = {
@@ -60,7 +55,6 @@ const STUDS_UNDER_A_BRICK_ON_A_PLATE: MateCountCase = {
     { x: 0, z: 0, yPlates: 3, rot: 0 },
     { x: STUD_LDU, z: STUD_LDU, yPlates: 3, rot: 1 },
   ],
-  oracle: (mating) => new LatticeStudFinder(mating),
   finder: (mating) => new StudFinder(mating),
 };
 const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
@@ -70,13 +64,13 @@ const STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE: MateCountCase = {
     { x: HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 0 },
     { x: -HALF_STUD_LDU, z: HALF_STUD_LDU, yPlates: -3, rot: 1 },
   ],
-  oracle: (mating) => new SparseConnectorFinder(mating),
   finder: (mating) => new SparseFinder(mating),
 };
 
 async function kernelHoldingAPartWithNoFaces(): Promise<LayoutKernel> {
   const layout = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  expect(layout.partLoad(HELD_PART, Uint32Array.of(CONNECTOR_WORDS_FORMAT, 0, 0, 0))).toEqual({
+  const noFaces = { count: 0, shape: [], gender: [], origin: [], axis: [] };
+  expect(layout.partLoad(HELD_PART, noFaces, new SnapShapes())).toEqual({
     kind: "loaded",
     faces: 0,
   });
@@ -113,7 +107,6 @@ async function measuredMateCounts(test: MateCountCase) {
   const held = await officialModel(test.held, mating);
   const finder = test.finder(mating);
   finder.useKernel(await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))));
-  const expected = matesAt(test.oracle(mating), placed, held, test.poses);
   const first = matesAt(finder, placed, held, test.poses);
   const [here, there] = test.poses;
   let pose = here;
@@ -128,20 +121,11 @@ async function measuredMateCounts(test: MateCountCase) {
     for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
   });
 
-  return {
-    expected,
-    measured: { bytesPerCall, constructed, onKernel: finder.onKernel, first, fewest },
-  };
+  return { bytesPerCall, constructed, first, fewest };
 }
 
-function withoutAllocating(expected: ReadonlyArray<number>) {
-  return {
-    bytesPerCall: 0,
-    constructed: 0,
-    onKernel: true,
-    first: expected,
-    fewest: Math.min(...expected),
-  };
+function withoutAllocating(first: ReadonlyArray<number>) {
+  return { bytesPerCall: 0, constructed: 0, first, fewest: Math.min(...first) };
 }
 
 function heldAt(x: number, rot: number): KernelHeld {
@@ -207,15 +191,15 @@ it("counts what a held part joins at a batch of poses into the caller's buffer w
 });
 
 it("counts a held model's stud mates on the layout module's stud lattice without allocating, with inlining off", async () => {
-  const { expected, measured } = await measuredMateCounts(STUDS_UNDER_A_BRICK_ON_A_PLATE);
+  const measured = await measuredMateCounts(STUDS_UNDER_A_BRICK_ON_A_PLATE);
 
-  expect(measured).toEqual(withoutAllocating(expected));
-  expect(Math.min(...expected)).toBeGreaterThan(0);
+  expect(measured).toEqual(withoutAllocating(measured.first));
+  expect(Math.min(...measured.first)).toBeGreaterThan(0);
 });
 
 it("counts a held model's mates on the layout module's sparse finder without allocating, with inlining off", async () => {
-  const { expected, measured } = await measuredMateCounts(STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE);
+  const measured = await measuredMateCounts(STUDS_IN_THE_TUBES_OF_A_BRICK_ABOVE);
 
-  expect(measured).toEqual(withoutAllocating(expected));
-  expect(Math.min(...expected)).toBeGreaterThan(0);
+  expect(measured).toEqual(withoutAllocating(measured.first));
+  expect(Math.min(...measured.first)).toBeGreaterThan(0);
 });

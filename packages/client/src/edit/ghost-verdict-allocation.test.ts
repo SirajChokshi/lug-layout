@@ -19,6 +19,7 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import { EDITOR, MODEL_IMPORTER, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const WALL = "my-long-wall.ldr";
@@ -105,6 +106,7 @@ async function startOnTheRealBackend() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

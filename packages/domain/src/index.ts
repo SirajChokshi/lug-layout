@@ -144,6 +144,8 @@ export {
   GEOMETRY_FIELDS,
   RunningGearPoser,
   VEHICLE_POSE_FLOATS,
+  VEHICLE_POSE_FRONT_BOGIE,
+  VEHICLE_POSE_REAR_BOGIE,
   packGeometry,
   packSpecOnlyGeometry,
   rigidLift,
@@ -158,7 +160,14 @@ export {
 export { pierCourses } from "./track/pier-courses.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
-export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
+export {
+  NO_EDGE,
+  NO_END,
+  NO_SWITCH,
+  TrackGraph,
+  type GraphMember,
+  type GraphMembers,
+} from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,
@@ -531,6 +540,9 @@ export { SnapMating } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
+  type ModelTrackPieces,
   offLatticeInstances,
   REGION_FLOATS,
   REGION_MAX_X,
@@ -569,7 +581,6 @@ export {
 } from "./connect/mate-report.ts";
 export type { MateFinder, PartNamingFinder, PlacementNamingFinder } from "./connect/mate-finder.ts";
 export { ProposalProgress } from "./connect/proposal-progress.ts";
-export { LatticeStudFinder } from "./connect/lattice-stud-finder.ts";
 export { KernelLatticeStudFinder } from "./connect/kernel-lattice-stud-finder.ts";
 export {
   KernelRestFaces,
@@ -588,6 +599,7 @@ export {
   LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   LayoutKernel,
+  layoutExportsFrom,
   type KernelBogie,
   type KernelClearance,
   type KernelGuide,
@@ -613,12 +625,25 @@ export {
   CONNECTOR_WORDS,
   VOLUME_CELL_WORDS,
   VOLUME_HIT_WORDS,
-  VOLUME_PAIR_WORDS,
+  VOLUME_ROW_FLOATS,
+  VOLUME_ROW_WORDS,
   NO_ANCHOR,
   NO_TARGET,
+  STAGED_FACE_WORDS,
+  STAGED_SECTION_FLOATS,
+  STAGED_SHAPE_WORDS,
+  stageFaces,
+  stageShapes,
+  stagedFaceCount,
+  stagedShapeCounts,
+  stagedShapeWords,
+  type FaceColumns,
+  type KernelShapes,
+  type StagedShapeCounts,
   type LayoutExportName,
   type LayoutExports,
   type KernelHeld,
+  type PartLoad,
   type LayoutPluginInfo,
   type SnapAim,
   type KernelCompletion,
@@ -626,8 +651,6 @@ export {
   type KernelProposals,
   type KernelRegion,
 } from "./layout-kernel.ts";
-export { CONNECTOR_WORDS_FORMAT, connectorWords, type FaceColumns } from "./connector-words.ts";
-export { SparseConnectorFinder } from "./connect/sparse-connector-finder.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
@@ -651,34 +674,23 @@ export { ConnectionSolver } from "./connect/connection-solver.ts";
 export { IntKeyMap, MISSING as INT_KEY_MISSING } from "./connect/int-key-map.ts";
 export {
   NO_TECHNIC_ITEM,
-  TECHNIC_WAIVER_INTS,
-  firstOtherAxis,
   hasTechnicHole,
   modelTechnic,
-  placeTechnicInto,
-  secondOtherAxis,
-  technicItemsOverlap,
-  technicScratch,
-  PosedTechnicBuffer,
   type PosedTechnic,
   type TechnicSet,
 } from "./technic-fit.ts";
 export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
-  VolumeIndex,
-  FootprintGrid,
   NearFootprints,
   CELL_BOX_INTS,
   HEIGHT_BOX_INTS,
   NO_OVERLAP,
   NO_PART_INSTANCE,
-  firstOverlapFrom,
   type CellParts,
   type CellVolumes,
   type OverlapHit,
   type OwnerFilter,
   type OwnerSkip,
-  type PairExcuse,
   type PartOverlaps,
   type PlacedPartIndex,
   type PlacedPartVisitor,

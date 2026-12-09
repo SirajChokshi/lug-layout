@@ -44,7 +44,7 @@ pnpm --filter @brr/catalog-api measure --sqlite <file>
 To search a locally built part bundle, serve its standard manifest under the input key, point the Worker at it, then measure an uncached miss, an edge hit and a 304 for each query:
 
 ```sh
-key=$(node tools/asset-pipeline/src/cli.ts manifest-file | sed -E 's/manifest\.(.*)\.json/\1/')
+key=$(node tools/asset-pipeline/src/input-key-cli.ts)
 mkdir -p /tmp/bundle/standard && cp tools/asset-pipeline/dist/bundle/standard/manifest.json /tmp/bundle/standard/manifest.$key.json
 python3 -m http.server 8790 --bind 127.0.0.1 --directory /tmp/bundle &
 pnpm --filter @brr/catalog-api dev --var PART_BUNDLE_BASE_URL:http://127.0.0.1:8790/

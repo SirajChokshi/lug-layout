@@ -11,14 +11,23 @@ import {
 import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
 import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
+import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
+import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
 import { builderName } from "./builder-name.ts";
-import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
+import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
 export interface ReasonContext {
   readonly held?: string;
 }
 
-type PhrasedCode = ReasonCode | CoreReasonCode | TrackReasonCode | RailReasonCode | RoadReasonCode;
+type PhrasedCode =
+  | ReasonCode
+  | CoreReasonCode
+  | TrackReasonCode
+  | RailReasonCode
+  | RoadReasonCode
+  | StudioReasonCode
+  | WorldFileReasonCode;
 type Phrase = string | ((reason: Reason, context: ReasonContext) => string);
 
 const SOMETHING = "something";
@@ -28,6 +37,11 @@ const REMEDY_LEAD = " · ";
 const QUARTER_TURN = 4;
 const HALF_TURN = 8;
 const THREE_QUARTER_TURN = 12;
+
+function notLdrawText(count: number | undefined): string {
+  if (count === undefined) return "it isn't an LDraw file";
+  return count === 1 ? "one of its lines isn't LDraw" : `${count} of its lines aren't LDraw`;
+}
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -152,41 +166,22 @@ function itOrNames(subjects: ReadonlyArray<Subject>): string {
   return subjects.length === 0 ? "it" : namesOf(subjects);
 }
 
-function inFile(phrase: (reason: Reason) => string): (reason: Reason) => string {
-  return (reason) => {
-    const files = reason.subjects.filter((subject) => subject.kind === SUBJECT.file);
-    if (files.length === 0) return phrase(reason);
-    const subjects = reason.subjects.filter((subject) => subject.kind !== SUBJECT.file);
-    return `${namesOf(files)}: ${phrase({ ...reason, subjects })}`;
-  };
-}
-
 const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.explained]: ({ detail }) => detail ?? "it was refused",
   [REASON.failed]: ({ detail }) => detail ?? "it failed",
-  [REASON.partNotInLibrary]: inFile(
-    ({ subjects }) => `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
-  ),
-  [REASON.partSubfileMissing]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
-  ),
-  [REASON.partUnofficial]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
-  ),
-  [REASON.partRefused]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
-  ),
-  [REASON.unknownColour]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
-  ),
+  [REASON.partNotInLibrary]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} not in the LDraw library`,
+  [REASON.partSubfileMissing]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
+  [REASON.partUnofficial]: ({ subjects }) =>
+    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+  [REASON.partRefused]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
+  [REASON.unknownColour]: ({ subjects }) =>
+    `${namesOf(subjects)} ${subjects.length === 1 ? "isn't an LDraw colour" : "aren't LDraw colours"}`,
   [REASON.partsUnloaded]: unloadedText,
-  [REASON.looseGeometry]: inFile(
-    ({ subjects }) => `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
-  ),
+  [REASON.looseGeometry]: ({ subjects }) =>
+    `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
@@ -255,31 +250,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noZoneDraft]: "no zone is being drawn",
   [REASON.holdingPiece]: "put the held piece down first: press Esc",
   [REASON.alreadyThere]: "the same part is already there",
-  [REASON.importRefused]: inFile(({ detail }) => detail ?? "it can't be imported"),
-  [REASON.partMeshUnloaded]: inFile(
-    ({ subjects }) => `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
-  ),
+  [REASON.importRefused]: ({ detail }) => detail ?? "it can't be imported",
+  [REASON.partMeshUnloaded]: ({ subjects }) =>
+    `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
     `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with World, Import .brr.zip`,
   [REASON.importRunning]: "an import is still running",
-  [REASON.replaceOtherAuthor]: inFile(
-    ({ subjects, detail }) =>
-      `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
-  ),
-  [REASON.replaceOtherName]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
-  ),
+  [REASON.replaceOtherAuthor]: ({ subjects, detail }) =>
+    `${namesOf(subjects)} on the table ${detail ? `is by ${detail}` : "states no author"}, not this file's author, so no replace was offered: select it and choose Replace with… to swap it`,
+  [REASON.replaceOtherName]: ({ subjects }) =>
+    `${namesOf(subjects)} on the table has another file name, so no replace was offered: select it and choose Replace with… to swap it`,
   [REASON.importCancelled]: ({ subjects }) =>
     subjects.length === 0
       ? "you cancelled the import"
       : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
-  [REASON.studioLineNotRead]: inFile(
-    ({ subjects }) =>
-      `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
-  ),
+  [REASON.studioLineNotRead]: ({ subjects }) =>
+    `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
@@ -315,11 +303,66 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
   [ROAD_REASON.overlap]: ({ count }) => `overlaps ${counted(count ?? 0, "stud", "studs")} of road`,
+  [REASON.studioLayout]: "a Studio file imports as one model",
+  [REASON.libraryUnanswered]: ({ subjects }) =>
+    `the part library didn't answer for ${sectionName(subjects[0])}`,
+  [REASON.libraryUnserved]: ({ subjects }) =>
+    `the part library didn't serve ${sectionName(subjects[0])}`,
+  [REASON.libraryBusy]: ({ subjects }) =>
+    `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.planClosed]: ({ subjects }) => {
+    const plan = subjects[0]?.name;
+    return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
+  },
+  [CORE_REASON.emptyFile]: "the file is empty",
+  [CORE_REASON.notLdraw]: ({ count }) => notLdrawText(count),
+  [CORE_REASON.damagedLines]: ({ count }) =>
+    count === 1
+      ? "one of its part lines is damaged, so it draws nothing"
+      : `${count ?? 0} of its part lines are damaged, so it draws nothing`,
+  [CORE_REASON.noParts]: "it has only comments, no parts",
+  [CORE_REASON.submodelLoop]: ({ subjects }) => loopText(subjects),
+  [CORE_REASON.submodelTooDeep]: ({ subjects, count }) =>
+    `its submodels nest more than ${count ?? 0} deep at ${sectionName(subjects[0])}`,
+  [CORE_REASON.offGrid]: ({ count }) =>
+    `its parts sit between studs, so it can't stand on the table's stud grid${unreadRecords(count)}`,
+  [CORE_REASON.bakeFailed]: ({ detail }) => `it couldn't be built: ${detail ?? "the bake failed"}`,
+  [CORE_REASON.nothingDrawn]: "nothing in it could be drawn",
+  [STUDIO_REASON.empty]: "the file is empty",
+  [STUDIO_REASON.incomplete]: "the file is incomplete or damaged",
+  [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
+  [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
+  [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
+  [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [WORLD_FILE_REASON.empty]: "the file is empty",
+  [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
+  [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
+  [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [REASON.unsavedEdits]: ({ subjects, detail }) =>
+    `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
+  [REASON.importsNotStored]: ({ detail }) =>
+    `its model files couldn't be stored on this device${detail === undefined ? "" : ` (${detail})`}, so it can't reopen with them after a reload`,
   [REASON.otherTabLetGo]: "the other tab let it go, so this tab can edit it now",
   [REASON.copyCleared]: ({ detail }) =>
     detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
+
+function sectionName(subject: Subject | undefined): string {
+  return subject?.name ?? subject?.id ?? SOMETHING;
+}
+
+function loopText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length <= 1) return `its submodel ${sectionName(subjects[0])} includes itself`;
+  const names = subjects.map(sectionName);
+  return `its submodels refer to each other in a loop: ${[...names, names[0]].join(" → ")}`;
+}
+
+function unreadRecords(count: number | undefined): string {
+  if (count === undefined || count === 0) return "";
+  return `; ${count === 1 ? "1 part's connector record" : `${count} parts' connector records`} couldn't be read`;
+}
 
 function turnText(turn: number | undefined): string {
   switch (turn) {
@@ -338,10 +381,28 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [CORE_REMEDY.copyAgain]: () => "download or copy it again",
+  [STUDIO_REMEDY.resave]: () =>
+    "open it in a current Studio, save it again, and import the new file",
+  [STUDIO_REMEDY.importAsLdraw]: () => "rename it to .ldr and import it again",
+  [REMEDY.exportAsLdraw]: () =>
+    "export it from Studio as LDraw (.mpd) to import its submodels as a layout",
+  [REMEDY.tryAgain]: () => "try again",
+  [REMEDY.retrySave]: () => "retry the save",
+  [REMEDY.exportWorld]: () => "export the world",
+  [REMEDY.discardUnsaved]: () => "discard the unsaved edits to go back to its last save",
+  [REMEDY.tryInAMinute]: () => "try again in a minute",
+  [REMEDY.reopenPlan]: () => "open it again",
+  [REMEDY.exportAnotherPlan]: () => "export another plan",
 };
 
 function isPhrased(code: string): code is PhrasedCode {
   return Object.hasOwn(PHRASES, code);
+}
+
+function listedRemedies(remedies: ReadonlyArray<string>): string {
+  if (remedies.length <= 2) return remedies.join(REMEDY_JOIN);
+  return `${remedies.slice(0, -1).join(", ")}${REMEDY_JOIN}${remedies.at(-1) ?? ""}`;
 }
 
 function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray<string> {
@@ -352,7 +413,59 @@ function remedyTexts(remedies: ReadonlyArray<Remedy> | undefined): ReadonlyArray
   });
 }
 
+const LEAD_KINDS: ReadonlySet<string> = new Set([SUBJECT.member, SUBJECT.layoutPiece]);
+
+function isLead(subject: Subject): boolean {
+  return LEAD_KINDS.has(subject.kind);
+}
+
+const MEMBER_LED_TEXT = new WeakMap<Reason, string>();
+
+function unled(reason: Reason, lead: Subject): Reason {
+  return { ...reason, subjects: reason.subjects.filter((subject) => subject !== lead) };
+}
+
+function memberLedText(reason: Reason, lead: Subject): string {
+  const known = MEMBER_LED_TEXT.get(reason);
+  if (known !== undefined) return known;
+  const held = builderName(lead.name ?? lead.id);
+  const text = `${held}: ${phrased(unled(reason, lead), { held })}`;
+  MEMBER_LED_TEXT.set(reason, text);
+  return text;
+}
+
 export function reasonText(reason: Reason, context: ReasonContext = {}): string {
+  const lead = reason.subjects.find(isLead);
+  if (lead === undefined) return phrased(reason, context);
+  if (lead.kind === SUBJECT.member) return memberLedText(reason, lead);
+  return `${lead.name ?? lead.id}: ${phrased(unled(reason, lead), context)}`;
+}
+
+const NAMES_ITS_FILE: ReadonlySet<string> = new Set([
+  REASON.alreadyImported,
+  REASON.numberedName,
+  REASON.notAModelFile,
+  REASON.worldFile,
+  REASON.importCancelled,
+]);
+
+function isFile(subject: Subject): boolean {
+  return subject.kind === SUBJECT.file;
+}
+
+function isNotFile(subject: Subject): boolean {
+  return subject.kind !== SUBJECT.file;
+}
+
+function phrased(reason: Reason, context: ReasonContext): string {
+  if (NAMES_ITS_FILE.has(reason.code) || !reason.subjects.some(isFile)) {
+    return textOf(reason, context);
+  }
+  const rest = { ...reason, subjects: reason.subjects.filter(isNotFile) };
+  return `${namesOf(reason.subjects.filter(isFile))}: ${textOf(rest, context)}`;
+}
+
+function textOf(reason: Reason, context: ReasonContext): string {
   const said = isPhrased(reason.code) ? PHRASES[reason.code] : null;
   const text =
     said === null
@@ -361,15 +474,11 @@ export function reasonText(reason: Reason, context: ReasonContext = {}): string 
         ? said
         : said(reason, context);
   const remedies = remedyTexts(reason.remedies);
-  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${remedies.join(REMEDY_JOIN)}`;
+  return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
+  if (reason.subjects.some(isLead)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-}
-
-export function subjectLine(subject: string, reason: Reason): string {
-  const held = builderName(subject);
-  return `${held}: ${reasonText(reason, { held })}`;
 }

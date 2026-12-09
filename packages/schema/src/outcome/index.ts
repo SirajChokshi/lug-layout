@@ -9,6 +9,7 @@ export type CodeText = `${string}:${string}`;
 
 export const PLACEMENT_SUBJECT = "core:placement";
 export const PART_SUBJECT = "core:part";
+export const SECTION_SUBJECT = "core:section";
 
 export const CORE_REASON = {
   collides: "core:collides",
@@ -16,12 +17,22 @@ export const CORE_REASON = {
   shapesPending: "core:shapes-pending",
   shapeMissing: "core:shape-missing",
   connectorsPending: "core:connectors-pending",
+  emptyFile: "core:empty-file",
+  notLdraw: "core:not-ldraw",
+  damagedLines: "core:damaged-lines",
+  noParts: "core:no-parts",
+  submodelLoop: "core:submodel-loop",
+  submodelTooDeep: "core:submodel-too-deep",
+  offGrid: "core:off-grid",
+  bakeFailed: "core:bake-failed",
+  nothingDrawn: "core:nothing-drawn",
 } as const;
 export type CoreReasonCode = (typeof CORE_REASON)[keyof typeof CORE_REASON];
 
 export const CORE_REMEDY = {
   turn: "core:turn",
   clear: "core:clear",
+  copyAgain: "core:copy-again",
 } as const;
 
 export const SIXTEENTHS_OF_A_TURN = 16;
@@ -49,6 +60,8 @@ const Count = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0xffff_f
 
 const Turn = v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(SIXTEENTHS_OF_A_TURN - 1));
 
+export const NO_REMEDIES = "lists no remedies; leave the list out when there are none";
+
 export const Remedy = v.strictObject({
   code: Code,
   subjects: v.array(Subject),
@@ -62,12 +75,7 @@ export const Reason = v.strictObject({
   at: v.optional(Place),
   count: v.optional(Count),
   detail: v.optional(v.string()),
-  remedies: v.optional(
-    v.pipe(
-      v.array(Remedy),
-      v.minLength(1, "lists no remedies; leave the list out when there are none"),
-    ),
-  ),
+  remedies: v.optional(v.pipe(v.array(Remedy), v.minLength(1, NO_REMEDIES))),
 });
 export type Reason = v.InferOutput<typeof Reason>;
 
@@ -196,4 +204,18 @@ export function unchangedOutcome(why: Reason): Outcome {
 
 export function reasonFor(code: CodeText, subjects: ReadonlyArray<Subject> = []): Reason {
   return { code, subjects: [...subjects] };
+}
+
+export class ReasonError extends Error {
+  readonly reason: Reason;
+
+  constructor(reason: Reason, message: string) {
+    super(message);
+    this.name = "ReasonError";
+    this.reason = reason;
+  }
+}
+
+export function reasonOfError(error: unknown): Reason | null {
+  return error instanceof ReasonError ? error.reason : null;
 }

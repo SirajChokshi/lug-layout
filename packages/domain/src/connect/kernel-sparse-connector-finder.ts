@@ -8,7 +8,6 @@ import {
   axisSign,
   oppositeAxis,
 } from "./connector-table.ts";
-import { shapeWordsFrom } from "./kernel-lattice-stud-finder.ts";
 import { checkPose } from "./lattice-frame.ts";
 import type { PartNamingFinder } from "./mate-finder.ts";
 import {
@@ -65,7 +64,6 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
     revision: 0,
   };
   private nextKey = 1;
-  private sentShapes = 0;
   private lastModel: ModelConnectors | null = null;
   private lastKey = 0;
   private transientModel: ModelConnectors | null = null;
@@ -286,11 +284,7 @@ export class KernelSparseConnectorFinder implements PartNamingFinder {
   }
 
   private load(model: ModelConnectors, key: number): void {
-    const shapes = this.mating.shapes;
-    if (shapes.count > this.sentShapes) {
-      const staged = shapeWordsFrom(shapes, this.sentShapes);
-      this.sentShapes = this.kernel.sparseShapes(this.finder, this.sentShapes, staged);
-    }
+    this.kernel.mirror(this.mating.shapes);
     const instances = model.instanceStart.length - 1;
     const words = this.scratch(model.count * CONNECTOR_WORDS + instances + 1);
     for (let i = 0; i < model.count; i++) {

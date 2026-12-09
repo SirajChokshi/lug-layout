@@ -1,18 +1,17 @@
 import {
   CandidatePoses,
   ConnectionSolver,
-  LatticeStudFinder,
+  KernelLatticeStudFinder,
+  KernelSparseConnectorFinder,
   MateReport,
-  SparseConnectorFinder,
   TrackEndFinder,
   type ModelConnectors,
 } from "@brr/domain";
 import { expect, it } from "vitest";
 import { solverFinders } from "../connect/finders.ts";
-import { TsBodyIndex } from "../connect/body-index.ts";
+import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
-import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { HolePins } from "./hole-pins.ts";
@@ -148,11 +147,10 @@ function keptSearchOf(editor: Editor): PlacementSearch {
   return search;
 }
 
-function unstartedHolesOf(editor: Editor): HolePins {
+async function startedHolesOf(editor: Editor): Promise<HolePins> {
   const kept = keptSearchOf(editor)["holes"];
   if (!(kept instanceof HolePins)) throw new Error("the hole world is another class");
-  if (kept["kernel"] !== null) throw new Error("the editor's hole world has started");
-  return new HolePins(
+  const holes = new HolePins(
     kept["session"],
     kept["catalog"],
     kept["loader"],
@@ -160,25 +158,32 @@ function unstartedHolesOf(editor: Editor): HolePins {
     kept["shapes"],
     kept["kernels"],
   );
+  await holes.start();
+  return holes;
 }
 
-function freshSearchOf(editor: Editor): PlacementSearch {
+async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
   const mating = keptSearchOf(editor)["mating"];
   const network = editor["trackNetwork"];
+  const kernel = editor["layoutKernel"].kernel;
+  if (kernel === null) throw new Error("the editor started without its layout module");
   const solver = new ConnectionSolver(
     solverFinders(
-      new LatticeStudFinder(mating),
-      new SparseConnectorFinder(mating),
+      new KernelLatticeStudFinder(kernel, mating),
+      new KernelSparseConnectorFinder(kernel, mating),
       new TrackEndFinder(network),
     ),
   );
+  const bodies = new BodyIndex(mating);
+  bodies.useKernel(kernel);
+  const rests = new RestFaces();
+  rests.useKernel(kernel);
   const fresh = new PlacementSearch(
     solver,
     mating,
-    new StudClearance(mating),
-    unstartedHolesOf(editor),
-    new TsBodyIndex(),
-    new RestFaces(),
+    await startedHolesOf(editor),
+    bodies,
+    rests,
     network,
   );
   const placed = [...editor["placed"].models()].flatMap((model) => {
@@ -186,21 +191,10 @@ function freshSearchOf(editor: Editor): PlacementSearch {
     return id === undefined ? [] : [{ id, model }];
   });
   for (const { id, model } of placed.toSorted((a, b) => a.id - b.id)) {
-    const {
-      model: connectors,
-      volumes,
-      boxes,
-      technic,
-      studs,
-    } = editor["connectedOf"](model.placeable);
     const { x, z, yPlates, rot } = model.handle;
     fresh.add(
       id,
-      connectors,
-      volumes,
-      boxes,
-      technic,
-      studs,
+      editor["connectedOf"](model.placeable),
       { x, z, yPlates, rot },
       model.placeable.id,
     );
@@ -275,7 +269,7 @@ function answersOf(
   });
 }
 
-function divergence(editor: Editor): ReadonlyArray<string> {
+async function divergence(editor: Editor): Promise<ReadonlyArray<string>> {
   const placed = [...editor["placed"].models()]
     .flatMap((model) => {
       const id = editor["searchIds"].get(model.id);
@@ -291,7 +285,7 @@ function divergence(editor: Editor): ReadonlyArray<string> {
     })
     .toSorted((a, b) => a.id - b.id);
   const kept = answersOf(keptSearchOf(editor), placed);
-  const fresh = answersOf(freshSearchOf(editor), placed);
+  const fresh = answersOf(await freshSearchOf(editor), placed);
   return kept.flatMap((answer, k) =>
     answer === fresh[k] ? [] : [`${answer}\n  fresh: ${fresh[k]}`],
   );
@@ -320,20 +314,20 @@ it(
     await placeAt(editor, backend, brick, brickAt.x, brickAt.z);
     await placeAt(editor, backend, jumper, jumperAt.x, jumperAt.z);
     const divergences: string[] = [];
-    const check = (step: string): void => {
-      for (const found of divergence(editor)) divergences.push(`${step}: ${found}`);
+    const check = async (step: string): Promise<void> => {
+      for (const found of await divergence(editor)) divergences.push(`${step}: ${found}`);
     };
-    check("placed");
+    await check("placed");
 
     selectEverything(editor);
     editor.rotate(tick());
-    check("turned once");
+    await check("turned once");
     selectEverything(editor);
     editor.rotate(tick());
-    check("turned twice");
+    await check("turned twice");
     selectEverything(editor);
     editor.moveSelectionBy(STUD_LDU, 0, tick());
-    check("nudged");
+    await check("nudged");
     selectEverything(editor);
     const grab = { x: centreOf(4).x + STUD_LDU, z: centreOf(4).z };
     backend.aim(grab.x, grab.z);
@@ -341,26 +335,26 @@ it(
     backend.aim(grab.x + 2 * STUD_LDU, grab.z + STUD_LDU);
     editor.selectDragMove(0, 0);
     editor.selectDragEnd(0, 0, tick());
-    check("dragged");
+    await check("dragged");
 
     const module = await importUsersBricks(editor, "my-module.ldr", myModule());
     await placeAt(editor, backend, module, MODULE_SITE.x, MODULE_SITE.z);
-    check("module placed");
+    await check("module placed");
     const placedCount = editor.snapshot().placements;
 
     for (let turn = 0; turn < 3; turn++) {
       selectEverything(editor);
       editor.rotate(tick());
-      check(`turned with the module ${turn + 1}`);
+      await check(`turned with the module ${turn + 1}`);
     }
     selectEverything(editor);
     editor.deleteSelection(tick());
-    check("deleted");
+    await check("deleted");
     editor.undo(tick());
-    check("undone");
+    await check("undone");
     editor.undo(tick());
     editor.undo(tick());
-    check("undone twice more");
+    await check("undone twice more");
 
     expect({ placements: placedCount, divergences }).toEqual({
       placements: BASES + 3,

@@ -1,10 +1,10 @@
-import { LAYOUT_PROTOCOL, LayoutKernel } from "@brr/domain";
+import { LAYOUT_PROTOCOL, LayoutKernel, SnapShapes } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import type { EngineModuleSources } from "../engine/engine-modules.ts";
-import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import { EngineModuleUnreachable, type EngineModuleSources } from "../engine/engine-modules.ts";
+import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
 import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const NO_SUCH_SPARSE_FINDER = 99;
@@ -15,21 +15,15 @@ const ORIGIN = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const REST_PART = 5;
 const PAST_REACH_LDU = 2 ** 30;
 const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
-const RECORD_FORMAT = 1;
-const ONE_FACE_ONE_SECTION_NO_GROUPS = [RECORD_FORMAT, 1, 1, 0];
-const FACE_OF_FIRST_SECTION = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+const NO_FACES = { count: 0, shape: [], gender: [], origin: [], axis: [] };
 const ROUND = 0;
 const PIN_RADIUS_LDU = 6;
 const PIN_LENGTH_LDU = 20;
 
-function oneRoundShape(): Uint32Array {
-  const section = new Float64Array([PIN_RADIUS_LDU, PIN_LENGTH_LDU]);
-  return Uint32Array.of(
-    ...ONE_FACE_ONE_SECTION_NO_GROUPS,
-    ...FACE_OF_FIRST_SECTION,
-    ROUND,
-    ...new Uint32Array(section.buffer),
-  );
+function oneRoundShape(): SnapShapes {
+  const shapes = new SnapShapes();
+  shapes.intern(0, false, [ROUND], [PIN_RADIUS_LDU], [PIN_LENGTH_LDU]);
+  return shapes;
 }
 
 function twoConnectorsStarting(starts: readonly number[]): Uint32Array {
@@ -55,26 +49,21 @@ function installer(engine?: EngineModuleSources) {
 }
 
 describe("the brick-layout module through its driver", () => {
-  it("lists the plugins the module registers and answers a load for any other id as unknown", async () => {
+  it("lists the plugins the module registers", async () => {
     const layout = await kernel();
     expect(layout.plugins).toEqual([
       { id: "pins", format: 1 },
       { id: "track", format: 1 },
     ]);
-    expect(layout.pluginLoad("tracks", 2 ** 40 + 7, Uint32Array.of(1, 2, 3), 1)).toEqual({
-      kind: "unknown",
-    });
-    expect(layout.pluginLoad("pins-2", 1, new Uint32Array(0), 1)).toEqual({ kind: "unknown" });
-    expect(layout.pluginUnload("tracks", 0)).toBe(false);
   });
 
-  it("refuses an id PluginId can't register, and a part key past 2^53 - 1, before the module sees them", async () => {
+  it("refuses a part key past 2^53 - 1 before the module sees it", async () => {
     const layout = await kernel();
-    for (const id of ["Pins", "1pins", "-pins", "", "p".repeat(33), "pins_2"]) {
-      expect(() => layout.pluginLoad(id, 1, new Uint32Array(0), 1)).toThrow(RangeError);
-    }
-    expect(() => layout.pluginLoad("pins", 2 ** 53, new Uint32Array(0), 1)).toThrow(RangeError);
-    expect(() => layout.pluginUnload("pins", -1)).toThrow(RangeError);
+    const shapes = new SnapShapes();
+    expect(() => layout.partLoad(2 ** 53, NO_FACES, shapes)).toThrow(RangeError);
+    expect(() => layout.partLoad(-1, NO_FACES, shapes)).toThrow(RangeError);
+    expect(() => layout.partUnload(-1)).toThrow(RangeError);
+    expect(layout.partLoad(2 ** 53 - 1, NO_FACES, shapes)).toEqual({ kind: "loaded", faces: 0 });
   });
 
   it("names a volume world it has dropped or never made, rather than a stud lattice status", async () => {
@@ -119,7 +108,7 @@ describe("the brick-layout module through its driver", () => {
   it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
     const layout = await kernel();
     const finder = layout.sparseNew();
-    layout.sparseShapes(finder, 0, oneRoundShape());
+    layout.mirror(oneRoundShape());
     const load = (starts: readonly number[]) => () =>
       layout.sparseLoad(
         finder,
@@ -164,5 +153,30 @@ describe("the brick-layout module through its driver", () => {
       ],
     });
     expect(await installer().install()).toEqual({ state: "absent" });
+  });
+
+  it("loads the module again on the next install after a load that couldn't reach it, and keeps it once loaded", async () => {
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    const loaded = await kernel();
+    let loads = 0;
+    container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({
+      load: async () => {
+        loads++;
+        if (loads === 1) {
+          throw new EngineModuleUnreachable("layout", "/assets/brick-layout.wasm", "offline");
+        }
+        return loaded;
+      },
+    });
+    const engine = container.get(LAYOUT_KERNEL_INSTALLER);
+    const states = [];
+    for (let attempt = 0; attempt < 3; attempt++) states.push((await engine.install()).state);
+
+    expect({ states, loads, kernel: engine.kernel === loaded }).toEqual({
+      states: ["unreachable", "loaded", "loaded"],
+      loads: 2,
+      kernel: true,
+    });
   });
 });

@@ -7,11 +7,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use brick_connect::{axial_offset, EngagedOffsets, FacePose, Mate};
-use brick_layout::connector_words::{decode, CONNECTOR_WORDS_FORMAT};
 use brick_layout::{
     Axis, Bridge, Completion, ConnectorId, Gender, HeldView, LayoutPlugin, Orientation, PartKey,
-    PlacedFace, PlacementId, PluginRefusal, Probes, Proposals, Region, ShapeId, UnmetJoin, Verdict,
-    WorldView,
+    PlacedFace, PlacementId, PluginRefusal, Probes, Proposals, RecordFace, Region, ShapeId,
+    UnmetJoin, Verdict, WorldView,
 };
 use brick_plugin::{Described, Descriptor, PluginId};
 use rustc_hash::FxHashMap;
@@ -24,7 +23,8 @@ use shapes::{Snap, Snaps};
 use shaft::{across, dimension, reach};
 
 pub const PINS: PluginId = PluginId::new("pins");
-pub const DESCRIPTOR: Descriptor = Descriptor::new(PINS, CONNECTOR_WORDS_FORMAT);
+pub const FORMAT: u32 = 1;
+pub const DESCRIPTOR: Descriptor = Descriptor::new(PINS, FORMAT);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
@@ -396,10 +396,9 @@ impl Described for Pins {
 }
 
 impl LayoutPlugin for Pins {
-    fn load(&mut self, part: PartKey, words: &[u32]) -> Result<(), PluginRefusal> {
-        let record = decode(words).map_err(|error| PluginRefusal(error.code()))?;
+    fn load(&mut self, part: PartKey, record: &[RecordFace]) -> Result<(), PluginRefusal> {
         let mut faces = Vec::with_capacity(record.len());
-        for face in &record {
+        for face in record {
             let snap = self.snaps.intern(&face.shape);
             faces.push(PinFace {
                 connector: face.connector,

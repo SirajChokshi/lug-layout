@@ -13,6 +13,7 @@ import {
   type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
+  type KeptAuthored,
   type CompilerBlobs,
   type CompilerConnectorInputs,
   type CompilerEnvelope,
@@ -31,6 +32,7 @@ import {
 import type { BlueBrickRead, BlueBrickRelayed, BlueBrickRelayQuery } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { ReasonError, type Reason } from "@brr/schema/outcome";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { CompilerReactor } from "./compiler-reactor.ts";
 
@@ -74,6 +76,8 @@ export interface ModelRead {
 
 export interface ModelBakeOptions {
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
   readonly recordedIdentification?: RecordedIdentification;
 }
 
@@ -135,6 +139,8 @@ export interface BakeInputs {
   readonly vehicles: CompilerVehicles | null;
   readonly keepParts?: boolean;
   readonly omrAuthoringIdentification?: boolean;
+  readonly authoredPoseParts?: ReadonlyArray<string>;
+  readonly keptAuthored?: KeptAuthored;
   readonly recordedIdentification?: RecordedIdentification;
   readonly glyph?: boolean;
   readonly seatOffset?: readonly [number, number];
@@ -161,6 +167,7 @@ export interface BakedModel {
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
   readonly latticeIssue: string | null;
+  readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
@@ -168,6 +175,7 @@ export interface BakedModel {
   readonly vehicleIssue: string | null;
   readonly glyph: Uint8Array | null;
   readonly glyphIssue: string | null;
+  readonly keptAuthored: KeptAuthored | null;
 }
 
 interface BakeFailure {
@@ -200,7 +208,7 @@ type Range = readonly [number, number];
 
 type Segments = Readonly<Record<string, Uint8Array>>;
 
-function valueBytes(values: Uint32Array | Int32Array | Float64Array): Uint8Array {
+function valueBytes(values: Uint16Array | Uint32Array | Int32Array | Float64Array): Uint8Array {
   return new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
 }
 
@@ -219,6 +227,7 @@ function faceSegments(faces: BakeFaces): Segments {
     [segment.sectionCodes]: faces.sectionCodes,
     [segment.sectionSizes]: valueBytes(faces.sectionSizes),
     [segment.sectionLengths]: valueBytes(faces.sectionLengths),
+    [segment.pieces]: valueBytes(faces.pieces),
   };
 }
 
@@ -265,7 +274,11 @@ function framed(reply: Uint8Array): Response {
 function answered(reply: Uint8Array): Response {
   const response = framed(reply);
   const error = decode(CompilerError, response.header);
-  if (error.ok) throw new Error(`brick-compile: ${error.value.message}`);
+  if (error.ok) {
+    const { message, reason } = error.value;
+    const text = `brick-compile: ${message}`;
+    throw reason === undefined ? new Error(text) : new ReasonError(reason, text);
+  }
   return response;
 }
 
@@ -373,7 +386,9 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             seatOffset: lattice.seatOffset ?? UNMOVED,
           },
     latticeIssue: header.latticeIssue ?? null,
+    latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
+    keptAuthored: header.keptAuthored ?? null,
     studCover: {
       studs: cover.studs,
       covered: cover.coveredStuds,
@@ -390,6 +405,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             restY: cells.bottomY,
             footprint: new Uint32Array(bytesOf(body, blobs, BLOB.footprint)),
             flat: new Uint32Array(bytesOf(body, blobs, BLOB.flat)),
+            unenclosed: new Uint32Array(bytesOf(body, blobs, BLOB.unenclosed)),
             columnBottom: new Int16Array(bytesOf(body, blobs, BLOB.columnBottom)),
             columnTop: new Int16Array(bytesOf(body, blobs, BLOB.columnTop)),
             footing: {
@@ -517,6 +533,8 @@ export class BrickCompiler {
       {
         op: "readModel",
         omrAuthoringIdentification: options.omrAuthoringIdentification ?? false,
+        authoredPoseParts: options.authoredPoseParts ?? [],
+        ...(options.keptAuthored === undefined ? {} : { keptAuthored: options.keptAuthored }),
         ...(options.recordedIdentification === undefined
           ? {}
           : { recordedIdentification: options.recordedIdentification }),

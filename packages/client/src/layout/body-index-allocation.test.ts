@@ -3,16 +3,10 @@ import { NO_OVERLAP, type CellVolumes, type LatticePose, type OverlapHit } from 
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
-import {
-  TsBodyIndex,
-  type BodyExemptions,
-  type HeldCells,
-  type IBodyIndex,
-  type ZoneCovers,
-} from "../connect/body-index.ts";
-import { KernelBodyIndex } from "../connect/kernel-body-index.ts";
+import type { HeldCells, IBodyIndex } from "../connect/body-index.ts";
+import { KernelBodyIndex } from "./kernel-body-index.ts";
 import { PosedCells } from "../connect/posed-cells.ts";
-import { cellVolumes } from "./boxed-volumes.test-support.ts";
+import { BARE_MATING, bareBody, cellVolumes } from "./boxed-volumes.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 const QUERY_WINDOWS = { windowCalls: 2_000, warmWindows: 2, windows: 12 };
@@ -40,32 +34,14 @@ function coveredOnOddColumns(cellX: number): boolean {
   return (cellX & 1) === 1;
 }
 
-class NoCovers implements ZoneCovers {
-  private readonly rects = new Int32Array(0);
-
-  covers(): boolean {
-    return false;
-  }
-
-  exempts(): boolean {
-    return false;
-  }
-
-  coverRects(): Int32Array {
-    return this.rects;
-  }
-
-  defer(): void {}
-}
-
 function heldAtOrigin(local: CellVolumes): HeldCells {
   return { local, pose: ORIGIN, posed: new PosedCells(0).place(local, ORIGIN) };
 }
 
 function standingQueries(index: IBodyIndex) {
   const { brick, plate } = brickOnAHalfPlate();
-  index.add(STANDING, brick, ORIGIN);
-  index.add(BENEATH, plate, ORIGIN);
+  index.add(STANDING, bareBody(brick), ORIGIN, "brick");
+  index.add(BENEATH, bareBody(plate), ORIGIN, "plate");
   const held = heldAtOrigin(brick);
   let queries = 0;
   let stood = 0;
@@ -78,14 +54,12 @@ function standingQueries(index: IBodyIndex) {
 
 function overlapQueries(index: IBodyIndex) {
   const { brick } = brickOnAHalfPlate();
-  index.add(WITHHELD, brick, ORIGIN);
-  index.add(OVERLAPPED, brick, ORIGIN);
+  index.add(WITHHELD, bareBody(brick), ORIGIN, "brick");
+  index.add(OVERLAPPED, bareBody(brick), ORIGIN, "brick");
+  index.withhold(new Set([WITHHELD]));
   const held = heldAtOrigin(brick);
-  const exempt: BodyExemptions = {
-    moving: STANDING,
-    withheld: new Set([WITHHELD]),
-    zones: new NoCovers(),
-  };
+  const cellX = held.posed.cellX[FIRST_CELL] ?? 0;
+  const cellZ = held.posed.cellZ[FIRST_CELL] ?? 0;
   const hints = Int32Array.of(NO_OVERLAP, FIRST_CELL);
   const hit: OverlapHit = {
     owner: 0,
@@ -103,11 +77,11 @@ function overlapQueries(index: IBodyIndex) {
   let fromHints = 0;
   const windows = allocationWindows(() => {
     queries++;
-    if (index.firstOverlapFrom(held, exempt, hit) !== NO_OVERLAP && hit.owner === OVERLAPPED) {
-      fromCells++;
+    if (index.firstOverlapAt(held, cellX, cellZ, FIRST_CELL, STANDING, hit)) {
+      if (hit.owner === OVERLAPPED) fromCells++;
     }
     if (
-      index.firstOverlapAtHints(held, hints, exempt, hit) === FIRST_CELL &&
+      index.firstOverlapAtHints(held, hints, STANDING, hit) === FIRST_CELL &&
       hit.owner === OVERLAPPED
     ) {
       fromHints++;
@@ -120,20 +94,17 @@ function overlapQueries(index: IBodyIndex) {
   };
 }
 
-it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath, in the TypeScript volumes and the layout module alike", async () => {
+it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const quiet = Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET);
 
-  expect({
-    typescript: standingQueries(new TsBodyIndex()),
-    module: standingQueries(new KernelBodyIndex(kernel)),
-  }).toEqual({
-    typescript: { windows: quiet, stoodEveryQuery: true },
-    module: { windows: quiet, stoodEveryQuery: true },
+  expect(standingQueries(new KernelBodyIndex(kernel, BARE_MATING))).toEqual({
+    windows: quiet,
+    stoodEveryQuery: true,
   });
 });
 
-it("finds what blocks a held brick, from its own cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm, in the TypeScript volumes and the layout module alike", async () => {
+it("finds what blocks a held brick, at one of its cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const quietAndBlocked = {
     windows: Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET),
@@ -141,8 +112,5 @@ it("finds what blocks a held brick, from its own cells and from a remembered hin
     blockedFromHintsEveryQuery: true,
   };
 
-  expect({
-    typescript: overlapQueries(new TsBodyIndex()),
-    module: overlapQueries(new KernelBodyIndex(kernel)),
-  }).toEqual({ typescript: quietAndBlocked, module: quietAndBlocked });
+  expect(overlapQueries(new KernelBodyIndex(kernel, BARE_MATING))).toEqual(quietAndBlocked);
 });

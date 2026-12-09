@@ -84,7 +84,6 @@ struct Engaged {
 
 #[derive(Default)]
 pub struct MateClasses {
-    shapes: Vec<SnapShape>,
     members: Vec<(u32, Gender)>,
     ids: FxHashMap<(u32, Gender), u32>,
     partners: Vec<Vec<Engaged>>,
@@ -93,20 +92,16 @@ pub struct MateClasses {
 }
 
 impl MateClasses {
-    pub fn add_shape(&mut self, shape: SnapShape) -> u32 {
-        self.shapes.push(shape);
-        (self.shapes.len() - 1) as u32
-    }
-
-    pub fn shapes(&self) -> usize {
-        self.shapes.len()
-    }
-
-    pub fn class_of(&mut self, shape: u32, gender: Gender) -> Result<u32, UnknownShape> {
-        if shape as usize >= self.shapes.len() {
+    pub fn class_of(
+        &mut self,
+        shapes: &[SnapShape],
+        shape: u32,
+        gender: Gender,
+    ) -> Result<u32, UnknownShape> {
+        if shape as usize >= shapes.len() {
             return Err(UnknownShape {
                 shape,
-                shapes: self.shapes.len() as u32,
+                shapes: shapes.len() as u32,
             });
         }
         let next = self.members.len() as u32;
@@ -125,7 +120,7 @@ impl MateClasses {
         self.reach
     }
 
-    pub fn refresh(&mut self) -> Option<MateClassTable> {
+    pub fn refresh(&mut self, shapes: &[SnapShape]) -> Option<MateClassTable> {
         let built = self.partners.len();
         if built == self.members.len() {
             return None;
@@ -134,7 +129,7 @@ impl MateClasses {
             self.partners.push(Vec::new());
             for other in 0..own {
                 let start = self.ranges.len() as u32;
-                self.engage(own, other);
+                self.engage(shapes, own, other);
                 let ranges = (start, self.ranges.len() as u32);
                 if ranges.0 == ranges.1 {
                     continue;
@@ -152,13 +147,13 @@ impl MateClasses {
         Some(self.flattened())
     }
 
-    fn engage(&mut self, own: usize, other: usize) {
+    fn engage(&mut self, shapes: &[SnapShape], own: usize, other: usize) {
         let (male, female) = match (self.members[own], self.members[other]) {
             ((male, Gender::Male), (female, Gender::Female))
             | ((female, Gender::Female), (male, Gender::Male)) => (male, female),
             _ => return,
         };
-        let shape = |at: u32| &self.shapes[at as usize];
+        let shape = |at: u32| &shapes[at as usize];
         let offsets = Mate::new(shape(male), shape(female)).offsets();
         self.ranges.extend_from_slice(offsets.ranges());
     }
@@ -193,6 +188,7 @@ impl MateClasses {
 pub(crate) fn round_table(members: &[(u8, f64, Gender)]) -> MateClassTable {
     use brick_connect::{FaceSection, ROUND};
     const PIN_SIZE: f64 = 6.0;
+    let mut shapes = Vec::new();
     let mut classes = MateClasses::default();
     for &(caps, length, gender) in members {
         let section = FaceSection {
@@ -200,9 +196,11 @@ pub(crate) fn round_table(members: &[(u8, f64, Gender)]) -> MateClassTable {
             size: PIN_SIZE,
             length,
         };
-        let shape = SnapShape::new(caps, false, None, &[section]).expect("a round section reads");
-        let added = classes.add_shape(shape);
-        classes.class_of(added, gender).expect("a staged shape");
+        shapes.push(SnapShape::new(caps, false, None, &[section]).expect("a round section reads"));
+        let added = shapes.len() as u32 - 1;
+        classes
+            .class_of(&shapes, added, gender)
+            .expect("a staged shape");
     }
-    classes.refresh().unwrap_or_default()
+    classes.refresh(&shapes).unwrap_or_default()
 }

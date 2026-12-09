@@ -1,4 +1,4 @@
-import { FootprintGrid, type CellParts, type CellVolumes, type LatticePose } from "@brr/domain";
+import type { CellParts, CellVolumes, LatticePose } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 
 const HALF_STUD_LDU = STUD_LDU / 2;
@@ -10,33 +10,6 @@ const NO_CELL_PARTS: CellParts = {
   cellBox: new Int16Array(0),
   heightBox: new Int32Array(0),
 };
-
-export class CellBounds {
-  cellX0 = 0;
-  cellZ0 = 0;
-  width = 0;
-  depth = 0;
-
-  measure(world: CellVolumes): this {
-    let x0 = 0;
-    let z0 = 0;
-    let x1 = -1;
-    let z1 = -1;
-    for (let c = 0; c < world.count; c++) {
-      const x = world.cellX[c] ?? 0;
-      const z = world.cellZ[c] ?? 0;
-      if (c === 0 || x < x0) x0 = x;
-      if (c === 0 || z < z0) z0 = z;
-      if (c === 0 || x > x1) x1 = x;
-      if (c === 0 || z > z1) z1 = z;
-    }
-    this.cellX0 = x0;
-    this.cellZ0 = z0;
-    this.width = x1 - x0 + 1;
-    this.depth = z1 - z0 + 1;
-    return this;
-  }
-}
 
 export class PosedCells implements CellVolumes {
   count = 0;
@@ -112,49 +85,4 @@ export function posedCellZ(cellX: number, cellZ: number, pose: LatticePose): num
   const cx = cellX * STUD_LDU + HALF_STUD_LDU;
   const cz = cellZ * STUD_LDU + HALF_STUD_LDU;
   return Math.floor((-rot90Sin(rot) * cx + rot90Cos(rot) * cz + pose.z) / STUD_LDU);
-}
-
-export class TurnedGrids<Key extends object> {
-  private readonly grids = new Map<Key, Array<FootprintGrid | undefined>>();
-  private readonly uses = new Map<FootprintGrid, number>();
-
-  take(key: Key, rot: number, world: CellVolumes, bounds: CellBounds, yLdu: number): FootprintGrid {
-    const turn = isRot90(rot) ? rot : 0;
-    let byTurn = this.grids.get(key);
-    if (!byTurn) {
-      byTurn = Array.from<FootprintGrid | undefined>({ length: TURNS });
-      this.grids.set(key, byTurn);
-    }
-    const { cellX0, cellZ0, width, depth } = bounds;
-    let grid = byTurn[turn];
-    if (!grid) {
-      grid = FootprintGrid.of(world, cellX0, cellZ0, width, depth, yLdu);
-      byTurn[turn] = grid;
-    } else if (grid.width !== width || grid.depth !== depth) {
-      throw new RangeError(`a placed footprint changed shape under translation`);
-    }
-    this.uses.set(grid, (this.uses.get(grid) ?? 0) + 1);
-    return grid;
-  }
-
-  release(key: Key, rot: number, grid: FootprintGrid): void {
-    const uses = (this.uses.get(grid) ?? 0) - 1;
-    if (uses > 0) {
-      this.uses.set(grid, uses);
-      return;
-    }
-    this.uses.delete(grid);
-    const byTurn = this.grids.get(key);
-    if (!byTurn) return;
-    byTurn[isRot90(rot) ? rot : 0] = undefined;
-    for (let turn = 0; turn < TURNS; turn++) {
-      if (byTurn[turn] !== undefined) return;
-    }
-    this.grids.delete(key);
-  }
-
-  clear(): void {
-    this.grids.clear();
-    this.uses.clear();
-  }
 }

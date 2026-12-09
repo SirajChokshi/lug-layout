@@ -1,21 +1,13 @@
-import { PLATE_LDU } from "@brr/math";
 import type { PartTechnic } from "@brr/schema/bundle";
-import type { LatticePose } from "./connect/candidate-poses.ts";
-import { turnCos, turnSin } from "./connect/lattice-frame.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, type PartInstances } from "./connect/submodel-frames.ts";
 
 const TECHNIC_HOLE = 1;
 const TECHNIC_SHAFT = 2;
 const TECHNIC_BOX_FLOATS = 6;
-export const TECHNIC_WAIVER_INTS = 5;
 export const NO_TECHNIC_ITEM = -1;
 const AXES = 3;
 const MATRIX_FLOATS = 12;
 const MATRIX_ROW = 4;
-const WAIVER_U = 1;
-const WAIVER_V = 2;
-const WAIVER_FROM = 3;
-const WAIVER_TO = 4;
 
 export interface TechnicSet {
   readonly count: number;
@@ -49,11 +41,11 @@ export interface TechnicColumns extends PosedTechnic {
   readonly radiusStart: Int32Array;
 }
 
-export function firstOtherAxis(axis: number): number {
+function firstOtherAxis(axis: number): number {
   return axis === 0 ? 1 : 0;
 }
 
-export function secondOtherAxis(axis: number): number {
+function secondOtherAxis(axis: number): number {
   return axis === 2 ? 1 : 2;
 }
 
@@ -65,21 +57,6 @@ function identified(value: number): number {
 class SignedPermutation {
   private readonly linear = new Int8Array(AXES * AXES);
   private readonly offset = new Int32Array(AXES);
-
-  quarterTurn(pose: LatticePose): this {
-    const cos = turnCos(pose.rot);
-    const sin = turnSin(pose.rot);
-    this.linear.fill(0);
-    this.linear[0] = cos;
-    this.linear[2] = sin;
-    this.linear[4] = 1;
-    this.linear[6] = -sin;
-    this.linear[8] = cos;
-    this.offset[0] = pose.x;
-    this.offset[1] = pose.yPlates * PLATE_LDU;
-    this.offset[2] = pose.z;
-    return this;
-  }
 
   identify(matrices: ArrayLike<number>, instance: number): boolean {
     const o = instance * MATRIX_FLOATS;
@@ -99,18 +76,6 @@ class SignedPermutation {
       if (this.imageOf(axis) < 0) return false;
     }
     return true;
-  }
-
-  turnBox(from: ArrayLike<number>, at: number, out: Float64Array): void {
-    for (let row = 0; row < AXES; row++) {
-      const axis = this.sourceOf(row);
-      const sign = this.linear[row * AXES + axis] ?? 0;
-      const lo = from[at + axis] ?? 0;
-      const hi = from[at + AXES + axis] ?? 0;
-      const shift = this.offset[row] ?? 0;
-      out[at + row] = (sign > 0 ? lo : -hi) + shift;
-      out[at + AXES + row] = (sign > 0 ? hi : -lo) + shift;
-    }
   }
 
   turnFeature(from: TechnicSet, f: number, out: PosedTechnic): void {
@@ -257,213 +222,9 @@ export function modelTechnic(
   return set;
 }
 
-export function technicScratch(local: TechnicSet): PosedTechnic {
-  return {
-    count: local.count,
-    itemOfInstance: local.itemOfInstance,
-    kind: local.kind,
-    box: new Float64Array(local.box.length),
-    featureStart: local.featureStart,
-    axis: new Uint8Array(local.axis.length),
-    atU: new Int32Array(local.atU.length),
-    atV: new Int32Array(local.atV.length),
-    from: new Int32Array(local.from.length),
-    bins: local.bins,
-    radiusStart: local.radiusStart,
-    radii: new Int32Array(local.radii.length),
-  };
-}
-
-const placement = new SignedPermutation();
-
-export function placeTechnicInto(local: TechnicSet, pose: LatticePose, out: PosedTechnic): void {
-  const turn = placement.quarterTurn(pose);
-  for (let i = 0; i < local.count; i++) turn.turnBox(local.box, i * TECHNIC_BOX_FLOATS, out.box);
-  for (let f = 0; f < local.axis.length; f++) turn.turnFeature(local, f, out);
-}
-
-const NONE: ArrayLike<number> = new Int32Array(0);
-
-export class PosedTechnicBuffer implements PosedTechnic {
-  count = 0;
-  itemOfInstance = NONE;
-  kind = NONE;
-  featureStart = NONE;
-  bins = NONE;
-  radiusStart = NONE;
-  box = new Float64Array(0);
-  axis = new Uint8Array(0);
-  atU = new Int32Array(0);
-  atV = new Int32Array(0);
-  from = new Int32Array(0);
-  radii = new Int32Array(0);
-
-  placeItem(local: TechnicSet, item: number, pose: LatticePose): this {
-    this.reserve(local);
-    this.count = local.count;
-    this.itemOfInstance = local.itemOfInstance;
-    this.kind = local.kind;
-    this.featureStart = local.featureStart;
-    this.bins = local.bins;
-    this.radiusStart = local.radiusStart;
-    const turn = placement.quarterTurn(pose);
-    turn.turnBox(local.box, item * TECHNIC_BOX_FLOATS, this.box);
-    const end = local.featureStart[item + 1] ?? 0;
-    for (let f = local.featureStart[item] ?? 0; f < end; f++) turn.turnFeature(local, f, this);
-    return this;
-  }
-
-  private reserve(local: TechnicSet): void {
-    if (this.box.length < local.box.length) this.box = new Float64Array(local.box.length);
-    if (this.axis.length < local.axis.length) {
-      this.axis = new Uint8Array(local.axis.length);
-      this.atU = new Int32Array(local.axis.length);
-      this.atV = new Int32Array(local.axis.length);
-      this.from = new Int32Array(local.axis.length);
-    }
-    if (this.radii.length < local.radii.length) this.radii = new Int32Array(local.radii.length);
-  }
-}
-
-function boxesOverlap(a: Float64Array, ao: number, b: Float64Array, bo: number): boolean {
-  for (let k = 0; k < AXES; k++) {
-    if ((a[ao + k] ?? 0) >= (b[bo + AXES + k] ?? 0)) return false;
-    if ((b[bo + k] ?? 0) >= (a[ao + AXES + k] ?? 0)) return false;
-  }
-  return true;
-}
-
-function sameLine(a: TechnicSet, fa: number, b: TechnicSet, fb: number): boolean {
-  return a.axis[fa] === b.axis[fb] && a.atU[fa] === b.atU[fb] && a.atV[fa] === b.atV[fb];
-}
-
-function onLine(waivers: Int32Array, w: number, hole: TechnicSet, h: number): boolean {
-  const o = w * TECHNIC_WAIVER_INTS;
-  return (
-    waivers[o] === hole.axis[h] &&
-    waivers[o + WAIVER_U] === hole.atU[h] &&
-    waivers[o + WAIVER_V] === hole.atV[h]
-  );
-}
-
-function firstOnLine(
-  waivers: Int32Array,
-  waiverCount: number,
-  hole: TechnicSet,
-  h: number,
-): number {
-  for (let w = 0; w < waiverCount; w++) if (onLine(waivers, w, hole, h)) return w;
-  return waiverCount;
-}
-
-function waived(
-  waivers: Int32Array,
-  first: number,
-  waiverCount: number,
-  hole: TechnicSet,
-  h: number,
-  t: number,
-): boolean {
-  for (let w = first; w < waiverCount; w++) {
-    const o = w * TECHNIC_WAIVER_INTS;
-    if (
-      (waivers[o + WAIVER_FROM] ?? 0) <= t &&
-      t < (waivers[o + WAIVER_TO] ?? 0) &&
-      onLine(waivers, w, hole, h)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function coveredByOneWaiver(
-  waivers: Int32Array,
-  first: number,
-  waiverCount: number,
-  hole: TechnicSet,
-  h: number,
-  lo: number,
-  hi: number,
-): boolean {
-  for (let w = first; w < waiverCount; w++) {
-    const o = w * TECHNIC_WAIVER_INTS;
-    if (
-      (waivers[o + WAIVER_FROM] ?? 0) <= lo &&
-      hi <= (waivers[o + WAIVER_TO] ?? 0) &&
-      onLine(waivers, w, hole, h)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function componentsFit(
-  shaft: TechnicSet,
-  si: number,
-  hole: TechnicSet,
-  h: number,
-  waivers: Int32Array,
-  waiverCount: number,
-): boolean {
-  const holeFrom = hole.from[h] ?? 0;
-  const holeTo = holeFrom + (hole.bins[h] ?? 0);
-  const holeRadii = hole.radiusStart[h] ?? 0;
-  const firstWaiver = firstOnLine(waivers, waiverCount, hole, h);
-  const end = shaft.featureStart[si + 1] ?? 0;
-  for (let c = shaft.featureStart[si] ?? 0; c < end; c++) {
-    const from = shaft.from[c] ?? 0;
-    const lo = Math.max(from, holeFrom);
-    const hi = Math.min(from + (shaft.bins[c] ?? 0), holeTo);
-    if (coveredByOneWaiver(waivers, firstWaiver, waiverCount, hole, h, lo, hi)) continue;
-    const radii = shaft.radiusStart[c] ?? 0;
-    for (let t = lo; t < hi; t++) {
-      const tooWide =
-        (shaft.radii[radii + t - from] ?? 0) > (hole.radii[holeRadii + t - holeFrom] ?? 0);
-      if (tooWide && !waived(waivers, firstWaiver, waiverCount, hole, h, t)) return false;
-    }
-  }
-  return true;
-}
-
-function shaftFits(
-  shaft: TechnicSet,
-  si: number,
-  hole: TechnicSet,
-  hi: number,
-  waivers: Int32Array,
-  waiverCount: number,
-): boolean {
-  const line = shaft.featureStart[si] ?? 0;
-  const end = hole.featureStart[hi + 1] ?? 0;
-  for (let h = hole.featureStart[hi] ?? 0; h < end; h++) {
-    if (sameLine(shaft, line, hole, h) && componentsFit(shaft, si, hole, h, waivers, waiverCount)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function hasTechnicHole(technic: TechnicSet): boolean {
   for (let item = 0; item < technic.count; item++) {
     if (technic.kind[item] === TECHNIC_HOLE) return true;
   }
   return false;
-}
-
-export function technicItemsOverlap(
-  a: PosedTechnic,
-  ai: number,
-  b: PosedTechnic,
-  bi: number,
-  waivers: Int32Array,
-  waiverCount: number,
-): boolean {
-  if (!boxesOverlap(a.box, ai * TECHNIC_BOX_FLOATS, b.box, bi * TECHNIC_BOX_FLOATS)) return false;
-  const kindA = a.kind[ai];
-  if (kindA === b.kind[bi]) return true;
-  return kindA === TECHNIC_SHAFT
-    ? !shaftFits(a, ai, b, bi, waivers, waiverCount)
-    : !shaftFits(b, bi, a, ai, waivers, waiverCount);
 }

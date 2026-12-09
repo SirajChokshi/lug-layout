@@ -35,7 +35,6 @@ import {
   type ManifestPart,
   type StudRecord,
 } from "@brr/schema/bundle";
-import { BUNDLE_POINTER_FILE, BundlePointer } from "@brr/schema/bundle-pointer";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { inject, injectable } from "inversify";
 import type * as v from "valibot";
@@ -100,12 +99,6 @@ async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
     .map((byte) => byte.toString(HEX_RADIX).padStart(BYTE_HEX_DIGITS, "0"))
     .join("");
 }
-const POINTER_ATTEMPTS = 2;
-
-interface ResolvedManifest {
-  readonly file: string;
-  readonly fromPointer: boolean;
-}
 const FAR_LOD: BundleLod = "far";
 
 function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
@@ -133,6 +126,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
     restY: cells.bottomY,
     footprint: Uint32Array.from(cells.footprint),
     flat: Uint32Array.from(cells.flat),
+    unenclosed: Uint32Array.from(cells.unenclosed),
     columnBottom: Int16Array.from(cells.columnBottom),
     columnTop: Int16Array.from(cells.columnTop),
     footing: {
@@ -258,68 +252,30 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
   >();
-  private resolvedManifest: Promise<ResolvedManifest> | undefined;
-
   private readonly pool: FetchPool;
 
   constructor(
     @inject(ASSET_FETCHER) private readonly fetcher: IAssetFetcher,
-    @inject(BUNDLE_MANIFEST_FILE) private readonly fallbackManifestFile: string,
+    @inject(BUNDLE_MANIFEST_FILE) private readonly manifestFile: string,
     @inject(FETCH_POOL_POLICY) poolPolicy: FetchPoolPolicy,
   ) {
     this.pool = new FetchPool(poolPolicy);
   }
 
-  async loadManifestFile(): Promise<string> {
-    return (await this.manifestFile()).file;
-  }
-
-  private manifestFile(): Promise<ResolvedManifest> {
-    this.resolvedManifest ??= this.resolveManifestFile();
-    return this.resolvedManifest;
-  }
-
-  private async resolveManifestFile(): Promise<ResolvedManifest> {
-    for (let attempt = 0; attempt < POINTER_ATTEMPTS; attempt++) {
-      const pointed = await this.pointer();
-      if (pointed !== undefined) return { file: pointed, fromPointer: true };
-    }
-    return { file: this.fallbackManifestFile, fromPointer: false };
+  loadManifestFile(): Promise<string> {
+    return Promise.resolve(this.manifestFile);
   }
 
   private async manifestIndex(lod: BundleLod): Promise<v.InferOutput<typeof BundleIndex>> {
-    const { file, fromPointer } = await this.manifestFile();
-    const path = `${lod}/${file}`;
+    const path = `${lod}/${this.manifestFile}`;
     try {
       return await this.json(BundleIndex, path);
     } catch (error) {
-      this.resolvedManifest = undefined;
-      const source = fromPointer
-        ? `the manifest ${BUNDLE_POINTER_FILE} names`
-        : `${BUNDLE_POINTER_FILE} could not be read and the fallback manifest`;
       const cause = error instanceof Error ? error.message : String(error);
-      throw new PartBundleUnreachable(
-        `The part bundle is unreachable: ${source}, ${path}, failed: ${cause}`,
-        { cause: error },
-      );
+      throw new PartBundleUnreachable(`The part bundle is unreachable: ${path} failed: ${cause}`, {
+        cause: error,
+      });
     }
-  }
-
-  private async pointer(): Promise<string | undefined> {
-    let text: string;
-    try {
-      text = await this.text(BUNDLE_POINTER_FILE);
-    } catch {
-      return undefined;
-    }
-    let json: unknown;
-    try {
-      json = JSON.parse(text);
-    } catch {
-      return undefined;
-    }
-    const pointer = decode(BundlePointer, json, BUNDLE_POINTER_FILE);
-    return pointer.ok ? pointer.value.manifestFile : undefined;
   }
 
   private bytes(path: string, lane: FetchLane): Promise<ArrayBuffer> {
@@ -917,6 +873,7 @@ function partModel(file: ModelFile): PartModel {
         instances: Uint32Array.from(bogie.instances),
       })),
     })),
+    ...(file.vehicleIssue === undefined ? {} : { vehicleIssue: file.vehicleIssue }),
   };
 }
 

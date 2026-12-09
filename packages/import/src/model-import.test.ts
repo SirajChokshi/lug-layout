@@ -838,10 +838,10 @@ function rows(transforms: Float64Array, instances: ReadonlyArray<number>): numbe
 describe.each([
   { file: "on its studs", platformX: 0, brickX: 70, seatOffset: [0, 0] },
   {
-    file: "0.3 LDU off its studs, with a loose brick 0.4 LDU off",
-    platformX: 0.3,
-    brickX: 70.4,
-    seatOffset: [-0.3, 0],
+    file: "0.4 LDU off its studs, past the dust bound, with a loose brick 0.5 LDU off",
+    platformX: 0.4,
+    brickX: 70.5,
+    seatOffset: [-0.4, 0],
   },
 ])("a piece of a user's model $file", ({ platformX, brickX, seatOffset }) => {
   it("bakes in the whole model's frame: the same lattice, seat and rest plane, only its own parts where the seated model puts them, and the studs the rest of the model covered shown again", async () => {
@@ -884,6 +884,31 @@ describe.each([
     );
   }, 240_000);
 });
+
+const MY_CRANE_ARM_ON_A_BRICK = [
+  "0 FILE my-crane-arm-on-a-brick.ldr",
+  "0 !LDRAW_ORG Model",
+  "1 1 216.937 -20 26.937 0 -0.983 0.184 -1 0 0 0 -0.184 -0.983 2780.dat",
+  "1 72 216.937 0 26.937 -1 0 0 0 1 0 0 0 -1 18654.dat",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+].join("\n");
+const CRANE_ARM = 1;
+
+it("takes my crane arm out of a model that keeps it as authored beside its turned pin, landing it on the whole model's row at x 216.937", async () => {
+  const name = "my-crane-arm-on-a-brick.ldr";
+  const whole = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK);
+  const arm = await importWith(pinnedMirror, name, MY_CRANE_ARM_ON_A_BRICK, {
+    piece: { instances: [CRANE_ARM], drawn: whole.instanceCount },
+  });
+
+  expect({
+    wholeArmX: translation(whole.partTransforms, CRANE_ARM)[0],
+    piece: Array.from(arm.partTransforms),
+  }).toEqual({
+    wholeArmX: 216.937,
+    piece: rows(whole.partTransforms, [CRANE_ARM]),
+  });
+}, 240_000);
 
 const myFuelPumpFile = new URL("../test-data/my-fuel-pump.ldr", import.meta.url);
 const FUEL_PUMP_FIRST_PART_LINE = 5;
@@ -1027,22 +1052,26 @@ it("bakes a set's minifig on its own seat exactly as the same sub-model, where t
   });
 }, 240_000);
 
-it("keeps a user model's authored positions, because the import never applies the OMR authoring identification", async () => {
+it("identifies a user's own model's authoring dust as it does an official OMR file's, whatever its print, and keeps a fraction beyond the dust bound as authored", async () => {
   const text = [
     "0 FILE dusty.ldr",
     "0 !LDRAW_ORG Model",
     "1 16 40.02 0 0 1 0 0 0 1 0 0 0 1 cab.ldr",
     "1 4 10.02 0 3.13 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 0 4.4 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0.25 -24 4.1 1 0 0 0 1 0 0 0 1 3001.dat",
     "0 FILE cab.ldr",
     "1 4 0 -24 0.01 1 0 0 0 1 0 0 0 1 3003.dat",
   ].join("\n");
 
   const { submodels, partTransforms } = await importWith(nothingFound, "dusty.mpd", text);
 
-  expect(translation(submodels.matrices, 0)).toEqual([40.02, 0, 0]);
-  expect([0, 1].map((i) => translation(partTransforms, i))).toEqual([
-    [40.02, 24, -0.01],
-    [10.02, 0, -3.13],
+  expect(translation(submodels.matrices, 0)).toEqual([40, 0, 0]);
+  expect([0, 1, 2, 3].map((i) => translation(partTransforms, i))).toEqual([
+    [40, 24, 0],
+    [10, 0, -3],
+    [0, 0, -4.4],
+    [0, 24, -4],
   ]);
 });
 
@@ -2258,16 +2287,16 @@ it(
 );
 
 const OFF_GRID_FIGURE = [
-  "1 6 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
-  "1 14 -5.2707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
-  "1 1 -5.2707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
-  "1 2 -5.2707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
-  "1 1 -5.2707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
-  "1 1 -5.2707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
-  "1 14 4.7293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
-  "1 14 4.7293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
-  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
-  "1 2 -5.2707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
+  "1 6 -5.4707 -96 0 0 0 -1 0 1 0 1 0 0 3901.dat",
+  "1 14 -5.4707 -96 0 0 0 -1 0 1 0 1 0 0 3626bp03.dat",
+  "1 1 -5.4707 -72 0 0 0 -1 0 1 0 1 0 0 973.dat",
+  "1 2 -5.4707 -40 0 0 0 -1 0 1 0 1 0 0 3815.dat",
+  "1 1 -5.4707 -64 15.5 0 0 -1 -0.17 0.99 0 0.99 0.17 0 3819.dat",
+  "1 1 -5.4707 -64 -15.5 0 0 -1 0.17 0.99 0 0.99 -0.17 0 3818.dat",
+  "1 14 4.5293 -46.13 23.66 0 -0.71 -0.71 -0.17 0.7 -0.7 0.99 0.12 -0.12 3820.dat",
+  "1 14 4.5293 -46.13 -23.66 0 -0.71 -0.71 0.17 0.7 -0.7 0.99 -0.12 0.12 3820.dat",
+  "1 2 -5.4707 -28 0 0 0 -1 0 1 0 1 0 0 3817.dat",
+  "1 2 -5.4707 -28 0 0 0 -1 0 1 0 1 0 0 3816.dat",
   "",
 ].join("\n");
 
@@ -2345,6 +2374,7 @@ it.each([0, 2])(
         bottomY: bake.cells.restY,
         footprint: [...bake.cells.footprint],
         flat: [...bake.cells.flat],
+        unenclosed: [...bake.cells.unenclosed],
         columnBottom: [...bake.cells.columnBottom],
         columnTop: [...bake.cells.columnTop],
         footing: {
@@ -2692,12 +2722,32 @@ it(
 
     expect(result.instanceCount).toBe(2);
     expect(result.bake).toBeNull();
-    expect(result.report.bakeIssue).toBe(
-      `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
-    );
+    expect(result.report.bakeIssue).toEqual({
+      code: "core:bake-failed",
+      subjects: [],
+      detail: `the drawn parts span ${BRICKS_APART_LDU + HALF_BRICK_2X4_LDU + HALF_BRICK_2X2_LDU} LDU from 3001.dat to 3003.dat along x and ${BRICKS_APART_LDU + HALF_BRICK_DEPTH_LDU + HALF_BRICK_2X2_LDU} LDU from 3003.dat to 3001.dat along z, and a stud cover of ${cellsApart + 3} × ${cellsApart + 2} cells ${BEYOND_WASM32}`,
+    });
   },
   BAKE_TIMEOUT_MS,
 );
+
+it("refuses a user's file whose only part the library doesn't have as one that draws nothing, and lists that part", async () => {
+  const result = await importWith(
+    nothingFound,
+    "my-own-part-only.ldr",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-own-part.dat",
+  );
+
+  expect({
+    bake: result.bake,
+    bakeIssue: result.report.bakeIssue,
+    parts: result.report.parts.map((part) => [part.kind, part.reference]),
+  }).toEqual({
+    bake: null,
+    bakeIssue: { code: "core:nothing-drawn", subjects: [] },
+    parts: [["notInLibrary", "my-own-part.dat"]],
+  });
+});
 
 const MY_STAMPED_PARTS = [
   "0 FILE my-stamped-parts.ldr",

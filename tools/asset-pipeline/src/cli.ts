@@ -1731,9 +1731,6 @@ switch (command) {
       process.argv.includes("--check"),
     );
     break;
-  case "manifest-file":
-    process.stdout.write(`${currentManifestFile()}\n`);
-    break;
   case "published":
     await publishedCommand();
     break;
@@ -1745,7 +1742,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|manifest-file|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }
