@@ -19917,7 +19917,7 @@ async function heldSearchInputs(container: Container, item: string) {
     technic: FrozenTechnic.ofParts(
       parts.map((part) => part.technic),
       placeable.partTransforms,
-      boxes.boxes,
+      boxes,
     ),
     studs: StudSolids.of({
       instances: placeable.partTransforms,
@@ -19981,11 +19981,11 @@ it("a plan check that withdraws the only placed module whose empty holes line up
   const search = container.get(PLACEMENT_SEARCH);
   await container.get(HOLE_PINS).start();
   const neighbour = onlyPlacement(search);
-  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const held = await heldSearchInputs(container, module);
   const beside = { x: 640, z: 0, yPlates: 0, rot: 0 };
   const verdictBeside = () => {
     const choice = placementChoice();
-    search.check(model, volumes, boxes, technic, studs, beside, RESTS_ON_TABLE_Y_PLATES, choice);
+    search.check(held, beside, RESTS_ON_TABLE_Y_PLATES, choice);
     return searchVerdict(choice);
   };
   const before = verdictBeside();
@@ -20019,7 +20019,7 @@ it("a sliced assist search with hole snapping on settles where the whole search 
   const search = container.get(PLACEMENT_SEARCH);
   await container.get(HOLE_PINS).start();
   const neighbour = onlyPlacement(search);
-  const { model, volumes, boxes, technic, studs } = await heldSearchInputs(container, module);
+  const held = await heldSearchInputs(container, module);
   const turnedToFace = 2;
   const cells = 3;
   const beside = { x: -640, z: 0, yPlates: 0, rot: turnedToFace };
@@ -20033,35 +20033,16 @@ it("a sliced assist search with hole snapping on settles where the whole search 
     firstTurn: 0,
   };
   const whole = placementChoice();
-  search.search(model, volumes, boxes, technic, studs, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
+  search.search(held, at, RESTS_ON_TABLE_Y_PLATES, null, whole);
   const sliced = placementChoice();
   const checked = placementChoice();
   const withdrawnBridges: number[] = [];
-  const ticket = search.begin(
-    model,
-    volumes,
-    boxes,
-    technic,
-    studs,
-    at,
-    RESTS_ON_TABLE_Y_PLATES,
-    null,
-    sliced,
-  );
+  const ticket = search.begin(held, at, RESTS_ON_TABLE_Y_PLATES, null, sliced);
   let slices = 1;
   if (ticket !== SETTLED_AT_ONCE) {
     while (search.advance(ticket, EVERY_SLICE_OVERDUE) === "running") {
       search.withdrawn(new Set([neighbour]), () => {
-        search.check(
-          model,
-          volumes,
-          boxes,
-          technic,
-          studs,
-          beside,
-          RESTS_ON_TABLE_Y_PLATES,
-          checked,
-        );
+        search.check(held, beside, RESTS_ON_TABLE_Y_PLATES, checked);
         withdrawnBridges.push(checked.votes);
       });
       slices++;
@@ -39999,7 +39980,7 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
   await settledHover(editor, frame);
   editor.click(0, 0, 0);
   editor.chooseItem(null);
-  const platformId = added.mock.calls.filter((call) => call[7] === platform).at(-1)?.[0];
+  const platformId = added.mock.calls.filter((call) => call[3] === platform).at(-1)?.[0];
   if (platformId === undefined) throw new Error("the platform never entered the placement search");
   const laidOwners = new Set(insertedFixed.mock.calls.map(([owner]) => owner));
   const partners = new Set<number>();

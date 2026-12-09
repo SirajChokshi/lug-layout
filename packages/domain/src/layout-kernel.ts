@@ -72,12 +72,19 @@ const VOLUMES_OUTSIDE_FOOTPRINT = -63;
 const VOLUMES_SHAPE_CHANGED = -64;
 const VOLUMES_MISSING_FROM_BUCKET = -65;
 const VOLUMES_BAD_PARTS = -66;
+const VOLUMES_UNKNOWN_BODY = -100;
+const VOLUMES_UNKNOWN_ITEM = -101;
+const VOLUMES_PLACED_TWICE = -102;
+const VOLUMES_UNPLACED = -103;
+const VOLUMES_BAD_HELD_CELL = -104;
+const VOLUMES_BAD_TECHNIC = -105;
+const VOLUMES_BAD_STUDS = -106;
 const VOLUMES_NO_MOVING = -0x80000000;
 const VOLUMES_NO_OVERLAP = -1;
 export const VOLUME_CELL_WORDS = 5;
-export const VOLUME_ZONE_WORDS = 5;
-export const VOLUME_HIT_WORDS = 10;
-export const VOLUME_PAIR_WORDS = 20;
+export const VOLUME_HIT_WORDS = 9;
+export const VOLUME_ROW_WORDS = 6;
+export const VOLUME_ROW_FLOATS = 5;
 const SPARSE_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const POSE_OUT_OF_REACH = -13;
@@ -232,14 +239,22 @@ export interface LayoutExports {
   readonly brr_layout_volumes_drop: Call;
   readonly brr_layout_volumes_load: Call;
   readonly brr_layout_volumes_unload: Call;
+  readonly brr_layout_volumes_body: Call;
+  readonly brr_layout_volumes_body_unload: Call;
+  readonly brr_layout_volumes_item: Call;
+  readonly brr_layout_volumes_classes: Call;
   readonly brr_layout_volumes_add: Call;
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
-  readonly brr_layout_volumes_exemptions: Call;
+  readonly brr_layout_volumes_withhold: Call;
   readonly brr_layout_volumes_first_overlap: Call;
+  readonly brr_layout_volumes_overlap_at: Call;
+  readonly brr_layout_volumes_zones: Call;
+  readonly brr_layout_volumes_blocking: Call;
+  readonly brr_layout_volumes_name_blocker: Call;
+  readonly brr_layout_volumes_pushes_in: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
-  readonly brr_layout_volumes_pairs: Call;
   readonly brr_layout_volumes_overlapping_parts: Call;
   readonly brr_layout_volumes_placed_parts: Call;
   readonly brr_layout_volumes_footprints_meeting: Call;
@@ -352,14 +367,22 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_drop",
   "brr_layout_volumes_load",
   "brr_layout_volumes_unload",
+  "brr_layout_volumes_body",
+  "brr_layout_volumes_body_unload",
+  "brr_layout_volumes_item",
+  "brr_layout_volumes_classes",
   "brr_layout_volumes_add",
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
-  "brr_layout_volumes_exemptions",
+  "brr_layout_volumes_withhold",
   "brr_layout_volumes_first_overlap",
+  "brr_layout_volumes_overlap_at",
+  "brr_layout_volumes_zones",
+  "brr_layout_volumes_blocking",
+  "brr_layout_volumes_name_blocker",
+  "brr_layout_volumes_pushes_in",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
-  "brr_layout_volumes_pairs",
   "brr_layout_volumes_overlapping_parts",
   "brr_layout_volumes_placed_parts",
   "brr_layout_volumes_footprints_meeting",
@@ -467,14 +490,22 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_drop: take("brr_layout_volumes_drop"),
     brr_layout_volumes_load: take("brr_layout_volumes_load"),
     brr_layout_volumes_unload: take("brr_layout_volumes_unload"),
+    brr_layout_volumes_body: take("brr_layout_volumes_body"),
+    brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload"),
+    brr_layout_volumes_item: take("brr_layout_volumes_item"),
+    brr_layout_volumes_classes: take("brr_layout_volumes_classes"),
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
-    brr_layout_volumes_exemptions: take("brr_layout_volumes_exemptions"),
+    brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
     brr_layout_volumes_first_overlap: take("brr_layout_volumes_first_overlap"),
+    brr_layout_volumes_overlap_at: take("brr_layout_volumes_overlap_at"),
+    brr_layout_volumes_zones: take("brr_layout_volumes_zones"),
+    brr_layout_volumes_blocking: take("brr_layout_volumes_blocking"),
+    brr_layout_volumes_name_blocker: take("brr_layout_volumes_name_blocker"),
+    brr_layout_volumes_pushes_in: take("brr_layout_volumes_pushes_in"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
-    brr_layout_volumes_pairs: take("brr_layout_volumes_pairs"),
     brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
     brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
@@ -1897,17 +1928,60 @@ export class LayoutKernel {
     this.volumes(this.exports.brr_layout_volumes_unload(world, lowHalf(key), highHalf(key)));
   }
 
-  volumesAdd(world: number, owner: number, key: number, pose: KernelPose): number {
+  volumesBody(
+    world: number,
+    key: number,
+    volumes: number,
+    staged: Uint32Array,
+    length: number,
+  ): void {
+    this.stageLeadingWords(staged, length);
+    this.volumes(
+      this.exports.brr_layout_volumes_body(
+        world,
+        lowHalf(key),
+        highHalf(key),
+        lowHalf(volumes),
+        highHalf(volumes),
+        length,
+      ),
+    );
+  }
+
+  volumesBodyUnload(world: number, key: number): void {
+    this.volumes(this.exports.brr_layout_volumes_body_unload(world, lowHalf(key), highHalf(key)));
+  }
+
+  volumesItem(world: number, item: number, name: string): void {
+    const at = this.reserveWords(name.length);
+    for (let c = 0; c < name.length; c++) this.wordView[at + c] = name.charCodeAt(c);
+    this.volumes(this.exports.brr_layout_volumes_item(world, item, name.length));
+  }
+
+  volumesClasses(world: number, tables: MateClassTables): void {
+    this.stageClassTables(tables);
+    this.volumes(
+      this.exports.brr_layout_volumes_classes(
+        world,
+        tables.pairStart.length - 1,
+        tables.pairClass.length,
+        tables.rangeLow.length,
+      ),
+    );
+  }
+
+  volumesAdd(world: number, owner: number, body: number, pose: KernelPose, item: number): number {
     return this.volumes(
       this.exports.brr_layout_volumes_add(
         world,
         owner,
-        lowHalf(key),
-        highHalf(key),
+        lowHalf(body),
+        highHalf(body),
         pose.x,
         pose.z,
         pose.yPlates,
         pose.rot,
+        item,
       ),
     );
   }
@@ -1920,9 +1994,9 @@ export class LayoutKernel {
     this.volumes(this.exports.brr_layout_volumes_clear(world));
   }
 
-  volumesExemptions(staged: Uint32Array, withheld: number, zones: number): void {
-    this.stageLeadingWords(staged, withheld + zones * VOLUME_ZONE_WORDS);
-    this.volumes(this.exports.brr_layout_volumes_exemptions(withheld, zones));
+  volumesWithhold(world: number, owners: Uint32Array, count: number): void {
+    this.stageLeadingWords(owners, count);
+    this.volumes(this.exports.brr_layout_volumes_withhold(world, count));
   }
 
   volumesFirstOverlap(
@@ -1930,10 +2004,9 @@ export class LayoutKernel {
     key: number,
     pose: KernelPose,
     moving: number | null,
-    hint: number,
-    hints: Uint32Array | null,
+    hints: Uint32Array,
   ): number {
-    if (hints) this.stageWords(hints);
+    this.stageWords(hints);
     const at = this.exports.brr_layout_volumes_first_overlap(
       world,
       lowHalf(key),
@@ -1943,10 +2016,123 @@ export class LayoutKernel {
       pose.yPlates,
       pose.rot,
       moving ?? VOLUMES_NO_MOVING,
-      hint,
-      hints ? hints.length : 0,
+      hints.length,
     );
     return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
+  }
+
+  volumesOverlapAt(
+    world: number,
+    key: number,
+    pose: KernelPose,
+    cellX: number,
+    cellZ: number,
+    heldCell: number,
+    moving: number | null,
+  ): boolean {
+    return (
+      this.volumes(
+        this.exports.brr_layout_volumes_overlap_at(
+          world,
+          lowHalf(key),
+          highHalf(key),
+          pose.x,
+          pose.z,
+          pose.yPlates,
+          pose.rot,
+          cellX,
+          cellZ,
+          heldCell,
+          moving ?? VOLUMES_NO_MOVING,
+        ),
+      ) === 1
+    );
+  }
+
+  volumesZones(
+    world: number,
+    body: number,
+    pose: KernelPose,
+    words: Uint32Array,
+    floats: Float64Array,
+    rows: number,
+    joints: number,
+  ): number {
+    this.stageLeadingWords(words, rows * VOLUME_ROW_WORDS);
+    const length = rows * VOLUME_ROW_FLOATS;
+    const at = this.stageFloats(length);
+    for (let f = 0; f < length; f++) this.floatView[at + f] = floats[f] ?? 0;
+    return this.volumes(
+      this.exports.brr_layout_volumes_zones(
+        world,
+        lowHalf(body),
+        highHalf(body),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+        rows,
+        joints,
+      ),
+    );
+  }
+
+  volumesBlocking(world: number, body: number, pose: KernelPose, moving: number | null): number {
+    const at = this.exports.brr_layout_volumes_blocking(
+      world,
+      lowHalf(body),
+      highHalf(body),
+      pose.x,
+      pose.z,
+      pose.yPlates,
+      pose.rot,
+      moving ?? VOLUMES_NO_MOVING,
+    );
+    return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
+  }
+
+  volumesNameBlocker(
+    world: number,
+    body: number,
+    pose: KernelPose,
+    heldCell: number,
+    zoned: boolean,
+    moving: number | null,
+    hit: Int32Array,
+  ): void {
+    const at = this.reserveWords(VOLUME_HIT_WORDS);
+    for (let w = 0; w < VOLUME_HIT_WORDS; w++) this.wordView[at + w] = hit[w] ?? 0;
+    this.volumes(
+      this.exports.brr_layout_volumes_name_blocker(
+        world,
+        lowHalf(body),
+        highHalf(body),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+        heldCell,
+        zoned ? 1 : 0,
+        moving ?? VOLUMES_NO_MOVING,
+      ),
+    );
+  }
+
+  volumesPushesIn(world: number, body: number, pose: KernelPose, moving: number | null): boolean {
+    return (
+      this.volumes(
+        this.exports.brr_layout_volumes_pushes_in(
+          world,
+          lowHalf(body),
+          highHalf(body),
+          pose.x,
+          pose.z,
+          pose.yPlates,
+          pose.rot,
+          moving ?? VOLUMES_NO_MOVING,
+        ),
+      ) === 1
+    );
   }
 
   volumesRestingOn(world: number, key: number, pose: KernelPose, moving: number | null): number {
@@ -1985,30 +2171,6 @@ export class LayoutKernel {
       from,
     );
     return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
-  }
-
-  volumesPairs(
-    world: number,
-    key: number,
-    pose: KernelPose,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-  ): number {
-    return this.volumes(
-      this.exports.brr_layout_volumes_pairs(
-        world,
-        lowHalf(key),
-        highHalf(key),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        cellX,
-        cellZ,
-        heldCell,
-      ),
-    );
   }
 
   volumesOverlappingParts(
@@ -2142,7 +2304,10 @@ export class LayoutKernel {
   }
 
   private volumes(status: number): number {
-    if (status >= 0) return status;
+    return status >= 0 ? status : this.volumesFailure(status);
+  }
+
+  private volumesFailure(status: number): number {
     const detail = this.rows(2);
     switch (status) {
       case VOLUMES_UNKNOWN_WORLD:
@@ -2159,6 +2324,20 @@ export class LayoutKernel {
         throw new RangeError(`footprint ${detail[0] ?? 0} is missing from its bucket`);
       case VOLUMES_BAD_PARTS:
         throw new RangeError("a volume's part table does not fit its cells");
+      case VOLUMES_UNKNOWN_BODY:
+        throw new RangeError("the layout module's volume world has no such body");
+      case VOLUMES_UNKNOWN_ITEM:
+        throw new RangeError(`the layout module's volume world has no item ${detail[0] ?? 0}`);
+      case VOLUMES_PLACED_TWICE:
+        throw new RangeError(`placement ${detail[0] ?? 0} already has a body`);
+      case VOLUMES_UNPLACED:
+        throw new RangeError(`placement ${detail[0] ?? 0} has volume but no body`);
+      case VOLUMES_BAD_HELD_CELL:
+        throw new RangeError(`held cell ${detail[0] ?? 0} is past the held volume's cells`);
+      case VOLUMES_BAD_TECHNIC:
+        throw new RangeError(`a body's holes and shafts don't fit together (${detail[0] ?? 0})`);
+      case VOLUMES_BAD_STUDS:
+        throw new RangeError(`a body's studs don't fit its connectors (${detail[0] ?? 0})`);
       default:
         return this.latticeStatus(status);
     }

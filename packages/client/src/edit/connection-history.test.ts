@@ -12,7 +12,6 @@ import { solverFinders } from "../connect/finders.ts";
 import { BodyIndex } from "../connect/body-index.ts";
 import { PlacementSearch } from "../connect/placement-search.ts";
 import { RestFaces } from "../connect/rest-faces.ts";
-import { StudClearance } from "../connect/stud-clearance.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { HolePins } from "./hole-pins.ts";
@@ -175,14 +174,13 @@ async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
       new TrackEndFinder(network),
     ),
   );
-  const bodies = new BodyIndex();
+  const bodies = new BodyIndex(mating);
   bodies.useKernel(kernel);
   const rests = new RestFaces();
   rests.useKernel(kernel);
   const fresh = new PlacementSearch(
     solver,
     mating,
-    new StudClearance(mating),
     await startedHolesOf(editor),
     bodies,
     rests,
@@ -193,21 +191,10 @@ async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
     return id === undefined ? [] : [{ id, model }];
   });
   for (const { id, model } of placed.toSorted((a, b) => a.id - b.id)) {
-    const {
-      model: connectors,
-      volumes,
-      boxes,
-      technic,
-      studs,
-    } = editor["connectedOf"](model.placeable);
     const { x, z, yPlates, rot } = model.handle;
     fresh.add(
       id,
-      connectors,
-      volumes,
-      boxes,
-      technic,
-      studs,
+      editor["connectedOf"](model.placeable),
       { x, z, yPlates, rot },
       model.placeable.id,
     );

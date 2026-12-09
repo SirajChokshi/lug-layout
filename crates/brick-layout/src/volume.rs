@@ -278,7 +278,7 @@ pub struct Exemptions {
 }
 
 impl Exemptions {
-    fn bystands(&self, owner: i32) -> bool {
+    pub fn bystands(&self, owner: i32) -> bool {
         self.moving == Some(owner) || (!self.withheld.is_empty() && self.withheld.contains(&owner))
     }
 
@@ -322,6 +322,7 @@ impl Exemptions {
 #[derive(Debug)]
 pub enum Ignore<'a> {
     Exempt(&'a mut Exemptions),
+    Bystanders(&'a Exemptions),
     Owner(i32),
     Owners(&'a [i32]),
 }
@@ -332,6 +333,7 @@ impl Ignore<'_> {
             Ignore::Exempt(exemptions) => {
                 exemptions.exempts(owner, cell_x, cell_z, held_cell as i32)
             }
+            Ignore::Bystanders(exemptions) => exemptions.bystands(owner),
             Ignore::Owner(skipped) => owner == *skipped,
             Ignore::Owners(skipped) => skipped.contains(&owner),
         }
@@ -730,6 +732,70 @@ impl VolumeIndex {
             return true;
         }
         false
+    }
+
+    pub fn first_unexcused(
+        &self,
+        [cell_x, cell_z]: [i32; 2],
+        held: &PosedCells,
+        held_cell: usize,
+        mut skips: impl FnMut(i32) -> bool,
+        mut excused: impl FnMut(&PartPair) -> bool,
+        out: &mut OverlapHit,
+    ) -> bool {
+        for row in self.rows_at(cell_x, cell_z) {
+            let owner = self.rows[row].owner;
+            if skips(owner) {
+                continue;
+            }
+            let Some((grid, k, placed_up)) = self.row_meets(row, cell_x, cell_z, held, held_cell)
+            else {
+                continue;
+            };
+            let mut found = None;
+            part_pairs(held, held_cell, grid, k, placed_up, |mut pair| {
+                pair.owner = owner;
+                if excused(&pair) {
+                    return false;
+                }
+                found = Some(pair.hit);
+                true
+            });
+            if let Some(hit) = found {
+                *out = OverlapHit {
+                    owner,
+                    cell_x: out.cell_x,
+                    cell_z: out.cell_z,
+                    ..hit
+                };
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn each_first_pair(
+        &self,
+        cell_x: i32,
+        cell_z: i32,
+        held: &PosedCells,
+        held_cell: usize,
+        mut visit: impl FnMut(i32, &OverlapHit),
+    ) {
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k, placed_up)) = self.row_meets(row, cell_x, cell_z, held, held_cell)
+            else {
+                continue;
+            };
+            let mut found = None;
+            part_pairs(held, held_cell, grid, k, placed_up, |pair| {
+                found = Some(pair.hit);
+                true
+            });
+            if let Some(hit) = found {
+                visit(self.rows[row].owner, &hit);
+            }
+        }
     }
 
     pub fn first_contact_below(

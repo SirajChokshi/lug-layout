@@ -63,7 +63,7 @@ async function liftScene() {
       technic: FrozenTechnic.ofParts(
         catalog.parts().map((part) => part.technic),
         placeable.partTransforms,
-        boxes.boxes,
+        boxes,
       ),
       studs: StudSolids.of({
         instances: NO_INSTANCES,
@@ -78,18 +78,14 @@ async function liftScene() {
   const brick = await piece(OFFICIAL_BRICK);
   const yPlates = new Int32Array(STACKED + 1);
   const place = (owner: number, held: typeof brick, pose: LatticePose): void => {
-    search.add(owner, held.model, held.volumes, held.boxes, held.technic, held.studs, pose, "item");
+    search.add(owner, held, pose, "item");
     yPlates[owner] = pose.yPlates;
   };
   const seat = (owner: number, x: number, z: number, onYPlates: number): LatticePose => {
     const choice = placementChoice();
     const at = { x, z, yPlates: onYPlates, rot: 0, cells: 1, plates: 1, turns: 1 };
     search.search(
-      brick.model,
-      brick.volumes,
-      brick.boxes,
-      brick.technic,
-      brick.studs,
+      brick,
       { ...at, radiusLdu: STUD_LDU, firstTurn: 0 },
       TABLE_Y_PLATES,
       null,
