@@ -35,16 +35,14 @@ import {
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
+  type KernelFitMiss,
 } from "@brr/domain";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import {
   HALF_TURN_16,
-  QUARTER_TURN_16,
   STUD_LDU,
   ZETA16_ORDER,
   composePose16,
-  rotateZeta16,
-  subtractZeta16,
   normalizeHeading16,
   pose16,
   pose16Equals,
@@ -85,6 +83,7 @@ export interface SmartParts {
   onLaidTrack(x: number, z: number): boolean;
   curved(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
+  fitMissed(anchor: Pose16, entry: Pose16): KernelFitMiss | null;
 }
 
 export type NoFit = "no-exact" | "curved" | "spacing" | "along" | SideMiss;
@@ -780,43 +779,29 @@ export class SmartRun {
   }
 
   private fitMiss(anchor: Pose16, fits: ReadonlyArray<SmartFit>): ReadonlyArray<Reason> {
-    const straight = this.outlines.kit.straightStuds;
     let best: ReadonlyArray<Reason> = NO_FIT_MISS;
     let bestNudge = Number.POSITIVE_INFINITY;
     for (const fit of fits) {
       for (const connector of fit.carries) {
-        const entry = this.connectorPose(fit, connector);
-        if (normalizeHeading16(entry.heading - anchor.heading - HALF_TURN_16) !== 0) continue;
-        const offset = rotateZeta16(
-          subtractZeta16(entry.position, anchor.position),
-          -anchor.heading,
-        );
-        const along = offset[0];
-        const aside = offset[QUARTER_TURN_16] ?? 0n;
-        const skew = offset.some(
-          (coefficient, power) => power !== 0 && power !== QUARTER_TURN_16 && coefficient !== 0n,
-        );
-        if (skew || along < 0n) continue;
-        const rest = along % straight;
-        const nearer = rest <= straight - rest;
-        const alongNudge = rest === 0n ? 0n : nearer ? rest : straight - rest;
-        const asideNudge = aside < 0n ? -aside : aside;
-        const nudge = Number(asideNudge + alongNudge);
-        if (nudge === 0 || nudge >= bestNudge) continue;
+        const missed = this.parts.fitMissed(anchor, this.connectorPose(fit, connector));
+        if (missed === null) continue;
+        const aside = Math.abs(missed.aside);
+        const nudge = aside + missed.along;
+        if (nudge >= bestNudge) continue;
         bestNudge = nudge;
         const subjects: Subject[] = [
           { kind: PART_SUBJECT, id: fit.piece.id, name: this.parts.partName(fit.catalogIndex) },
         ];
-        const missed: Reason[] = [];
-        if (asideNudge !== 0n) {
-          const code = aside > 0n ? TRACK_REASON.fitRight : TRACK_REASON.fitLeft;
-          missed.push({ code, subjects, count: Number(asideNudge) });
+        const reasons: Reason[] = [];
+        if (aside !== 0) {
+          const code = missed.aside > 0 ? TRACK_REASON.fitRight : TRACK_REASON.fitLeft;
+          reasons.push({ code, subjects, count: aside });
         }
-        if (alongNudge !== 0n) {
-          const code = nearer ? TRACK_REASON.fitNearer : TRACK_REASON.fitFurther;
-          missed.push({ code, subjects, count: Number(alongNudge) });
+        if (missed.along !== 0) {
+          const code = missed.nearer ? TRACK_REASON.fitNearer : TRACK_REASON.fitFurther;
+          reasons.push({ code, subjects, count: missed.along });
         }
-        best = missed;
+        best = reasons;
       }
     }
     return best;

@@ -146,6 +146,8 @@ import {
   type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
+  type KernelEndMiss,
+  type LayoutKernel,
 } from "@brr/domain";
 import type { Reason } from "@brr/schema/outcome";
 import {
@@ -157,7 +159,6 @@ import {
   writeZeta16NumberStuds,
   writeZeta16Numbers,
   PLATE_LDU,
-  QUARTER_TURN_16,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   ZETA16_ORDER,
@@ -415,10 +416,18 @@ interface MissedEnd {
   readonly reason: Reason;
 }
 
-function signedTurn16(steps: number): number {
-  const turn = normalizeHeading16(steps);
-  return turn > HALF_TURN_16 ? turn - ZETA16_ORDER : turn;
-}
+const MISS_RANKS: Readonly<Record<KernelEndMiss["kind"], number>> = {
+  higher: SAME_SPOT,
+  lower: SAME_SPOT,
+  turned: OFF_QUARTER,
+  short: AHEAD,
+};
+const MISS_CODES = {
+  higher: TRACK_REASON.endHigher,
+  lower: TRACK_REASON.endLower,
+  turned: TRACK_REASON.endTurned,
+  short: TRACK_REASON.endShort,
+} as const satisfies Record<KernelEndMiss["kind"], string>;
 const HELD_LEVEL: LevelVerdict = { held: true };
 const RAMP_HIGH_END = 1;
 const RAMP_CONNECTORS = 2;
@@ -1814,6 +1823,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
     private readonly closureEngine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
+    private readonly layoutKernel: () => LayoutKernel | null = () => null,
   ) {
     this.pieces = catalog.pieces;
     this.contactColors = new Set(catalog.contactColors ?? []);
@@ -2595,32 +2605,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private missedEnd(end: Pose16, yPlates: number, index: number, open: Pose16): MissedEnd | null {
     const plates = this.endPlates[index] ?? GROUND_PLATES;
-    const turned = signedTurn16(open.heading - end.heading - HALF_TURN_16);
+    const missed = this.layoutKernel()?.trackEndMiss(end, yPlates, open, plates) ?? null;
+    if (missed === null) return null;
     const owner = this.endOwners[index] ?? -1;
     const subjects = [trackPieceSubject(owner, this.blockerPiece(owner)?.label ?? null)];
-    if (turned % QUARTER_TURN_16 !== 0) {
-      return {
-        rank: OFF_QUARTER,
-        reason: { code: TRACK_REASON.endTurned, subjects, count: Math.abs(turned) },
-      };
-    }
-    if (turned !== 0) return null;
-    const [along = 0n, ...aside] = rotateZeta16(
-      subtractZeta16(open.position, end.position),
-      -end.heading,
-    );
-    if (aside.some((coefficient) => coefficient !== 0n)) return null;
-    if (along === 0n && plates !== yPlates) {
-      const code = plates > yPlates ? TRACK_REASON.endHigher : TRACK_REASON.endLower;
-      return { rank: SAME_SPOT, reason: { code, subjects, count: Math.abs(plates - yPlates) } };
-    }
-    if (along > 0n && plates === yPlates) {
-      return {
-        rank: AHEAD,
-        reason: { code: TRACK_REASON.endShort, subjects, count: Number(along) },
-      };
-    }
-    return null;
+    return {
+      rank: MISS_RANKS[missed.kind],
+      reason: { code: MISS_CODES[missed.kind], subjects, count: missed.count },
+    };
   }
 
   meetsOpenEnd(end: Pose16, yPlates: number): boolean {
@@ -2841,6 +2833,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private smartRun({ liftRefusal, thirdParty }: SmartDragOptions): SmartRun {
     prepareTurnSequences(this.active.kit);
+    const straightStuds = Number(this.active.outlines.kit.straightStuds);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
@@ -2852,6 +2845,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
+        fitMissed: (anchor, entry) =>
+          this.layoutKernel()?.trackFitMiss(anchor, entry, straightStuds) ?? null,
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,

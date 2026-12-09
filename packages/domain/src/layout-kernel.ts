@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 18;
+export const LAYOUT_PROTOCOL = 20;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -159,6 +159,24 @@ const NETWORK_END_WORDS = 3;
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const ZETA_COEFFICIENTS = 8;
+const FIT_MISS_FOUND = 1;
+const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
+
+export interface KernelZetaPose {
+  readonly position: ReadonlyArray<bigint>;
+  readonly heading: number;
+}
+
+export interface KernelEndMiss {
+  readonly kind: NonNullable<(typeof END_MISS_KINDS)[number]>;
+  readonly count: number;
+}
+
+export interface KernelFitMiss {
+  readonly aside: number;
+  readonly along: number;
+  readonly nearer: boolean;
+}
 const WORD_SHIFT = 2;
 export const MAX_CLOSURE_WORK = 0x3fffffff;
 export const SUPPORT_QUERY_FRAME = 0;
@@ -219,6 +237,8 @@ export interface LayoutExports {
   readonly brr_layout_clearance_add: Call;
   readonly brr_layout_track_kit_new: Call;
   readonly brr_layout_track_kit_drop: Call;
+  readonly brr_layout_track_end_miss: Call;
+  readonly brr_layout_track_fit_miss: Call;
   readonly brr_layout_closure_begin: Call;
   readonly brr_layout_closure_advance: Call;
   readonly brr_layout_closure_answer: Call;
@@ -339,6 +359,8 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_clearance_add",
   "brr_layout_track_kit_new",
   "brr_layout_track_kit_drop",
+  "brr_layout_track_end_miss",
+  "brr_layout_track_fit_miss",
   "brr_layout_closure_begin",
   "brr_layout_closure_advance",
   "brr_layout_closure_answer",
@@ -483,6 +505,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_clearance_add: take("brr_layout_clearance_add"),
     brr_layout_track_kit_new: take("brr_layout_track_kit_new"),
     brr_layout_track_kit_drop: take("brr_layout_track_kit_drop"),
+    brr_layout_track_end_miss: take("brr_layout_track_end_miss"),
+    brr_layout_track_fit_miss: take("brr_layout_track_fit_miss"),
     brr_layout_closure_begin: take("brr_layout_closure_begin"),
     brr_layout_closure_advance: take("brr_layout_closure_advance"),
     brr_layout_closure_answer: take("brr_layout_closure_answer"),
@@ -1315,6 +1339,57 @@ export class LayoutKernel {
 
   trackKitDrop(handle: number): void {
     this.exports.brr_layout_track_kit_drop(handle);
+  }
+
+  trackEndMiss(
+    held: KernelZetaPose,
+    heldPlates: number,
+    open: KernelZetaPose,
+    openPlates: number,
+  ): KernelEndMiss | null {
+    if (!this.stagePoses(held, open)) return null;
+    const code = this.exports.brr_layout_track_end_miss(
+      held.heading,
+      heldPlates,
+      open.heading,
+      openPlates,
+    );
+    if (code < 0) throw this.failure(code);
+    const kind = END_MISS_KINDS[code] ?? null;
+    if (kind === null) return null;
+    return { kind, count: this.memoryInts()[this.exports.brr_layout_out() >>> WORD_SHIFT] ?? 0 };
+  }
+
+  trackFitMiss(
+    anchor: KernelZetaPose,
+    entry: KernelZetaPose,
+    straightStuds: number,
+  ): KernelFitMiss | null {
+    if (!this.stagePoses(anchor, entry)) return null;
+    const code = this.exports.brr_layout_track_fit_miss(
+      anchor.heading,
+      entry.heading,
+      straightStuds,
+    );
+    if (code < 0) throw this.failure(code);
+    if (code !== FIT_MISS_FOUND) return null;
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
+  }
+
+  private stagePoses(first: KernelZetaPose, second: KernelZetaPose): boolean {
+    const bytes = this.exports.brr_layout_floats(2 * ZETA_COEFFICIENTS) >>> 0;
+    const at = bytes / Float64Array.BYTES_PER_ELEMENT;
+    const floats = this.memoryFloats();
+    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+      const a = Number(first.position[k] ?? 0n);
+      const b = Number(second.position[k] ?? 0n);
+      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return false;
+      floats[at + k] = a;
+      floats[at + ZETA_COEFFICIENTS + k] = b;
+    }
+    return true;
   }
 
   closureBegin(begin: KernelClosureBegin): number {

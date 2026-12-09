@@ -13,6 +13,7 @@ import {
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
+  type LayoutKernel,
 } from "@brr/domain";
 import {
   STUD_LDU,
@@ -25,6 +26,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -45,6 +47,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { searchingClosures } from "./closure-search.test-support.ts";
 import {
   CORPUS_LAYOUTS,
@@ -170,14 +173,29 @@ function drawingWith(
   colors: ColorTable,
   smart: boolean,
   closures?: () => ResumableClearClosure,
+  kernel?: () => LayoutKernel | null,
 ): TrackDrawing {
-  const made = new TrackDrawing({ ...bundle, ...railHeads }, bundle.parts, colors, closures);
+  const made = new TrackDrawing(
+    { ...bundle, ...railHeads },
+    bundle.parts,
+    colors,
+    closures,
+    kernel,
+  );
   made.setSmart(smart);
   return made;
 }
 
-function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures);
+function drawing(
+  smart: boolean,
+  closures?: () => ResumableClearClosure,
+  kernel?: () => LayoutKernel | null,
+): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart, closures, kernel);
+}
+
+async function shippedKernel(): Promise<LayoutKernel> {
+  return layoutKernelOf(await WebAssembly.compile(await engineModuleBytes("layout")));
 }
 
 function layLine(
@@ -681,7 +699,8 @@ it(
 it(
   "from an open end no exact run reaches a crossing out of line, so the run stops short before the laid track, lifts nothing, and says no part fits with how far the nearest crossing is from the run's line and from whole straights",
   async () => {
-    const layout = drawing(true);
+    const kernel = await shippedKernel();
+    const layout = drawing(true, undefined, () => kernel);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
     layLine(layout, [67, -48], 4, 1);
     const across = stroke(

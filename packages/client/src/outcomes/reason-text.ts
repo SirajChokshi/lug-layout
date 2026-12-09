@@ -1,8 +1,9 @@
 import { LABEL_AT, PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, placementLabel } from "@brr/domain";
-import { SIXTEENTHS_PER_LDU, ZETA16_ORDER } from "@brr/math";
+import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import {
   CORE_REASON,
   CORE_REMEDY,
+  SIXTEENTHS_OF_A_TURN,
   type CoreReasonCode,
   type Reason,
   type Remedy,
@@ -61,7 +62,7 @@ function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string
 }
 
 function turnDegrees(sixteenths: number): string {
-  return String(Number(((sixteenths * FULL_TURN_DEGREES) / ZETA16_ORDER).toFixed(1)));
+  return String(Number(((sixteenths * FULL_TURN_DEGREES) / SIXTEENTHS_OF_A_TURN).toFixed(1)));
 }
 
 function notLdrawText(count: number | undefined): string {
