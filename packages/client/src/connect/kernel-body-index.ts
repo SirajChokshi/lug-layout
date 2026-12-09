@@ -206,13 +206,21 @@ export class KernelBodyIndex implements IBodyIndex {
   }
 
   restingOn(held: HeldCells, moving: number): number[] {
+    const owners: number[] = [];
+    this.restingOnInto(held, moving, owners);
+    return owners;
+  }
+
+  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
     const count = this.kernel.volumesRestingOn(
       this.world,
       this.keyOf(held.local),
       held.pose,
       moving,
     );
-    return Array.from(this.kernel.rows(count).subarray(0, count));
+    const rows = this.kernel.rows(count);
+    for (let i = 0; i < count; i++) out[i] = rows[i] ?? 0;
+    return count;
   }
 
   standsOnTable(

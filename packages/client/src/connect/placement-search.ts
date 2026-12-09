@@ -195,6 +195,12 @@ export interface IPlacementSearch {
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number;
   bridgesChanged(): void;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
@@ -1414,14 +1420,25 @@ export class PlacementSearch implements IPlacementSearch {
 
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {
     const owners = this.bodies.restingOn(this.held(volumes, pose), moving ?? NO_PLACEMENT);
-    if (owners.length > 1) this.sortByPlacement(owners);
+    if (owners.length > 1) this.sortByPlacement(owners, owners.length);
     return owners;
   }
 
-  private sortByPlacement(owners: number[]): void {
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number {
+    const count = this.bodies.restingOnInto(this.held(volumes, pose), moving ?? NO_PLACEMENT, out);
+    if (count > 1) this.sortByPlacement(out, count);
+    return count;
+  }
+
+  private sortByPlacement(owners: number[], count: number): void {
     const order = this.restingPlaced;
-    for (let i = 0; i < owners.length; i++) order[i] = this.records[owners[i] ?? NO_PLACEMENT];
-    for (let i = 1; i < owners.length; i++) {
+    for (let i = 0; i < count; i++) order[i] = this.records[owners[i] ?? NO_PLACEMENT];
+    for (let i = 1; i < count; i++) {
       const owner = owners[i] ?? NO_PLACEMENT;
       const resting = order[i];
       if (resting === undefined) continue;
@@ -1433,7 +1450,7 @@ export class PlacementSearch implements IPlacementSearch {
       owners[j + 1] = owner;
       order[j + 1] = resting;
     }
-    for (let i = 0; i < owners.length; i++) order[i] = undefined;
+    for (let i = 0; i < count; i++) order[i] = undefined;
   }
 
   private restsBefore(placed: Placed, other: Placed | undefined): boolean {

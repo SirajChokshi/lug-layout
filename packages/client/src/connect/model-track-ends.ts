@@ -621,6 +621,26 @@ function runFrames(
   return { runs, contradicted };
 }
 
+export function openEndsAmong(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
+  const network = new TrackNetwork();
+  ends.forEach((end, k) => {
+    network.insert({
+      owner: 0,
+      piece: k,
+      instance: (end.instance ?? NO_INSTANCE) >>> 0,
+      frame: end.frame.id,
+      yPlates: end.yPlates,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: [{ pose: end.pose, risePlates: 0 }],
+    });
+  });
+  return network.openEnds().flatMap(({ piece }) => {
+    const end = ends[piece];
+    return end ? [end] : [];
+  });
+}
+
 export function openTrackEnds(pieces: ReadonlyArray<ModelTrackPiece>): ReadonlyArray<TrackEnd> {
   const network = new TrackNetwork();
   pieces.forEach((piece, k) => {

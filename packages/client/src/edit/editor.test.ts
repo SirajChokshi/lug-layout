@@ -19603,6 +19603,57 @@ it.each([
   120_000,
 );
 
+const MY_CAPPED_BRICK = moduleFile("my-capped-brick.ldr", [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+]);
+const MY_TRACK_CONTAINER_AT = [320, 320] as const;
+const OVER_ITS_TRACK_END = [40, 320] as const;
+const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
+
+it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const held = await importUserFile(editor, "my-capped-brick.ldr", MY_CAPPED_BRICK);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(carrying, ...MY_TRACK_CONTAINER_AT);
+  editor.setPlacementMode("precise");
+  const heldOverTheTrackEnd = async () => {
+    await chosen(editor, held);
+    backend.aim(...OVER_ITS_TRACK_END);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const hover = editor.snapshot().hover;
+    return {
+      lifts: hover?.placement?.lifts.map(({ label }) => label) ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const emptyTrack = await heldOverTheTrackEnd();
+  await place(CABOOSE, ...CABOOSE_ON_ITS_TRACK);
+  const standing = editor.snapshot().trains.map(({ label }) => label);
+  const trainOnTheTrack = await heldOverTheTrackEnd();
+
+  expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
+    emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
+    standing: [CABOOSE_NAME],
+    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+  });
+}, 120_000);
+
 const MODULE_STRANDS_THE_BRICK =
   "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
 
@@ -31286,6 +31337,50 @@ it("marks every open end, a user's own track file's among them, while a straight
     onTheFile: { everyEnd: true, joinable: [[ONE_STRAIGHT_LDU, 0]], widths: [width] },
     afterLaying: { everyEnd: true, joinable: [[2 * ONE_STRAIGHT_LDU, 0]], widths: [width] },
     blocked: { everyEnd: true, joinable: [[-ONE_STRAIGHT_LDU, 0]], widths: [width] },
+  });
+}, 120_000);
+
+const MY_REPEATED_STRAIGHT = new URL(
+  "../../../import/test-data/my-repeated-straight.ldr",
+  import.meta.url,
+);
+
+const WEST_OF_THE_FILE: PlanPoint = [-20 * STUD, 0];
+
+it("offers a held straight no end of a user's file that repeats one 9V straight, where the file's two coincident ends crowd each point, neither as the end it attaches to nor as its snap, and offers the ends of the same file with the straight written once", async () => {
+  const offered = async (name: string, bytes: Uint8Array) => {
+    const { editor, backend, frame } = await startImportingEditor();
+    const file = await importUserFile(editor, name, bytes);
+    await placer(editor, backend)(file, 0, 0);
+    await chosen(editor, `${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+    const marked = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      await frame();
+      editor.pointerMove(0, 0);
+      return backend.trackEnds
+        .filter(({ kind }) => kind === "joinable" || kind === "target")
+        .map(({ kind, xLdu, zLdu }) => `${kind} ${xLdu},${zLdu}`);
+    };
+    const beyondTheEast = await marked(ONE_STRAIGHT_LDU, 0);
+    return { beyondTheEast, west: await marked(...WEST_OF_THE_FILE) };
+  };
+
+  const once = await offered(
+    "my-straight-once.ldr",
+    userRoadFile("my-straight-once.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+  );
+  const repeated = await offered(
+    "my-repeated-straight.ldr",
+    new Uint8Array(await readFile(MY_REPEATED_STRAIGHT)),
+  );
+
+  expect({ once, repeated }).toEqual({
+    once: {
+      beyondTheEast: [`target ${ONE_STRAIGHT_LDU / 2},0`],
+      west: [`joinable ${-ONE_STRAIGHT_LDU / 2},0`],
+    },
+    repeated: { beyondTheEast: [], west: [] },
   });
 }, 120_000);
 
@@ -42988,3 +43083,196 @@ it.each(BESIDE_THE_FEET_STUD_OFFSETS)(
   },
   120_000,
 );
+
+const MY_CAPPED_1X2 = [
+  "1 4 0 -24 0 0 0 1 0 1 0 -1 0 0 3004.dat",
+  "1 15 0 -32 0 0 0 1 0 1 0 -1 0 0 3023.dat",
+];
+const PINNED_ON_THE_EDGE = [640, 320] as const;
+const HANGING_PAST_THE_EDGE = [660, 320] as const;
+const BESIDE_THE_PINNED_BRICK = [610, 320] as const;
+
+function onTheModuleTop(at: readonly [number, number]) {
+  return { x: at[0], z: at[1], yPlates: MODULE_TOP_PLATES, rot: 0 };
+}
+
+it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS module's edge replaces it while nothing hangs on its pin, and isn't offered it while my own Technic brick hangs there, as lifting it would leave the Technic brick unconnected", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, catalog, frame } = await startNamingEditor(repository, [
+    NAMING_BRICK_MODEL,
+  ]);
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  const pinned = await importUserFile(
+    editor,
+    "my-pinned-brick.ldr",
+    userRoadFile("my-pinned-brick.ldr", PINNED_BRICK),
+  );
+  const hanging = await importUserFile(
+    editor,
+    "my-technic-brick.ldr",
+    userRoadFile("my-technic-brick.ldr", PLAIN_TECHNIC_BRICK),
+  );
+  const held = await importUserFile(
+    editor,
+    "my-capped-1x2.ldr",
+    userRoadFile("my-capped-1x2.ldr", MY_CAPPED_1X2),
+  );
+  const place = placer(editor, backend);
+  const built = await builtWorld(
+    editor,
+    repository,
+    "Pinned",
+    async () => {
+      await place(PLAIN_MODULE, 320, 320);
+      await place(pinned, 1200, 1200);
+      await place(hanging, 1600, 1200);
+    },
+    3,
+  );
+  const nothingHangs = await repository.copyWith(built, "Nothing hangs", (placements) => {
+    const pin = placements.find((placement) => placement.ref === pinned);
+    return pin ? [{ ...pin, ...onTheModuleTop(PINNED_ON_THE_EDGE) }] : [];
+  });
+  const brickHangs = await repository.copyWith(built, "A brick hangs", (placements) => {
+    const pin = placements.find((placement) => placement.ref === pinned);
+    const brick = placements.find((placement) => placement.ref === hanging);
+    if (!pin || !brick) return [];
+    return [
+      { ...pin, ...onTheModuleTop(PINNED_ON_THE_EDGE) },
+      { ...brick, ...onTheModuleTop(HANGING_PAST_THE_EDGE) },
+    ];
+  });
+  const heldBesideThePinnedBrick = async (world: string) => {
+    await openedWorld(editor, world);
+    editor.setPlacementMode("precise");
+    await chosen(editor, held);
+    if (editor.snapshot().ghostRot % 2 === 0) editor.rotate(0, 1);
+    backend.aim(...BESIDE_THE_PINNED_BRICK);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const hover = editor.snapshot().hover;
+    return {
+      lifts: hover?.placement?.lifts.map(({ label }) => label) ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+
+  expect({
+    nothingHangs: await heldBesideThePinnedBrick(nothingHangs),
+    brickHangs: await heldBesideThePinnedBrick(brickHangs),
+  }).toEqual({
+    nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
+    brickHangs: { lifts: [], refusal: "Overlaps my-pinned-brick at stud 32, 16" },
+  });
+}, 180_000);
+
+const MY_HUNG_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 50 -32 10 1 0 0 0 1 0 0 0 1 3005.dat",
+];
+const MY_TALL_STACK_BRICKS = 10;
+const MY_TALL_STACK = Array.from(
+  { length: MY_TALL_STACK_BRICKS },
+  (_, k) => `1 15 10 ${-24 * k} 10 1 0 0 0 1 0 0 0 1 3005.dat`,
+);
+const STAGED_AT = [
+  [2000, 2000],
+  [2040, 2000],
+  [2080, 2000],
+] as const;
+const SLOPE_UNDER_THE_BRICK_AT = [400, 400] as const;
+const SLOPE_UNDER_THE_HUNG_ONE_AT = [440, 400] as const;
+const OVER_THE_SLOPES = [382, 402] as const;
+const RING_CELLS_X = { from: 17, to: 23 };
+const RING_CELLS_Z = { from: 18, to: 21 };
+
+function underTheHungBrick(cx: number, cz: number): boolean {
+  return (cx >= 18 && cx <= 21 && cz >= 19 && cz <= 20) || (cx === 22 && cz === 19);
+}
+
+function stacksRingingTheHungBrick(): Array<readonly [number, number]> {
+  const poses: Array<readonly [number, number]> = [];
+  for (let cz = RING_CELLS_Z.from; cz <= RING_CELLS_Z.to; cz++) {
+    for (let cx = RING_CELLS_X.from; cx <= RING_CELLS_X.to; cx++) {
+      if (!underTheHungBrick(cx, cz)) poses.push([STUD * cx, STUD * (cz + 1)]);
+    }
+  }
+  return poses;
+}
+
+function onTheTable(at: readonly [number, number]) {
+  return { x: at[0], z: at[1], yPlates: 0, rot: 0 };
+}
+
+it("my own hung brick, a 2x4 with a 1x1 held a plate up past its end, held over my own two cheese slopes inside a ring of my own tall stacks, is offered both slopes where no nearby step lifts cleanly, and the click replaces exactly the slopes the hover offered", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, frame } = await startNamingEditor(repository, [NAMING_BRICK_MODEL]);
+  const held = await importUserFile(
+    editor,
+    "my-hung-brick.ldr",
+    userRoadFile("my-hung-brick.ldr", MY_HUNG_BRICK),
+  );
+  const underTheBrick = await importUserFile(
+    editor,
+    "my-1x1-under-the-brick.ldr",
+    userRoadFile("my-1x1-under-the-brick.ldr", ["1 14 10 0 10 1 0 0 0 1 0 0 0 1 54200.dat"]),
+  );
+  const underTheHungOne = await importUserFile(
+    editor,
+    "my-1x1-under-the-hung-one.ldr",
+    userRoadFile("my-1x1-under-the-hung-one.ldr", ["1 2 10 0 10 1 0 0 0 1 0 0 0 1 54200.dat"]),
+  );
+  const stack = await importUserFile(
+    editor,
+    "my-tall-stack.ldr",
+    userRoadFile("my-tall-stack.ldr", MY_TALL_STACK),
+  );
+  const place = placer(editor, backend);
+  const staged = await builtWorld(
+    editor,
+    repository,
+    "Staged",
+    async () => {
+      const [first, second, third] = STAGED_AT;
+      await place(underTheBrick, ...first);
+      await place(underTheHungOne, ...second);
+      await place(stack, ...third);
+    },
+    STAGED_AT.length,
+  );
+  const ringed = await repository.copyWith(staged, "Ringed", (placements) => {
+    const brickSlope = placements.find((placement) => placement.ref === underTheBrick);
+    const hungSlope = placements.find((placement) => placement.ref === underTheHungOne);
+    const tall = placements.find((placement) => placement.ref === stack);
+    if (!brickSlope || !hungSlope || !tall) return [];
+    return [
+      { ...brickSlope, ...onTheTable(SLOPE_UNDER_THE_BRICK_AT) },
+      { ...hungSlope, ...onTheTable(SLOPE_UNDER_THE_HUNG_ONE_AT) },
+      ...stacksRingingTheHungBrick().map((at) => ({ ...tall, ...onTheTable(at) })),
+    ];
+  });
+  await openedWorld(editor, ringed);
+  editor.setPlacementMode("assist");
+  const table = posesOf(editor);
+  await chosen(editor, held);
+  backend.aim(...OVER_THE_SLOPES);
+  editor.pointerMove(0, 0);
+  const offer = (await settledHover(editor, frame))?.placement;
+  editor.click(0, 0, 0);
+  const placed = posesOf(editor);
+
+  expect({
+    offered: offer
+      ? { pose: offer.pose, lifts: offer.lifts.map(({ label }) => label).toSorted() }
+      : null,
+    replaced: table.filter((pose) => !placed.includes(pose)),
+    added: placed.filter((pose) => !table.includes(pose)),
+  }).toEqual({
+    offered: {
+      pose: { x: 380, z: 400, yPlates: 0, rot: 0 },
+      lifts: ["my-1x1-under-the-brick.ldr", "my-1x1-under-the-hung-one.ldr"],
+    },
+    replaced: [`${underTheBrick} 400,400 y0`, `${underTheHungOne} 440,400 y0`].toSorted(),
+    added: [`${held} 380,400 y0`],
+  });
+}, 180_000);
