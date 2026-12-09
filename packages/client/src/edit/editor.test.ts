@@ -43004,6 +43004,10 @@ const PINNED_ON_THE_EDGE = [640, 320] as const;
 const HANGING_PAST_THE_EDGE = [660, 320] as const;
 const BESIDE_THE_PINNED_BRICK = [610, 320] as const;
 
+function onTheModuleTop(at: readonly [number, number]) {
+  return { x: at[0], z: at[1], yPlates: MODULE_TOP_PLATES, rot: 0 };
+}
+
 it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS module's edge replaces it while nothing hangs on its pin, and isn't offered it while my own Technic brick hangs there, as lifting it would leave the Technic brick unconnected", async () => {
   const repository = new MemoryRepository();
   const { editor, backend, catalog, frame } = await startNamingEditor(repository, [
@@ -43037,12 +43041,6 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     },
     3,
   );
-  const onTheModuleTop = (at: readonly [number, number]) => ({
-    x: at[0],
-    z: at[1],
-    yPlates: MODULE_TOP_PLATES,
-    rot: 0,
-  });
   const nothingHangs = await repository.copyWith(built, "Nothing hangs", (placements) => {
     const pin = placements.find((placement) => placement.ref === pinned);
     return pin ? [{ ...pin, ...onTheModuleTop(PINNED_ON_THE_EDGE) }] : [];
