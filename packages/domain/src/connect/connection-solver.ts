@@ -38,7 +38,7 @@ class Withdrawal {
   owed = false;
   private owners = new Int32Array(INITIAL_WITHDRAWN);
   private poses = new Int32Array(INITIAL_WITHDRAWN * POSE_INTS);
-  private readonly models: ModelConnectors[] = [];
+  private readonly models: (ModelConnectors | null)[] = [];
   private readonly pose = new CandidatePose();
 
   holds(placements: ReadonlyArray<WithdrawnPlacement>, count: number): boolean {
@@ -67,20 +67,21 @@ class Withdrawal {
       this.owners = new Int32Array(count * 2);
       this.poses = new Int32Array(count * 2 * POSE_INTS);
     }
-    this.models.length = 0;
+    let kept = 0;
     for (let k = 0; k < count; k++) {
       const entry = placements[k];
       if (!entry) continue;
       const { model, pose } = entry[1];
-      const at = this.models.length * POSE_INTS;
-      this.owners[this.models.length] = entry[0];
+      const at = kept * POSE_INTS;
+      this.owners[kept] = entry[0];
       this.poses[at + POSE_X] = pose.x;
       this.poses[at + POSE_Z] = pose.z;
       this.poses[at + POSE_Y_PLATES] = pose.yPlates;
       this.poses[at + POSE_ROT] = pose.rot;
-      this.models.push(model);
+      this.models[kept++] = model;
     }
-    this.count = this.models.length;
+    this.models.fill(null, kept);
+    this.count = kept;
   }
 
   take(): number {
@@ -105,8 +106,9 @@ class Withdrawal {
       }
       this.owners.copyWithin(k, k + 1, this.count);
       this.poses.copyWithin(at, at + POSE_INTS, this.count * POSE_INTS);
-      this.models.splice(k, 1);
+      this.models.copyWithin(k, k + 1, this.count);
       this.count--;
+      this.models[this.count] = null;
       if (this.count === 0) this.owed = false;
       return true;
     }
@@ -118,7 +120,7 @@ class Withdrawal {
   }
 
   modelAt(k: number): ModelConnectors | undefined {
-    return this.models[k];
+    return this.models[k] ?? undefined;
   }
 
   poseAt(k: number): LatticePose {
@@ -131,7 +133,7 @@ class Withdrawal {
   }
 
   releaseModels(): void {
-    this.models.length = 0;
+    this.models.fill(null);
   }
 }
 
