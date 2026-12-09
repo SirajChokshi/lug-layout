@@ -23,6 +23,7 @@
     "instances": 2,
     "lattice": {
       "aabb": {"max":[60.0,8.0,10.0],"min":[-60.0,-120.0,-10.0]},
+      "baseStuds": [6,1],
       "phase": [10,0],
       "phaseLayerAgreeing": 6,
       "phaseLayerStuds": 6,

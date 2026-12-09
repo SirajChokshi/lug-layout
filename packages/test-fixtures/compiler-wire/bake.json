@@ -24,6 +24,7 @@
     "keptAuthored": {"axis":[],"carried":{"onto":[],"part":[],"via":[]},"line":[],"lineKind":[]},
     "lattice": {
       "aabb": {"max":[40.0,56.0,20.0],"min":[-40.0,0.0,-20.0]},
+      "baseStuds": [4,2],
       "phase": [10,10],
       "phaseLayerAgreeing": 8,
       "phaseLayerStuds": 8,

@@ -55,6 +55,8 @@
     "bake baked reply.lattice.aabb.min: array",
     "bake baked reply.lattice.aabb.min[]: number",
     "bake baked reply.lattice.aabb: object",
+    "bake baked reply.lattice.baseStuds: array",
+    "bake baked reply.lattice.baseStuds[]: number",
     "bake baked reply.lattice.framed: boolean",
     "bake baked reply.lattice.phase: array",
     "bake baked reply.lattice.phaseLayerAgreeing: number",
@@ -1177,5 +1179,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 13
+  "protocol": 16
 }
