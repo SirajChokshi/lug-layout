@@ -1,8 +1,12 @@
 import { KernelKeys } from "../kernel-keys.ts";
 import {
+  SOLVER_ENGAGED_ROW_WORDS,
   SOLVER_MATE_ROW as ROW,
-  SOLVER_MATE_WORDS,
+  SOLVER_MATE_RUN as RUN,
   SOLVER_NO_FAMILY,
+  SOLVER_SOURCE_MASK,
+  SOLVER_STATUS_SHIFT,
+  SOLVER_STUD_ROW_WORDS,
   SOLVER_VOTES,
   type LayoutKernel,
   type SolverFamily,
@@ -222,11 +226,8 @@ export class ConnectionSolver {
   }
 
   familyMates(family: number, model: ModelConnectors, pose: LatticePose, out: MateReport): void {
-    if (
-      !Number.isInteger(family) ||
-      family < 0 ||
-      family >= this.families.length + this.plugins.length
-    ) {
+    const families = this.families.length + this.plugins.length;
+    if (!Number.isInteger(family) || family < 0 || family >= families) {
       throw new RangeError(`no mate finder for family ${family}`);
     }
     this.mates(model, pose, out, family, false);
@@ -290,9 +291,9 @@ export class ConnectionSolver {
     if (family < this.families.length) {
       const key = keys.keyOf(model);
       this.withdrawal.restore();
-      const rows = kernel.solverMates(handle, key, pose, family, naming);
-      const view = kernel.rows(rows * SOLVER_MATE_WORDS);
-      for (let r = 0; r < rows; r++) this.push(model, view, r * SOLVER_MATE_WORDS, out);
+      const words = kernel.solverMates(handle, key, pose, family, naming);
+      const view = kernel.rows(words);
+      for (let at = 0; at < words;) at = this.readRun(model, view, at, out);
     } else {
       this.settle();
     }
@@ -305,39 +306,54 @@ export class ConnectionSolver {
     }
   }
 
-  private push(model: ModelConnectors, view: Int32Array, at: number, out: MateReport): void {
+  private readRun(model: ModelConnectors, view: Int32Array, run: number, out: MateReport): number {
+    const rows = view[run + RUN.rows] ?? 0;
+    const from = out.count;
+    let at = run + RUN.words;
+    if (view[run + RUN.stride] !== SOLVER_ENGAGED_ROW_WORDS) {
+      for (let r = 0; r < rows; r++, at += SOLVER_STUD_ROW_WORDS)
+        this.row(model, view, at, null, out);
+    } else {
+      for (let r = 0; r < rows; r++, at += SOLVER_ENGAGED_ROW_WORDS) {
+        this.engage(model, view[at + ROW.connector] ?? 0, view, at);
+        this.row(model, view, at, this.engaged, out);
+      }
+    }
+    out.assignFamily(from, view[run + RUN.family] ?? 0);
+    return at;
+  }
+
+  private row(
+    model: ModelConnectors,
+    view: Int32Array,
+    at: number,
+    engaged: Float64Array | null,
+    out: MateReport,
+  ): void {
     const i = view[at + ROW.connector] ?? 0;
     const partnerClass = view[at + ROW.partnerClass] ?? 0;
-    const engaged = view[at + ROW.engaged] === 1;
-    if (engaged) this.engage(model, i, view, at);
+    const provenance = view[at + ROW.provenance] ?? 0;
     out.push(
       i,
       model.shape[i] ?? 0,
       model.gender[i] ?? 0,
       this.classes.shapeOf(partnerClass),
       this.classes.genderOf(partnerClass),
-      (model.source[i] ?? 0) | (view[at + ROW.source] ?? 0),
-      Math.max(model.status[i] ?? 0, view[at + ROW.status] ?? 0),
+      (model.source[i] ?? 0) | (provenance & SOLVER_SOURCE_MASK),
+      Math.max(model.status[i] ?? 0, provenance >>> SOLVER_STATUS_SHIFT),
       view[at + ROW.partner] ?? 0,
       model.instance[i] ?? NO_INSTANCE,
-      view[at + ROW.partnerInstance] ?? NO_INSTANCE,
-      engaged ? this.engaged : null,
+      engaged ? (view[at + ROW.partnerInstance] ?? NO_INSTANCE) : NO_INSTANCE,
+      engaged,
     );
-    out.assignFamily(out.count - 1, view[at + ROW.family] ?? 0);
   }
 
   private engage(model: ModelConnectors, i: number, view: Int32Array, at: number): void {
     const ownMale = model.gender[i] === GENDER_MALE;
-    const ownShape = model.shape[i] ?? 0;
-    const theirShape = view[at + ROW.partnerShape] ?? 0;
-    const span = this.span;
+    const own = model.shape[i] ?? 0;
+    const theirs = view[at + ROW.partnerShape] ?? 0;
     const offset = view[at + ROW.offset] ?? 0;
-    this.mating.engagedSpan(
-      ownMale ? ownShape : theirShape,
-      ownMale ? theirShape : ownShape,
-      offset,
-      span,
-    );
+    this.mating.engagedSpan(ownMale ? own : theirs, ownMale ? theirs : own, offset, this.span);
     const axis = view[at + ROW.axis] ?? 0;
     const maleAxis = ownMale ? axis : oppositeAxis(axis);
     const along = axisDimension(maleAxis);
@@ -347,14 +363,14 @@ export class ConnectionSolver {
     const maleY = view[from + Y] ?? 0;
     const maleZ = view[from + Z] ?? 0;
     const root = along === X ? maleX : along === Y ? maleY : maleZ;
-    const start = root + sign * (span[SPAN_FROM] ?? 0);
-    const end = root + sign * (span[SPAN_TO] ?? 0);
+    const start = root + sign * (this.span[SPAN_FROM] ?? 0);
+    const end = root + sign * (this.span[SPAN_TO] ?? 0);
     this.engaged[ENGAGED_AXIS] = along;
     this.engaged[ENGAGED_U] = along === X ? maleY : maleX;
     this.engaged[ENGAGED_V] = along === Z ? maleY : maleZ;
     this.engaged[ENGAGED_FROM] = Math.min(start, end);
     this.engaged[ENGAGED_TO] = Math.max(start, end);
-    this.engaged[ENGAGED_RADIUS] = span[SPAN_WIDEST] ?? 0;
+    this.engaged[ENGAGED_RADIUS] = this.span[SPAN_WIDEST] ?? 0;
   }
 
   private at(candidates: CandidatePoses, index: number): LatticePose {

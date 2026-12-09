@@ -123,60 +123,18 @@ pub enum Withdrawing {
     Afresh,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FamilyMate {
-    Stud(StudMate),
-    Sparse(MateRow),
+#[derive(Debug, Clone, Copy)]
+pub enum MateRun<'a> {
+    Studs(&'a [StudMate]),
+    Sparse(&'a [MateRow]),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SolverMate {
-    pub family: u32,
-    pub mate: FamilyMate,
+pub fn stud_partner_source(mate: &StudMate) -> u8 {
+    1 << (mate.provenance / STATUS_KINDS)
 }
 
-impl SolverMate {
-    pub fn connector(&self) -> u32 {
-        match self.mate {
-            FamilyMate::Stud(stud) => stud.connector,
-            FamilyMate::Sparse(row) => row.connector,
-        }
-    }
-
-    pub fn partner_class(&self) -> u32 {
-        match self.mate {
-            FamilyMate::Stud(stud) => stud.partner_class,
-            FamilyMate::Sparse(row) => row.partner_class,
-        }
-    }
-
-    pub fn partner_source(&self) -> u8 {
-        match self.mate {
-            FamilyMate::Stud(stud) => 1 << (stud.provenance / STATUS_KINDS),
-            FamilyMate::Sparse(row) => row.partner_source,
-        }
-    }
-
-    pub fn partner_status(&self) -> u8 {
-        match self.mate {
-            FamilyMate::Stud(stud) => stud.provenance % STATUS_KINDS,
-            FamilyMate::Sparse(row) => row.partner_status,
-        }
-    }
-
-    pub fn partner(&self) -> i32 {
-        match self.mate {
-            FamilyMate::Stud(stud) => stud.partner.0 as i32,
-            FamilyMate::Sparse(row) => row.partner_owner,
-        }
-    }
-
-    pub fn partner_instance(&self) -> i32 {
-        match self.mate {
-            FamilyMate::Stud(_) => NO_INSTANCE,
-            FamilyMate::Sparse(row) => row.partner_instance,
-        }
-    }
+pub fn stud_partner_status(mate: &StudMate) -> u8 {
+    mate.provenance % STATUS_KINDS
 }
 
 #[derive(Debug, Default)]
@@ -353,7 +311,6 @@ pub struct ConnectionSolver {
     owed: bool,
     revision: u32,
     scratch: Scratch,
-    mates: Vec<SolverMate>,
     candidates: Candidates,
 }
 
@@ -373,7 +330,6 @@ impl ConnectionSolver {
             owed: false,
             revision: 0,
             scratch: Scratch::default(),
-            mates: Vec::new(),
             candidates: Candidates::default(),
         }
     }
@@ -596,15 +552,12 @@ impl ConnectionSolver {
         part: PartKey,
         pose: LatticePose,
         which: Mates,
-    ) -> Result<&[SolverMate], SolverError> {
+        mut each: impl FnMut(u32, MateRun<'_>),
+    ) -> Result<(), SolverError> {
         self.restore()?;
         let Self {
-            families,
-            scratch,
-            mates,
-            ..
+            families, scratch, ..
         } = self;
-        mates.clear();
         for (f, family) in families.iter_mut().enumerate() {
             let wanted = match which {
                 Mates::All => true,
@@ -614,26 +567,19 @@ impl ConnectionSolver {
             if !wanted {
                 continue;
             }
-            let family_index = f as u32;
             match family {
                 Family::Studs(studs) => {
                     scratch.studs.clear();
                     studs.mates(part, pose, &mut scratch.studs, &mut scratch.probes)?;
-                    mates.extend(scratch.studs.iter().map(|&stud| SolverMate {
-                        family: family_index,
-                        mate: FamilyMate::Stud(stud),
-                    }));
+                    each(f as u32, MateRun::Studs(&scratch.studs));
                 }
                 Family::Sparse(sparse) => {
                     sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
-                    mates.extend(scratch.rows.iter().map(|&row| SolverMate {
-                        family: family_index,
-                        mate: FamilyMate::Sparse(row),
-                    }));
+                    each(f as u32, MateRun::Sparse(&scratch.rows));
                 }
             }
         }
-        Ok(mates)
+        Ok(())
     }
 
     pub fn propose(

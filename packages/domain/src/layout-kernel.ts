@@ -78,22 +78,23 @@ const SOLVER_FORGOTTEN = 1;
 const SOLVER_AFRESH = 1;
 const SOLVER_PROGRESS_WORDS = 7;
 const SOLVER_POSE_WORDS = 4;
-export const SOLVER_MATE_WORDS = 17;
+export const SOLVER_MATE_RUN = { family: 0, rows: 1, stride: 2, words: 3 } as const;
 export const SOLVER_MATE_ROW = {
-  family: 0,
-  connector: 1,
-  partnerClass: 2,
-  source: 3,
-  status: 4,
-  partner: 5,
-  partnerInstance: 6,
-  engaged: 7,
-  partnerShape: 8,
-  offset: 9,
-  axis: 10,
-  at: 11,
-  partnerAt: 14,
+  connector: 0,
+  partnerClass: 1,
+  provenance: 2,
+  partner: 3,
+  partnerInstance: 4,
+  partnerShape: 5,
+  offset: 6,
+  axis: 7,
+  at: 8,
+  partnerAt: 11,
 } as const;
+export const SOLVER_STUD_ROW_WORDS = 4;
+export const SOLVER_ENGAGED_ROW_WORDS = 14;
+export const SOLVER_STATUS_SHIFT = 8;
+export const SOLVER_SOURCE_MASK = 0xff;
 export const SOLVER_NO_FAMILY = -59;
 export const SOLVER_VOTES = { all: 0, dense: 1, proposed: 2 } as const;
 const VOLUMES_UNKNOWN_WORLD = -60;

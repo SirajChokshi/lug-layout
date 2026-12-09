@@ -1,6 +1,6 @@
 use brick_layout::solver::{
-    ConnectionSolver, FamilyKind, FamilyMate, Mates, Placed, ProposalProgress, Removal, SnapWindow,
-    SolverConnector, SolverError, SolverMate, Votes, Withdrawing,
+    stud_partner_source, stud_partner_status, ConnectionSolver, FamilyKind, MateRun, Mates, Placed,
+    ProposalProgress, Removal, SnapWindow, SolverConnector, SolverError, Votes, Withdrawing,
 };
 use brick_layout::sparse::{PartnerFilter, WalkProgress};
 use brick_layout::{LatticePose, PartKey};
@@ -21,7 +21,9 @@ const CONNECTOR_WORDS: usize = 9;
 const PLACED_WORDS: usize = 7;
 const RANKED_WORDS: usize = 5;
 const PROGRESS_WORDS: usize = 6;
-const MATE_WORDS: usize = 17;
+const STUD_ROW_WORDS: u32 = 4;
+const SPARSE_ROW_WORDS: u32 = 14;
+const STATUS_SHIFT: u32 = 8;
 const NO_BUDGET: i32 = -57;
 const NO_STAGED_CANDIDATES: i32 = -58;
 const NO_FAMILY: i32 = -59;
@@ -107,34 +109,48 @@ fn placed_of(words: &[u32; PLACED_WORDS]) -> Option<Placed> {
     })
 }
 
-fn mate_words(mate: &SolverMate) -> [u32; MATE_WORDS] {
-    let mut row = [0; MATE_WORDS];
-    row[..7].copy_from_slice(&[
-        mate.family,
-        mate.connector(),
-        mate.partner_class(),
-        u32::from(mate.partner_source()),
-        u32::from(mate.partner_status()),
-        mate.partner() as u32,
-        mate.partner_instance() as u32,
-    ]);
-    if let FamilyMate::Sparse(sparse) = mate.mate {
-        let [x, y, z] = sparse.at;
-        let [px, py, pz] = sparse.partner_at;
-        row[7..].copy_from_slice(&[
-            1,
-            u32::from(sparse.partner_shape),
-            sparse.offset as u32,
-            u32::from(sparse.axis),
-            x as u32,
-            y as u32,
-            z as u32,
-            px as u32,
-            py as u32,
-            pz as u32,
-        ]);
+fn provenance(source: u8, status: u8) -> u32 {
+    u32::from(source) | u32::from(status) << STATUS_SHIFT
+}
+
+fn write_run(out: &mut Vec<u32>, family: u32, run: MateRun<'_>) {
+    match run {
+        MateRun::Studs(studs) if !studs.is_empty() => {
+            out.extend_from_slice(&[family, studs.len() as u32, STUD_ROW_WORDS]);
+            for stud in studs {
+                out.extend_from_slice(&[
+                    stud.connector,
+                    stud.partner_class,
+                    provenance(stud_partner_source(stud), stud_partner_status(stud)),
+                    stud.partner.0,
+                ]);
+            }
+        }
+        MateRun::Sparse(rows) if !rows.is_empty() => {
+            out.extend_from_slice(&[family, rows.len() as u32, SPARSE_ROW_WORDS]);
+            for row in rows {
+                let [x, y, z] = row.at;
+                let [px, py, pz] = row.partner_at;
+                out.extend_from_slice(&[
+                    row.connector,
+                    row.partner_class,
+                    provenance(row.partner_source, row.partner_status),
+                    row.partner_owner as u32,
+                    row.partner_instance as u32,
+                    u32::from(row.partner_shape),
+                    row.offset as u32,
+                    u32::from(row.axis),
+                    x as u32,
+                    y as u32,
+                    z as u32,
+                    px as u32,
+                    py as u32,
+                    pz as u32,
+                ]);
+            }
+        }
+        MateRun::Studs(_) | MateRun::Sparse(_) => {}
     }
-    row
 }
 
 impl State {
@@ -383,15 +399,13 @@ impl State {
         let Some(solver) = self.solvers.get(handle) else {
             return UNKNOWN;
         };
-        match solver.mates(aim.part, pose, which) {
-            Ok(mates) => {
-                self.out.clear();
-                for mate in mates {
-                    self.out.extend_from_slice(&mate_words(mate));
-                }
-                mates.len() as i32
-            }
-            Err(error) => report(&mut self.out, error),
+        let out = &mut self.out;
+        out.clear();
+        match solver.mates(aim.part, pose, which, |family, run| {
+            write_run(out, family, run)
+        }) {
+            Ok(()) => out.len() as i32,
+            Err(error) => report(out, error),
         }
     }
 
