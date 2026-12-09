@@ -36,7 +36,6 @@ const palettePath = join(toolRoot, "palette.json");
 const primitivesPath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
 const binary = join(repoRoot, "target", "release", "library-bake");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const LDCONFIG = "LDConfig.ldr";
 
 interface PaletteOptions {
@@ -159,10 +158,7 @@ const commands = {
 const libraryBakePointerRetainingLiveBundles = {
   ...libraryBakePointer,
   retained: async () =>
-    liveBundleLibraryBakeIndexes(
-      httpReader(await bundleBaseUrl(storeConfigPath)),
-      bundleFallbackPath,
-    ),
+    liveBundleLibraryBakeIndexes(httpReader(await bundleBaseUrl(storeConfigPath))),
 };
 
 switch (process.argv[2]) {

@@ -3,6 +3,7 @@ import { defineConfig } from "@playwright/test";
 const PORT = 4173;
 const BASE_URL = `http://127.0.0.1:${PORT}/`;
 const chromePath = process.env["CHROME"];
+const appDir = process.env["E2E_APP_DIR"];
 const SWIFTSHADER_PIXEL_RATIO = 0.5;
 
 export default defineConfig({
@@ -30,7 +31,7 @@ export default defineConfig({
     },
   },
   webServer: {
-    command: `pnpm --filter @brr/web exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    command: `pnpm --filter @brr/web exec vite preview --host 127.0.0.1 --port ${PORT} --strictPort${appDir ? ` --outDir ${appDir}` : ""}`,
     url: BASE_URL,
     reuseExistingServer: false,
     timeout: 60_000,
