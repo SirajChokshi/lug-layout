@@ -3,9 +3,11 @@ import {
   commandSpec,
   hotbarView,
   PINNED_SLOTS,
+  replaceOfferText,
   toolHints,
   type EditorSnapshot,
   type HotbarSlotView,
+  type IEditor,
   type IHotbar,
   type IOutcomes,
   type PlaySnapshot,
@@ -22,9 +24,16 @@ import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { useHotbarSnapshot } from "./use-hotbar.ts";
 
-interface ToolHudProps {
+interface ToolStatusProps {
+  readonly editor: IEditor;
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
+  readonly shellMode: ShellMode;
+  readonly onTryAgain: () => void;
+}
+
+interface HotbarDockProps {
+  readonly snapshot: EditorSnapshot;
   readonly hotbar: IHotbar;
   readonly outcomes: IOutcomes;
   readonly shellMode: ShellMode;
@@ -144,18 +153,25 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       ref={ref}
       type="button"
       className="hotbar-slot"
-      data-item={slot.item}
+      data-item={slot.pick}
+      data-catalog-item={slot.item}
       aria-pressed={pressed}
-      aria-label={`Slot ${keyLabel}: ${slot.label}`}
       title={slot.label}
       disabled={disabled}
       onClick={onPick}
     >
-      <span className="hotbar-shape" style={shapeStyle(slot)} />
-      <span className="hotbar-size">{footprint?.sizeLabel ?? ""}</span>
+      {slot.sketch === null ? (
+        <span className="hotbar-shape" style={shapeStyle(slot)} />
+      ) : (
+        <img className="hotbar-sketch" src={slot.sketch} alt="" />
+      )}
+      <span className="hotbar-size" aria-hidden="true">
+        {footprint?.sizeLabel ?? ""}
+      </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />
       </span>
+      <span className="visually-hidden">slot</span>
       <span className="hotbar-key">{keyLabel}</span>
     </button>
   );
@@ -198,7 +214,7 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
           <SlotButton
             slot={slot}
             keyLabel={keys[index]?.key ?? ""}
-            pressed={snapshot.activeItem === slot.item}
+            pressed={snapshot.activeItem === slot.pick}
             disabled={snapshot.readOnly}
             onPick={() => hotbar.pick(index)}
           />
@@ -209,23 +225,77 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode }: ToolHudProps) {
-  const view = toolHints(snapshot, play, shellMode);
-  const hotbarSnapshot = useHotbarSnapshot(hotbar);
-  const slots = useMemo(
-    () => hotbarView(hotbarSnapshot, snapshot.catalog),
-    [hotbarSnapshot, snapshot.catalog],
+function HeldReplaceOffer({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  const { modelImport, activeItem, mode, readOnly } = snapshot;
+  const item = modelImport?.item ?? null;
+  const offer = modelImport?.replaces;
+  if (mode !== "place" || item === null || item !== activeItem || offer === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="tool-replace"
+      data-action="replace-placed-copies"
+      disabled={readOnly}
+      onClick={(event) => editor.replacePlacedCopies(item, event.timeStamp)}
+    >
+      {replaceOfferText(offer)}
+    </button>
   );
+}
+
+function UnreachableBundle({
+  error,
+  onTryAgain,
+}: {
+  readonly error: string | null;
+  readonly onTryAgain: () => void;
+}) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="try-again" onClick={onTryAgain}>
+        Try again
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="reload" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
+  const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        {shellMode !== "play" && slots.length > 0 && (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
-        )}
-        <OutcomeLine outcomes={outcomes} />
+        <HeldReplaceOffer editor={editor} snapshot={snapshot} />
         <div
           className="tool-status"
           role="status"
@@ -235,6 +305,12 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode }: ToolHud
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
           </span>
+          {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
+            <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
+          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
+            <MissingLayoutEngine error={snapshot.error} />
+          )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">
               {view.hints.map((hint) => (
@@ -249,5 +325,21 @@ export function ToolHud({ snapshot, play, hotbar, outcomes, shellMode }: ToolHud
       </div>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
     </>
+  );
+}
+
+export function HotbarDock({ snapshot, hotbar, outcomes, shellMode }: HotbarDockProps) {
+  const hotbarSnapshot = useHotbarSnapshot(hotbar);
+  const slots = useMemo(
+    () => hotbarView(hotbarSnapshot, snapshot.catalog),
+    [hotbarSnapshot, snapshot.catalog],
+  );
+  return (
+    <section aria-label="Tool">
+      <OutcomeLine outcomes={outcomes} />
+      <div className="hotbar-dock" hidden={shellMode === "play" || slots.length === 0}>
+        <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+      </div>
+    </section>
   );
 }

@@ -29,16 +29,26 @@ export interface HoverMateCount {
   readonly kind: ConnectorKindView;
   readonly partnerKinds: ReadonlyArray<ConnectorKindView>;
   readonly connectors: number;
+  readonly seatable: number;
   readonly joints: number;
   readonly jointIds: ReadonlySet<number>;
   readonly partners: ReadonlyArray<PlacedModelView>;
   readonly inferred: number;
 }
 
+export interface HoverBridgeCount {
+  readonly pin: string | null;
+  readonly holes: number;
+  readonly partners: ReadonlyArray<PlacedModelView>;
+  readonly waiting: boolean;
+}
+
 export interface HoverRefusalHit {
   readonly placed: PlacedModelView;
   readonly part: string;
   readonly partLabel: string;
+  readonly wholeModel: boolean;
+  readonly hasCopies: boolean;
   readonly cellX: number;
   readonly cellZ: number;
   readonly placedBottomLdu: number;
@@ -68,6 +78,7 @@ export interface PlacementHover {
   readonly hit: HoverRefusalHit | null;
   readonly mates: ReadonlyArray<HoverMateCount>;
   readonly joints: number;
+  readonly bridges: ReadonlyArray<HoverBridgeCount>;
   readonly lifted: boolean;
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;
@@ -85,6 +96,11 @@ export interface PlacementHover {
   readonly trackMiss: Reason | null;
 }
 
+export interface LeftJoinView {
+  readonly placed: PlacedModelView;
+  readonly joints: number;
+}
+
 export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins" | "trackMiss">;
 
 export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = {
@@ -92,6 +108,7 @@ export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = {
   trackJoins: 0,
   trackMiss: null,
 };
+export const NO_BRIDGES: ReadonlyArray<HoverBridgeCount> = [];
 
 export function distinctJoints(
   mates: ReadonlyArray<{ readonly jointIds: Iterable<number> }>,
@@ -101,4 +118,10 @@ export function distinctJoints(
     for (const joint of mate.jointIds) seen.add(joint);
   }
   return seen.size;
+}
+
+export function fittedBridges(bridges: ReadonlyArray<HoverBridgeCount>): number {
+  let holes = 0;
+  for (const bridge of bridges) if (bridge.pin !== null) holes += bridge.holes;
+  return holes;
 }

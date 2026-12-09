@@ -16,16 +16,26 @@ export interface IOutcomes {
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
   latest(): ReportedOutcome | null;
   recent(): ReadonlyArray<ReportedOutcome>;
+  shown(): ReadonlyArray<ReportedOutcome>;
+  dropShown(): void;
   subscribe(listener: () => void): () => void;
 }
 
 export const RECENT_OUTCOMES = 32;
 
+const NO_OUTCOMES: ReadonlyArray<ReportedOutcome> = [];
+
 @injectable()
 export class OutcomeChannel implements IOutcomes {
   private readonly listeners = new Set<() => void>();
-  private kept: ReadonlyArray<ReportedOutcome> = [];
+  private readonly ring: Array<ReportedOutcome | null> = Array.from(
+    { length: RECENT_OUTCOMES },
+    () => null,
+  );
   private serial = 0;
+  private shownAfter = 0;
+  private keptView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
+  private shownView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
 
   report(
     action: OutcomeAction,
@@ -40,17 +50,49 @@ export class OutcomeChannel implements IOutcomes {
       surface,
       text: outcomeText(action, outcome),
     };
-    this.kept = [...this.kept.slice(1 - RECENT_OUTCOMES), reported];
-    for (const listener of this.listeners) listener();
+    this.ring[this.serial % RECENT_OUTCOMES] = reported;
+    this.keptView = null;
+    this.shownView = null;
+    this.notify();
     return reported;
   }
 
+  dropShown(): void {
+    if (this.shownAfter === this.serial) return;
+    this.shownAfter = this.serial;
+    this.shownView = NO_OUTCOMES;
+    this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
+
   latest(): ReportedOutcome | null {
-    return this.kept.at(-1) ?? null;
+    return this.serial === 0 ? null : (this.ring[this.serial % RECENT_OUTCOMES] ?? null);
   }
 
   recent(): ReadonlyArray<ReportedOutcome> {
-    return this.kept;
+    this.keptView ??= this.reportedAfter(0);
+    return this.keptView;
+  }
+
+  shown(): ReadonlyArray<ReportedOutcome> {
+    this.shownView ??= this.reportedAfter(this.shownAfter);
+    return this.shownView;
+  }
+
+  private reportedAfter(after: number): ReadonlyArray<ReportedOutcome> {
+    const reported: ReportedOutcome[] = [];
+    for (
+      let serial = Math.max(after, this.serial - RECENT_OUTCOMES) + 1;
+      serial <= this.serial;
+      serial++
+    ) {
+      const kept = this.ring[serial % RECENT_OUTCOMES];
+      if (kept) reported.push(kept);
+    }
+    return reported;
   }
 
   subscribe(listener: () => void): () => void {

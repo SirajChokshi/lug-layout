@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::compile::{refuse_malformed, CompileError};
-use crate::flatten::{Flattened, Flattener, Library, Lod};
-use crate::mesh::WELD_EPSILON_LDU;
-use crate::model::mpd_sections;
-use crate::surface::{surface_match, Face, SurfaceMatch};
+use brick_ldraw::flatten::{Flattened, Flattener};
+use brick_ldraw::library::{Library, Lod};
+use brick_ldraw::model::mpd_sections;
+use brick_solid::mesh::WELD_EPSILON_LDU;
+use brick_solid::surface::{surface_match, Face, SurfaceMatch};
 
 const LIBRARY_DIRECTORIES: [&str; 2] = ["parts/", "p/"];
 

@@ -1,8 +1,13 @@
-import { CHUNK_LDU, CHUNK_STUDS, PLATE_LDU, STUD_LDU } from "@brr/math";
+import { BRICK_LDU, CHUNK_LDU, CHUNK_STUDS, PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   BoxGeometry,
+  BufferGeometry,
   Color,
+  CustomBlending,
+  Float32BufferAttribute,
   FrontSide,
+  LineBasicNodeMaterial,
+  LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
   PlaneGeometry,
@@ -30,34 +35,51 @@ import {
   uniform,
   vec2,
   vec3,
+  vec4,
 } from "three/tsl";
 import { GUIDE_GRID_STUDS, type GroundRect, type GroundSettings } from "../scene-backend.ts";
-import { FLOOR_RENDER_ORDER, GROUND_RENDER_ORDER } from "./render-orders.ts";
+import {
+  FLOOR_RENDER_ORDER,
+  GROUND_RENDER_ORDER,
+  STAGE_EXTENT_RENDER_ORDER,
+} from "./render-orders.ts";
 
 const TABLE_TOP_COLOR = 0x2e3b52;
 const TABLE_EDGE_COLOR = 0x8a96a8;
-const SKIRT_COLOR = 0x4a5466;
+const SKIRT_COLOR = 0x3e485a;
 const TABLE_UNDERSIDE_COLOR = 0x10141c;
 const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
 const ZENITH_COLOR = 0xf5f7f9;
+const STAGE_EXTENT_COLOR = 0x00b8ff;
+const PLAN_TABLE_TINT = 0.45;
 const BACKDROP_BLEND_END = 0.55;
 const TABLE_TOP_THICKNESS_LDU = 6 * PLATE_LDU;
+const SKIRT_APRON_LDU = 2 * BRICK_LDU;
+const SKIRT_FADE_LDU = 12 * BRICK_LDU;
+const SKIRT_SHOWN_LDU = TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU + SKIRT_FADE_LDU;
 const SKIRT_CLEARANCE_LDU = 6 * PLATE_LDU;
 const SKIRT_PLEATS_PER_CHUNK = 4;
 const SKIRT_PLEAT_DEPTH = 0.05;
-const SKIRT_FOOT_SHADE = 0.55;
 const SIDE_AMBIENT = 0.72;
 const SIDE_DIRECT = 0.32;
 const FACE_LIGHT = { x: 0.45, y: 1, z: 0.3 };
 const FLOOR_SHADOW = 0.26;
 const FLOOR_SHADOW_REACH_LDU = 0.75 * CHUNK_LDU;
+const STAGE_EXTENT_LIFT_LDU = 0.5;
 const UPWARD_NORMAL_Y = 0.5;
 const DARK_SURFACE_LUMINANCE = 0.12;
 const LINE_SOFTNESS_PX = 0.5;
 const VANISHED_SPACING_PX = 4;
 const FULL_SPACING_PX = 18;
 const LEAST_LDU_PER_PX = 1e-6;
+export const GROUND_CENTRE_X = 0;
+export const GROUND_CENTRE_Z = 1;
+export const GROUND_EYE_DISTANCE = 2;
+export const GROUND_HALF_WIDTH = 3;
+export const GROUND_HALF_HEIGHT = 4;
+const GROUND_REACH = 5;
+const GROUND_AIM_FLOATS = 6;
 const FOG_START_EYE_DISTANCES = 2.5;
 const FOG_END_EYE_DISTANCES = 9;
 const FOG_END_TABLE_DEPTHS = 3;
@@ -67,6 +89,10 @@ const ORTHOGRAPHIC_REACH_MARGIN = 1.25;
 const LUMINANCE_R = 0.2126;
 const LUMINANCE_G = 0.7152;
 const LUMINANCE_B = 0.0722;
+const UNIT_SQUARE_EDGES = [
+  -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 0, 0.5,
+  -0.5, 0, -0.5,
+];
 
 interface GridLevel {
   readonly stepLdu: number;
@@ -136,19 +162,23 @@ function backgroundMaterial(): MeshBasicNodeMaterial {
   });
 }
 
-function hiddenMesh(
+function hidden<T extends Mesh | LineSegments>(
   parent: Object3D,
-  geometry: BoxGeometry | PlaneGeometry,
-  material: MeshBasicNodeMaterial,
+  object: T,
   renderOrder: number,
-): Mesh {
-  const mesh = new Mesh(geometry, material);
-  mesh.matrixAutoUpdate = false;
-  mesh.frustumCulled = false;
-  mesh.renderOrder = renderOrder;
-  mesh.visible = false;
-  parent.add(mesh);
-  return mesh;
+): T {
+  object.matrixAutoUpdate = false;
+  object.frustumCulled = false;
+  object.renderOrder = renderOrder;
+  object.visible = false;
+  parent.add(object);
+  return object;
+}
+
+function unitSquareOutline(): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute("position", new Float32BufferAttribute(UNIT_SQUARE_EDGES, 3));
+  return geometry;
 }
 
 export class DisplayGround {
@@ -159,16 +189,18 @@ export class DisplayGround {
   );
   private readonly floor: Mesh;
   private readonly table: Mesh;
+  private readonly extent: LineSegments;
   private readonly gridShown = uniform(1);
   private readonly floorGridShown = uniform(0);
-  private readonly fogStart = uniform(0);
-  private readonly fogEnd = uniform(1);
+  readonly aim = new Float64Array(GROUND_AIM_FLOATS);
+  private readonly fogRange = uniform(new Vector2(0, 1));
   private readonly topY = uniform(0);
   private readonly floorY = uniform(0);
   private readonly tableShown = uniform(0);
   private readonly tableCentre = uniform(new Vector2());
   private readonly tableHalf = uniform(new Vector2());
   private settings: GroundSettings | null = null;
+  private holding = false;
   private anchoredX = Number.NaN;
   private anchoredZ = Number.NaN;
 
@@ -179,25 +211,45 @@ export class DisplayGround {
     const floorGeometry = new PlaneGeometry(1, 1);
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
-    floorMaterial.colorNode = mix(
-      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade()),
-      linearRgb(HORIZON_COLOR),
-      smoothstep(this.fogStart, this.fogEnd, positionWorld.distance(cameraPosition)),
+    floorMaterial.colorNode = this.fogged(
+      gridded(FLOOR_COLOR, this.floorGridShown).mul(this.floorShade(positionWorld.xz)),
+      positionWorld.distance(cameraPosition),
     );
-    this.floor = hiddenMesh(parent, floorGeometry, floorMaterial, FLOOR_RENDER_ORDER);
+    this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
     const tableMaterial = backgroundMaterial();
+    tableMaterial.blending = CustomBlending;
     tableMaterial.colorNode = this.tableColor();
-    this.table = hiddenMesh(parent, new BoxGeometry(1, 1, 1), tableMaterial, GROUND_RENDER_ORDER);
+    this.table = hidden(
+      parent,
+      new Mesh(new BoxGeometry(1, 1, 1), tableMaterial),
+      GROUND_RENDER_ORDER,
+    );
+    this.extent = hidden(
+      parent,
+      new LineSegments(
+        unitSquareOutline(),
+        new LineBasicNodeMaterial({ color: STAGE_EXTENT_COLOR, depthWrite: false }),
+      ),
+      STAGE_EXTENT_RENDER_ORDER,
+    );
   }
 
-  private floorShade(): Node<"float"> {
-    const beyond = abs(positionWorld.xz.sub(this.tableCentre)).sub(this.tableHalf);
+  private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
+    return mix(
+      color,
+      linearRgb(HORIZON_COLOR),
+      smoothstep(this.fogRange.x, this.fogRange.y, distance),
+    );
+  }
+
+  private floorShade(at: Node<"vec2">): Node<"float"> {
+    const beyond = abs(at.sub(this.tableCentre)).sub(this.tableHalf);
     const reach = length(max(beyond, vec2(0, 0)));
     const shadow = float(1).sub(smoothstep(0, FLOOR_SHADOW_REACH_LDU, reach));
     return float(1).sub(shadow.mul(FLOOR_SHADOW).mul(this.tableShown));
   }
 
-  private tableColor(): Node<"vec3"> {
+  private tableColor(): Node<"vec4"> {
     const alongEdge = mix(
       positionWorld.x,
       positionWorld.z,
@@ -206,24 +258,27 @@ export class DisplayGround {
     const pleat = sin(alongEdge.mul((2 * Math.PI * SKIRT_PLEATS_PER_CHUNK) / CHUNK_LDU))
       .mul(SKIRT_PLEAT_DEPTH)
       .add(1 - SKIRT_PLEAT_DEPTH);
-    const risen = smoothstep(this.floorY, this.topY, positionWorld.y);
-    const skirt = linearRgb(SKIRT_COLOR)
-      .mul(pleat)
-      .mul(mix(float(SKIRT_FOOT_SHADE), 1, risen));
-    const inTop = step(this.topY.sub(TABLE_TOP_THICKNESS_LDU), positionWorld.y);
-    const side = mix(skirt, linearRgb(TABLE_EDGE_COLOR), inTop).mul(faceShade());
-    const top = gridded(TABLE_TOP_COLOR, this.gridShown);
+    const belowTop = this.topY.sub(positionWorld.y);
+    const inLip = float(1).sub(step(TABLE_TOP_THICKNESS_LDU, belowTop));
+    const cloth = mix(linearRgb(SKIRT_COLOR).mul(pleat), linearRgb(TABLE_EDGE_COLOR), inLip);
+    const shown = float(1).sub(
+      smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
+    );
+    const side = vec4(cloth.mul(faceShade()), shown);
+    const top = vec4(gridded(TABLE_TOP_COLOR, this.gridShown), 1);
     const upward = step(UPWARD_NORMAL_Y, normalWorld.y);
     const downward = step(UPWARD_NORMAL_Y, normalWorld.y.negate());
-    return mix(mix(side, top, upward), linearRgb(TABLE_UNDERSIDE_COLOR), downward);
+    return mix(mix(side, top, upward), vec4(linearRgb(TABLE_UNDERSIDE_COLOR), 1), downward);
   }
 
-  griddedTop(baseSrgb: number): Node<"vec3"> {
-    return mix(
-      linearRgb(baseSrgb),
-      gridded(baseSrgb, this.gridShown),
-      step(UPWARD_NORMAL_Y, normalWorld.y),
-    );
+  beyondStage(): Node<"float"> {
+    const beyond = abs(positionWorld.xz.sub(this.tableCentre)).sub(this.tableHalf);
+    return step(float(0), max(beyond.x, beyond.y)).mul(this.tableShown);
+  }
+
+  planTableTop(tableSrgb: number): Node<"vec3"> {
+    const onStage = new Color(TABLE_TOP_COLOR).lerp(new Color(tableSrgb), PLAN_TABLE_TINT);
+    return gridded(onStage.getHex(), this.gridShown);
   }
 
   configure(settings: GroundSettings | null): void {
@@ -231,11 +286,17 @@ export class DisplayGround {
     this.floor.visible = settings !== null;
     this.table.visible = settings !== null && settings.table !== null;
     this.tableShown.value = this.table.visible ? 1 : 0;
+    this.extent.visible = this.table.visible && this.holding;
     this.anchoredX = Number.NaN;
     if (!settings) return;
     this.topY.value = settings.topYLdu;
     this.floorY.value = settings.floorYLdu;
     this.gridShown.value = settings.grid ? 1 : 0;
+  }
+
+  showExtent(holding: boolean): void {
+    this.holding = holding;
+    this.extent.visible = this.table.visible && holding;
   }
 
   anchor(originX: number, originZ: number): void {
@@ -257,53 +318,65 @@ export class DisplayGround {
     const centreZ = (table.minZ + table.maxZ) / 2 - originZ;
     const width = table.maxX - table.minX;
     const depth = table.maxZ - table.minZ;
-    const bottomY = Math.min(settings.floorYLdu + SKIRT_CLEARANCE_LDU, settings.topYLdu);
+    const bottomY = Math.min(
+      Math.max(settings.topYLdu - SKIRT_SHOWN_LDU, settings.floorYLdu + SKIRT_CLEARANCE_LDU),
+      settings.topYLdu,
+    );
     const mesh = this.table;
     mesh.position.set(centreX, (settings.topYLdu + bottomY) / 2, centreZ);
     mesh.scale.set(width, settings.topYLdu - bottomY, depth);
     mesh.updateMatrix();
     mesh.updateMatrixWorld(true);
+    const extent = this.extent;
+    extent.position.set(centreX, settings.topYLdu + STAGE_EXTENT_LIFT_LDU, centreZ);
+    extent.scale.set(width, 1, depth);
+    extent.updateMatrix();
+    extent.updateMatrixWorld(true);
     this.tableCentre.value.set(centreX, centreZ);
     this.tableHalf.value.set(width / 2, depth / 2);
   }
 
-  followPerspective(centreX: number, centreZ: number, eyeDistanceLdu: number): void {
-    const tableDepth = this.tableDepth();
+  followPerspective(): void {
+    const aim = this.aim;
+    const eyeDistanceLdu = aim[GROUND_EYE_DISTANCE] ?? 0;
+    const settings = this.settings;
+    const tableDepth = settings ? settings.topYLdu - settings.floorYLdu : 0;
     const fogEnd = Math.min(
       eyeDistanceLdu * FOG_END_EYE_DISTANCES + tableDepth * FOG_END_TABLE_DEPTHS,
       this.farPlaneLdu * FOG_SHARE_OF_FAR_PLANE,
     );
-    this.fogStart.value = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
-    this.fogEnd.value = fogEnd;
+    const fogRange = this.fogRange.value;
+    fogRange.x = Math.min(eyeDistanceLdu * FOG_START_EYE_DISTANCES + tableDepth, fogEnd);
+    fogRange.y = fogEnd;
     this.floorGridShown.value = 0;
-    this.placeFloor(centreX, centreZ, fogEnd + eyeDistanceLdu);
+    aim[GROUND_REACH] = fogEnd + eyeDistanceLdu;
+    this.placeFloor();
   }
 
-  followOrthographic(
-    centreX: number,
-    centreZ: number,
-    halfWidthLdu: number,
-    halfHeightLdu: number,
-  ): void {
-    this.fogStart.value = this.farPlaneLdu * NO_FOG_FAR_PLANES;
-    this.fogEnd.value = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
+  followOrthographic(): void {
+    const aim = this.aim;
+    const halfWidthLdu = aim[GROUND_HALF_WIDTH] ?? 0;
+    const halfHeightLdu = aim[GROUND_HALF_HEIGHT] ?? 0;
+    const fogRange = this.fogRange.value;
+    fogRange.x = this.farPlaneLdu * NO_FOG_FAR_PLANES;
+    fogRange.y = this.farPlaneLdu * (NO_FOG_FAR_PLANES + 1);
     this.floorGridShown.value = this.gridShown.value;
-    this.placeFloor(
-      centreX,
-      centreZ,
-      Math.hypot(halfWidthLdu, halfHeightLdu) * ORTHOGRAPHIC_REACH_MARGIN,
-    );
+    aim[GROUND_REACH] =
+      Math.sqrt(halfWidthLdu * halfWidthLdu + halfHeightLdu * halfHeightLdu) *
+      ORTHOGRAPHIC_REACH_MARGIN;
+    this.placeFloor();
   }
 
-  private tableDepth(): number {
-    const settings = this.settings;
-    return settings ? settings.topYLdu - settings.floorYLdu : 0;
-  }
-
-  private placeFloor(centreX: number, centreZ: number, reachLdu: number): void {
+  private placeFloor(): void {
+    const aim = this.aim;
+    const reachLdu = aim[GROUND_REACH] ?? 0;
     const mesh = this.floor;
-    mesh.position.set(centreX, this.settings?.floorYLdu ?? 0, centreZ);
-    mesh.scale.set(2 * reachLdu, 1, 2 * reachLdu);
+    mesh.position.x = aim[GROUND_CENTRE_X] ?? 0;
+    mesh.position.y = this.settings?.floorYLdu ?? 0;
+    mesh.position.z = aim[GROUND_CENTRE_Z] ?? 0;
+    mesh.scale.x = 2 * reachLdu;
+    mesh.scale.y = 1;
+    mesh.scale.z = 2 * reachLdu;
     mesh.updateMatrix();
     mesh.updateMatrixWorld(true);
   }

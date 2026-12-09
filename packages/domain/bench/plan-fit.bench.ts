@@ -40,7 +40,7 @@ const COUNTED_SPACES = new Set([
 
 function rowsOf(boxes: Float64Array, count: number): PlanRows {
   const rows = new PlanRows();
-  for (let i = 0; i < count; i++) rows.add(MODEL_SEGMENT, i);
+  for (let i = 0; i < count; i++) rows.add(MODEL_SEGMENT, i, i);
   rows.box.set(boxes.subarray(0, count * BOX_STRIDE));
   return rows;
 }

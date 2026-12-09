@@ -10,10 +10,14 @@ path = "src/lib.rs"
 
 [dependencies]
 brick-layout.workspace = true
+brick-math.workspace = true
+brick-rolling.workspace = true
+brick-track = { workspace = true, features = ["layout"] }
 lug-engine.workspace = true
 
 [dev-dependencies]
 brick-plugin.workspace = true
+serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

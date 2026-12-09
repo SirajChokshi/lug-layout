@@ -14,7 +14,10 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
   floorRects,
+  freeTableName,
   isMarker,
+  reachBands,
+  regionContext,
   LABEL_NUMBERED,
   lowestFreeTableNumber,
   MODEL_SEGMENT,
@@ -28,7 +31,6 @@ import {
   regionAround,
   regionOf,
   roomRect,
-  tableName,
   TRACK_SEGMENT,
   TrackOutline,
   uncheckedPlan,
@@ -37,8 +39,11 @@ import {
   type PlanCheck,
   type PlanPlacement,
   type PlanRegion,
+  type ReachBands,
   type PlanShape,
   type PlanState,
+  type TrainBlock,
+  type TrainClearanceGap,
   type PlacementFacts,
   type PlateHeights,
 } from "@brr/domain";
@@ -55,7 +60,14 @@ import {
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { OBSTACLE_KINDS } from "@brr/schema/world";
-import type { BufferMemory, ISceneBackend, PlanOverlay, RebaseEvent, WorldBox } from "@brr/render";
+import type {
+  BackendInfo,
+  BufferMemory,
+  ISceneBackend,
+  PlanOverlay,
+  RebaseEvent,
+  WorldBox,
+} from "@brr/render";
 import { fitAllBox } from "../camera/editor-camera.ts";
 import { overviewOf } from "../camera/overview.ts";
 import { GUIDE_GRID_LDU } from "../edit/table-tool.ts";
@@ -77,6 +89,7 @@ import {
   type NewPlan,
   type PlacedForPlan,
   type PlanPatch,
+  type SupportVerdicts,
   type TableInput,
   type VenueInput,
 } from "./plan-service.ts";
@@ -142,6 +155,7 @@ function todaysOverviewOf(snapshot: PlanSnapshot): TodaysOverviewView {
   };
 }
 
+const NO_BAND = new Float64Array(0);
 const TODAYS_HOME_HALF_LDU = 640;
 const TODAYS_HOME_BOX: WorldBox = {
   minX: -TODAYS_HOME_HALF_LDU,
@@ -206,8 +220,22 @@ interface Recorder {
 export class RecordingBackend implements ISceneBackend, Recorder {
   overlays: ReadonlyArray<PlanOverlay> = [];
   boxes: ReadonlyArray<WorldBox> = [];
-  async init(): Promise<never> {
-    throw new Error("not used");
+  async init(): Promise<BackendInfo> {
+    return {
+      requestedApi: "webgl2",
+      activeApi: "webgl2",
+      adapter: "none",
+      backgroundSrgb: 0,
+      shadows: false,
+      look: {
+        plastic: false,
+        gtao: false,
+        outlines: false,
+        bevel: false,
+        shadows: false,
+        oit: false,
+      },
+    };
   }
   setPalette(): void {}
   addParts(): void {}
@@ -222,11 +250,13 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   placeGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
+  setHoverBoxes(): void {}
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void {
     this.overlays = overlays;
   }
   setMarkers(): void {}
   setTrackEnds(): void {}
+  setShadows(): void {}
   setGround(): void {}
   setVehicle(): void {}
   setVehiclePose(): void {}
@@ -236,8 +266,10 @@ export class RecordingBackend implements ISceneBackend, Recorder {
   }
   setGuides(): void {}
   setNoteShapes(): void {}
+  setEnvelope(): void {}
   projectToNdc(): void {}
   rayThrough(): void {}
+  rayThroughNdc(): void {}
   setView(): void {}
   resize(): void {}
   renderFrame(): void {}
@@ -258,6 +290,7 @@ export class RecordingBackend implements ISceneBackend, Recorder {
 type Evaluation = Pick<PlanSnapshot, "checks" | "sandboxPlacements">;
 
 interface DomainExtras {
+  readonly trainBlock: TrainBlock | null;
   readonly unsupported: boolean;
   readonly carriedTrackUnsupported: boolean;
   readonly lowClearance?: PlanPlacement["lowClearance"];
@@ -288,11 +321,12 @@ function todaysEvaluate(
   plans: ReadonlyArray<PlanRegion>,
   placed: ReadonlyArray<PlacedForPlan>,
   extras: ReadonlyArray<DomainExtras>,
+  trainGap: TrainClearanceGap | null,
 ): Evaluation {
   try {
     const domain = placed.map((placement, i) => todaysToDomain(placement, extras[i]));
     return {
-      checks: plans.map((plan) => checkPlan(plan, domain)),
+      checks: plans.map((plan) => checkPlan(plan, domain, trainGap)),
       sandboxPlacements: domain
         .filter((placement) => regionOf(plans, placement.box) === null)
         .map((placement) => placement.key),
@@ -318,6 +352,7 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     box: { minX: box.minX, minZ: box.minZ, maxX: box.maxX, maxZ: box.maxZ },
     unsupported: extras?.unsupported ?? false,
     carriedTrackUnsupported: extras?.carriedTrackUnsupported ?? false,
+    ...(extras?.trainBlock ? { trainBlock: extras.trainBlock } : {}),
     ...(extras?.lowClearance ? { lowClearance: extras.lowClearance } : {}),
     shape: extras?.shape ?? null,
     anchor: extras?.anchor ?? { x: 0, z: 0 },
@@ -341,8 +376,13 @@ class TodaysPlanService {
   private models: ReadonlyArray<TodaysModel> = [];
   private trackGeometry: ReadonlyArray<PieceGeometry | null> = [];
   private unsupportedTrack: ReadonlySet<number> = new Set();
+  private unmeasuredTrack: ReadonlySet<number> = new Set();
   private unsupportedModels: ReadonlySet<number> = new Set();
   private unsupportedCarriers: ReadonlySet<number> = new Set();
+  private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
+  private trainGap: TrainClearanceGap | null = null;
+  private unmeasuredCarriers: ReadonlySet<number> = new Set();
+  private readonly reachBandsByPlan = new WeakMap<PlanRegion, ReachBands | null>();
   private lowTrack: ReadonlyMap<number, PlateHeights> = new Map();
   private lowModels: ReadonlyMap<number, PlateHeights> = new Map();
   private lowTrain = "";
@@ -477,7 +517,7 @@ class TodaysPlanService {
       const table = {
         id: tableId,
         number,
-        name: tableName(number),
+        name: freeTableName(tables),
         rect: mmRectFromWorld(grown, rect),
         heightMm: tables[0]?.heightMm ?? DEFAULT_TABLE_HEIGHT_MM,
       };
@@ -570,14 +610,39 @@ class TodaysPlanService {
   }
 
   setUnsupported(
-    track: ReadonlySet<number>,
+    track: SupportVerdicts,
     models: ReadonlySet<number>,
-    carriers: ReadonlySet<number>,
+    carriers: SupportVerdicts,
   ): void {
-    this.unsupportedTrack = new Set(track);
+    this.unsupportedTrack = new Set(track.notHeld);
+    this.unmeasuredTrack = new Set(track.unmeasured);
     this.unsupportedModels = new Set(models);
-    this.unsupportedCarriers = new Set(carriers);
+    this.unsupportedCarriers = new Set(carriers.notHeld);
+    this.unmeasuredCarriers = new Set(carriers.unmeasured);
     this.commit({});
+  }
+
+  setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    this.trainBlocks = new Map(models);
+    this.trainGap = gap;
+    this.commit({});
+  }
+
+  supportUnmeasured(): ReadonlySet<string> {
+    const models = this.models;
+    const unmeasured = new Set<string>();
+    this.state.placements.forEach((placement, i) => {
+      const model = models[i];
+      const waiting =
+        model === undefined
+          ? !this.unsupportedTrack.has(i - models.length) &&
+            this.unmeasuredTrack.has(i - models.length)
+          : !this.unsupportedModels.has(model.id) &&
+            !this.unsupportedCarriers.has(model.id) &&
+            this.unmeasuredCarriers.has(model.id);
+      if (waiting) unmeasured.add(todaysPlacementId(placement.key));
+    });
+    return unmeasured;
   }
 
   setLowClearance(
@@ -601,6 +666,7 @@ class TodaysPlanService {
       const model = models[i];
       if (model === undefined) {
         return {
+          trainBlock: null,
           unsupported: this.unsupportedTrack.has(i - models.length),
           carriedTrackUnsupported: false,
           lowClearance: this.lowClearanceOf(this.lowTrack.get(i - models.length)),
@@ -612,6 +678,7 @@ class TodaysPlanService {
         };
       }
       return {
+        trainBlock: this.trainBlocks.get(model.id) ?? null,
         unsupported: this.unsupportedModels.has(model.id),
         carriedTrackUnsupported:
           !this.unsupportedModels.has(model.id) && this.unsupportedCarriers.has(model.id),
@@ -647,13 +714,26 @@ class TodaysPlanService {
     const next = { ...this.state, ...patch };
     this.state = {
       ...next,
-      ...todaysEvaluate(next.plans, next.placements, this.domainExtras(next.placements)),
+      ...todaysEvaluate(
+        next.plans,
+        next.placements,
+        this.domainExtras(next.placements),
+        this.trainGap,
+      ),
     };
     this.draw();
     for (const listener of this.listeners) listener();
   }
 
   private draw(): void {
+    const todaysReachBands = (plan: PlanRegion): ReachBands | null => {
+      const known = this.reachBandsByPlan.get(plan);
+      if (known !== undefined) return known;
+      const { reach, coverage } = regionContext(plan);
+      const bands = reach ? reachBands(reach, coverage.surfaces) : null;
+      this.reachBandsByPlan.set(plan, bands);
+      return bands;
+    };
     const { plans, checks, placements, tableTopY, activePlanId } = this.state;
     const overlays: PlanOverlay[] = plans.map((plan, i) => {
       const check = checks[i];
@@ -677,6 +757,7 @@ class TodaysPlanService {
       });
       const onFloor = (rect: LduRect) => ({ ...rect, minY: floorY, maxY: floorY });
       const room = check?.room;
+      const bands = todaysReachBands(plan);
       return {
         room: {
           minX: room?.minX ?? 0,
@@ -694,6 +775,7 @@ class TodaysPlanService {
           ...onFloor(mmRectInWorld(plan, aisle.rect)),
           crew: aisle.side === "crew",
         })),
+        ...(bands ? { reach: { y: tableTopY, within: NO_BAND, beyond: bands.beyond } } : {}),
         active: plan.id === activePlanId,
       };
     });
@@ -960,11 +1042,13 @@ export class Pair {
     const z = anchor(() => box.minZ);
     const source: PlanModelSource = {
       id,
+      order: id,
       handle: {
         chunkKey: chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)),
         slot: this.nextSlot++,
         x,
         z,
+        name: null,
       },
       placeable: { id: `ref-${this.int(5)}`, label: `Item ${this.int(5)}` },
       box,
@@ -1016,7 +1100,8 @@ export class Pair {
   }
 
   renumbered(model: TestModel): TestModel {
-    return { ...model, id: this.nextModel++ };
+    const id = this.nextModel++;
+    return { ...model, id, order: id };
   }
 
   unreadableModel(field: BoxField): TestModel {
@@ -1107,8 +1192,10 @@ export class Pair {
   }
 
   copyInPlace(model: TestModel): TestModel {
+    const id = this.nextModel++;
     const source: PlanModelSource = {
-      id: this.nextModel++,
+      id,
+      order: id,
       handle: model.handle,
       placeable: { ...model.placeable },
       box: this.throwing.has(model.box) ? model.box : { ...model.box },
@@ -1206,7 +1293,75 @@ export class Pair {
     if (this.next() < 0.2) models.add(this.nextModel);
     const carriers = new Set<number>();
     for (const model of this.models) if (this.next() < 0.2) carriers.add(model.id);
-    this.both((s) => s.setUnsupported(pieces, models, carriers));
+    const unmeasuredPieces = new Set<number>();
+    for (let piece = 0; piece < MAX_PIECES + 2; piece++) {
+      if (this.next() < 0.3) unmeasuredPieces.add(piece);
+    }
+    const unmeasuredCarriers = new Set<number>();
+    for (const model of this.models) if (this.next() < 0.3) unmeasuredCarriers.add(model.id);
+    this.both((s) =>
+      s.setUnsupported({ notHeld: pieces, unmeasured: unmeasuredPieces }, models, {
+        notHeld: carriers,
+        unmeasured: unmeasuredCarriers,
+      }),
+    );
+  }
+
+  private trainBlocks: ReadonlyMap<number, TrainBlock> = new Map();
+  private trainGap: TrainClearanceGap | null = null;
+
+  setTrainClearance(blocks: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {
+    this.trainBlocks = blocks;
+    this.trainGap = gap;
+    this.both((s) => s.setTrainClearance(blocks, gap));
+  }
+
+  placeInPlan(): void {
+    const region = this.sut.plans()[0];
+    if (!region) return this.place();
+    const room = roomRect(region);
+    const x = Math.ceil(room.minX / STUD_LDU) * STUD_LDU + 2 * STUD_LDU;
+    const z = Math.ceil(room.minZ / STUD_LDU) * STUD_LDU + 2 * STUD_LDU;
+    this.place(
+      this.newModel({
+        minX: x,
+        minY: 0,
+        minZ: z,
+        maxX: x + 2 * STUD_LDU,
+        maxY: 24,
+        maxZ: z + 2 * STUD_LDU,
+      }),
+    );
+  }
+
+  blockUpcoming(): void {
+    const blocks = new Map(this.trainBlocks);
+    blocks.set(this.nextModel, { train: "my-log-train.ldr", piece: "a straight", proved: true });
+    this.setTrainClearance(blocks, this.trainGap);
+  }
+
+  trainClearanceEdit(): void {
+    const blocks = new Map<number, TrainBlock>();
+    for (const model of this.models) {
+      if (this.next() < 0.4) {
+        blocks.set(model.id, {
+          train: this.next() < 0.5 ? "10133-1 Locomotive" : "my-log-train.ldr",
+          piece: this.next() < 0.5 ? "a curve" : null,
+          proved: this.next() < 0.7,
+        });
+      }
+    }
+    if (this.next() < 0.2) {
+      blocks.set(this.nextModel, { train: "10133-1 Locomotive", piece: null, proved: true });
+    }
+    const roll = this.next();
+    const gap: TrainClearanceGap | null =
+      roll < 0.15
+        ? { kind: "unchecked", reason: "the layout engine didn't load in this browser" }
+        : roll < 0.3
+          ? { kind: "checking" }
+          : null;
+    this.setTrainClearance(blocks, gap);
   }
 
   clearanceEdit(): void {
@@ -1443,6 +1598,7 @@ export class Pair {
     const factsByKey = new Map(
       this.models.map((model) => [todaysPlacementId(model.todays.key), model.facts]),
     );
+    const supportUnmeasured = this.today.supportUnmeasured();
     todaySnap.checks.forEach((check: PlanCheck) => {
       const id = check.regionId;
       const view = sut.regionView(id);
@@ -1462,11 +1618,19 @@ export class Pair {
               const facts = factsByKey.get(todaysPlacementId(key));
               return sum + (facts ? count(facts) : 0);
             }, 0);
+      const unmeasured = notChecked
+        ? 0
+        : check.inside.reduce((sum, key) => {
+            const placement = todaysPlacementId(key);
+            const flags = factsByKey.get(placement)?.[FACT_FLAGS] ?? 0;
+            const waiting = (flags & FLAG_UNMEASURED) !== 0 || supportUnmeasured.has(placement);
+            return sum + (waiting ? 1 : 0);
+          }, 0);
       sameObject(
         [sut.joinedRoadCells(id), sut.unmeasuredCount(id), sut.customParts(id)],
         [
           tally((facts) => facts[FACT_ROAD_JOINED] ?? 0),
-          tally((facts) => (facts[FACT_FLAGS] ?? 0) & FLAG_UNMEASURED),
+          unmeasured,
           tally((facts) => facts[FACT_CUSTOM_PARTS] ?? 0),
         ],
         `region tallies ${id}`,
@@ -1732,19 +1896,45 @@ const MANDATORY: ReadonlyArray<MandatoryCase> = [
     },
   },
   {
-    name: "flag laid track and a model carrying track unsupported, then lay, throw, remove and rebuild around the flags",
+    name: "flag laid track and a model carrying track unsupported, other track and carriers not measured yet and some of the flagged ones too, then lay, throw, remove and rebuild around the flags",
     run: (p) => {
       withPlan(p);
       p.trackLay(3);
       p.place();
+      p.place();
       const carrier = p.models.at(-1)?.id ?? -1;
+      const waiting = p.models.at(-2)?.id ?? -1;
       p.both((s) =>
-        s.setUnsupported(new Set([0, 2, MAX_PIECES + 1]), new Set(), new Set([carrier])),
+        s.setUnsupported(
+          { notHeld: new Set([0, 2, MAX_PIECES + 1]), unmeasured: new Set([1, 2, MAX_PIECES]) },
+          new Set(),
+          { notHeld: new Set([carrier]), unmeasured: new Set([carrier, waiting]) },
+        ),
       );
       p.trackLay(1);
       p.switchThrow(0);
       p.remove();
       p.load();
+    },
+  },
+  {
+    name: "put models in a train's way or leave them unproved, say clearance wasn't checked, then move, remove, reload and clear around them",
+    run: (p) => {
+      withPlan(p);
+      for (let k = 0; k < 4; k++) p.place();
+      p.trainClearanceEdit();
+      p.compare();
+      p.blockUpcoming();
+      p.placeInPlan();
+      p.compare();
+      p.rotate();
+      p.remove();
+      p.undo();
+      p.compare();
+      p.trainClearanceEdit();
+      p.load();
+      p.compare();
+      p.setTrainClearance(new Map(), null);
     },
   },
   {

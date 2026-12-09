@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "kind": "notMap",
+    "message": "not a BlueBrick map: its root element is <NotABlueBrickMap>, not <Map>",
+    "status": "rejected"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readBlueBrick"},
+    "segments": {"bbm":[0,19]}
+  }
+}

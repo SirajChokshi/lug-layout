@@ -123,7 +123,7 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.noParts), "it has only comments, no parts"],
   [
     reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]),
-    "its submodels a.ldr and b.ldr include each other",
+    "its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   ],
   [reason(CORE_REASON.submodelLoop, [section("a.ldr")]), "its submodel a.ldr includes itself"],
   [
@@ -152,6 +152,17 @@ it.each<[Reason, string]>([
     }),
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
+  [
+    reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
+    "the Studio file is damaged · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.noModel, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
+  ],
+  [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
   [
     reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),
     "a Studio file imports as one model · export it from Studio as LDraw (.mpd) to import its submodels as a layout",
@@ -182,7 +193,17 @@ it.each<[Reason, string]>([
         { code: REMEDY.exportWorld, subjects: [] },
       ],
     }),
-    '"World 1" has edits that aren\'t saved yet (saving failed: QuotaExceededError) · retry the save or export the world to keep a copy',
+    '"World 1" has edits that weren\'t saved (QuotaExceededError) · retry the save or export the world',
+  ],
+  [
+    reason(REASON.unsavedEdits, [{ kind: "lug:world", id: "w1", name: "World 1" }], {
+      remedies: [
+        { code: REMEDY.retrySave, subjects: [] },
+        { code: REMEDY.exportWorld, subjects: [] },
+        { code: REMEDY.discardUnsaved, subjects: [] },
+      ],
+    }),
+    '"World 1" has edits that weren\'t saved · retry the save, export the world or discard the unsaved edits to go back to its last save',
   ],
   [
     reason(REASON.libraryUnserved, [partSubject("3001.dat", "3001.dat")], {
@@ -209,7 +230,38 @@ it.each<[Reason, string]>([
   expect(reasonText(said)).toBe(line);
 });
 
-it("words the moved and unloaded parts of a world it opened from their subject pairs, tallying repeated parts in a colour", () => {
+const file = (name: string): Subject => ({ kind: SUBJECT.file, id: name, name });
+
+it.each<[Reason, string]>([
+  [reason(CORE_REASON.emptyFile, [file("empty.ldr")]), "empty.ldr: the file is empty"],
+  [
+    reason(CORE_REASON.submodelLoop, [file("loop.mpd"), section("a.ldr"), section("b.ldr")]),
+    "loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  [
+    reason(REASON.libraryUnanswered, [file("my-tree.ldr"), partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "my-tree.ldr: the part library didn't answer for 3001.dat · try again",
+  ],
+  [
+    reason(STUDIO_REASON.encrypted, [file("old.io")], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "old.io: it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(REASON.notAModelFile, [file("shopping-list.txt")]),
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  ],
+])(
+  "names the file a reason is about once, when one outcome reports several files, for %j",
+  (said, line) => {
+    expect(reasonText(said)).toBe(line);
+  },
+);
+
+it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");
   expect({
@@ -242,12 +294,26 @@ it("words the moved and unloaded parts of a world it opened from their subject p
     one: reasonText(
       reason(REASON.partsUnloaded, [baseplate, colourSubject(4, "Red")], { count: 1 }),
     ),
+    kinds: reasonText(
+      reason(
+        REASON.partsUnloaded,
+        [
+          baseplate,
+          yellow,
+          { kind: SUBJECT.trackPiece, id: "track 0", name: "2865" },
+          { kind: SUBJECT.trackPiece, id: "track 1", name: "2865" },
+          { kind: SUBJECT.train, id: "train 0", name: "10133-1 in colour 9999" },
+        ],
+        { count: 4 },
+      ),
+    ),
   }).toEqual({
-    moved:
-      "262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)",
+    moved: "Updated from older part numbers (262 is now 3811, 2865 is now 74746).",
     unloaded:
       "3 placements couldn't be loaded: 3811 in Yellow ×2, 3811m in Green. They're kept in the world file but not drawn or counted.",
     one: "1 placement couldn't be loaded: 3811 in Red. It's kept in the world file but not drawn or counted.",
+    kinds:
+      "1 placement couldn't be loaded: 3811 in Yellow. It's kept in the world file but not drawn or counted. 2 track pieces couldn't be loaded: 2865 ×2. They're kept in the world file but not drawn or counted. 1 train couldn't be loaded: 10133-1 in colour 9999. It's kept in the world file but not drawn or counted.",
   });
 });
 
@@ -313,13 +379,17 @@ it("leads with the member or layout piece a reason names as its own subject, cal
   const brick = memberSubject("brick-2x4.ldr");
   const myCottage = memberSubject("my_cottage.ldr");
   const grid = layoutPieceSubject("Grid.ldr");
-  const anchor = { kind: "lug:catalog-item" as const, id: "4", name: "brick-layout.ldr" };
   expect({
     other: reasonLine(ledBy(reason(CORE_REASON.collides, [garage]), brick)),
     copy: reasonLine(ledBy(reason(CORE_REASON.collides, [cottage]), myCottage)),
     piece: reasonText(ledBy(reason(CORE_REASON.noParts), grid)),
-    offPlates: reasonText(
-      reason(REASON.layoutOffPlates, [layoutPieceSubject("tower.ldr"), anchor]),
+    heightApart: reasonText(
+      ledBy(
+        reason(REASON.explained, [], {
+          detail: "sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
+        }),
+        layoutPieceSubject("tower.ldr"),
+      ),
     ),
     loop: reasonText(
       ledBy(reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]), grid),
@@ -328,7 +398,7 @@ it("leads with the member or layout piece a reason names as its own subject, cal
     other: "brick-2x4: overlaps 10264-1 Corner Garage",
     copy: "my cottage: overlaps another my cottage",
     piece: "Grid.ldr: it has only comments, no parts",
-    offPlates: "tower.ldr: its height isn't a whole number of plates from brick-layout.ldr's",
-    loop: "Grid.ldr: its submodels a.ldr and b.ldr include each other",
+    heightApart: "tower.ldr: sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
+    loop: "Grid.ldr: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   });
 });

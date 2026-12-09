@@ -14,12 +14,11 @@ import { partBundlePointer } from "./part-bundle-pointer.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const fallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 const SERVED_WAIT_MS = 5 * 60_000;
 const SERVED_POLL_MS = 15_000;
 const VERIFY_SERVED_FLAGS = ["--all", "--wait"];
 
-const pointer = partBundlePointer(fallbackPath);
+const pointer = partBundlePointer();
 
 function pinnedManifestFile(): string {
   return remoteManifestFile(bundleInputKey(repoRoot));

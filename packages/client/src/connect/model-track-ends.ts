@@ -2,7 +2,11 @@ import type { PartShapeAsset } from "@brr/catalog";
 import {
   NEAR_MISS_RADIUS_LDU,
   NO_INSTANCE,
+  TrackNetwork,
+  WORLD_NETWORK_FRAME,
   WORLD_TRACK_FRAME,
+  WORLD_TRACK_RUN,
+  type ModelTrackPiece,
   type TrackEnd,
   type TrackFrame,
 } from "@brr/domain";
@@ -10,6 +14,7 @@ import {
   HALF_TURN_16,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   PLATE_LDU,
+  POSE16_IDENTITY,
   STUD_LDU,
   UNROUNDED_TOLERANCE_LDU,
   ZETA16_COEFFICIENT_COUNT,
@@ -23,7 +28,6 @@ import {
   normalizeHeading16,
   pose16,
   pose16Equals,
-  posesJoin16,
   subtractZeta16,
   zeta16,
   zeta16Direction,
@@ -37,6 +41,8 @@ import type { PoseStatus, TrackCatalog } from "@brr/schema/bundle";
 
 const HALF_STEP_RADIANS = ZETA16_STEP_RADIANS / 2;
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
+const LATTICE_X_POWER = 0;
+const LATTICE_Z_POWER = ZETA16_COEFFICIENT_COUNT / 2;
 const RESIDUAL_LIMIT_STUDS = IDENTIFICATION_ACCEPTED_DEVIATION_LDU / STUD_LDU;
 const ROTATION_ENTRY_RESIDUAL = IDENTIFICATION_ACCEPTED_DEVIATION_LDU;
 const PAIRED_ENDS_REACH_STUDS = 2 * RESIDUAL_LIMIT_STUDS;
@@ -68,14 +74,14 @@ export interface FramedTrackPiece extends HeldTrackPiece {
   readonly frame: TrackFrame;
 }
 
-export interface TrackRun {
+interface TrackRun {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
   readonly originStuds: PlaneStuds;
 }
 
-export type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
+type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
 
-export interface UncertifiedPiece {
+interface UncertifiedPiece {
   readonly partId: string;
   readonly reason: UncertifiedReason;
 }
@@ -88,6 +94,7 @@ export interface TrackPartCount {
 export interface ModelTrackEnds {
   readonly pieces: ReadonlyArray<HeldTrackPiece>;
   readonly openEnds: ReadonlyArray<TrackEnd>;
+  readonly modelPieces: ReadonlyArray<ModelTrackPiece>;
   readonly runs: ReadonlyArray<TrackRun>;
   readonly uncertified: ReadonlyArray<UncertifiedPiece>;
   readonly unverified: ReadonlyArray<TrackPartCount>;
@@ -143,8 +150,8 @@ function rotated(point: PlaneStuds, radians: number): PlaneStuds {
 
 function latticePoint(xStuds: number, zStuds: number): Zeta16 {
   const coefficients = Array.from({ length: ZETA16_COEFFICIENT_COUNT }, () => 0n);
-  coefficients[0] = BigInt(xStuds);
-  coefficients[ZETA16_COEFFICIENT_COUNT / 2] = BigInt(zStuds);
+  coefficients[LATTICE_X_POWER] = BigInt(xStuds);
+  coefficients[LATTICE_Z_POWER] = BigInt(zStuds);
   return zeta16(coefficients);
 }
 
@@ -614,8 +621,48 @@ function runFrames(
   return { runs, contradicted };
 }
 
-function pointKey(end: TrackEnd): string {
-  return `${end.yPlates}:${end.pose.position.join(",")}`;
+export function openEndsAmong(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
+  const network = new TrackNetwork();
+  ends.forEach((end, k) => {
+    network.insert({
+      owner: 0,
+      piece: k,
+      instance: (end.instance ?? NO_INSTANCE) >>> 0,
+      frame: end.frame.id,
+      yPlates: end.yPlates,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: [{ pose: end.pose, risePlates: 0 }],
+    });
+  });
+  return network.openEnds().flatMap(({ piece }) => {
+    const end = ends[piece];
+    return end ? [end] : [];
+  });
+}
+
+export function openTrackEnds(pieces: ReadonlyArray<ModelTrackPiece>): ReadonlyArray<TrackEnd> {
+  const network = new TrackNetwork();
+  pieces.forEach((piece, k) => {
+    network.insert({
+      owner: 0,
+      piece: k,
+      instance: piece.instance >>> 0,
+      frame: piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1,
+      yPlates: piece.yPlates,
+      ownerFrame: POSE16_IDENTITY,
+      placement: POSE16_IDENTITY,
+      ends: piece.ends.map((pose) => ({ pose, risePlates: 0 })),
+    });
+  });
+  const open: TrackEnd[] = [];
+  for (const { piece, end } of network.openEnds()) {
+    const held = pieces[piece];
+    const pose = held?.ends[end];
+    if (!held || !pose || held.run !== WORLD_TRACK_RUN) continue;
+    open.push({ pose, yPlates: held.yPlates, instance: held.instance, frame: WORLD_TRACK_FRAME });
+  }
+  return open;
 }
 
 const AFFINE_ROWS = 3;
@@ -740,7 +787,7 @@ export function modelTrackEnds(
   const inRun = new Uint8Array(candidates.length);
   for (const run of runs) for (const i of run.members) inRun[i] = 1;
   const pieces: HeldTrackPiece[] = [];
-  const ends: TrackEnd[] = [];
+  const modelPieces: ModelTrackPiece[] = [];
   outcomes.forEach((placement, i) => {
     const candidate = candidates[i];
     if (!candidate || inRun[i]) return;
@@ -755,27 +802,27 @@ export function modelTrackEnds(
       yPlates: candidate.plates,
       instance: candidate.instance,
     });
-    for (const connector of candidate.piece.connectors) {
-      ends.push({
-        pose: composePose16(placement, connector),
-        yPlates: candidate.plates,
-        instance: candidate.instance,
-        frame: WORLD_TRACK_FRAME,
-      });
-    }
+    modelPieces.push({
+      ends: candidate.piece.connectors.map((connector) => composePose16(placement, connector)),
+      yPlates: candidate.plates,
+      run: WORLD_TRACK_RUN,
+      instance: candidate.instance,
+    });
   });
-  const atPoint = new Map<string, TrackEnd[]>();
-  for (const end of ends) {
-    const sharing = atPoint.get(pointKey(end));
-    if (sharing) sharing.push(end);
-    else atPoint.set(pointKey(end), [end]);
-  }
-  const openEnds = ends.filter(
-    (end) =>
-      !(atPoint.get(pointKey(end)) ?? []).some(
-        (other) => other !== end && posesJoin16(end.pose, other.pose),
-      ),
-  );
+  runs.forEach((run, r) => {
+    run.members.forEach((i, k) => {
+      const placement = run.relative[k] ?? pose16(latticePoint(0, 0), 0);
+      modelPieces.push({
+        ends: (candidates[i]?.piece.connectors ?? []).map((connector) =>
+          composePose16(placement, connector),
+        ),
+        yPlates: candidates[i]?.plates ?? 0,
+        run: r,
+        instance: candidates[i]?.instance ?? NO_INSTANCE,
+      });
+    });
+  });
+  const openEnds = openTrackEnds(modelPieces);
   const trackRuns = runs.map((run): TrackRun => ({
     originStuds: run.originStuds,
     pieces: run.members.map((i, k) => ({
@@ -788,6 +835,7 @@ export function modelTrackEnds(
   return {
     pieces,
     openEnds,
+    modelPieces,
     runs: trackRuns,
     uncertified,
     unverified: countedByPart(
@@ -858,9 +906,15 @@ export function heldRuns(
   });
 }
 
+export function onStudLattice(xLdu: number, zLdu: number): boolean {
+  return Number.isInteger(xLdu / STUD_LDU) && Number.isInteger(zLdu / STUD_LDU);
+}
+
+export function latticeFrameHeading(rot: number): number {
+  return normalizeHeading16(ZETA16_ORDER - QUARTER_TURN_STEPS * rot);
+}
+
 export function latticeFrame(xLdu: number, zLdu: number, rot: number): Pose16 | null {
-  const xStuds = xLdu / STUD_LDU;
-  const zStuds = zLdu / STUD_LDU;
-  if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return null;
-  return pose16(latticePoint(xStuds, zStuds), normalizeHeading16(-QUARTER_TURN_STEPS * rot));
+  if (!onStudLattice(xLdu, zLdu)) return null;
+  return pose16(latticePoint(xLdu / STUD_LDU, zLdu / STUD_LDU), latticeFrameHeading(rot));
 }
