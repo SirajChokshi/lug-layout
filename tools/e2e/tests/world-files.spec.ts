@@ -55,17 +55,14 @@ test("a world file that can't be read says whether it is empty, cut short, not a
   const before = await editor.poses();
   const toasts = page.locator(".toast p");
 
-  const said: string[] = [];
-  for (const [name, bytes] of damaged) {
+  for (const [name, bytes, reason] of damaged) {
     const file = test.info().outputPath(name);
     await writeFile(file, bytes);
     const dismiss = page.locator(".toast .toast-dismiss");
     while ((await dismiss.count()) > 0) await dismiss.first().click();
     await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
-    await expect(toasts).toHaveCount(1);
-    said.push((await toasts.first().textContent()) ?? "");
+    await expect(toasts).toHaveText([`Import ${name}: ${reason}`]);
   }
 
-  expect(said).toEqual(damaged.map(([, , reason]) => `Import the world file: ${reason}`));
   expect(await editor.poses()).toEqual(before);
 });

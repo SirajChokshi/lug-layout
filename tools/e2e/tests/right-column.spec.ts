@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { EditorPage, startEmpty } from "./editor-page.ts";
 
 const COMPACT = { width: 1024, height: 768 } as const;
-const FOLDING_SECTIONS = [".world-menu", ".minimap"] as const;
+const FOLDING_SECTIONS = [".world-menu", ".select-filter", ".minimap"] as const;
 
 interface CanvasSpan {
   readonly left: number;
@@ -93,4 +93,26 @@ test.describe("in the compact layout", () => {
     await expect(dock).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator(".side-panel .world-menu")).toHaveJSProperty("open", true);
   });
+
+  test("the column takes its open or folded width in the same task a section opens or folds, before any other script or frame runs", async ({
+    page,
+  }) => {
+    await EditorPage.open(page);
+    for (const section of FOLDING_SECTIONS) await setSectionOpen(page, section, false);
+
+    const opened = await page.evaluate(clickWorldAndMeasureCanvas);
+    const folded = await page.evaluate(clickWorldAndMeasureCanvas);
+
+    expect(opened).toBeLessThan(COMPACT.width);
+    expect(folded).toBe(COMPACT.width);
+  });
 });
+
+function clickWorldAndMeasureCanvas(): number {
+  document.querySelector<HTMLElement>(".side-panel .world-menu > summary")?.click();
+  const y = window.innerHeight / 2;
+  const rect = document.querySelector(".side-panel")?.getBoundingClientRect();
+  return rect && rect.height > 0 && rect.top <= y && rect.bottom >= y
+    ? rect.left
+    : window.innerWidth;
+}

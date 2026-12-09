@@ -4,7 +4,7 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
+import { LayerTable, MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   STUD_LDU,
@@ -22,6 +22,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { carrierAtOrigin } from "../edit/track-carrier.test-support.ts";
 import { TrackDrawing } from "../edit/track-drawing.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -95,7 +96,7 @@ function asModel(drawing: TrackDrawing): TrackInstances {
     (_, p) => drawing.footprintAt(p).key.chunkKey,
   );
   for (const key of new Set(keys)) {
-    const chunk = drawing.chunkInstances(key);
+    const chunk = drawing.chunkInstances(key, LayerTable.base);
     if (!chunk) continue;
     for (let i = 0; i < chunk.count; i++) {
       const m = Array.from(
@@ -192,6 +193,7 @@ function sortedEnds(
 
 beforeAll(async () => {
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const catalogOnly = await loader.load("standard", () => false);

@@ -4,7 +4,7 @@ import { AssetResponseError } from "./asset-response-error.ts";
 import { AssetStalledError } from "./asset-stalled-error.ts";
 import { catalogModule } from "./catalog.module.ts";
 import { Peers } from "./link-progress/link-progress.test-support.ts";
-import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-watch.ts";
+import { LINK_SILENCE_LIMIT_MS } from "./link-progress/silence-limit.ts";
 import type { IAssetFetcher } from "./part-bundle.ts";
 import {
   ASSET_FETCHER,
@@ -70,7 +70,7 @@ class GatedFetcher implements IAssetFetcher {
   }
 }
 
-const POINTER = "current/latest.json";
+const MANIFEST = "standard/manifest.json";
 
 function settled(load: Promise<unknown>): Promise<unknown> {
   return load.catch(() => undefined);
@@ -78,39 +78,22 @@ function settled(load: Promise<unknown>): Promise<unknown> {
 const POOL_SLOTS = 16;
 const RESERVED_STRUCTURAL_SLOTS = 1;
 const MESH_SLOTS = POOL_SLOTS - RESERVED_STRUCTURAL_SLOTS;
-const FALLBACK = "manifest.3cd92e805bfe8274.json";
+const PINNED = "manifest.3cd92e805bfe8274.json";
 
-it.each([
-  {
-    name: "the manifest current/latest.json names",
-    objects: { [POINTER]: '{"manifestFile":"manifest.bbbbbbbbbbbbbbbb.json"}' },
-    requested: [POINTER, "standard/manifest.bbbbbbbbbbbbbbbb.json"],
-    error: "the manifest current/latest.json names, standard/manifest.bbbbbbbbbbbbbbbb.json",
-  },
-  {
-    name: "the configured fallback after current/latest.json answers 404 twice",
-    objects: {},
-    requested: [POINTER, POINTER, `standard/${FALLBACK}`],
-    error: `current/latest.json could not be read and the fallback manifest, standard/${FALLBACK}`,
-  },
-  {
-    name: "the configured fallback after current/latest.json is unreadable twice",
-    objects: { [POINTER]: "<!doctype html>" },
-    requested: [POINTER, POINTER, `standard/${FALLBACK}`],
-    error: `current/latest.json could not be read and the fallback manifest, standard/${FALLBACK}`,
-  },
-])("loads $name and never manifest.json", async ({ objects, requested, error }) => {
+it("reads only the manifest its build pins, even when the bucket serves a pointer naming a newer bundle, and names that file when it is unreachable", async () => {
   const container = new Container();
   await container.load(catalogModule);
-  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue(FALLBACK);
-  const fetcher = new BucketFetcher(objects);
+  container.bind(BUNDLE_MANIFEST_FILE).toConstantValue(PINNED);
+  const fetcher = new BucketFetcher({
+    "current/latest.json": '{"manifestFile":"manifest.bbbbbbbbbbbbbbbb.json"}',
+    "standard/manifest.bbbbbbbbbbbbbbbb.json": "{}",
+  });
   container.bind(ASSET_FETCHER).toConstantValue(fetcher);
 
   await expect(container.get(PART_BUNDLE_LOADER).loadManifest("standard")).rejects.toThrow(
-    `The part bundle is unreachable: ${error}, failed`,
+    `The part bundle is unreachable: standard/${PINNED} failed: GET standard/${PINNED} failed with 404`,
   );
-  expect(fetcher.requested).toEqual(requested);
-  expect(fetcher.requested).not.toContain("standard/manifest.json");
+  expect(fetcher.requested).toEqual([`standard/${PINNED}`]);
 });
 
 it("moves a waiting part mesh load to the end of the queue of its new priority", async () => {
@@ -175,11 +158,15 @@ it("starts a waiting JSON load before the part mesh loads waiting ahead of it", 
   for (const file of inFlight) fetcher.open(`far/${file}`);
   await vi.waitFor(() => expect(fetcher.started).toHaveLength(POOL_SLOTS + 3));
 
-  expect(fetcher.started.slice(POOL_SLOTS)).toEqual([POINTER, "far/high-a.glb", "far/low-a.glb"]);
+  expect(fetcher.started.slice(POOL_SLOTS)).toEqual([
+    "far/manifest.json",
+    "far/high-a.glb",
+    "far/low-a.glb",
+  ]);
   for (const path of fetcher.started) fetcher.open(path);
 });
 
-it("fetches the manifest again after a failed load instead of replaying the failure", async () => {
+it("after a failed load, asks for the manifest again instead of replaying the failure", async () => {
   const container = new Container();
   await container.load(catalogModule);
   container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
@@ -187,14 +174,9 @@ it("fetches the manifest again after a failed load instead of replaying the fail
   container.bind(ASSET_FETCHER).toConstantValue(fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
 
-  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 3");
-  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 4");
-  expect(fetcher.requested).toEqual([
-    POINTER,
-    POINTER,
-    "standard/manifest.json",
-    "standard/manifest.json",
-  ]);
+  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 1");
+  await expect(loader.loadManifest("standard")).rejects.toThrow("attempt 2");
+  expect(fetcher.requested).toEqual([MANIFEST, MANIFEST]);
 });
 
 afterEach(() => {
@@ -209,16 +191,16 @@ it("tells an HTTP error status apart from a request that got no response", async
   container.bind(LINK_PROGRESS_SHARE).toConstantValue(new Peers());
   const network = container.get(NETWORK_ASSET_FETCHER);
   vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
-  const answered = network.text(POINTER);
+  const answered = network.text(MANIFEST);
   await expect(answered).rejects.toBeInstanceOf(AssetResponseError);
   await expect(answered).rejects.toMatchObject({
     status: 503,
-    message: `GET https://bucket.test/${POINTER} failed with 503`,
+    message: `GET https://bucket.test/${MANIFEST} failed with 503`,
   });
   vi.stubGlobal("fetch", async () => {
     throw new TypeError("Failed to fetch");
   });
-  const unanswered = network.bytes(POINTER);
+  const unanswered = network.bytes(MANIFEST);
   await expect(unanswered).rejects.toThrow("Failed to fetch");
   await expect(unanswered).rejects.not.toBeInstanceOf(AssetResponseError);
 });
@@ -279,7 +261,7 @@ it("fails a request that gets no answer for 55 s with an error naming the file, 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const { network } = await networkFetcher();
   vi.stubGlobal("fetch", (_url: string, init: RequestInit) => hangs(init));
-  const loading = network.bytes(POINTER);
+  const loading = network.bytes(MANIFEST);
   const watch = watched(loading);
 
   await vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS - 1);
@@ -289,9 +271,9 @@ it("fails a request that gets no answer for 55 s with an error naming the file, 
   await expect(loading).rejects.toBeInstanceOf(AssetStalledError);
   await expect(loading).rejects.not.toBeInstanceOf(AssetResponseError);
   await expect(loading).rejects.toMatchObject({
-    url: `${BUCKET}${POINTER}`,
+    url: `${BUCKET}${MANIFEST}`,
     silenceLimitMs: LINK_SILENCE_LIMIT_MS,
-    message: `GET ${BUCKET}${POINTER} sent nothing for 55 s`,
+    message: `GET ${BUCKET}${MANIFEST} sent nothing for 55 s`,
   });
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -308,7 +290,7 @@ it("keeps a response that sends something every 54.999 s, headers included, howe
         setTimeout(() => answer(new Response(pacedBody(chunks, pace))), pace),
       ),
   );
-  const loading = network.text(POINTER);
+  const loading = network.text(MANIFEST);
 
   await vi.advanceTimersByTimeAsync((chunks.length + 1) * LINK_SILENCE_LIMIT_MS);
 
@@ -428,18 +410,18 @@ it("reads exactly what was sent and leaves no timer behind, however the request 
   const sent = encoder.encode("añb€c");
   const split = [sent.slice(0, 2), sent.slice(2, 5), sent.slice(5)];
   respondWith(split);
-  expect(new Uint8Array(await network.bytes(POINTER))).toEqual(sent);
+  expect(new Uint8Array(await network.bytes(MANIFEST))).toEqual(sent);
   respondWith(split);
-  expect(await network.text(POINTER)).toBe("añb€c");
+  expect(await network.text(MANIFEST)).toBe("añb€c");
   vi.stubGlobal("fetch", async () => new Response(null));
-  expect((await network.bytes(POINTER)).byteLength).toBe(0);
-  expect(await network.text(POINTER)).toBe("");
+  expect((await network.bytes(MANIFEST)).byteLength).toBe(0);
+  expect(await network.text(MANIFEST)).toBe("");
   vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
-  await expect(network.text(POINTER)).rejects.toBeInstanceOf(AssetResponseError);
+  await expect(network.text(MANIFEST)).rejects.toBeInstanceOf(AssetResponseError);
   vi.stubGlobal("fetch", async () => {
     throw new TypeError("Failed to fetch");
   });
-  await expect(network.bytes(POINTER)).rejects.toThrow("Failed to fetch");
+  await expect(network.bytes(MANIFEST)).rejects.toThrow("Failed to fetch");
 
   expect(vi.getTimerCount()).toBe(0);
 });

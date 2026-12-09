@@ -1,6 +1,6 @@
 import { affineFromLdraw, type Affine, type Vec3 } from "./affine.ts";
 
-export interface LdrawHeader {
+interface LdrawHeader {
   readonly title: string;
   readonly name: string;
   readonly author: string;
@@ -8,7 +8,7 @@ export interface LdrawHeader {
   readonly ldrawOrg: string;
 }
 
-export type LdrawLine =
+type LdrawLine =
   | { readonly kind: "meta"; readonly line: number; readonly tokens: ReadonlyArray<string> }
   | {
       readonly kind: "subfile";
@@ -124,7 +124,7 @@ const SUBPART_DIRECTORY = "s/";
 const OMR_SET_SEPARATOR = " - ";
 const OMR_SET_NUMBER = /^\d+(?:-\d+)?$/u;
 
-export function officialReference(inlineName: string): string {
+function officialReference(inlineName: string): string {
   const directory = inlineName.startsWith(SUBPART_DIRECTORY) ? SUBPART_DIRECTORY : "";
   const name = inlineName.slice(directory.length);
   const separator = name.indexOf(OMR_SET_SEPARATOR);
@@ -193,6 +193,18 @@ export function modelStructure(source: string): ModelStructure {
   };
 }
 
+export function libraryReferences(source: string): string[] {
+  const sections = splitMultiPart(source);
+  const ownSections = new Set(sections.map((section) => section.name));
+  const references = new Set<string>();
+  for (const section of sections) {
+    for (const reference of subfileReferences(parseLdraw(section.source))) {
+      if (!ownSections.has(reference)) references.add(reference);
+    }
+  }
+  return [...references].toSorted();
+}
+
 export const LDCAD_META = "!LDCAD";
 
 const STUD_PRIMITIVE = /^stud\d*a?\.dat$/u;
@@ -226,7 +238,7 @@ interface SubfilePlacement {
   readonly rotationUnit: number;
 }
 
-export function printedUnit(token: string): number {
+function printedUnit(token: string): number {
   const dot = token.indexOf(".");
   if (dot < 0 || Number(token) === Math.trunc(Number(token))) return 0;
   return 10 ** -(token.length - dot - 1);

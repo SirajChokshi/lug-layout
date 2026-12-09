@@ -1,5 +1,6 @@
 export { AssetResponseError } from "./asset-response-error.ts";
 export { AssetStalledError } from "./asset-stalled-error.ts";
+export { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 export type { ICatalogApi } from "./catalog-api-client.ts";
 export { catalogModule } from "./catalog.module.ts";
 export {
@@ -8,18 +9,12 @@ export {
   directColorSrgb,
   isDirectColor,
 } from "./colors.ts";
-export { DEFAULT_FETCH_POOL_POLICY, type FetchPoolPolicy } from "./fetch-pool.ts";
-export { importTrackContext } from "./import-track-context.ts";
 export type { ILibraryPartCatalog, LibraryPartList } from "./library-part-catalog.ts";
 export type { ILinkProgress, ILinkProgressShare } from "./link-progress/link-progress.ts";
 export {
-  ConnectorRecords,
-  partConnectors,
-  type ConnectorIndexPaths,
   type ConnectorLoad,
   type PackageAttribution,
   type PartConnectors,
-  type ReadJson,
 } from "./connector-records.ts";
 export {
   BUNDLE_LODS,
@@ -27,23 +22,17 @@ export {
   EMPTY_COLUMN,
   INHERIT_COLOR,
 } from "./part-bundle.ts";
-export { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS, modelPartCells } from "./model-part-cells.ts";
+export { PART_CELL_HEIGHT_INTS, PART_CELL_PLAN_INTS } from "./model-part-cells.ts";
 export { RetryingAssetFetcher } from "./retrying-asset-fetcher.ts";
 export { undrawnPart } from "./undrawn-part.ts";
 export type {
   BricklinkPartCandidates,
-  CatalogColorIds,
-  CatalogPartComponent,
   CatalogCrosswalk,
-  CatalogPartIds,
-  ColorGroup,
   CompiledPartGlb,
   FetchPriority,
-  FilterablePart,
   IAssetFetcher,
   ImportContext,
   ImportTrackContext,
-  ImportTrackRail,
   IPartBundleLoader,
   MeshArrays,
   ModelBundle,
@@ -52,8 +41,6 @@ export type {
   InstanceFooting,
   ModelPartCells,
   ModelStudCover,
-  ModelFarMesh,
-  ModelVoxels,
   PartModelLattice,
   PartAsset,
   PartShapeAsset,
@@ -63,7 +50,6 @@ export type {
   PartMesh,
   PartModel,
   PartVehicle,
-  PinnedSectionVocabulary,
   StudPrimitiveAsset,
 } from "./part-bundle.ts";
 export {
@@ -80,3 +66,4 @@ export {
   PART_BUNDLE_LOADER,
   RETRIED_ASSET_FETCHER,
 } from "./tokens.ts";
+export { crosswalkMaps } from "./crosswalk.ts";

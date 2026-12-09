@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "message": "1 part or geometry lines are damaged LDraw lines",
+    "reason": {"code":"core:damaged-lines","count":1,"subjects":[]},
+    "status": "error"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readModel"},
+    "segments": {"source":[0,39]}
+  }
+}

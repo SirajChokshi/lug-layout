@@ -77,7 +77,7 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   await expect(root).not.toHaveAttribute("data-world", open);
   const imported = await page.locator(".world-glance strong").textContent();
   await expect(page.locator(".toast p")).toHaveText(
-    `Imported world "${imported}": undo history starts again in each world you open; your changes there are saved; 262 is now 3811 (moved in the LDraw library); 2865 is now 74746 (moved in the LDraw library)`,
+    `Imported world "${imported}": undo history starts again in each world you open; your changes there are saved; Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
   );
   expect(await editor.poses()).toEqual(placed);
   expect(await editor.laidTrack()).toEqual(laid);

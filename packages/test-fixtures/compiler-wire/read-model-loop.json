@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "message": "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
+    "reason": {
+      "code": "core:submodel-loop",
+      "subjects": [
+        {"id":"left.ldr","kind":"core:section","name":"left.ldr"},
+        {"id":"right.ldr","kind":"core:section","name":"right.ldr"}
+      ]
+    },
+    "status": "error"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"readModel"},
+    "segments": {"source":[0,108]}
+  }
+}

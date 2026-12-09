@@ -23,10 +23,16 @@ describe("the bundle's library parts, built from the pinned Rebrickable inventor
       const index = parts.id.indexOf(id);
       return index < 0 ? null : parts.inventoryCount[index];
     };
-    expect({ 2780: count("2780"), 3673: count("3673"), 6558: count("6558") }).toEqual({
-      2780: null,
+    expect({
+      2780: count("2780"),
+      3673: count("3673"),
+      6558: count("6558"),
+      u1208a: count("u1208a"),
+    }).toEqual({
+      2780: 4918,
       3673: 3545,
-      6558: 1025,
+      6558: 1504,
+      u1208a: null,
     });
   });
 });

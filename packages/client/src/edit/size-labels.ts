@@ -4,7 +4,15 @@ import type { WorldBox } from "@brr/render";
 export const MM_PER_CM = 10;
 const TENTHS = 10;
 
-export type LabelKind = "ruler" | "draft" | "ghost" | "selection" | "table" | "height" | "note";
+export type LabelKind =
+  | "ruler"
+  | "draft"
+  | "ghost"
+  | "selection"
+  | "table"
+  | "height"
+  | "note"
+  | "unloaded";
 
 export interface LabelView {
   readonly id: string;

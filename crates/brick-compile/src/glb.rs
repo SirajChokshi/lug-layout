@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::mesh::Mesh;
+use brick_solid::mesh::Mesh;
 
 const GLB_MAGIC: u32 = 0x4654_6C67;
 const GLB_VERSION: u32 = 2;

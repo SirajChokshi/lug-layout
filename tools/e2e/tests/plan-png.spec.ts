@@ -15,7 +15,10 @@ const TABLE_TWO: readonly [LatticePoint, LatticePoint] = [
 const ON_TABLE_ONE: LatticePoint = { x: -800, z: 0 };
 const PNG_PIXELS_PER_MM = 4;
 const MAX_TILE_PX = 4096;
-const TILE_FOOTER_PX = 24;
+const TILE_FOOTER_PX = 40;
+const FOOTER_RULE_PX = 3;
+const INK_LEVEL = 96;
+const TEXT_ROW_INK_PX = 8;
 const TABLE_TOP = [234, 217, 189] as const;
 const PLACEMENT_INK = [27, 79, 114] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -67,9 +70,9 @@ function pagePixels(svg: Downloaded): readonly [number, number] {
   ];
 }
 
-async function decoded(page: Page, png: Uint8Array) {
+async function decoded(page: Page, png: Uint8Array, footerPx = 0) {
   return page.evaluate(
-    async ({ bytes, wanted }) => {
+    async ({ bytes, wanted, footerHeight, ruleRows, inkLevel, textRowInk }) => {
       const bitmap = await createImageBitmap(
         new Blob([new Uint8Array(bytes)], { type: "image/png" }),
       );
@@ -86,9 +89,38 @@ async function decoded(page: Page, png: Uint8Array) {
           }
         });
       }
-      return { size: [bitmap.width, bitmap.height], tableTop: counts[0], placement: counts[1] };
+      const inked = (y: number) => {
+        let dark = 0;
+        for (let x = 0; x < bitmap.width; x++) {
+          const i = (y * bitmap.width + x) * 4;
+          if (Math.max(data[i] ?? 255, data[i + 1] ?? 255, data[i + 2] ?? 255) < inkLevel) {
+            dark += 1;
+          }
+        }
+        return dark >= textRowInk;
+      };
+      let footerLines = 0;
+      let inLine = false;
+      for (let y = bitmap.height - footerHeight + ruleRows; y < bitmap.height; y++) {
+        const ink = inked(y);
+        if (ink && !inLine) footerLines += 1;
+        inLine = ink;
+      }
+      return {
+        size: [bitmap.width, bitmap.height],
+        tableTop: counts[0],
+        placement: counts[1],
+        footerLines: footerHeight === 0 ? null : footerLines,
+      };
     },
-    { bytes: [...png], wanted: [TABLE_TOP, PLACEMENT_INK] },
+    {
+      bytes: [...png],
+      wanted: [TABLE_TOP, PLACEMENT_INK],
+      footerHeight: footerPx,
+      ruleRows: FOOTER_RULE_PX,
+      inkLevel: INK_LEVEL,
+      textRowInk: TEXT_ROW_INK_PX,
+    },
   );
 }
 
@@ -150,8 +182,11 @@ test("a plan of two tables holding a user's own model downloads as one PNG at th
   const [tileWidth = 0, tileHeight = 0] = tiles[0]?.size ?? [];
   const pageRowHeight = tileHeight - TILE_FOOTER_PX;
   const [pageWidth, pageHeight] = pagePixels(fullSizeSvg);
-  const contents = await Promise.all(tiles.map((tile) => decoded(page, tile.bytes)));
+  const contents = await Promise.all(
+    tiles.map((tile) => decoded(page, tile.bytes, TILE_FOOTER_PX)),
+  );
   expect(tiles.length).toBeGreaterThan(1);
+  expect(new Set(contents.map((tile) => tile.footerLines))).toEqual(new Set([2]));
   expect(tiles.length).toBe(columns * rows);
   expect(new Set(tiles.map((tile) => tile.size.join("×")))).toEqual(
     new Set([`${tileWidth}×${tileHeight}`]),
