@@ -1826,6 +1826,9 @@ impl SparseFinder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::face::Gender;
+    use crate::stud_lattice::round_table;
+    use brick_connect::CAP_ROOT;
 
     const PIN: u32 = 0;
     const HOLE: u32 = 1;
@@ -1834,19 +1837,19 @@ mod tests {
     const PINS: PartKey = PartKey(1);
     const HOLES: PartKey = PartKey(2);
 
+    const UNCAPPED: u8 = 0;
+    const PIN_LENGTH_LDU: f64 = 20.0;
+    const HOLE_LENGTH_LDU: f64 = 10.0;
+
     fn pin_and_hole_classes() -> MateClassTable {
-        MateClassTable::new(
-            vec![0, 1, 2],
-            vec![HOLE, PIN],
-            vec![0, 1, 2],
-            vec![0, 0],
-            vec![160, 160],
-        )
-        .unwrap()
+        round_table(&[
+            (CAP_ROOT, PIN_LENGTH_LDU, Gender::Male),
+            (UNCAPPED, HOLE_LENGTH_LDU, Gender::Female),
+        ])
     }
 
     fn pin_only_classes() -> MateClassTable {
-        MateClassTable::new(vec![0, 0], Vec::new(), vec![0], Vec::new(), Vec::new()).unwrap()
+        round_table(&[(CAP_ROOT, PIN_LENGTH_LDU, Gender::Male)])
     }
 
     fn finder() -> SparseFinder {

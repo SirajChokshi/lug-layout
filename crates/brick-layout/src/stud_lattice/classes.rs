@@ -14,52 +14,7 @@ pub struct MateClassTable {
     range_high: Vec<i32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClassTableError {
-    Truncated,
-    Unordered,
-}
-
 impl MateClassTable {
-    pub fn new(
-        pair_start: Vec<u32>,
-        pair_class: Vec<u32>,
-        pair_range_start: Vec<u32>,
-        range_low: Vec<i32>,
-        range_high: Vec<i32>,
-    ) -> Result<Self, ClassTableError> {
-        let pairs = pair_class.len();
-        let ranges = range_low.len();
-        let fits = !pair_start.is_empty()
-            && pair_start
-                .last()
-                .is_some_and(|&last| last as usize == pairs)
-            && pair_range_start.len() == pairs + 1
-            && pair_range_start
-                .last()
-                .is_some_and(|&last| last as usize == ranges)
-            && range_high.len() == ranges;
-        if !fits {
-            return Err(ClassTableError::Truncated);
-        }
-        let ordered = pair_start.windows(2).all(|w| w[0] <= w[1])
-            && pair_range_start.windows(2).all(|w| w[0] < w[1])
-            && range_low
-                .iter()
-                .zip(&range_high)
-                .all(|(low, high)| low <= high);
-        if !ordered {
-            return Err(ClassTableError::Unordered);
-        }
-        Ok(Self {
-            pair_start,
-            pair_class,
-            pair_range_start,
-            range_low,
-            range_high,
-        })
-    }
-
     pub fn classes(&self) -> u32 {
         self.pair_start.len().saturating_sub(1) as u32
     }
@@ -232,4 +187,22 @@ impl MateClasses {
         self.reach = reach;
         table
     }
+}
+
+#[cfg(test)]
+pub(crate) fn round_table(members: &[(u8, f64, Gender)]) -> MateClassTable {
+    use brick_connect::{FaceSection, ROUND};
+    const PIN_SIZE: f64 = 6.0;
+    let mut classes = MateClasses::default();
+    for &(caps, length, gender) in members {
+        let section = FaceSection {
+            code: ROUND,
+            size: PIN_SIZE,
+            length,
+        };
+        let shape = SnapShape::new(caps, false, None, &[section]).expect("a round section reads");
+        let added = classes.add_shape(shape);
+        classes.class_of(added, gender).expect("a staged shape");
+    }
+    classes.refresh().unwrap_or_default()
 }
