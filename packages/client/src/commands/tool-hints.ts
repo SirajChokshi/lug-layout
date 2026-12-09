@@ -480,7 +480,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
         tone: "warn",
         title: refused,
         detail: withSmartSkip(
-          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(fitText(noFit, fitMiss)),
           drag.blocked,
           drag.smartSkip,
         ),
@@ -542,7 +542,9 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
         tone: "warn",
         title: "Nothing laid",
         detail: withSmartSkip(
-          track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+          track.lastNoFit === null
+            ? blockedJoinText(block)
+            : smartSaid(fitText(track.lastNoFit, track.lastFitMiss)),
           block,
           track.lastSmartSkip,
         ),

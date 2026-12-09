@@ -13346,6 +13346,21 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   ]);
 }, 120_000);
 
+const NO_EXACT_CROSSING =
+  "Smart track: no part fits there exactly: the nearest Train Track 9V Crossing sits 5 studs to the left of this run's line; this run starts 8 studs too far from it to meet it with whole straights";
+
+it("a Smart run drawn from an open end that no exact run takes across a laid line says, while drawn and once let go, how far the nearest crossing sits from its line and from whole straights", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [67 * STUD, -48 * STUD], [67 * STUD, -32 * STUD]);
+  const across = strokeHints(editor, backend, [67 * STUD, -32 * STUD], [67 * STUD, 48 * STUD]);
+
+  expect(across).toEqual({ during: NO_EXACT_CROSSING, released: NO_EXACT_CROSSING });
+}, 120_000);
+
 it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
   const { editor, backend, container } = await startEditor(
     [],
