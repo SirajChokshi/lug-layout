@@ -44,6 +44,7 @@ const KEPT_ENGAGEMENTS: usize = 1 << 16;
 pub enum StudLatticeError {
     UnknownPart(PartKey),
     UnknownPlacement(PlacementId),
+    PlacedElsewhere(PlacementId),
     PlacedTwice(PlacementId),
     ProvenanceOutOfRange(u8),
     ClassesDisagree { connectors: usize, classes: usize },
@@ -67,6 +68,7 @@ struct Engagement {
     provenance: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Placed {
     part: PartKey,
     pose: LatticePose,
@@ -248,11 +250,20 @@ impl StudLatticeFinder {
         Ok(())
     }
 
-    pub fn remove(&mut self, placement: PlacementId) -> Result<(), StudLatticeError> {
-        let Placed { part, pose } = self
+    pub fn remove(
+        &mut self,
+        placement: PlacementId,
+        part: PartKey,
+        pose: LatticePose,
+    ) -> Result<(), StudLatticeError> {
+        let placed = self
             .placed
-            .remove(&placement)
+            .get(&placement)
             .ok_or(StudLatticeError::UnknownPlacement(placement))?;
+        if *placed != (Placed { part, pose }) {
+            return Err(StudLatticeError::PlacedElsewhere(placement));
+        }
+        self.placed.remove(&placement);
         self.stamp(part, pose, placement, false)
     }
 
@@ -973,15 +984,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(owners(&finder), [9, 5, 3]);
-        finder.remove(PlacementId(5)).unwrap();
+        finder.remove(PlacementId(5), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [9, 3]);
-        finder.remove(PlacementId(9)).unwrap();
+        finder.remove(PlacementId(9), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [3]);
         assert_eq!(
-            finder.remove(PlacementId(9)),
+            finder.remove(PlacementId(9), PLATE_PART, base),
             Err(StudLatticeError::UnknownPlacement(PlacementId(9)))
         );
-        finder.remove(PlacementId(3)).unwrap();
+        assert_eq!(
+            finder.remove(PlacementId(3), PLATE_PART, on_top),
+            Err(StudLatticeError::PlacedElsewhere(PlacementId(3)))
+        );
+        assert_eq!(owners(&finder), [3]);
+        finder.remove(PlacementId(3), PLATE_PART, base).unwrap();
         assert_eq!(signature(&finder, on_top), (0, Vec::new()));
     }
 }

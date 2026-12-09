@@ -3,6 +3,7 @@ import type { LatticePose, ModelConnectors } from "@brr/domain";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import {
   CONNECTION_SOLVER,
@@ -29,6 +30,7 @@ it(
   async () => {
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    await installTestLayoutKernel(container);
     container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
     const catalog = container.get(PLACEABLE_CATALOG);
     await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));

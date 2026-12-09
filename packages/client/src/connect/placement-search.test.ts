@@ -14,17 +14,27 @@ import {
   type CellVolumes,
   type ConnectionSolver,
   ConnectorTable,
-  FootprintGrid,
+  ENGAGED_AXIS,
+  ENGAGED_FROM,
+  ENGAGED_RADIUS,
+  ENGAGED_TO,
+  ENGAGED_U,
+  ENGAGED_V,
+  ENGAGEMENT_FLOATS,
   GENDER_FEMALE,
   GENDER_MALE,
   MateReport,
   ModelConnectors,
+  NO_INSTANCE,
+  NO_OVERLAP,
   NO_PARTNER,
   NO_SHAPE,
+  NOT_ENGAGED,
   SECTION_AXLE,
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
+  type SnapMating,
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
@@ -32,7 +42,6 @@ import {
   type LatticePose,
   type OverlapHit,
   type TrackEnd,
-  VolumeIndex,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import { TRACK_FAMILY } from "./finders.ts";
@@ -65,17 +74,19 @@ import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
+  LATTICE_STUD_FINDER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
+  REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
+  SPARSE_CONNECTOR_FINDER,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
 import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
 import { FrozenVolumes } from "./placeable-volumes.ts";
-import { MateZones, type PlacedParts } from "./mate-zones.ts";
 import { StudSolids } from "./stud-solids.ts";
 import {
   BARE_TABLE,
@@ -89,7 +100,9 @@ import {
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import type { BodyIndex } from "./body-index.ts";
+import { LazyHeld, type BodyIndex, type HeldCells, type SearchBody } from "./body-index.ts";
+import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
+import { PosedCells } from "./posed-cells.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -153,9 +166,22 @@ interface Piece {
   readonly studs?: StudSolids;
 }
 
-function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+const layoutKernel = await layoutKernelOf(
+  new WebAssembly.Module(await engineModuleBytes("layout")),
+);
+
+function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.get(LATTICE_STUD_FINDER).useKernel(layoutKernel);
+  container.get(SPARSE_CONNECTOR_FINDER).useKernel(layoutKernel);
+  container.get(REST_FACES).useKernel(layoutKernel);
+  container.get(BODY_INDEX).useKernel(layoutKernel);
+  return container;
+}
+
+function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
+  const container = searchContainer();
   const shapes = container.get(SNAP_SHAPES);
   prelude(shapes);
   const mating = container.get(SNAP_MATING);
@@ -1037,101 +1063,92 @@ describe("PlacementSearch mate zones", () => {
     });
   });
 
-  it.each(["TypeScript", "layout module"] as const)(
-    "names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands, on the %s body index",
-    async (engine) => {
-      const f = fixture();
-      if (engine === "layout module") {
-        f.bodies.useKernel(
-          await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
-        );
-      }
-      const owner = 31;
-      const ellBoxes = [
-        [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
-        [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+  it("names the first of a held block's cells, in its own cell order, that lands in a placed ell's cells, at every quarter turn and at whole-stud, half-stud and odd offsets, and refuses nothing where no cell lands", () => {
+    const f = fixture();
+    const owner = 31;
+    const ellBoxes = [
+      [0, 0, 0, 2 * STUD_LDU, BRICK_LDU, STUD_LDU],
+      [0, 0, STUD_LDU, STUD_LDU, BRICK_LDU, 2 * STUD_LDU],
+    ];
+    const ell: Piece = {
+      connectors: f.connectors([null, null]),
+      volumes: FrozenVolumes.ofPlaceable({
+        cells: {
+          cellX0: 0,
+          cellZ0: 0,
+          width: 2,
+          depth: 2,
+          columnBottom: new Int16Array(4),
+          columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
+          parts: boxCells(0, 0, 2, 2, ellBoxes),
+        },
+        slabBoxes: new Float32Array(0),
+      }),
+      parts: partsOf(ellBoxes),
+    };
+    const [heldWidth, heldDepth] = [3, 2];
+    const held: Piece = {
+      connectors: f.connectors([null]),
+      volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
+      parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
+    };
+    place(f, owner, ell, ORIGIN);
+    const ellCells = new Set(["0,0", "1,0", "0,1"]);
+    const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
+      const cos = [1, 0, -1, 0][pose.rot] ?? 1;
+      const sin = [0, 1, 0, -1][pose.rot] ?? 0;
+      const cx = i * STUD_LDU + HALF;
+      const cz = j * STUD_LDU + HALF;
+      return [
+        Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
+        Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
       ];
-      const ell: Piece = {
-        connectors: f.connectors([null, null]),
-        volumes: FrozenVolumes.ofPlaceable({
-          cells: {
-            cellX0: 0,
-            cellZ0: 0,
-            width: 2,
-            depth: 2,
-            columnBottom: new Int16Array(4),
-            columnTop: Int16Array.of(3, 3, 3, EMPTY_COLUMN),
-            parts: boxCells(0, 0, 2, 2, ellBoxes),
-          },
-          slabBoxes: new Float32Array(0),
-        }),
-        parts: partsOf(ellBoxes),
-      };
-      const [heldWidth, heldDepth] = [3, 2];
-      const held: Piece = {
-        connectors: f.connectors([null]),
-        volumes: columns(heldWidth, heldDepth, 0, BRICK_LDU),
-        parts: partsOf([[0, 0, 0, heldWidth * STUD_LDU, BRICK_LDU, heldDepth * STUD_LDU]]),
-      };
-      place(f, owner, ell, ORIGIN);
-      const ellCells = new Set(["0,0", "1,0", "0,1"]);
-      const landing = (i: number, j: number, pose: LatticePose): readonly [number, number] => {
-        const cos = [1, 0, -1, 0][pose.rot] ?? 1;
-        const sin = [0, 1, 0, -1][pose.rot] ?? 0;
-        const cx = i * STUD_LDU + HALF;
-        const cz = j * STUD_LDU + HALF;
-        return [
-          Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU),
-          Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU),
-        ];
-      };
-      const expected = (pose: LatticePose) => {
-        for (let j = 0; j < heldDepth; j++) {
-          for (let i = 0; i < heldWidth; i++) {
-            const [x, z] = landing(i, j, pose);
-            if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
-          }
+    };
+    const expected = (pose: LatticePose) => {
+      for (let j = 0; j < heldDepth; j++) {
+        for (let i = 0; i < heldWidth; i++) {
+          const [x, z] = landing(i, j, pose);
+          if (ellCells.has(`${x},${z}`)) return { accepted: false, owner, cellX: x, cellZ: z };
         }
-        return { accepted: true, owner: null, cellX: null, cellZ: null };
-      };
-      const answer = (pose: LatticePose) => {
-        const choice = placementChoice();
-        f.search.check(bodyOf(held), pose, TABLE_Y_PLATES, choice);
-        return choice.accepted
-          ? { accepted: true, owner: null, cellX: null, cellZ: null }
-          : {
-              accepted: false,
-              owner: choice.overlap.owner,
-              cellX: choice.overlap.cellX,
-              cellZ: choice.overlap.cellZ,
-            };
-      };
-      const offsets = [
-        -3 * STUD_LDU,
-        -2 * STUD_LDU - HALF,
-        -STUD_LDU - 7,
-        -HALF,
-        0,
-        3,
-        HALF,
-        STUD_LDU,
-        STUD_LDU + 13,
-        2 * STUD_LDU,
-      ];
-      const poses = [0, 1, 2, 3].flatMap((rot) =>
-        offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
-      );
+      }
+      return { accepted: true, owner: null, cellX: null, cellZ: null };
+    };
+    const answer = (pose: LatticePose) => {
+      const choice = placementChoice();
+      f.search.check(bodyOf(held), pose, TABLE_Y_PLATES, choice);
+      return choice.accepted
+        ? { accepted: true, owner: null, cellX: null, cellZ: null }
+        : {
+            accepted: false,
+            owner: choice.overlap.owner,
+            cellX: choice.overlap.cellX,
+            cellZ: choice.overlap.cellZ,
+          };
+    };
+    const offsets = [
+      -3 * STUD_LDU,
+      -2 * STUD_LDU - HALF,
+      -STUD_LDU - 7,
+      -HALF,
+      0,
+      3,
+      HALF,
+      STUD_LDU,
+      STUD_LDU + 13,
+      2 * STUD_LDU,
+    ];
+    const poses = [0, 1, 2, 3].flatMap((rot) =>
+      offsets.flatMap((x) => offsets.map((z) => ({ x, z, yPlates: 0, rot }))),
+    );
 
-      const answers = poses.map(answer);
+    const answers = poses.map(answer);
 
-      expect(answers).toEqual(poses.map(expected));
-      expect({
-        onKernel: f.bodies.onKernel,
-        blocked: answers.filter(({ accepted }) => !accepted).length > 0,
-        clear: answers.filter(({ accepted }) => accepted).length > 0,
-      }).toEqual({ onKernel: engine === "layout module", blocked: true, clear: true });
-    },
-  );
+    expect(answers).toEqual(poses.map(expected));
+    expect({
+      blocked: answers.filter(({ accepted }) => !accepted).length > 0,
+      clear: answers.filter(({ accepted }) => accepted).length > 0,
+    }).toEqual({ blocked: true, clear: true });
+  });
 
   it("judges a placed pair's overlap as search judges the pose, from either side, with each one's own volume exempt", () => {
     const f = fixture();
@@ -2293,8 +2310,7 @@ const OFFICIAL_JUMPER = "generated:jumper";
 const ON_THE_TABLE_FAR_AWAY = 50 * STUD_LDU;
 
 async function officialParts() {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -3586,6 +3602,7 @@ interface NamedEntry {
 interface NamingParts {
   readonly search: IPlacementSearch;
   readonly solver: ConnectionSolver;
+  readonly mating: SnapMating;
   readonly shapes: SnapShapes;
   readonly pieces: Readonly<Record<string, NamedPiece>>;
 }
@@ -3602,7 +3619,6 @@ interface Overlap {
   readonly heights: readonly [number, number, number, number];
 }
 
-const NAMING_TURNS = 4;
 const NOT_BLOCKED = "not blocked";
 const IMPORT_HASH = "sha256";
 const realBundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -3617,57 +3633,174 @@ function realBundleFetcher(): IAssetFetcher {
   };
 }
 
-function posedCells(local: CellVolumes, pose: LatticePose): CellVolumes {
+const BOX_AXES = 3;
+const AXIS_X = 0;
+const AXIS_Y = 1;
+const AXIS_Z = 2;
+const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
+const NOT_MOVING = -1;
+
+interface ZoneCells {
+  readonly owner: number;
+  readonly cellX0: number;
+  readonly cellZ0: number;
+  readonly cellX1: number;
+  readonly cellZ1: number;
+}
+
+interface PosedParts {
+  readonly boxes: PartBoxes;
+  readonly pose: LatticePose;
+}
+
+function posedPartBox(parts: PosedParts, instance: number): Float64Array {
+  const { boxes, pose } = parts;
+  const at = instance * BOX_AXES * 2;
+  const [loX, loY, loZ, hiX, hiY, hiZ] = [0, 1, 2, 3, 4, 5].map((k) => boxes.boxes[at + k] ?? 0);
   const rot = isRot90(pose.rot) ? pose.rot : 0;
   const cos = rot90Cos(rot);
   const sin = rot90Sin(rot);
-  const yLdu = pose.yPlates * PLATE_LDU;
-  const cellX = new Int32Array(local.count);
-  const cellZ = new Int32Array(local.count);
-  const bottomLdu = new Int32Array(local.count);
-  const topLdu = new Int32Array(local.count);
-  const partsAt = new Int32Array(local.count);
-  for (let c = 0; c < local.count; c++) {
-    const cx = (local.cellX[c] ?? 0) * STUD_LDU + HALF;
-    const cz = (local.cellZ[c] ?? 0) * STUD_LDU + HALF;
-    cellX[c] = Math.floor((cos * cx + sin * cz + pose.x) / STUD_LDU);
-    cellZ[c] = Math.floor((-sin * cx + cos * cz + pose.z) / STUD_LDU);
-    bottomLdu[c] = (local.bottomLdu[c] ?? 0) + yLdu;
-    topLdu[c] = (local.topLdu[c] ?? 0) + yLdu;
-    partsAt[c] = local.partsAt[c] ?? 0;
-  }
-  return {
-    count: local.count,
-    cellX,
-    cellZ,
-    bottomLdu,
-    topLdu,
-    partsAt,
-    parts: local.parts,
-    turn: (local.turn + rot) % NAMING_TURNS,
-    sixteenthsUp: local.sixteenthsUp + yLdu * SIXTEENTHS_PER_LDU,
-  };
+  const x = pose.x * SIXTEENTHS_PER_LDU;
+  const z = pose.z * SIXTEENTHS_PER_LDU;
+  const y = pose.yPlates * PLATE_LDU * SIXTEENTHS_PER_LDU;
+  const lx = loX ?? 0;
+  const lz = loZ ?? 0;
+  const hx = hiX ?? 0;
+  const hz = hiZ ?? 0;
+  return Float64Array.of(
+    Math.min(cos * lx, cos * hx) + Math.min(sin * lz, sin * hz) + x,
+    (loY ?? 0) + y,
+    Math.min(-sin * lx, -sin * hx) + Math.min(cos * lz, cos * hz) + z,
+    Math.max(cos * lx, cos * hx) + Math.max(sin * lz, sin * hz) + x,
+    (hiY ?? 0) + y,
+    Math.max(-sin * lx, -sin * hx) + Math.max(cos * lz, cos * hz) + z,
+  );
 }
 
-function singleOwnerIndex(owner: number, piece: Piece, pose: LatticePose): VolumeIndex {
-  const posed = posedCells(piece.volumes, pose);
-  const xs = Array.from(posed.cellX);
-  const zs = Array.from(posed.cellZ);
-  const x0 = Math.min(...xs);
-  const z0 = Math.min(...zs);
-  const yLdu = pose.yPlates * PLATE_LDU;
-  const width = Math.max(...xs) - x0 + 1;
-  const depth = Math.max(...zs) - z0 + 1;
-  const index = new VolumeIndex();
-  index.add(owner, FootprintGrid.of(posed, x0, z0, width, depth, yLdu), x0, z0, yLdu);
-  return index;
+function intersection(a: Float64Array, b: Float64Array): Float64Array | null {
+  const out = new Float64Array(BOX_AXES * 2);
+  for (let k = 0; k < BOX_AXES; k++) {
+    out[k] = Math.max(a[k] ?? 0, b[k] ?? 0);
+    out[BOX_AXES + k] = Math.min(a[BOX_AXES + k] ?? 0, b[BOX_AXES + k] ?? 0);
+    if ((out[k] ?? 0) >= (out[BOX_AXES + k] ?? 0)) return null;
+  }
+  return out;
+}
+
+function engagedCylinder(report: MateReport, row: number): Float64Array {
+  const at = row * ENGAGEMENT_FLOATS;
+  const along = report.engagement[at + ENGAGED_AXIS] ?? AXIS_Y;
+  const u = along === AXIS_X ? AXIS_Y : AXIS_X;
+  const v = along === AXIS_Z ? AXIS_Y : AXIS_Z;
+  const atU = report.engagement[at + ENGAGED_U] ?? 0;
+  const atV = report.engagement[at + ENGAGED_V] ?? 0;
+  const radius = report.engagement[at + ENGAGED_RADIUS] ?? 0;
+  const cylinder = new Float64Array(BOX_AXES * 2);
+  cylinder[along] = report.engagement[at + ENGAGED_FROM] ?? 0;
+  cylinder[BOX_AXES + along] = report.engagement[at + ENGAGED_TO] ?? 0;
+  cylinder[u] = atU - radius;
+  cylinder[BOX_AXES + u] = atU + radius;
+  cylinder[v] = atV - radius;
+  cylinder[BOX_AXES + v] = atV + radius;
+  if (along === AXIS_Y) {
+    for (const across of [u, v]) {
+      cylinder[across] = Math.floor((cylinder[across] ?? 0) / CELL_SIXTEENTHS) * CELL_SIXTEENTHS;
+      cylinder[BOX_AXES + across] =
+        Math.ceil((cylinder[BOX_AXES + across] ?? 0) / CELL_SIXTEENTHS) * CELL_SIXTEENTHS;
+    }
+  }
+  return cylinder;
+}
+
+function mateZoneCells(
+  report: MateReport,
+  held: PosedParts,
+  placed: (owner: number) => PosedParts | undefined,
+): ReadonlyArray<ZoneCells> {
+  const regions = new Map<number, { owner: number; region: Float64Array }>();
+  for (let k = 0; k < report.count; k++) {
+    const owner = report.partner[k] ?? NO_PARTNER;
+    const own = report.instance[k] ?? NO_INSTANCE;
+    const theirs = report.partnerInstance[k] ?? NO_INSTANCE;
+    const other = owner === NO_PARTNER ? undefined : placed(owner);
+    if (!other || own === NO_INSTANCE || theirs === NO_INSTANCE) continue;
+    let region = intersection(posedPartBox(held, own), posedPartBox(other, theirs));
+    if (!region) continue;
+    if ((report.engagement[k * ENGAGEMENT_FLOATS + ENGAGED_AXIS] ?? NOT_ENGAGED) !== NOT_ENGAGED) {
+      region = intersection(region, engagedCylinder(report, k));
+      if (!region) continue;
+    }
+    const joint = report.joint[k] ?? 0;
+    const zone = regions.get(joint);
+    if (!zone) {
+      regions.set(joint, { owner, region });
+      continue;
+    }
+    for (let a = 0; a < BOX_AXES; a++) {
+      zone.region[a] = Math.min(zone.region[a] ?? 0, region[a] ?? 0);
+      zone.region[BOX_AXES + a] = Math.max(
+        zone.region[BOX_AXES + a] ?? 0,
+        region[BOX_AXES + a] ?? 0,
+      );
+    }
+  }
+  return [...regions.values()].map(({ owner, region }) => ({
+    owner,
+    cellX0: Math.floor((region[AXIS_X] ?? 0) / CELL_SIXTEENTHS),
+    cellZ0: Math.floor((region[AXIS_Z] ?? 0) / CELL_SIXTEENTHS),
+    cellX1: Math.ceil((region[BOX_AXES + AXIS_X] ?? 0) / CELL_SIXTEENTHS),
+    cellZ1: Math.ceil((region[BOX_AXES + AXIS_Z] ?? 0) / CELL_SIXTEENTHS),
+  }));
+}
+
+function zoneCovers(zones: ReadonlyArray<ZoneCells>, owner: number, x: number, z: number): boolean {
+  return zones.some(
+    (zone) =>
+      zone.owner === owner &&
+      x >= zone.cellX0 &&
+      x < zone.cellX1 &&
+      z >= zone.cellZ0 &&
+      z < zone.cellZ1,
+  );
+}
+
+function heldAt(local: CellVolumes, pose: LatticePose): HeldCells {
+  return new LazyHeld(new PosedCells(0)).as(local, pose);
+}
+
+const cellBodies = new WeakMap<SearchBody, SearchBody[]>();
+
+function cellBody(body: SearchBody, c: number): SearchBody {
+  let cells = cellBodies.get(body);
+  if (!cells) {
+    cells = [];
+    cellBodies.set(body, cells);
+  }
+  let one = cells[c];
+  if (!one) {
+    const local = body.volumes;
+    one = {
+      ...body,
+      volumes: {
+        count: 1,
+        cellX: Int32Array.of(local.cellX[c] ?? 0),
+        cellZ: Int32Array.of(local.cellZ[c] ?? 0),
+        bottomLdu: Int32Array.of(local.bottomLdu[c] ?? 0),
+        topLdu: Int32Array.of(local.topLdu[c] ?? 0),
+        partsAt: Int32Array.of(local.partsAt[c] ?? 0),
+        parts: local.parts,
+        turn: local.turn,
+        sixteenthsUp: local.sixteenthsUp,
+      },
+    };
+    cells[c] = one;
+  }
+  return one;
 }
 
 function emptyHit(): OverlapHit {
   return placementChoice().overlap;
 }
-
-const NEVER_IGNORED = (): boolean => false;
 
 class NamingHistory {
   private readonly ids = new Map<string, number>();
@@ -3768,18 +3901,26 @@ class NamingHistory {
 }
 
 class NamingOracle {
-  private readonly indexes = new Map<string, VolumeIndex>();
+  private readonly soloWorlds = new Map<string, KernelBodyIndex>();
 
   constructor(private readonly history: NamingHistory) {}
 
-  private index(name: string): VolumeIndex {
-    let index = this.indexes.get(name);
-    if (!index) {
+  private solo(name: string): KernelBodyIndex {
+    let alone = this.soloWorlds.get(name);
+    if (!alone) {
       const { piece, pose } = this.history.entry(name);
-      index = singleOwnerIndex(this.history.idOf(name), piece, pose);
-      this.indexes.set(name, index);
+      alone = new KernelBodyIndex(layoutKernel, this.history.parts.mating);
+      alone.add(this.history.idOf(name), bodyOf(piece), pose, piece.item);
+      this.soloWorlds.set(name, alone);
     }
-    return index;
+    return alone;
+  }
+
+  private placedParts(owner: number): PosedParts | undefined {
+    const name = this.history.linked.find((linked) => this.history.idOf(linked) === owner);
+    if (name === undefined) return undefined;
+    const { piece, pose } = this.history.entry(name);
+    return { boxes: piece.parts.boxes, pose };
   }
 
   private lower(a: string, b: string): boolean {
@@ -3793,14 +3934,13 @@ class NamingOracle {
   }
 
   contactsByCell(held: NamedEntry): ReadonlyArray<ReadonlyArray<string>> {
-    const cells = posedCells(held.piece.volumes, held.pose);
-    const contact = emptyHit();
+    const body = bodyOf(held.piece);
+    const cells = heldAt(held.piece.volumes, held.pose).posed;
     return Array.from({ length: cells.count }, (_, c) => {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) return [];
-      const x = cells.cellX[c] ?? 0;
-      const z = cells.cellZ[c] ?? 0;
-      return this.history.linked.filter((name) =>
-        this.index(name).firstContactBelow(x, z, cells, c, NEVER_IGNORED, contact),
+      const one = heldAt(cellBody(body, c).volumes, held.pose);
+      return this.history.linked.filter(
+        (name) => this.solo(name).restingOn(one, NOT_MOVING).length > 0,
       );
     });
   }
@@ -3813,20 +3953,19 @@ class NamingOracle {
   blockers(held: NamedEntry, moving: string | null): Blockers | null {
     const { piece, pose } = held;
     const { solver } = this.history.parts;
-    const cells = posedCells(piece.volumes, pose);
-    const zones = new MateZones();
-    if (solver.votes(piece.connectors, pose) > 0) {
-      const report = new MateReport();
-      solver.partMates(piece.connectors, pose, report);
-      const placed = new Map<number, PlacedParts>(
-        this.history.linked.map((name) => {
-          const entry = this.history.entry(name);
-          const { boxes, technic } = entry.piece.parts;
-          return [this.history.idOf(name), { boxes, technic, pose: entry.pose }] as const;
-        }),
-      );
-      zones.collect(report, piece.parts.boxes, piece.parts.technic, pose, placed);
+    const body = bodyOf(piece);
+    const report = new MateReport();
+    if (solver.votes(piece.connectors, pose) > 0) solver.partMates(piece.connectors, pose, report);
+    const zones = mateZoneCells(report, { boxes: piece.parts.boxes, pose }, (owner) =>
+      this.placedParts(owner),
+    );
+    const others = this.history.linked.filter((name) => name !== moving);
+    for (const name of others) {
+      if (zones.length > 0) this.solo(name).collectZones(report, body, pose);
+      else this.solo(name).clearZones();
     }
+    const heldCells = heldAt(piece.volumes, pose);
+    const cells = heldCells.posed;
     const tiers: Array<Array<Blockers>> = [[], []];
     for (let c = 0; c < cells.count; c++) {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) continue;
@@ -3836,18 +3975,18 @@ class NamingOracle {
         { names: [], hits: new Map() },
         { names: [], hits: new Map() },
       ];
-      for (const name of this.history.linked) {
-        if (name === moving) continue;
+      for (const name of others) {
+        const alone = this.solo(name);
         const owner = this.history.idOf(name);
         const raw = emptyHit();
-        if (!this.index(name).firstOverlap(x, z, cells, c, NEVER_IGNORED, raw)) continue;
-        if (!zones.covers(owner, x, z)) {
+        if (!alone.firstOverlapAt(heldCells, x, z, c, NOT_MOVING, raw)) continue;
+        if (!zoneCovers(zones, owner, x, z)) {
           found[0]?.names.push(name);
           found[0]?.hits.set(name, { ...raw, owner, cellX: x, cellZ: z });
           continue;
         }
         const unexcused = emptyHit();
-        if (!this.index(name).firstUnexcusedOverlap(x, z, cells, c, owner, zones, unexcused))
+        if (alone.firstZonedOverlap(cellBody(body, c), pose, NOT_MOVING, unexcused) === NO_OVERLAP)
           continue;
         found[1]?.names.push(name);
         found[1]?.hits.set(name, { ...unexcused, owner, cellX: x, cellZ: z });
@@ -3964,8 +4103,7 @@ async function namedPieceLoader(container: Container) {
 }
 
 async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
@@ -3983,6 +4121,7 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
   return {
     search: container.get(PLACEMENT_SEARCH),
     solver: container.get(CONNECTION_SOLVER),
+    mating: container.get(SNAP_MATING),
     shapes,
     pieces,
   };
@@ -4008,8 +4147,7 @@ const PIN_OVER_PLATE = [
 const LONE_PLATE = ["1 1 0 -8 0 1 0 0 0 1 0 0 0 1 3024.dat"];
 
 async function technicNamingParts(): Promise<NamingParts> {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const container = searchContainer();
   container.rebind(ASSET_FETCHER).toConstantValue(realBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
@@ -4029,6 +4167,7 @@ async function technicNamingParts(): Promise<NamingParts> {
   return {
     search: container.get(PLACEMENT_SEARCH),
     solver: container.get(CONNECTION_SOLVER),
+    mating: container.get(SNAP_MATING),
     shapes: container.get(SNAP_SHAPES),
     pieces: {
       "technic brick": await imported("my-technic-brick.ldr", TECHNIC_BRICK),

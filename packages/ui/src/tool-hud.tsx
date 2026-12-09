@@ -271,6 +271,22 @@ function UnreachableBundle({
   );
 }
 
+function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+  return (
+    <div className="tool-start-failure">
+      <button type="button" data-action="reload" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+      {error !== null && (
+        <details className="tool-start-detail">
+          <summary>Details</summary>
+          <p>{error}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
   const view = toolHints(snapshot, play, shellMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
@@ -291,6 +307,9 @@ export function ToolStatus({ editor, snapshot, play, shellMode, onTryAgain }: To
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+          )}
+          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
+            <MissingLayoutEngine error={snapshot.error} />
           )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">

@@ -4,6 +4,7 @@ import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
+import { WORLD_FILE_REASON } from "@brr/schema/world";
 import { REASON, REMEDY, SUBJECT } from "./outcome-codes.ts";
 import {
   colourSubject,
@@ -16,6 +17,7 @@ import {
   layoutPieceSubject,
   ledBy,
   memberSubject,
+  planSubject,
 } from "./reason-subjects.ts";
 import { reasonLine, reasonText } from "./reason-text.ts";
 
@@ -171,6 +173,38 @@ it.each<[Reason, string]>([
     "the part library didn't answer for 3001.dat · try again",
   ],
   [
+    reason(WORLD_FILE_REASON.incomplete, [], { remedies: copyAgain }),
+    "the file is incomplete: it was cut short · download or copy it again",
+  ],
+  [reason(WORLD_FILE_REASON.notSaved), "it isn't a file Brick Railroad saved"],
+  [
+    reason(WORLD_FILE_REASON.damaged, [], {
+      detail: "shards/-1_-1.json: fails its CRC-32 or size check",
+      remedies: copyAgain,
+    }),
+    "the file is damaged · download or copy it again",
+  ],
+  [
+    reason(REASON.unsavedEdits, [{ kind: "lug:world", id: "w1", name: "World 1" }], {
+      detail: "QuotaExceededError",
+      remedies: [
+        { code: REMEDY.retrySave, subjects: [] },
+        { code: REMEDY.exportWorld, subjects: [] },
+      ],
+    }),
+    '"World 1" has edits that weren\'t saved (QuotaExceededError) · retry the save or export the world',
+  ],
+  [
+    reason(REASON.unsavedEdits, [{ kind: "lug:world", id: "w1", name: "World 1" }], {
+      remedies: [
+        { code: REMEDY.retrySave, subjects: [] },
+        { code: REMEDY.exportWorld, subjects: [] },
+        { code: REMEDY.discardUnsaved, subjects: [] },
+      ],
+    }),
+    '"World 1" has edits that weren\'t saved · retry the save, export the world or discard the unsaved edits to go back to its last save',
+  ],
+  [
     reason(REASON.libraryUnserved, [partSubject("3001.dat", "3001.dat")], {
       remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
     }),
@@ -181,6 +215,15 @@ it.each<[Reason, string]>([
       remedies: [{ code: REMEDY.tryInAMinute, subjects: [] }],
     }),
     "the part library is busy and didn't send 3001.dat · try again in a minute",
+  ],
+  [
+    reason(REASON.planClosed, [planSubject("plan-2", "Station")], {
+      remedies: [
+        { code: REMEDY.reopenPlan, subjects: [] },
+        { code: REMEDY.exportAnotherPlan, subjects: [] },
+      ],
+    }),
+    '"Station" is no longer open · open it again or export another plan',
   ],
 ])("says what was wrong with a file, and what to do, for %j", (said, line) => {
   expect(reasonText(said)).toBe(line);

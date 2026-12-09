@@ -383,8 +383,19 @@ pub extern "C" fn brr_layout_snap_joins(x: i32, z: i32, height: i32, heading: i3
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_lattice_remove(handle: u32, placement: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.lattice_remove(handle, placement))
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn brr_layout_lattice_remove(
+    handle: u32,
+    placement: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    turn: u32,
+) -> i32 {
+    let at = At::of(part_key(part_low, part_high), x, z, y_plates, turn);
+    STATE.with_borrow_mut(|state| state.lattice_remove(handle, placement, at))
 }
 
 #[allow(unsafe_code)]

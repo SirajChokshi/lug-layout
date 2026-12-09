@@ -1,61 +1,36 @@
 import {
   KernelRestFaces,
-  REST_UNTOUCHED,
   type LatticePose,
   type LayoutKernel,
   type RestAnswer,
   type RestModel,
 } from "@brr/domain";
-
-interface PlacedRest {
-  readonly model: RestModel;
-  readonly pose: LatticePose;
-}
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 
 export class RestFaces {
-  private kernel: KernelRestFaces | null = null;
-  private placed: Map<number, PlacedRest> | null = new Map();
-
-  get onKernel(): boolean {
-    return this.kernel !== null;
-  }
+  private installed: KernelRestFaces | null = null;
 
   useKernel(kernel: LayoutKernel): void {
-    if (this.placed === null) return;
-    const rests = new KernelRestFaces(kernel);
-    for (const [owner, { model, pose }] of this.placed) rests.insert(model, pose, owner);
-    this.kernel = rests;
-    this.placed = null;
+    this.installed = new KernelRestFaces(kernel);
   }
 
-  withoutKernel(): void {
-    this.placed = null;
+  private get kernel(): KernelRestFaces {
+    return this.installed ?? layoutEngineMissing();
   }
 
   insert(model: RestModel, pose: LatticePose, owner: number): void {
-    if (this.placed !== null) {
-      const at = { x: pose.x, z: pose.z, yPlates: pose.yPlates, rot: pose.rot };
-      this.placed.set(owner, { model, pose: at });
-    }
-    this.kernel?.insert(model, pose, owner);
+    this.kernel.insert(model, pose, owner);
   }
 
   remove(owner: number): void {
-    this.placed?.delete(owner);
-    this.kernel?.remove(owner);
+    this.kernel.remove(owner);
   }
 
   clear(): void {
-    this.placed?.clear();
-    this.kernel?.clear();
+    this.installed?.clear();
   }
 
   rests(model: RestModel, pose: LatticePose, moving: number | null, out: RestAnswer): void {
-    if (this.kernel === null) {
-      out.verdict = REST_UNTOUCHED;
-      out.owners.length = 0;
-      return;
-    }
     this.kernel.rests(model, pose, moving, out);
   }
 
@@ -67,10 +42,6 @@ export class RestFaces {
     moving: number | null,
     out: number[],
   ): void {
-    if (this.kernel === null) {
-      out.length = 0;
-      return;
-    }
     this.kernel.levels(model, window, cells, plates, moving, out);
   }
 }
