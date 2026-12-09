@@ -272,8 +272,14 @@ export class TrackEndFinder implements PartNamingFinder {
 
   private placementAt(model: ModelConnectors, pose: LatticePose, owner: number): Placement {
     const mine = this.placementsOf(model);
-    const spare = mine.spare;
-    if (spare) mine.spare = spare.nextSpare;
+    let before: Placement | null = null;
+    let spare = mine.spare;
+    while (spare?.nextSpare && spare.owner !== owner) {
+      before = spare;
+      spare = spare.nextSpare;
+    }
+    if (before) before.nextSpare = spare?.nextSpare ?? null;
+    else if (spare) mine.spare = spare.nextSpare;
     const placement = spare ?? this.newPlacement(model, pose);
     placement.nextSpare = null;
     if (placement.x !== pose.x || placement.z !== pose.z || placement.rot !== pose.rot) {

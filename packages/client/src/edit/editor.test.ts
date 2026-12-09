@@ -176,6 +176,7 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
@@ -400,6 +401,8 @@ function isUserFileModel(name: string): boolean {
 }
 const OPEN_TABLE_X = 2_560;
 const NO_LATTICE_REASON = "off the stud grid";
+const OFF_GRID_TEXT = "its parts sit between studs, so it can't stand on the table's stud grid";
+const OFF_GRID: Reason = { code: "core:off-grid", subjects: [] };
 const STUD = 20;
 const HOVER_STEPS_ON_ONE_PIECE = 24;
 const GLIDE_FRAME_MS = 16;
@@ -8317,7 +8320,7 @@ it.each([
   {
     file: "my-unbuilt-yard.mpd",
     reason:
-      "Left out: sign.ldr: nothing in the file is drawn; lamp.ldr: nothing in the file is drawn.",
+      "Left out: sign.ldr: it has only comments, no parts; lamp.ldr: it has only comments, no parts.",
   },
 ])(
   "says why $file leaves out a piece its file puts between whole LDU or plates from the anchor or off a quarter turn, with that piece's pose, and keeps the reason of one that draws nothing",
@@ -8376,7 +8379,7 @@ it("words a left-out piece's turn and height from the layout's anchor, the piece
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
     reason:
-      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: nothing in the file is drawn; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
+      "Left out: shed.ldr: not turned a quarter turn from base.ldr, at 45°; sign.ldr: it has only comments, no parts; hut.ldr: sits 5 LDU (0.625 plates) below base.ldr, between whole plates, at y = 5.",
   });
 }, 240_000);
 
@@ -14365,7 +14368,7 @@ it("saves the world without a track run once it is undone, and with it again onc
 function importReport(
   fileName: string,
   instanceCount: number,
-  bakeIssue: string | null,
+  bakeIssue: Reason | null,
 ): ImportResult["report"] {
   return {
     fileName,
@@ -14412,7 +14415,7 @@ function importReport(
 
 function refusedBake(fileName: string): ImportResult {
   return {
-    report: importReport(fileName, 0, NO_LATTICE_REASON),
+    report: importReport(fileName, 0, OFF_GRID),
     partIds: [],
     instanceCount: 0,
     partIndex: new Uint32Array(),
@@ -14490,11 +14493,11 @@ function withUnreadRecord(record: ModelRecord): (fileName: string) => ImportResu
 }
 
 it.each([
-  { bake: "refuses", refused: () => refusedBake, reason: NO_LATTICE_REASON },
+  { bake: "refuses", refused: () => refusedBake, reason: OFF_GRID_TEXT },
   {
     bake: "finds no lattice, while a part's connector record couldn't be read,",
     refused: withUnreadRecord,
-    reason: `${NO_LATTICE_REASON}, and 1 part's connector record couldn't be read (listed in the import report)`,
+    reason: `${OFF_GRID_TEXT}; 1 part's connector record couldn't be read`,
   },
 ])(
   "resolves a model file whose bake $bake as not imported, says why, and lets go of the held item, so neither the drop nor the next click places anything",
@@ -14583,7 +14586,7 @@ it("tells a builder about their own model's import in one notice that follows it
     first: [["progress", "Importing my-cottage.ldr…"]],
     placeable: [["note", "my-cottage.ldr added"]],
     dismissed: [],
-    refused: [["warn", "Import no-parts.ldr: nothing in the file is drawn"]],
+    refused: [["warn", "Import no-parts.ldr: it has only comments, no parts"]],
     failed: [["error", expect.stringMatching(/^Import the world file: import failed: /u)]],
     afterDismissing: [],
   });
@@ -15514,7 +15517,7 @@ it("imports several files a builder picks at once and reports every one in one o
     status: "partly-applied",
     headline: "Imported 2 models, skipped 3 files and 1 part",
     reasons: [
-      ["lug:import-refused", ["empty.ldr"]],
+      ["core:empty-file", ["empty.ldr"]],
       ["lug:not-a-model-file", ["shopping-list.txt"]],
       ["lug:part-not-in-library", ["my-shed.ldr", "99999zz.dat"]],
       ["lug:world-file", ["my-world.brr.zip"]],
@@ -16082,7 +16085,14 @@ class FailingStudCheckImporter implements IModelImporter {
       refusedConnectorRecords: report.refusedConnectorRecords,
       bake: placement,
     });
-    return { ...result, bake: null, report: { ...report, bakeIssue: FAILED_STUD_CHECK } };
+    return {
+      ...result,
+      bake: null,
+      report: {
+        ...report,
+        bakeIssue: { code: "lug:failed", subjects: [], detail: FAILED_STUD_CHECK },
+      },
+    };
   }
 
   importStudio(fileName: string): Promise<ImportResult> {
@@ -17005,6 +17015,7 @@ function importedRecord(
     bake: {
       lattice: model.lattice,
       latticeIssue: null,
+      latticeReason: null,
       seatRefusals: [],
       studCover: model.studCover,
       cells: model.cells,
@@ -18565,6 +18576,7 @@ class BakedRecordImporter implements IModelImporter {
       bake: {
         lattice: model.lattice,
         latticeIssue: null,
+        latticeReason: null,
         seatRefusals: [],
         studCover: model.studCover,
         cells: model.cells,
@@ -26541,7 +26553,7 @@ it("skips and reports the tiles a click would refuse, counts the tiles already h
     status: "partly-applied",
     headline: expect.stringMatching(/^Filled 3811 Baseplate 32 x 32.*, skipped 2 items$/u),
     detail: expect.stringMatching(
-      /^overlaps 3811 Baseplate 32 × 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
+      /^3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud -?\d+, -?\d+; the same part is already there$/u,
     ),
   });
   expect(undone).toEqual({

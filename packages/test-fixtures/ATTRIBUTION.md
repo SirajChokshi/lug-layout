@@ -2488,7 +2488,9 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
 | `packages/test-fixtures/compiler-wire/read-model-authored.json` |
+| `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model-loop.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |
 | `packages/test-fixtures/compiler-wire/read-model.json` |
 | `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |

@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { ROAD_REASON } from "../edit/road-reasons.ts";
 import { TRACK_REASON } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY } from "../trains/rail-reasons.ts";
-import { REASON, SUBJECT } from "./outcome-codes.ts";
+import { STUDIO_REASON, STUDIO_REMEDY } from "../import/studio-reasons.ts";
+import { REASON, REMEDY, SUBJECT } from "./outcome-codes.ts";
 import {
   colourSubject,
   heldSubject,
@@ -12,8 +13,11 @@ import {
   partSubject,
   trackPieceSubject,
   trainSubject,
+  layoutPieceSubject,
+  ledBy,
+  memberSubject,
 } from "./reason-subjects.ts";
-import { reasonLine, reasonText, subjectLine } from "./reason-text.ts";
+import { reasonLine, reasonText } from "./reason-text.ts";
 
 const placement = (id: string, name: string): Subject => ({ kind: "core:placement", id, name });
 const plate = placement("0:3:1", "3811 Baseplate 32 x 32, Green");
@@ -98,6 +102,121 @@ it.each<[Reason, string]>([
   expect(reasonLine(said, held)).toBe(line);
 });
 
+const section = (name: string): Subject => ({ kind: "core:section", id: name, name });
+const copyAgain = [{ code: CORE_REMEDY.copyAgain, subjects: [] }];
+
+it.each<[Reason, string]>([
+  [reason(CORE_REASON.emptyFile), "the file is empty"],
+  [reason(CORE_REASON.notLdraw, [], { count: 1 }), "one of its lines isn't LDraw"],
+  [reason(CORE_REASON.notLdraw, [], { count: 2 }), "2 of its lines aren't LDraw"],
+  [
+    reason(CORE_REASON.damagedLines, [], { count: 1 }),
+    "one of its part lines is damaged, so it draws nothing",
+  ],
+  [
+    reason(CORE_REASON.damagedLines, [], { count: 2 }),
+    "2 of its part lines are damaged, so it draws nothing",
+  ],
+  [reason(CORE_REASON.noParts), "it has only comments, no parts"],
+  [
+    reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]),
+    "its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  [reason(CORE_REASON.submodelLoop, [section("a.ldr")]), "its submodel a.ldr includes itself"],
+  [
+    reason(CORE_REASON.submodelTooDeep, [section("deep.ldr")], { count: 32 }),
+    "its submodels nest more than 32 deep at deep.ldr",
+  ],
+  [
+    reason(CORE_REASON.offGrid, [], { detail: "at phase [0, 0] the model reaches into 757 studs" }),
+    "its parts sit between studs, so it can't stand on the table's stud grid",
+  ],
+  [
+    reason(CORE_REASON.offGrid, [], { count: 2 }),
+    "its parts sit between studs, so it can't stand on the table's stud grid; 2 parts' connector records couldn't be read",
+  ],
+  [
+    reason(STUDIO_REASON.empty, [], { remedies: copyAgain }),
+    "the file is empty · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.incomplete, [], { remedies: copyAgain }),
+    "the file is incomplete or damaged · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.encrypted, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
+    "the Studio file is damaged · download or copy it again",
+  ],
+  [
+    reason(STUDIO_REASON.noModel, [], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
+  ],
+  [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
+  [
+    reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),
+    "a Studio file imports as one model · export it from Studio as LDraw (.mpd) to import its submodels as a layout",
+  ],
+  [
+    reason(REASON.libraryUnanswered, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "the part library didn't answer for 3001.dat · try again",
+  ],
+  [
+    reason(REASON.libraryUnserved, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "the part library didn't serve 3001.dat · try again",
+  ],
+  [
+    reason(REASON.libraryBusy, [partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryInAMinute, subjects: [] }],
+    }),
+    "the part library is busy and didn't send 3001.dat · try again in a minute",
+  ],
+])("says what was wrong with a file, and what to do, for %j", (said, line) => {
+  expect(reasonText(said)).toBe(line);
+});
+
+const file = (name: string): Subject => ({ kind: SUBJECT.file, id: name, name });
+
+it.each<[Reason, string]>([
+  [reason(CORE_REASON.emptyFile, [file("empty.ldr")]), "empty.ldr: the file is empty"],
+  [
+    reason(CORE_REASON.submodelLoop, [file("loop.mpd"), section("a.ldr"), section("b.ldr")]),
+    "loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  [
+    reason(REASON.libraryUnanswered, [file("my-tree.ldr"), partSubject("3001.dat", "3001.dat")], {
+      remedies: [{ code: REMEDY.tryAgain, subjects: [] }],
+    }),
+    "my-tree.ldr: the part library didn't answer for 3001.dat · try again",
+  ],
+  [
+    reason(STUDIO_REASON.encrypted, [file("old.io")], {
+      remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
+    }),
+    "old.io: it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(REASON.notAModelFile, [file("shopping-list.txt")]),
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+  ],
+])(
+  "names the file a reason is about once, when one outcome reports several files, for %j",
+  (said, line) => {
+    expect(reasonText(said)).toBe(line);
+  },
+);
+
 it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
   const yellow = colourSubject(14, "Yellow");
@@ -169,12 +288,30 @@ it("keeps R6's own phrases, and reads an unknown code by its detail and leaves a
   ]);
 });
 
-it("puts a member's name before its reason when a group or fill names which member was refused, and calls a copy of that member another", () => {
+it("leads with the member or layout piece a reason names as its own subject, calls a copy of the member another, and phrases the rest of the reason without it", () => {
+  const brick = memberSubject("brick-2x4.ldr");
+  const myCottage = memberSubject("my_cottage.ldr");
+  const grid = layoutPieceSubject("Grid.ldr");
   expect({
-    other: subjectLine("brick-2x4.ldr", reason(CORE_REASON.collides, [garage])),
-    copy: subjectLine("my_cottage.ldr", reason(CORE_REASON.collides, [cottage])),
+    other: reasonLine(ledBy(reason(CORE_REASON.collides, [garage]), brick)),
+    copy: reasonLine(ledBy(reason(CORE_REASON.collides, [cottage]), myCottage)),
+    piece: reasonText(ledBy(reason(CORE_REASON.noParts), grid)),
+    heightApart: reasonText(
+      ledBy(
+        reason(REASON.explained, [], {
+          detail: "sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
+        }),
+        layoutPieceSubject("tower.ldr"),
+      ),
+    ),
+    loop: reasonText(
+      ledBy(reason(CORE_REASON.submodelLoop, [section("a.ldr"), section("b.ldr")]), grid),
+    ),
   }).toEqual({
     other: "brick-2x4: overlaps 10264-1 Corner Garage",
     copy: "my cottage: overlaps another my cottage",
+    piece: "Grid.ldr: it has only comments, no parts",
+    heightApart: "tower.ldr: sits 12 LDU (1.5 plates) above brick-layout.ldr, between whole plates",
+    loop: "Grid.ldr: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
   });
 });

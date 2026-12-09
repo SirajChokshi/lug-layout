@@ -63,6 +63,8 @@
         "!$TURBO_ROOT$/packages/schema/src/bluebrick/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/decode/**",
         "!$TURBO_ROOT$/packages/schema/src/decode/**/*.test.ts",
+        "$TURBO_ROOT$/packages/schema/src/outcome/**",
+        "!$TURBO_ROOT$/packages/schema/src/outcome/**/*.test.ts",
         "$TURBO_ROOT$/packages/schema/src/compiler-wire/**",
         "!$TURBO_ROOT$/packages/schema/src/compiler-wire/**/*.test.ts",
         "$TURBO_ROOT$/packages/math/src/**",
