@@ -13,7 +13,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 18;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -717,6 +717,17 @@ impl State {
             }
         }
         written as i32
+    }
+
+    pub fn snap_joins(&self, x: i32, z: i32, height: i32, heading: i32) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(x);
+        position[COEFFICIENTS / 2] = i64::from(z);
+        let pose = Pose::new(position, i64::from(heading), i64::from(height));
+        layout.snap_joins(&pose) as i32
     }
 
     pub fn candidates(&mut self) -> usize {

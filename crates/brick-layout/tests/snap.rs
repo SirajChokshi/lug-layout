@@ -332,6 +332,39 @@ fn a_held_end_joins_no_placed_end_that_shares_its_point_with_another() {
 }
 
 #[test]
+fn counts_the_held_connectors_joining_open_ends_at_a_pose_as_its_candidates_count_them() {
+    let mut layout = layout();
+    layout
+        .place(
+            PlacementId(1),
+            &[end(&layout, 0, 0, 0), end(&layout, 8 * STUD, 0, HALF_TURN)],
+        )
+        .unwrap();
+    let held = bar(&layout, 8);
+    layout.hold(plugin_lattice(&layout), &held).unwrap();
+    let candidates = snapped(
+        &mut layout,
+        &query(Pose::new(at(STUD / 2, 0), 0, 0), Some(0)),
+    );
+
+    assert!(!candidates.is_empty());
+    for candidate in &candidates {
+        assert_eq!(layout.snap_joins(&candidate.pose), candidate.joins);
+    }
+    assert_eq!(
+        [
+            Pose::new(at(0, 0), 0, 0),
+            Pose::new(at(STUD, 0), 0, 0),
+            Pose::new(at(0, 0), 0, PLATE),
+        ]
+        .map(|pose| layout.snap_joins(&pose)),
+        [2, 0, 0]
+    );
+    layout.release();
+    assert_eq!(layout.snap_joins(&Pose::new(at(0, 0), 0, 0)), 0);
+}
+
+#[test]
 fn refuses_an_unknown_kind_a_placement_placed_twice_and_an_unknown_lattice() {
     let mut layout = layout();
     let stray = Connector {

@@ -1,7 +1,7 @@
 use brick_math::zeta16;
 
 use crate::connector::{Connector, ConnectorKind};
-use crate::exact_pose::HEADINGS;
+use crate::exact_pose::{Pose, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, MatingError, PoseLattice, QuarterTurnLattice, QUARTER_TURN_LATTICE};
 use crate::plugin::LayoutPlugins;
@@ -153,5 +153,9 @@ impl Layout {
         }
         .solve(query, &mut self.candidates);
         self.candidates.as_slice()
+    }
+
+    pub fn snap_joins(&self, pose: &Pose) -> u32 {
+        self.world.joins(&self.mates, pose, &self.held)
     }
 }
