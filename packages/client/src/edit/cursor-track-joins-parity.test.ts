@@ -259,10 +259,14 @@ it.for(HELD_MODELS)(
     const host = editor["query"]["host"];
     const snap = container.get(CONNECTOR_SNAP);
     const held = new HeldConnectors("quarter-turn", carried.openEnds);
-    const counted = (pose: CursorPose) => ({
-      typescript: host.trackJoins(placeable, pose).trackJoins,
-      layoutModule: exportJoins(kernel, snap, drawing, held, pose),
-    });
+    const counts = { trackEnds: 0, trackJoins: 0 };
+    const counted = (pose: CursorPose) => {
+      host.trackJoins(placeable, pose, counts);
+      return {
+        typescript: counts.trackJoins,
+        layoutModule: exportJoins(kernel, snap, drawing, held, pose),
+      };
+    };
     const named = {
       away: counted({ x: AWAY_STUDS * STUD_LDU, z: AWAY_STUDS * STUD_LDU, yPlates: 0, rot }),
       atTheJoin: counted({ x: 0, z: 0, yPlates: 0, rot }),
