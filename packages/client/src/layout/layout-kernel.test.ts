@@ -17,12 +17,22 @@ const REST_PART = 5;
 const PAST_REACH_LDU = 2 ** 30;
 const ONE_PLATE_TOP_AND_BLOCK = Uint32Array.of(0, 0, 128, 0, 0, 0, 0, 320, 320, 0, 128);
 const NO_FACES = { count: 0, shape: [], gender: [], origin: [], axis: [] };
+const ROUND = 0;
+const PIN_RADIUS_LDU = 6;
+const PIN_LENGTH_LDU = 20;
+
+function oneRoundShape(): SnapShapes {
+  const shapes = new SnapShapes();
+  shapes.intern(0, false, [ROUND], [PIN_RADIUS_LDU], [PIN_LENGTH_LDU]);
+  return shapes;
+}
 
 function twoConnectorsStarting(starts: readonly number[]) {
   return {
     count: TWO_CONNECTORS,
     origin: new Int32Array(TWO_CONNECTORS * ORIGIN_INTS),
     axis: new Int8Array(TWO_CONNECTORS),
+    gender: new Uint8Array(TWO_CONNECTORS),
     source: new Uint8Array(TWO_CONNECTORS),
     status: new Uint8Array(TWO_CONNECTORS),
     instance: new Uint32Array(TWO_CONNECTORS),
@@ -108,13 +118,9 @@ describe("the brick-layout module through its driver", () => {
   it("refuses a sparse part whose instance starts don't run from 0 forwards to its connectors, naming the start, and loads it once they end at its connectors", async () => {
     const layout = await kernel();
     const solver = layout.solverNew(["sparse"]);
+    layout.mirror(oneRoundShape());
     const load = (starts: readonly number[]) => () =>
-      layout.solverLoad(
-        solver,
-        SPARSE_PART,
-        twoConnectorsStarting(starts),
-        new Int32Array(TWO_CONNECTORS),
-      );
+      layout.solverLoad(solver, SPARSE_PART, twoConnectorsStarting(starts));
 
     expect(load([0, 1, 3])).toThrow("instance start 2 breaks the run");
     expect(load([0, 2, 1])).toThrow("instance start 2 breaks the run");

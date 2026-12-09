@@ -104,7 +104,6 @@ const STUD = shape(CAP_ROOT, false, [[SECTION_ROUND, 6, 4]]);
 const PLATE_RECEPTOR = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 4]]);
 const BRICK_RECEPTOR = shape(CAP_FAR, false, [[SECTION_ROUND, 6, 20]]);
 const BRICK_LDU = 3 * PLATE_LDU;
-const UNMODELLED_SECTION = 7;
 const HALF = STUD_LDU / 2;
 const PROPERTY_TIMEOUT_MS = 30_000;
 
@@ -416,12 +415,6 @@ describe("ConnectionSolver with lattice studs", () => {
     ["round in square of its half-width", [[SECTION_ROUND, 6, 8]], [[SECTION_SQUARE, 6, 8]], 1],
     ["round never in axle", [[SECTION_ROUND, 4, 8]], [[SECTION_AXLE, 4, 8]], 0],
     ["square corners outside a round", [[SECTION_SQUARE, 6, 8]], [[SECTION_ROUND, 6, 8]], 0],
-    [
-      "an unmodelled section shape never mates",
-      [[UNMODELLED_SECTION, 6, 8]],
-      [[SECTION_ROUND, 6, 8]],
-      0,
-    ],
     ["round loose in a larger round", [[SECTION_ROUND, 4, 8]], [[SECTION_ROUND, 6, 8]], 0],
     ["round too large for the round", [[SECTION_ROUND, 6, 8]], [[SECTION_ROUND, 4, 8]], 0],
     [

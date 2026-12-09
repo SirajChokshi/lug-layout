@@ -3,6 +3,7 @@ use std::rc::Rc;
 use brick_layout::bodies::{Body, BodyError, BodyWorld, HeldBody};
 use brick_layout::mate_zones::{Engagement, MateRow};
 use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, StudSolids};
+use brick_layout::stud_lattice::MateClasses;
 use brick_layout::technic_fit::{Feature, TechnicError, TechnicKind, TechnicSet};
 use brick_layout::volume::{
     CellParts, Ignore, LocalVolumes, OverlapHit, PartVisit, PosedCells, VolumeError, VolumePose,
@@ -10,7 +11,8 @@ use brick_layout::volume::{
 };
 use brick_layout::Axis;
 
-use crate::lattice::{class_table, BAD_POSE, BAD_STAGING};
+use crate::lattice::{BAD_POSE, BAD_STAGING};
+use crate::mate::classes_of;
 use crate::state::State;
 
 pub const UNKNOWN_VOLUMES_WORLD: i32 = -60;
@@ -47,6 +49,7 @@ const UNWRITTEN: i32 = i32::MIN;
 #[derive(Default)]
 pub struct VolumeWorlds {
     worlds: Vec<Option<BodyWorld>>,
+    classes: Vec<MateClasses>,
     rows: Vec<MateRow>,
     owners: Vec<i32>,
     passed: Vec<i32>,
@@ -260,7 +263,9 @@ fn axis_of(word: u32) -> Option<Option<Axis>> {
     u8::try_from(word).ok().and_then(Axis::from_code).map(Some)
 }
 
-fn body_of(words: &[u32], volumes: u64) -> Option<Body> {
+type StagedConnector = [u32; CONNECTOR_WORDS];
+
+fn body_of(words: &[u32], volumes: u64) -> Option<(Body, Vec<StagedConnector>)> {
     let mut taken = Taken { words };
     let [instances, items, features, radii, technic_instances, studs, lines, connectors] = taken
         .take(BODY_HEADER_WORDS)?
@@ -314,17 +319,8 @@ fn body_of(words: &[u32], volumes: u64) -> Option<Body> {
         .take(connectors.checked_mul(CONNECTOR_WORDS)?)?
         .as_chunks::<CONNECTOR_WORDS>()
         .0
-        .iter()
-        .map(|&[x, y, z, axis, gender, class]| {
-            Some(BodyConnector {
-                origin: [x as i32, y as i32, z as i32],
-                axis: axis_of(axis)?,
-                male: gender == 0,
-                class,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Body {
+        .to_vec();
+    let body = Body {
         volumes,
         boxes,
         technic: TechnicSet {
@@ -342,8 +338,25 @@ fn body_of(words: &[u32], volumes: u64) -> Option<Body> {
             line_start,
             line_connector,
         },
-        connectors: BodyConnectors::new(connectors),
-    })
+        connectors: BodyConnectors::new(Vec::new()),
+    };
+    Some((body, connectors))
+}
+
+fn body_connectors(staged: &[StagedConnector], classes: &[u32]) -> Option<BodyConnectors> {
+    let connectors = staged
+        .iter()
+        .zip(classes)
+        .map(|(&[x, y, z, axis, gender, _], &class)| {
+            Some(BodyConnector {
+                origin: [x as i32, y as i32, z as i32],
+                axis: axis_of(axis)?,
+                male: gender == 0,
+                class,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(BodyConnectors::new(connectors))
 }
 
 fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> {
@@ -385,15 +398,19 @@ impl State {
     }
 
     pub fn volumes_new(&mut self) -> i32 {
-        let worlds = &mut self.volumes.worlds;
+        let VolumeWorlds {
+            worlds, classes, ..
+        } = &mut self.volumes;
         let world = Some(BodyWorld::default());
         match worlds.iter().position(Option::is_none) {
             Some(free) => {
                 worlds[free] = world;
+                classes[free] = MateClasses::default();
                 free as i32
             }
             None => {
                 worlds.push(world);
+                classes.push(MateClasses::default());
                 (worlds.len() - 1) as i32
             }
         }
@@ -402,6 +419,7 @@ impl State {
     pub fn volumes_drop(&mut self, handle: u32) {
         if let Some(slot) = self.volumes.worlds.get_mut(handle as usize) {
             *slot = None;
+            self.volumes.classes[handle as usize] = MateClasses::default();
         }
     }
 
@@ -430,12 +448,34 @@ impl State {
     }
 
     pub fn volumes_body(&mut self, handle: u32, key: u64, volumes: u64, words: usize) -> i32 {
-        let Some(body) = self.words.get(..words).and_then(|w| body_of(w, volumes)) else {
+        let Some((mut body, staged)) = self.words.get(..words).and_then(|w| body_of(w, volumes))
+        else {
             return BAD_STAGING;
         };
-        let Some(world) = self.volume_world(handle) else {
+        let VolumeWorlds {
+            worlds, classes, ..
+        } = &mut self.volumes;
+        let (Some(Some(world)), Some(classes)) = (
+            worlds.get_mut(handle as usize),
+            classes.get_mut(handle as usize),
+        ) else {
             return UNKNOWN_VOLUMES_WORLD;
         };
+        let shapes = self.shapes.all();
+        let faces = staged
+            .iter()
+            .map(|&[_, _, _, _, gender, shape]| (shape, gender));
+        let ids = match classes_of(classes, shapes, faces, &mut self.out) {
+            Ok(ids) => ids,
+            Err(code) => return code,
+        };
+        let Some(connectors) = body_connectors(&staged, &ids) else {
+            return BAD_STAGING;
+        };
+        body.connectors = connectors;
+        if let Some(table) = classes.refresh(shapes) {
+            world.set_classes(table);
+        }
         match world.load_body(key, body) {
             Ok(()) => 0,
             Err(error) => report(&mut self.out, error),
@@ -470,26 +510,6 @@ impl State {
             None => UNKNOWN_VOLUMES_WORLD,
             Some(world) => {
                 world.name_item(item, own);
-                0
-            }
-        }
-    }
-
-    pub fn volumes_classes(
-        &mut self,
-        handle: u32,
-        classes: usize,
-        pairs: usize,
-        ranges: usize,
-    ) -> i32 {
-        let table = match class_table(&self.words, classes, pairs, ranges) {
-            Ok(table) => table,
-            Err(code) => return code,
-        };
-        match self.volume_world(handle) {
-            None => UNKNOWN_VOLUMES_WORLD,
-            Some(world) => {
-                world.set_classes(table);
                 0
             }
         }

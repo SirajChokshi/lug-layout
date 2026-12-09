@@ -1,5 +1,6 @@
+use brick_connect::{FaceSection, ShapeError, SnapShape};
 use brick_layout::units::REACH_SIXTEENTHS;
-use brick_layout::{Axis, ConnectorId, Gender, RecordFace, Section, Shape};
+use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 
 pub const SHAPE_WORDS: usize = 4;
 pub const SECTION_FLOATS: usize = 2;
@@ -51,11 +52,15 @@ pub struct StagedShapes<'a> {
 }
 
 #[derive(Default)]
-pub struct Shapes(Vec<Shape>);
+pub struct Shapes(Vec<SnapShape>);
 
 impl Shapes {
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+
+    pub fn all(&self) -> &[SnapShape] {
+        &self.0
     }
 
     pub fn extend(&mut self, staged: &StagedShapes<'_>) -> Result<(), StagingError> {
@@ -104,7 +109,7 @@ impl Shapes {
     }
 }
 
-fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<Shape>, StagingError> {
+fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<SnapShape>, StagingError> {
     let heads_end = staged
         .shapes
         .checked_mul(SHAPE_WORDS)
@@ -161,12 +166,14 @@ fn read_shapes(staged: &StagedShapes<'_>) -> Result<Vec<Shape>, StagingError> {
             section_at += count as usize;
             let sections = (first..section_at)
                 .map(|at| read_section(at, codes[at], &floats[at * SECTION_FLOATS..]))
-                .collect::<Result<_, _>>()?;
-            Ok(Shape {
-                caps: caps as u8,
-                slide: slide == 1,
-                group,
-                sections,
+                .collect::<Result<Vec<_>, _>>()?;
+            SnapShape::new(caps as u8, slide == 1, group.as_deref(), &sections).map_err(|error| {
+                match error {
+                    ShapeError::NoSections => StagingError::Sections { shape },
+                    ShapeError::Span { section, .. } => StagingError::SectionSize {
+                        section: (first + section) as u32,
+                    },
+                }
             })
         })
         .collect()
@@ -180,7 +187,7 @@ fn group_text(units: &[u32]) -> Option<Box<str>> {
     String::from_utf16(&units).ok().map(Into::into)
 }
 
-fn read_section(at: usize, code: u32, floats: &[f64]) -> Result<Section, StagingError> {
+fn read_section(at: usize, code: u32, floats: &[f64]) -> Result<FaceSection, StagingError> {
     let section = at as u32;
     if code > LAST_SECTION_CODE {
         return Err(StagingError::SectionCode { section });
@@ -189,7 +196,7 @@ fn read_section(at: usize, code: u32, floats: &[f64]) -> Result<Section, Staging
     if !size.is_finite() || !length.is_finite() || length < 0.0 {
         return Err(StagingError::SectionSize { section });
     }
-    Ok(Section {
+    Ok(FaceSection {
         code: code as u8,
         size,
         length,

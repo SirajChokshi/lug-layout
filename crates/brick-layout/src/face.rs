@@ -1,6 +1,8 @@
+use brick_connect::SnapShape;
+
 use crate::axis::Axis;
 use crate::ids::ConnectorId;
-use crate::shapes::{Shape, ShapeId};
+use crate::shapes::ShapeId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Gender {
@@ -37,5 +39,5 @@ pub struct RecordFace {
     pub gender: Gender,
     pub axis: Axis,
     pub origin: [i32; 3],
-    pub shape: Shape,
+    pub shape: SnapShape,
 }

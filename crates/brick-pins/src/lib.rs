@@ -25,7 +25,6 @@ use shaft::{across, dimension, reach};
 pub const PINS: PluginId = PluginId::new("pins");
 pub const FORMAT: u32 = 1;
 pub const DESCRIPTOR: Descriptor = Descriptor::new(PINS, FORMAT);
-pub const UNREADABLE_SHAPE: u32 = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Candidate {
@@ -164,7 +163,7 @@ impl Pins {
         } = &mut *map;
         missing.extend((*mapped..self.snaps.count()).map(|k| Snap(k as u32)));
         *mapped = self.snaps.count();
-        missing.retain(|&snap| match world.shapes.find(self.snaps.shape(snap)) {
+        missing.retain(|&snap| match world.shapes.find(self.snaps.snap(snap)) {
             Some(id) => {
                 local_of.insert(id, snap);
                 false
@@ -239,7 +238,7 @@ impl Pins {
                 other.gender == Gender::Female
                     && other.axis == face.axis.opposite()
                     && other.origin == at
-                    && is_pin_hole(self.snaps.shape(other.snap))
+                    && is_pin_hole(self.snaps.snap(other.snap))
             })
             .map(|other| other.snap)
     }
@@ -400,10 +399,7 @@ impl LayoutPlugin for Pins {
     fn load(&mut self, part: PartKey, record: &[RecordFace]) -> Result<(), PluginRefusal> {
         let mut faces = Vec::with_capacity(record.len());
         for face in record {
-            let snap = self
-                .snaps
-                .intern(&face.shape)
-                .map_err(|_| PluginRefusal(UNREADABLE_SHAPE))?;
+            let snap = self.snaps.intern(&face.shape);
             faces.push(PinFace {
                 connector: face.connector,
                 gender: face.gender,
@@ -416,7 +412,7 @@ impl LayoutPlugin for Pins {
         self.loaded.insert(part);
         let mut own = PartHoles::default();
         for face in &faces {
-            if face.gender == Gender::Female && is_pin_hole(self.snaps.shape(face.snap)) {
+            if face.gender == Gender::Female && is_pin_hole(self.snaps.snap(face.snap)) {
                 self.learn_hole(face.snap);
                 if let Some(other_end) = self.other_end_of(&faces, face) {
                     self.other_ends.insert(face.snap, other_end);
@@ -449,7 +445,7 @@ impl LayoutPlugin for Pins {
             }
             let round = faces
                 .iter()
-                .map(|face| turns_round(self.snaps.shape(face.snap)))
+                .map(|face| turns_round(self.snaps.snap(face.snap)))
                 .collect();
             self.candidates.insert(
                 part,

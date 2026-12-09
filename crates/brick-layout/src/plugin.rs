@@ -96,7 +96,7 @@ mod tests {
     use crate::axis::Axis;
     use crate::face::Gender;
     use crate::ids::ConnectorId;
-    use crate::shapes::{Section, Shape};
+    use brick_connect::{FaceSection, SnapShape, ROUND};
     use brick_plugin::{PluginId, Registry};
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -156,16 +156,17 @@ mod tests {
                 gender: Gender::Female,
                 axis: Axis::PosY,
                 origin: [0; 3],
-                shape: Shape {
-                    caps: 0,
-                    slide: false,
-                    group: None,
-                    sections: Box::new([Section {
-                        code: 0,
+                shape: SnapShape::new(
+                    0,
+                    false,
+                    None,
+                    &[FaceSection {
+                        code: ROUND,
                         size: 6.0,
                         length: 4.0,
-                    }]),
-                },
+                    }],
+                )
+                .unwrap(),
             })
             .collect()
     }

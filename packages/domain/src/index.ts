@@ -537,7 +537,6 @@ export {
   SnapShapes,
 } from "./connect/snap-shapes.ts";
 export { SnapMating } from "./connect/mating.ts";
-export { MateClasses } from "./connect/mate-classes.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,

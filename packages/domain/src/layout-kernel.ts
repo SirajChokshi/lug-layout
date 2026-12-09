@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 16;
+export const LAYOUT_PROTOCOL = 17;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -80,17 +80,17 @@ const SOLVER_POSE_WORDS = 4;
 export const SOLVER_MATE_RUN = { family: 0, rows: 1, stride: 2, words: 3 } as const;
 export const SOLVER_MATE_ROW = {
   connector: 0,
-  partnerClass: 1,
-  provenance: 2,
-  partner: 3,
-  partnerInstance: 4,
-  partnerShape: 5,
+  partnerShape: 1,
+  partnerGender: 2,
+  provenance: 3,
+  partner: 4,
+  partnerInstance: 5,
   offset: 6,
   axis: 7,
   at: 8,
   partnerAt: 11,
 } as const;
-export const SOLVER_STUD_ROW_WORDS = 4;
+export const SOLVER_STUD_ROW_WORDS = 5;
 export const SOLVER_ENGAGED_ROW_WORDS = 14;
 export const SOLVER_STATUS_SHIFT = 8;
 export const SOLVER_SOURCE_MASK = 0xff;
@@ -118,6 +118,8 @@ export const VOLUME_ROW_WORDS = 6;
 export const VOLUME_ROW_FLOATS = 5;
 const SOLVER_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
+const UNKNOWN_SHAPE = -120;
+const BAD_GENDER = -121;
 const POSE_OUT_OF_REACH = -13;
 const MOST_STACKED = 255;
 const FACES_REFUSED = -14;
@@ -232,7 +234,7 @@ export interface LayoutExports {
   readonly brr_layout_envelope_outline: Call;
   readonly brr_layout_envelope_drop: Call;
   readonly brr_layout_solver_new: Call;
-  readonly brr_layout_solver_classes: Call;
+  readonly brr_layout_solver_reach: Call;
   readonly brr_layout_solver_load: Call;
   readonly brr_layout_solver_unload: Call;
   readonly brr_layout_solver_pin: Call;
@@ -265,7 +267,6 @@ export interface LayoutExports {
   readonly brr_layout_volumes_body: Call;
   readonly brr_layout_volumes_body_unload: Call;
   readonly brr_layout_volumes_item: Call;
-  readonly brr_layout_volumes_classes: Call;
   readonly brr_layout_volumes_add: Call;
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
@@ -352,7 +353,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_envelope_outline",
   "brr_layout_envelope_drop",
   "brr_layout_solver_new",
-  "brr_layout_solver_classes",
+  "brr_layout_solver_reach",
   "brr_layout_solver_load",
   "brr_layout_solver_unload",
   "brr_layout_solver_pin",
@@ -385,7 +386,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_body",
   "brr_layout_volumes_body_unload",
   "brr_layout_volumes_item",
-  "brr_layout_volumes_classes",
   "brr_layout_volumes_add",
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
@@ -502,7 +502,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_body: take("brr_layout_volumes_body"),
     brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload"),
     brr_layout_volumes_item: take("brr_layout_volumes_item"),
-    brr_layout_volumes_classes: take("brr_layout_volumes_classes"),
     brr_layout_volumes_add: take("brr_layout_volumes_add"),
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
@@ -519,7 +518,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
     brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
     brr_layout_solver_new: take("brr_layout_solver_new"),
-    brr_layout_solver_classes: take("brr_layout_solver_classes"),
+    brr_layout_solver_reach: take("brr_layout_solver_reach"),
     brr_layout_solver_load: take("brr_layout_solver_load"),
     brr_layout_solver_unload: take("brr_layout_solver_unload"),
     brr_layout_solver_pin: take("brr_layout_solver_pin"),
@@ -573,14 +572,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_solids_cross: take("brr_layout_solids_cross"),
   };
   return exports;
-}
-
-export interface MateClassTables {
-  readonly pairStart: Int32Array;
-  readonly pairClass: Int32Array;
-  readonly pairRangeStart: Int32Array;
-  readonly rangeLow: Int32Array;
-  readonly rangeHigh: Int32Array;
 }
 
 export interface LayoutPluginInfo {
@@ -705,6 +696,7 @@ export interface KernelConnectorColumns {
   readonly count: number;
   readonly origin: Int32Array;
   readonly axis: Int8Array;
+  readonly gender: Uint8Array;
   readonly source: Uint8Array;
   readonly status: Uint8Array;
   readonly instance: Uint32Array;
@@ -975,7 +967,7 @@ export class LayoutKernel {
     throw this.failure(status);
   }
 
-  private mirror(shapes: KernelShapes): void {
+  mirror(shapes: KernelShapes): void {
     if (this.mirrored !== shapes) {
       if (this.mirrored !== null) {
         throw new Error("the layout module already mirrors another table of snap shapes");
@@ -1579,24 +1571,11 @@ export class LayoutKernel {
     return this.solver(this.exports.brr_layout_solver_new(families.length));
   }
 
-  solverClasses(handle: number, tables: MateClassTables): void {
-    this.stageClassTables(tables);
-    this.solver(
-      this.exports.brr_layout_solver_classes(
-        handle,
-        tables.pairStart.length - 1,
-        tables.pairClass.length,
-        tables.rangeLow.length,
-      ),
-    );
+  solverReach(handle: number): number {
+    return this.solver(this.exports.brr_layout_solver_reach(handle));
   }
 
-  solverLoad(
-    handle: number,
-    part: number,
-    model: KernelConnectorColumns,
-    classes: Int32Array,
-  ): void {
+  solverLoad(handle: number, part: number, model: KernelConnectorColumns): void {
     const count = model.count;
     const instances = model.instanceStart.length - 1;
     const at = this.exports.brr_layout_words(count * SOLVER_CONNECTOR_WORDS + instances + 1);
@@ -1607,7 +1586,7 @@ export class LayoutKernel {
       words[w++] = model.origin[i * 3 + 1] ?? 0;
       words[w++] = model.origin[i * 3 + 2] ?? 0;
       words[w++] = model.axis[i] ?? 0;
-      words[w++] = classes[i] ?? 0;
+      words[w++] = model.gender[i] ?? 0;
       words[w++] = model.source[i] ?? 0;
       words[w++] = model.status[i] ?? 0;
       words[w++] = model.instance[i] ?? 0;
@@ -2055,18 +2034,6 @@ export class LayoutKernel {
     this.volumes(this.exports.brr_layout_volumes_item(world, item, name.length));
   }
 
-  volumesClasses(world: number, tables: MateClassTables): void {
-    this.stageClassTables(tables);
-    this.volumes(
-      this.exports.brr_layout_volumes_classes(
-        world,
-        tables.pairStart.length - 1,
-        tables.pairClass.length,
-        tables.rangeLow.length,
-      ),
-    );
-  }
-
   volumesAdd(world: number, owner: number, body: number, pose: KernelPose, item: number): number {
     return this.volumes(
       this.exports.brr_layout_volumes_add(
@@ -2346,6 +2313,10 @@ export class LayoutKernel {
         throw new RangeError(`pose ${a}, ${b} or its height is past the stud lattice's reach`);
       case LATTICE_CLASS_OUT_OF_RANGE:
         throw new RangeError(`connector class ${a} is past the ${b} classes in the stud lattice`);
+      case UNKNOWN_SHAPE:
+        throw new RangeError(`a connector names shape ${a}, but the module mirrors ${b} shapes`);
+      case BAD_GENDER:
+        throw new RangeError(`a connector has gender ${a}`);
       default:
         throw new Error(`the layout module's stud lattice answered ${status}`);
     }
@@ -2436,25 +2407,6 @@ export class LayoutKernel {
       default:
         return this.latticeStatus(status);
     }
-  }
-
-  private stageClassTables(tables: MateClassTables): void {
-    const pairs = tables.pairClass.length;
-    const words = new Uint32Array(
-      tables.pairStart.length + pairs + pairs + 1 + tables.rangeLow.length * 2,
-    );
-    let at = 0;
-    for (const column of [
-      tables.pairStart,
-      tables.pairClass,
-      tables.pairRangeStart.subarray(0, pairs + 1),
-      tables.rangeLow,
-      tables.rangeHigh,
-    ]) {
-      words.set(column, at);
-      at += column.length;
-    }
-    this.stageWords(words);
   }
 
   networkClear(): void {

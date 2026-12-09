@@ -102,25 +102,32 @@ fn face_json(face: &RecordFace) -> Value {
         face.gender.code(),
         face.axis.code(),
         face.origin,
-        face.shape.caps,
-        face.shape.slide,
-        face.shape.group.as_deref().unwrap_or_default(),
+        face.shape.caps(),
+        face.shape.slides(),
+        face.shape.group().unwrap_or_default(),
         face.shape
-            .sections
-            .iter()
+            .sections()
             .map(|section| json!([section.code, section.size, section.length]))
             .collect::<Vec<_>>(),
     ])
 }
 
-fn tier_line(part: &str, origin: &str, package: &str, license: &str, record: &TierRecord) -> Value {
-    json!({
+fn tier_line(
+    part: &str,
+    origin: &str,
+    package: &str,
+    license: &str,
+    record: &TierRecord,
+) -> Result<Value, String> {
+    let faces =
+        record_faces(&record.faces).map_err(|error| format!("{part} {package}: {error}"))?;
+    Ok(json!({
         "part": part,
         "origin": origin,
         "package": package,
         "record": record_json(part, license, record),
-        "faces": record_faces(&record.faces).iter().map(face_json).collect::<Vec<_>>(),
-    })
+        "faces": faces.iter().map(face_json).collect::<Vec<_>>(),
+    }))
 }
 
 fn run(args: &Args) -> Result<usize, String> {
@@ -171,7 +178,7 @@ fn run(args: &Args) -> Result<usize, String> {
             ("connectors", license.as_str(), &records.connectors),
         ] {
             if !record.is_empty() {
-                lines.push(tier_line(part, origin, package, license, record));
+                lines.push(tier_line(part, origin, package, license, record)?);
             }
         }
     }

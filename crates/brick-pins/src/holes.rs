@@ -1,25 +1,27 @@
-use brick_connect::{FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
-use brick_layout::Shape;
+use brick_connect::{SnapShape, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, ROUND};
 
 const COUNTERBORE_SECTIONS: usize = 3;
 
-pub fn is_pin_hole(shape: &Shape) -> bool {
-    let sections = &shape.sections;
-    if !shape.slide || sections.len() < COUNTERBORE_SECTIONS {
+pub fn is_pin_hole(shape: &SnapShape) -> bool {
+    let count = shape.sections().len();
+    if !shape.slides() || count < COUNTERBORE_SECTIONS {
         return false;
     }
-    if sections.iter().any(|section| section.code != ROUND) {
+    if shape.sections().any(|section| section.code != ROUND) {
         return false;
     }
-    let narrowest = sections[1..sections.len() - 1]
-        .iter()
+    let size = |at: usize| shape.sections().nth(at).map_or(0.0, |section| section.size);
+    let narrowest = shape
+        .sections()
+        .skip(1)
+        .take(count - 2)
         .map(|section| section.size)
         .fold(f64::INFINITY, f64::min);
-    narrowest < sections[0].size && narrowest < sections[sections.len() - 1].size
+    narrowest < size(0) && narrowest < size(count - 1)
 }
 
-pub fn turns_round(shape: &Shape) -> bool {
-    shape.sections.iter().all(|section| {
+pub fn turns_round(shape: &SnapShape) -> bool {
+    shape.sections().all(|section| {
         matches!(
             section.code,
             ROUND | FLARE_JOINS_PREVIOUS | FLARE_JOINS_NEXT

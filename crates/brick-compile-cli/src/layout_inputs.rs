@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use brick_connect::{Gender as SnapGender, MatingFace};
+use brick_connect::{Gender as SnapGender, MatingFace, ShapeError, SnapShape};
 use brick_extract::{
     published_faces, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
-use brick_layout::{Axis, ConnectorId, Gender, RecordFace, Section, Shape};
+use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 use brick_ldraw::model::bake_model;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
@@ -141,42 +141,30 @@ pub fn model_faces(
     Ok(faces)
 }
 
-fn record_face(connector: usize, face: &MatingFace) -> Option<RecordFace> {
-    Some(RecordFace {
-        connector: ConnectorId(u32::try_from(connector).ok()?),
-        gender: match face.gender {
-            SnapGender::Male => Gender::Male,
-            SnapGender::Female => Gender::Female,
-        },
-        axis: face.direction.and_then(Axis::from_code)?,
-        origin: face.sixteenths?,
-        shape: Shape {
-            caps: face.caps,
-            slide: face.slide,
-            group: face
-                .group
-                .as_deref()
-                .filter(|group| !group.is_empty())
-                .map(Into::into),
-            sections: face
-                .sections
-                .iter()
-                .map(|section| Section {
-                    code: section.code,
-                    size: section.size,
-                    length: section.length,
-                })
-                .collect(),
-        },
-    })
+fn record_face(connector: usize, face: &MatingFace) -> Option<Result<RecordFace, ShapeError>> {
+    let connector = ConnectorId(u32::try_from(connector).ok()?);
+    let axis = face.direction.and_then(Axis::from_code)?;
+    let origin = face.sixteenths?;
+    let gender = match face.gender {
+        SnapGender::Male => Gender::Male,
+        SnapGender::Female => Gender::Female,
+    };
+    Some(SnapShape::of_face(face).map(|shape| RecordFace {
+        connector,
+        gender,
+        axis,
+        origin,
+        shape,
+    }))
 }
 
-pub fn record_faces(faces: &[MatingFace]) -> Vec<RecordFace> {
+pub fn record_faces(faces: &[MatingFace]) -> Result<Vec<RecordFace>, String> {
     faces
         .iter()
         .enumerate()
         .filter_map(|(connector, face)| record_face(connector, face))
-        .collect()
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -209,6 +197,7 @@ mod tests {
 
     fn connectors(faces: &[MatingFace]) -> Vec<u32> {
         record_faces(faces)
+            .unwrap()
             .iter()
             .map(|face| face.connector.0)
             .collect()
