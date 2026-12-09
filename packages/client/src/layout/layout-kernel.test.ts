@@ -63,6 +63,7 @@ describe("the brick-layout module through its driver", () => {
     const layout = await kernel();
     expect(layout.plugins).toEqual([
       { id: "pins", format: 1 },
+      { id: "roads", format: 1 },
       { id: "track", format: 1 },
     ]);
   });
@@ -152,6 +153,7 @@ describe("the brick-layout module through its driver", () => {
       protocol: LAYOUT_PROTOCOL,
       plugins: [
         { id: "pins", format: 1 },
+        { id: "roads", format: 1 },
         { id: "track", format: 1 },
       ],
     });

@@ -135,6 +135,7 @@ export class LiftVerdicts {
   private steps = new Int32Array(FIRST_LIFT_SLOTS * STEP_WORDS);
   private footprintCount = 0;
   private stepCount = 0;
+  private readonly pose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
   constructor(private readonly worldOf: RoadWorldOf) {}
 
@@ -169,9 +170,13 @@ export class LiftVerdicts {
   judge(held: RoadCellVolumes, x: number, z: number, rot: number): void {
     const verdicts = this.footprintCount * this.stepCount;
     if (this.codes.length < verdicts) this.codes = new Uint8Array(2 * verdicts);
+    const pose = this.pose;
+    pose.x = x;
+    pose.z = z;
+    pose.rot = rot;
     this.worldOf().lift(
       held,
-      { x, z, yPlates: 0, rot },
+      pose,
       this.footprints,
       this.footprintCount,
       this.steps,
