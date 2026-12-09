@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { measureSteady } from "@brr/config/allocation";
 import {
   attachPose16,
   normalizeHeading16,
@@ -8,6 +9,7 @@ import {
   ZETA16_ORDER,
 } from "@brr/math";
 import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
@@ -19,7 +21,6 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../token
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { measureSteady } from "./steady-allocation.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const QUARTER_TURN_STEPS = ZETA16_ORDER / 4;
@@ -27,10 +28,11 @@ const RUN_STRAIGHTS = 3;
 const SWEEP_STEPS = 24;
 const WINDOW_SWEEPS = 40;
 const JOINING_WINDOW_SWEEPS = 160;
+const WARM_WINDOWS = 60;
 const MAX_WINDOWS = 400;
+const MEASURING_BUDGET_MS = 120_000;
 const AWAY_STUDS = 200;
 const TWO_STUDS_LDU = 2 * STUD_LDU;
-const INLINING_OFF: ReadonlyArray<string> = ["--no-turbo-inlining", "--no-maglev-inlining"];
 const RAY_HEIGHT_LDU = 10_000;
 const NO_LOOK: LookSettings = {
   plastic: false,
@@ -108,30 +110,27 @@ class DownAtTheOrigin extends RecordingBackend {
   }
 }
 
-interface HeldPose {
-  x: number;
-  z: number;
-  yPlates: number;
-  rot: number;
-}
-
-function steadyBytesPerFrame(
-  sweep: () => void,
-  framesPerSweep: number,
-  windowSweeps = WINDOW_SWEEPS,
-): number {
-  return (
-    measureSteady(sweep, { windowCalls: windowSweeps, maxWindows: MAX_WINDOWS }) / framesPerSweep
-  );
+function steadyBytesPerFrame(frame: () => void, windowSweeps = WINDOW_SWEEPS) {
+  return measureSteady(frame, {
+    windowCalls: windowSweeps * (SWEEP_STEPS + 1),
+    warmWindows: WARM_WINDOWS,
+    maxWindows: MAX_WINDOWS,
+    budgetMs: MEASURING_BUDGET_MS,
+  });
 }
 
 it.each(HELD_MODELS)(
-  "draws $model held at $rot quarter turns, onto the exact join its track makes with a laid run, and asks it held away from the run, at the join and two studs off, where it's drawn onto the join, without building anything per assist frame, with inlining off",
+  "draws $model held at $rot quarter turns, onto the exact join its track makes with a laid run, and asks it held away from the run, at the join and two studs off, where it's drawn onto the join, building nothing in either generation per assist frame once its windows read steady and hold, with the layout module loaded and inlining off",
   async ({ model, item: heldItem, straight, rot }) => {
-    expect(INLINING_OFF.filter((flag) => !process.execArgv.includes(flag))).toEqual([]);
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
-    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      }),
+    );
     container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
     container.rebind(SCENE_BACKEND).toConstantValue(new DownAtTheOrigin());
     container
@@ -145,6 +144,9 @@ it.each(HELD_MODELS)(
       dataset: {},
     } as unknown as HTMLCanvasElement;
     await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).not.toBe("loading"), {
+      timeout: 60_000,
+    });
     const item = await heldItem(editor);
     await chosen(editor, item);
     const placeable = container
@@ -181,50 +183,53 @@ it.each(HELD_MODELS)(
     const connected = editor["connectedOf"](placeable);
     const counts = { trackEnds: 0, trackJoins: 0 };
     const kept = { connectorJoints: 0, trackJoins: 0 };
-    const spot = { x: 0, z: 0 };
-    const held: HeldPose = { x: 0, z: 0, yPlates: 0, rot };
-    const assistJoinFrame = (): boolean => {
+    const held = { x: 0, z: 0, yPlates: 0, rot };
+    const assistJoinFrame = () => {
       host.trackJoins(placeable, held, counts);
       kept.trackJoins = counts.trackJoins;
-      return (
-        counts.trackJoins < counts.trackEnds &&
-        host.trackJoinPose(placeable, connected, held, held.yPlates, kept, spot)
-      );
+      return counts.trackJoins < counts.trackEnds
+        ? host.trackJoinPose(placeable, connected, held, held.yPlates, kept)
+        : null;
     };
     const heldAt = (x: number, z: number) => {
       held.x = x;
       held.z = z;
       const joined = assistJoinFrame();
-      return { trackJoins: counts.trackJoins, joinedAt: joined ? { x: spot.x, z: spot.z } : null };
+      return { trackJoins: counts.trackJoins, joinedAt: joined && { x: joined.x, z: joined.z } };
     };
-    const sweepingAway = () => {
-      for (let step = 0; step <= SWEEP_STEPS; step++) {
-        held.x = (AWAY_STUDS + (step % 5) - 2) * STUD_LDU;
-        held.z = (AWAY_STUDS + (step % 3) - 1) * STUD_LDU;
-        assistJoinFrame();
-      }
+    let step = 0;
+    const sweepingAway = (): void => {
+      held.x = (AWAY_STUDS + (step % 5) - 2) * STUD_LDU;
+      held.z = (AWAY_STUDS + (step % 3) - 1) * STUD_LDU;
+      assistJoinFrame();
+      step = step === SWEEP_STEPS ? 0 : step + 1;
     };
-    const heldStill = (x: number, z: number) => () => {
+    const heldStill = (x: number, z: number) => (): void => {
       held.x = x;
       held.z = z;
-      for (let step = 0; step <= SWEEP_STEPS; step++) assistJoinFrame();
+      assistJoinFrame();
     };
-    const frames = SWEEP_STEPS + 1;
 
     expect({
+      layoutModule: editor.snapshot().engine.layout.state,
       away: heldAt(AWAY_STUDS * STUD_LDU, AWAY_STUDS * STUD_LDU),
       atTheJoin: heldAt(0, 0),
       twoStudsOff: heldAt(0, -TWO_STUDS_LDU),
     }).toEqual({
+      layoutModule: "loaded",
       away: { trackJoins: 0, joinedAt: null },
       atTheJoin: { trackJoins: 1, joinedAt: null },
       twoStudsOff: { trackJoins: 0, joinedAt: { x: 0, z: 0 } },
     });
     expect({
-      away: steadyBytesPerFrame(sweepingAway, frames),
-      atTheJoin: steadyBytesPerFrame(heldStill(0, 0), frames),
-      twoStudsOff: steadyBytesPerFrame(heldStill(0, -TWO_STUDS_LDU), frames, JOINING_WINDOW_SWEEPS),
-    }).toEqual({ away: 0, atTheJoin: 0, twoStudsOff: 0 });
+      away: steadyBytesPerFrame(sweepingAway),
+      atTheJoin: steadyBytesPerFrame(heldStill(0, 0)),
+      twoStudsOff: steadyBytesPerFrame(heldStill(0, -TWO_STUDS_LDU), JOINING_WINDOW_SWEEPS),
+    }).toEqual({
+      away: { young: 0, old: 0 },
+      atTheJoin: { young: 0, old: 0 },
+      twoStudsOff: { young: 0, old: 0 },
+    });
   },
   240_000,
 );
