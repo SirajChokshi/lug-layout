@@ -137,6 +137,7 @@ import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
@@ -486,7 +487,6 @@ import {
   type QueryFrameOutcome,
   type TrackJoinCount,
 } from "../placement/placement-query.ts";
-import { HeldEndJoins } from "./held-end-joins.ts";
 import { BetweenFrames } from "./between-frames.ts";
 import { LiftCover } from "./lift-cover.ts";
 import {
@@ -3840,7 +3840,6 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
-  private readonly heldEndJoins = new HeldEndJoins();
   private matedFor: ReadonlyArray<ModelMember> | null = null;
   private matedGroup: GroupPlacement | null = null;
   private matedOffsets: Int32Array = NO_OFFSETS;
@@ -9659,8 +9658,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing || !carried || carried.openEnds.length === 0) return;
     if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return;
     out.trackEnds = carried.openEnds.length;
-    this.heldEndJoins.prepare(carried, latticeFrameHeading(pose.rot), drawing);
-    out.trackJoins = this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
+    const kernel = this.connectorSnap.synced(drawing, this.carriedConnectorsOf(carried));
+    out.trackJoins = kernel
+      ? kernel.snapJoins(
+          pose.x * SIXTEENTHS_PER_LDU,
+          pose.z * SIXTEENTHS_PER_LDU,
+          pose.yPlates * PLATE_SIXTEENTHS,
+          latticeFrameHeading(pose.rot),
+        )
+      : 0;
   }
 
   private trackPlacementReason(
