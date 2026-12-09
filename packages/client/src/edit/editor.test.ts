@@ -239,8 +239,8 @@ import {
   PALETTE_SEARCH,
   PLACEABLE_CATALOG,
   TRACK_PIERS,
-  TRACK_NETWORK,
   TRACK_WORLD,
+  TRACK_NETWORK,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
   LAYOUT_KERNEL_LOADER,
@@ -27692,6 +27692,46 @@ it("places a user's crane yard, whose own 6-wide track carries a wagon, as track
     undo: null,
     undoDepth: 0,
   });
+}, 120_000);
+
+it("makes each of a user's crane yard's own track pieces a whole member of the one track network, its internal joint joined and only its outer ends open, as the track tool reads them", async () => {
+  const captured: { network: TrackNetworkIndex | null } = { network: null };
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    captured.network = bound.get(TRACK_NETWORK);
+  });
+  const file = await importUserFile(
+    editor,
+    "my-wagon-in-a-crane-yard.ldr",
+    new Uint8Array(await readFile(MY_CRANE_YARD)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const index = captured.network;
+  if (!index) throw new Error("the editor has no track network");
+  const open = index.openEnds();
+  const owner = open[0]?.owner ?? -1;
+  const pieces = index.memberCount;
+  const partnered = Array.from(
+    { length: pieces },
+    (_, piece) => [0, 1].filter((end) => index.partner(owner, piece, end) !== null).length,
+  ).reduce((sum, ends) => sum + ends, 0);
+
+  expect({
+    owners: new Set(open.map((end) => end.owner)).size,
+    open: open.length,
+    toolOpen: editor.dump().trackEnds.length,
+    joins: index.joins(),
+    partnered,
+  }).toEqual({
+    owners: 1,
+    open: editor.dump().trackEnds.length,
+    toolOpen: 2,
+    joins: pieces - 1,
+    partnered: 2 * (pieces - 1),
+  });
+  expect(pieces).toBeGreaterThan(1);
 }, 120_000);
 
 it("pastes and drags a copy of a user's crane yard, whose own track ends 2 studs and 1 stud off a laid 9V run's open end, onto that end in magnetic placement, joining it exactly, and leaves it at the cursor in precise placement", async () => {
