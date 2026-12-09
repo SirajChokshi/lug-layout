@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { CANDIDATE_JOINS, CANDIDATE_WORDS } from "@brr/domain";
 import { measureSteady } from "@brr/config/allocation";
 import {
   attachPose16,
@@ -14,10 +15,17 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { writeCandidateLatticePose } from "../connect/connector-snap.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
+import {
+  CONNECTOR_SNAP,
+  EDITOR,
+  MODEL_IMPORTER,
+  PLACEABLE_CATALOG,
+  TRACK_WORLD,
+} from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -226,17 +234,35 @@ it.each(HELD_MODELS)(
       held.z = z;
       assistJoinFrame();
     };
+    const snap = container.get(CONNECTOR_SNAP);
+    const snapCandidateJoinsAtTheJoin = (): number | null => {
+      const aimed = vi.spyOn(snap, "aim");
+      heldAt(0, -TWO_STUDS_LDU);
+      const found = aimed.mock.results.at(-1)?.value ?? 0;
+      aimed.mockRestore();
+      const words = snap.candidates();
+      const spot = { x: 0, z: 0, yPlates: 0, rot: 0 };
+      for (let i = 0; i < found; i++) {
+        if (!writeCandidateLatticePose(words, i, spot)) continue;
+        if (spot.x === 0 && spot.z === 0 && spot.yPlates === 0 && spot.rot === rot) {
+          return words[i * CANDIDATE_WORDS + CANDIDATE_JOINS] ?? null;
+        }
+      }
+      return null;
+    };
 
     expect({
       layoutModule: editor.snapshot().engine.layout.state,
       away: heldAt(AWAY_STUDS * STUD_LDU, AWAY_STUDS * STUD_LDU),
       atTheJoin: heldAt(0, 0),
       twoStudsOff: heldAt(0, -TWO_STUDS_LDU),
+      snapCandidateJoinsAtTheJoin: snapCandidateJoinsAtTheJoin(),
     }).toEqual({
       layoutModule: "loaded",
       away: { trackJoins: 0, joinedAt: null },
       atTheJoin: { trackJoins: crowded ? 0 : 1, joinedAt: null },
       twoStudsOff: { trackJoins: 0, joinedAt: crowded ? null : { x: 0, z: 0 } },
+      snapCandidateJoinsAtTheJoin: crowded ? 0 : 1,
     });
     expect({
       away: steadyBytesPerFrame(sweepingAway),
