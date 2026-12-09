@@ -160,7 +160,14 @@ export {
 export { pierCourses } from "./track/pier-courses.ts";
 export { rampRises, reachablePlates, runHeights, type RunHeights } from "./track/ramp-heights.ts";
 export { TrackLayout, type TrackEndRef, type TrackPieceSpec } from "./track/track-layout.ts";
-export { NO_EDGE, NO_END, NO_SWITCH, TrackGraph } from "./track/track-graph.ts";
+export {
+  NO_EDGE,
+  NO_END,
+  NO_SWITCH,
+  TrackGraph,
+  type GraphMember,
+  type GraphMembers,
+} from "./track/track-graph.ts";
 export { trackRuns } from "./track/track-runs.ts";
 export {
   endYPlatesOf,

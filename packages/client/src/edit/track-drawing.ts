@@ -144,6 +144,8 @@ import {
   ObstacleSkips,
   type NetworkMember,
   type ClearedBlock,
+  type GraphMembers,
+  type TrackNetworkIndex,
 } from "@brr/domain";
 import {
   CHUNK_LDU,
@@ -974,6 +976,14 @@ export interface TrackOwner {
   readonly box: WorldBox;
 }
 
+export interface WorldTrackNetwork {
+  readonly network: Pick<TrackNetworkIndex, "partner" | "pointHolders">;
+  syncLaid(members: ReadonlyArray<NetworkMember>): void;
+  carrierOwner(carrier: number): number | undefined;
+}
+
+const NOT_IN_COMBINED = -1;
+
 export interface TrackCarrier {
   readonly model: TrackOwner;
   readonly held: number;
@@ -1523,6 +1533,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private held: ReadonlyArray<FramedTrackPiece> = [];
   private carriers: ReadonlyArray<TrackCarrier> = [];
   private heldCarrier = new Int32Array(0);
+  private world: WorldTrackNetwork | null = null;
   private carrierSkips: Array<SmartSkip | undefined> = [];
   private combined: TrackLayout;
   private readonly placements = new TrackPlacements();
@@ -6413,6 +6424,53 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return false;
   }
 
+  useWorldNetwork(world: WorldTrackNetwork): void {
+    this.world = world;
+    this.recomputeEnds();
+  }
+
+  private graphOf(ends: ReadonlyArray<PieceEnds>): TrackGraph {
+    const world = this.world;
+    const members = world ? this.worldMembers(world) : null;
+    if (!world || !members) return TrackGraph.fromEnds(this.combined, ends);
+    world.syncLaid(this.laidMembers());
+    return TrackGraph.fromNetwork(this.combined, ends, members);
+  }
+
+  private worldMembers(world: WorldTrackNetwork): GraphMembers | null {
+    const laid = this.layout.count;
+    const carriers = this.carriers;
+    const owners = new Float64Array(carriers.length);
+    const firstHeld = new Int32Array(carriers.length);
+    const carrierOf = new Map<number, number>();
+    let next = 0;
+    for (let c = 0; c < carriers.length; c++) {
+      firstHeld[c] = next;
+      const held = carriers[c]?.held ?? 0;
+      next += held;
+      if (held === 0) continue;
+      const owner = world.carrierOwner(c);
+      if (owner === undefined) return null;
+      owners[c] = owner;
+      carrierOf.set(owner, c);
+    }
+    const heldCarrier = this.heldCarrier;
+    return {
+      network: world.network,
+      member: (placement) => {
+        if (placement < laid) return { owner: LAID_TRACK_OWNER, piece: placement };
+        const c = heldCarrier[placement - laid] ?? 0;
+        return { owner: owners[c] ?? 0, piece: placement - laid - (firstHeld[c] ?? 0) };
+      },
+      placementOf: (owner, piece) => {
+        if (owner === LAID_TRACK_OWNER) return piece < laid ? piece : NOT_IN_COMBINED;
+        const c = carrierOf.get(owner);
+        if (c === undefined || piece >= (carriers[c]?.held ?? 0)) return NOT_IN_COMBINED;
+        return laid + (firstHeld[c] ?? 0) + piece;
+      },
+    };
+  }
+
   private combine(): TrackLayout {
     if (this.held.length === 0) return this.layout;
     const combined = new TrackLayout(this.pieceSpecs);
@@ -6442,7 +6500,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const ends = Array.from({ length: this.combined.count }, (_, p) =>
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
-    this.graph = TrackGraph.fromEnds(this.combined, ends);
+    this.graph = this.graphOf(ends);
     if (this.smartOn) prepareInsertions(this.graph, this.combined);
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);

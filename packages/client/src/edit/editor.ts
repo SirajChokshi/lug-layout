@@ -4102,6 +4102,10 @@ export class Editor implements IEditor, IEditedWorld {
     private readonly roster: Pick<IContributorRoster, "contributor">,
   ) {
     this.frameSnap = new FrameSnap(mating);
+    this.trackWorld.setTrackOwners(
+      (model) => this.searchIds.get(model.id),
+      () => this.search.settleWithdrawn(),
+    );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);

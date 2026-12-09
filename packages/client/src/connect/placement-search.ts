@@ -204,6 +204,7 @@ export interface IPlacementSearch {
   bridgesChanged(): void;
   strandedByRemoval(placements: ReadonlySet<number>, restsOnTable: RestsOnTable): Stranding;
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
+  settleWithdrawn(): void;
   pinModels(models: ReadonlySet<ModelConnectors>): void;
   check(
     model: ModelConnectors,
@@ -1552,6 +1553,10 @@ export class PlacementSearch implements IPlacementSearch {
       this.strandedResults[placement] = result;
     }
     return result;
+  }
+
+  settleWithdrawn(): void {
+    if (this.withheld.size === 0) this.solver.reinsertWithdrawn();
   }
 
   pinModels(models: ReadonlySet<ModelConnectors>): void {
