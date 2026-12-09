@@ -13,6 +13,7 @@ use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::model::{AuthoredColumns, RationalText};
 use brick_math::affine::Vec3;
+use brick_outcome::Reason;
 use brick_solid::cover::{CellsCause, ModelCover};
 use brick_solid::lattice::ModelLattice;
 use brick_solid::seat::{RefusedSeat, StudIntrusion};
@@ -149,7 +150,11 @@ pub enum Reply {
     },
     #[cfg(feature = "studio")]
     #[serde(rename = "rejected")]
-    StudioRejected { kind: &'static str, message: String },
+    StudioRejected {
+        kind: &'static str,
+        message: String,
+        reason: Reason,
+    },
     #[serde(rename = "read")]
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
@@ -174,6 +179,8 @@ pub enum Reply {
         lattice: Option<Lattice>,
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lattice_reason: Option<Reason>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
@@ -197,7 +204,20 @@ pub enum Reply {
     #[serde(rename = "geometry")]
     TrackGeometry { result: serde_json::Value },
     #[serde(rename = "error")]
-    Error { message: String },
+    Error {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+    },
+}
+
+impl Reply {
+    pub fn error(message: String) -> Reply {
+        Reply::Error {
+            message,
+            reason: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -559,11 +579,15 @@ impl From<StudioError> for Reply {
     fn from(error: StudioError) -> Self {
         Reply::StudioRejected {
             kind: match error {
+                StudioError::Empty => "empty",
+                StudioError::Incomplete => "incomplete",
+                StudioError::LdrawText => "ldrawText",
                 StudioError::NotZip(_) => "notZip",
                 StudioError::Encrypted => "encrypted",
                 StudioError::NoModel { .. } => "noModel",
             },
             message: error.to_string(),
+            reason: error.reason(),
         }
     }
 }

@@ -28,7 +28,9 @@ dependencies = [
  "brick-extract",
  "brick-ldraw",
  "brick-math",
+ "brick-outcome",
  "brick-solid",
+ "brick-studio",
  "miniz_oxide",
  "num-bigint",
  "quick-xml",
@@ -64,6 +66,7 @@ dependencies = [
  "brick-extract",
  "brick-ldraw",
  "brick-math",
+ "brick-outcome",
  "brick-solid",
  "brick-studio",
  "brick-tablegen",
@@ -193,6 +196,8 @@ name = "brick-studio"
 version = "0.1.0"
 dependencies = [
  "brick-ldraw",
+ "brick-outcome",
+ "brick-plugin",
  "miniz_oxide",
  "serde_json",
 ]
