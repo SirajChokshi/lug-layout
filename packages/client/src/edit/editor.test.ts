@@ -4279,7 +4279,8 @@ describe("groups", () => {
     input.pointerDown(touchFinger(SECOND_TOUCH, 680));
     backend.aim(3000, 3000);
     const before = camera.savedView();
-    if (input.pointerMove(touchFinger(SECOND_TOUCH, 740))) input.decideTwoFingers();
+    input.pointerMove(touchFinger(SECOND_TOUCH, 720));
+    input.pointerMove(touchFinger(SECOND_TOUCH, 740));
     const after = camera.savedView();
     input.pointerUp(touchFinger(SECOND_TOUCH, 740), false);
     input.pointerUp(touchFinger(FIRST_TOUCH, 600), false);
