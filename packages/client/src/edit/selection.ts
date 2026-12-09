@@ -3,7 +3,6 @@ import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { latticeCentre, unionBox, type LatticePoint } from "./group-transform.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
-import { placeableSize } from "./placeable.ts";
 import { turnedSize, type ItemSize } from "./size-labels.ts";
 import type { Lever } from "./track-pieces.ts";
 
@@ -90,11 +89,11 @@ function selectionSize(
   picked: ReadonlyArray<SelectionMember>,
   members: ReadonlyArray<SelectionItemView>,
   box: WorldBox,
+  views: SelectionViews,
 ): ItemSize {
   const [only, second] = picked;
   if (only?.kind === "model" && second === undefined) {
-    const size = placeableSize(only.model.placeable);
-    return turnedSize(size, only.model.handle.rot);
+    return turnedSize(views.modelSize(only.model), only.model.handle.rot);
   }
   const [view] = members;
   if (view?.kind === "track" && members.length === 1 && view.size.kind !== "none") {
@@ -155,6 +154,7 @@ export interface SelectionViews {
   train(train: ConsistHandle): TrainSelectionView | null;
   vehicle(train: ConsistHandle, member: number): VehicleSelectionView | null;
   grouping(members: ReadonlyArray<SelectionMember>): SelectionGrouping;
+  modelSize(model: PlacedModel): ItemSize;
   labels(
     members: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
@@ -412,7 +412,7 @@ export class Selection {
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
       labels: views.labels(this.picked, grouping),
-      size: selectionSize(this.picked, members, box),
+      size: selectionSize(this.picked, members, box, views),
     };
   }
 

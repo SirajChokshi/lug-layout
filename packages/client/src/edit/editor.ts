@@ -474,7 +474,7 @@ import {
   type ImportedReferences,
   type OffLatticePart,
 } from "./off-lattice-parts.ts";
-import { placeableSize, restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
+import { restPlaneLdu, type Placeable, type RestTie } from "./placeable.ts";
 import {
   PlacementQuery,
   type Connected,
@@ -3577,6 +3577,7 @@ export class Editor implements IEditor, IEditedWorld {
     train: (train) => this.trainView(train),
     vehicle: (train, member) => this.vehicleView(train, member),
     grouping: (members) => this.grouping.summary(members),
+    modelSize: (model) => this.catalog.placeableSize(model.placeable),
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
@@ -4375,7 +4376,7 @@ export class Editor implements IEditor, IEditedWorld {
           "ghost",
           "ghost",
           posedBox(active.box, x, z, yPlates * PLATE_LDU, state.ghostRot),
-          turnedSize(placeableSize(active), state.ghostRot),
+          turnedSize(this.catalog.placeableSize(active), state.ghostRot),
         ),
       );
     }

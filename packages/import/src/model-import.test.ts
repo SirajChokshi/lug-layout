@@ -146,7 +146,6 @@ interface BundledModel {
     readonly aabb: { readonly min: ReadonlyArray<number>; readonly max: ReadonlyArray<number> };
     readonly framed?: true;
     readonly seatOffset?: readonly [number, number];
-    readonly baseStuds?: readonly [number, number];
   } | null;
   readonly cover: {
     readonly studs: number;
@@ -169,6 +168,7 @@ interface BundledModel {
         readonly instance: ReadonlyArray<number>;
         readonly boxes: ReadonlyArray<number>;
       };
+      readonly fieldStuds: readonly [number, number] | null;
     } | null;
   };
 }
@@ -2282,7 +2282,6 @@ it(
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
       seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
-      baseStuds: bundled.lattice?.baseStuds ?? null,
     });
   },
   BAKE_TIMEOUT_MS,
@@ -2363,7 +2362,6 @@ it.each([0, 2])(
       aabbMax: bundled.lattice?.aabb.max,
       framed: bundled.lattice?.framed === true,
       seatOffset: bundled.lattice?.seatOffset ?? [0, 0],
-      baseStuds: bundled.lattice?.baseStuds ?? null,
     });
     expect(bake?.studCover.studs).toBe(bundled.cover.studs);
     expect(bake?.studCover.covered).toBe(bundled.cover.coveredStuds);
@@ -2384,6 +2382,7 @@ it.each([0, 2])(
           instance: [...bake.cells.footing.instance],
           cell: [...bake.cells.footing.cell],
         },
+        fieldStuds: bake.cells.fieldStuds,
       },
     ).toEqual(columns);
     expect(bake?.cells?.partCells).toEqual(

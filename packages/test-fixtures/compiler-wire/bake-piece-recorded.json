@@ -14,7 +14,12 @@
       "visibleBits": [732,4]
     },
     "cover": {
-      "cells": {"bottomY":-0.030000000000001137,"origin":[-37.0,-20.0],"size":[5,3]},
+      "cells": {
+        "bottomY": -0.030000000000001137,
+        "fieldStuds": [4,2],
+        "origin": [-37.0,-20.0],
+        "size": [5,3]
+      },
       "coveredStuds": 0,
       "keptOpenBelow": 0,
       "studs": 8
@@ -22,7 +27,6 @@
     "instances": 1,
     "lattice": {
       "aabb": {"max":[59.91,24.0,23.135],"min":[-20.090000000000003,0.0,-16.865000000000002]},
-      "baseStuds": [4,2],
       "phase": [13,10],
       "phaseLayerAgreeing": 8,
       "phaseLayerStuds": 8,

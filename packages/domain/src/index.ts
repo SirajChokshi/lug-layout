@@ -377,13 +377,7 @@ export {
   TrackIssueRows,
   planPointText,
 } from "./plan/track-issue-rows.ts";
-export {
-  drawingKit,
-  pieceStraightStuds,
-  pieceTurnSteps,
-  type DrawingKit,
-  type TurnSign,
-} from "./track/drawing-kit.ts";
+export { drawingKit, type DrawingKit, type TurnSign } from "./track/drawing-kit.ts";
 export {
   advance,
   continuingExit,

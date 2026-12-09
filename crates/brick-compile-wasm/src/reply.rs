@@ -487,8 +487,6 @@ pub struct Lattice {
     framed: bool,
     #[serde(skip_serializing_if = "unmoved")]
     seat_offset: [f64; 2],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base_studs: Option<[u32; 2]>,
 }
 
 fn unmoved(offset: &[f64; 2]) -> bool {
@@ -508,7 +506,6 @@ impl From<&ModelLattice> for Lattice {
             },
             framed: lattice.framed,
             seat_offset: lattice.seat_offset,
-            base_studs: lattice.base_studs,
         }
     }
 }
@@ -519,6 +516,7 @@ pub struct Cells {
     origin: [f64; 2],
     size: [usize; 2],
     bottom_y: f64,
+    field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Serialize)]
@@ -540,6 +538,7 @@ impl From<&ModelCover> for Cover {
                 origin: cells.origin,
                 size: [cells.width, cells.depth],
                 bottom_y: cells.bottom_y,
+                field_studs: cells.field_studs,
             }),
         }
     }

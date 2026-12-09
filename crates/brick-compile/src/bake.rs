@@ -687,6 +687,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 phase: lattice.phase,
                 layer_y: lattice.phase_layer_y,
                 framed: lattice.framed,
+                base_studs: lattice.base_studs,
             }),
             underside,
             shard,

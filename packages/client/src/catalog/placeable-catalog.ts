@@ -83,8 +83,6 @@ import {
   modelPlaceable,
   partOfItem,
   partPlaceable,
-  baseStudsOf,
-  placeableSize,
   type Placeable,
   type PlacementModel,
 } from "../edit/placeable.ts";
@@ -279,6 +277,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
   vehicleIssue(placeable: Placeable): string | null;
+  placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
@@ -504,9 +503,13 @@ function entrySize({ lattice, cover }: BundleModelEntry): ItemSize {
   const { min, max } = lattice.aabb;
   return {
     kind: "field",
-    studs: baseStudsOf(lattice.baseStuds ?? null, cover.cells?.footingStuds ?? null),
+    studs: cover.cells?.fieldStuds ?? null,
     reachLdu: [max[0] - min[0], max[2] - min[2]],
   };
+}
+
+function fieldSize(studs: StudPair | null, { box }: Pick<Placeable, "box">): ItemSize {
+  return { kind: "field", studs, reachLdu: [box.max[0] - box.min[0], box.max[2] - box.min[2]] };
 }
 
 export function baseOrReach(size: ItemSize): StudPair {
@@ -518,6 +521,7 @@ export function baseOrReach(size: ItemSize): StudPair {
 
 function catalogItem(
   placeable: Placeable,
+  size: ItemSize,
   colors: ReadonlyArray<BundleColor>,
   thumbnails: ReadonlyMap<string, string>,
   part: PartShapeAsset | undefined,
@@ -525,7 +529,6 @@ function catalogItem(
   const colored = placeable.kind === "baseplate" || placeable.kind === "road-plate";
   const produced = part?.producedColors;
   const ldrawNumber = placeable.group.replace(/^ldraw:/u, "");
-  const size = placeableSize(placeable);
   const [studsWide, studsDeep] = baseOrReach(size);
   return {
     id: placeable.id,
@@ -556,6 +559,7 @@ function catalogItem(
 
 function placeableSlot(
   placeable: Placeable,
+  size: ItemSize,
   colors: ReadonlyArray<BundleColor>,
   thumbnails: ReadonlyMap<string, string>,
   part: PartShapeAsset | undefined,
@@ -564,7 +568,7 @@ function placeableSlot(
     id: placeable.id,
     group: placeable.group,
     worldColor: placeable.worldColor,
-    view: catalogItem(placeable, colors, thumbnails, part),
+    view: catalogItem(placeable, size, colors, thumbnails, part),
     model: null,
     credit: placeable.credit,
   };
@@ -660,6 +664,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private readonly playModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
+  private readonly sizes = new WeakMap<Placeable, ItemSize>();
   private readonly bakes = new Map<string, BakedStructure>();
   private readonly assemblies = new WeakMap<Placeable, ModelAssembly>();
   private readonly importSources = new Map<string, LibraryImport>();
@@ -766,11 +771,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
         ),
       );
     });
-    const slots: CatalogSlot[] = placeables.flatMap((placeable) =>
-      placeable
-        ? [placeableSlot(placeable, index.colors, thumbnails, shapeOf(placeable.group))]
-        : [],
-    );
+    const slots: CatalogSlot[] = placeables.flatMap((placeable) => {
+      if (!placeable) return [];
+      const part = shapeOf(placeable.group);
+      const size = fieldSize(part.cells?.fieldStuds ?? null, placeable);
+      return [placeableSlot(placeable, size, index.colors, thumbnails, part)];
+    });
     const skipped: SkippedModel[] = [];
     const trains: number[] = [];
     const shelfOf = bundleShelving(index.models);
@@ -1377,7 +1383,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.bakes.set(placeable.id, remapped);
     this.importPartsById.set(placeable.id, null);
     this.placeablesByRefId.push(placeable);
-    const plain = placeableSlot(placeable, this.bundleColors, new Map(), undefined);
+    const plain = placeableSlot(
+      placeable,
+      this.placeableSize(placeable),
+      this.bundleColors,
+      new Map(),
+      undefined,
+    );
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
@@ -1556,6 +1568,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   playModel(placeable: Placeable): PlayModel | null {
     return this.playModels.get(placeable.id) ?? null;
+  }
+
+  placeableSize(placeable: Placeable): ItemSize {
+    const known = this.sizes.get(placeable);
+    if (known !== undefined) return known;
+    const palette = this.palette;
+    const cells =
+      this.bakes.get(placeable.id)?.cells ??
+      palette?.parts[palette.indexOf(placeable.group)]?.cells ??
+      null;
+    const size = fieldSize(cells?.fieldStuds ?? null, placeable);
+    this.sizes.set(placeable, size);
+    return size;
   }
 
   vehicleIssue(placeable: Placeable): string | null {
@@ -1769,7 +1794,13 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const refId = this.placeablesByRefId.length;
     this.placeablesByRefId.push(placeable);
     this.slots.push({
-      ...placeableSlot(placeable, this.bundleColors, new Map(), undefined),
+      ...placeableSlot(
+        placeable,
+        this.placeableSize(placeable),
+        this.bundleColors,
+        new Map(),
+        undefined,
+      ),
       worldColor: whole.worldColor,
     });
     return { kind: "piece", refId, placeable };

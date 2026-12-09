@@ -186,6 +186,7 @@ fn cover_json(cover: &ModelCover) -> Value {
                 "instance": cells.part_cells.instance,
                 "boxes": cells.part_cells.boxes,
             },
+            "fieldStuds": cells.field_studs,
         })
     });
     json!({
@@ -241,7 +242,7 @@ fn cover_summary(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
             "footprintCells": cells.footprint.len(),
-            "footingStuds": cells.footing_studs(),
+            "fieldStuds": cells.field_studs,
             "flatCells": cells.flat.len(),
             "restY": cells.bottom_y,
             "size": [cells.width, cells.depth],
@@ -1136,9 +1137,6 @@ fn run(args: &Args) -> Result<(), String> {
                 }
                 if lattice.seat_offset != [0.0, 0.0] {
                     value["seatOffset"] = json!(lattice.seat_offset);
-                }
-                if let Some(base) = lattice.base_studs {
-                    value["baseStuds"] = json!(base);
                 }
                 value
             }
