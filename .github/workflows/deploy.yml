@@ -338,8 +338,8 @@ jobs:
 
   app:
     name: Build the app pinned to this commit's bundle, gate it, deploy it to Production and check Production
-    needs: [status, publish, library-bake-publish, library-connectors-publish]
-    if: ${{ !cancelled() && needs.status.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-bake-publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-connectors-publish.result) }}
+    needs: [status, publish, library-bake-status, library-bake-publish, library-connectors-status, library-connectors-publish]
+    if: ${{ !cancelled() && needs.status.result == 'success' && needs.library-bake-status.result == 'success' && needs.library-connectors-status.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-bake-publish.result) && contains(fromJSON('["success","skipped"]'), needs.library-connectors-publish.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: production
