@@ -19449,6 +19449,57 @@ it.each([
   120_000,
 );
 
+const MY_CAPPED_BRICK = moduleFile("my-capped-brick.ldr", [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 15 0 -32 0 1 0 0 0 1 0 0 0 1 3020.dat",
+]);
+const MY_TRACK_CONTAINER_AT = [320, 320] as const;
+const OVER_ITS_TRACK_END = [40, 320] as const;
+const CABOOSE_ON_ITS_TRACK = [420, 320] as const;
+
+it("my own capped brick held over the end of my own track-container module's track replaces the module while its track is empty, and isn't offered it once a caboose stands on that track, as deleting the module would leave the train off the rails", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) =>
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER))),
+  );
+  const held = await importUserFile(editor, "my-capped-brick.ldr", MY_CAPPED_BRICK);
+  const carrying = await importUserFile(
+    editor,
+    "my-track-container-module.ldr",
+    MY_TRACK_CONTAINER_MODULE,
+  );
+  await loadCatalogItem(catalog, CABOOSE);
+  const place = placer(editor, backend);
+  await place(carrying, ...MY_TRACK_CONTAINER_AT);
+  editor.setPlacementMode("precise");
+  const heldOverTheTrackEnd = async () => {
+    await chosen(editor, held);
+    backend.aim(...OVER_ITS_TRACK_END);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    const hover = editor.snapshot().hover;
+    return {
+      lifts: hover?.placement?.lifts.map(({ label }) => label) ?? null,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const emptyTrack = await heldOverTheTrackEnd();
+  await place(CABOOSE, ...CABOOSE_ON_ITS_TRACK);
+  const standing = editor.snapshot().trains.map(({ label }) => label);
+  const trainOnTheTrack = await heldOverTheTrackEnd();
+
+  expect({ emptyTrack, standing, trainOnTheTrack }).toEqual({
+    emptyTrack: { lifts: ["my-track-container-module.ldr"], refusal: null },
+    standing: [CABOOSE_NAME],
+    trainOnTheTrack: { lifts: [], refusal: "Overlaps my-track-container-module" },
+  });
+}, 120_000);
+
 const MODULE_STRANDS_THE_BRICK =
   "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
 
