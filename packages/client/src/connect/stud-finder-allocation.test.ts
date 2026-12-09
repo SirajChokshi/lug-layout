@@ -1,11 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import {
-  KernelLatticeStudFinder,
-  MateReport,
-  type LatticePose,
-  type ModelConnectors,
-} from "@brr/domain";
+import { ConnectionSolver, MateReport, type LatticePose, type ModelConnectors } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
@@ -90,8 +85,8 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
   };
   const plate = await connectors(outcome.item.id);
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
-  const finder = new KernelLatticeStudFinder(kernel, container.get(SNAP_MATING));
-  finder.insert(await connectors(BASEPLATE), ON_THE_ORIGIN, BASEPLATE_OWNER);
+  const solver = new ConnectionSolver(container.get(SNAP_MATING), ["studs"]).useKernel(kernel);
+  solver.insert(await connectors(BASEPLATE), ON_THE_ORIGIN, BASEPLATE_OWNER);
   const report = new MateReport();
   let studs = 0;
   let held = 0;
@@ -99,11 +94,8 @@ it("finds the 256 studs a user's own 16 x 16 plate, two 8 x 16 plates side by si
     for (let m = 0; m < moves; m++) {
       const pose = HELD_POSES[held] ?? ON_THE_ORIGIN;
       held = (held + 1) % HELD_POSES.length;
-      studs = finder.count(plate, pose);
-      for (let r = 0; r < MATE_REPORTS_PER_HELD_MOVE; r++) {
-        report.clear();
-        finder.mates(plate, pose, report);
-      }
+      studs = solver.denseVotes(plate, pose);
+      for (let r = 0; r < MATE_REPORTS_PER_HELD_MOVE; r++) solver.evaluate(plate, pose, report);
     }
   };
 

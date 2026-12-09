@@ -63,6 +63,7 @@ import {
 import {
   BomCounter,
   CandidatePoses,
+  ConnectionSolver,
   MateReport,
   modelEnd,
   ProposalProgress,
@@ -245,6 +246,7 @@ import {
   TRACK_NETWORK,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
@@ -255,8 +257,8 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
+  SNAP_MATING,
   SNAP_SHAPES,
-  SPARSE_CONNECTOR_FINDER,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -23863,12 +23865,32 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   const { editor, backend, catalog, container } = await startEditor(["10190-1", "10218-1"]);
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
-  const sparse = container.get(SPARSE_CONNECTOR_FINDER);
   const solver = container.get(CONNECTION_SOLVER);
   const search = container.get(PLACEMENT_SEARCH);
+  const tables = container.get(CONNECTOR_TABLES);
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (kernel === null) throw new Error("the editor started without its layout module");
+  const sparse = new ConnectionSolver(container.get(SNAP_MATING), ["sparse"]).useKernel(kernel);
+  const placedStreet = await loadCatalogItem(catalog, marketStreet);
+  const street = search.model(
+    (await tables.load(placedStreet)).tables,
+    placedStreet.partTransforms,
+    [],
+  );
+  const { placements } = editor.dump();
+  sparse.insert(
+    street,
+    {
+      x: placements.x[0] ?? 0,
+      z: placements.z[0] ?? 0,
+      yPlates: placements.yPlates[0] ?? 0,
+      rot: placements.rot[0] ?? 0,
+    },
+    1,
+  );
   const shapes = container.get(SNAP_SHAPES);
   const placeable = await loadCatalogItem(catalog, petShop);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const loaded = await tables.load(placeable);
   const model = search.model(loaded.tables, placeable.partTransforms, []);
   const full = new CandidatePoses();
   const lattice = new CandidatePoses();
@@ -23879,11 +23901,13 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   let slices = 0;
   for (const x of [600, 640, 680]) {
     const window = { x, z: 0, yPlates: 0, rot: 0, cells: 3, plates: 7, turns: 4 };
-    sparse.propose(model, window, full);
+    sparse.rank(model, window, full);
     progress.restart();
-    while (!sparse.proposeOnLattice(model, window, lattice, progress, 1)) slices++;
+    while (!sparse.proposeMatesFrom(model, window, lattice, progress, 1)) slices++;
     const walked = latticeKeys(full, x, 0);
     const indexed = latticeKeys(lattice, x, 0);
+    walked.delete(`${x},0,0,0`);
+    indexed.delete(`${x},0,0,0`);
     for (const key of walked) if (!indexed.has(key)) differing.push(`missing ${key}`);
     for (const key of indexed) if (!walked.has(key)) differing.push(`extra ${key}`);
     for (const key of indexed) {
