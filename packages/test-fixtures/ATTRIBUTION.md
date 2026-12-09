@@ -2506,7 +2506,9 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 
 ## Excuse cases
 
-`packages/test-fixtures/excuse-cases.json` is a golden record, replayed by `crates/brick-layout-wasm/src/excuse_cases.rs`. It was recorded once, while the TypeScript excuses still existed, and can't be written again. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and mate classes derived from the connector shapes.
+`packages/test-fixtures/excuse-cases.json` is a golden record, replayed by `crates/brick-layout-wasm/src/excuse_cases.rs`. It was recorded once, while the TypeScript excuses still existed, and can't be written again. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and the snap shapes their connectors mate by.
+
+When the layout module began building its own mate classes (#1571), the record's inputs were converted mechanically, not recorded again. Each of its 12 uploads of TypeScript class tables became a staging of the snap shapes those classes stand for into the module's shape mirror, and each body's connectors name their shape and gender instead of a class. The conversion was checked before it was committed: the staged shapes rebuild every uploaded table word for word, pair for pair and range for range, through the module's own mate classes, the module numbers every body connector with its recorded class, and every other call is unchanged. The TypeScript excuses' answers are untouched.
 
 | Input | Author | License |
 |---|---|---|

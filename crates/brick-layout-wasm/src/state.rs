@@ -59,7 +59,7 @@ pub struct State {
     pub(crate) rests: crate::rest::Rests,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
-    shapes: Shapes,
+    pub(crate) shapes: Shapes,
     world: World,
     proposals: Proposals,
     probes: Probes,
@@ -782,10 +782,11 @@ pub(crate) mod tests {
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
     };
+    use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
     use brick_layout::units::{REACH_SIXTEENTHS, STUD_LDU};
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
-        RecordFace, Section, Shape, WorldView,
+        RecordFace, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
     use brick_track::HEADINGS;
@@ -889,18 +890,18 @@ pub(crate) mod tests {
                 gender: Gender::Female,
                 axis: Axis::PosX,
                 origin: [n as i32 * 320, 0, 0],
-                shape: Shape {
-                    caps: 0,
-                    slide: true,
-                    group: None,
-                    sections: Box::new([Section {
-                        code: 0,
-                        size: 6.0,
-                        length: 16.0,
-                    }]),
-                },
+                shape: round_shape(0, true, 16.0),
             })
             .collect()
+    }
+
+    fn round_shape(caps: u8, slide: bool, length: f64) -> SnapShape {
+        let section = FaceSection {
+            code: ROUND,
+            size: 6.0,
+            length,
+        };
+        SnapShape::new(caps, slide, None, &[section]).unwrap()
     }
 
     struct StagedCounts {
@@ -909,27 +910,26 @@ pub(crate) mod tests {
         units: usize,
     }
 
-    fn stage_shapes(state: &mut State, shapes: &[Shape]) -> StagedCounts {
+    fn stage_shapes(state: &mut State, shapes: &[SnapShape]) -> StagedCounts {
         let mut words = Vec::new();
         let mut codes = Vec::new();
         let mut floats = Vec::new();
         let mut units = Vec::new();
         for shape in shapes {
             let group: Vec<u32> = shape
-                .group
-                .as_deref()
+                .group()
                 .unwrap_or_default()
                 .encode_utf16()
                 .map(u32::from)
                 .collect();
             words.extend([
-                u32::from(shape.caps),
-                u32::from(shape.slide),
-                shape.sections.len() as u32,
+                u32::from(shape.caps()),
+                u32::from(shape.slides()),
+                shape.sections().len() as u32,
                 group.len() as u32,
             ]);
             units.extend(group);
-            for section in shape.sections.iter() {
+            for section in shape.sections() {
                 codes.push(u32::from(section.code));
                 floats.extend([section.size, section.length]);
             }
@@ -946,7 +946,7 @@ pub(crate) mod tests {
         counts
     }
 
-    fn load_shapes(state: &mut State, shapes: &[Shape]) -> i32 {
+    fn load_shapes(state: &mut State, shapes: &[SnapShape]) -> i32 {
         let first = state.shapes.len() as u32;
         let counts = stage_shapes(state, shapes);
         state.shapes_load(first, counts.shapes, counts.sections, counts.units)
@@ -973,7 +973,7 @@ pub(crate) mod tests {
 
     fn load_part(state: &mut State, part: PartKey, faces: &[RecordFace]) -> i32 {
         let first = state.shapes.len();
-        let shapes: Vec<Shape> = faces.iter().map(|face| face.shape.clone()).collect();
+        let shapes: Vec<SnapShape> = faces.iter().map(|face| face.shape.clone()).collect();
         assert_eq!(
             load_shapes(state, &shapes),
             (first + shapes.len()) as i32,
@@ -1363,9 +1363,10 @@ pub(crate) mod tests {
     }
 
     fn shape_refusal(state: &mut State, edit: Edit) -> (i32, u32, usize) {
-        let mut pin = record(1)[0].shape.clone();
-        pin.group = Some("pin".into());
-        let counts = stage_shapes(state, &[record(1)[0].shape.clone(), pin]);
+        let hole = record(1)[0].shape.clone();
+        let sections: Vec<FaceSection> = hole.sections().collect();
+        let pin = SnapShape::new(hole.caps(), hole.slides(), Some("pin"), &sections).unwrap();
+        let counts = stage_shapes(state, &[hole, pin]);
         match edit {
             Edit::Word(at, value) => state.words[at] = value,
             Edit::Float(at, value) => state.floats[at] = value,
@@ -1447,7 +1448,7 @@ pub(crate) mod tests {
     ) {
         let mut state = keeping(&Kept::default());
         let faces = record(2);
-        let shapes: Vec<Shape> = faces.iter().map(|face| face.shape.clone()).collect();
+        let shapes: Vec<SnapShape> = faces.iter().map(|face| face.shape.clone()).collect();
         assert_eq!(load_shapes(&mut state, &shapes), 2);
         let words = face_words(&faces, 0);
         let second = FACE_WORDS;
@@ -1513,26 +1514,47 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn refuses_class_counts_whose_words_overflow_without_reserving_and_keeps_a_table_that_fits() {
+    fn refuses_a_solver_part_naming_a_shape_the_module_lacks_or_a_gender_it_has_not_before_sizing_buckets(
+    ) {
         let mut state = State::new(None);
-        let solver = new_solver(&mut state, &[0, 1]);
-        state.words(3);
-        state.words[..3].copy_from_slice(&[0, 0, 0]);
-        for (classes, pairs, ranges) in [
-            (usize::MAX - 1, 1, 0),
-            (0, usize::MAX / 2 + 1, 0),
-            (0, 0, usize::MAX / 2 + 1),
-            (usize::MAX, 0, 0),
-        ] {
-            let (status, bytes) =
-                bytes_allocated_by(|| state.solver_classes(solver, classes, pairs, ranges));
-            assert_eq!(
-                (status, bytes),
-                (crate::lattice::BAD_STAGING, 0),
-                "{classes} classes, {pairs} pairs, {ranges} ranges"
-            );
-        }
-        assert_eq!(state.solver_classes(solver, 1, 0, 0), 0);
+        let solver = new_solver(&mut state, &[0]);
+        let stud = round_shape(CAP_ROOT, false, 4.0);
+        let receptor = round_shape(CAP_FAR, false, 4.0);
+        assert_eq!(load_shapes(&mut state, std::slice::from_ref(&stud)), 1);
+        let part = part_key(9, 0);
+        let receptor_at_origin = [0, 0, 0, POS_Y, FEMALE, SHADOW, 0, 0, 1];
+        staged(
+            &mut state,
+            &[receptor_at_origin.as_slice(), &[0, 1]].concat(),
+        );
+        assert_eq!(
+            (
+                state.solver_load(solver, part, 1, 1, false),
+                &state.out[..2]
+            ),
+            (crate::mate::UNKNOWN_SHAPE, &[1, 1][..])
+        );
+        let ungendered = [0, 0, 0, POS_Y, 2, SHADOW, 0, 0, 0];
+        staged(&mut state, &[ungendered.as_slice(), &[0, 1]].concat());
+        assert_eq!(
+            (state.solver_load(solver, part, 1, 1, false), state.out[0]),
+            (crate::mate::BAD_GENDER, 2)
+        );
+        let (inserted, bytes) =
+            bytes_allocated_by(|| state.solver_place(solver, aim(part, 0, 0), 1, true));
+        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
+        assert!(bytes < 1024, "{bytes} bytes allocated");
+        assert_eq!(load_shapes(&mut state, std::slice::from_ref(&receptor)), 2);
+        load(
+            &mut state,
+            solver,
+            part,
+            &[receptor_at_origin],
+            &[0, 1],
+            false,
+        );
+        assert_eq!(state.solver_place(solver, aim(part, 0, 0), 1, true), 0);
+        assert_eq!(state.solver_reach(solver), 0);
     }
 
     const PIN: u32 = 0;
@@ -1542,10 +1564,11 @@ pub(crate) mod tests {
     const NEG_X: u32 = 1;
     const POS_Y: u32 = 2;
     const SHADOW: u32 = 1;
-    const PIN_AND_HOLE_CLASSES: [u32; 12] = [0, 1, 2, HOLE, PIN, 0, 1, 2, 0, 0, 160, 160];
-    const PIN_AND_TWO_HOLE_CLASSES: [u32; 21] = [
-        0, 2, 3, 4, HOLE, OTHER_HOLE, PIN, PIN, 0, 1, 2, 3, 4, 0, 0, 0, 0, 160, 160, 160, 160,
-    ];
+    const MALE: u32 = 0;
+    const FEMALE: u32 = 1;
+    const PIN_LENGTH_LDU: f64 = 20.0;
+    const HOLE_LENGTH_LDU: f64 = 10.0;
+    const PIN_IN_HOLE_REACH: i32 = 160;
     const WARM_COUNTS: usize = 8;
     const REPEATED_COUNTS: usize = 100;
 
@@ -1561,8 +1584,15 @@ pub(crate) mod tests {
         solver as u32
     }
 
-    fn connector(x: u32, z: u32, axis: u32, class: u32, instance: u32) -> [u32; 9] {
-        [x, 64, z, axis, class, SHADOW, 0, instance, 0]
+    fn connector(x: u32, z: u32, axis: u32, shape: u32, instance: u32) -> [u32; 9] {
+        let gender = if shape == PIN { MALE } else { FEMALE };
+        [x, 64, z, axis, gender, SHADOW, 0, instance, shape]
+    }
+
+    fn stage_pin_and_holes(state: &mut State) {
+        let pin = round_shape(CAP_ROOT, false, PIN_LENGTH_LDU);
+        let hole = round_shape(0, false, HOLE_LENGTH_LDU);
+        assert_eq!(load_shapes(state, &[pin, hole.clone(), hole]), 3);
     }
 
     fn load(
@@ -1596,9 +1626,8 @@ pub(crate) mod tests {
     ) {
         let mut state = State::new(None);
         let solver = new_solver(&mut state, &[1]);
-        staged(&mut state, &PIN_AND_HOLE_CLASSES);
-        assert_eq!(state.solver_classes(solver, 2, 2, 2), 0);
-        let (pins, holes) = (part_key(1, 0), part_key(2, 0));
+        stage_pin_and_holes(&mut state);
+        let (pins, holes, other_holes) = (part_key(1, 0), part_key(2, 0), part_key(3, 0));
         let pin_connectors = [
             connector(0, 0, POS_X, PIN, 0),
             connector(0, 320, POS_X, PIN, 0),
@@ -1623,8 +1652,9 @@ pub(crate) mod tests {
         };
         counted(&mut state, WARM_COUNTS);
         let repeated = counted(&mut state, REPEATED_COUNTS);
-        staged(&mut state, &PIN_AND_TWO_HOLE_CLASSES);
-        assert_eq!(state.solver_classes(solver, 3, 4, 4), 0);
+        let reach_before_growing = state.solver_reach(solver);
+        let other_hole = [connector(0, 0, NEG_X, OTHER_HOLE, 0)];
+        load(&mut state, solver, other_holes, &other_hole, &[0, 1], false);
         let after_growing = counted(&mut state, 1);
         let repeated_after_growing = counted(&mut state, REPEATED_COUNTS);
         load(&mut state, solver, pins, &pin_connectors, &[0, 2, 3], true);
@@ -1634,14 +1664,17 @@ pub(crate) mod tests {
             (repeated, after_growing, repeated_after_growing),
             (((2, 2), 0), ((2, 2), one_build), ((2, 2), 0))
         );
+        assert_eq!(
+            (reach_before_growing, state.solver_reach(solver)),
+            (PIN_IN_HOLE_REACH, PIN_IN_HOLE_REACH)
+        );
     }
 
     #[test]
     fn answers_held_moves_through_the_solver_without_allocating_once_warm() {
         let mut state = State::new(None);
         let solver = new_solver(&mut state, &[0, 1]);
-        staged(&mut state, &PIN_AND_HOLE_CLASSES);
-        assert_eq!(state.solver_classes(solver, 2, 2, 2), 0);
+        stage_pin_and_holes(&mut state);
         let (pins, holes) = (part_key(1, 0), part_key(2, 0));
         let hole_row: Vec<[u32; 9]> = (0..6)
             .map(|k| connector(0, 160 + k * 320, NEG_X, HOLE, 0))
@@ -1818,32 +1851,6 @@ pub(crate) mod tests {
             standing_cell(8, usize::MAX),
             brick_layout::volume::NO_OVERLAP
         );
-    }
-
-    #[test]
-    fn refuses_a_stud_part_whose_class_ids_run_past_the_class_table_before_sizing_buckets() {
-        let mut state = State::new(None);
-        let solver = new_solver(&mut state, &[0]);
-        staged(&mut state, &[0, 0, 0]);
-        assert_eq!(state.solver_classes(solver, 1, 0, 0), 0);
-        let past_the_table = 0x0fff_ffff;
-        let mut stud = connector(0, 0, POS_Y, past_the_table, 0);
-        let part = part_key(9, 0);
-        staged(&mut state, &[stud.as_slice(), &[0, 1]].concat());
-        assert_eq!(
-            (
-                state.solver_load(solver, part, 1, 1, false),
-                &state.out[..2]
-            ),
-            (crate::lattice::CLASS_OUT_OF_RANGE, &[past_the_table, 1][..])
-        );
-        let (inserted, bytes) =
-            bytes_allocated_by(|| state.solver_place(solver, aim(part, 0, 0), 1, true));
-        assert_eq!(inserted, crate::lattice::UNKNOWN_PART);
-        assert!(bytes < 1024, "{bytes} bytes allocated");
-        stud[4] = 0;
-        load(&mut state, solver, part, &[stud], &[0, 1], false);
-        assert_eq!(state.solver_place(solver, aim(part, 0, 0), 1, true), 0);
     }
 
     const REPEATED_JOINS: u32 = 40;

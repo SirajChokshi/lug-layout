@@ -1,4 +1,4 @@
-use brick_layout::stud_lattice::{MateClassTable, StudLatticeError};
+use brick_layout::stud_lattice::StudLatticeError;
 use brick_layout::stud_plane::PlaneError;
 use brick_layout::{LatticePose, PartKey, QuarterTurn};
 
@@ -14,7 +14,6 @@ pub const TOO_MANY_STACKED: i32 = -27;
 pub const NOTHING_TO_REMOVE: i32 = -28;
 pub const NOT_IN_TILE: i32 = -29;
 pub const NOT_IN_CELL: i32 = -30;
-pub const BAD_TABLE: i32 = -31;
 pub const BAD_POSE: i32 = -32;
 pub const BAD_STAGING: i32 = -33;
 pub const PLACED_ELSEWHERE: i32 = -34;
@@ -74,36 +73,4 @@ pub(crate) fn report(out: &mut Vec<u32>, error: StudLatticeError) -> i32 {
     out.clear();
     out.extend_from_slice(&[a, b]);
     code
-}
-
-pub(crate) fn class_table(
-    words: &[u32],
-    classes: usize,
-    pairs: usize,
-    ranges: usize,
-) -> Result<MateClassTable, i32> {
-    let Some(words) =
-        class_table_words(classes, pairs, ranges).and_then(|needed| words.get(..needed))
-    else {
-        return Err(BAD_STAGING);
-    };
-    let (pair_start, rest) = words.split_at(classes + 1);
-    let (pair_class, rest) = rest.split_at(pairs);
-    let (pair_range_start, rest) = rest.split_at(pairs + 1);
-    let (range_low, range_high) = rest.split_at(ranges);
-    MateClassTable::new(
-        pair_start.to_vec(),
-        pair_class.to_vec(),
-        pair_range_start.to_vec(),
-        range_low.iter().map(|&word| word as i32).collect(),
-        range_high.iter().map(|&word| word as i32).collect(),
-    )
-    .map_err(|_| BAD_TABLE)
-}
-
-fn class_table_words(classes: usize, pairs: usize, ranges: usize) -> Option<usize> {
-    classes
-        .checked_add(2)?
-        .checked_add(pairs.checked_mul(2)?)?
-        .checked_add(ranges.checked_mul(2)?)
 }

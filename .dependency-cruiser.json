@@ -345,6 +345,17 @@
       }
     },
     {
+      "name": "oxlint-plugin-uses-only-node-and-oxlint",
+      "severity": "error",
+      "from": {
+        "path": "^tools/oxlint-plugin/"
+      },
+      "to": {
+        "dependencyTypesNot": ["core"],
+        "pathNot": ["^tools/oxlint-plugin/", "(^|/)node_modules/(@oxlint/plugins|oxlint|vitest)/"]
+      }
+    },
+    {
       "name": "catalog-api-imports-only-schema",
       "severity": "error",
       "from": {

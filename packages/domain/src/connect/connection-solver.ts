@@ -15,7 +15,6 @@ import { PluginWithdrawal, type WithdrawnPlacement } from "../plugin-withdrawal.
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { GENDER_MALE, axisDimension, axisSign, oppositeAxis } from "./connector-table.ts";
 import { checkPose } from "./lattice-frame.ts";
-import { MateClasses } from "./mate-classes.ts";
 import type { PluginMateFinder } from "./mate-finder.ts";
 import {
   ENGAGED_AXIS,
@@ -47,8 +46,6 @@ function noLayoutModule(): never {
 
 export class ConnectionSolver {
   private installed: Installed | null = null;
-  private readonly classes: MateClasses;
-  private sentPairs: Int32Array | null = null;
   private pinned: ReadonlySet<ModelConnectors> = new Set();
   private readonly pose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private readonly span = new Float64Array(SPAN_FLOATS);
@@ -62,7 +59,6 @@ export class ConnectionSolver {
     private readonly plugins: ReadonlyArray<PluginMateFinder> = [],
     private readonly missing: () => never = noLayoutModule,
   ) {
-    this.classes = new MateClasses(mating);
     this.withdrawal = new PluginWithdrawal(plugins);
   }
 
@@ -74,7 +70,6 @@ export class ConnectionSolver {
       pin: (parts) => kernel.solverPin(handle, parts),
     });
     this.installed = { kernel, handle, keys };
-    this.sentPairs = null;
     keys.pin(this.pinned);
     return this;
   }
@@ -235,7 +230,9 @@ export class ConnectionSolver {
 
   reach(): number {
     if (this.installed === null) this.missing();
-    return this.families.length === 0 ? 0 : this.classes.reach();
+    return this.families.length === 0
+      ? 0
+      : this.installed.kernel.solverReach(this.installed.handle);
   }
 
   joinsPart(
@@ -331,14 +328,13 @@ export class ConnectionSolver {
     out: MateReport,
   ): void {
     const i = view[at + ROW.connector] ?? 0;
-    const partnerClass = view[at + ROW.partnerClass] ?? 0;
     const provenance = view[at + ROW.provenance] ?? 0;
     out.push(
       i,
       model.shape[i] ?? 0,
       model.gender[i] ?? 0,
-      this.classes.shapeOf(partnerClass),
-      this.classes.genderOf(partnerClass),
+      view[at + ROW.partnerShape] ?? 0,
+      view[at + ROW.partnerGender] ?? 0,
       (model.source[i] ?? 0) | (provenance & SOLVER_SOURCE_MASK),
       Math.max(model.status[i] ?? 0, provenance >>> SOLVER_STATUS_SHIFT),
       view[at + ROW.partner] ?? 0,
@@ -383,11 +379,7 @@ export class ConnectionSolver {
   }
 
   private load(kernel: LayoutKernel, handle: number, model: ModelConnectors, key: number): void {
-    const own = this.classes.classesOf(model);
-    if (this.sentPairs !== this.classes.pairStart) {
-      kernel.solverClasses(handle, this.classes);
-      this.sentPairs = this.classes.pairStart;
-    }
-    kernel.solverLoad(handle, key, model, own);
+    kernel.mirror(this.mating.shapes);
+    kernel.solverLoad(handle, key, model);
   }
 }

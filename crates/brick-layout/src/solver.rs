@@ -1,8 +1,10 @@
 use std::cmp::Reverse;
 
+use brick_connect::SnapShape;
 use rustc_hash::FxHashSet;
 
 use crate::axis::Axis;
+use crate::face::Gender;
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
@@ -11,7 +13,8 @@ use crate::sparse::{
     WalkProgress,
 };
 use crate::stud_lattice::{
-    MateClassTable, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
+    MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
+    UnknownShape,
 };
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, STUD_LDU};
@@ -35,6 +38,7 @@ pub enum FamilyKind {
 pub enum SolverError {
     Studs(StudLatticeError),
     Sparse(SparseError),
+    UnknownShape(UnknownShape),
     AlreadyWithdrawn,
 }
 
@@ -54,7 +58,7 @@ impl From<SparseError> for SolverError {
 pub struct SolverConnector {
     pub origin: [i32; 3],
     pub axis: u8,
-    pub class: u32,
+    pub gender: Gender,
     pub source: u8,
     pub status: u8,
     pub instance: i32,
@@ -307,6 +311,7 @@ struct Scratch {
 
 pub struct ConnectionSolver {
     families: Vec<Family>,
+    mates: MateClasses,
     withdrawn: Vec<Placed>,
     owed: bool,
     revision: u32,
@@ -326,6 +331,7 @@ impl ConnectionSolver {
                     FamilyKind::Sparse => Family::Sparse(Box::default()),
                 })
                 .collect(),
+            mates: MateClasses::default(),
             withdrawn: Vec::new(),
             owed: false,
             revision: 0,
@@ -346,13 +352,8 @@ impl ConnectionSolver {
         &self.candidates
     }
 
-    pub fn set_classes(&mut self, classes: MateClassTable) {
-        for family in &mut self.families {
-            match family {
-                Family::Studs(studs) => studs.set_classes(classes.clone()),
-                Family::Sparse(sparse) => sparse.set_classes(classes.clone()),
-            }
-        }
+    pub fn reach(&self) -> i32 {
+        self.mates.reach()
     }
 
     pub fn load(
@@ -361,7 +362,21 @@ impl ConnectionSolver {
         connectors: &[SolverConnector],
         instance_start: &[u32],
         transient: bool,
+        shapes: &[SnapShape],
     ) -> Result<(), SolverError> {
+        let classes = connectors
+            .iter()
+            .map(|c| self.mates.class_of(shapes, u32::from(c.shape), c.gender))
+            .collect::<Result<Vec<u32>, UnknownShape>>()
+            .map_err(SolverError::UnknownShape)?;
+        if let Some(table) = self.mates.refresh(shapes) {
+            for family in &mut self.families {
+                match family {
+                    Family::Studs(studs) => studs.set_classes(table.clone()),
+                    Family::Sparse(sparse) => sparse.set_classes(table.clone()),
+                }
+            }
+        }
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => {
@@ -380,7 +395,6 @@ impl ConnectionSolver {
                             provenance(connector.source, connector.status),
                         );
                     }
-                    let classes: Vec<u32> = connectors.iter().map(|c| c.class).collect();
                     studs.load(
                         part,
                         &StudFacts {
@@ -394,10 +408,11 @@ impl ConnectionSolver {
                     part,
                     connectors
                         .iter()
-                        .map(|c| SparseConnector {
+                        .zip(&classes)
+                        .map(|(c, &class)| SparseConnector {
                             origin: c.origin,
                             axis: c.axis,
-                            class: c.class,
+                            class,
                             source: c.source,
                             status: c.status,
                             instance: c.instance,
@@ -552,11 +567,14 @@ impl ConnectionSolver {
         part: PartKey,
         pose: LatticePose,
         which: Mates,
-        mut each: impl FnMut(u32, MateRun<'_>),
+        mut each: impl FnMut(u32, MateRun<'_>, &MateClasses),
     ) -> Result<(), SolverError> {
         self.restore()?;
         let Self {
-            families, scratch, ..
+            families,
+            mates,
+            scratch,
+            ..
         } = self;
         for (f, family) in families.iter_mut().enumerate() {
             let wanted = match which {
@@ -571,11 +589,11 @@ impl ConnectionSolver {
                 Family::Studs(studs) => {
                     scratch.studs.clear();
                     studs.mates(part, pose, &mut scratch.studs, &mut scratch.probes)?;
-                    each(f as u32, MateRun::Studs(&scratch.studs));
+                    each(f as u32, MateRun::Studs(&scratch.studs), mates);
                 }
                 Family::Sparse(sparse) => {
                     sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
-                    each(f as u32, MateRun::Sparse(&scratch.rows));
+                    each(f as u32, MateRun::Sparse(&scratch.rows), mates);
                 }
             }
         }

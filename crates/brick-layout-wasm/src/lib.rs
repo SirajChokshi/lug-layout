@@ -3,6 +3,7 @@ mod envelope;
 mod excuse_cases;
 mod faces;
 mod lattice;
+mod mate;
 mod network;
 mod rest;
 mod solver;
@@ -416,19 +417,6 @@ pub extern "C" fn brr_layout_volumes_body_unload(handle: u32, key_low: u32, key_
 #[no_mangle]
 pub extern "C" fn brr_layout_volumes_item(handle: u32, item: u32, units: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_item(handle, item, units as usize))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_classes(
-    handle: u32,
-    classes: u32,
-    pairs: u32,
-    ranges: u32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.volumes_classes(handle, classes as usize, pairs as usize, ranges as usize)
-    })
 }
 
 #[allow(unsafe_code)]
@@ -1070,15 +1058,8 @@ pub extern "C" fn brr_layout_solver_new(families: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_solver_classes(
-    handle: u32,
-    classes: u32,
-    pairs: u32,
-    ranges: u32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.solver_classes(handle, classes as usize, pairs as usize, ranges as usize)
-    })
+pub extern "C" fn brr_layout_solver_reach(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.solver_reach(handle))
 }
 
 #[allow(unsafe_code)]

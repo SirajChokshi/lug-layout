@@ -15,6 +15,7 @@ The source of truth is `docs/architecture.md`. Section numbers like "§14" refer
 8. **Official LEGO track only, for now.** Third-party track must stay addable through `PartSource` plus `TrackProfile`, with no core changes.
 9. **Merge only with evidence in the PR:** screenshots, video, or measured performance or correctness numbers. Tests you wrote never count. Never push to `main`; the owner merges. When fixing forward, don't add overly specific tests. See `.cursor/rules/merge-evidence.mdc`.
 10. **Real-world compatibility.** Connections come from real part geometry (studs, anti-studs, pins, holes, axles, clips, bars), never from knowing the set, category, prefab or model. Any user-made Studio or LDraw file (a custom MILS module, modular, track container or anything else) must connect to everything else exactly as the physical bricks would. No per-set or per-category special cases and no hand-tuned offsets. Tests and evidence must include custom inputs, not only curated official sets. If geometry data is missing, fix the pipeline instead of adding a rule. Reviewers request changes on violations. See `.cursor/rules/real-world-compatibility.mdc`.
+11. **Engine work is Rust.** Geometry, connectors, mating, snapping, placement search, collision, support and track joins go in `crates/brick-layout` or a `LayoutPlugin` crate, reached from TypeScript only through `packages/domain/src/layout-kernel.ts`. Never add or grow TypeScript engine code, and never call the TypeScript twins from new code: `brr/engine-in-rust` and `pnpm lint:engine` fail it, and `tools/oxlint-plugin/engine-ratchet.json` only shrinks. Once `packages/workers/layout-worker` exists, the main thread never runs the layout module. See `.cursor/rules/engine-in-rust.mdc`.
 
 ## Layout
 ```
@@ -48,7 +49,7 @@ crates/                 brick-compile (lib), brick-compile-cli
                         brick-outcome (lib): the typed outcome every command returns (status, changes, reasons), mirrored in @brr/schema/outcome
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register
-tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments)
+tools/oxlint-plugin     repo-specific oxlint rules (brr/no-comments, brr/engine-in-rust and the rest) and engine-ratchet.json, the shrink-only list of TypeScript engine files and the imports of them
 tools/asset-pipeline    offline Node CLI: fetch and pin LDraw inputs, build the part bundle. Apps never import it.
 tools/rust-comment-check  no-comments check for Rust sources
 tools/rust-boundary-check  check that no crate's build or non-test code reads outside crates/, and that kernel crates build only other kernel crates and an allowlist
@@ -60,6 +61,7 @@ docs/                   architecture.md, verified-facts.md
 ## Commands
 - `pnpm install` (Node ≥ 22.18, pnpm from `packageManager`)
 - `pnpm lint` runs oxlint with the `brr` plugin, and warnings fail
+- `pnpm lint:engine [--base <rev>]` holds `tools/oxlint-plugin/engine-ratchet.json` to deleting entries, lowering budgets and carrying entries across moves against the base (default the merge base with `origin/main`; CI's `verify` passes `HEAD^1`). A move is a rename git detects, or a deleted and an added file with the same name no other deleted or added file shares. It fails on a new TypeScript engine file or import of one (an import carried onto a `kernel-*.ts` driver passes only when the total number of imports goes down), a raised line budget, a dropped engine directory, a dropped entry for a file that still exists, or a moved listed file without its entry under the new path. It also fails on an inline `oxlint-disable` or `eslint-disable` directive where the engine rules apply. `pnpm lint` checks the files against it; `pnpm check` runs both
 - `pnpm format` / `pnpm format:check` run oxfmt (there's no ESLint or Prettier)
 - `pnpm typecheck`, `pnpm test`, `pnpm build` run through Turborepo (add `--filter=@brr/<pkg>...` to scope)
 - `TEST_SHARD=<index>/<count> pnpm turbo run test --filter=@brr/client` runs one shard of the client suite, as CI's three `client-tests` jobs do while `verify` tests every other package: every test file's top-level tests and blocks are dealt round the shards, so a block's tests stay together and each test runs in exactly one shard

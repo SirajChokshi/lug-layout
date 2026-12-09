@@ -3,9 +3,11 @@ use brick_layout::solver::{
     ProposalProgress, Removal, SnapWindow, SolverConnector, SolverError, Votes, Withdrawing,
 };
 use brick_layout::sparse::{PartnerFilter, WalkProgress};
-use brick_layout::{LatticePose, PartKey};
+use brick_layout::stud_lattice::MateClasses;
+use brick_layout::{Gender, LatticePose, PartKey};
 
-use crate::lattice::{class_table, BAD_POSE, BAD_STAGING};
+use crate::lattice::{BAD_POSE, BAD_STAGING};
+use crate::mate::{gender, partner, unknown_shape};
 use crate::state::{lattice_pose, part_key, State};
 
 pub const UNKNOWN: i32 = -130;
@@ -21,7 +23,7 @@ const CONNECTOR_WORDS: usize = 9;
 const PLACED_WORDS: usize = 7;
 const RANKED_WORDS: usize = 5;
 const PROGRESS_WORDS: usize = 6;
-const STUD_ROW_WORDS: u32 = 4;
+const STUD_ROW_WORDS: u32 = 5;
 const SPARSE_ROW_WORDS: u32 = 14;
 const STATUS_SHIFT: u32 = 8;
 const NO_BUDGET: i32 = -57;
@@ -83,16 +85,17 @@ fn report(out: &mut Vec<u32>, error: SolverError) -> i32 {
     match error {
         SolverError::Studs(error) => crate::lattice::report(out, error),
         SolverError::Sparse(error) => crate::sparse::report(out, error),
+        SolverError::UnknownShape(unknown) => unknown_shape(out, unknown),
         SolverError::AlreadyWithdrawn => ALREADY_WITHDRAWN,
     }
 }
 
-fn connector_of(words: &[u32; CONNECTOR_WORDS]) -> SolverConnector {
-    let [x, y, z, axis, class, source, status, instance, shape] = *words;
+fn connector_of(words: &[u32; CONNECTOR_WORDS], gender: Gender) -> SolverConnector {
+    let [x, y, z, axis, _, source, status, instance, shape] = *words;
     SolverConnector {
         origin: [x as i32, y as i32, z as i32],
         axis: u8::try_from(axis).unwrap_or(u8::MAX),
-        class,
+        gender,
         source: source as u8,
         status: status as u8,
         instance: instance as i32,
@@ -113,14 +116,16 @@ fn provenance(source: u8, status: u8) -> u32 {
     u32::from(source) | u32::from(status) << STATUS_SHIFT
 }
 
-fn write_run(out: &mut Vec<u32>, family: u32, run: MateRun<'_>) {
+fn write_run(out: &mut Vec<u32>, classes: &MateClasses, family: u32, run: MateRun<'_>) {
     match run {
         MateRun::Studs(studs) if !studs.is_empty() => {
             out.extend_from_slice(&[family, studs.len() as u32, STUD_ROW_WORDS]);
             for stud in studs {
+                let [shape, gender] = partner(classes, stud.partner_class);
                 out.extend_from_slice(&[
                     stud.connector,
-                    stud.partner_class,
+                    shape,
+                    gender,
                     provenance(stud_partner_source(stud), stud_partner_status(stud)),
                     stud.partner.0,
                 ]);
@@ -131,13 +136,14 @@ fn write_run(out: &mut Vec<u32>, family: u32, run: MateRun<'_>) {
             for row in rows {
                 let [x, y, z] = row.at;
                 let [px, py, pz] = row.partner_at;
+                let [shape, gender] = partner(classes, row.partner_class);
                 out.extend_from_slice(&[
                     row.connector,
-                    row.partner_class,
+                    shape,
+                    gender,
                     provenance(row.partner_source, row.partner_status),
                     row.partner_owner as u32,
                     row.partner_instance as u32,
-                    u32::from(row.partner_shape),
                     row.offset as u32,
                     u32::from(row.axis),
                     x as u32,
@@ -171,24 +177,11 @@ impl State {
         (solvers.len() - 1) as i32
     }
 
-    pub fn solver_classes(
-        &mut self,
-        handle: u32,
-        classes: usize,
-        pairs: usize,
-        ranges: usize,
-    ) -> i32 {
-        let table = match class_table(&self.words, classes, pairs, ranges) {
-            Ok(table) => table,
-            Err(code) => return code,
-        };
-        match self.solvers.get(handle) {
-            None => UNKNOWN,
-            Some(solver) => {
-                solver.set_classes(table);
-                0
-            }
-        }
+    pub fn solver_reach(&self, handle: u32) -> i32 {
+        self.solvers
+            .solvers
+            .get(handle as usize)
+            .map_or(UNKNOWN, ConnectionSolver::reach)
     }
 
     pub fn solver_load(
@@ -215,18 +208,23 @@ impl State {
             connectors,
             ..
         } = &mut self.solvers;
-        connectors.clear();
-        connectors.extend(
-            connector_words
-                .as_chunks::<CONNECTOR_WORDS>()
-                .0
-                .iter()
-                .map(connector_of),
-        );
         let Some(solver) = solvers.get_mut(handle as usize) else {
             return UNKNOWN;
         };
-        match solver.load(part, connectors, instance_start, transient) {
+        connectors.clear();
+        for words in connector_words.as_chunks::<CONNECTOR_WORDS>().0 {
+            match gender(words[4], &mut self.out) {
+                Ok(gender) => connectors.push(connector_of(words, gender)),
+                Err(code) => return code,
+            }
+        }
+        match solver.load(
+            part,
+            connectors,
+            instance_start,
+            transient,
+            self.shapes.all(),
+        ) {
             Ok(()) => 0,
             Err(error) => report(&mut self.out, error),
         }
@@ -401,8 +399,8 @@ impl State {
         };
         let out = &mut self.out;
         out.clear();
-        match solver.mates(aim.part, pose, which, |family, run| {
-            write_run(out, family, run)
+        match solver.mates(aim.part, pose, which, |family, run, classes| {
+            write_run(out, classes, family, run)
         }) {
             Ok(()) => out.len() as i32,
             Err(error) => report(out, error),
