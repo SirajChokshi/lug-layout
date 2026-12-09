@@ -47,7 +47,7 @@ Commit the URL only after the library is published and `verify-served` passes ag
 
 ## CI
 
-The library publishes from `.github/workflows/part-bundle.yml`, the part bundle's workflow, in two jobs of its own. They share the bundle's concurrency group, `part-bundle-production` with `cancel-in-progress: false`, because pruning the library reads the bundle's pointer (*Pruning old commits*), and runs of two differently triggered workflows sharing a group would cancel each other's pending runs. The workflow runs on every push to `main` and on *Actions → Part bundle → Run workflow*.
+The library publishes from `.github/workflows/deploy.yml`, the bundle's workflow, in two jobs of its own. They share the bundle's concurrency group, `deploy-production` with `cancel-in-progress: false`, because pruning the library reads the bundle's pointer (*Pruning old commits*), and runs of two differently triggered workflows sharing a group would cancel each other's pending runs. The workflow runs on every push to `main` and on *Actions → Part bundle → Run workflow*.
 
 **`library-status`** has no environment and no secrets. On every push it costs one filtered `pnpm install`; when a public URL is set (the repository variable `LDRAW_LIBRARY_BASE_URL`, otherwise `public_base_url`) it also makes two small requests there, a `HEAD` of the pinned index and a `GET` of `index/latest.json`. It asks for `library-publish` when the index isn't served or the pointer doesn't name it as current, and on *Run workflow*. While neither URL is set it can't see the bucket, so only *Run workflow* publishes or prunes the library. Since it decides from what the bucket serves, not from what a push changed, a run that GitHub cancels while it's pending (a newer push replaces it) loses nothing: the next run sees the same unfinished state and does the work. The one exception is a *Run workflow* run replaced while pending by a push that finds the library current: its forced `library-publish` doesn't run, so start *Run workflow* again.
 
@@ -98,7 +98,7 @@ pnpm --filter @brr/asset-pipeline ldraw-library prune [--dry-run]
 ## Setup
 
 1. Apply `infra/cloudflare`, which creates `brr-ldraw-library`, its CORS and its r2.dev domain (*LDraw library bucket* in its README). After a merge, the catalog deploy workflow plans and applies it.
-2. Run the part bundle workflow (*Actions → Part bundle → Run workflow*), approving `library-publish` if `production` asks. It publishes the library and points `index/latest.json` at it; the bundle's jobs in the same run skip what's already published.
+2. Run the Deploy workflow (*Actions → Deploy → Run workflow*), approving `library-publish` if `production` asks. It publishes the library and points `index/latest.json` at it; the bundle's jobs in the same run skip what's already published.
 3. Check the bucket: `LDRAW_LIBRARY_BASE_URL=<ldraw_library_base_url> pnpm --filter @brr/asset-pipeline ldraw-library verify-served`. The publish job already ran this if the URL was known to it.
 4. Commit the Terraform output `ldraw_library_base_url` as `public_base_url` in `infra/cloudflare/ldraw-library.json`. That commit is the switch to R2, and its push to `main` deploys Production with it.
 
