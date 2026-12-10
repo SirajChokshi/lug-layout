@@ -1,6 +1,7 @@
 import { ldrawColorText } from "@brr/catalog";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
+import { sizeText } from "../edit/size-labels.ts";
 import {
   continuesNumber,
   normalizedSearchText,
@@ -282,9 +283,10 @@ function bestNumberScore(token: string, numbers: ReadonlyArray<string>): number 
   return Math.max(0, ...numbers.map((number) => startScore(token, number)));
 }
 
-function sizeWords(item: CatalogItemView): ReadonlyArray<string> {
-  if (item.studsWide === 0 || item.studsDeep === 0) return [];
-  return [`${item.studsWide}x${item.studsDeep}`, `${item.studsDeep}x${item.studsWide}`];
+function sizeWords({ size }: CatalogItemView): ReadonlyArray<string> {
+  if (size.kind !== "field" || size.studs === null) return [];
+  const [wide, deep] = size.studs;
+  return [`${wide}x${deep}`, `${deep}x${wide}`];
 }
 
 function groupEntries(items: ReadonlyArray<CatalogItemView>): ReadonlyArray<PaletteEntry> {
@@ -301,7 +303,7 @@ function groupEntries(items: ReadonlyArray<CatalogItemView>): ReadonlyArray<Pale
       category: CATEGORY_OF[item.kind],
       title: item.color ? item.groupLabel : item.label,
       partNumber: partNumberOf(key),
-      size: item.studsWide > 0 ? `${item.studsWide}×${item.studsDeep}` : "",
+      size: sizeText(item.size, "compact"),
       items: [item],
     });
   }

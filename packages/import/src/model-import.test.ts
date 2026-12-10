@@ -168,6 +168,7 @@ interface BundledModel {
         readonly instance: ReadonlyArray<number>;
         readonly boxes: ReadonlyArray<number>;
       };
+      readonly fieldStuds: readonly [number, number] | null;
     } | null;
   };
 }
@@ -2381,6 +2382,7 @@ it.each([0, 2])(
           instance: [...bake.cells.footing.instance],
           cell: [...bake.cells.footing.cell],
         },
+        fieldStuds: bake.cells.fieldStuds,
       },
     ).toEqual(columns);
     expect(bake?.cells?.partCells).toEqual(

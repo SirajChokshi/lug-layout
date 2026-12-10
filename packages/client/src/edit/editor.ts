@@ -648,7 +648,7 @@ import { consistLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
 import { errorText } from "./error-text.ts";
 import { exportFileStem } from "./export-file-name.ts";
-import { boxLabel, type LabelView } from "./size-labels.ts";
+import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
@@ -3566,6 +3566,7 @@ export class Editor implements IEditor, IEditedWorld {
     train: (train) => this.trainView(train),
     vehicle: (train, member) => this.vehicleView(train, member),
     grouping: (members) => this.grouping.summary(members),
+    modelSize: (model) => this.catalog.placeableSize(model.placeable),
     labels: (members, grouping) => this.selectionLabels(members, grouping),
   };
   private gesture: BoxDrag | HeldGroup | HeldTrain | null = null;
@@ -4368,10 +4369,17 @@ export class Editor implements IEditor, IEditedWorld {
     if (active && ghostAt) {
       const { x, z, yPlates } = ghostAt;
       labels.push(
-        boxLabel("ghost", "ghost", posedBox(active.box, x, z, yPlates * PLATE_LDU, state.ghostRot)),
+        sizedBoxLabel(
+          "ghost",
+          "ghost",
+          posedBox(active.box, x, z, yPlates * PLATE_LDU, state.ghostRot),
+          turnedSize(this.catalog.placeableSize(active), state.ghostRot),
+        ),
       );
     }
-    if (selection) labels.push(boxLabel("selection", "selection", selection.box));
+    if (selection) {
+      labels.push(sizedBoxLabel("selection", "selection", selection.box, selection.size));
+    }
     labels.push(...preview, ...heights, ...noted, ...unloadedLabels(unloaded));
     this.labelsReusable = ghostAt === null;
     this.labelsNoted = noted;
@@ -11775,6 +11783,7 @@ export class Editor implements IEditor, IEditedWorld {
       heading: piece.heading,
       box: piece.box,
       lever: piece.lever,
+      size: piece.size,
     };
   }
 

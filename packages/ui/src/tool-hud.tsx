@@ -166,7 +166,7 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
         <img className="hotbar-sketch" src={slot.sketch} alt="" />
       )}
       <span className="hotbar-size" aria-hidden="true">
-        {footprint ? `${footprint.studsWide}×${footprint.studsDeep}` : ""}
+        {footprint?.sizeLabel ?? ""}
       </span>
       <span className="hotbar-caption">
         <NumberedCaption text={slot.caption} number={slot.captionNumber} />

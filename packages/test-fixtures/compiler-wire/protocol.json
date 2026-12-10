@@ -28,6 +28,9 @@
     "bake baked reply.blobs.visibleBits[]: number",
     "bake baked reply.blobs: object",
     "bake baked reply.cover.cells.bottomY: number",
+    "bake baked reply.cover.cells.fieldStuds: array",
+    "bake baked reply.cover.cells.fieldStuds: null",
+    "bake baked reply.cover.cells.fieldStuds[]: number",
     "bake baked reply.cover.cells.origin: array",
     "bake baked reply.cover.cells.origin[]: number",
     "bake baked reply.cover.cells.size: array",
@@ -1081,6 +1084,12 @@
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].segments[]: object",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[].to: number",
     "trackGeometry import-pieces geometry reply.result[].piece.routes[]: object",
+    "trackGeometry import-pieces geometry reply.result[].piece.size.radiusStuds: null",
+    "trackGeometry import-pieces geometry reply.result[].piece.size.radiusStuds: number",
+    "trackGeometry import-pieces geometry reply.result[].piece.size.straightStuds: null",
+    "trackGeometry import-pieces geometry reply.result[].piece.size.straightStuds: number",
+    "trackGeometry import-pieces geometry reply.result[].piece.size.turnSteps: number",
+    "trackGeometry import-pieces geometry reply.result[].piece.size: object",
     "trackGeometry import-pieces geometry reply.result[].piece.status: string",
     "trackGeometry import-pieces geometry reply.result[].piece.title: string",
     "trackGeometry import-pieces geometry reply.result[].piece: object",
@@ -1191,5 +1200,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 15
+  "protocol": 16
 }

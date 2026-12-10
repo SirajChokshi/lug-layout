@@ -412,12 +412,26 @@ pub struct ModelCells {
     pub column_top: Vec<i32>,
     pub footing: InstanceFooting,
     pub part_cells: PartCells,
+    pub field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstanceFooting {
     pub instance: Vec<usize>,
     pub cell: Vec<usize>,
+}
+
+fn resting_studs(width: usize, resting: [&[usize]; 3]) -> Option<[u32; 2]> {
+    let width = width.max(1);
+    let cells = || resting.iter().flat_map(|cells| cells.iter().copied());
+    let span = |axis: fn(usize, usize) -> usize| -> Option<u32> {
+        let coordinates = || cells().map(|cell| axis(cell, width));
+        u32::try_from(coordinates().max()? - coordinates().min()? + 1).ok()
+    };
+    Some([
+        span(|cell, width| cell % width)?,
+        span(|cell, width| cell / width)?,
+    ])
 }
 
 impl ModelCells {
@@ -889,6 +903,7 @@ pub struct CellLattice {
     pub phase: [u32; 2],
     pub layer_y: f64,
     pub framed: bool,
+    pub base_studs: Option<[u32; 2]>,
 }
 
 impl CellLattice {
@@ -897,6 +912,7 @@ impl CellLattice {
             phase,
             layer_y,
             framed: false,
+            base_studs: None,
         }
     }
 }
@@ -1047,7 +1063,6 @@ pub fn model_cover_resting_on(
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
-            let phase = lattice.phase;
             model_cells(
                 instances,
                 &boxes,
@@ -1055,7 +1070,7 @@ pub fn model_cover_resting_on(
                 &mut coverers,
                 aabb,
                 [underside_y, floor_y],
-                phase,
+                lattice,
             )
         })
         .transpose();
@@ -1250,9 +1265,9 @@ fn model_cells(
     coverers: &mut Coverers,
     aabb: Bounds,
     [underside_y, bottom_y]: [f64; 2],
-    phase: [u32; 2],
+    lattice: CellLattice,
 ) -> Result<ModelCells, CellsTooLarge> {
-    let [phase_x, phase_z] = phase.map(f64::from);
+    let [phase_x, phase_z] = lattice.phase.map(f64::from);
     let (first_x, last_x) = cell_range(aabb.min[0], aabb.max[0], phase_x);
     let (first_z, last_z) = cell_range(aabb.min[2], aabb.max[2], phase_z);
     let CellColumns {
@@ -1340,6 +1355,8 @@ fn model_cells(
             bottom_y,
         },
     );
+    let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
+        .map(|resting| lattice.base_studs.unwrap_or(resting));
     Ok(ModelCells {
         origin,
         width,
@@ -1352,6 +1369,7 @@ fn model_cells(
         column_top: top,
         footing,
         part_cells,
+        field_studs,
     })
 }
 
