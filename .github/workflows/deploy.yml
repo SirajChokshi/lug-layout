@@ -423,6 +423,11 @@ jobs:
           done
           echo "::error::$PRODUCTION_URL still doesn't serve this build's index.html after 5 minutes."
           exit 1
+      - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
+        if: steps.deploy.outputs.deployed == 'true'
+        env:
+          PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
+        run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
       - name: Hold every model and open every starter on Production itself
         if: steps.deploy.outputs.deployed == 'true'
         env:

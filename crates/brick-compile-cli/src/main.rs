@@ -34,6 +34,7 @@ use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
+    UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -186,6 +187,7 @@ fn cover_json(cover: &ModelCover) -> Value {
                 "instance": cells.part_cells.instance,
                 "boxes": cells.part_cells.boxes,
             },
+            "fieldStuds": cells.field_studs,
         })
     });
     json!({
@@ -241,6 +243,7 @@ fn cover_summary(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
             "footprintCells": cells.footprint.len(),
+            "fieldStuds": cells.field_studs,
             "flatCells": cells.flat.len(),
             "restY": cells.bottom_y,
             "size": [cells.width, cells.depth],
@@ -942,12 +945,8 @@ fn run(args: &Args) -> Result<(), String> {
                 "{file}: palette notDrawn lists {stale}, which the model does not drop"
             ));
         }
-        let is_drawn = |instance: &ModelInstance| {
-            instance
-                .inline
-                .as_ref()
-                .is_none_or(|inline| !acknowledged.contains_key(inline))
-        };
+        let undrawn = UndrawnSections::new(acknowledged.keys());
+        let is_drawn = |instance: &ModelInstance| undrawn.draws(instance.inline.as_deref());
         let drawn: Vec<ModelInstance> = baked
             .instances
             .iter()

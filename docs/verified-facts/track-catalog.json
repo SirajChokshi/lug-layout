@@ -59,6 +59,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": null,
+        "straightStuds": 16,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 160,
         "zLdu": 0,
@@ -123,6 +128,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": null,
+        "turnSteps": 1
+      },
       "partFrame": {
         "xLdu": 156.07225805549513,
         "zLdu": 15.371775436548603,
@@ -220,6 +230,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": 32,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 320,
         "zLdu": 0,
@@ -317,6 +332,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": 32,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 320,
         "zLdu": 0,
@@ -414,6 +434,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": 32,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 320,
         "zLdu": 0,
@@ -511,6 +536,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": 32,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 320,
         "zLdu": 0,
@@ -574,6 +604,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": null,
+        "straightStuds": 16,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 160,
         "zLdu": 0,
@@ -638,6 +673,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": null,
+        "turnSteps": 1
+      },
       "partFrame": {
         "xLdu": 156.0730294984053,
         "zLdu": 15.371700497664731,
@@ -753,6 +793,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": null,
+        "straightStuds": 16,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 160,
         "zLdu": 0,
@@ -816,6 +861,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": null,
+        "straightStuds": 16,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 160,
         "zLdu": 0,
@@ -879,6 +929,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": null,
+        "straightStuds": 16,
+        "turnSteps": 0
+      },
       "partFrame": {
         "xLdu": 160,
         "zLdu": 0,
@@ -943,6 +998,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 40,
+        "straightStuds": null,
+        "turnSteps": 1
+      },
       "partFrame": {
         "xLdu": 156.07252013009995,
         "zLdu": 15.372210932704165,
@@ -1033,6 +1093,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 56,
+        "straightStuds": null,
+        "turnSteps": 1
+      },
       "partFrame": {
         "xLdu": 218.50052204752396,
         "zLdu": 21.520507967660414,
@@ -1123,6 +1188,11 @@
           ]
         }
       ],
+      "size": {
+        "radiusStuds": 72,
+        "straightStuds": null,
+        "turnSteps": 1
+      },
       "partFrame": {
         "xLdu": 280.93022255165755,
         "zLdu": 27.669206899285516,

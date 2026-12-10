@@ -39,13 +39,63 @@ pub struct RecordedRow {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UndrawnSections(BTreeSet<String>);
+
+impl UndrawnSections {
+    pub fn new<S: AsRef<str>>(sections: impl IntoIterator<Item = S>) -> Self {
+        UndrawnSections(
+            sections
+                .into_iter()
+                .map(|section| ldraw::normalize_reference(section.as_ref()))
+                .collect(),
+        )
+    }
+
+    pub fn draws(&self, inline: Option<&str>) -> bool {
+        inline.is_none_or(|section| !self.0.contains(section))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordedIdentification {
     model: String,
     rows: BTreeMap<RecordedKey, RecordedRow>,
+    undrawn: UndrawnSections,
     carried: Vec<Carry>,
 }
 
 impl RecordedIdentification {
+    pub fn published_without(mut self, undrawn: UndrawnSections) -> Self {
+        self.undrawn = undrawn;
+        self
+    }
+
+    fn carried_in_walk(&self, published_walk: &[usize]) -> Result<Vec<Carry>, ModelError> {
+        let walk_index = |instance: usize| {
+            published_walk
+                .get(instance)
+                .copied()
+                .ok_or(ModelError::CarriedInstanceMissing {
+                    instance,
+                    instances: published_walk.len(),
+                })
+        };
+        self.carried
+            .iter()
+            .map(|group| {
+                Ok(Carry {
+                    parts: group
+                        .parts
+                        .iter()
+                        .map(|&part| walk_index(part))
+                        .collect::<Result<_, _>>()?,
+                    via: walk_index(group.via)?,
+                    onto: walk_index(group.onto)?,
+                })
+            })
+            .collect()
+    }
+
     pub fn new(
         model: &str,
         rows: impl IntoIterator<Item = (RecordedKey, RecordedRow)>,
@@ -70,6 +120,7 @@ impl RecordedIdentification {
         Ok(RecordedIdentification {
             model: model.to_string(),
             rows: kept,
+            undrawn: UndrawnSections::default(),
             carried,
         })
     }
@@ -658,13 +709,15 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
-    let carried = options
-        .recorded
-        .map_or(&options.carried, |recorded| &recorded.carried)
-        .clone();
-    let mut baked = bake_identified(source, options)?;
+    let recorded = options.recorded;
+    let authoring_carried = options.carried.clone();
+    let (mut baked, published_walk) = bake_identified(source, options)?;
+    let carried = match recorded {
+        Some(recorded) => recorded.carried_in_walk(&published_walk)?,
+        None => authoring_carried,
+    };
     if !carried.is_empty() {
-        let unidentified = bake_identified(source, BakeOptions::default())?;
+        let (unidentified, _) = bake_identified(source, BakeOptions::default())?;
         carry(&mut baked.instances, &unidentified.instances, &carried)?;
         if let Some(authored) = baked.authored_identification.as_mut() {
             authored.carried = carried;
@@ -706,7 +759,10 @@ fn carry(
     Ok(())
 }
 
-fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
+fn bake_identified(
+    source: &str,
+    options: BakeOptions,
+) -> Result<(BakedModel, Vec<usize>), ModelError> {
     let (names, sections) = parsed_sections(source);
     if names.is_empty() {
         return Err(ModelError::Empty);
@@ -767,6 +823,7 @@ fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, Mod
         scope: _,
         applied,
         lsynth,
+        published_walk,
         ..
     } = out;
     if instances.is_empty() && loose.is_empty() {
@@ -808,7 +865,7 @@ fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, Mod
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
-    Ok(BakedModel {
+    let baked = BakedModel {
         sections: sections
             .iter()
             .enumerate()
@@ -837,7 +894,8 @@ fn bake_identified(source: &str, options: BakeOptions) -> Result<BakedModel, Mod
         authored_identification: authored,
         lsynth,
         framed_by_origin: sections.get(main).is_some_and(|main| main.frames_by_origin),
-    })
+    };
+    Ok((baked, published_walk))
 }
 
 fn drawn_file_colours(
@@ -930,10 +988,22 @@ struct WalkOutput<'a> {
     kept_authored: BTreeSet<AuthoredCoordinate>,
     recorded: Option<&'a RecordedIdentification>,
     applied: BTreeSet<RecordedKey>,
+    published_walk: Vec<usize>,
     lsynth: LsynthWalk,
 }
 
 impl WalkOutput<'_> {
+    fn instance_line(&mut self, inline: Option<&str>) -> Option<usize> {
+        let Some(recorded) = self.recorded else {
+            return Some(self.instances.len());
+        };
+        if !recorded.undrawn.draws(inline) {
+            return None;
+        }
+        self.published_walk.push(self.instances.len());
+        Some(self.published_walk.len() - 1)
+    }
+
     fn define_colour(&mut self, at: DefinitionAt, definition: &ColourDefinition) {
         if !RESERVED_COLOR_CODES.contains(&definition.colour.code) {
             self.scope.push(ScopedColour {
@@ -1157,24 +1227,26 @@ fn walk(
         }
         subfiles += 1;
         let paint = out.paint(model, *line_color, inherited);
-        let placement = model
-            .index
-            .get(reference.as_str())
-            .is_some_and(|&child| !model.sections[child].is_part());
+        let referenced = model.index.get(reference.as_str()).copied();
+        let placement = referenced.is_some_and(|child| !model.sections[child].is_part());
         let (kind, line_index) = if placement {
-            (AuthoredLineKind::Placement, out.submodels.len())
+            (AuthoredLineKind::Placement, Some(out.submodels.len()))
         } else {
-            (AuthoredLineKind::Instance, out.instances.len())
+            let inline = referenced.map(|child| model.names[child].as_str());
+            (AuthoredLineKind::Instance, out.instance_line(inline))
         };
         let keeps_pose = !placement && out.authored_pose_parts.contains(&pose_part_key(reference));
-        let line_matrix = out.identified_line(
-            line_matrix,
-            printed_translation,
-            kind,
-            line_index,
-            keeps_pose,
-            section == main_section(model.sections) && current.frames_by_origin,
-        )?;
+        let line_matrix = match line_index {
+            Some(line) => out.identified_line(
+                line_matrix,
+                printed_translation,
+                kind,
+                line,
+                keeps_pose,
+                section == main_section(model.sections) && current.frames_by_origin,
+            )?,
+            None => *line_matrix,
+        };
         let child_matrix = matrix.then(&line_matrix);
         let part_instance = |lsynth_part: bool| SynthInstance {
             at,
@@ -2103,6 +2175,17 @@ mod tests {
         assert!(baked.loose_geometry.is_empty());
     }
 
+    fn recorded_row(row: &AuthoredRow) -> RecordedRow {
+        let identified = match row.outcome {
+            Authored::Identified { value, .. } => Some(value),
+            Authored::SixteenthStep(_) | Authored::Unidentified => None,
+        };
+        RecordedRow {
+            printed: row.printed.to_string(),
+            identified,
+        }
+    }
+
     fn recorded_from(baked: &BakedModel) -> RecordedIdentification {
         let authored = baked
             .authored_identification
@@ -2110,22 +2193,200 @@ mod tests {
             .unwrap_or_else(|| panic!("the option records provenance"));
         RecordedIdentification::new(
             "nested.mpd",
-            authored.rows.iter().map(|row| {
-                let identified = match row.outcome {
-                    Authored::Identified { value, .. } => Some(value),
-                    Authored::SixteenthStep(_) | Authored::Unidentified => None,
-                };
-                (
-                    (row.kind, row.line, row.axis),
-                    RecordedRow {
-                        printed: row.printed.to_string(),
-                        identified,
-                    },
-                )
-            }),
+            authored
+                .rows
+                .iter()
+                .map(|row| ((row.kind, row.line, row.axis), recorded_row(row))),
             authored.carried.clone(),
         )
         .unwrap_or_else(|e| panic!("records: {e}"))
+    }
+
+    fn published_without(baked: &BakedModel, undrawn: &UndrawnSections) -> RecordedIdentification {
+        let mut drawn = 0;
+        let drawn_index: Vec<Option<usize>> = baked
+            .instances
+            .iter()
+            .map(|instance| {
+                undrawn.draws(instance.inline.as_deref()).then(|| {
+                    drawn += 1;
+                    drawn - 1
+                })
+            })
+            .collect();
+        let authored = baked
+            .authored_identification
+            .as_ref()
+            .unwrap_or_else(|| panic!("the option records provenance"));
+        RecordedIdentification::new(
+            "hosed.mpd",
+            authored.rows.iter().filter_map(|row| {
+                let line = match row.kind {
+                    AuthoredLineKind::Instance => drawn_index[row.line]?,
+                    AuthoredLineKind::Placement => row.line,
+                };
+                Some(((row.kind, line, row.axis), recorded_row(row)))
+            }),
+            authored
+                .carried
+                .iter()
+                .filter_map(|group| {
+                    Some(Carry {
+                        parts: group
+                            .parts
+                            .iter()
+                            .filter_map(|&part| drawn_index[part])
+                            .collect(),
+                        via: drawn_index[group.via]?,
+                        onto: drawn_index[group.onto]?,
+                    })
+                })
+                .collect(),
+        )
+        .unwrap_or_else(|e| panic!("records: {e}"))
+        .published_without(undrawn.clone())
+    }
+
+    const HOSED: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+        1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 hose.ldr\n\
+        1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        0 FILE hose.ldr\n\
+        4 16 0 0 0 10 0 0 10 0 10 0 0 10\n";
+
+    #[test]
+    fn recorded_identification_replays_instance_rows_in_the_numbering_that_leaves_out_undrawn_sections(
+    ) {
+        let identified = bake_model_with(HOSED, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let undrawn = UndrawnSections::new(["Hose.ldr"]);
+        let published = published_without(&identified, &undrawn);
+        let replay = |recorded: &RecordedIdentification| {
+            bake_model_with(
+                HOSED,
+                BakeOptions {
+                    recorded: Some(recorded),
+                    ..BakeOptions::default()
+                },
+            )
+            .map(|model| {
+                model
+                    .instances
+                    .iter()
+                    .map(|i| i.matrix.m)
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|e| e.to_string())
+        };
+        let plain = bake_model(HOSED).unwrap_or_else(|e| panic!("bakes plain: {e}"));
+        assert_eq!(
+            replay(&published),
+            Ok(vec![
+                plain.instances[0].matrix.m,
+                identified.instances[1].matrix.m
+            ])
+        );
+        assert_eq!(
+            replay(&published.clone().published_without(UndrawnSections::default())),
+            Err("hosed.mpd's recorded identification of instance 0's x was made from 3.13, but the file has 10.02 there".to_string())
+        );
+    }
+
+    const HOSED_CARRY: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+        1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 hose.ldr\n\
+        1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        1 16 3.14 -24 0.185 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        0 FILE hose.ldr\n\
+        4 16 0 0 0 10 0 0 10 0 10 0 0 10\n";
+
+    #[test]
+    fn recorded_carries_replay_their_parts_via_and_onto_in_the_numbering_that_leaves_out_undrawn_sections(
+    ) {
+        let carry = Carry {
+            parts: vec![2],
+            via: 2,
+            onto: 1,
+        };
+        let authored = bake_model_with(
+            HOSED_CARRY,
+            BakeOptions {
+                carried: vec![carry],
+                ..OMR
+            },
+        )
+        .unwrap_or_else(|e| panic!("bakes: {e}"));
+        let published = published_without(&authored, &UndrawnSections::new(["hose.ldr"]));
+        let replayed = bake_model_with(
+            HOSED_CARRY,
+            BakeOptions {
+                recorded: Some(&published),
+                ..BakeOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("replays: {e}"));
+        let plain = bake_model(HOSED_CARRY).unwrap_or_else(|e| panic!("bakes plain: {e}"));
+        let matrices = |model: &BakedModel| -> Vec<[f64; 12]> {
+            model.instances.iter().map(|i| i.matrix.m).collect()
+        };
+        assert_eq!(
+            matrices(&replayed),
+            vec![
+                plain.instances[0].matrix.m,
+                authored.instances[1].matrix.m,
+                authored.instances[2].matrix.m
+            ]
+        );
+    }
+
+    const HOSED_SUBMODEL: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+        1 16 10.02 0 -7.05 1 0 0 0 1 0 0 0 1 hose.ldr\n\
+        1 16 3.13 0 0.185 1 0 0 0 1 0 0 0 1 sub.ldr\n\
+        0 FILE sub.ldr\n\
+        1 16 10.02 24.03 4.1 1 0 0 0 1 0 0 0 1 3001.dat\n\
+        0 FILE hose.ldr\n\
+        4 16 0 0 0 10 0 0 10 0 10 0 0 10\n";
+
+    #[test]
+    fn a_framed_wrapper_of_the_file_replays_its_published_rows_with_each_placement_row_one_further_down(
+    ) {
+        let identified =
+            bake_model_with(HOSED_SUBMODEL, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let published = published_without(&identified, &UndrawnSections::new(["hose.ldr"]));
+        let wrapped = RecordedIdentification {
+            rows: published
+                .rows
+                .iter()
+                .map(|(&(kind, line, axis), row)| {
+                    let line = match kind {
+                        AuthoredLineKind::Placement => line + 1,
+                        AuthoredLineKind::Instance => line,
+                    };
+                    ((kind, line, axis), row.clone())
+                })
+                .collect(),
+            ..published.clone()
+        };
+        let wrapper = format!(
+            "0 FILE wrapper.ldr\n0 !BRR FRAME ORIGIN\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 main.ldr\n{HOSED_SUBMODEL}"
+        );
+        let replayed = bake_model_with(
+            &wrapper,
+            BakeOptions {
+                recorded: Some(&wrapped),
+                ..BakeOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("replays: {e}"));
+        let plain = bake_model(HOSED_SUBMODEL).unwrap_or_else(|e| panic!("bakes plain: {e}"));
+        assert_eq!(
+            replayed
+                .instances
+                .iter()
+                .map(|i| i.matrix.m)
+                .collect::<Vec<_>>(),
+            vec![
+                plain.instances[0].matrix.m,
+                identified.instances[1].matrix.m
+            ]
+        );
     }
 
     const NESTED: &str = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\

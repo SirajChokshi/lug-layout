@@ -183,7 +183,7 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        lattice_reason: Option<Reason>,
+        lattice_reason: Option<Box<Reason>>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
@@ -559,6 +559,7 @@ pub struct Cells {
     origin: [f64; 2],
     size: [usize; 2],
     bottom_y: f64,
+    field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Serialize)]
@@ -580,6 +581,7 @@ impl From<&ModelCover> for Cover {
                 origin: cells.origin,
                 size: [cells.width, cells.depth],
                 bottom_y: cells.bottom_y,
+                field_studs: cells.field_studs,
             }),
         }
     }

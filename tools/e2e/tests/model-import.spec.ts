@@ -365,7 +365,7 @@ test("a custom model imports with the compiler built into the app, and no wasm c
     if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
     else await route.continue();
   });
-  await page.context().route("**/bundle/*/manifest.json", async (route) => {
+  await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
     const response = await route.fetch();
     const manifest: { readonly compiler: object } = await response.json();
     await route.fulfill({

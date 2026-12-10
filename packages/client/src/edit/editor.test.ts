@@ -68,10 +68,9 @@ import {
   MateReport,
   modelEnd,
   ProposalProgress,
-  NOTHING_BESIDE,
+  KernelRoadWorld,
   NO_EDGE,
   RAIL_SPOT_FLOATS,
-  RoadNetwork,
   SPOT_EDGE,
   SPOT_OFFSET,
   VEHICLE_POSE_FLOATS,
@@ -79,7 +78,7 @@ import {
   type CrossingTrack,
   type LatticePose,
   type RailNetwork,
-  type RoadSurroundings,
+  type RoadJoinReport,
   type LduRect,
   type RampPart,
   type RoadPlacement,
@@ -103,11 +102,8 @@ import {
   STUD_LDU,
   composePose16,
   exactRationalToFloat64,
-  isRot90,
   parseExactRational,
   pose16,
-  rot90Cos,
-  rot90Sin,
   subtractExactRational,
   UNROUNDED_TOLERANCE_LDU,
   zeta16,
@@ -179,6 +175,7 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -320,7 +317,6 @@ import {
 } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
-import { BOX_FLOATS } from "./local-box.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { assemblyLabel } from "./assembly-labels.ts";
 import type { Placeable } from "./placeable.ts";
@@ -349,7 +345,7 @@ import { onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
 import { meshesSettled } from "./mesh-progress.ts";
-import { posedBox } from "./placed-chunks.ts";
+import { posedBox, topBoxesOf, writePosedWorldBox } from "./placed-chunks.ts";
 import { chosen, settledChoice } from "./editor-choice.test-support.ts";
 import {
   TYPED_ARRAYS,
@@ -6062,6 +6058,64 @@ async function placedChange(editor: IEditor, before: string): Promise<void> {
   });
 }
 
+const MY_SHED_AND_FIGURE = "my-shed-and-figure.mpd";
+const COLOUR_NO_LDCONFIG_NAMES = 4321;
+
+function myShedAndFigure(): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${MY_SHED_AND_FIGURE}`,
+      "0 A builder's shed with its top brick in a colour no LDConfig names, and a figure beside it",
+      `0 Name: ${MY_SHED_AND_FIGURE}`,
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr",
+      "1 16 60 0 0 1 0 0 0 1 0 0 0 1 figure.ldr",
+      "0 FILE shed.ldr",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      `1 ${COLOUR_NO_LDCONFIG_NAMES} 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      "0 FILE figure.ldr",
+      new TextDecoder().decode(myFigure()),
+    ].join("\n"),
+  );
+}
+
+it("takes a figure out of a builder's own file whose earlier sub-model holds a brick it doesn't draw, so that the figure and the rest stand where the file stood and between them hold every instance the file draws, none twice", async () => {
+  const { editor, backend, catalog } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
+  const sha256 = importedSha256(item);
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
+  const file = await catalog.load(catalog.itemRefId(item) ?? -1);
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const whole = editor.snapshot().selection?.primary;
+  const figure = whole?.kind === "model" ? whole.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const after = placedRefs(editor);
+  const [pieceRows = [], restRows = []] = await Promise.all(
+    after.map(async ({ ref }) => instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1))),
+  );
+  expect({
+    tookOut,
+    refusal: editor.snapshot().selectionRefusal,
+    refs: after.map(({ ref }) => ref),
+    poses: after.map(poseOfPlacement),
+    rows: [...pieceRows, ...restRows].toSorted(),
+    inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+  }).toEqual({
+    tookOut: true,
+    refusal: null,
+    refs: [`piece:s1.${sha256}`, `piece:w-s1.${sha256}`],
+    poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+    rows: instanceRows(file),
+    inBoth: [],
+  });
+});
+
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
@@ -6284,6 +6338,7 @@ const PINNED_OMR_FILES = new URL("../../../../.cache/omr/", import.meta.url);
 const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "2150-1": ["ldraw:73435"],
   "10264-1": ["ldraw:30041", "ldraw:64798"],
+  "10218-1": ["ldraw:3852a"],
 };
 
 function declarePinnedSetParts(set: string): void {
@@ -6538,6 +6593,15 @@ async function ownImportOfPinnedSet(set: string) {
   return { own, differences: differencesFromSet(catalog, user, copy) };
 }
 
+function rowsWithout(rows: ReadonlyArray<string>, taken: ReadonlyArray<string>): string[] {
+  const left = [...rows];
+  for (const row of taken) {
+    const at = left.indexOf(row);
+    if (at >= 0) left.splice(at, 1);
+  }
+  return left;
+}
+
 function poseOfPlacement({
   x,
   z,
@@ -6662,6 +6726,58 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
     },
     480_000,
   );
+
+  it("takes a piece out of a placed 10218-1, whose recorded identification counts only the instances its bundle draws, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
+    const set = "10218-1";
+    declarePinnedSetParts(set);
+    const pinned = servingPinnedOmrFiles();
+    try {
+      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+      const item = `omr:${set}`;
+      await loadCatalogItem(catalog, item);
+      await settledPlacer(editor, backend)(item, 0, 0);
+      editor.chooseItem(null);
+      const [placed] = placedRefs(editor);
+      if (!placed) throw new Error(`${set} wasn't placed`);
+      const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+      clickGround(editor, backend, placed.x, placed.z);
+      if (editor.snapshot().selection?.primary.kind !== "model") {
+        clickGround(editor, backend, placed.x, placed.z);
+      }
+      const whole = editor.snapshot().selection?.primary;
+      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+      editor.selectInAssembly(first ?? -1);
+
+      const tookOut = await editor.takeOutSelected(0);
+
+      const after = placedRefs(editor);
+      const [pieceRows = [], restRows = []] = await Promise.all(
+        after.map(async ({ ref }) =>
+          instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1)),
+        ),
+      );
+      const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+      expect({
+        tookOut,
+        refusal: editor.snapshot().selectionRefusal,
+        refs: after.map(({ ref }) => ref),
+        poses: after.map(poseOfPlacement),
+        pieceHoldsSome: pieceRows.length > 0,
+        inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+        missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+      }).toEqual({
+        tookOut: true,
+        refusal: null,
+        refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+        poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+        pieceHoldsSome: true,
+        inBoth: [],
+        missing: [],
+      });
+    } finally {
+      pinned.mockRestore();
+    }
+  }, 480_000);
 
   it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
     const set = "10264-1";
@@ -7026,6 +7142,37 @@ it("seats a pin connector picked on its own seat from a palette set's corrected 
     refusal: null,
     placed: ownFile.placed,
     box: ownFile.box,
+  });
+}, 480_000);
+
+it("places a minifig of 10218-1 picked on its own seat from the set's corrected copy, whose recorded identification counts only the instances its bundle draws", async () => {
+  const set = "10218-1";
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  declarePinnedSetParts(set);
+  const pinned = await importUserFile(
+    editor,
+    `${set}.mpd`,
+    new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES))),
+  );
+  const minifig = await setCopyPieceItem(catalog, pinned, set, "10218 - minifig1.ldr");
+
+  const placed = await placer(editor, backend)(minifig, 0, 0);
+
+  expect({ placed, refs: placedRefs(editor).map(({ ref }) => ref) }).toEqual({
+    placed: { placements: 1, refusedClicks: 0, reason: null },
+    refs: [
+      expect.stringMatching(new RegExp(`^piece:s[0-9]+\\.of\\.${set}\\.own\\.[0-9a-f]{64}$`, "u")),
+    ],
   });
 }, 480_000);
 
@@ -18856,7 +19003,7 @@ async function setTwoStudsIntoPendingImport() {
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((entry) => entry.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   await chosen(editor, SET);
   backend.aim(320 + wide * 20 - 2 * STUD_LDU, 320);
   return { ...started, item };
@@ -20052,6 +20199,71 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
       `${module} 1600,${CHAIN_ROW_Z} y0`,
       `${module} 2240,${CHAIN_ROW_Z} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+const SIZED_SETS = ["10017-1", "10014-1", "10133-1", "10264-1", "10185-1"] as const;
+
+it("sizes official trains, which rest on nothing, by what they reach, and modulars by the stud field they stand on, the same before and after they load", async () => {
+  const { editor, catalog } = await startEditor([...SIZED_SETS]);
+  const listed = () =>
+    Object.fromEntries(
+      SIZED_SETS.map((set) => {
+        const view = editor.snapshot().catalog.find((item) => item.id === `omr:${set}`);
+        return [set, view ? sizeText(view.size) : null];
+      }),
+    );
+  const unloaded = listed();
+  for (const set of SIZED_SETS) await loadCatalogItem(catalog, `omr:${set}`);
+  const loaded = listed();
+
+  const read = {
+    "10017-1": "27.4 × 8.1 studs",
+    "10014-1": "19.5 × 7.6 studs",
+    "10133-1": "35.3 × 16.8 studs",
+    "10264-1": "32 × 32 studs · reaches 48.2 × 33",
+    "10185-1": "32 × 32 studs · reaches 32 × 33.5",
+  };
+  expect({ unloaded, loaded }).toEqual({ unloaded: read, loaded: read });
+}, 240_000);
+
+it("sizes my MILS straight by the stud field it stands on and what its pins reach, my brick by its studs and my own wagons, which rest on nothing, by what they reach, the same in the library, the held ghost and the selection", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  const listed = (item: string) => {
+    const view = editor.snapshot().catalog.find((entry) => entry.id === item);
+    return view ? [sizeText(view.size), sizeText(view.size, "compact")] : null;
+  };
+  const sizes = { straight: listed(straight), brick: listed(brick), wagons: listed(wagons) };
+  const place = placer(editor, backend);
+  editor.chooseItem(straight);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const ghost = editor.snapshot().labels.find((label) => label.kind === "ghost")?.text ?? null;
+  await place(straight, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection;
+
+  expect({
+    sizes,
+    ghost,
+    selected: selected ? sizeText(selected.size) : null,
+  }).toEqual({
+    sizes: {
+      straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
+      brick: ["4 × 2 studs", "4×2"],
+      wagons: ["63.5 × 6 studs", "63.5×6"],
+    },
+    ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
+    selected: "32 × 32 studs · reaches 33.5 × 32",
   });
 }, 120_000);
 
@@ -22025,9 +22237,9 @@ it("measures in studs and cm: a user's model reads its size held and selected, a
     escapedMidDrag,
     after: { mode: editor.snapshot().mode, rulers: editor.snapshot().rulers },
   }).toEqual({
-    whileHeld: ["ghost: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileHeld: ["ghost: 32 × 64 studs (25.6 × 51.2 cm)"],
     putDown: [],
-    whileSelected: ["selection: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileSelected: ["selection: 32 × 64 studs (25.6 × 51.2 cm)"],
     firstDraftDeletable: true,
     firstDraftDeleted: [],
     measured: ["ruler: 5 studs · 4 cm (3 × 4)", "ruler: 32 studs · 25.6 cm"],
@@ -23084,7 +23296,7 @@ it("assist moves a held set that would cut two studs into a placed set to a mate
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -23431,7 +23643,7 @@ async function setTwoStudsIntoSet(gate: IAssetFetcher = new BundleDirectoryFetch
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -23729,7 +23941,7 @@ it("commits the settled assist pose for a click made before the search settles, 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await placer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     const clock = sliced ? slowClock() : null;
@@ -26459,7 +26671,7 @@ it("decides a click queued while a set's tables load in the mode in effect when 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await settledPlacer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     editor.setPlacementMode(mode);
@@ -30713,6 +30925,11 @@ const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
 
+function studsReachedAcross(editor: IEditor, id: string): number {
+  const size = editor.snapshot().catalog.find((item) => item.id === id)?.size;
+  return size?.kind === "field" ? Math.round(size.reachLdu[0] / STUD) : 0;
+}
+
 function heldDetail(editor: IEditor, backend: AimedBackend, at: PlanPoint): string | null {
   backend.aim(...at);
   editor.pointerMove(0, 0);
@@ -30886,7 +31103,7 @@ it("says how big the held oval is in its holding line, one straight longer on ea
     sides: [0, 1, 2].map((step) => Number(first?.[1]) + step),
     longer: [0, straightStuds, 2 * straightStuds],
     across: [first?.[3], first?.[3], first?.[3]],
-    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs · `, "u")),
+    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs \\(`, "u")),
   });
 }, 120_000);
 
@@ -38021,91 +38238,59 @@ function crossingRampParts(catalog: IPlaceableCatalog): ReadonlyArray<RampPart> 
   });
 }
 
-interface DumpedModel {
-  readonly x: number;
-  readonly z: number;
-  readonly yLdu: number;
-  readonly rot: number;
-  readonly boxes: Float32Array;
-}
+const TOPS_IDS_FROM = 1_000_000;
+const TOP_BOX_FLOATS = 5;
 
-function topOver({ x, z, yLdu, rot, boxes }: DumpedModel, atX: number, atZ: number): number {
-  if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn`);
-  const cos = rot90Cos(rot);
-  const sin = rot90Sin(rot);
-  let top = Number.NEGATIVE_INFINITY;
-  for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
-    const loX = boxes[b] ?? 0;
-    const loZ = boxes[b + 2] ?? 0;
-    const hiX = boxes[b + 3] ?? 0;
-    const hiZ = boxes[b + 5] ?? 0;
-    const ax = x + cos * loX + sin * loZ;
-    const az = z - sin * loX + cos * loZ;
-    const bx = x + cos * hiX + sin * hiZ;
-    const bz = z - sin * hiX + cos * hiZ;
-    const over =
-      atX >= Math.min(ax, bx) &&
-      atX <= Math.max(ax, bx) &&
-      atZ >= Math.min(az, bz) &&
-      atZ <= Math.max(az, bz);
-    if (over) top = Math.max(top, yLdu + (boxes[b + 4] ?? 0));
-  }
-  return top;
-}
-
-function cellCentre(cell: number): number {
-  return cell * STUD + STUD / 2;
-}
-
-class DumpedSurroundings implements RoadSurroundings {
-  private readonly models: ReadonlyArray<DumpedModel>;
-
-  constructor(editor: IEditor, catalog: IPlaceableCatalog) {
-    const { refs, placements } = editor.dump();
-    this.models = placements.refId.flatMap((ref, i) => {
-      const refId = catalog.itemRefId(refs[ref] ?? "");
-      const placeable = refId === null ? undefined : catalog.placeables()[refId];
-      if (!placeable || placeable.road !== null) return [];
-      return [
-        {
-          x: placements.x[i] ?? 0,
-          z: placements.z[i] ?? 0,
-          yLdu: (placements.yPlates[i] ?? 0) * PLATE_LDU,
-          rot: placements.rot[i] ?? 0,
-          boxes: placeable.partBoxes,
-        },
-      ];
-    });
-  }
-
-  besideAt(
-    cellX: number,
-    cellZ: number,
-    fromX: number,
-    fromZ: number,
-    topSixteenths: Float64Array,
-  ): number {
-    let beside = NOTHING_BESIDE;
-    let top = Number.NEGATIVE_INFINITY;
-    this.models.forEach((model, index) => {
-      const at = topOver(model, cellCentre(cellX), cellCentre(cellZ));
-      const under =
-        topOver(model, cellCentre(fromX), cellCentre(fromZ)) !== Number.NEGATIVE_INFINITY;
-      if (at <= top || under) return;
-      top = at;
-      beside = index;
-    });
-    if (beside !== NOTHING_BESIDE) topSixteenths[0] = Math.round(top * SIXTEENTHS_PER_LDU);
-    return beside;
-  }
+function rebuiltRoadReport(
+  editor: IEditor,
+  container: Container,
+  catalog: IPlaceableCatalog,
+  roads: ReadonlyArray<RoadPlacement>,
+): RoadJoinReport {
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (kernel === null) throw new Error("the editor has no layout module");
+  const world = new KernelRoadWorld(kernel);
+  const { refs, placements } = editor.dump();
+  placements.refId.forEach((ref, i) => {
+    const refId = catalog.itemRefId(refs[ref] ?? "");
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    if (!placeable) return;
+    const pose = {
+      x: placements.x[i] ?? 0,
+      z: placements.z[i] ?? 0,
+      yPlates: placements.yPlates[i] ?? 0,
+      rot: placements.rot[i] ?? 0,
+    };
+    const box = writePosedWorldBox(
+      placeable.box,
+      pose.x,
+      pose.z,
+      pose.yPlates * PLATE_LDU,
+      pose.rot,
+      {
+        minX: 0,
+        minY: 0,
+        minZ: 0,
+        maxX: 0,
+        maxY: 0,
+        maxZ: 0,
+      },
+    );
+    const key = world.newKey();
+    const tops = topBoxesOf(placeable);
+    world.body(key, tops, tops.length / TOP_BOX_FLOATS, placeable.road !== null);
+    world.place(TOPS_IDS_FROM + i, key, pose, box);
+  });
+  for (const road of roads) world.add(road);
+  const report = world.report();
+  world.dispose();
+  return report;
 }
 
 function expectFullRebuild(editor: IEditor, container: Container, catalog: IPlaceableCatalog) {
   const dump = editor.dump();
   const roads = rankedRoads(editor, catalog);
-  expect(dump.roads).toEqual(
-    new RoadNetwork(roads, new DumpedSurroundings(editor, catalog)).report(),
-  );
+  expect(dump.roads).toEqual(rebuiltRoadReport(editor, container, catalog, roads));
   const pieces = container.get(TRACK_WORLD).drawing()?.crossingPieces() ?? [];
   const tracks = pieces.map((piece): CrossingTrack => {
     const system = crossingFacts.systems.find((entry) => entry.system === piece.system);
@@ -43672,3 +43857,241 @@ it("my own hung brick, a 2x4 with a 1x1 held a plate up past its end, held over 
     added: [`${held} 380,400 y0`],
   });
 }, 180_000);
+
+const ROAD_PARITY_ITEMS = [
+  "ldraw:44336p04@72",
+  "ldraw:44336p01@2",
+  "ldraw:44341p02@72",
+  "ldraw:44342p02@72",
+  "ldraw:44343p03@72",
+  "ldraw:30225b@72",
+  "ldraw:69958@72",
+  "ldraw:71772@72",
+  "ldraw:71772p01@72",
+  "ldraw:3811@2",
+];
+const ROAD_PARITY_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+const LIFT_PARITY_SEEDS = [1, 2, 3, 4, 5, 6];
+const LIFT_PARITY_STEPS = 30;
+const LIFT_PARITY_SEED_STRIDE = 7919;
+const ROAD_PARITY_ANSWERS = new URL(
+  "../../../test-fixtures/road-parity/typescript-road-answers.json.gz",
+  import.meta.url,
+);
+const PARITY_TIMEOUT_MS = 900_000;
+
+interface RecordedRoadRun {
+  readonly seed: number;
+  readonly span?: number;
+  readonly answers: ReadonlyArray<unknown>;
+}
+
+interface RecordedRoadAnswers {
+  readonly road: ReadonlyArray<RecordedRoadRun>;
+  readonly lift: ReadonlyArray<RecordedRoadRun>;
+}
+
+let recordedRoadAnswers: Promise<RecordedRoadAnswers> | null = null;
+
+function typescriptRoadAnswers(): Promise<RecordedRoadAnswers> {
+  recordedRoadAnswers ??= readFile(ROAD_PARITY_ANSWERS).then((gz): RecordedRoadAnswers =>
+    JSON.parse(gunzipSync(gz).toString("utf8")),
+  );
+  return recordedRoadAnswers;
+}
+
+async function recordedRun(
+  family: keyof RecordedRoadAnswers,
+  seed: number,
+): Promise<RecordedRoadRun> {
+  const run = (await typescriptRoadAnswers())[family].find((recorded) => recorded.seed === seed);
+  if (!run)
+    throw new Error(`the recorded TypeScript answers hold no ${family} run for seed ${seed}`);
+  return run;
+}
+
+function parityRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parityText(value: unknown): string {
+  const plain: unknown = JSON.parse(
+    JSON.stringify(value, (key, v: unknown) =>
+      key.endsWith("Ms") || typeof v === "function"
+        ? undefined
+        : ArrayBuffer.isView(v)
+          ? Array.from(v as unknown as ArrayLike<number>)
+          : v,
+    ),
+  );
+  return JSON.stringify(plain, null, 1);
+}
+
+for (const seed of ROAD_PARITY_SEEDS) {
+  it(
+    `answers every hover, road snap, click and undo of road parity run ${seed} on users' road files, bricks and palette road plates byte for byte as the TypeScript road snap and road network did`,
+    async () => {
+      const recorded = await recordedRun("road", seed);
+      const span = recorded.span ?? 0;
+      const { editor, backend, frame } = await startImportingEditor();
+      const rand = parityRandom(seed);
+      const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
+      const userL = await importUserFile(
+        editor,
+        "zz-l-of-roads.ldr",
+        userRoadFile("zz-l-of-roads.ldr", [
+          "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+          "1 72 640 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+          "1 72 0 0 -640 0 0 1 0 1 0 -1 0 0 44341p02.dat",
+        ]),
+      );
+      const userBricks = await importUserFile(
+        editor,
+        "zz-bricks.ldr",
+        usersBricks("zz-bricks.ldr", [
+          "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+          "1 1 40 -48 0 1 0 0 0 1 0 0 0 1 3003.dat",
+        ]),
+      );
+      const userHang = await importUserFile(
+        editor,
+        "zz-hanging-brick.ldr",
+        userRoadFile("zz-hanging-brick.ldr", [
+          "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+          "1 4 330 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        ]),
+      );
+      const items = [...ROAD_PARITY_ITEMS, userL, userBricks, userHang];
+      const log: unknown[] = [];
+      for (let step = 0; step < recorded.answers.length; step++) {
+        const item = choose(items);
+        const x = Math.round((rand() * span - span / 2) / 10) * 10;
+        const z = Math.round((rand() * span - span / 2) / 10) * 10;
+        const turns = Math.floor(rand() * 4);
+        const action = rand();
+        await chosen(editor, item);
+        for (let t = 0; t < turns; t++) editor.rotate(0);
+        backend.aim(x, z);
+        editor.pointerMove(0, 0);
+        const hover = await settledHover(editor, frame);
+        const snap = editor.snapshot().snap;
+        let did = "hover";
+        if (action < 0.6) {
+          const before = editor.snapshot().placements;
+          editor.click(0, 0, 0);
+          did = editor.snapshot().placements > before ? "placed" : "refused";
+        } else if (action < 0.68) {
+          editor.undo(0);
+          did = "undo";
+        }
+        const { refs, placements } = editor.dump();
+        log.push({
+          step,
+          item,
+          x,
+          z,
+          turns,
+          hover,
+          snap,
+          did,
+          lastRefusal: editor.snapshot().lastRefusal?.reason ?? null,
+          refs,
+          placements,
+          roads: editor.snapshot().roads,
+        });
+      }
+      expect(parityText(log)).toBe(parityText(recorded.answers));
+    },
+    PARITY_TIMEOUT_MS,
+  );
+}
+
+function parityRoadModule(): Uint8Array {
+  return userRoadFile("zz-road-module.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+    "1 15 -260 -24 -260 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 260 -24 260 1 0 0 0 1 0 0 0 1 3001.dat",
+  ]);
+}
+
+for (const seed of LIFT_PARITY_SEEDS) {
+  it(
+    `answers every lift offer, road snap, click and undo of lift parity run ${seed} with my own module and a user's road module over plates byte for byte as the TypeScript lift cover and road snap did`,
+    async () => {
+      const recorded = await recordedRun("lift", seed);
+      const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
+      const roadModule = await importUserFile(editor, "zz-road-module.ldr", parityRoadModule());
+      const rand = parityRandom(seed * LIFT_PARITY_SEED_STRIDE);
+      const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
+      for (let p = 0; p < 3; p++) {
+        const extra = choose([
+          "ldraw:3811@2",
+          "ldraw:44336p04@72",
+          "ldraw:69958@72",
+          "ldraw:3811@2",
+        ]);
+        await place(
+          extra,
+          Math.round((rand() * 2560 - 1280) / 20) * 20,
+          Math.round((rand() * 2560 - 1280) / 20) * 20,
+        );
+      }
+      const log: unknown[] = [];
+      for (let step = 0; step < LIFT_PARITY_STEPS; step++) {
+        const item = rand() < 0.6 ? module : roadModule;
+        const x = Math.round((rand() * 1600 - 800) / 10) * 10;
+        const z = Math.round((rand() * 1600 - 800) / 10) * 10;
+        const turns = Math.floor(rand() * 4);
+        const action = rand();
+        await chosen(editor, item);
+        for (let t = 0; t < turns; t++) editor.rotate(0);
+        backend.aim(x, z);
+        editor.pointerMove(0, 0);
+        const hover = await settledHover(editor, frame);
+        const placement = hover?.placement;
+        const offer = placement
+          ? {
+              pose: placement.pose,
+              accepted: placement.accepted,
+              lifts: placement.lifts.map(
+                (model) =>
+                  `${model.item} ${model.pose.x},${model.pose.z} y${model.pose.yPlates} r${model.pose.rot}`,
+              ),
+            }
+          : null;
+        let did = "hover";
+        if (action < 0.35) {
+          const before = editor.snapshot().placements;
+          editor.click(0, 0, 0);
+          did = editor.snapshot().placements > before ? "placed" : "refused";
+          if (did === "placed" && rand() < 0.5) {
+            editor.undo(0);
+            did = "placed-undone";
+          }
+        }
+        log.push({
+          step,
+          item,
+          x,
+          z,
+          turns,
+          offer,
+          refusal: hover?.refusal ?? null,
+          snap: editor.snapshot().snap,
+          did,
+          poses: posesOf(editor),
+          roads: editor.snapshot().roads,
+        });
+      }
+      expect(parityText(log)).toBe(parityText(recorded.answers));
+    },
+    PARITY_TIMEOUT_MS,
+  );
+}

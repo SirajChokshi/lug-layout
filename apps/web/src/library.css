@@ -727,8 +727,11 @@
 }
 
 .palette-blueprints .palette-thumb {
-  grid-row: span 2;
   background: var(--surface-panel-solid);
+}
+
+.palette-blueprints .catalog-meta {
+  grid-column: 1 / -1;
 }
 
 .palette-blueprints .palette-star {

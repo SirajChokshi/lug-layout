@@ -5,14 +5,16 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-default = ["pins", "track"]
+default = ["pins", "roads", "track"]
 pins = ["dep:brick-pins"]
+roads = ["dep:brick-roads"]
 track = ["dep:brick-track", "brick-track/layout"]
 
 [dependencies]
 brick-layout.workspace = true
 brick-plugin.workspace = true
 brick-pins = { workspace = true, optional = true }
+brick-roads = { workspace = true, optional = true }
 brick-track = { workspace = true, optional = true }
 
 [lints]

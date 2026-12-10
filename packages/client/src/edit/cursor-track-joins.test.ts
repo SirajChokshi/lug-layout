@@ -1,12 +1,10 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { CANDIDATE_JOINS, CANDIDATE_WORDS, NO_TARGET, type LayoutKernel } from "@brr/domain";
+import { CANDIDATE_JOINS, CANDIDATE_WORDS } from "@brr/domain";
 import {
   attachPose16,
   normalizeHeading16,
-  PLATE_SIXTEENTHS,
   pose16,
   rotateZeta16,
-  SIXTEENTHS_PER_LDU,
   STUD_LDU,
   ZETA16_ORDER,
 } from "@brr/math";
@@ -16,20 +14,13 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import {
-  HeldConnectors,
-  writeCandidateLatticePose,
-  type IConnectorSnap,
-  type SnapWorld,
-} from "../connect/connector-snap.ts";
-import { latticeFrameHeading } from "../connect/model-track-ends.ts";
+import { writeCandidateLatticePose } from "../connect/connector-snap.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import {
   CONNECTOR_SNAP,
   EDITOR,
-  LAYOUT_KERNEL_INSTALLER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   TRACK_WORLD,
@@ -144,34 +135,6 @@ interface CursorPose {
   readonly rot: number;
 }
 
-function exportJoins(
-  kernel: LayoutKernel,
-  snap: IConnectorSnap,
-  world: SnapWorld,
-  held: HeldConnectors,
-  pose: CursorPose,
-): number {
-  const heading = latticeFrameHeading(pose.rot);
-  snap.aim(world, held, {
-    xLdu: pose.x,
-    zLdu: pose.z,
-    yPlates: pose.yPlates,
-    heading,
-    anchor: 0,
-    reachLdu: 0,
-    behindLdu: 0,
-    risePlates: 0,
-    targetPlacement: NO_TARGET,
-    target: NO_TARGET,
-  });
-  return kernel.snapJoins(
-    pose.x * SIXTEENTHS_PER_LDU,
-    pose.z * SIXTEENTHS_PER_LDU,
-    pose.yPlates * PLATE_SIXTEENTHS,
-    heading,
-  );
-}
-
 function sweepAround(rot: number): ReadonlyArray<CursorPose> {
   const poses: CursorPose[] = [];
   for (let turn = 0; turn < QUARTER_TURNS; turn++) {
@@ -192,9 +155,9 @@ function sweepAround(rot: number): ReadonlyArray<CursorPose> {
 }
 
 it.for(HELD_MODELS)(
-  "counts the joins of $model held at $rot quarter turns by a laid run, from the layout module's snap joins exactly as the editor's cursor count does, at the join, off it, raised, turned and swept around it",
+  "counts the joins of $model held at $rot quarter turns by a laid run through the editor's placement query: one at the join, none off it, raised or turned, and none anywhere else swept around it",
   { timeout: 240_000 },
-  async ({ model, item: heldItem, straight, rot, crowded }, { annotate }) => {
+  async ({ model, item: heldItem, straight, rot, crowded }) => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const container = new Container();
     container.load(
@@ -230,9 +193,8 @@ it.for(HELD_MODELS)(
     const drawing = trackWorld.drawing();
     const carried = placeable ? trackWorld.modelTrack(placeable) : undefined;
     const end = carried?.openEnds[0];
-    const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
-    if (!placeable || !drawing || !carried || !end || !kernel) {
-      throw new Error(`${model} has no open end, or the layout module didn't load`);
+    if (!placeable || !drawing || !carried || !end) {
+      throw new Error(`${model} has no open end`);
     }
     const turn = normalizeHeading16(-QUARTER_TURN_STEPS * rot);
     const turnedEnd = pose16(rotateZeta16(end.pose.position, turn), turn + end.pose.heading);
@@ -258,14 +220,10 @@ it.for(HELD_MODELS)(
 
     const host = editor["query"]["host"];
     const snap = container.get(CONNECTOR_SNAP);
-    const held = new HeldConnectors("quarter-turn", carried.openEnds);
     const counts = { trackEnds: 0, trackJoins: 0 };
-    const counted = (pose: CursorPose) => {
+    const counted = (pose: CursorPose): number => {
       host.trackJoins(placeable, pose, counts);
-      return {
-        typescript: counts.trackJoins,
-        layoutModule: exportJoins(kernel, snap, drawing, held, pose),
-      };
+      return counts.trackJoins;
     };
     const named = {
       away: counted({ x: AWAY_STUDS * STUD_LDU, z: AWAY_STUDS * STUD_LDU, yPlates: 0, rot }),
@@ -275,12 +233,7 @@ it.for(HELD_MODELS)(
       turnedAQuarter: counted({ x: 0, z: 0, yPlates: 0, rot: (rot + 1) % QUARTER_TURNS }),
     };
     const swept = sweepAround(rot).map(counted);
-    const sweep = {
-      poses: swept.length,
-      joining: swept.filter(({ typescript }) => typescript > 0).length,
-      disagreeing: swept.filter(({ typescript, layoutModule }) => typescript !== layoutModule)
-        .length,
-    };
+    const sweep = { poses: swept.length, joining: swept.filter((joins) => joins > 0).length };
     const connected = editor["connectedOf"](placeable);
     const snapCandidateJoinsAtTheJoin = (): number | null => {
       const aimed = vi.spyOn(snap, "aim");
@@ -300,17 +253,6 @@ it.for(HELD_MODELS)(
       }
       return null;
     };
-    await annotate(
-      [
-        ...Object.entries(named).map(
-          ([pose, { typescript, layoutModule }]) =>
-            `${pose}: layout module ${layoutModule}, TypeScript ${typescript}`,
-        ),
-        `swept: ${sweep.poses} poses, ${sweep.joining} joining, ${sweep.disagreeing} disagreeing`,
-      ].join("; "),
-      "join counts",
-    );
-
     const joinsThere = crowded ? 0 : 1;
     expect({
       layoutModule: editor.snapshot().engine.layout.state,
@@ -319,14 +261,13 @@ it.for(HELD_MODELS)(
       snapCandidateJoinsAtTheJoin: snapCandidateJoinsAtTheJoin(),
     }).toEqual({
       layoutModule: "loaded",
-      away: { typescript: 0, layoutModule: 0 },
-      atTheJoin: { typescript: joinsThere, layoutModule: joinsThere },
-      twoStudsOff: { typescript: 0, layoutModule: 0 },
-      aPlateUp: { typescript: 0, layoutModule: 0 },
-      turnedAQuarter: { typescript: 0, layoutModule: 0 },
-      sweep: { poses: sweep.poses, joining: sweep.joining, disagreeing: 0 },
+      away: 0,
+      atTheJoin: joinsThere,
+      twoStudsOff: 0,
+      aPlateUp: 0,
+      turnedAQuarter: 0,
+      sweep: { poses: sweep.poses, joining: joinsThere },
       snapCandidateJoinsAtTheJoin: joinsThere,
     });
-    expect(sweep.joining > 0).toBe(!crowded);
   },
 );

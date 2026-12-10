@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 18;
+export const LAYOUT_PROTOCOL = 19;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -128,6 +128,61 @@ const UNKNOWN_PART = -16;
 const PLACED_TWICE = -17;
 const NOT_LOADED = -48;
 const SHAPES_OUT_OF_STEP = -110;
+const UNKNOWN_ROADS = -140;
+const UNKNOWN_ROAD_SURFACE = -141;
+const UNKNOWN_ROAD_BODY = -142;
+const UNKNOWN_ROAD_VIEW = -143;
+const UNKNOWN_ROAD_PLACEMENT = -144;
+const BAD_ROAD_STAGING = -145;
+const BAD_ROAD_POSE = -146;
+export const LIVE_ROAD_VIEW = 0;
+export const ROAD_SURFACE_CELL_WORDS = 3;
+export const ROAD_OCCUPIED_SHIFT = 8;
+export const ROAD_TOP_BOX_FLOATS = 5;
+export const ROAD_CELL_VOLUME_WORDS = 4;
+export const ROAD_FOOTPRINT_WORDS = 5;
+export const ROAD_STEP_WORDS = 2;
+export const ROAD_REPORT_HEADER_WORDS = 7;
+export const ROAD_SEGMENT_WORDS = 8;
+export const ROAD_FIT_WORDS = 6;
+export const ROAD_MEETING_WORDS = 8;
+export const ROAD_SNAP_WORDS = 6;
+const ROAD_PLACED_BOX_FLOATS = 4;
+const ROAD_FIXED_HEIGHT = 1;
+const ROAD_RESTING_HEIGHT = 0;
+
+export interface RoadSurfaceCells {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly topSixteenths: ArrayLike<number>;
+  readonly studSixteenths: ArrayLike<number>;
+  readonly road: ArrayLike<number>;
+  readonly occupied: ArrayLike<number>;
+}
+
+export interface RoadCellVolumes {
+  readonly count: number;
+  readonly cellX: ArrayLike<number>;
+  readonly cellZ: ArrayLike<number>;
+  readonly bottomLdu: ArrayLike<number>;
+  readonly topLdu: ArrayLike<number>;
+}
+
+export interface RoadKernelPose {
+  readonly x: number;
+  readonly z: number;
+  readonly yLdu: number;
+  readonly rot: number;
+}
+
+export interface RoadPlacedBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
 const PART_LOADED = -111;
 export const STAGED_SHAPE_WORDS = 4;
 export const STAGED_SECTION_FLOATS = 2;
@@ -309,6 +364,31 @@ export interface LayoutExports {
   readonly brr_layout_solids_reset: Call;
   readonly brr_layout_part_solid: Call;
   readonly brr_layout_solids_cross: Call;
+  readonly brr_layout_roads_new: Call;
+  readonly brr_layout_roads_drop: Call;
+  readonly brr_layout_roads_surface: Call;
+  readonly brr_layout_roads_surface_unload: Call;
+  readonly brr_layout_roads_body: Call;
+  readonly brr_layout_roads_body_unload: Call;
+  readonly brr_layout_roads_cells: Call;
+  readonly brr_layout_roads_cells_unload: Call;
+  readonly brr_layout_roads_place: Call;
+  readonly brr_layout_roads_unplace: Call;
+  readonly brr_layout_roads_unplace_all: Call;
+  readonly brr_layout_roads_add: Call;
+  readonly brr_layout_roads_remove: Call;
+  readonly brr_layout_roads_clear: Call;
+  readonly brr_layout_roads_touch: Call;
+  readonly brr_layout_roads_report: Call;
+  readonly brr_layout_roads_view: Call;
+  readonly brr_layout_roads_view_drop: Call;
+  readonly brr_layout_roads_fit: Call;
+  readonly brr_layout_roads_clean: Call;
+  readonly brr_layout_roads_overlap: Call;
+  readonly brr_layout_roads_describe: Call;
+  readonly brr_layout_roads_snaps: Call;
+  readonly brr_layout_roads_resting: Call;
+  readonly brr_layout_roads_lift: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -429,6 +509,31 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_solids_reset",
   "brr_layout_part_solid",
   "brr_layout_solids_cross",
+  "brr_layout_roads_new",
+  "brr_layout_roads_drop",
+  "brr_layout_roads_surface",
+  "brr_layout_roads_surface_unload",
+  "brr_layout_roads_body",
+  "brr_layout_roads_body_unload",
+  "brr_layout_roads_cells",
+  "brr_layout_roads_cells_unload",
+  "brr_layout_roads_place",
+  "brr_layout_roads_unplace",
+  "brr_layout_roads_unplace_all",
+  "brr_layout_roads_add",
+  "brr_layout_roads_remove",
+  "brr_layout_roads_clear",
+  "brr_layout_roads_touch",
+  "brr_layout_roads_report",
+  "brr_layout_roads_view",
+  "brr_layout_roads_view_drop",
+  "brr_layout_roads_fit",
+  "brr_layout_roads_clean",
+  "brr_layout_roads_overlap",
+  "brr_layout_roads_describe",
+  "brr_layout_roads_snaps",
+  "brr_layout_roads_resting",
+  "brr_layout_roads_lift",
 ];
 
 type ExportedCall = (...args: number[]) => number;
@@ -573,6 +678,31 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_solids_reset: take("brr_layout_solids_reset"),
     brr_layout_part_solid: take("brr_layout_part_solid"),
     brr_layout_solids_cross: take("brr_layout_solids_cross"),
+    brr_layout_roads_new: take("brr_layout_roads_new"),
+    brr_layout_roads_drop: take("brr_layout_roads_drop"),
+    brr_layout_roads_surface: take("brr_layout_roads_surface"),
+    brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload"),
+    brr_layout_roads_body: take("brr_layout_roads_body"),
+    brr_layout_roads_body_unload: take("brr_layout_roads_body_unload"),
+    brr_layout_roads_cells: take("brr_layout_roads_cells"),
+    brr_layout_roads_cells_unload: take("brr_layout_roads_cells_unload"),
+    brr_layout_roads_place: take("brr_layout_roads_place"),
+    brr_layout_roads_unplace: take("brr_layout_roads_unplace"),
+    brr_layout_roads_unplace_all: take("brr_layout_roads_unplace_all"),
+    brr_layout_roads_add: take("brr_layout_roads_add"),
+    brr_layout_roads_remove: take("brr_layout_roads_remove"),
+    brr_layout_roads_clear: take("brr_layout_roads_clear"),
+    brr_layout_roads_touch: take("brr_layout_roads_touch"),
+    brr_layout_roads_report: take("brr_layout_roads_report"),
+    brr_layout_roads_view: take("brr_layout_roads_view"),
+    brr_layout_roads_view_drop: take("brr_layout_roads_view_drop"),
+    brr_layout_roads_fit: take("brr_layout_roads_fit"),
+    brr_layout_roads_clean: take("brr_layout_roads_clean"),
+    brr_layout_roads_overlap: take("brr_layout_roads_overlap"),
+    brr_layout_roads_describe: take("brr_layout_roads_describe"),
+    brr_layout_roads_snaps: take("brr_layout_roads_snaps"),
+    brr_layout_roads_resting: take("brr_layout_roads_resting"),
+    brr_layout_roads_lift: take("brr_layout_roads_lift"),
   };
   return exports;
 }
@@ -2712,6 +2842,294 @@ export class LayoutKernel {
     return text.length;
   }
 
+  roadsNew(): number {
+    return this.roads(this.exports.brr_layout_roads_new());
+  }
+
+  roadsDrop(world: number): void {
+    this.exports.brr_layout_roads_drop(world);
+  }
+
+  roadsSurface(key: number, surface: RoadSurfaceCells): void {
+    const cells = surface.columns * surface.rows;
+    const at = this.reserveWords(cells * ROAD_SURFACE_CELL_WORDS);
+    const words = this.wordView;
+    for (let c = 0; c < cells; c++) {
+      const w = at + c * ROAD_SURFACE_CELL_WORDS;
+      words[w] = surface.topSixteenths[c] ?? 0;
+      words[w + 1] = surface.studSixteenths[c] ?? 0;
+      words[w + 2] = (surface.road[c] ?? 0) | ((surface.occupied[c] ?? 0) << ROAD_OCCUPIED_SHIFT);
+    }
+    this.roads(
+      this.exports.brr_layout_roads_surface(
+        lowHalf(key),
+        highHalf(key),
+        surface.minX,
+        surface.minZ,
+        surface.columns,
+        surface.rows,
+      ),
+    );
+  }
+
+  roadsSurfaceUnload(key: number): void {
+    this.roads(this.exports.brr_layout_roads_surface_unload(lowHalf(key), highHalf(key)));
+  }
+
+  roadsBody(
+    world: number,
+    key: number,
+    boxes: ArrayLike<number>,
+    count: number,
+    road: boolean,
+  ): void {
+    const at = this.stageFloats(count * ROAD_TOP_BOX_FLOATS);
+    const floats = this.floatView;
+    for (let f = 0; f < count * ROAD_TOP_BOX_FLOATS; f++) floats[at + f] = boxes[f] ?? 0;
+    this.roads(
+      this.exports.brr_layout_roads_body(world, lowHalf(key), highHalf(key), count, road ? 1 : 0),
+    );
+  }
+
+  roadsBodyUnload(world: number, key: number): void {
+    this.roads(this.exports.brr_layout_roads_body_unload(world, lowHalf(key), highHalf(key)));
+  }
+
+  roadsCells(world: number, key: number, volumes: RoadCellVolumes): void {
+    const at = this.reserveWords(volumes.count * ROAD_CELL_VOLUME_WORDS);
+    const words = this.wordView;
+    for (let c = 0; c < volumes.count; c++) {
+      const w = at + c * ROAD_CELL_VOLUME_WORDS;
+      words[w] = volumes.cellX[c] ?? 0;
+      words[w + 1] = volumes.cellZ[c] ?? 0;
+      words[w + 2] = volumes.bottomLdu[c] ?? 0;
+      words[w + 3] = volumes.topLdu[c] ?? 0;
+    }
+    this.roads(
+      this.exports.brr_layout_roads_cells(world, lowHalf(key), highHalf(key), volumes.count),
+    );
+  }
+
+  roadsCellsUnload(world: number, key: number): void {
+    this.roads(this.exports.brr_layout_roads_cells_unload(world, lowHalf(key), highHalf(key)));
+  }
+
+  roadsPlace(world: number, id: number, key: number, pose: KernelPose, box: RoadPlacedBox): void {
+    const at = this.stageFloats(ROAD_PLACED_BOX_FLOATS);
+    const floats = this.floatView;
+    floats[at] = box.minX;
+    floats[at + 1] = box.maxX;
+    floats[at + 2] = box.minZ;
+    floats[at + 3] = box.maxZ;
+    this.roads(
+      this.exports.brr_layout_roads_place(
+        world,
+        id,
+        lowHalf(key),
+        highHalf(key),
+        pose.x,
+        pose.z,
+        pose.yPlates,
+        pose.rot,
+      ),
+    );
+  }
+
+  roadsUnplace(world: number, id: number): boolean {
+    return this.roads(this.exports.brr_layout_roads_unplace(world, id)) === 1;
+  }
+
+  roadsUnplaceAll(world: number): void {
+    this.roads(this.exports.brr_layout_roads_unplace_all(world));
+  }
+
+  roadsAdd(world: number, id: number, key: number, pose: RoadKernelPose): void {
+    this.roads(
+      this.exports.brr_layout_roads_add(
+        world,
+        id,
+        lowHalf(key),
+        highHalf(key),
+        pose.x,
+        pose.z,
+        pose.yLdu,
+        pose.rot,
+      ),
+    );
+  }
+
+  roadsRemove(world: number, id: number): void {
+    this.roads(this.exports.brr_layout_roads_remove(world, id));
+  }
+
+  roadsClear(world: number): void {
+    this.roads(this.exports.brr_layout_roads_clear(world));
+  }
+
+  roadsTouch(world: number, minX: number, minZ: number, maxX: number, maxZ: number): void {
+    this.roads(this.exports.brr_layout_roads_touch(world, minX, minZ, maxX, maxZ));
+  }
+
+  roadsReport(world: number): number {
+    return this.roads(this.exports.brr_layout_roads_report(world));
+  }
+
+  roadsView(world: number, exempt: ArrayLike<number>, count: number, carryLdu: number): number {
+    const at = this.reserveWords(count);
+    const words = this.wordView;
+    for (let e = 0; e < count; e++) words[at + e] = exempt[e] ?? 0;
+    return this.roads(this.exports.brr_layout_roads_view(world, count, carryLdu));
+  }
+
+  roadsViewDrop(world: number, view: number): void {
+    this.roads(this.exports.brr_layout_roads_view_drop(world, view));
+  }
+
+  roadsFit(world: number, view: number, key: number, pose: RoadKernelPose): void {
+    this.roads(
+      this.exports.brr_layout_roads_fit(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        pose.x,
+        pose.z,
+        pose.yLdu,
+        pose.rot,
+      ),
+    );
+  }
+
+  roadsClean(
+    world: number,
+    view: number,
+    key: number,
+    pose: RoadKernelPose,
+    contact: boolean,
+  ): boolean {
+    const clean = this.exports.brr_layout_roads_clean(
+      world,
+      view,
+      lowHalf(key),
+      highHalf(key),
+      pose.x,
+      pose.z,
+      pose.yLdu,
+      pose.rot,
+      contact ? 1 : 0,
+    );
+    return this.roads(clean) === 1;
+  }
+
+  roadsOverlap(
+    world: number,
+    view: number,
+    key: number,
+    pose: RoadKernelPose,
+    enough: number,
+  ): number {
+    return this.roads(
+      this.exports.brr_layout_roads_overlap(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        pose.x,
+        pose.z,
+        pose.yLdu,
+        pose.rot,
+        enough,
+      ),
+    );
+  }
+
+  roadsDescribe(
+    world: number,
+    view: number,
+    key: number,
+    pose: RoadKernelPose,
+    surroundings: boolean,
+  ): number {
+    return this.roads(
+      this.exports.brr_layout_roads_describe(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        pose.x,
+        pose.z,
+        pose.yLdu,
+        pose.rot,
+        surroundings ? 1 : 0,
+      ),
+    );
+  }
+
+  roadsSnaps(
+    world: number,
+    view: number,
+    key: number,
+    turn: { readonly preferredRot: number; readonly direction: number; readonly turns: number },
+    cursorX: number,
+    cursorZ: number,
+    fixedYLdu: number | null,
+    tablePlates: number,
+  ): number {
+    return this.roads(
+      this.exports.brr_layout_roads_snaps(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        turn.preferredRot,
+        turn.direction,
+        cursorX,
+        cursorZ,
+        turn.turns,
+        fixedYLdu === null ? ROAD_RESTING_HEIGHT : ROAD_FIXED_HEIGHT,
+        fixedYLdu ?? tablePlates,
+      ),
+    );
+  }
+
+  roadsResting(world: number, x: number, z: number, tablePlates: number): number {
+    return this.exports.brr_layout_roads_resting(world, x, z, tablePlates);
+  }
+
+  roadsLift(
+    world: number,
+    held: number,
+    pose: KernelPose,
+    footprints: ArrayLike<number>,
+    footprintCount: number,
+    steps: ArrayLike<number>,
+    stepCount: number,
+  ): number {
+    const footprintWords = footprintCount * ROAD_FOOTPRINT_WORDS;
+    const stepWords = stepCount * ROAD_STEP_WORDS;
+    const at = this.reserveWords(footprintWords + stepWords);
+    const words = this.wordView;
+    for (let w = 0; w < footprintWords; w++) words[at + w] = footprints[w] ?? 0;
+    for (let w = 0; w < stepWords; w++) words[at + footprintWords + w] = steps[w] ?? 0;
+    return this.roads(
+      this.exports.brr_layout_roads_lift(
+        world,
+        lowHalf(held),
+        highHalf(held),
+        pose.x,
+        pose.z,
+        pose.rot,
+        footprintCount,
+        stepCount,
+      ),
+    );
+  }
+
+  private roads(status: number): number {
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
   private failure(status: number): Error {
     switch (status) {
       case BAD_ID:
@@ -2766,6 +3184,22 @@ export class LayoutKernel {
         );
       case PART_LOADED:
         return new Error("the layout module already holds faces for that part");
+      case UNKNOWN_ROADS:
+        return new Error("the layout module has no road world with that handle");
+      case UNKNOWN_ROAD_SURFACE:
+        return new Error("the road world holds no road surface for that key");
+      case UNKNOWN_ROAD_BODY:
+        return new Error("the road world holds no tops or cell volumes for that key");
+      case UNKNOWN_ROAD_VIEW:
+        return new Error("the road world holds no view with that handle");
+      case UNKNOWN_ROAD_PLACEMENT:
+        return new RangeError("the road network holds no such road placement to remove");
+      case BAD_ROAD_STAGING:
+        return new RangeError("the road world could not read the staged road words or floats");
+      case BAD_ROAD_POSE:
+        return new RangeError(
+          "the road world refused a road pose that isn't whole LDU, a quarter turn or in reach",
+        );
       default:
         return new Error(`the layout module answered ${status}`);
     }

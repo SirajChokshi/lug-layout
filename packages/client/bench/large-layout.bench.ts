@@ -322,11 +322,29 @@ async function startEditor(): Promise<{
   return { editor, backend, catalog: container.get(PLACEABLE_CATALOG) };
 }
 
+function hoverSettledIn(editor: IEditor): boolean {
+  const placement = editor.snapshot().hover?.placement;
+  return placement?.settled === true && placement.turnSettled;
+}
+
+async function settleHover(editor: IEditor, label: string): Promise<void> {
+  for (let f = 0; f < SETTLE_TURNS && !hoverSettledIn(editor); f++) {
+    const frame = scheduledFrame;
+    scheduledFrame = null;
+    frame?.(performance.now());
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (!hoverSettledIn(editor)) {
+    throw new Error(`${label}: the hover is unsettled after ${SETTLE_TURNS} turns`);
+  }
+}
+
 function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
   return async (item: string, x: number, z: number): Promise<void> => {
     await chosen(editor, item);
     backend.aim(x, z);
     editor.pointerMove(0, 0);
+    await settleHover(editor, `${item} at ${x}, ${z}`);
     const before = editor.snapshot().placements;
     const start = performance.now();
     editor.click(0, 0, 0);
@@ -488,6 +506,7 @@ async function placeAndUndo(name: string, item: string, x: number, z: number): P
   await chosen(editor, item);
   backend.aim(x, z);
   editor.pointerMove(0, 0);
+  await settleHover(editor, name);
   const placeCycle = new Float64Array(CLICK_CYCLES);
   const undoCycle = new Float64Array(CLICK_CYCLES);
   const placedSeen: unknown[] = [];
@@ -545,11 +564,6 @@ await timeCalls(editor, "select click: pick a placed set", 200, 20, (i) => {
   editor.click(0, 0, 0);
 });
 
-function hoverSettled(): boolean {
-  const placement = editor.snapshot().hover?.placement;
-  return placement?.settled === true && placement.turnSettled;
-}
-
 async function firstSettledHover(name: string, item: string, x: number, z: number): Promise<void> {
   await settle();
   const start = performance.now();
@@ -558,14 +572,7 @@ async function firstSettledHover(name: string, item: string, x: number, z: numbe
   if (editor.snapshot().activeItem !== item) throw new Error(`${name}: ${item} was not picked`);
   backend.aim(x, z);
   editor.pointerMove(0, 0);
-  for (let f = 0; f < SETTLE_TURNS && !hoverSettled(); f++) {
-    const frame = scheduledFrame;
-    scheduledFrame = null;
-    frame?.(performance.now());
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  if (!hoverSettled())
-    throw new Error(`${name}: the hover is unsettled after ${SETTLE_TURNS} turns`);
+  await settleHover(editor, name);
   const settled = performance.now();
   const digest = digestOf([observed(editor)]);
   record(`pick to first settled hover: ${name}`, Float64Array.of(settled - start), 0, digest);

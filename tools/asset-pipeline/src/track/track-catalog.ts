@@ -6,6 +6,7 @@ import type {
   TrackInterlock,
   TrackPathSegment,
   TrackPiece,
+  TrackPieceSize,
 } from "@brr/schema/bundle";
 import type * as v from "valibot";
 import {
@@ -198,6 +199,7 @@ interface NativePiece {
     readonly to: number;
     readonly path: NativePath;
   }>;
+  readonly size: TrackPieceSize;
   readonly partFrame: NativePartFrame;
   readonly railTopY: string;
   readonly checks: ReadonlyArray<{
@@ -236,6 +238,7 @@ interface NativeOutcome {
     readonly faceOffsetsLdu: readonly [number, number];
     readonly ends: readonly [NativeMeasuredEnd, NativeMeasuredEnd];
     readonly path: NativePath;
+    readonly size: TrackPieceSize;
     readonly partFrame: NativePartFrame;
     readonly railTopY: string;
   } | null;
@@ -526,6 +529,7 @@ function officialPiece(
       lengthLdu: path.lengthLdu,
       segments: path.segments.map(segment),
     })),
+    size: native.size,
     partFrame: partFrame(native.partFrame),
     ...(fromHelp === undefined
       ? {}
@@ -664,6 +668,7 @@ function measuredPiece(
         segments: native.path.segments.map(segment),
       },
     ],
+    size: native.size,
     partFrame: partFrame(native.partFrame),
   };
   const checks: PieceChecks = {

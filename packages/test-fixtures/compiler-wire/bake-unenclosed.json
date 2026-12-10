@@ -14,7 +14,7 @@
       "visibleBits": [552,4]
     },
     "cover": {
-      "cells": {"bottomY":-120.0,"origin":[-60.0,-10.0],"size":[6,1]},
+      "cells": {"bottomY":-120.0,"fieldStuds":[6,1],"origin":[-60.0,-10.0],"size":[6,1]},
       "coveredStuds": 6,
       "keptOpenBelow": 0,
       "studs": 12
