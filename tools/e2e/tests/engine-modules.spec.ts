@@ -26,6 +26,7 @@ test("the editor instantiates the layout module the app ships at start, fetched 
     protocol: await shippedProtocol(),
     plugins: [
       { id: "pins", format: 1 },
+      { id: "roads", format: 1 },
       { id: "track", format: 1 },
     ],
   });

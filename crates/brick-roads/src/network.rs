@@ -1,0 +1,1093 @@
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+
+use crate::fit::{FitKey, FitMemo, Known, RoadFit};
+use crate::grid::{CellGrid, Cursor};
+use crate::meeting::{RoadMeeting, Surroundings};
+use crate::placed::RoadPlacement;
+use crate::surface::{
+    across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
+};
+
+const NO_PARTNER: i32 = -1;
+const OWN_ROAD: u8 = 1;
+const PARTNER_ROAD: u8 = 2;
+const BOTH_ROAD: u8 = OWN_ROAD | PARTNER_ROAD;
+const UNEQUAL: u8 = 4;
+const CERTAIN_MISMATCH: u8 = BOTH_ROAD | UNEQUAL;
+const NO_STATUS: u8 = 0;
+const JOINED: u8 = 1;
+const MISMATCHED: u8 = 2;
+const OPEN: u8 = 3;
+const PLACEMENT_JOINED: usize = 0;
+const PLACEMENT_MISMATCHED: usize = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    MinX,
+    MaxX,
+    MinZ,
+    MaxZ,
+}
+
+impl Side {
+    fn of(side: u8) -> Side {
+        match side {
+            0 => Side::MinX,
+            1 => Side::MaxX,
+            2 => Side::MinZ,
+            _ => Side::MaxZ,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellStatus {
+    Joined,
+    Open,
+    Flush,
+    Mismatch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub placement: i32,
+    pub side: Side,
+    pub line: i64,
+    pub from: i64,
+    pub to: i64,
+    pub top_sixteenths: i64,
+    pub status: CellStatus,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoadReport {
+    pub placements: usize,
+    pub joined_cells: u32,
+    pub open_cells: u32,
+    pub flush_cells: u32,
+    pub mismatched_cells: u32,
+    pub placement_cells: Vec<[u32; 2]>,
+    pub overlaps: Vec<(i32, i32)>,
+    pub segments: Vec<Segment>,
+}
+
+fn raised_stud(stud: i64, y_sixteenths: i64) -> i64 {
+    if stud == i64::from(NO_STUD) {
+        stud
+    } else {
+        stud + y_sixteenths
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct PlacedStamp {
+    pub id: i32,
+    pub surface: Rc<RoadSurface>,
+    pub rot: u8,
+    pub offset_x: i32,
+    pub offset_z: i32,
+    pub phase_x: i32,
+    pub phase_z: i32,
+    pub y_ldu: i32,
+    pub y_sixteenths: i64,
+    pub overlapping: bool,
+}
+
+impl PlacedStamp {
+    pub fn at(placement: &RoadPlacement) -> Result<PlacedStamp, PoseError> {
+        let y_sixteenths = placement
+            .y_ldu
+            .checked_mul(brick_math::units::SIXTEENTHS_PER_LDU)
+            .ok_or(PoseError::Height)?;
+        let stamp = placement.surface.stamp(placement.rot);
+        let corner_x = i64::from(placement.x) + stamp.anchor_x;
+        let corner_z = i64::from(placement.z) + stamp.anchor_z;
+        let offset_x = corner_x.div_euclid(STUD) as i32;
+        let offset_z = corner_z.div_euclid(STUD) as i32;
+        Ok(PlacedStamp {
+            id: placement.id,
+            surface: Rc::clone(&placement.surface),
+            rot: placement.rot,
+            offset_x,
+            offset_z,
+            phase_x: (corner_x - i64::from(offset_x) * STUD) as i32,
+            phase_z: (corner_z - i64::from(offset_z) * STUD) as i32,
+            y_ldu: placement.y_ldu,
+            y_sixteenths: i64::from(y_sixteenths),
+            overlapping: false,
+        })
+    }
+
+    pub fn stamp(&self) -> &Stamp {
+        self.surface.stamp(self.rot)
+    }
+
+    pub fn phase(&self) -> u16 {
+        (self.phase_x * STUD as i32 + self.phase_z) as u16
+    }
+
+    fn key(&self) -> FitKey {
+        FitKey {
+            stamp: self.stamp().id,
+            offset_x: self.offset_x,
+            offset_z: self.offset_z,
+            phase: self.phase(),
+            y_ldu: self.y_ldu,
+        }
+    }
+
+    fn cell_x(&self, cell: usize) -> i32 {
+        self.stamp().column[cell].wrapping_add(self.offset_x)
+    }
+
+    fn cell_z(&self, cell: usize) -> i32 {
+        self.stamp().row[cell].wrapping_add(self.offset_z)
+    }
+
+    fn top(&self, cell: usize) -> i64 {
+        self.stamp().top[cell] + self.y_sixteenths
+    }
+
+    fn lowest_road_top(&self) -> Option<i64> {
+        self.stamp()
+            .lowest_road_top
+            .map(|lowest| lowest + self.y_sixteenths)
+    }
+}
+
+#[derive(Default)]
+struct SeamLine {
+    open: Vec<u32>,
+    edge: Vec<u32>,
+    along: Vec<i64>,
+    partner: Vec<i32>,
+    own_road: Vec<u8>,
+    own_stud: Vec<i64>,
+    partner_road: Vec<u8>,
+    partner_stud: Vec<i64>,
+    equal: Vec<bool>,
+    run: Vec<i32>,
+    carries: Vec<u8>,
+    status: Vec<u8>,
+    stretch_partner: i32,
+    stretch_along: i64,
+    stretch: u8,
+}
+
+fn carried(own_road: u8, partner_road: u8) -> u8 {
+    (if own_road == 0 { 0 } else { OWN_ROAD }) | (if partner_road == 0 { 0 } else { PARTNER_ROAD })
+}
+
+impl SeamLine {
+    fn pairs(&self) -> usize {
+        self.edge.len()
+    }
+
+    fn mismatch_certain(&self) -> bool {
+        self.stretch == CERTAIN_MISMATCH
+    }
+
+    fn reset(&mut self) {
+        self.open.clear();
+        self.edge.clear();
+        self.along.clear();
+        self.partner.clear();
+        self.own_road.clear();
+        self.own_stud.clear();
+        self.partner_road.clear();
+        self.partner_stud.clear();
+        self.equal.clear();
+        self.stretch_partner = NO_PARTNER;
+        self.stretch = 0;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push(
+        &mut self,
+        edge: u32,
+        along: i64,
+        partner: i32,
+        own_road: u8,
+        own_stud: i64,
+        partner_road: u8,
+        partner_stud: i64,
+    ) {
+        let equal = own_road == partner_road && own_stud == partner_stud;
+        self.edge.push(edge);
+        self.along.push(along);
+        self.partner.push(partner);
+        self.own_road.push(own_road);
+        self.own_stud.push(own_stud);
+        self.partner_road.push(partner_road);
+        self.partner_stud.push(partner_stud);
+        self.equal.push(equal);
+        if partner != self.stretch_partner || along > self.stretch_along + 1 {
+            self.stretch = 0;
+        }
+        self.stretch_partner = partner;
+        self.stretch_along = along;
+        self.stretch |= carried(own_road, partner_road) | if equal { 0 } else { UNEQUAL };
+    }
+
+    fn classify(&mut self) {
+        let runs = self.group_runs();
+        self.carries.clear();
+        self.carries.resize(runs, 0);
+        for i in 0..self.pairs() {
+            self.carries[self.run[i] as usize] |= carried(self.own_road[i], self.partner_road[i]);
+        }
+        self.status.clear();
+        for i in 0..self.pairs() {
+            let status = if self.carries[self.run[i] as usize] == BOTH_ROAD {
+                if self.equal[i] {
+                    JOINED
+                } else {
+                    MISMATCHED
+                }
+            } else if self.own_road[i] == 0 {
+                NO_STATUS
+            } else {
+                OPEN
+            };
+            self.status.push(status);
+        }
+    }
+
+    fn group_runs(&mut self) -> usize {
+        let pairs = self.pairs();
+        self.run.clear();
+        self.run.resize(pairs, -1);
+        let mut runs = 0;
+        for i in 0..pairs {
+            if self.run[i] != -1 {
+                continue;
+            }
+            let partner = self.partner[i];
+            let run = runs;
+            runs += 1;
+            self.run[i] = run as i32;
+            let mut last = self.along[i];
+            let mut j = i + 1;
+            while j < pairs && self.along[j] <= last + 1 {
+                if self.run[j] == -1 && self.partner[j] == partner {
+                    self.run[j] = run as i32;
+                    last = self.along[j];
+                }
+                j += 1;
+            }
+        }
+        runs
+    }
+}
+
+struct EdgeCell {
+    placement: i32,
+    side: u8,
+    line: i64,
+    along: i64,
+    along_phase: i64,
+    top: i64,
+    status: CellStatus,
+}
+
+struct EdgeRun {
+    first: usize,
+    along: Vec<i64>,
+}
+
+fn merge_segments(cells: &[EdgeCell]) -> Vec<Segment> {
+    let mut runs: Vec<EdgeRun> = Vec::new();
+    let mut by_placement: FxHashMap<i32, Vec<usize>> = FxHashMap::default();
+    for (c, cell) in cells.iter().enumerate() {
+        let placement_runs = by_placement.entry(cell.placement).or_default();
+        let found = placement_runs.iter().copied().find(|&r| {
+            let first = &cells[runs[r].first];
+            first.side == cell.side
+                && first.line == cell.line
+                && first.along_phase == cell.along_phase
+                && first.status == cell.status
+                && first.top == cell.top
+        });
+        let run = match found {
+            Some(run) => run,
+            None => {
+                runs.push(EdgeRun {
+                    first: c,
+                    along: Vec::new(),
+                });
+                placement_runs.push(runs.len() - 1);
+                runs.len() - 1
+            }
+        };
+        runs[run].along.push(cell.along);
+    }
+    let mut segments = Vec::new();
+    for EdgeRun { first, mut along } in runs {
+        let first = &cells[first];
+        along.sort_unstable();
+        let mut from = along.first().copied().unwrap_or(0);
+        for i in 1..=along.len() {
+            let previous = along[i - 1];
+            let next = along.get(i).copied();
+            if next == Some(previous) || next == Some(previous + 1) {
+                continue;
+            }
+            segments.push(Segment {
+                placement: first.placement,
+                side: Side::of(first.side),
+                line: first.line,
+                from: from * STUD + first.along_phase,
+                to: (previous + 1) * STUD + first.along_phase,
+                top_sixteenths: first.top,
+                status: first.status,
+            });
+            from = next.unwrap_or(0);
+        }
+    }
+    segments
+}
+
+struct EdgeTally {
+    edge_cells: Vec<EdgeCell>,
+    joined_cells: u32,
+    open_cells: u32,
+    flush_cells: u32,
+    mismatched_cells: u32,
+    placement_cells: Vec<[u32; 2]>,
+}
+
+impl EdgeTally {
+    fn new(placements: usize) -> EdgeTally {
+        EdgeTally {
+            edge_cells: Vec::new(),
+            joined_cells: 0,
+            open_cells: 0,
+            flush_cells: 0,
+            mismatched_cells: 0,
+            placement_cells: vec![[0; 2]; placements],
+        }
+    }
+}
+
+fn edge_cell_of(pose: &PlacedStamp, edge: usize, status: CellStatus) -> EdgeCell {
+    let stamp = pose.stamp();
+    let cell = stamp.seam_cell[edge] as usize;
+    let side = stamp.seam_side[edge];
+    let x = i64::from(pose.cell_x(cell));
+    let z = i64::from(pose.cell_z(cell));
+    let across = across_x(side);
+    let line_cell = if across { x } else { z } + i64::from(SIDE_LINE_OFFSET[usize::from(side)]);
+    EdgeCell {
+        placement: pose.id,
+        side,
+        line: line_cell * STUD + i64::from(if across { pose.phase_x } else { pose.phase_z }),
+        along: if across { z } else { x },
+        along_phase: i64::from(if across { pose.phase_z } else { pose.phase_x }),
+        top: pose.top(cell),
+        status,
+    }
+}
+
+#[derive(Default)]
+struct Slots {
+    stale: Vec<u8>,
+    overlap_cells: Vec<i32>,
+    joined: Vec<u32>,
+    open: Vec<u32>,
+    flush: Vec<u32>,
+    mismatched: Vec<u32>,
+    placement_cells: Vec<[u32; 2]>,
+    segments: Vec<Vec<Segment>>,
+}
+
+struct SlotTally {
+    joined: u32,
+    open: u32,
+    flush: u32,
+    mismatched: u32,
+    placement_cells: [u32; 2],
+    segments: Vec<Segment>,
+}
+
+impl Slots {
+    fn open(&mut self, slot: usize) {
+        if slot >= self.stale.len() {
+            let len = slot + 1;
+            self.stale.resize(len, 0);
+            self.overlap_cells.resize(len, 0);
+            self.joined.resize(len, 0);
+            self.open.resize(len, 0);
+            self.flush.resize(len, 0);
+            self.mismatched.resize(len, 0);
+            self.placement_cells.resize(len, [0; 2]);
+            self.segments.resize_with(len, Vec::new);
+        }
+        self.stale[slot] = 1;
+        self.overlap_cells[slot] = 0;
+        self.store(slot, None);
+    }
+
+    fn close(&mut self, slot: usize) {
+        self.stale[slot] = 0;
+        self.store(slot, None);
+    }
+
+    fn forget_segments(&mut self) {
+        for segments in &mut self.segments {
+            segments.clear();
+        }
+    }
+
+    fn store(&mut self, slot: usize, tally: Option<SlotTally>) {
+        let tally = tally.unwrap_or(SlotTally {
+            joined: 0,
+            open: 0,
+            flush: 0,
+            mismatched: 0,
+            placement_cells: [0; 2],
+            segments: Vec::new(),
+        });
+        self.joined[slot] = tally.joined;
+        self.open[slot] = tally.open;
+        self.flush[slot] = tally.flush;
+        self.mismatched[slot] = tally.mismatched;
+        self.placement_cells[slot] = tally.placement_cells;
+        self.segments[slot] = tally.segments;
+    }
+}
+
+#[derive(Default)]
+pub struct RoadNetwork {
+    grid: CellGrid,
+    cursor: Cursor,
+    seams: SeamLine,
+    poses: Vec<Option<PlacedStamp>>,
+    slots: Slots,
+    live: Vec<u32>,
+    id_counts: FxHashMap<i32, u32>,
+    shared_ids: u32,
+    overlap_pairs: FxHashMap<(i32, i32), i32>,
+    reported: bool,
+    memo: Option<Box<FitMemo>>,
+    owners: Vec<i32>,
+}
+
+impl RoadNetwork {
+    pub fn new() -> RoadNetwork {
+        RoadNetwork::default()
+    }
+
+    fn forget(&mut self) {
+        if let Some(memo) = &mut self.memo {
+            memo.forget();
+        }
+    }
+
+    pub fn live(&self) -> usize {
+        self.live.len()
+    }
+
+    pub fn touch(&mut self, min_cell_x: i32, min_cell_z: i32, max_cell_x: i32, max_cell_z: i32) {
+        if !self.reported {
+            return;
+        }
+        self.grid.flag_owners_in(
+            min_cell_x.wrapping_sub(1),
+            min_cell_z.wrapping_sub(1),
+            max_cell_x.wrapping_add(1),
+            max_cell_z.wrapping_add(1),
+            &mut self.slots.stale,
+        );
+    }
+
+    pub fn add(&mut self, placement: &RoadPlacement) -> Result<(), PoseError> {
+        self.forget();
+        let owner = self.poses.len();
+        let pose = PlacedStamp::at(placement)?;
+        self.slots.open(owner);
+        if self.reported {
+            self.flag_around(&pose);
+        }
+        self.poses.push(Some(pose.clone()));
+        self.live.push(owner as u32);
+        self.count_id(pose.id, true);
+        let stamp = pose.stamp();
+        let phase = pose.phase();
+        for c in 0..stamp.cells() {
+            if !stamp.present[c] {
+                continue;
+            }
+            let (x, z, top) = (pose.cell_x(c), pose.cell_z(c), pose.top(c));
+            self.owners_at(x, z, top, phase, None);
+            for o in 0..self.owners.len() {
+                let other = self.owners[o];
+                self.count_overlap(other as usize, owner, 1);
+            }
+            let stud = raised_stud(stamp.stud[c], pose.y_sixteenths);
+            self.grid
+                .claim(x, z, owner as i32, top, phase, stud, stamp.road[c]);
+        }
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: i32) -> bool {
+        let Some(rank) = self.rank_of(id) else {
+            return false;
+        };
+        let owner = self.live[rank] as usize;
+        let Some(pose) = self.poses[owner].clone() else {
+            return false;
+        };
+        self.forget();
+        if self.reported {
+            self.flag_around(&pose);
+        }
+        let stamp = pose.stamp();
+        let phase = pose.phase();
+        for (c, &present) in stamp.present.iter().enumerate() {
+            if !present {
+                continue;
+            }
+            let (x, z, top) = (pose.cell_x(c), pose.cell_z(c), pose.top(c));
+            self.owners_at(x, z, top, phase, Some(owner as i32));
+            for o in 0..self.owners.len() {
+                let other = self.owners[o];
+                self.count_overlap(other as usize, owner, -1);
+            }
+            self.grid.unclaim(x, z, owner as i32);
+        }
+        self.poses[owner] = None;
+        self.live.remove(rank);
+        self.count_id(id, false);
+        self.slots.close(owner);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.forget();
+        self.poses.clear();
+        self.slots.forget_segments();
+        self.live.clear();
+        self.id_counts.clear();
+        self.shared_ids = 0;
+        self.overlap_pairs.clear();
+        self.reported = false;
+        self.grid.clear();
+    }
+
+    fn owners_at(&mut self, x: i32, z: i32, top: i64, phase: u16, except: Option<i32>) {
+        self.owners.clear();
+        let mut found = self.cursor.seek(&self.grid, x, z, top, phase);
+        while found {
+            let owner = self.cursor.owner(&self.grid);
+            if Some(owner) != except {
+                self.owners.push(owner);
+            }
+            found = self.cursor.advance(&self.grid);
+        }
+    }
+
+    pub fn report(&mut self, surroundings: Option<&dyn Surroundings>) -> RoadReport {
+        if self.shared_ids > 0 {
+            return self.whole_report(surroundings);
+        }
+        self.reported = true;
+        let mut report = RoadReport {
+            placements: self.live.len(),
+            ..RoadReport::default()
+        };
+        for rank in 0..self.live.len() {
+            let owner = self.live[rank] as usize;
+            if self.slots.stale[owner] == 1 {
+                self.tally_slot(owner, surroundings);
+            }
+            let slots = &self.slots;
+            report.joined_cells += slots.joined[owner];
+            report.open_cells += slots.open[owner];
+            report.flush_cells += slots.flush[owner];
+            report.mismatched_cells += slots.mismatched[owner];
+            report.placement_cells.push(slots.placement_cells[owner]);
+            report.segments.extend_from_slice(&slots.segments[owner]);
+        }
+        report.overlaps = self.overlap_list();
+        report
+    }
+
+    fn whole_report(&mut self, surroundings: Option<&dyn Surroundings>) -> RoadReport {
+        let mut tally = EdgeTally::new(self.live.len());
+        for rank in 0..self.live.len() {
+            let owner = self.live[rank] as usize;
+            self.tally_placement(owner, rank, &mut tally, surroundings);
+        }
+        RoadReport {
+            placements: self.live.len(),
+            joined_cells: tally.joined_cells,
+            open_cells: tally.open_cells,
+            flush_cells: tally.flush_cells,
+            mismatched_cells: tally.mismatched_cells,
+            placement_cells: tally.placement_cells.clone(),
+            overlaps: self.overlap_list(),
+            segments: merge_segments(&tally.edge_cells),
+        }
+    }
+
+    fn tally_slot(&mut self, owner: usize, surroundings: Option<&dyn Surroundings>) {
+        let mut tally = EdgeTally::new(1);
+        self.tally_placement(owner, 0, &mut tally, surroundings);
+        let segments = merge_segments(&tally.edge_cells);
+        self.slots.store(
+            owner,
+            Some(SlotTally {
+                joined: tally.joined_cells,
+                open: tally.open_cells,
+                flush: tally.flush_cells,
+                mismatched: tally.mismatched_cells,
+                placement_cells: tally.placement_cells[0],
+                segments,
+            }),
+        );
+        self.slots.stale[owner] = 0;
+    }
+
+    fn overlap_list(&self) -> Vec<(i32, i32)> {
+        let mut pairs: Vec<(i32, i32)> = self.overlap_pairs.keys().copied().collect();
+        pairs.sort_unstable();
+        pairs
+    }
+
+    fn flag_around(&mut self, pose: &PlacedStamp) {
+        let stamp = pose.stamp();
+        self.grid.flag_owners_in(
+            pose.offset_x.wrapping_sub(1),
+            pose.offset_z.wrapping_sub(1),
+            pose.offset_x.wrapping_add(stamp.width as i32),
+            pose.offset_z.wrapping_add(stamp.depth as i32),
+            &mut self.slots.stale,
+        );
+    }
+
+    fn rank_of(&self, id: i32) -> Option<usize> {
+        self.live.iter().position(|&owner| {
+            self.poses[owner as usize]
+                .as_ref()
+                .is_some_and(|pose| pose.id == id)
+        })
+    }
+
+    fn count_id(&mut self, id: i32, added: bool) {
+        let before = self.id_counts.get(&id).copied().unwrap_or(0);
+        let after = if added {
+            before + 1
+        } else {
+            before.saturating_sub(1)
+        };
+        if after == 0 {
+            self.id_counts.remove(&id);
+        } else {
+            self.id_counts.insert(id, after);
+        }
+        if before < 2 && after >= 2 {
+            self.shared_ids += 1;
+        }
+        if before >= 2 && after < 2 {
+            self.shared_ids -= 1;
+        }
+    }
+
+    fn pose_id(&self, owner: usize) -> i32 {
+        self.poses[owner]
+            .as_ref()
+            .map_or(NO_PARTNER, |pose| pose.id)
+    }
+
+    fn counts_pair(&self, owner: usize, partner: usize) -> bool {
+        let (own, other) = (self.pose_id(owner), self.pose_id(partner));
+        own < other || (own == other && owner < partner)
+    }
+
+    fn count_overlap(&mut self, owner: usize, partner: usize, change: i32) {
+        let cells = &mut self.slots.overlap_cells;
+        cells[owner] += change;
+        cells[partner] += change;
+        let (own_overlapping, other_overlapping) = (cells[owner] > 0, cells[partner] > 0);
+        if let Some(pose) = &mut self.poses[owner] {
+            pose.overlapping = own_overlapping;
+        }
+        if let Some(pose) = &mut self.poses[partner] {
+            pose.overlapping = other_overlapping;
+        }
+        let (own, other) = (self.pose_id(owner), self.pose_id(partner));
+        let key = (own.min(other), own.max(other));
+        let counted = self.overlap_pairs.entry(key).or_insert(0);
+        *counted += change;
+        if *counted == 0 {
+            self.overlap_pairs.remove(&key);
+        }
+    }
+
+    fn tally_placement(
+        &mut self,
+        owner: usize,
+        rank: usize,
+        tally: &mut EdgeTally,
+        surroundings: Option<&dyn Surroundings>,
+    ) {
+        let Some(pose) = self.poses[owner].clone() else {
+            return;
+        };
+        for line in 0..pose.stamp().seam_line_end.len() {
+            self.collect_line(&pose, line, false);
+            self.seams.classify();
+            for i in 0..self.seams.pairs() {
+                let status = self.seams.status[i];
+                let edge = self.seams.edge[i] as usize;
+                if status == NO_STATUS {
+                    continue;
+                }
+                if status == OPEN {
+                    tally.flush_cells += 1;
+                    tally
+                        .edge_cells
+                        .push(edge_cell_of(&pose, edge, CellStatus::Flush));
+                    continue;
+                }
+                let joined = status == JOINED;
+                let counted = self.counts_pair(owner, self.seams.partner[i] as usize);
+                if joined && counted {
+                    tally.joined_cells += 1;
+                    tally.placement_cells[rank][PLACEMENT_JOINED] += 1;
+                }
+                if !joined {
+                    if counted {
+                        tally.mismatched_cells += 1;
+                    }
+                    tally.placement_cells[rank][PLACEMENT_MISMATCHED] += 1;
+                }
+                let status = if joined {
+                    CellStatus::Joined
+                } else {
+                    CellStatus::Mismatch
+                };
+                tally.edge_cells.push(edge_cell_of(&pose, edge, status));
+            }
+            for i in 0..self.seams.open.len() {
+                let edge = self.seams.open[i] as usize;
+                if self.beside_anything(&pose, edge, surroundings) {
+                    tally.flush_cells += 1;
+                    tally
+                        .edge_cells
+                        .push(edge_cell_of(&pose, edge, CellStatus::Flush));
+                } else {
+                    tally.open_cells += 1;
+                    tally
+                        .edge_cells
+                        .push(edge_cell_of(&pose, edge, CellStatus::Open));
+                }
+            }
+        }
+    }
+
+    fn memo(&mut self) -> &mut FitMemo {
+        self.memo.get_or_insert_with(|| Box::new(FitMemo::new()))
+    }
+
+    pub fn fit(&mut self, candidate: &RoadPlacement) -> Result<RoadFit, PoseError> {
+        let mut pose = PlacedStamp::at(candidate)?;
+        let key = pose.key();
+        if let Some((Known::Complete, fit)) = self.memo().recall(&key) {
+            return Ok(fit);
+        }
+        let mut into = RoadFit::default();
+        if self.reaches(&pose) {
+            into.overlapping_cells = self.occupied_cells(&pose, false);
+            pose.overlapping = into.overlapping_cells > 0;
+            self.count_seams(&pose, &mut into, false);
+        }
+        self.memo().remember(key, Known::Complete, into);
+        Ok(into)
+    }
+
+    pub fn describe(
+        &mut self,
+        candidate: &RoadPlacement,
+        surroundings: Option<&dyn Surroundings>,
+        into: &mut RoadMeeting,
+    ) -> Result<(), PoseError> {
+        into.reset();
+        let mut pose = PlacedStamp::at(candidate)?;
+        pose.overlapping = self.occupied_cells(&pose, true) > 0;
+        let own_lowest = pose.lowest_road_top();
+        for line in 0..pose.stamp().seam_line_end.len() {
+            self.collect_line(&pose, line, false);
+            self.seams.classify();
+            for i in 0..self.seams.pairs() {
+                let partner = self.seams.partner[i] as usize;
+                let row = into.row_of(self.pose_id(partner));
+                let status = self.seams.status[i];
+                let top = pose.top(pose.stamp().seam_cell[self.seams.edge[i] as usize] as usize);
+                if status == JOINED {
+                    if self.seams.own_road[i] == 0 {
+                        into.level[row] += 1;
+                    } else {
+                        into.continues[row] += 1;
+                    }
+                } else if status == MISMATCHED {
+                    into.mismatched[row] += 1;
+                } else if (status == OPEN && Some(top) == own_lowest)
+                    || (self.seams.partner_road[i] != 0
+                        && Some(top) == self.lowest_road_top_of(partner))
+                {
+                    into.ends[row] += 1;
+                } else {
+                    into.level[row] += 1;
+                }
+            }
+        }
+        self.describe_beside(&pose, surroundings, into);
+        Ok(())
+    }
+
+    fn lowest_road_top_of(&self, owner: usize) -> Option<i64> {
+        self.poses[owner]
+            .as_ref()
+            .and_then(PlacedStamp::lowest_road_top)
+    }
+
+    fn describe_beside(
+        &mut self,
+        pose: &PlacedStamp,
+        surroundings: Option<&dyn Surroundings>,
+        into: &mut RoadMeeting,
+    ) {
+        let stamp = pose.stamp();
+        let phase = pose.phase();
+        let own_lowest = pose.lowest_road_top();
+        for e in 0..stamp.seam_cell.len() {
+            let cell = stamp.seam_cell[e] as usize;
+            let side = usize::from(stamp.seam_side[e]);
+            let beside_column = i64::from(stamp.column[cell]) + i64::from(SIDE_DX[side]);
+            let beside_row = i64::from(stamp.row[cell]) + i64::from(SIDE_DZ[side]);
+            if stamp.owns_cell(beside_column, beside_row) {
+                continue;
+            }
+            let x = (beside_column as i32).wrapping_add(pose.offset_x);
+            let z = (beside_row as i32).wrapping_add(pose.offset_z);
+            let top = pose.top(cell);
+            if self.cursor.seek(&self.grid, x, z, top, phase) {
+                continue;
+            }
+            let lowest_road = stamp.road[cell] != 0 && Some(top) == own_lowest;
+            let (own_x, own_z) = (pose.cell_x(cell), pose.cell_z(cell));
+            if let Some(beside) = self.grid.highest_beside(x, z, own_x, own_z, phase) {
+                let rise = (beside.top - top) as f64;
+                let studded = beside.stud != i64::from(NO_STUD);
+                let row = into.row_of(self.pose_id(beside.owner as usize));
+                meet_step(into, row, rise, lowest_road && (rise > 0.0 || !studded));
+                continue;
+            }
+            let Some((outside, beside_top)) =
+                surroundings.and_then(|surroundings| surroundings.beside_at(x, z, own_x, own_z))
+            else {
+                continue;
+            };
+            let row = into.row_of(outside);
+            let rise = beside_top - top as f64;
+            if rise != 0.0 {
+                meet_step(into, row, rise, lowest_road && rise > 0.0);
+            } else if lowest_road {
+                into.ends[row] += 1;
+            } else {
+                into.level[row] += 1;
+            }
+        }
+    }
+
+    fn beside_anything(
+        &self,
+        pose: &PlacedStamp,
+        edge: usize,
+        surroundings: Option<&dyn Surroundings>,
+    ) -> bool {
+        let stamp = pose.stamp();
+        let cell = stamp.seam_cell[edge] as usize;
+        let side = usize::from(stamp.seam_side[edge]);
+        let beside_column = i64::from(stamp.column[cell]) + i64::from(SIDE_DX[side]);
+        let beside_row = i64::from(stamp.row[cell]) + i64::from(SIDE_DZ[side]);
+        if stamp.owns_cell(beside_column, beside_row) {
+            return false;
+        }
+        let x = (beside_column as i32).wrapping_add(pose.offset_x);
+        let z = (beside_row as i32).wrapping_add(pose.offset_z);
+        let (own_x, own_z) = (pose.cell_x(cell), pose.cell_z(cell));
+        if self
+            .grid
+            .highest_beside(x, z, own_x, own_z, pose.phase())
+            .is_some()
+        {
+            return true;
+        }
+        surroundings
+            .is_some_and(|surroundings| surroundings.beside_at(x, z, own_x, own_z).is_some())
+    }
+
+    pub fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        let (clean, fit) = self.fits_cleanly(candidate)?;
+        Ok((clean && fit.joined_cells > 0).then_some(fit))
+    }
+
+    pub fn clean_contact(
+        &mut self,
+        candidate: &RoadPlacement,
+    ) -> Result<Option<RoadFit>, PoseError> {
+        let (clean, fit) = self.fits_cleanly(candidate)?;
+        Ok((clean && fit.met_cells > 0 && fit.equal_cells == fit.met_cells).then_some(fit))
+    }
+
+    fn fits_cleanly(&mut self, candidate: &RoadPlacement) -> Result<(bool, RoadFit), PoseError> {
+        let pose = PlacedStamp::at(candidate)?;
+        let key = pose.key();
+        match self.memo().recall(&key) {
+            Some((Known::Complete, fit)) => {
+                return Ok((fit.mismatched_cells == 0 && fit.overlapping_cells == 0, fit));
+            }
+            Some((Known::Clashed, _)) => return Ok((false, RoadFit::default())),
+            None => {}
+        }
+        let mut into = RoadFit::default();
+        let clean = self.judge_cleanly(&pose, &mut into);
+        let known = if clean {
+            Known::Complete
+        } else {
+            Known::Clashed
+        };
+        self.memo().remember(key, known, into);
+        Ok((clean, into))
+    }
+
+    fn judge_cleanly(&mut self, pose: &PlacedStamp, into: &mut RoadFit) -> bool {
+        if !self.reaches(pose) {
+            return true;
+        }
+        into.overlapping_cells = self.occupied_cells(pose, true);
+        if into.overlapping_cells > 0 {
+            return false;
+        }
+        self.count_seams(pose, into, true)
+    }
+
+    fn reaches(&self, pose: &PlacedStamp) -> bool {
+        self.grid.reaches_levels(
+            pose.stamp(),
+            pose.offset_x,
+            pose.offset_z,
+            pose.y_sixteenths,
+        )
+    }
+
+    fn occupied_cells(&self, pose: &PlacedStamp, stop_at_first: bool) -> u32 {
+        self.grid.occupied_cells(
+            pose.stamp(),
+            pose.offset_x,
+            pose.offset_z,
+            pose.y_sixteenths,
+            pose.phase(),
+            stop_at_first,
+        )
+    }
+
+    fn count_seams(
+        &mut self,
+        pose: &PlacedStamp,
+        into: &mut RoadFit,
+        stop_at_mismatch: bool,
+    ) -> bool {
+        for line in 0..pose.stamp().seam_line_end.len() {
+            self.collect_line(pose, line, stop_at_mismatch);
+            if stop_at_mismatch && self.seams.mismatch_certain() {
+                return false;
+            }
+            self.seams.classify();
+            into.met_cells += self.seams.pairs() as u32;
+            for i in 0..self.seams.pairs() {
+                if self.seams.equal[i] {
+                    into.equal_cells += 1;
+                }
+                let status = self.seams.status[i];
+                if status == MISMATCHED {
+                    into.mismatched_cells += 1;
+                }
+                if status != JOINED {
+                    continue;
+                }
+                into.joined_cells += 1;
+                if self.seams.own_road[i] != 0 {
+                    into.joined_road_cells += 1;
+                }
+            }
+            if stop_at_mismatch && into.mismatched_cells > 0 {
+                return false;
+            }
+        }
+        into.mismatched_cells == 0
+    }
+
+    fn collect_line(&mut self, pose: &PlacedStamp, line: usize, stop_at_mismatch: bool) {
+        let stamp = pose.stamp();
+        let phase = pose.phase();
+        let from = if line == 0 {
+            0
+        } else {
+            stamp.seam_line_end[line - 1] as usize
+        };
+        let to = stamp.seam_line_end[line] as usize;
+        self.seams.reset();
+        for e in from..to {
+            let cell = stamp.seam_cell[e] as usize;
+            let side = stamp.seam_side[e];
+            let (x, z, top) = (pose.cell_x(cell), pose.cell_z(cell), pose.top(cell));
+            let road = stamp.road[cell];
+            let along = i64::from(if across_x(side) { z } else { x });
+            let neighbour_x = x.wrapping_add(SIDE_DX[usize::from(side)]);
+            let neighbour_z = z.wrapping_add(SIDE_DZ[usize::from(side)]);
+            let mut met = false;
+            let mut found = self
+                .cursor
+                .seek(&self.grid, neighbour_x, neighbour_z, top, phase);
+            while found {
+                let partner = self.cursor.owner(&self.grid);
+                if !(pose.overlapping && self.grid.holds(x, z, top, partner)) {
+                    let stud = raised_stud(stamp.stud[cell], pose.y_sixteenths);
+                    let partner_road = self.cursor.road(&self.grid);
+                    let partner_stud = self.cursor.stud(&self.grid);
+                    self.seams.push(
+                        e as u32,
+                        along,
+                        partner,
+                        road,
+                        stud,
+                        partner_road,
+                        partner_stud,
+                    );
+                    if stop_at_mismatch && self.seams.mismatch_certain() {
+                        return;
+                    }
+                    met = true;
+                }
+                found = self.cursor.advance(&self.grid);
+            }
+            if !met && road != 0 && !stamp.seam_closed[e] {
+                self.seams.open.push(e as u32);
+            }
+        }
+    }
+}
+
+fn meet_step(into: &mut RoadMeeting, row: usize, rise: f64, ends_road: bool) {
+    if ends_road {
+        into.ends[row] += 1;
+    } else {
+        into.step(row, rise);
+    }
+}

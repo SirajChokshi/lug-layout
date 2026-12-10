@@ -50,6 +50,7 @@ import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
+import type { TopsListener } from "../layout/kernel-roads.ts";
 import {
   FOOTPRINT_ANTI_STUD,
   FOOTPRINT_FLAT,
@@ -92,7 +93,6 @@ export interface PlacedModel {
     without?: ReadonlySet<number>,
   ): boolean;
   worldPartBoxes(): Float64Array;
-  raiseToTopOver(x: number, z: number, highest: Float64Array): void;
   meetsInPlan(box: WorldBox): boolean;
 }
 
@@ -139,6 +139,26 @@ function slab(
 const rayRange = new Float64Array(2);
 const firstBoxHit = new Float64Array(2);
 const rayBounds = new Float64Array(BOX_FLOATS);
+const PART_MIN_X = 0;
+const PART_MIN_Z = 2;
+const PART_MAX_X = 3;
+const PART_MAX_Y = 4;
+const PART_MAX_Z = 5;
+const TOP_BOX_FLOATS = 5;
+
+export function topBoxesOf(placeable: Placeable): Float64Array {
+  const boxes = placeable.partBoxes;
+  const count = boxes.length / BOX_FLOATS;
+  const tops = new Float64Array(count * TOP_BOX_FLOATS);
+  for (let b = 0, t = 0; b < boxes.length; b += BOX_FLOATS, t += TOP_BOX_FLOATS) {
+    tops[t] = boxes[b + PART_MIN_X] ?? 0;
+    tops[t + 1] = boxes[b + PART_MIN_Z] ?? 0;
+    tops[t + 2] = boxes[b + PART_MAX_X] ?? 0;
+    tops[t + 3] = boxes[b + PART_MAX_Z] ?? 0;
+    tops[t + 4] = restPlaneLdu(placeable.restDipLdu, boxes[b + PART_MAX_Y] ?? 0);
+  }
+  return tops;
+}
 
 function rayEntersBounds(ray: Float64Array, bounds: Float64Array, range: Float64Array): boolean {
   range[0] = 0;
@@ -1186,42 +1206,6 @@ class PlacedEntry implements PlacedModel {
     return found;
   }
 
-  raiseToTopOver(x: number, z: number, highest: Float64Array): void {
-    const own = this.box;
-    if (x < own.minX || x > own.maxX || z < own.minZ || z > own.maxZ) return;
-    const boxes = this.placeable.partBoxes;
-    const grid = partBoxGridOf(boxes);
-    const localX = this.localX(x, z);
-    const localZ = this.localZ(x, z);
-    const { cos, sin } = this;
-    let top = highest[0] ?? Number.NEGATIVE_INFINITY;
-    const lastRow = grid.lastRow(localZ);
-    const lastColumn = grid.lastColumn(localX);
-    for (let row = grid.firstRow(localZ); row <= lastRow; row++) {
-      for (let column = grid.firstColumn(localX); column <= lastColumn; column++) {
-        const end = grid.end(column, row);
-        for (let entry = grid.start(column, row); entry < end; entry++) {
-          const b = grid.boxAt(entry);
-          const loX = boxes[b] ?? 0;
-          const loZ = boxes[b + 2] ?? 0;
-          const hiX = boxes[b + 3] ?? 0;
-          const hiZ = boxes[b + 5] ?? 0;
-          const ax = this.x + cos * loX + sin * loZ;
-          const az = this.z - sin * loX + cos * loZ;
-          const bx = this.x + cos * hiX + sin * hiZ;
-          const bz = this.z - sin * hiX + cos * hiZ;
-          const over =
-            x >= Math.min(ax, bx) &&
-            x <= Math.max(ax, bx) &&
-            z >= Math.min(az, bz) &&
-            z <= Math.max(az, bz);
-          if (over) top = Math.max(top, this.yLdu + this.restTop(boxes[b + 4] ?? 0));
-        }
-      }
-    }
-    highest[0] = top;
-  }
-
   meetsInPlan(box: WorldBox): boolean {
     const own = this.box;
     if (
@@ -1493,6 +1477,7 @@ export class PlacedChunks {
   private readonly indexFootprints = (entry: PlacedEntry): void => {
     if (entry.drawn) entry.indexFootprints(this.footprints);
   };
+  private topsListener: TopsListener | null = null;
   private touchBox: WorldBox = NO_TOUCH_BOX;
   private touchOut: PlacedModel[] = NO_TOUCH_OUT;
   private touchCount = 0;
@@ -1658,7 +1643,12 @@ export class PlacedChunks {
     return { added, removed, report: this.rebuild(touched) };
   }
 
+  listen(listener: TopsListener): void {
+    this.topsListener = listener;
+  }
+
   private reindex(): void {
+    this.topsListener?.cleared();
     this.live.clear();
     this.byChunk.clear();
     this.byFootprintChunk.clear();
@@ -1782,6 +1772,7 @@ export class PlacedChunks {
   }
 
   clear(): void {
+    this.topsListener?.cleared();
     for (const entry of this.entries) this.backend.setFarModel(entry.id, null);
     for (const key of new Set([...this.byChunk.keys(), ...this.chunkStuds.keys()])) {
       this.backend.deleteChunk(key);
@@ -1847,6 +1838,7 @@ export class PlacedChunks {
       if (models) models.push(entry);
       else column.set(cz, [entry]);
     });
+    this.topsListener?.placed(entry);
   }
 
   private addColumns(key: number, entry: PlacedEntry): void {
@@ -1902,6 +1894,7 @@ export class PlacedChunks {
       column.delete(cz);
       if (column.size === 0) this.byBoxChunk.delete(cx);
     });
+    this.topsListener?.removed(entry);
     return entry;
   }
 

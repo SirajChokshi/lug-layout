@@ -2077,6 +2077,7 @@ export const RecordedIdentification = v.pipe(
     printed: v.pipe(v.array(v.string()), v.readonly()),
     identified: v.pipe(v.array(v.nullable(ExactRationalText)), v.readonly()),
     carried: CompilerCarriedParts,
+    undrawnSections: v.pipe(v.array(v.string()), v.readonly()),
   }),
   v.check(
     (rows) =>
@@ -2086,7 +2087,7 @@ export const RecordedIdentification = v.pipe(
     "recorded identification columns must have equal lengths",
   ),
   v.description(
-    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it, then carry the recorded carried parts (carried) as the pipeline did: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value",
+    "a model's recorded identification rows, as the pipeline published them in its bundle model file, named by the model, for the compiler to move each authored line by its recorded value instead of identifying it, then carry the recorded carried parts (carried) as the pipeline did: it refuses, naming the model, a row whose line, kind and axis it doesn't reach with exactly the printed value. An instance row's line, and each carried part, via and onto, counts only the instances the model draws, as the pipeline published it, so the walk leaves out every instance of an undrawn section",
   ),
 );
 export type RecordedIdentification = v.InferOutput<typeof RecordedIdentification>;
@@ -2094,6 +2095,7 @@ export type RecordedIdentification = v.InferOutput<typeof RecordedIdentification
 export function recordedIdentification(
   model: string,
   { rows, carried }: AuthoredIdentification,
+  notDrawn: ReadonlyArray<NotDrawnSection>,
 ): RecordedIdentification {
   return {
     model,
@@ -2103,6 +2105,7 @@ export function recordedIdentification(
     printed: rows.printed,
     identified: rows.identified,
     carried: carried ?? { part: [], via: [], onto: [] },
+    undrawnSections: notDrawn.map(({ section }) => section),
   };
 }
 

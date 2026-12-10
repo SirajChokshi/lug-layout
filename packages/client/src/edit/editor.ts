@@ -37,6 +37,8 @@ import {
   RoadMeeting,
   UNNAMED_PARTNER,
   World,
+  RoadSnaps,
+  type RoadHeight,
   addShards,
   withoutUnresolved,
   shardPoses,
@@ -137,6 +139,7 @@ import {
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   IDENTIFICATION_REPRESENTATION_GUARD_LDU,
   PLATE_LDU,
+  PLATE_SIXTEENTHS,
   SIXTEENTHS_PER_LDU,
   STUD_LDU,
   isLatticePose,
@@ -283,7 +286,6 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
-import { PlacedSurroundings } from "./road-surroundings.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
@@ -444,6 +446,7 @@ import {
   posedSeatsStudAt,
   writePosedPartBoxes,
   NO_PART_HIT,
+  topBoxesOf,
   type CarriedTrackSource,
   type PlacedModel,
   type RebuildReport,
@@ -486,9 +489,7 @@ import {
   type QueryFrameOutcome,
   type TrackJoinCount,
 } from "../placement/placement-query.ts";
-import { HeldEndJoins } from "./held-end-joins.ts";
 import { BetweenFrames } from "./between-frames.ts";
-import { LiftCover } from "./lift-cover.ts";
 import {
   CursorPick,
   HELD_TURN_ONLY,
@@ -511,16 +512,12 @@ import {
 import {
   ANY_TURN,
   HELD_TURN,
+  KernelRoads,
+  LiftVerdicts,
   NO_ROAD_SURFACE,
-  overlapsPlacedRoad,
-  roadOverlapCells,
-  roadSnapsNear,
-  snapToRoadEdge,
   type PlacedRoads,
   type ProbedRoad,
-  type RestingHeights,
-  type RoadSnap,
-} from "./road-snap.ts";
+} from "../layout/kernel-roads.ts";
 import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
@@ -1445,8 +1442,8 @@ function sameLatticePose(a: LatticePose, b: LatticePose): boolean {
   return a.x === b.x && a.z === b.z && a.rot === b.rot && a.yPlates === b.yPlates;
 }
 
-function atSnap(pose: LatticePose, snap: RoadSnap): boolean {
-  return pose.x === snap.x && pose.z === snap.z && pose.rot === snap.rot;
+function atSnap(pose: LatticePose, snaps: RoadSnaps, s: number): boolean {
+  return pose.x === snaps.x[s] && pose.z === snaps.z[s] && pose.rot === snaps.rot[s];
 }
 
 function roadOverlapReason(overlapping: number): Reason {
@@ -2059,15 +2056,9 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
-const TABLE_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
-
-class FixedHeight implements RestingHeights {
-  yLdu = TABLE_Y_LDU;
-
-  restingYLdu(): number {
-    return this.yLdu;
-  }
-}
+const CURSOR_LIFT_STEP = 0;
+const NO_ROAD_SNAP = -1;
+const TABLE_ROAD_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
 interface KeptRoadSnap {
   readonly item: string;
@@ -2181,7 +2172,7 @@ class RoadSnapQuery {
   cursorZ = 0;
   revision = -1;
   placedRoads: PlacedRoads | null = null;
-  snaps: ReadonlyArray<RoadSnap> = [];
+  readonly snaps = new RoadSnaps();
 
   answers(
     surface: RoadSurface,
@@ -2214,7 +2205,6 @@ class RoadSnapQuery {
     cursorZ: number,
     revision: number,
     placedRoads: PlacedRoads,
-    snaps: ReadonlyArray<RoadSnap>,
   ): void {
     this.surface = surface;
     this.rot = rot;
@@ -2224,7 +2214,6 @@ class RoadSnapQuery {
     this.cursorZ = cursorZ;
     this.revision = revision;
     this.placedRoads = placedRoads;
-    this.snaps = snaps;
   }
 }
 const WHOLE_GROUP_COMPONENT = 0;
@@ -3650,8 +3639,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftSupportModels: SupportModel[] = [];
   private readonly liftPlateBoxes = new Map<number, Float64Array>();
   private readonly liftPartBoxes = new Map<number, Float64Array>();
-  private readonly liftCover = new LiftCover();
-  private readonly flatCover = new LiftCover();
+  private readonly kernelRoads = new KernelRoads({ topBoxesOf });
+  private readonly liftCover = new LiftVerdicts(this.kernelRoads.worldOf);
+  private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
   private liftNearbyCount = 0;
   private liftSteps = new Float64Array(0);
@@ -3831,8 +3821,7 @@ export class Editor implements IEditor, IEditedWorld {
   private mappingRequested = false;
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
-  private readonly roadSurroundings = new PlacedSurroundings(() => this.placed);
-  private readonly liveRoads = new LiveRoads(this.roadSurroundings);
+  private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
@@ -3841,7 +3830,6 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
-  private readonly heldEndJoins = new HeldEndJoins();
   private matedFor: ReadonlyArray<ModelMember> | null = null;
   private matedGroup: GroupPlacement | null = null;
   private matedOffsets: Int32Array = NO_OFFSETS;
@@ -3858,20 +3846,23 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly matedBox = new Float64Array(BOX_FLOATS);
   private readonly matedReachBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
   private readonly snapQuery = new RoadSnapQuery();
-  private readonly groupHeight = new FixedHeight();
-  private readonly restingHeights: RestingHeights = {
-    restingYLdu: (x, z) => this.restingYPlatesAt(x, z) * PLATE_LDU,
+  private readonly restingRoadHeight: RoadHeight = {
+    fixedYLdu: null,
+    tablePlates: RESTS_ON_TABLE_Y_PLATES,
   };
+  private readonly groupRoadHeight: { fixedYLdu: number | null; tablePlates: number } = {
+    fixedYLdu: TABLE_ROAD_Y_LDU,
+    tablePlates: RESTS_ON_TABLE_Y_PLATES,
+  };
+  private readonly groupRoadSnaps = new RoadSnaps();
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
   private rampOutlines: RampOutlines | null = null;
   private readonly noteNeighbours: PlacedModel[] = [];
-  private readonly restingModels: PlacedModel[] = [];
   private readonly tileModels: PlacedModel[] = [];
   private readonly copyBoxFloats = new Float64Array(BOX_FLOATS);
   private readonly copyBox = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
-  private readonly restingTop = new Float64Array(1);
   private readonly solidProbe: SolidProbe = { placeable: null, x: 0, z: 0, rot: 0, yPlates: 0 };
   private readonly laidSets = new Map<string, FixedLaidSet>();
   private syncedLaidSets: ReadonlyArray<LatticeStudSet> | null = null;
@@ -3976,7 +3967,6 @@ export class Editor implements IEditor, IEditedWorld {
     rot: 0,
     surface: NO_ROAD_SURFACE,
   };
-  private readonly restingPoint = { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0 };
   private readonly planDelta = new PlanDelta();
   private readonly selectionBodyDelta = new PlanDelta();
   private measure: MeasureTool | null = null;
@@ -4126,6 +4116,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
+    this.placed.listen(this.kernelRoads);
     this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
       this.placed,
@@ -4557,6 +4548,7 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     this.trackNetwork.useKernel(kernel);
+    this.kernelRoads.useKernel(kernel, this.placed.models());
     return true;
   }
 
@@ -7451,28 +7443,27 @@ export class Editor implements IEditor, IEditedWorld {
     if (window.cells === 0 || topLdu <= baseTopLdu) {
       return this.offerOf(pose, this.liftUnder(placeable, connected, pose, this.cursorLift));
     }
-    this.measureLiftCover(placeable, connected, pose, window.radiusLdu, baseTopLdu);
+    const across = 2 * window.cells + 1;
+    const steps = this.measureLiftCover(placeable, connected, pose, window, baseTopLdu);
     let cursorLift: LiftUnder | undefined;
-    if (this.mayLiftCleanly(0, 0)) {
+    if (this.mayLiftCleanly(CURSOR_LIFT_STEP)) {
       cursorLift = this.liftUnder(placeable, connected, pose, this.cursorLift);
-      if (cursorLift.kind === "lifts" && this.liftCovered(cursorLift.lifted, 0, 0)) {
+      if (cursorLift.kind === "lifts" && this.liftCovered(cursorLift.lifted, CURSOR_LIFT_STEP)) {
         return this.offerOf(pose, cursorLift);
       }
     }
-    const across = 2 * window.cells + 1;
-    const steps = this.orderLiftSteps(window);
     for (let s = 0; s < steps; s++) {
       const step = this.liftSteps[s] ?? 0;
       const dz = (step % across) - window.cells;
       const dx = (Math.floor(step / across) % across) - window.cells;
-      if (!this.mayLiftCleanly(dx, dz)) continue;
+      if (!this.mayLiftCleanly(s + 1)) continue;
       const at = this.liftStepPose;
       at.x = pose.x + dx * STUD_LDU;
       at.z = pose.z + dz * STUD_LDU;
       at.yPlates = pose.yPlates;
       at.rot = pose.rot;
       const clean = this.liftUnder(placeable, connected, at, this.stepLift);
-      if (clean.kind === "lifts" && this.liftCovered(clean.lifted, dx, dz)) {
+      if (clean.kind === "lifts" && this.liftCovered(clean.lifted, s + 1)) {
         return this.offerOf(at, clean);
       }
     }
@@ -7511,11 +7502,12 @@ export class Editor implements IEditor, IEditedWorld {
     placeable: Placeable,
     connected: Connected,
     pose: LatticePose,
-    reachLdu: number,
+    window: PlacementWindow,
     baseTopLdu: number,
-  ): void {
+  ): number {
     const cover = this.liftCover;
-    cover.coverWith(connected.volumes, pose.x, pose.z, pose.rot);
+    const reachLdu = window.radiusLdu;
+    cover.begin();
     const yLdu = pose.yPlates * PLATE_LDU;
     const box = writePosedWorldBox(
       placeable.box,
@@ -7538,9 +7530,21 @@ export class Editor implements IEditor, IEditedWorld {
       if (!model || !liesUnder(model, yLdu + baseTopLdu) || topOfLdu(model) <= bottomLdu) continue;
       nearby[kept++] = model;
       const { x, z, rot } = model.handle;
-      cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
+      cover.footprint(this.volumesOf(model.placeable), x, z, rot);
     }
     this.liftNearbyCount = kept;
+    cover.step(0, 0);
+    const across = 2 * window.cells + 1;
+    const steps = this.orderLiftSteps(window);
+    for (let s = 0; s < steps; s++) {
+      const step = this.liftSteps[s] ?? 0;
+      cover.step(
+        (Math.floor(step / across) % across) - window.cells,
+        (step % across) - window.cells,
+      );
+    }
+    cover.judge(connected.volumes, pose.x, pose.z, pose.rot);
+    return steps;
   }
 
   private orderLiftSteps(window: PlacementWindow): number {
@@ -7562,20 +7566,20 @@ export class Editor implements IEditor, IEditedWorld {
     return count;
   }
 
-  private mayLiftCleanly(dx: number, dz: number): boolean {
+  private mayLiftCleanly(step: number): boolean {
     let covered = false;
     for (let f = 0; f < this.liftNearbyCount; f++) {
-      const verdict = this.liftCover.verdict(f, dx, dz);
+      const verdict = this.liftCover.verdict(f, step);
       if (verdict === "exposed") return false;
       if (verdict === "covered") covered = true;
     }
     return covered;
   }
 
-  private liftCovered(lifted: LiftedModels, dx: number, dz: number): boolean {
+  private liftCovered(lifted: LiftedModels, step: number): boolean {
     for (let i = 0; i < lifted.size; i++) {
       const footprint = this.liftNearbyIndexOf(lifted.modelAt(i));
-      if (footprint < 0 || this.liftCover.verdict(footprint, dx, dz) !== "covered") return false;
+      if (footprint < 0 || this.liftCover.verdict(footprint, step) !== "covered") return false;
     }
     return true;
   }
@@ -7706,14 +7710,18 @@ export class Editor implements IEditor, IEditedWorld {
     lifted: LiftedModels,
   ): boolean {
     const cover = this.flatCover;
-    cover.coverWith(held, pose.x, pose.z, pose.rot);
+    cover.begin();
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
       if (!model) continue;
       if (model.placeable.id === placeable.id && sameLatticePose(poseOf(model), pose)) return false;
       const { x, z, rot } = model.handle;
-      const footprint = cover.addFootprint(this.volumesOf(model.placeable), x, z, rot);
-      if (cover.verdict(footprint, 0, 0) !== "covered") return false;
+      cover.footprint(this.volumesOf(model.placeable), x, z, rot);
+    }
+    cover.step(0, 0);
+    cover.judge(held, pose.x, pose.z, pose.rot);
+    for (let footprint = 0; footprint < lifted.size; footprint++) {
+      if (cover.verdict(footprint, CURSOR_LIFT_STEP) !== "covered") return false;
     }
     return true;
   }
@@ -8272,8 +8280,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!surface || !this.hovering || !this.state.snapRoads) return null;
     const pose = this.query.placement?.pose ?? this.cursorPose();
     const probe = this.reusedRoadProbe(surface, pose);
-    const fit = this.placedRoads.network.fit(probe, this.roadFit);
-    const overlapping = roadOverlapCells(this.placedRoads, probe);
+    const fit = this.placedRoads.fit(probe, this.roadFit);
+    const overlapping = this.placedRoads.overlapCells(probe);
     const state = overlapping > 0 ? "refused" : fit.mismatchedCells > 0 ? "mismatched" : "free";
     const partners = this.roadPartnersAt(surface, pose);
     const shown = this.shownRoadReadout;
@@ -8297,23 +8305,19 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return known.partners;
     }
-    const surroundings = this.roadSurroundings;
-    surroundings.met.clear();
-    surroundings.recording = true;
-    const meeting = this.placedRoads.network.describe(
+    const meeting = this.placedRoads.describe(
       this.reusedRoadProbe(surface, pose),
-      surroundings,
       this.roadMeeting,
     );
-    surroundings.recording = false;
     const partners: RoadPartnerView[] = [];
     for (let row = 0; row < meeting.rows; row++) {
       const id = meeting.partner[row] ?? UNNAMED_PARTNER;
       const model =
-        id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? surroundings.met.get(id));
+        id === UNNAMED_PARTNER
+          ? null
+          : (this.liveRoads.modelOf(id) ?? this.kernelRoads.modelOf(id));
       partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
     }
-    surroundings.met.clear();
     this.metRoads = {
       surface,
       x: pose.x,
@@ -8337,19 +8341,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private restingYPlatesAt(x: number, z: number): number {
-    const point = this.restingPoint;
-    point.minX = x;
-    point.maxX = x;
-    point.minZ = z;
-    point.maxZ = z;
-    const models = this.restingModels;
-    const count = this.placed.over(point, models);
-    const highest = this.restingTop;
-    highest[0] = Number.NEGATIVE_INFINITY;
-    for (let m = 0; m < count; m++) models[m]?.raiseToTopOver(x, z, highest);
-    const top = highest[0] ?? Number.NEGATIVE_INFINITY;
-    if (!Number.isFinite(top)) return RESTS_ON_TABLE_Y_PLATES;
-    return Math.max(RESTS_ON_TABLE_Y_PLATES, Math.floor(top / PLATE_LDU));
+    return this.kernelRoads.resting(x, z, RESTS_ON_TABLE_Y_PLATES);
   }
 
   private roadFallback(turns: number): RoadSnapView | null {
@@ -8366,26 +8358,26 @@ export class Editor implements IEditor, IEditedWorld {
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
     const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
-    const snap = this.acceptedRoadSnap(placeable, shown, snaps);
-    if (!snap) return null;
+    const s = this.acceptedRoadSnap(placeable, shown, snaps);
+    if (s === NO_ROAD_SNAP) return null;
     const { pose } = shown;
-    const moved = !atSnap(pose, snap);
+    const moved = !atSnap(pose, snaps, s);
     const snapped = moved ? { ...this.tilePose } : { ...pose };
     if (moved) {
-      this.hoverX = snap.x;
-      this.hoverZ = snap.z;
-      this.placeRot = snap.rot;
+      this.hoverX = snaps.x[s] ?? 0;
+      this.hoverZ = snaps.z[s] ?? 0;
+      this.placeRot = snaps.rot[s] ?? 0;
       this.aimRoadSnap(placeable, snapped);
     }
     if (turns !== HELD_TURN) {
-      this.setHeldTurn(snap.rot);
+      this.setHeldTurn(snaps.rot[s] ?? 0);
       this.pendingTurns = HELD_TURN;
     }
     const view: RoadSnapView = {
       state: "snapped",
-      metCells: snap.metCells,
-      joinedCells: snap.joinedCells,
-      joinedRoadCells: snap.joinedRoadCells,
+      metCells: snaps.metCells[s] ?? 0,
+      joinedCells: snaps.joinedCells[s] ?? 0,
+      joinedRoadCells: snaps.joinedRoadCells[s] ?? 0,
       mismatchedCells: 0,
       overlappingCells: 0,
       partners: this.roadPartnersAt(surface, snapped),
@@ -8403,19 +8395,13 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
-  private acceptedRoadSnap(
-    placeable: Placeable,
-    shown: PlacementHover,
-    snaps: ReadonlyArray<RoadSnap>,
-  ): RoadSnap | null {
+  private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {
     const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
-    for (let s = 0; s < snaps.length; s++) {
-      const snap = snaps[s];
-      if (!snap) continue;
-      if (shown.accepted && atSnap(shown.pose, snap)) return snap;
-      if (this.roadSnapAccepted(placeable, snap, joints)) return snap;
+    for (let s = 0; s < snaps.count; s++) {
+      if (shown.accepted && atSnap(shown.pose, snaps, s)) return s;
+      if (this.roadSnapAccepted(placeable, snaps, s, joints)) return s;
     }
-    return null;
+    return NO_ROAD_SNAP;
   }
 
   private snapsNear(
@@ -8423,7 +8409,7 @@ export class Editor implements IEditor, IEditedWorld {
     cursorX: number,
     cursorZ: number,
     turns: number,
-  ): ReadonlyArray<RoadSnap> {
+  ): RoadSnaps {
     const query = this.snapQuery;
     const revision = this.search.revision();
     const { ghostRot, turnDirection, placedRoads } = this;
@@ -8441,15 +8427,15 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return query.snaps;
     }
-    const snaps = roadSnapsNear(
-      placedRoads,
+    placedRoads.snapsNear(
       surface,
       ghostRot,
       turnDirection,
-      this.restingHeights,
+      this.restingRoadHeight,
       cursorX,
       cursorZ,
       turns,
+      query.snaps,
     );
     query.remember(
       surface,
@@ -8460,9 +8446,8 @@ export class Editor implements IEditor, IEditedWorld {
       cursorZ,
       revision,
       placedRoads,
-      snaps,
     );
-    return snaps;
+    return query.snaps;
   }
 
   private keptSnapHolds(): KeptRoadSnap | null {
@@ -8563,13 +8548,18 @@ export class Editor implements IEditor, IEditedWorld {
     return this.snapMates.jointCount - trackJoins >= kept.connectorJoints;
   }
 
-  private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
+  private roadSnapAccepted(
+    placeable: Placeable,
+    snaps: RoadSnaps,
+    s: number,
+    joints: number,
+  ): boolean {
     const connected = this.connectedOf(placeable);
     const pose = this.tilePose;
-    pose.x = snap.x;
-    pose.z = snap.z;
-    pose.rot = snap.rot;
-    pose.yPlates = this.restingYPlatesAt(snap.x, snap.z);
+    pose.x = snaps.x[s] ?? 0;
+    pose.z = snaps.z[s] ?? 0;
+    pose.rot = snaps.rot[s] ?? 0;
+    pose.yPlates = this.restingYPlatesAt(pose.x, pose.z);
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     if (!choice.accepted) return false;
@@ -8618,9 +8608,9 @@ export class Editor implements IEditor, IEditedWorld {
     const surface = this.state.snapRoads ? placeable.road : null;
     if (!surface) return null;
     const probe = this.reusedRoadProbe(surface, pose);
-    const overlapping = roadOverlapCells(placedRoads, probe);
+    const overlapping = placedRoads.overlapCells(probe);
     if (overlapping === 0) return null;
-    const fit = placedRoads.network.fit(probe, this.roadFit);
+    const fit = placedRoads.fit(probe, this.roadFit);
     return {
       reason: roadOverlapReason(overlapping),
       counts: { mismatchedCells: fit.mismatchedCells, overlappingCells: overlapping },
@@ -9667,8 +9657,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing || !carried || carried.openEnds.length === 0) return;
     if (!Number.isInteger(xStuds) || !Number.isInteger(zStuds)) return;
     out.trackEnds = carried.openEnds.length;
-    this.heldEndJoins.prepare(carried, latticeFrameHeading(pose.rot), drawing);
-    out.trackJoins = this.heldEndJoins.joinCount(xStuds, zStuds, pose.yPlates, drawing);
+    const kernel = this.connectorSnap.synced(drawing, this.carriedConnectorsOf(carried));
+    out.trackJoins = kernel
+      ? kernel.snapJoins(
+          pose.x * SIXTEENTHS_PER_LDU,
+          pose.z * SIXTEENTHS_PER_LDU,
+          pose.yPlates * PLATE_SIXTEENTHS,
+          latticeFrameHeading(pose.rot),
+        )
+      : 0;
   }
 
   private trackPlacementReason(
@@ -10586,9 +10583,10 @@ export class Editor implements IEditor, IEditedWorld {
   ): ReadonlyArray<RoadIssueView> {
     const issues: RoadIssueView[] = [];
     const placements: number[] = [];
-    for (const segment of report.segments) {
-      if (segment.status !== status) continue;
-      if (status === "open" && !this.liveRoads.endsItsRoad(segment)) continue;
+    for (let s = 0; s < report.segments.length; s++) {
+      const segment = report.segments[s];
+      if (!segment || segment.status !== status) continue;
+      if (status === "open" && report.endedSegments[s] !== 1) continue;
       const model = this.liveRoads.modelOf(segment.placement);
       if (!model) continue;
       const at = issues.findIndex(
@@ -14213,20 +14211,14 @@ export class Editor implements IEditor, IEditedWorld {
       const surface = members[index]?.placeable.road;
       const pose = targets[index];
       if (!surface || !pose) continue;
-      this.groupHeight.yLdu = pose.yPlates * PLATE_LDU;
-      const snapped = snapToRoadEdge(
-        placedRoads,
-        surface,
-        pose.rot,
-        1,
-        this.groupHeight,
-        pose.x,
-        pose.z,
-        HELD_TURN,
-      );
-      if (!snapped) continue;
-      const dx = snapped.x - pose.x;
-      const dz = snapped.z - pose.z;
+      const height = this.groupRoadHeight;
+      height.fixedYLdu = pose.yPlates * PLATE_LDU;
+      const snaps = this.groupRoadSnaps;
+      if (!placedRoads.snapToEdge(surface, pose.rot, 1, height, pose.x, pose.z, HELD_TURN, snaps)) {
+        continue;
+      }
+      const dx = (snaps.x[0] ?? 0) - pose.x;
+      const dz = (snaps.z[0] ?? 0) - pose.z;
       const distance = planeHypot(dx, dz);
       if (!best || distance < best.distance) best = { dx, dz, distance };
     }
@@ -14247,7 +14239,7 @@ export class Editor implements IEditor, IEditedWorld {
       const pose = targets[index];
       if (!surface || !pose) continue;
       const shifted = { ...pose, x: pose.x + dx, z: pose.z + dz };
-      if (overlapsPlacedRoad(placedRoads, this.reusedRoadProbe(surface, shifted))) return false;
+      if (placedRoads.overlaps(this.reusedRoadProbe(surface, shifted))) return false;
     }
     return true;
   }
