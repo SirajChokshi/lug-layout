@@ -2436,6 +2436,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-booth-with-extras.mpd` | `my-chimney.dat` | lug-layout screening | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-friends-garden.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-mixed-corner.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-road-layout.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-slope-dome.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
@@ -2473,6 +2474,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
+| `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
 | `packages/test-fixtures/compiler-wire/bake-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-unenclosed.json` |
@@ -2492,6 +2494,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
 | `packages/test-fixtures/compiler-wire/read-model-loop.json` |
+| `packages/test-fixtures/compiler-wire/read-model-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |
 | `packages/test-fixtures/compiler-wire/read-model.json` |
 | `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
@@ -2520,6 +2523,19 @@ When the layout module began building its own mate classes (#1571), the record's
 | File |
 |---|
 | `packages/test-fixtures/excuse-cases.json` |
+
+## Road parity answers
+
+`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road and lift parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 15 seeded runs, 510 steps in all: in each step the editor holds a palette road plate, a user's road file, a user's bricks or a user's module, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). The record is gzipped JSON, `{ road: [{ seed, span, answers }], lift: [{ seed, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| The users' road files, bricks and module the runs import, written inline in `packages/client/src/edit/editor.test.ts` | lug-layout tests | (no !LICENSE line) |
+
+| File |
+|---|
+| `packages/test-fixtures/road-parity/typescript-road-answers.json.gz` |
 
 ## BlueBrick maps
 

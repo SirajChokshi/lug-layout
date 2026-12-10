@@ -56,7 +56,8 @@
         "line": [0,0,0,0,0,1,1],
         "lineKind": ["placement","placement","instance","instance","instance","instance","instance"],
         "model": "corpus-recorded.mpd",
-        "printed": ["10.02","-7.05","10.02","-24.03","4.1","3.13","0.185"]
+        "printed": ["10.02","-7.05","10.02","-24.03","4.1","3.13","0.185"],
+        "undrawnSections": []
       },
       "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
       "tableDepthLdu": 4.0,
