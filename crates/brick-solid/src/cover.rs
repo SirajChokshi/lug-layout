@@ -26,6 +26,7 @@ use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_ldraw::round::PlacedRound;
 use brick_math::affine::{Affine, Vec3};
@@ -86,7 +87,7 @@ impl Opacity {
     }
 
     fn opaque(&self, color: u32) -> bool {
-        !self.transparent.contains(&color)
+        !self.transparent.contains(&color) && !is_translucent_file_colour(color)
     }
 
     fn material(&self, code: u32) -> Material {
@@ -1365,6 +1366,7 @@ mod tests {
     use super::*;
     use crate::mesh;
     use brick_geom::clip::{clip_to_box, polygon_area};
+    use brick_ldraw::colors::TRANSLUCENT_FILE_COLOURS;
     use brick_ldraw::flatten::Triangle;
 
     const STUD: StudShape = StudShape {
@@ -2175,6 +2177,15 @@ mod tests {
             cover_of(&solids, &glass, &studs[..1], None).visible,
             [true],
             "a translucent part covers nothing"
+        );
+        let file_glass = [
+            (0, OPAQUE, identity),
+            (1, TRANSLUCENT_FILE_COLOURS.start, identity),
+        ];
+        assert_eq!(
+            cover_of(&solids, &file_glass, &studs[..1], None).visible,
+            [true],
+            "a part in a translucent colour its file defines covers nothing"
         );
     }
 

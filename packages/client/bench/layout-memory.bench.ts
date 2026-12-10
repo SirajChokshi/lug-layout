@@ -15,6 +15,7 @@ import {
   type GroundSettings,
   type GhostVerdict,
   type ISceneBackend,
+  type LdrawColor,
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
@@ -300,8 +301,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colors: PaletteColors): void {
-    this.scene.setColors(colors);
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
+    this.scene.setColors(colors, ldrawColors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));

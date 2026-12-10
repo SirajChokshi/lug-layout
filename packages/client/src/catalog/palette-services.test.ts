@@ -1264,6 +1264,57 @@ async function thumbnailNotDrawn(item: string, refused: (path: string) => boolea
 }
 
 describe("palette thumbnails", () => {
+  it("draws the thumbnail of a user's own model in the colours its file defines and in a direct colour, a translucent one included", async () => {
+    const { container, editor } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const renderer = new RecordingThumbnailRenderer(editor);
+    container.rebind(THUMBNAIL_RENDERER).toConstantValue(renderer);
+    const bytes = new TextEncoder().encode(
+      [
+        "0 My coloured wall",
+        "0 Name: my-coloured-wall.ldr",
+        "0 !COLOUR My_Pale_Green CODE 21 VALUE #C8E6A0 EDGE #333333",
+        "0 !COLOUR My_Tint CODE 501 VALUE #22AA22 EDGE #000000 ALPHA 128",
+        "1 21 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 0x2FF8000 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 501 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+      ].join("\n"),
+    );
+    expect(await editor.importModelFile({ name: "my-coloured-wall.ldr", bytes })).toBe(true);
+    const item = importRef(createHash("sha256").update(bytes).digest("hex"));
+    const thumbnails = container.get(PALETTE_THUMBNAILS);
+    thumbnails.request(item);
+    await vi.waitFor(
+      () => {
+        const { urls, failed } = thumbnails.snapshot();
+        expect(urls.has(item) || failed.has(item)).toBe(true);
+      },
+      { timeout: 60_000 },
+    );
+    const drawn = renderer.drawn.at(-1)?.thumbnail;
+    const colorOf = (code: number) => drawn?.colors.find((color) => color.code === code);
+    const pixels = drawn ? renderThumbnail(drawn.scene, drawn.colors) : null;
+
+    expect({
+      failed: [...thumbnails.snapshot().failed],
+      colors: new Set(
+        Array.from(drawn?.scene.color ?? [], (code) => {
+          const color = colorOf(code);
+          return color === undefined ? `unknown ${code}` : `${color.rgb} ${color.alpha}`;
+        }),
+      ),
+      painted: pixels?.some((value, k) => k % RGBA === RGBA - 1 && value > 0) ?? false,
+    }).toEqual({
+      failed: [],
+      colors: new Set(["#c8e6a0 255", "#ff8000 255", "#22aa22 128"]),
+      painted: true,
+    });
+  }, 120_000);
+
   it("draws a set from the set's own model once its detailed meshes are in, pixel for pixel as the thumbnail the bundle ships for it", async () => {
     const renderer = await drawnThumbnail(SET);
     const manifest = decodedOrThrow(

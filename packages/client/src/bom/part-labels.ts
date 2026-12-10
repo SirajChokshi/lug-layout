@@ -1,3 +1,4 @@
+import { ldrawColorText } from "@brr/catalog";
 import type { UncountedWhy } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
 import type { PartNames } from "./bom-service.ts";
@@ -17,7 +18,7 @@ export function partLabel(names: PartNames, partId: string): string {
 }
 
 export function colourLabel(names: PartNames, ldrawColor: number): string {
-  return names.color(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+  return names.color(ldrawColor) ?? `LDraw colour ${ldrawColorText(ldrawColor)}`;
 }
 
 export const UNCOUNTED_WHY_TEXT: Readonly<Record<UncountedWhy, string>> = {
