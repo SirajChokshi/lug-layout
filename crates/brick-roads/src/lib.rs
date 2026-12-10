@@ -1,0 +1,41 @@
+mod fit;
+mod grid;
+mod lift;
+mod meeting;
+mod network;
+mod placed;
+mod snap;
+mod surface;
+mod tops;
+mod world;
+
+use brick_layout::{LayoutPlugin, PartKey, PluginRefusal, RecordFace};
+use brick_plugin::{Described, Descriptor, PluginId};
+
+pub use fit::RoadFit;
+pub use lift::{LiftCover, LiftVerdict};
+pub use meeting::{RoadMeeting, Surroundings, NAMED_PARTNERS, UNNAMED_PARTNER};
+pub use network::{CellStatus, RoadNetwork, RoadReport, Segment, Side};
+pub use placed::{CellExtent, RoadPlacement};
+pub use snap::{RoadSnap, ANY_TURN};
+pub use surface::{closes_road_edge, PoseError, RoadSurface, SurfaceCells, NO_STUD, NO_TOP};
+pub use tops::{CellVolumes, PlacedPose, TopBox, TopsBody};
+pub use world::{Footprint, Heights, Pose, RoadWorld, WorldError, LIVE_VIEW};
+
+pub const DESCRIPTOR: Descriptor = Descriptor::new(PluginId::new("roads"), 1);
+
+pub struct RoadsLayout;
+
+impl Described for RoadsLayout {
+    fn descriptor(&self) -> Descriptor {
+        DESCRIPTOR
+    }
+}
+
+impl LayoutPlugin for RoadsLayout {
+    fn load(&mut self, _: PartKey, _: &[RecordFace]) -> Result<(), PluginRefusal> {
+        Ok(())
+    }
+
+    fn unload(&mut self, _: PartKey) {}
+}

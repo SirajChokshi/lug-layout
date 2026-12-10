@@ -46,6 +46,7 @@ crates/                 brick-compile (lib), brick-compile-cli
                         brick-solid (lib): what a part's geometry does in space: its mesh and solid, which studs are covered, its top surface, how it stands on the table, and how a model's parts sit on the stud lattice
                         brick-studio (lib): the Studio `.io` reader (plain ZIP, LDraw out); the compiler module links it through its default `studio` feature
                         brick-plugin (lib): plugin ids, descriptors and the sealed registries every extension point uses
+                        brick-roads (lib): the roads `LayoutPlugin` behind `lug-engine`'s `roads` feature: the road network and its joins over geometry-derived road cells, road snap, the placed models' part tops it rests candidates on, and lift cover
                         brick-outcome (lib): the typed outcome every command returns (status, changes, reasons), mirrored in @brr/schema/outcome
                         brick-tablegen (lib): the build helper that types a crate's shared constants table (the JSON `@brr/schema` reads from that crate) into Rust
                         lug-engine (lib): the lug-layout profile, the one list of plugins the composition roots register

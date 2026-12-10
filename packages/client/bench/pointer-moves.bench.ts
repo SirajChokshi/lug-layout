@@ -20,7 +20,10 @@ import { fileURLToPath } from "node:url";
 import { mainThreadModules } from "../src/client.module.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import type { IStarterFiles } from "../src/starters/starter-files.ts";
-import { starterImporter } from "../src/import/in-thread-importer.test-support.ts";
+import {
+  InThreadModelImporter,
+  starterImporter,
+} from "../src/import/in-thread-importer.test-support.ts";
 import { declareStarterOutsideParts } from "../src/starters/starter-outside-parts.test-support.ts";
 import {
   EDITOR,
@@ -91,6 +94,19 @@ const PLATES_ACROSS = 5;
 const MAGNETIC_VIEW_HALF_WIDTH_LDU = 4000;
 const SETTLE_FRAMES = 1000;
 const WARM_AIMS = 50;
+const USER_ROAD_MODE = "user-road-hover";
+const USER_ROAD_FILE = "my-road-layout.ldr";
+const USER_ROAD_PATH = new URL(
+  `../../../test-fixtures/user-files/${USER_ROAD_FILE}`,
+  import.meta.url,
+);
+const USER_ROAD_X = 9 * 640;
+const USER_ROAD_Z = 3 * 640;
+const USER_ROAD_SWEEP_STUDS = 23;
+const USER_ROAD_SWEEP_ROWS = 7;
+const SWEEP_STUD_LDU = 20;
+const SWEEP_ROW_LDU = 340;
+const IMPORT_WAITS = 6_000;
 const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
@@ -274,6 +290,11 @@ if (fixture) {
     }),
   );
 }
+if (mode === USER_ROAD_MODE) {
+  container
+    .rebind(MODEL_IMPORTER)
+    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
+}
 const backend = new AimedBackend();
 container.rebind(SCENE_BACKEND).toConstantValue(backend);
 const editor: IEditor = container.get(EDITOR);
@@ -454,6 +475,42 @@ async function modularOverPlates(
   };
 }
 
+async function importedUserRoads(): Promise<string> {
+  const bytes = new Uint8Array(await readFile(USER_ROAD_PATH));
+  if (!(await editor.importModelFile({ name: USER_ROAD_FILE, bytes }))) {
+    throw new Error(`${USER_ROAD_FILE} didn't import`);
+  }
+  for (let wait = 0; wait < IMPORT_WAITS; wait++) {
+    const item = editor.snapshot().modelImport?.item;
+    if (item && editor.snapshot().studChecks === 0) return item;
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  throw new Error(`${USER_ROAD_FILE} didn't settle after import`);
+}
+
+async function userRoadsBesideTheRoadRow(): Promise<(i: number) => void> {
+  const userRoads = await importedUserRoads();
+  await hold(userRoads);
+  const before = editor.snapshot().placements;
+  aimAt(USER_ROAD_X, USER_ROAD_Z);
+  editor.pointerMove(0, 0);
+  framesUntilSettled();
+  editor.click(0, 0, 1);
+  if (editor.snapshot().placements !== before + 1) {
+    throw new Error(`${USER_ROAD_FILE} was refused: ${editor.snapshot().lastRefusal?.reason}`);
+  }
+  await hold(ROAD_PLATE);
+  return (i) => {
+    const stud = i % USER_ROAD_SWEEP_STUDS;
+    const row = Math.floor(i / USER_ROAD_SWEEP_STUDS) % USER_ROAD_SWEEP_ROWS;
+    aimAt(
+      USER_ROAD_X - 1280 + stud * 7 * SWEEP_STUD_LDU,
+      USER_ROAD_Z - 1280 + row * SWEEP_ROW_LDU + (stud % 3) * SWEEP_STUD_LDU,
+    );
+    editor.pointerMove(0, 0);
+  };
+}
+
 async function moves(): Promise<(i: number) => void> {
   switch (mode) {
     case "held": {
@@ -502,6 +559,8 @@ async function moves(): Promise<(i: number) => void> {
         aimAt(-3200, 3200);
         editor.pointerMove(0, 0);
       };
+    case USER_ROAD_MODE:
+      return userRoadsBesideTheRoadRow();
     case "road-hover":
       editor.chooseItem(ROAD_PLATE);
       return (i) => {

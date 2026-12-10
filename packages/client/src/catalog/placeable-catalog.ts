@@ -1032,7 +1032,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const identification =
       record.identification === null
         ? undefined
-        : recordedIdentification(entry.name, record.identification);
+        : recordedIdentification(entry.name, record.identification, entry.notDrawn ?? []);
     const pinned: RecordedCorrections = {
       model: entry.name,
       errata: entry.errata ?? [],

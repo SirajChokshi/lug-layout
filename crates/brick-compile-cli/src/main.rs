@@ -34,6 +34,7 @@ use brick_ldraw::colors::{parse_ldconfig, translucent_codes};
 use brick_ldraw::ldraw::{parse as parse_ldraw, Header};
 use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredColumns, BakeOptions, ModelInstance, RationalText,
+    UndrawnSections,
 };
 use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -944,12 +945,8 @@ fn run(args: &Args) -> Result<(), String> {
                 "{file}: palette notDrawn lists {stale}, which the model does not drop"
             ));
         }
-        let is_drawn = |instance: &ModelInstance| {
-            instance
-                .inline
-                .as_ref()
-                .is_none_or(|inline| !acknowledged.contains_key(inline))
-        };
+        let undrawn = UndrawnSections::new(acknowledged.keys());
+        let is_drawn = |instance: &ModelInstance| undrawn.draws(instance.inline.as_deref());
         let drawn: Vec<ModelInstance> = baked
             .instances
             .iter()
