@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,6 +16,9 @@ import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
 const startersRoot = fileURLToPath(new URL("./starters/", import.meta.url));
 const assetBundleRoot = fileURLToPath(new URL("../../tools/asset-pipeline/dist", import.meta.url));
+const inputKeyCli = fileURLToPath(
+  new URL("../../tools/asset-pipeline/src/input-key-cli.ts", import.meta.url),
+);
 const libraryBakeRoot = fileURLToPath(new URL("../../.cache/library-bake", import.meta.url));
 const LIBRARY_BAKE_PATH = /^\/library-bake\/(?<file>(?:[\w.-]+\/)?[\w.-]+)$/u;
 const HTTP_NOT_FOUND = 404;
@@ -188,6 +192,18 @@ function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   return { baseUrl, manifestFile };
 }
 
+function localManifestFile(): string {
+  const manifestFile = execFileSync(process.execPath, [inputKeyCli, "manifest-file"], {
+    encoding: "utf8",
+  }).trim();
+  if (!existsSync(join(assetBundleRoot, "bundle", EDITOR_LOD, manifestFile))) {
+    throw new Error(
+      `tools/asset-pipeline/dist/bundle holds no bundle built from this checkout's inputs (${EDITOR_LOD}/${manifestFile}): run pnpm --filter @brr/asset-pipeline build`,
+    );
+  }
+  return manifestFile;
+}
+
 function ldrawLibraryPublished(): boolean {
   const config = JSON.parse(readFileSync(ldrawLibraryConfig, "utf8")) as {
     readonly public_base_url?: string | null;
@@ -204,12 +220,16 @@ function requireRemoteLdrawLibrary(env: Record<string, string>): void {
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, isPreview }) => {
   const env = loadEnv(mode, appRoot, "VITE_");
   requireRemoteLdrawLibrary(env);
   const remote = remoteBundleOf(env);
   const shell = startupShell(remote);
   return {
+    define:
+      remote === null && isPreview !== true
+        ? { "import.meta.env.VITE_BUNDLE_MANIFEST_FILE": JSON.stringify(localManifestFile()) }
+        : {},
     plugins:
       remote === null
         ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]

@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { remoteManifestFile } from "./bundle-key.ts";
 import { bundleBuildKey, isBundleBuiltFrom, recordBundleBuild } from "./built-bundle.ts";
 
 const LODS = ["standard", "low"] as const;
@@ -34,11 +35,22 @@ function git(...args: ReadonlyArray<string>): void {
 
 async function isBuilt(): Promise<boolean> {
   const outputs = LODS.map((lod) => join(repo, BUNDLE_DIRECTORY, lod));
-  return isBundleBuiltFrom(repo, join(repo, BUNDLE_DIRECTORY), outputs, await bundleBuildKey(repo));
+  return isBundleBuiltFrom(
+    repo,
+    join(repo, BUNDLE_DIRECTORY),
+    LODS,
+    outputs,
+    await bundleBuildKey(repo),
+  );
 }
 
 async function recordBuild(): Promise<void> {
-  await recordBundleBuild(join(repo, BUNDLE_DIRECTORY), await bundleBuildKey(repo));
+  await recordBundleBuild(join(repo, BUNDLE_DIRECTORY), LODS, await bundleBuildKey(repo));
+}
+
+async function keyedManifest(lod: string): Promise<string> {
+  const { inputKey } = await bundleBuildKey(repo);
+  return join(repo, BUNDLE_DIRECTORY, lod, remoteManifestFile(inputKey));
 }
 
 afterEach(async () => {
@@ -46,16 +58,19 @@ afterEach(async () => {
 });
 
 describe("isBundleBuiltFrom", () => {
-  it("reuses a built bundle only while its inputs, the lockfile and every LOD manifest are unchanged", async () => {
+  it("reuses a built bundle only while its inputs, the lockfile, every LOD manifest and its copy under the input key's name are unchanged", async () => {
     repo = await mkdtemp(join(tmpdir(), "built-bundle-"));
     for (const [path, contents] of Object.entries(files)) await write(path, contents);
     git("init", "-q");
     git("add", ".");
-    for (const lod of LODS) await write(`${BUNDLE_DIRECTORY}/${lod}/manifest.json`, "{}");
+    for (const lod of LODS) await write(`${BUNDLE_DIRECTORY}/${lod}/manifest.json`, `{"${lod}":1}`);
     expect(await isBuilt()).toBe(false);
 
     await recordBuild();
     expect(await isBuilt()).toBe(true);
+    for (const lod of LODS) {
+      expect(await readFile(await keyedManifest(lod), "utf8")).toBe(`{"${lod}":1}`);
+    }
 
     await write("crates/brick-compile/src/new.rs", "new");
     expect(await isBuilt()).toBe(false);
@@ -65,6 +80,11 @@ describe("isBundleBuiltFrom", () => {
     expect(await isBuilt()).toBe(true);
 
     await write("pnpm-lock.yaml", "lockfileVersion: '9.1'\n");
+    expect(await isBuilt()).toBe(false);
+    await recordBuild();
+    expect(await isBuilt()).toBe(true);
+
+    await rm(await keyedManifest("standard"));
     expect(await isBuilt()).toBe(false);
     await recordBuild();
     expect(await isBuilt()).toBe(true);
