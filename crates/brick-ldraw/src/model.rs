@@ -1833,7 +1833,7 @@ mod tests {
     }
 
     #[test]
-    fn an_opaque_file_colour_with_a_finish_glow_or_material_draws_under_a_finished_code_of_its_own_a_translucent_one_stays_translucent_and_a_plain_one_stays_direct(
+    fn an_opaque_file_colour_with_a_finish_glow_or_material_draws_under_a_finished_code_of_its_own_a_translucent_one_stays_translucent_and_a_plain_one_or_one_whose_material_ldraw_does_not_define_stays_direct_keeping_that_material_to_report(
     ) {
         let taken = FINISHED_FILE_COLOURS.start;
         let source = format!(
@@ -1844,12 +1844,20 @@ mod tests {
 0 !COLOUR My_Speckle CODE 502 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 FRACTION 0.4 MINSIZE 1 MAXSIZE 3
 0 !COLOUR My_Glitter CODE 503 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1
 0 !COLOUR My_Plain CODE 504 VALUE #E8761B EDGE #333333
+0 !COLOUR My_Canvas CODE 505 VALUE #C9A97A EDGE #333333 MATERIAL FABRIC CANVAS
+0 !COLOUR My_Sparkle CODE 506 VALUE #C0C0C0 EDGE #333333 MATERIAL SPARKLE VALUE #FFFFFF FRACTION 0.2
+0 !COLOUR My_Half_Glitter CODE 507 VALUE #6B3FA0 EDGE #333333 MATERIAL GLITTER VALUE #E8E8E8 FRACTION 0.3
+0 !COLOUR My_Over_Speckle CODE 508 VALUE #3F3F3F EDGE #333333 MATERIAL SPECKLE VALUE #AB6038 FRACTION 1.5
 1 383 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 501 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 502 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 503 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 504 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 505 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 506 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 507 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 508 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 {taken} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
 "
         );
@@ -1864,6 +1872,10 @@ mod tests {
                 taken + 4,
                 translucent,
                 0x2E8_761B,
+                taken + 5,
+                0x2C0_C0C0,
+                0x26B_3FA0,
+                0x23F_3F3F,
                 taken
             ]
         );
@@ -1877,30 +1889,72 @@ mod tests {
                     used.colour.finish,
                     used.colour.luminance,
                     used.colour.material.as_ref().map(|m| m.kind.clone()),
+                    used.colour.unread_material.as_deref(),
                 )
             })
             .collect();
         assert_eq!(
             looks,
             vec![
-                ("My_Chrome", taken + 1, Some(Finish::Chrome), None, None),
-                ("My_Metal", taken + 2, Some(Finish::Metal), None, None),
-                ("My_Glow", taken + 3, None, Some(15), None),
+                (
+                    "My_Chrome",
+                    taken + 1,
+                    Some(Finish::Chrome),
+                    None,
+                    None,
+                    None
+                ),
+                ("My_Metal", taken + 2, Some(Finish::Metal), None, None, None),
+                ("My_Glow", taken + 3, None, Some(15), None, None),
                 (
                     "My_Speckle",
                     taken + 4,
                     None,
                     None,
-                    Some(MaterialKind::Speckle)
+                    Some(MaterialKind::Speckle),
+                    None
                 ),
                 (
                     "My_Glitter",
                     translucent,
                     None,
                     None,
-                    Some(MaterialKind::Glitter)
+                    Some(MaterialKind::Glitter),
+                    None
                 ),
-                ("My_Plain", 0x2E8_761B, None, None, None),
+                ("My_Plain", 0x2E8_761B, None, None, None, None),
+                (
+                    "My_Canvas",
+                    taken + 5,
+                    None,
+                    None,
+                    Some(MaterialKind::Fabric("CANVAS".to_string())),
+                    None
+                ),
+                (
+                    "My_Sparkle",
+                    0x2C0_C0C0,
+                    None,
+                    None,
+                    None,
+                    Some("SPARKLE VALUE #FFFFFF FRACTION 0.2")
+                ),
+                (
+                    "My_Half_Glitter",
+                    0x26B_3FA0,
+                    None,
+                    None,
+                    None,
+                    Some("GLITTER VALUE #E8E8E8 FRACTION 0.3")
+                ),
+                (
+                    "My_Over_Speckle",
+                    0x23F_3F3F,
+                    None,
+                    None,
+                    None,
+                    Some("SPECKLE VALUE #AB6038 FRACTION 1.5")
+                ),
             ]
         );
     }

@@ -782,6 +782,7 @@
     "readModel read reply.fileColors[].material: object",
     "readModel read reply.fileColors[].name: string",
     "readModel read reply.fileColors[].section: string",
+    "readModel read reply.fileColors[].unreadMaterial: string",
     "readModel read reply.fileColors[].value: string",
     "readModel read reply.fileColors[]: object",
     "readModel read reply.inlineParts: array",

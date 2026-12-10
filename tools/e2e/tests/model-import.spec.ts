@@ -75,9 +75,13 @@ function shedInItsOwnColours(): string {
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
     "0 !COLOUR Shed_Orange CODE 500 VALUE #E8761B EDGE #333333",
     "0 !COLOUR Window_Tint CODE 501 VALUE #9BC7E8 EDGE #333333 ALPHA 128",
+    "0 !COLOUR Shed_Steel CODE 502 VALUE #8A8D91 EDGE 0 METAL",
+    "0 !COLOUR Shed_Sparkle CODE 503 VALUE #C0C0C0 EDGE #333333 MATERIAL SPARKLE VALUE #FFFFFF FRACTION 0.2",
     "1 72 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
     "1 500 -40 -8 -60 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 500 40 -8 60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 502 -40 -8 60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 503 40 -8 -60 1 0 0 0 1 0 0 0 1 3001.dat",
     "1 501 0 -32 -60 1 0 0 0 1 0 0 0 1 3065.dat",
     "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 3003.dat",
     "1 500 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr",
@@ -469,7 +473,7 @@ test("a custom model with a brick in a colour it was never produced in is still 
   ).toBeVisible();
 });
 
-test("a custom file that defines its own colours draws the bricks in them, a translucent one and a submodel that inherits one included, and its Import report names each colour and the brick the file never colours", async ({
+test("a custom file that defines its own colours draws the bricks in them, a translucent one and a submodel that inherits one included, and its Import report names each colour, the edge a finished one can't draw, the material another can't be drawn with, and the brick the file never colours", async ({
   page,
 }) => {
   const file = test.info().outputPath("my-orange-shed.mpd");
@@ -485,12 +489,14 @@ test("a custom file that defines its own colours draws the bricks in them, a tra
   await report.locator("summary").click();
 
   await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
-    "6 of 6",
+    "8 of 8",
   );
   const colours = report.locator('[data-kind="fileColors"] dd > div');
   await expect(colours).toHaveText([
     "Shed_Orange (500) ×3: drawn in #E8761B, as the file defines it",
     "Window_Tint (501) ×1: drawn in #9BC7E8 at alpha 128, translucent, as the file defines it",
+    "Shed_Steel (502) ×1: drawn in #8A8D91, as the file defines it; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured",
+    "Shed_Sparkle (503) ×1: drawn in #C0C0C0, as the file defines it; its MATERIAL \"SPARKLE VALUE #FFFFFF FRACTION 0.2\" isn't one LDraw defines (GLITTER or SPECKLE with a VALUE and FRACTION, GLITTER with a VFRACTION too, or FABRIC), so it's drawn without that material",
   ]);
   await expect(report.locator('[data-kind="mainColor"] dd')).toContainText("3003.dat ×1");
   await expect(report.locator('[data-kind="unknownColor"]')).toHaveCount(0);

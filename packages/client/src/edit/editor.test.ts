@@ -33,7 +33,6 @@ import type {
   BundleManifest,
   BundleModelEntry,
   CatalogPart,
-  ColorFinish,
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
@@ -2912,9 +2911,9 @@ it("draws colours a user's own file defines on codes LDConfig gives chrome or a 
   expect(looks).toEqual([plain, plain]);
 }, 120_000);
 
-it("draws the finish, glow and grain a user's own file's colour lines give, as LDConfig's colours with the same keywords draw, on a code LDConfig gives chrome as on codes it lacks, and keeps a plain one plain", async () => {
+it("draws the finish, glow, grain and fabric a user's own file's colour lines give, as LDConfig's colours with the same keywords draw, on a code LDConfig gives chrome as on codes it lacks, and keeps a plain one plain", async () => {
   const { editor, backend, manifest } = await startImportingEditor();
-  const lacking = [520, 521, 522, 523, 524, 525, 526, 527];
+  const lacking = [520, 521, 522, 523, 524, 525, 526, 527, 528];
   const model = await importUserFile(
     editor,
     "my-finished-colours.ldr",
@@ -2928,6 +2927,7 @@ it("draws the finish, glow and grain a user's own file's colour lines give, as L
       "0 !COLOUR My_Glitter CODE 525 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1",
       "0 !COLOUR My_Speckle CODE 526 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 FRACTION 0.4 MINSIZE 1 MAXSIZE 3",
       "0 !COLOUR My_Plain CODE 527 VALUE #E8761B EDGE #333333",
+      "0 !COLOUR My_Canvas CODE 528 VALUE #C9A97A EDGE #333333 MATERIAL FABRIC CANVAS",
       ...[LDCONFIG_CHROME_SILVER, ...lacking].map(
         (code, i) => `1 ${code} 0 ${-24 * i} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
       ),
@@ -2946,7 +2946,7 @@ it("draws the finish, glow and grain a user's own file's colour lines give, as L
     "chrome",
   );
   const noGrain = { srgb: 0, fraction: 0 };
-  const look = (finish: ColorFinish | undefined, luminance = 0, grain = noGrain) => ({
+  const look = (finish: Parameters<typeof finishIndexOf>[0], luminance = 0, grain = noGrain) => ({
     finish: finishIndexOf(finish),
     luminance,
     grain,
@@ -2961,6 +2961,7 @@ it("draws the finish, glow and grain a user's own file's colour lines give, as L
     look(undefined, 0, { srgb: 0x923978, fraction: Math.fround(0.17) }),
     look(undefined, 0, { srgb: 0x595959, fraction: Math.fround(0.4) }),
     look(undefined),
+    look("fabric"),
   ]);
 }, 120_000);
 

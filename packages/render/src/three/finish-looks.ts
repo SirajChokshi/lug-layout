@@ -10,6 +10,8 @@ export interface FinishLook {
 
 const BASE_LOOK = "the plastic look";
 const LOOK_DECISION = "look decision (coordinator, Dec 1), pending owner review";
+const FABRIC_LOOK_DECISION =
+  "look decision (coordinator, Dec 9): a FABRIC material is its colour's finish, drawn as rough uncoated cloth";
 const CALIBRATED_LOOK_DECISION =
   "look decision (coordinator, Dec 1), pending owner review; environment intensity is the smallest tenth at which my-finishes.mpd's bricks in this finish are no darker than in the plastic look";
 
@@ -51,6 +53,13 @@ export const FINISH_LOOKS: Readonly<Record<PaletteFinish, FinishLook>> = {
     clearcoat: false,
     environmentIntensity: 1,
     decision: LOOK_DECISION,
+  },
+  fabric: {
+    metalness: 0,
+    roughness: 1,
+    clearcoat: false,
+    environmentIntensity: 1,
+    decision: FABRIC_LOOK_DECISION,
   },
 };
 

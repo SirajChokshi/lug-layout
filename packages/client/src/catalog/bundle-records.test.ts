@@ -223,6 +223,7 @@ const CHROME_SILVER = 383;
 const RUBBER_BLACK = 256;
 const GLOW_IN_DARK_OPAQUE = 21;
 const SPECKLE_BLACK_COPPER = 75;
+const CANVAS_BLACK = 20000;
 
 const LDCONFIG_FINISHES = [
   { code: 0, name: "Black", rgb: "#1B2A34", alpha: 255, edge: "#808080" },
@@ -308,7 +309,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
     expect(carried.toSorted((a, b) => a.code - b.code)).toEqual(LDCONFIG_FINISHES);
   });
 
-  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4", () => {
+  it("hand the renderer each colour's finish, glow and grain: chrome and rubber by finish, Glow In Dark Opaque at luminance 15, Speckle Black Copper's #AB6038 grain at fraction 0.4, Canvas Black as fabric", () => {
     const colors = new ColorTable({ colors: manifestOf(lod).colors, parts: [] });
     for (const code of [
       BLACK,
@@ -316,6 +317,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
       RUBBER_BLACK,
       GLOW_IN_DARK_OPAQUE,
       SPECKLE_BLACK_COPPER,
+      CANVAS_BLACK,
     ]) {
       colors.indexOfCode(code);
     }
@@ -332,10 +334,11 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
         finishIndexOf("rubber"),
         finishIndexOf(undefined),
         finishIndexOf(undefined),
+        finishIndexOf("fabric"),
       ],
-      luminance: [0, 0, 0, 15, 0],
-      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38],
-      grainFraction: [0, 0, 0, 0, 0.4],
+      luminance: [0, 0, 0, 15, 0, 0],
+      grainSrgb: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xab, 0x60, 0x38, 0, 0, 0],
+      grainFraction: [0, 0, 0, 0, 0.4, 0],
     });
   });
 

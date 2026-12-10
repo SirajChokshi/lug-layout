@@ -2,8 +2,8 @@
   "reply": {
     "authoredIdentification": {
       "carried": {"onto":[1],"part":[2],"via":[2]},
-      "excludedRotated": {"line":[9],"lineKind":["instance"]},
-      "excludedTrack": {"line":[10],"lineKind":["instance"]},
+      "excludedRotated": {"line":[10],"lineKind":["instance"]},
+      "excludedTrack": {"line":[11],"lineKind":["instance"]},
       "rows": {
         "axis": [2],
         "grid": ["whole"],
@@ -16,13 +16,13 @@
       "ruleVersion": 6
     },
     "blobs": {
-      "instanceColor": [48,48],
-      "instanceLsynth": [1396,48],
-      "instancePart": [0,48],
-      "instanceSubmodel": [1248,48],
-      "instanceTransform": [96,1152],
-      "submodelMatrix": [1300,96],
-      "submodelParent": [1296,4]
+      "instanceColor": [52,52],
+      "instanceLsynth": [1504,52],
+      "instancePart": [0,52],
+      "instanceSubmodel": [1352,52],
+      "instanceTransform": [104,1248],
+      "submodelMatrix": [1408,96],
+      "submodelParent": [1404,4]
     },
     "fileColors": [
       {
@@ -117,10 +117,21 @@
         "name": "Corpus_Velvet",
         "section": "corpus.mpd",
         "value": "#6C0B4A"
+      },
+      {
+        "alpha": 255,
+        "code": 507,
+        "drawnAs": 44081344,
+        "edge": "#333333",
+        "instances": 1,
+        "name": "Corpus_Shimmer",
+        "section": "corpus.mpd",
+        "unreadMaterial": "SHIMMER FRACTION 0.5",
+        "value": "#A0A0C0"
       }
     ],
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 12,
+    "instances": 13,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
     "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
     "parts": ["3001.dat","3024.dat","74746.dat"],
@@ -150,6 +161,6 @@
       "omrAuthoringIdentification": true,
       "op": "readModel"
     },
-    "segments": {"source":[0,1696]}
+    "segments": {"source":[0,1829]}
   }
 }

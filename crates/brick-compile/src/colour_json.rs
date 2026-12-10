@@ -9,7 +9,7 @@ pub fn material_json(material: &Material) -> Value {
     let mut out = match &material.kind {
         MaterialKind::Glitter => json!({ "kind": "glitter" }),
         MaterialKind::Speckle => json!({ "kind": "speckle" }),
-        MaterialKind::Fabric(fabric) => json!({ "kind": "fabric", "fabric": fabric }),
+        MaterialKind::Fabric(fabric) => return json!({ "kind": "fabric", "fabric": fabric }),
     };
     if let Some(rgb) = material.rgb {
         out["rgb"] = json!(hex_rgb(rgb));

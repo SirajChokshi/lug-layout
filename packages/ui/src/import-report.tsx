@@ -1,4 +1,5 @@
 import {
+  isDirectColor,
   ldrawColorText,
   MAIN_COLOR,
   type ImportReport,
@@ -310,16 +311,24 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
 const OPAQUE_ALPHA = 255;
 
 function edgeText(color: FileColor): string {
-  return color.edge === null
+  return color.edge === null && !isDirectColor(color.drawnAs)
     ? "; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured"
     : "";
 }
 
+function unreadMaterialText(color: FileColor): string {
+  return color.unreadMaterial === undefined
+    ? ""
+    : `; its MATERIAL "${color.unreadMaterial}" isn't one LDraw defines (GLITTER or SPECKLE with a VALUE and FRACTION, GLITTER with a VFRACTION too, or FABRIC), so it's drawn without that material`;
+}
+
 function fileColorText(color: FileColor): string {
   const named = `${color.name} (${ldrawColorText(color.code)}) ×${integer.format(color.instances)}`;
-  return color.alpha === OPAQUE_ALPHA
-    ? `${named}: drawn in ${color.value}, as the file defines it`
-    : `${named}: drawn in ${color.value} at alpha ${color.alpha}, translucent, as the file defines it${edgeText(color)}`;
+  const drawn =
+    color.alpha === OPAQUE_ALPHA
+      ? `drawn in ${color.value}`
+      : `drawn in ${color.value} at alpha ${color.alpha}, translucent`;
+  return `${named}: ${drawn}, as the file defines it${edgeText(color)}${unreadMaterialText(color)}`;
 }
 
 function FileColors({ colors }: { readonly colors: ReadonlyArray<FileColor> }) {

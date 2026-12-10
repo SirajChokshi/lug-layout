@@ -295,6 +295,8 @@ pub struct FileColor {
     luminance: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     material: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread_material: Option<String>,
 }
 
 impl From<FileColour> for FileColor {
@@ -303,6 +305,7 @@ impl From<FileColour> for FileColor {
             finish: used.colour.finish.map(Finish::name),
             luminance: used.colour.luminance,
             material: used.colour.material.as_ref().map(material_json),
+            unread_material: used.colour.unread_material,
             section: used.section,
             name: used.colour.name,
             code: used.colour.code,

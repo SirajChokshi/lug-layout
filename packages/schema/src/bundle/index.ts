@@ -2214,9 +2214,10 @@ export const FileColor = v.pipe(
     finish: v.optional(ColorFinish),
     luminance: v.optional(ColorChannel),
     material: v.optional(FileColorMaterial),
+    unreadMaterial: v.optional(v.string()),
   }),
   v.description(
-    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one with none of CHROME, PEARLESCENT, RUBBER, MATTE_METALLIC, METAL, LUMINANCE or MATERIAL is drawn as the direct colour of its VALUE. Any other is drawn under a code of the model's own, never under its own code, which LDConfig may define as another colour: a translucent one in the translucent file colour range, an opaque one in the finished file colour range. Its VALUE, ALPHA, `edge` (the file's EDGE when it's given as #RRGGBB, else null), `finish`, `luminance` and `material` say how, read as LDConfig's own colours are. That code means this colour only within this model",
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one with none of CHROME, PEARLESCENT, RUBBER, MATTE_METALLIC, METAL, LUMINANCE or a read MATERIAL is drawn as the direct colour of its VALUE. Any other is drawn under a code of the model's own, never under its own code, which LDConfig may define as another colour: a translucent one in the translucent file colour range, an opaque one in the finished file colour range. Its VALUE, ALPHA, `edge` (the file's EDGE when it's given as #RRGGBB, else null), `finish`, `luminance` and `material` say how, read as LDConfig's own colours are. That code means this colour only within this model. `unreadMaterial` is the text after MATERIAL when it isn't a material LDraw defines (GLITTER or SPECKLE with a VALUE and FRACTION, GLITTER with a VFRACTION too, or FABRIC) with every value in range; the colour is then drawn without it",
   ),
 );
 export type FileColor = v.InferOutput<typeof FileColor>;

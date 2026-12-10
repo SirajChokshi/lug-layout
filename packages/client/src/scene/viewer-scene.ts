@@ -113,12 +113,14 @@ export class ColorTable {
     const grainFraction = new Float32Array(count);
     this.codes.forEach((code, i) => {
       const entry = isDirectColor(code) ? undefined : (this.defined.get(code) ?? entries.get(code));
-      finish[i] = finishIndexOf(entry?.finish);
+      const material = entry?.material;
+      finish[i] = finishIndexOf(
+        entry?.finish ?? (material?.kind === "fabric" ? "fabric" : undefined),
+      );
       luminance[i] = entry?.luminance ?? 0;
-      const grain = entry?.material;
-      if (grain === undefined || grain.kind === "fabric") return;
-      writeSrgb(grainSrgb, i, srgbOf(grain.rgb));
-      grainFraction[i] = grain.fraction;
+      if (material === undefined || material.kind === "fabric") return;
+      writeSrgb(grainSrgb, i, srgbOf(material.rgb));
+      grainFraction[i] = material.fraction;
     });
     return {
       srgb: this.toSrgb(),
