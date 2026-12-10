@@ -1,4 +1,3 @@
-import { BUNDLE_MANIFEST_FILE_PATTERN } from "@brr/schema/bundle-pointer";
 import { access, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -39,18 +38,15 @@ export function isContentAddressed(name: string, bytes: Uint8Array): boolean {
   return name.endsWith(`.${digest}${extname(name)}`);
 }
 
-function isManifest(name: string): boolean {
-  return name === MANIFEST_FILE || BUNDLE_MANIFEST_FILE_PATTERN.test(name);
-}
-
 async function contentAddressedObjects(
   bundleRoot: string,
   lods: ReadonlyArray<string>,
+  manifestFile: string,
 ): Promise<BundleObject[]> {
   const objects: BundleObject[] = [];
   for (const lod of lods) {
     for (const name of await bundleFiles(join(bundleRoot, lod))) {
-      if (!isManifest(name))
+      if (name !== MANIFEST_FILE && name !== manifestFile)
         objects.push({ key: `${lod}/${name}`, path: join(bundleRoot, lod, name) });
     }
   }
@@ -90,7 +86,7 @@ export async function uploadPartBundle(
   manifestFile: string,
 ): Promise<UploadResult> {
   const manifests = await keyedManifests(bundleRoot, lods, manifestFile);
-  const objects = await contentAddressedObjects(bundleRoot, lods);
+  const objects = await contentAddressedObjects(bundleRoot, lods, manifestFile);
   for (const object of objects) {
     if (!isContentAddressed(object.key, await readFile(object.path))) {
       throw new Error(`${object.path} is not named by its content hash`);
