@@ -21,6 +21,7 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
+  LayoutKernel,
   GENDER_FEMALE,
   GENDER_MALE,
   MateReport,
@@ -74,14 +75,12 @@ import {
   BODY_INDEX,
   CONNECTION_SOLVER,
   CONNECTOR_TABLES,
-  LATTICE_STUD_FINDER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
   REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
-  SPARSE_CONNECTOR_FINDER,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -99,7 +98,7 @@ import {
 } from "./placement-search.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
 import { LazyHeld, type BodyIndex, type HeldCells, type SearchBody } from "./body-index.ts";
 import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
 import { PosedCells } from "./posed-cells.ts";
@@ -166,15 +165,17 @@ interface Piece {
   readonly studs?: StudSolids;
 }
 
-const layoutKernel = await layoutKernelOf(
-  new WebAssembly.Module(await engineModuleBytes("layout")),
-);
+const layoutModule = new WebAssembly.Module(await engineModuleBytes("layout"));
+
+function freshLayoutKernel(): LayoutKernel {
+  return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule)));
+}
 
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.get(LATTICE_STUD_FINDER).useKernel(layoutKernel);
-  container.get(SPARSE_CONNECTOR_FINDER).useKernel(layoutKernel);
+  const layoutKernel = freshLayoutKernel();
+  container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
   container.get(REST_FACES).useKernel(layoutKernel);
   container.get(BODY_INDEX).useKernel(layoutKernel);
   return container;
@@ -3902,6 +3903,7 @@ class NamingHistory {
 
 class NamingOracle {
   private readonly soloWorlds = new Map<string, KernelBodyIndex>();
+  private readonly kernel = freshLayoutKernel();
 
   constructor(private readonly history: NamingHistory) {}
 
@@ -3909,7 +3911,7 @@ class NamingOracle {
     let alone = this.soloWorlds.get(name);
     if (!alone) {
       const { piece, pose } = this.history.entry(name);
-      alone = new KernelBodyIndex(layoutKernel, this.history.parts.mating);
+      alone = new KernelBodyIndex(this.kernel, this.history.parts.mating);
       alone.add(this.history.idOf(name), bodyOf(piece), pose, piece.item);
       this.soloWorlds.set(name, alone);
     }

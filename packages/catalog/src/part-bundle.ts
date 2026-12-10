@@ -121,7 +121,6 @@ export interface PartModelLattice {
   readonly aabbMax: Vec3;
   readonly framed: boolean;
   readonly seatOffset: readonly [number, number];
-  readonly baseStuds: readonly [number, number] | null;
 }
 
 export const NO_SEAT_OFFSET: readonly [number, number] = [0, 0];
@@ -143,6 +142,7 @@ export interface ModelCells {
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;
   readonly partCells: ModelPartCells | null;
+  readonly fieldStuds: readonly [number, number] | null;
 }
 
 export interface InstanceFooting {

@@ -86,6 +86,7 @@ function derivedPiece(row: ImportedTrackRow, system: string): TrackPiece | null 
           : { ...connector, endFace: { ...endFace, provenance: measuredAtImport(row.partId) } },
       ),
       routes: wire.routes,
+      size: wire.size,
       partFrame: wire.partFrame,
     }),
     `${row.partId} derived at import`,

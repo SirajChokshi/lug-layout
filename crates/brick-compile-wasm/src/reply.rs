@@ -11,7 +11,7 @@ use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::flatten::FlattenError;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
-use brick_ldraw::model::{AuthoredColumns, RationalText};
+use brick_ldraw::model::{AuthoredColumns, FileColour, RationalText};
 use brick_math::affine::Vec3;
 use brick_outcome::Reason;
 use brick_solid::cover::{CellsCause, ModelCover};
@@ -130,6 +130,7 @@ pub enum Reply {
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
+        file_colors: Vec<FileColor>,
         instances: usize,
         lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,6 +274,38 @@ pub struct LooseGeometry {
     pub triangles: usize,
     pub quads: usize,
     pub occurrences: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileColor {
+    section: String,
+    name: String,
+    code: u32,
+    value: String,
+    alpha: u8,
+    edge: Option<String>,
+    drawn_as: u32,
+    instances: usize,
+}
+
+fn hex_rgb([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
+}
+
+impl From<FileColour> for FileColor {
+    fn from(used: FileColour) -> Self {
+        FileColor {
+            section: used.section,
+            name: used.colour.name,
+            code: used.colour.code,
+            value: hex_rgb(used.colour.rgb),
+            alpha: used.colour.alpha,
+            edge: used.colour.edge.map(hex_rgb),
+            drawn_as: used.drawn_as,
+            instances: used.instances,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -487,8 +520,6 @@ pub struct Lattice {
     framed: bool,
     #[serde(skip_serializing_if = "unmoved")]
     seat_offset: [f64; 2],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base_studs: Option<[u32; 2]>,
 }
 
 fn unmoved(offset: &[f64; 2]) -> bool {
@@ -508,7 +539,6 @@ impl From<&ModelLattice> for Lattice {
             },
             framed: lattice.framed,
             seat_offset: lattice.seat_offset,
-            base_studs: lattice.base_studs,
         }
     }
 }
@@ -519,6 +549,7 @@ pub struct Cells {
     origin: [f64; 2],
     size: [usize; 2],
     bottom_y: f64,
+    field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Serialize)]
@@ -540,6 +571,7 @@ impl From<&ModelCover> for Cover {
                 origin: cells.origin,
                 size: [cells.width, cells.depth],
                 bottom_y: cells.bottom_y,
+                field_studs: cells.field_studs,
             }),
         }
     }

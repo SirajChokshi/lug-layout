@@ -24,7 +24,10 @@ const MIRRORED_CONST = /^(?:export )?const ([A-Z][A-Z0-9_]*) = (-(?:0x[0-9a-f]+|
 const IMPORT =
   /^use (crate|brick_layout)::([a-z_]+)::(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*));$/gmu;
 const INPUT_SENTINEL = /^NO_/u;
-const MIRROR_PREFIX_OF_MODULE = new Map([["lattice.rs", "LATTICE_"]]);
+const MIRROR_PREFIX_OF_MODULE = new Map([
+  ["lattice.rs", "LATTICE_"],
+  ["solver.rs", "SOLVER_"],
+]);
 
 function rustValue(text: string): number {
   return text === "i32::MIN" ? I32_MIN : Number(text);

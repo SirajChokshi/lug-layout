@@ -1133,12 +1133,16 @@ it("keeps edge ids when colours are appended, and refuses colours that change wh
       Uint8Array.of(...TWO_COLOURS_SRGB, 0, 200, 0),
       Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT),
     ),
+    new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   );
   const meshes = drawnMeshes(backend).map((mesh) => mesh.id);
 
   expect(drawnEdgeIds(backend)).toEqual([2048, 4096]);
   expect(() =>
-    backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT))),
+    backend.setColors(
+      plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, TRANSLUCENT)),
+      new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+    ),
   ).toThrow("setColors may only append colours");
   expect(drawnMeshes(backend).map((mesh) => mesh.id)).toEqual(meshes);
 });
@@ -3384,7 +3388,10 @@ it("draws a held ghost whose colour changes look in place exactly as a fresh gho
   backend.forceTier("near");
   backend.setGhost(model);
   const before = attributeVersions(backend);
-  backend.setColors(plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, 64)));
+  backend.setColors(
+    plasticColors(TWO_COLOURS_SRGB, Uint8Array.of(OPAQUE, 64)),
+    new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  );
   const fresh = lookBackend(64);
   fresh.forceTier("near");
   fresh.setGhost(model);

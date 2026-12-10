@@ -1,5 +1,6 @@
+import type { EditorSnapshot } from "@brr/client";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { chooseShellMode } from "./editor-page.ts";
+import { chooseShellMode, editStateText } from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const THROTTLE_PRESSES = 3;
@@ -97,6 +98,15 @@ async function editorQuiet(page: Page): Promise<void> {
       { timeout: READY_TIMEOUT_MS },
     )
     .toBe(true);
+}
+
+interface ClearanceDump {
+  readonly trainClearance: Pick<EditorSnapshot["trainClearance"], "state" | "checking">;
+}
+
+async function trainClearanceChecked(page: Page): Promise<boolean> {
+  const { trainClearance }: ClearanceDump = JSON.parse(await editStateText(page));
+  return trainClearance.state !== "building" && !trainClearance.checking;
 }
 
 async function settled(page: Page): Promise<void> {
@@ -197,6 +207,7 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
   await expect(editor).toHaveAttribute("data-meshes", "settled", { timeout: READY_TIMEOUT_MS });
   await expect(editor).not.toHaveAttribute("data-far-tier", "loading");
   await expect(page.locator(".toasts .toast")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+  await expect.poll(() => trainClearanceChecked(page), { timeout: READY_TIMEOUT_MS }).toBe(true);
   const box = await minimap.boundingBox();
   if (!box) throw new Error("the minimap is not laid out");
   const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
@@ -227,4 +238,35 @@ test("a minimap drag stops following when it's pressed, then pans the view with 
     )
     .toBeLessThanOrEqual(ONE_CAMERA_SAVE_COMMITS);
   await expect(follow).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a minimap drag keeps panning the view after the layout under it changes", async ({
+  page,
+}) => {
+  await trainLoop(page);
+  const camera = page.locator("#camera-state");
+  const minimap = page.locator(".minimap canvas");
+  const placed = page.locator(".minimap .minimap-legend");
+  await expect(page.locator(".editor")).toHaveAttribute("data-meshes", "settled", {
+    timeout: READY_TIMEOUT_MS,
+  });
+  await page.getByRole("group", { name: "Pick" }).getByRole("button", { name: "Models" }).click();
+  const box = await minimap.boundingBox();
+  if (!box) throw new Error("the minimap is not laid out");
+  const from = { x: box.x + box.width / 3, y: box.y + box.height / 2 };
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  const pressed = await restingView(page, camera);
+  const placedBefore = (await placed.textContent()) ?? "";
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Delete");
+  await expect(placed).not.toHaveText(placedBefore);
+  await page.mouse.move(from.x + MINIMAP_MOVES * MINIMAP_MOVE_PX, from.y, {
+    steps: MINIMAP_MOVES,
+  });
+  const dragged = await restingView(page, camera);
+  await page.mouse.up();
+
+  expect(dragged).not.toBe(pressed);
 });

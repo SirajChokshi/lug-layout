@@ -111,7 +111,7 @@ fn replay(state: &mut State, call: &Call) -> i32 {
         "body" => state.volumes_body(world, key(a, 1), key(a, 3), a[5] as usize),
         "body_unload" => state.volumes_body_unload(world, key(a, 1)),
         "item" => state.volumes_item(world, a[1] as u32, a[2] as usize),
-        "classes" => state.volumes_classes(world, a[1] as usize, a[2] as usize, a[3] as usize),
+        "shapes" => state.shapes_load(a[0] as u32, a[1] as usize, a[2] as usize, a[3] as usize),
         "add" => state.volumes_add(world, a[1], held(&a[2..]), a[8] as u32),
         "remove" => state.volumes_remove(world, a[1]),
         "clear" => state.volumes_clear(world),

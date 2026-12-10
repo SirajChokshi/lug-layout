@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use brick_compile_cli::layout_inputs::{model_faces, model_parts, part_faces, record_faces};
-use brick_connect::MatingFace;
+use brick_connect::{MatingFace, SnapShape};
 use brick_layout::{
     Held, HeldPart, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
-    QuarterTurn, RecordFace, Region, Shape, World,
+    QuarterTurn, RecordFace, Region, World,
 };
 use brick_math::units::{NEAR_MARGIN_SIXTEENTHS, STUD_LDU};
 use serde_json::{json, Value};
@@ -234,20 +234,19 @@ fn out_words(proposals: &Proposals) -> Vec<u32> {
     out
 }
 
-fn shape_json(shape: &Shape) -> Value {
+fn shape_json(shape: &SnapShape) -> Value {
     json!({
-        "caps": shape.caps,
-        "slide": shape.slide,
-        "group": shape.group.as_deref(),
+        "caps": shape.caps(),
+        "slide": shape.slides(),
+        "group": shape.group(),
         "sections": shape
-            .sections
-            .iter()
+            .sections()
             .map(|section| json!([section.code, section.size, section.length]))
             .collect::<Vec<_>>(),
     })
 }
 
-fn staged_faces(record: &[RecordFace], shapes: &mut Vec<Shape>) -> Vec<[u32; 7]> {
+fn staged_faces(record: &[RecordFace], shapes: &mut Vec<SnapShape>) -> Vec<[u32; 7]> {
     record
         .iter()
         .map(|face| {
@@ -287,13 +286,13 @@ fn run_case(root: &Path, case: &Case) -> Result<Value, String> {
     for (name, source) in &case.models {
         let model = model_faces(source, &parts)?;
         let key = loads.len() as u64 + 1;
-        loads.push((key, record_faces(&model)));
+        loads.push((key, record_faces(&model)?));
         keys.insert(name, key);
         faces.insert(name, model);
     }
     for (name, own) in &parts {
         if !case.skip.contains(&name.as_str()) {
-            loads.push((loads.len() as u64 + 1, record_faces(own)));
+            loads.push((loads.len() as u64 + 1, record_faces(own)?));
         }
     }
     let sealed = lug_engine::layout_plugins().map_err(|error| error.to_string())?;

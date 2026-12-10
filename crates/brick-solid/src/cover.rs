@@ -26,6 +26,7 @@ use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_ldraw::round::PlacedRound;
 use brick_math::affine::{Affine, Vec3};
@@ -86,7 +87,7 @@ impl Opacity {
     }
 
     fn opaque(&self, color: u32) -> bool {
-        !self.transparent.contains(&color)
+        !self.transparent.contains(&color) && !is_translucent_file_colour(color)
     }
 
     fn material(&self, code: u32) -> Material {
@@ -411,6 +412,7 @@ pub struct ModelCells {
     pub column_top: Vec<i32>,
     pub footing: InstanceFooting,
     pub part_cells: PartCells,
+    pub field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -419,14 +421,20 @@ pub struct InstanceFooting {
     pub cell: Vec<usize>,
 }
 
-impl ModelCells {
-    pub fn footing_studs(&self) -> Option<[usize; 2]> {
-        let width = self.width.max(1);
-        let xs = || self.footprint.iter().map(|&cell| cell % width);
-        let zs = || self.footprint.iter().map(|&cell| cell / width);
-        Some([xs().max()? - xs().min()? + 1, zs().max()? - zs().min()? + 1])
-    }
+fn resting_studs(width: usize, resting: [&[usize]; 3]) -> Option<[u32; 2]> {
+    let width = width.max(1);
+    let cells = || resting.iter().flat_map(|cells| cells.iter().copied());
+    let span = |axis: fn(usize, usize) -> usize| -> Option<u32> {
+        let coordinates = || cells().map(|cell| axis(cell, width));
+        u32::try_from(coordinates().max()? - coordinates().min()? + 1).ok()
+    };
+    Some([
+        span(|cell, width| cell % width)?,
+        span(|cell, width| cell / width)?,
+    ])
+}
 
+impl ModelCells {
     pub fn height_plates(&self) -> i32 {
         self.column_top
             .iter()
@@ -895,6 +903,7 @@ pub struct CellLattice {
     pub phase: [u32; 2],
     pub layer_y: f64,
     pub framed: bool,
+    pub base_studs: Option<[u32; 2]>,
 }
 
 impl CellLattice {
@@ -903,6 +912,7 @@ impl CellLattice {
             phase,
             layer_y,
             framed: false,
+            base_studs: None,
         }
     }
 }
@@ -1053,7 +1063,6 @@ pub fn model_cover_resting_on(
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
-            let phase = lattice.phase;
             model_cells(
                 instances,
                 &boxes,
@@ -1061,7 +1070,7 @@ pub fn model_cover_resting_on(
                 &mut coverers,
                 aabb,
                 [underside_y, floor_y],
-                phase,
+                lattice,
             )
         })
         .transpose();
@@ -1256,9 +1265,9 @@ fn model_cells(
     coverers: &mut Coverers,
     aabb: Bounds,
     [underside_y, bottom_y]: [f64; 2],
-    phase: [u32; 2],
+    lattice: CellLattice,
 ) -> Result<ModelCells, CellsTooLarge> {
-    let [phase_x, phase_z] = phase.map(f64::from);
+    let [phase_x, phase_z] = lattice.phase.map(f64::from);
     let (first_x, last_x) = cell_range(aabb.min[0], aabb.max[0], phase_x);
     let (first_z, last_z) = cell_range(aabb.min[2], aabb.max[2], phase_z);
     let CellColumns {
@@ -1346,6 +1355,8 @@ fn model_cells(
             bottom_y,
         },
     );
+    let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
+        .map(|resting| lattice.base_studs.unwrap_or(resting));
     Ok(ModelCells {
         origin,
         width,
@@ -1358,6 +1369,7 @@ fn model_cells(
         column_top: top,
         footing,
         part_cells,
+        field_studs,
     })
 }
 
@@ -1372,6 +1384,7 @@ mod tests {
     use super::*;
     use crate::mesh;
     use brick_geom::clip::{clip_to_box, polygon_area};
+    use brick_ldraw::colors::TRANSLUCENT_FILE_COLOURS;
     use brick_ldraw::flatten::Triangle;
 
     const STUD: StudShape = StudShape {
@@ -2182,6 +2195,15 @@ mod tests {
             cover_of(&solids, &glass, &studs[..1], None).visible,
             [true],
             "a translucent part covers nothing"
+        );
+        let file_glass = [
+            (0, OPAQUE, identity),
+            (1, TRANSLUCENT_FILE_COLOURS.start, identity),
+        ];
+        assert_eq!(
+            cover_of(&solids, &file_glass, &studs[..1], None).visible,
+            [true],
+            "a part in a translucent colour its file defines covers nothing"
         );
     }
 

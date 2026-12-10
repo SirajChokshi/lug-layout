@@ -6,7 +6,6 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
-  MateClasses,
   NO_OVERLAP,
   VOLUME_CELL_WORDS,
   VOLUME_HIT_WORDS,
@@ -16,7 +15,6 @@ import {
   type LatticePose,
   type LayoutKernel,
   type MateReport,
-  type ModelConnectors,
   type NearFootprints,
   type OverlapHit,
   type OwnerFilter,
@@ -93,8 +91,6 @@ export class KernelBodyIndex implements IBodyIndex {
   private readonly releasedVolumes: FinalizationRegistry<number>;
   private readonly releasedBodies: FinalizationRegistry<number>;
   private readonly items = new Map<string, number>();
-  private readonly classes: MateClasses;
-  private stagedClasses = 0;
   private nextKey = 1;
   private zoned = false;
   private hintWords = new Uint32Array(0);
@@ -109,10 +105,9 @@ export class KernelBodyIndex implements IBodyIndex {
 
   constructor(
     private readonly kernel: LayoutKernel,
-    mating: SnapMating,
+    private readonly mating: SnapMating,
   ) {
     this.world = kernel.volumesNew();
-    this.classes = new MateClasses(mating);
     this.releasedVolumes = new FinalizationRegistry((key) => kernel.volumesUnload(this.world, key));
     this.releasedBodies = new FinalizationRegistry((key) =>
       kernel.volumesBodyUnload(this.world, key),
@@ -428,25 +423,16 @@ export class KernelBodyIndex implements IBodyIndex {
     const volumes = this.volumesKeyOf(body.volumes);
     key = this.nextKey++;
     const words = this.bodyWords(body);
+    this.kernel.mirror(this.mating.shapes);
     this.kernel.volumesBody(this.world, key, volumes, words, words.length);
     this.bodyKeys.set(body, key);
     this.releasedBodies.register(body, key);
     return key;
   }
 
-  private connectorClasses(model: ModelConnectors): Int32Array {
-    const classes = this.classes.classesOf(model);
-    if (this.classes.count > this.stagedClasses) {
-      this.kernel.volumesClasses(this.world, this.classes);
-      this.stagedClasses = this.classes.count;
-    }
-    return classes;
-  }
-
   private bodyWords(body: SearchBody): Uint32Array {
     const { boxes, technic, studs } = body;
     const model = studs.model;
-    const classes = this.connectorClasses(model);
     const instances = boxes.boxes.length / BOX_INTS;
     const lines = studs.lineConnector.length;
     const words = new Uint32Array(
@@ -489,7 +475,7 @@ export class KernelBodyIndex implements IBodyIndex {
       words[at++] = model.origin[c * COORDINATES + 2] ?? 0;
       words[at++] = model.axis[c] ?? 0;
       words[at++] = model.gender[c] ?? 0;
-      words[at++] = classes[c] ?? 0;
+      words[at++] = model.shape[c] ?? 0;
     }
     return words;
   }

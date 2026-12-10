@@ -1,31 +1,17 @@
 use std::hash::{Hash, Hasher};
 
+use brick_connect::SnapShape;
 use rustc_hash::{FxHashMap, FxHasher};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ShapeId(pub u32);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Section {
-    pub code: u8,
-    pub size: f64,
-    pub length: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Shape {
-    pub caps: u8,
-    pub slide: bool,
-    pub group: Option<Box<str>>,
-    pub sections: Box<[Section]>,
-}
-
-fn fingerprint(shape: &Shape) -> u64 {
+fn fingerprint(shape: &SnapShape) -> u64 {
     let mut hasher = FxHasher::default();
-    shape.caps.hash(&mut hasher);
-    shape.slide.hash(&mut hasher);
-    shape.group.hash(&mut hasher);
-    for section in &shape.sections {
+    shape.caps().hash(&mut hasher);
+    shape.slides().hash(&mut hasher);
+    shape.group().hash(&mut hasher);
+    for section in shape.sections() {
         section.code.hash(&mut hasher);
         section.size.to_bits().hash(&mut hasher);
         section.length.to_bits().hash(&mut hasher);
@@ -33,12 +19,12 @@ fn fingerprint(shape: &Shape) -> u64 {
     hasher.finish()
 }
 
-fn same(a: &Shape, b: &Shape) -> bool {
-    a.caps == b.caps
-        && a.slide == b.slide
-        && a.group == b.group
-        && a.sections.len() == b.sections.len()
-        && a.sections.iter().zip(&b.sections).all(|(x, y)| {
+fn same(a: &SnapShape, b: &SnapShape) -> bool {
+    a.caps() == b.caps()
+        && a.slides() == b.slides()
+        && a.group() == b.group()
+        && a.sections().len() == b.sections().len()
+        && a.sections().zip(b.sections()).all(|(x, y)| {
             x.code == y.code
                 && x.size.to_bits() == y.size.to_bits()
                 && x.length.to_bits() == y.length.to_bits()
@@ -47,12 +33,12 @@ fn same(a: &Shape, b: &Shape) -> bool {
 
 #[derive(Default)]
 pub struct ShapeSet {
-    shapes: Vec<Shape>,
+    shapes: Vec<SnapShape>,
     buckets: FxHashMap<u64, Vec<ShapeId>>,
 }
 
 impl ShapeSet {
-    pub fn intern(&mut self, shape: Shape) -> ShapeId {
+    pub fn intern(&mut self, shape: SnapShape) -> ShapeId {
         let key = fingerprint(&shape);
         if let Some(id) = self.found(key, &shape) {
             return id;
@@ -63,11 +49,11 @@ impl ShapeSet {
         id
     }
 
-    pub fn find(&self, shape: &Shape) -> Option<ShapeId> {
+    pub fn find(&self, shape: &SnapShape) -> Option<ShapeId> {
         self.found(fingerprint(shape), shape)
     }
 
-    pub fn get(&self, id: ShapeId) -> Option<&Shape> {
+    pub fn get(&self, id: ShapeId) -> Option<&SnapShape> {
         self.shapes.get(id.0 as usize)
     }
 
@@ -79,7 +65,7 @@ impl ShapeSet {
         self.shapes.is_empty()
     }
 
-    fn found(&self, key: u64, shape: &Shape) -> Option<ShapeId> {
+    fn found(&self, key: u64, shape: &SnapShape) -> Option<ShapeId> {
         self.buckets.get(&key)?.iter().copied().find(|id| {
             self.shapes
                 .get(id.0 as usize)
@@ -91,18 +77,20 @@ impl ShapeSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brick_connect::FaceSection;
 
-    fn shape(size: f64, group: Option<&str>) -> Shape {
-        Shape {
-            caps: 1,
-            slide: false,
-            group: group.map(Into::into),
-            sections: Box::new([Section {
+    fn shape(size: f64, group: Option<&str>) -> SnapShape {
+        SnapShape::new(
+            1,
+            false,
+            group,
+            &[FaceSection {
                 code: 0,
                 size,
                 length: 4.0,
-            }]),
-        }
+            }],
+        )
+        .unwrap()
     }
 
     #[test]

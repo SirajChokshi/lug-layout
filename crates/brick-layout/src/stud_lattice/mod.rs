@@ -6,7 +6,9 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-pub use classes::{ClassTableError, MateClassTable};
+#[cfg(test)]
+pub(crate) use classes::round_table;
+pub use classes::{MateClassTable, MateClasses, UnknownShape};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
 use phases::{centred_cell, partner_phase};
@@ -632,8 +634,12 @@ mod tests {
     use crate::axis::Axis;
     use crate::units::STUD_SIXTEENTHS;
 
+    use crate::face::Gender;
+    use brick_connect::{CAP_FAR, CAP_ROOT};
+
     const STUD: u32 = 0;
     const SOCKET: u32 = 1;
+    const STUD_LENGTH_LDU: f64 = 4.0;
     const PLATE_PART: PartKey = PartKey(1);
     const HELD: PartKey = PartKey(2);
 
@@ -650,14 +656,10 @@ mod tests {
     }
 
     fn classes() -> MateClassTable {
-        MateClassTable::new(
-            vec![0, 1, 2],
-            vec![SOCKET, STUD],
-            vec![0, 1, 2],
-            vec![0, 0],
-            vec![0, 0],
-        )
-        .unwrap_or_default()
+        round_table(&[
+            (CAP_ROOT, STUD_LENGTH_LDU, Gender::Male),
+            (CAP_FAR, STUD_LENGTH_LDU, Gender::Female),
+        ])
     }
 
     fn plate(wide: i32, deep: i32, provenance: u8) -> (StudConnectors, Vec<u32>) {

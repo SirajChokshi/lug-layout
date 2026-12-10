@@ -1,0 +1,766 @@
+use std::cmp::Reverse;
+
+use brick_connect::SnapShape;
+use rustc_hash::FxHashSet;
+
+use crate::axis::Axis;
+use crate::face::Gender;
+use crate::ids::{PartKey, PlacementId};
+use crate::pose::LatticePose;
+use crate::probes::Probes;
+use crate::sparse::{
+    MateRow, PartnerFilter, SparseConnector, SparseError, SparseFinder, SparsePose, SparseWindow,
+    WalkProgress,
+};
+use crate::stud_lattice::{
+    MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
+    UnknownShape,
+};
+use crate::turn::QuarterTurn;
+use crate::units::{PLATE_LDU, STUD_LDU};
+
+pub const FREE_AXIS: u8 = u8::MAX;
+pub const NO_INSTANCE: i32 = -1;
+const SOURCE_KINDS: u8 = 4;
+const STATUS_KINDS: u8 = 2;
+const PROVENANCES: u8 = SOURCE_KINDS * STATUS_KINDS;
+const UNKNOWN_PROVENANCE: u8 = u8::MAX;
+const UNPAUSED: i32 = -1;
+const QUARTER_TURNS: i32 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilyKind {
+    Studs,
+    Sparse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SolverError {
+    Studs(StudLatticeError),
+    Sparse(SparseError),
+    UnknownShape(UnknownShape),
+    AlreadyWithdrawn,
+}
+
+impl From<StudLatticeError> for SolverError {
+    fn from(error: StudLatticeError) -> Self {
+        Self::Studs(error)
+    }
+}
+
+impl From<SparseError> for SolverError {
+    fn from(error: SparseError) -> Self {
+        Self::Sparse(error)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SolverConnector {
+    pub origin: [i32; 3],
+    pub axis: u8,
+    pub gender: Gender,
+    pub source: u8,
+    pub status: u8,
+    pub instance: i32,
+    pub shape: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Placed {
+    pub owner: i32,
+    pub part: PartKey,
+    pub pose: LatticePose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SnapWindow {
+    pub pose: LatticePose,
+    pub cells: i32,
+    pub plates: i32,
+    pub turns: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProposalProgress {
+    pub family: u32,
+    pub walk: WalkProgress,
+}
+
+impl Default for ProposalProgress {
+    fn default() -> Self {
+        Self {
+            family: 0,
+            walk: WalkProgress {
+                turn: 0,
+                cell: 0,
+                slot: UNPAUSED,
+                resumed: false,
+                revision: 0,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Votes {
+    All,
+    Dense,
+    Proposed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mates {
+    All,
+    NamingParts,
+    Family(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    Removed,
+    Forgotten,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withdrawing {
+    Kept,
+    Afresh,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MateRun<'a> {
+    Studs(&'a [StudMate]),
+    Sparse(&'a [MateRow]),
+}
+
+pub fn stud_partner_source(mate: &StudMate) -> u8 {
+    1 << (mate.provenance / STATUS_KINDS)
+}
+
+pub fn stud_partner_status(mate: &StudMate) -> u8 {
+    mate.provenance % STATUS_KINDS
+}
+
+#[derive(Debug, Default)]
+pub struct Candidates {
+    poses: Vec<LatticePose>,
+    votes: Vec<u32>,
+    seen: FxHashSet<LatticePose>,
+    order: Vec<(Reverse<u32>, i64, i32, usize)>,
+    ranked: Vec<(LatticePose, u32)>,
+}
+
+impl Candidates {
+    pub fn clear(&mut self) {
+        self.poses.clear();
+        self.votes.clear();
+        self.seen.clear();
+    }
+
+    pub fn add(&mut self, pose: LatticePose, votes: u32) {
+        if self.seen.insert(pose) {
+            self.poses.push(pose);
+            self.votes.push(votes);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.poses.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.poses.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (LatticePose, u32)> + '_ {
+        self.poses.iter().copied().zip(self.votes.iter().copied())
+    }
+
+    fn rank(&mut self, window: &SnapWindow) {
+        let Self {
+            poses,
+            votes,
+            order,
+            ranked,
+            ..
+        } = self;
+        order.clear();
+        order.extend(
+            poses
+                .iter()
+                .zip(votes.iter())
+                .enumerate()
+                .map(|(index, (&pose, &count))| {
+                    (
+                        Reverse(count),
+                        distance(window.pose, pose),
+                        turns_from(window.pose, pose),
+                        index,
+                    )
+                }),
+        );
+        order.sort_unstable();
+        ranked.clear();
+        ranked.extend(
+            order
+                .iter()
+                .map(|&(_, _, _, index)| (poses[index], votes[index])),
+        );
+        for (k, &(pose, count)) in ranked.iter().enumerate() {
+            poses[k] = pose;
+            votes[k] = count;
+        }
+    }
+}
+
+fn distance(window: LatticePose, pose: LatticePose) -> i64 {
+    let apart = |a: i32, b: i32| (i64::from(a) - i64::from(b)).abs();
+    apart(pose.x, window.x)
+        + apart(pose.z, window.z)
+        + apart(pose.y_plates, window.y_plates) * i64::from(PLATE_LDU)
+}
+
+fn turns_from(window: LatticePose, pose: LatticePose) -> i32 {
+    (i32::from(pose.turn.index()) - i32::from(window.turn.index())).rem_euclid(QUARTER_TURNS)
+}
+
+fn provenance(source: u8, status: u8) -> u8 {
+    let kind = source.trailing_zeros();
+    if source.is_power_of_two() && kind < u32::from(SOURCE_KINDS) && status < STATUS_KINDS {
+        kind as u8 * STATUS_KINDS + status
+    } else {
+        UNKNOWN_PROVENANCE
+    }
+}
+
+fn sparse_pose(pose: LatticePose) -> SparsePose {
+    SparsePose {
+        x: pose.x,
+        z: pose.z,
+        y_plates: pose.y_plates,
+        rot: pose.turn.index(),
+    }
+}
+
+fn sparse_window(window: &SnapWindow) -> SparseWindow {
+    SparseWindow {
+        pose: sparse_pose(window.pose),
+        cells: window.cells,
+        plates: window.plates,
+        turns: window.turns,
+    }
+}
+
+fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
+    let turn =
+        QuarterTurn::from_index(rot.rem_euclid(QUARTER_TURNS) as u8).unwrap_or(QuarterTurn::R0);
+    LatticePose::new(x, z, y_plates, turn)
+}
+
+enum Family {
+    Studs(Box<StudLatticeFinder>),
+    Sparse(Box<SparseFinder>),
+}
+
+impl Family {
+    fn proposes_every_pose(&self) -> bool {
+        matches!(self, Self::Studs(_))
+    }
+
+    fn names_partner_parts(&self) -> bool {
+        matches!(self, Self::Sparse(_))
+    }
+
+    fn place(&mut self, placed: Placed, inserting: bool) -> Result<(), SolverError> {
+        match self {
+            Self::Studs(studs) => {
+                let placement = PlacementId(placed.owner as u32);
+                if inserting {
+                    studs.insert(placement, placed.part, placed.pose)?;
+                } else {
+                    studs.remove(placement, placed.part, placed.pose)?;
+                }
+            }
+            Self::Sparse(sparse) => {
+                let pose = sparse_pose(placed.pose);
+                if inserting {
+                    sparse.insert(placed.part, pose, placed.owner)?;
+                } else {
+                    sparse.remove(placed.part, pose, placed.owner)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn placed_changed(&mut self) {
+        if let Self::Sparse(sparse) = self {
+            sparse.placed_changed();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scratch {
+    probes: Probes,
+    studs: Vec<StudMate>,
+    rows: Vec<MateRow>,
+    levels: Vec<(QuarterTurn, i32)>,
+    walked: Vec<[i32; 4]>,
+}
+
+pub struct ConnectionSolver {
+    families: Vec<Family>,
+    mates: MateClasses,
+    withdrawn: Vec<Placed>,
+    owed: bool,
+    revision: u32,
+    scratch: Scratch,
+    candidates: Candidates,
+}
+
+impl ConnectionSolver {
+    pub fn new(kinds: &[FamilyKind]) -> Self {
+        Self {
+            families: kinds
+                .iter()
+                .map(|kind| match kind {
+                    FamilyKind::Studs => {
+                        Family::Studs(Box::new(StudLatticeFinder::new(PROVENANCES)))
+                    }
+                    FamilyKind::Sparse => Family::Sparse(Box::default()),
+                })
+                .collect(),
+            mates: MateClasses::default(),
+            withdrawn: Vec::new(),
+            owed: false,
+            revision: 0,
+            scratch: Scratch::default(),
+            candidates: Candidates::default(),
+        }
+    }
+
+    pub fn families(&self) -> usize {
+        self.families.len()
+    }
+
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    pub fn candidates(&self) -> &Candidates {
+        &self.candidates
+    }
+
+    pub fn reach(&self) -> i32 {
+        self.mates.reach()
+    }
+
+    pub fn load(
+        &mut self,
+        part: PartKey,
+        connectors: &[SolverConnector],
+        instance_start: &[u32],
+        transient: bool,
+        shapes: &[SnapShape],
+    ) -> Result<(), SolverError> {
+        let classes = connectors
+            .iter()
+            .map(|c| self.mates.class_of(shapes, u32::from(c.shape), c.gender))
+            .collect::<Result<Vec<u32>, UnknownShape>>()
+            .map_err(SolverError::UnknownShape)?;
+        if let Some(table) = self.mates.refresh(shapes) {
+            for family in &mut self.families {
+                match family {
+                    Family::Studs(studs) => studs.set_classes(table.clone()),
+                    Family::Sparse(sparse) => sparse.set_classes(table.clone()),
+                }
+            }
+        }
+        for family in &mut self.families {
+            match family {
+                Family::Studs(studs) => {
+                    let mut posed = StudConnectors::with_capacity(connectors.len());
+                    for connector in connectors {
+                        let axis = match connector.axis {
+                            FREE_AXIS => None,
+                            code => Some(
+                                Axis::from_code(code)
+                                    .ok_or(SparseError::BadAxis(u32::from(code)))?,
+                            ),
+                        };
+                        posed.push(
+                            connector.origin,
+                            axis,
+                            provenance(connector.source, connector.status),
+                        );
+                    }
+                    studs.load(
+                        part,
+                        &StudFacts {
+                            connectors: &posed,
+                            classes: &classes,
+                            transient,
+                        },
+                    )?;
+                }
+                Family::Sparse(sparse) => sparse.load(
+                    part,
+                    connectors
+                        .iter()
+                        .zip(&classes)
+                        .map(|(c, &class)| SparseConnector {
+                            origin: c.origin,
+                            axis: c.axis,
+                            class,
+                            source: c.source,
+                            status: c.status,
+                            instance: c.instance,
+                            shape: c.shape,
+                        })
+                        .collect(),
+                    instance_start.to_vec(),
+                    transient,
+                )?,
+            }
+        }
+        Ok(())
+    }
+
+    pub fn unload(&mut self, part: PartKey) {
+        for family in &mut self.families {
+            match family {
+                Family::Studs(studs) => studs.unload(part),
+                Family::Sparse(sparse) => sparse.unload(part),
+            }
+        }
+    }
+
+    pub fn pin(&mut self, parts: &[PartKey]) {
+        for family in &mut self.families {
+            match family {
+                Family::Studs(studs) => studs.pin(parts),
+                Family::Sparse(sparse) => sparse.pin(parts),
+            }
+        }
+    }
+
+    pub fn insert(&mut self, placed: Placed) -> Result<(), SolverError> {
+        self.restore()?;
+        self.revision = self.revision.wrapping_add(1);
+        for family in &mut self.families {
+            family.place(placed, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove(&mut self, placed: Placed) -> Result<Removal, SolverError> {
+        if self.owed {
+            if let Some(at) = self.withdrawn.iter().position(|&held| held == placed) {
+                self.withdrawn.remove(at);
+                self.owed = !self.withdrawn.is_empty();
+                self.changed();
+                return Ok(Removal::Forgotten);
+            }
+        }
+        self.restore()?;
+        self.revision = self.revision.wrapping_add(1);
+        for family in &mut self.families {
+            family.place(placed, false)?;
+        }
+        Ok(Removal::Removed)
+    }
+
+    pub fn clear(&mut self) {
+        self.withdrawn.clear();
+        self.owed = false;
+        self.revision = self.revision.wrapping_add(1);
+        for family in &mut self.families {
+            match family {
+                Family::Studs(studs) => studs.clear(),
+                Family::Sparse(sparse) => sparse.clear(),
+            }
+        }
+    }
+
+    pub fn withdraw(&mut self, placements: &[Placed]) -> Result<Withdrawing, SolverError> {
+        if self.owed && self.withdrawn == placements {
+            self.owed = false;
+            self.changed();
+            return Ok(Withdrawing::Kept);
+        }
+        if !self.withdrawn.is_empty() && !self.owed {
+            return Err(SolverError::AlreadyWithdrawn);
+        }
+        self.restore()?;
+        self.revision = self.revision.wrapping_add(1);
+        for &placed in placements {
+            for family in &mut self.families {
+                family.place(placed, false)?;
+            }
+        }
+        self.withdrawn.extend_from_slice(placements);
+        Ok(Withdrawing::Afresh)
+    }
+
+    pub fn withdrawn_until_next_edit(&mut self) {
+        self.owed = !self.withdrawn.is_empty();
+    }
+
+    pub fn restore(&mut self) -> Result<(), SolverError> {
+        if !self.owed {
+            return Ok(());
+        }
+        self.owed = false;
+        self.revision = self.revision.wrapping_add(1);
+        let mut withdrawn = std::mem::take(&mut self.withdrawn);
+        let restored = withdrawn.iter().try_for_each(|&placed| {
+            self.families
+                .iter_mut()
+                .try_for_each(|family| family.place(placed, true))
+        });
+        withdrawn.clear();
+        self.withdrawn = withdrawn;
+        restored
+    }
+
+    fn changed(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        for family in &mut self.families {
+            family.placed_changed();
+        }
+    }
+
+    pub fn votes(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        votes: Votes,
+    ) -> Result<u32, SolverError> {
+        self.restore()?;
+        let Self {
+            families, scratch, ..
+        } = self;
+        count(families, scratch, part, pose, votes)
+    }
+
+    pub fn joins_part(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        instance: u32,
+        partner: PartnerFilter,
+    ) -> Result<bool, SolverError> {
+        self.restore()?;
+        for family in &mut self.families {
+            if let Family::Sparse(sparse) = family {
+                if sparse.joins_part(part, sparse_pose(pose), instance, partner)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn mates(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        which: Mates,
+        mut each: impl FnMut(u32, MateRun<'_>, &MateClasses),
+    ) -> Result<(), SolverError> {
+        self.restore()?;
+        let Self {
+            families,
+            mates,
+            scratch,
+            ..
+        } = self;
+        for (f, family) in families.iter_mut().enumerate() {
+            let wanted = match which {
+                Mates::All => true,
+                Mates::NamingParts => family.names_partner_parts(),
+                Mates::Family(only) => only as usize == f,
+            };
+            if !wanted {
+                continue;
+            }
+            match family {
+                Family::Studs(studs) => {
+                    scratch.studs.clear();
+                    studs.mates(part, pose, &mut scratch.studs, &mut scratch.probes)?;
+                    each(f as u32, MateRun::Studs(&scratch.studs), mates);
+                }
+                Family::Sparse(sparse) => {
+                    sparse.mates(part, sparse_pose(pose), &mut scratch.rows)?;
+                    each(f as u32, MateRun::Sparse(&scratch.rows), mates);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn propose(
+        &mut self,
+        part: PartKey,
+        window: &SnapWindow,
+    ) -> Result<&Candidates, SolverError> {
+        self.restore()?;
+        let Self {
+            families,
+            scratch,
+            candidates,
+            ..
+        } = self;
+        candidates.clear();
+        propose_into(families, scratch, part, window, candidates)?;
+        Ok(candidates)
+    }
+
+    pub fn rank(
+        &mut self,
+        part: PartKey,
+        window: &SnapWindow,
+        staged: Option<&[(LatticePose, u32)]>,
+    ) -> Result<&Candidates, SolverError> {
+        self.restore()?;
+        let Self {
+            families,
+            scratch,
+            candidates,
+            ..
+        } = self;
+        candidates.clear();
+        match staged {
+            None => {
+                candidates.add(window.pose, 0);
+                propose_into(families, scratch, part, window, candidates)?;
+            }
+            Some(staged) => {
+                for &(pose, votes) in staged {
+                    candidates.add(pose, votes);
+                }
+            }
+        }
+        for k in 0..candidates.poses.len() {
+            let counted = count(families, scratch, part, candidates.poses[k], Votes::All)?;
+            candidates.votes[k] += counted;
+        }
+        candidates.rank(window);
+        Ok(candidates)
+    }
+
+    pub fn propose_from(
+        &mut self,
+        part: PartKey,
+        window: &SnapWindow,
+        progress: &mut ProposalProgress,
+        budget: Option<i64>,
+        out: &mut Vec<[i32; 4]>,
+    ) -> Result<bool, SolverError> {
+        self.restore()?;
+        out.clear();
+        let Self {
+            families, scratch, ..
+        } = self;
+        while (progress.family as usize) < families.len() {
+            if let Family::Sparse(sparse) = &mut families[progress.family as usize] {
+                let finished = sparse.propose(
+                    part,
+                    sparse_window(window),
+                    true,
+                    &mut progress.walk,
+                    budget,
+                    &mut scratch.walked,
+                )?;
+                out.extend_from_slice(&scratch.walked);
+                if !finished {
+                    return Ok(false);
+                }
+            }
+            progress.family += 1;
+            progress.walk = WalkProgress {
+                revision: progress.walk.revision,
+                ..ProposalProgress::default().walk
+            };
+        }
+        Ok(true)
+    }
+}
+
+fn count(
+    families: &mut [Family],
+    scratch: &mut Scratch,
+    part: PartKey,
+    pose: LatticePose,
+    votes: Votes,
+) -> Result<u32, SolverError> {
+    let mut total = 0;
+    for family in families.iter_mut() {
+        let wanted = match votes {
+            Votes::All => true,
+            Votes::Dense => family.proposes_every_pose(),
+            Votes::Proposed => !family.proposes_every_pose(),
+        };
+        if !wanted {
+            continue;
+        }
+        total += match family {
+            Family::Studs(studs) => studs.count(part, pose, &mut scratch.probes)?,
+            Family::Sparse(sparse) => sparse.count(part, sparse_pose(pose))?,
+        };
+    }
+    Ok(total)
+}
+
+fn propose_into(
+    families: &mut [Family],
+    scratch: &mut Scratch,
+    part: PartKey,
+    window: &SnapWindow,
+    candidates: &mut Candidates,
+) -> Result<(), SolverError> {
+    for family in families.iter_mut() {
+        match family {
+            Family::Studs(studs) => {
+                scratch.levels.clear();
+                studs.propose_levels(
+                    part,
+                    window.pose,
+                    window.turns,
+                    window.plates,
+                    &mut scratch.levels,
+                    &mut scratch.probes,
+                )?;
+                for &(turn, y_plates) in &scratch.levels {
+                    for dz in -window.cells..=window.cells {
+                        for dx in -window.cells..=window.cells {
+                            let pose = LatticePose::new(
+                                window.pose.x + dx * STUD_LDU,
+                                window.pose.z + dz * STUD_LDU,
+                                y_plates,
+                                turn,
+                            );
+                            candidates.add(pose, 0);
+                        }
+                    }
+                }
+            }
+            Family::Sparse(sparse) => {
+                let mut walk = ProposalProgress::default().walk;
+                sparse.propose(
+                    part,
+                    sparse_window(window),
+                    false,
+                    &mut walk,
+                    None,
+                    &mut scratch.walked,
+                )?;
+                for &walked in &scratch.walked {
+                    candidates.add(walked_pose(walked), 0);
+                }
+            }
+        }
+    }
+    Ok(())
+}

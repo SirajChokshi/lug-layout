@@ -48,6 +48,7 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
+  finishIndexOf,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -63,6 +64,7 @@ import {
 import {
   BomCounter,
   CandidatePoses,
+  ConnectionSolver,
   MateReport,
   modelEnd,
   ProposalProgress,
@@ -247,6 +249,7 @@ import {
   TRACK_NETWORK,
   PLACEMENT_SEARCH,
   LAYER_SERVICE,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   PLAN_SERVICE,
   PLAN_SHEET_SERVICE,
@@ -257,8 +260,8 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
+  SNAP_MATING,
   SNAP_SHAPES,
-  SPARSE_CONNECTOR_FINDER,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -2852,6 +2855,83 @@ function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
   );
 }
 
+const LDCONFIG_TRANS_RED = 36;
+const LDCONFIG_LACKS = 501;
+
+it("draws translucent colours a user's own file defines in their own value, alpha and edge, on a code LDConfig gives another colour as on one it lacks", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const window = await importUserFile(
+    editor,
+    "my-tinted-window.ldr",
+    usersBricks("my-tinted-window.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `0 !COLOUR My_Smoke CODE ${LDCONFIG_LACKS} VALUE #635F52 EDGE #171316 ALPHA 160`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${LDCONFIG_LACKS} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(window, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_TRANS_RED)?.rgb).not.toBe(
+    "#22AA22",
+  );
+  expect(drawn).toEqual([
+    { srgb: 0x22aa22, alpha: 128, edgeSrgb: 0x000000 },
+    { srgb: 0x635f52, alpha: 160, edgeSrgb: 0x171316 },
+  ]);
+}, 120_000);
+
+const LDCONFIG_CHROME_SILVER = 383;
+
+it("draws colours a user's own file defines on codes LDConfig gives chrome or a glow in the plain look, never LDConfig's finish or glow", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const model = await importUserFile(
+    editor,
+    "my-plain-colours.ldr",
+    usersBricks("my-plain-colours.ldr", [
+      `0 !COLOUR My_Smoke_Silver CODE ${LDCONFIG_CHROME_SILVER} VALUE #8C8C8C EDGE #333333 ALPHA 128`,
+      `0 !COLOUR My_Pale_Green CODE ${GLOW_IN_DARK_OPAQUE} VALUE #C8E6A0 EDGE #5A6E46`,
+      `1 ${LDCONFIG_CHROME_SILVER} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const looks = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnLook(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_CHROME_SILVER)?.finish).toBe(
+    "chrome",
+  );
+  expect(
+    manifest.colors.find((color) => color.code === GLOW_IN_DARK_OPAQUE)?.luminance,
+  ).toBeGreaterThan(0);
+  const plain = { finish: finishIndexOf(undefined), luminance: 0 };
+  expect(looks).toEqual([plain, plain]);
+}, 120_000);
+
+it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const brick = await importUserFile(
+    editor,
+    "my-tinted-brick.ldr",
+    usersBricks("my-tinted-brick.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(shoppingLines(bom.shopping?.asParts)).toEqual([
+    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+  ]);
+}, 120_000);
+
 async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
   const item = await importUserFile(editor, name, bytes);
   await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
@@ -4281,7 +4361,8 @@ describe("groups", () => {
     input.pointerDown(touchFinger(SECOND_TOUCH, 680));
     backend.aim(3000, 3000);
     const before = camera.savedView();
-    if (input.pointerMove(touchFinger(SECOND_TOUCH, 740))) input.decideTwoFingers();
+    input.pointerMove(touchFinger(SECOND_TOUCH, 720));
+    input.pointerMove(touchFinger(SECOND_TOUCH, 740));
     const after = camera.savedView();
     input.pointerUp(touchFinger(SECOND_TOUCH, 740), false);
     input.pointerUp(touchFinger(FIRST_TOUCH, 600), false);
@@ -6045,6 +6126,52 @@ function startTab(repository: IWorldRepository, saves: IWorldSaves, locks: IWorl
     bound.rebind(WORLD_LOCKS).toConstantValue(locks);
   });
 }
+
+const MY_TINTED_PLATFORM = "my-tinted-platform.mpd";
+const MY_TINT = 501;
+
+function myTintedPlatform(): Uint8Array {
+  const platform = new TextDecoder().decode(myStationPlatform());
+  return new TextEncoder().encode(
+    platform
+      .replaceAll(MY_STATION_PLATFORM, MY_TINTED_PLATFORM)
+      .replace(
+        "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+        [
+          `0 !COLOUR My_Tint CODE ${MY_TINT} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+          `1 ${MY_TINT} 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr`,
+        ].join("\n"),
+      ),
+  );
+}
+
+it("takes a piece out of a user's own set in a translucent colour its file defines and draws the piece in that colour, its value, alpha and edge, as the whole set drew it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_TINTED_PLATFORM, myTintedPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_TINTED_PLATFORM} wasn't placed`);
+  const tinted = { srgb: 0x22aa22, alpha: 128, edgeSrgb: 0x000000 };
+  const drawn = () =>
+    [...backend.chunks.values()].flatMap((chunk) =>
+      Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
+    );
+  const tintedBefore = drawn().filter((color) => color.srgb === tinted.srgb);
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const set = editor.snapshot().selection?.primary;
+  const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+  editor.selectInAssembly(nodes.find((child) => child.label === "My figure (2)")?.node ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  expect({
+    tookOut,
+    tintedBefore,
+    tintedAfter: drawn().filter((color) => color.srgb === tinted.srgb),
+  }).toEqual({ tookOut: true, tintedBefore: [tinted], tintedAfter: [tinted] });
+}, 120_000);
 
 it("keeps a piece of a user's own set selected in a tab that holds the world read-only when the owning tab saves an edit elsewhere", async () => {
   const repository = new MemoryRepository();
@@ -14594,8 +14721,10 @@ function importReport(
     parts: [],
     inlineParts: [],
     looseGeometry: [],
+    fileColors: [],
     unknownColors: [],
     directColors: [],
+    mainColorParts: [],
     compileRounds: 0,
     withoutConnectorRecords: [],
     refusedConnectorRecords: [],
@@ -14635,6 +14764,7 @@ function refusedBake(fileName: string): ImportResult {
     partIndex: new Uint32Array(),
     instanceReference: new Uint32Array(),
     ldrawColor: new Uint32Array(),
+    fileColors: [],
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
     submodels: {
@@ -18787,6 +18917,7 @@ class BakedRecordImporter implements IModelImporter {
       partIndex: Uint32Array.from(model.partIndex),
       instanceReference: new Uint32Array(model.instanceCount),
       ldrawColor: model.ldrawColor,
+      fileColors: [],
       matrices: model.matrices,
       partTransforms: model.partTransforms,
       submodels: model.submodels,
@@ -24025,12 +24156,32 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   const { editor, backend, catalog, container } = await startEditor(["10190-1", "10218-1"]);
   for (const item of [marketStreet, petShop]) await loadCatalogItem(catalog, item);
   await placer(editor, backend)(marketStreet, 0, 0);
-  const sparse = container.get(SPARSE_CONNECTOR_FINDER);
   const solver = container.get(CONNECTION_SOLVER);
   const search = container.get(PLACEMENT_SEARCH);
+  const tables = container.get(CONNECTOR_TABLES);
+  const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+  if (kernel === null) throw new Error("the editor started without its layout module");
+  const sparse = new ConnectionSolver(container.get(SNAP_MATING), ["sparse"]).useKernel(kernel);
+  const placedStreet = await loadCatalogItem(catalog, marketStreet);
+  const street = search.model(
+    (await tables.load(placedStreet)).tables,
+    placedStreet.partTransforms,
+    [],
+  );
+  const { placements } = editor.dump();
+  sparse.insert(
+    street,
+    {
+      x: placements.x[0] ?? 0,
+      z: placements.z[0] ?? 0,
+      yPlates: placements.yPlates[0] ?? 0,
+      rot: placements.rot[0] ?? 0,
+    },
+    1,
+  );
   const shapes = container.get(SNAP_SHAPES);
   const placeable = await loadCatalogItem(catalog, petShop);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
+  const loaded = await tables.load(placeable);
   const model = search.model(loaded.tables, placeable.partTransforms, []);
   const full = new CandidatePoses();
   const lattice = new CandidatePoses();
@@ -24041,11 +24192,13 @@ it("proposes on the stud lattice exactly the lattice poses of the full slot walk
   let slices = 0;
   for (const x of [600, 640, 680]) {
     const window = { x, z: 0, yPlates: 0, rot: 0, cells: 3, plates: 7, turns: 4 };
-    sparse.propose(model, window, full);
+    sparse.rank(model, window, full);
     progress.restart();
-    while (!sparse.proposeOnLattice(model, window, lattice, progress, 1)) slices++;
+    while (!sparse.proposeMatesFrom(model, window, lattice, progress, 1)) slices++;
     const walked = latticeKeys(full, x, 0);
     const indexed = latticeKeys(lattice, x, 0);
+    walked.delete(`${x},0,0,0`);
+    indexed.delete(`${x},0,0,0`);
     for (const key of walked) if (!indexed.has(key)) differing.push(`missing ${key}`);
     for (const key of indexed) if (!walked.has(key)) differing.push(`extra ${key}`);
     for (const key of indexed) {

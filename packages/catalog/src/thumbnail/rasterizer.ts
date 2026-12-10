@@ -53,7 +53,7 @@ export interface ThumbnailScene {
   readonly meshes: ReadonlyArray<PartMesh>;
   readonly count: number;
   readonly mesh: Uint32Array;
-  readonly color: Uint16Array;
+  readonly color: Uint32Array;
   readonly matrices: Float32Array;
   readonly box: ThumbnailBox;
 }

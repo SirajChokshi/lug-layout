@@ -101,13 +101,6 @@ export interface LeftJoinView {
   readonly joints: number;
 }
 
-export type CarriedTrackJoins = Pick<PlacementHover, "trackEnds" | "trackJoins" | "trackMiss">;
-
-export const NO_CARRIED_TRACK_JOINS: CarriedTrackJoins = {
-  trackEnds: 0,
-  trackJoins: 0,
-  trackMiss: null,
-};
 export const NO_BRIDGES: ReadonlyArray<HoverBridgeCount> = [];
 
 export function distinctJoints(

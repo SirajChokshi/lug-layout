@@ -111,7 +111,6 @@ function modelLattice(lattice: ModelFile["lattice"]): PartModelLattice | null {
     aabbMax: lattice.aabb.max,
     framed: lattice.framed === true,
     seatOffset: lattice.seatOffset ?? NO_SEAT_OFFSET,
-    baseStuds: lattice.baseStuds ?? null,
   };
 }
 
@@ -143,6 +142,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           label,
         )
       : null,
+    fieldStuds: cells.fieldStuds,
   };
 }
 

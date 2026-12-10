@@ -24,6 +24,7 @@ import { starterImporter } from "../src/import/in-thread-importer.test-support.t
 import { declareStarterOutsideParts } from "../src/starters/starter-outside-parts.test-support.ts";
 import {
   EDITOR,
+  HOLE_PINS,
   MODEL_IMPORTER,
   PLAN_SERVICE,
   STARTER_FILES,
@@ -327,6 +328,7 @@ async function hold(item: string): Promise<void> {
   if (editor.snapshot().activeItem !== item) throw new Error(`could not hold ${item}`);
 }
 
+await container.get(HOLE_PINS).start();
 await hold(ROAD_PLATE);
 editor.rotate(0, 1);
 for (const tile of ROAD_TILES) {

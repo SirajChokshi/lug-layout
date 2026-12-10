@@ -5,6 +5,7 @@ use super::{
     resolve_color, Glyph, GlyphError, MAX_COLORS, MAX_PIXELS, MAX_SIDE_PIXELS, PIXELS_PER_STUD,
     SAMPLES_PER_PIXEL_SIDE,
 };
+use brick_ldraw::colors::is_translucent_file_colour;
 use brick_math::affine::Affine;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_math::units::STUD_LDU;
@@ -90,7 +91,7 @@ impl<'a> PlanTriangles<'a> {
             .collect::<Result<Vec<Point>, GlyphError>>()?;
         for group in &mesh.groups {
             let color = resolve_color(group.color, inherited);
-            let layer = if self.translucent.contains(&color) {
+            let layer = if self.translucent.contains(&color) || is_translucent_file_colour(color) {
                 Layer::Clear
             } else {
                 Layer::Opaque

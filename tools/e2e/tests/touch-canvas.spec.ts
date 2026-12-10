@@ -300,6 +300,36 @@ test.describe("on a touchscreen", () => {
     expect(after.distance).toBeCloseTo(before.distance, 6);
   });
 
+  test("two fingers sliding up together tilt the view even when each finger's move reaches the page a frame after the other's", async ({
+    page,
+  }) => {
+    const { editor, fingers } = await cabinOnBaseplate(page);
+    const centre = await centreOf(page, "canvas.scene");
+    const from = apart(centre, PINCH_SPREAD_PX);
+    const to = apart({ x: centre.x, y: centre.y - TILT_PX }, PINCH_SPREAD_PX);
+    const before = await cameraView(editor);
+
+    await fingers.press(from);
+    let at: ReadonlyArray<Point> = from;
+    for (let step = 1; step <= STEPS; step++) {
+      const next = between(from, to, step / STEPS);
+      for (let finger = 0; finger < next.length; finger++) {
+        at = at.map((point, i) => (i === finger ? (next[i] ?? point) : point));
+        await fingers.moveTo(at);
+        await nextFrames(page);
+      }
+    }
+    await fingers.lift();
+
+    const after = await cameraView(editor);
+    expect({
+      flatter: after.pitch < before.pitch,
+      selected: await editor.selectionCount(),
+    }).toEqual({ flatter: true, selected: 0 });
+    expect(after.yaw).toBeCloseTo(before.yaw, 9);
+    expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+
   test("a pinch with one finger still keeps the ground that was under the fingers' midpoint under it as the midpoint moves", async ({
     page,
   }) => {

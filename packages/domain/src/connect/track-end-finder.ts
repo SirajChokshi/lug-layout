@@ -19,8 +19,7 @@ import {
 import type { CandidatePoses, LatticePose, SnapWindow } from "./candidate-poses.ts";
 import { SOURCE_SHADOW, STATUS_VERIFIED } from "./connector-table.ts";
 import { checkPose } from "./lattice-frame.ts";
-import type { PartNamingFinder } from "./mate-finder.ts";
-import type { ProposalProgress } from "./proposal-progress.ts";
+import type { PluginMateFinder } from "./mate-finder.ts";
 import { NO_SHAPE, type MateReport } from "./mate-report.ts";
 import { WORLD_TRACK_RUN, type ModelConnectors } from "./model-connectors.ts";
 
@@ -132,9 +131,7 @@ function heldEndsOf(model: ModelConnectors): ReadonlyArray<NetworkHeldEnd> {
   return ends;
 }
 
-export class TrackEndFinder implements PartNamingFinder {
-  readonly namesPartnerParts = true;
-  readonly proposesEveryPose = false;
+export class TrackEndFinder implements PluginMateFinder {
   private readonly heldEnds = new WeakMap<ModelConnectors, ReadonlyArray<NetworkHeldEnd>>();
   private readonly mated = new NetworkMates();
   private held: ModelConnectors | null = null;
@@ -193,25 +190,6 @@ export class TrackEndFinder implements PartNamingFinder {
     }
     this.firstLive = null;
     this.byModel = new WeakMap();
-  }
-
-  placedChanged(): void {}
-
-  reach(): number {
-    return 0;
-  }
-
-  pinModels(): void {}
-
-  proposeOnLattice(
-    model: ModelConnectors,
-    window: SnapWindow,
-    out: CandidatePoses,
-    _progress: ProposalProgress,
-    _slotBudget: number,
-  ): boolean {
-    this.propose(model, window, out);
-    return true;
   }
 
   propose(model: ModelConnectors, window: SnapWindow, out: CandidatePoses): void {
