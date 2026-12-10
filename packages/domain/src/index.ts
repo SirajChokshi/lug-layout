@@ -651,6 +651,11 @@ export {
   type KernelJoin,
   type KernelProposals,
   type KernelRegion,
+  CHECK_ANSWER,
+  type CheckOp,
+  type KernelCheckQuery,
+  type KernelHeldPins,
+  type KernelPluginMates,
   SOLVER_FAMILIES,
   type SolverFamily,
 } from "./layout-kernel.ts";

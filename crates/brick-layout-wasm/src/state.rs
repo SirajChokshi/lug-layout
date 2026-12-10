@@ -13,7 +13,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 20;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -47,7 +47,7 @@ const UNMET_WORDS: usize = 4;
 const POSE_WORDS: usize = 4;
 
 pub struct State {
-    layout: Option<Layout>,
+    pub(crate) layout: Option<Layout>,
     pub(crate) words: Vec<u32>,
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
@@ -61,9 +61,11 @@ pub struct State {
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
     pub(crate) shapes: Shapes,
-    world: World,
-    proposals: Proposals,
-    probes: Probes,
+    pub(crate) world: World,
+    pub(crate) proposals: Proposals,
+    pub(crate) probes: Probes,
+    pub(crate) checker: brick_layout::check::Checker,
+    pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
     poses: Vec<LatticePose>,
     counts: Vec<u32>,
     connectors: Vec<Connector>,
@@ -200,6 +202,8 @@ impl State {
             world: World::default(),
             proposals: Proposals::default(),
             probes: Probes::default(),
+            checker: brick_layout::check::Checker::default(),
+            check_mates: Vec::new(),
             poses: Vec::new(),
             counts: Vec::new(),
             connectors: Vec::new(),
@@ -310,7 +314,7 @@ impl State {
         self.out.as_mut_ptr() as usize
     }
 
-    fn world_refusal(error: WorldError) -> i32 {
+    pub(crate) fn world_refusal(error: WorldError) -> i32 {
         match error {
             WorldError::PartPlaced(_) => PART_PLACED,
             WorldError::UnknownPart(_) => UNKNOWN_PART,

@@ -2537,6 +2537,19 @@ When the layout module began building its own mate classes (#1571), the record's
 |---|
 | `packages/test-fixtures/road-parity/typescript-road-answers.json.gz` |
 
+## Placement check answers
+
+`packages/test-fixtures/placement-check/typescript-check-answers.json.gz` is a golden record, replayed by `packages/client/src/layout/placement-check-parity.test.ts`. It was recorded once, on main at layout protocol 19, while the TypeScript placement search still made the per-pose check, and can't be written again. It holds the answers of two scenes built in `packages/client/src/layout/placement-check-parity.test-support.ts`: the naming test's world of generated bricks and jumpers, and a world of real Technic pins and holes, palette road plates (one raised three plates) and users' own files. In each scene the search holds a piece at seeded and fixed poses and records what `check` answered (the pose, votes, footing, the plate it rests on and the overlap it names), what a search of a window around a pose chose, and which model each placement overlaps. The record is gzipped JSON, `[{ checks, searches, overlaps }]`. What the checks read was derived from LDraw parts by the editor: cell volumes, part boxes, Technic features, stud solids and connectors, modified from LDraw by measuring them.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| The users' files the scenes import, written inline in `packages/client/src/layout/placement-check-parity.test-support.ts` or read from `packages/test-fixtures/user-files` | lug-layout tests | (no !LICENSE line) |
+
+| File |
+|---|
+| `packages/test-fixtures/placement-check/typescript-check-answers.json.gz` |
+
 ## BlueBrick maps
 
 BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/test-fixtures/bluebrick/sources.json`. Each published map is committed byte for byte as its source holds it at the commit linked, under the licence named, with the full licence text beside it. BlueBrick is © Alban Nanty and free software under GPL-3.0; these maps were saved with it and aren't part of it.

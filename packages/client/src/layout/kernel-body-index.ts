@@ -15,10 +15,8 @@ import {
   type LatticePose,
   type LayoutKernel,
   type MateReport,
-  type NearFootprints,
   type OverlapHit,
   type OwnerFilter,
-  type OwnerSkip,
   type PartOverlaps,
   type PlacedPartVisitor,
   type SnapMating,
@@ -36,17 +34,10 @@ const HIT_CELL_Z = 5;
 const HIT_CANDIDATE = 6;
 const HIT_CANDIDATE_BOTTOM = 7;
 const HIT_CANDIDATE_TOP = 8;
-const HIT_WROTE = 9;
 const PART_ROW_OWNER = 0;
 const PART_ROW_COUNT = 1;
 const PART_ROW_HEADER = 2;
 const PART_PAIR_WORDS = 2;
-const FOOTPRINT_WORDS = 5;
-const FOOTPRINT_OWNER = 0;
-const FOOTPRINT_X0 = 1;
-const FOOTPRINT_Z0 = 2;
-const FOOTPRINT_X1 = 3;
-const FOOTPRINT_Z1 = 4;
 const NO_MOVING = -1;
 const BOX_INTS = 6;
 const FEATURE_WORDS = 6;
@@ -85,15 +76,13 @@ function technicWords(technic: TechnicSet): number {
 }
 
 export class KernelBodyIndex implements IBodyIndex {
-  private readonly world: number;
+  readonly world: number;
   private readonly volumeKeys = new WeakMap<CellVolumes, number>();
   private readonly bodyKeys = new WeakMap<SearchBody, number>();
   private readonly releasedVolumes: FinalizationRegistry<number>;
   private readonly releasedBodies: FinalizationRegistry<number>;
   private readonly items = new Map<string, number>();
   private nextKey = 1;
-  private zoned = false;
-  private hintWords = new Uint32Array(0);
   private withheldWords = new Uint32Array(0);
   private withheldCount = 0;
   private readonly stageWithheld = (placement: number): void => {
@@ -101,10 +90,9 @@ export class KernelBodyIndex implements IBodyIndex {
   };
   private rowWords = new Uint32Array(0);
   private rowFloats = new Float64Array(0);
-  private readonly hitWords = new Int32Array(VOLUME_HIT_WORDS);
 
   constructor(
-    private readonly kernel: LayoutKernel,
+    readonly kernel: LayoutKernel,
     private readonly mating: SnapMating,
   ) {
     this.world = kernel.volumesNew();
@@ -126,6 +114,10 @@ export class KernelBodyIndex implements IBodyIndex {
     this.kernel.volumesClear(this.world);
   }
 
+  checkIndex(): KernelBodyIndex {
+    return this;
+  }
+
   withhold(placements: ReadonlySet<number>): void {
     if (this.withheldWords.length < placements.size) {
       this.withheldWords = new Uint32Array(placements.size);
@@ -133,38 +125,6 @@ export class KernelBodyIndex implements IBodyIndex {
     this.withheldCount = 0;
     placements.forEach(this.stageWithheld);
     this.kernel.volumesWithhold(this.world, this.withheldWords, this.withheldCount);
-  }
-
-  firstOverlapAtHints(
-    held: HeldCells,
-    hints: ArrayLike<number>,
-    moving: number,
-    out: OverlapHit,
-  ): number {
-    if (this.hintWords.length !== hints.length) this.hintWords = new Uint32Array(hints.length);
-    for (let h = 0; h < hints.length; h++) this.hintWords[h] = hints[h] ?? NO_OVERLAP;
-    const at = this.kernel.volumesFirstOverlap(
-      this.world,
-      this.volumesKeyOf(held.local),
-      held.pose,
-      movingOrNull(moving),
-      this.hintWords,
-    );
-    const view = this.kernel.rows(VOLUME_HIT_WORDS + 1);
-    if (view[HIT_WROTE] === 1) {
-      out.instance = view[HIT_INSTANCE] ?? 0;
-      out.bottomLdu = (view[HIT_BOTTOM] ?? 0) / SIXTEENTHS_PER_LDU;
-      out.topLdu = (view[HIT_TOP] ?? 0) / SIXTEENTHS_PER_LDU;
-      out.candidateInstance = view[HIT_CANDIDATE] ?? 0;
-      out.candidateBottomLdu = (view[HIT_CANDIDATE_BOTTOM] ?? 0) / SIXTEENTHS_PER_LDU;
-      out.candidateTopLdu = (view[HIT_CANDIDATE_TOP] ?? 0) / SIXTEENTHS_PER_LDU;
-    }
-    if (at !== NO_OVERLAP) {
-      out.owner = view[HIT_OWNER] ?? 0;
-      out.cellX = view[HIT_CELL_X] ?? 0;
-      out.cellZ = view[HIT_CELL_Z] ?? 0;
-    }
-    return at;
   }
 
   firstOverlapAt(
@@ -217,7 +177,7 @@ export class KernelBodyIndex implements IBodyIndex {
       this.rowFloats[f + 3] = engagement[e + ENGAGED_TO] ?? 0;
       this.rowFloats[f + 4] = engagement[e + ENGAGED_RADIUS] ?? 0;
     }
-    const zones = this.kernel.volumesZones(
+    return this.kernel.volumesZones(
       this.world,
       this.bodyKeyOf(body),
       pose,
@@ -226,13 +186,9 @@ export class KernelBodyIndex implements IBodyIndex {
       rows,
       report.jointCount,
     );
-    this.zoned = zones > 0;
-    return zones;
   }
 
-  clearZones(): void {
-    this.zoned = false;
-  }
+  clearZones(): void {}
 
   firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number {
     const cell = this.kernel.volumesBlocking(
@@ -243,46 +199,6 @@ export class KernelBodyIndex implements IBodyIndex {
     );
     if (cell !== NO_OVERLAP) readHit(this.kernel.rows(VOLUME_HIT_WORDS), out);
     return cell;
-  }
-
-  nameBlocker(
-    body: SearchBody,
-    pose: LatticePose,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): void {
-    const hit = this.hitWords;
-    hit[HIT_OWNER] = out.owner;
-    hit[HIT_INSTANCE] = out.instance;
-    hit[HIT_BOTTOM] = out.bottomLdu * SIXTEENTHS_PER_LDU;
-    hit[HIT_TOP] = out.topLdu * SIXTEENTHS_PER_LDU;
-    hit[HIT_CELL_X] = out.cellX;
-    hit[HIT_CELL_Z] = out.cellZ;
-    hit[HIT_CANDIDATE] = out.candidateInstance;
-    hit[HIT_CANDIDATE_BOTTOM] = out.candidateBottomLdu * SIXTEENTHS_PER_LDU;
-    hit[HIT_CANDIDATE_TOP] = out.candidateTopLdu * SIXTEENTHS_PER_LDU;
-    this.kernel.volumesNameBlocker(
-      this.world,
-      this.bodyKeyOf(body),
-      pose,
-      heldCell,
-      this.zoned,
-      movingOrNull(moving),
-      hit,
-    );
-    readHit(this.kernel.rows(VOLUME_HIT_WORDS), out);
-  }
-
-  pushesIn(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): boolean {
-    const pushed = this.kernel.volumesPushesIn(
-      this.world,
-      this.bodyKeyOf(body),
-      pose,
-      movingOrNull(moving),
-    );
-    if (pushed) readHit(this.kernel.rows(VOLUME_HIT_WORDS), out);
-    return pushed;
   }
 
   restingOn(held: HeldCells, moving: number): number[] {
@@ -375,29 +291,6 @@ export class KernelBodyIndex implements IBodyIndex {
     }
   }
 
-  footprintsMeeting(
-    cellX0: number,
-    cellZ0: number,
-    cellX1: number,
-    cellZ1: number,
-    skip: OwnerSkip,
-    out: NearFootprints,
-  ): void {
-    out.clear();
-    if (cellX1 < cellX0 || cellZ1 < cellZ0) return;
-    const count = this.kernel.volumesFootprintsMeeting(this.world, cellX0, cellZ0, cellX1, cellZ1);
-    const rows = this.kernel.rows(count * FOOTPRINT_WORDS);
-    for (let at = 0; at < count * FOOTPRINT_WORDS; at += FOOTPRINT_WORDS) {
-      if (skip(rows[at + FOOTPRINT_OWNER] ?? 0)) continue;
-      out.add(
-        rows[at + FOOTPRINT_X0] ?? 0,
-        rows[at + FOOTPRINT_Z0] ?? 0,
-        rows[at + FOOTPRINT_X1] ?? 0,
-        rows[at + FOOTPRINT_Z1] ?? 0,
-      );
-    }
-  }
-
   private itemOf(item: string): number {
     let id = this.items.get(item);
     if (id !== undefined) return id;
@@ -417,7 +310,7 @@ export class KernelBodyIndex implements IBodyIndex {
     return key;
   }
 
-  private bodyKeyOf(body: SearchBody): number {
+  bodyKeyOf(body: SearchBody): number {
     let key = this.bodyKeys.get(body);
     if (key !== undefined) return key;
     const volumes = this.volumesKeyOf(body.volumes);

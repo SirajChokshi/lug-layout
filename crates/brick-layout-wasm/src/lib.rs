@@ -1,3 +1,4 @@
+mod check;
 mod envelope;
 #[cfg(test)]
 mod excuse_cases;
@@ -441,23 +442,6 @@ pub extern "C" fn brr_layout_volumes_withhold(handle: u32, owners: u32) -> i32 {
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
-pub extern "C" fn brr_layout_volumes_first_overlap(
-    handle: u32,
-    key_low: u32,
-    key_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    moving: i32,
-    hints: u32,
-) -> i32 {
-    let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.volumes_first_overlap(handle, held, moving, hints as usize))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
 pub extern "C" fn brr_layout_volumes_overlap_at(
     handle: u32,
     key_low: u32,
@@ -508,42 +492,6 @@ pub extern "C" fn brr_layout_volumes_blocking(
 ) -> i32 {
     let held = held_at(key_low, key_high, x, z, y_plates, rot);
     STATE.with_borrow_mut(|state| state.volumes_blocking(handle, held, moving))
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_name_blocker(
-    handle: u32,
-    key_low: u32,
-    key_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    held_cell: i32,
-    zoned: u32,
-    moving: i32,
-) -> i32 {
-    let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| {
-        state.volumes_name_blocker(handle, held, held_cell, zoned != 0, moving)
-    })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_pushes_in(
-    handle: u32,
-    key_low: u32,
-    key_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    moving: i32,
-) -> i32 {
-    let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| state.volumes_pushes_in(handle, held, moving))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -606,20 +554,6 @@ pub extern "C" fn brr_layout_volumes_overlapping_parts(
 #[no_mangle]
 pub extern "C" fn brr_layout_volumes_placed_parts(handle: u32, cell_x: i32, cell_z: i32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_placed_parts(handle, [cell_x, cell_z]))
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_footprints_meeting(
-    handle: u32,
-    cell_x0: i32,
-    cell_z0: i32,
-    cell_x1: i32,
-    cell_z1: i32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.volumes_footprints_meeting(handle, [cell_x0, cell_z0, cell_x1, cell_z1])
-    })
 }
 
 #[allow(unsafe_code)]
@@ -1605,4 +1539,10 @@ pub extern "C" fn brr_layout_roads_lift(
             [footprints as usize, steps as usize],
         )
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_check(op: u32, mates: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.check(op, mates as usize))
 }

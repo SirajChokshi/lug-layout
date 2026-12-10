@@ -1,5 +1,5 @@
 import type { KernelRegion } from "@brr/domain";
-import { chunkKey, chunkOf, SIXTEENTHS_PER_LDU } from "@brr/math";
+import { chunkKey, chunkOf, chunkXOfKey, chunkZOfKey, SIXTEENTHS_PER_LDU } from "@brr/math";
 
 function chunkAt(sixteenths: number): number {
   return chunkOf(Math.floor(sixteenths / SIXTEENTHS_PER_LDU));
@@ -7,7 +7,7 @@ function chunkAt(sixteenths: number): number {
 
 export class StalePlacements {
   private readonly filed = new Map<number, Set<number>>();
-  private readonly byChunk = new Map<number, Set<number>>();
+  private readonly byChunk = new Map<number, Map<number, Set<number>>>();
   private readonly taken: number[] = [];
 
   get size(): number {
@@ -23,13 +23,17 @@ export class StalePlacements {
     const x1 = chunkAt(region.max[0]);
     const z1 = chunkAt(region.max[2]);
     for (let x = chunkAt(region.min[0]); x <= x1; x++) {
+      let column = this.byChunk.get(x);
+      if (!column) {
+        column = new Map();
+        this.byChunk.set(x, column);
+      }
       for (let z = chunkAt(region.min[2]); z <= z1; z++) {
-        const key = chunkKey(x, z);
-        chunks.add(key);
-        let filed = this.byChunk.get(key);
+        chunks.add(chunkKey(x, z));
+        let filed = column.get(z);
         if (!filed) {
           filed = new Set();
-          this.byChunk.set(key, filed);
+          column.set(z, filed);
         }
         filed.add(placement);
       }
@@ -42,8 +46,10 @@ export class StalePlacements {
     const x1 = chunkAt(region.max[0]);
     const z1 = chunkAt(region.max[2]);
     for (let x = chunkAt(region.min[0]); x <= x1; x++) {
+      const column = this.byChunk.get(x);
+      if (!column) continue;
       for (let z = chunkAt(region.min[2]); z <= z1; z++) {
-        const filed = this.byChunk.get(chunkKey(x, z));
+        const filed = column.get(z);
         if (!filed) continue;
         for (const placement of filed) {
           this.unfile(placement);
@@ -59,10 +65,14 @@ export class StalePlacements {
     if (!chunks) return;
     this.filed.delete(placement);
     for (const key of chunks) {
-      const filed = this.byChunk.get(key);
-      if (!filed) continue;
+      const x = chunkXOfKey(key);
+      const column = this.byChunk.get(x);
+      const filed = column?.get(chunkZOfKey(key));
+      if (!column || !filed) continue;
       filed.delete(placement);
-      if (filed.size === 0) this.byChunk.delete(key);
+      if (filed.size > 0) continue;
+      column.delete(chunkZOfKey(key));
+      if (column.size === 0) this.byChunk.delete(x);
     }
   }
 }

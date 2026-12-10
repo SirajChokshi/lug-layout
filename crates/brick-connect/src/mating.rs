@@ -153,6 +153,18 @@ impl SnapShape {
         self.group.as_deref()
     }
 
+    pub fn widest_male(&self) -> f64 {
+        self.sections
+            .iter()
+            .fold(0.0, |widest, section| widest.max(section.male.size))
+    }
+
+    pub fn widest_female(&self) -> f64 {
+        self.sections
+            .iter()
+            .fold(0.0, |widest, section| widest.max(section.female.size))
+    }
+
     pub fn sections(&self) -> impl ExactSizeIterator<Item = FaceSection> + '_ {
         self.sections.iter().map(|section| FaceSection {
             code: section.code,

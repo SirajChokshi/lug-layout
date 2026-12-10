@@ -1,5 +1,5 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { NO_OVERLAP, type CellVolumes, type LatticePose, type OverlapHit } from "@brr/domain";
+import type { CellVolumes, LatticePose, OverlapHit } from "@brr/domain";
 import { BRICK_LDU, PLATE_LDU, STUD_LDU } from "@brr/math";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
@@ -52,7 +52,7 @@ function standingQueries(index: IBodyIndex) {
   return { windows, stoodEveryQuery: stood === queries };
 }
 
-function overlapQueries(index: IBodyIndex) {
+function overlapQueries(index: KernelBodyIndex) {
   const { brick } = brickOnAHalfPlate();
   index.add(WITHHELD, bareBody(brick), ORIGIN, "brick");
   index.add(OVERLAPPED, bareBody(brick), ORIGIN, "brick");
@@ -60,7 +60,6 @@ function overlapQueries(index: IBodyIndex) {
   const held = heldAtOrigin(brick);
   const cellX = held.posed.cellX[FIRST_CELL] ?? 0;
   const cellZ = held.posed.cellZ[FIRST_CELL] ?? 0;
-  const hints = Int32Array.of(NO_OVERLAP, FIRST_CELL);
   const hit: OverlapHit = {
     owner: 0,
     instance: 0,
@@ -74,24 +73,13 @@ function overlapQueries(index: IBodyIndex) {
   };
   let queries = 0;
   let fromCells = 0;
-  let fromHints = 0;
   const windows = allocationWindows(() => {
     queries++;
     if (index.firstOverlapAt(held, cellX, cellZ, FIRST_CELL, STANDING, hit)) {
       if (hit.owner === OVERLAPPED) fromCells++;
     }
-    if (
-      index.firstOverlapAtHints(held, hints, STANDING, hit) === FIRST_CELL &&
-      hit.owner === OVERLAPPED
-    ) {
-      fromHints++;
-    }
   }, QUERY_WINDOWS);
-  return {
-    windows,
-    blockedFromCellsEveryQuery: fromCells === queries,
-    blockedFromHintsEveryQuery: fromHints === queries,
-  };
+  return { windows, blockedFromCellsEveryQuery: fromCells === queries };
 }
 
 it("asks whether a placement stands on the table without allocating once warm, past covered cells and one held up from beneath", async () => {
@@ -104,12 +92,11 @@ it("asks whether a placement stands on the table without allocating once warm, p
   });
 });
 
-it("finds what blocks a held brick, at one of its cells and from a remembered hint cell, past a withheld brick in the same place, without allocating once warm", async () => {
+it("finds what blocks a held brick at one of its cells, past a withheld brick in the same place, without allocating once warm", async () => {
   const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const quietAndBlocked = {
     windows: Array.from({ length: QUERY_WINDOWS.windows }, () => QUIET),
     blockedFromCellsEveryQuery: true,
-    blockedFromHintsEveryQuery: true,
   };
 
   expect(overlapQueries(new KernelBodyIndex(kernel, BARE_MATING))).toEqual(quietAndBlocked);

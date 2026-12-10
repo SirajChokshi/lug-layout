@@ -347,17 +347,17 @@ it(
     }
     const frame = held.models[frameModel];
     if (!frame) throw new Error("the held group lost its frame model");
-    const frameConnectors = editor["connectedOf"](frame.placeable).model;
+    const frameBody = editor["connectedOf"](frame.placeable);
     const shapedMates = meetMorePoseShapesThanV8KeepsPolymorphic(
       solver,
-      frameConnectors,
+      frameBody.model,
       frame.pose,
     );
     const lifted = liftedBy(frame.pose, CLEAR_OF_EVERY_BRICK_PLATES);
-    const first = search["support"](frameConnectors, lifted, TABLE_TOP_Y_PLATES);
+    const first = search["carriedAt"](frameBody, lifted, TABLE_TOP_Y_PLATES);
     let changed = 0;
     const check = (): void => {
-      if (search["support"](frameConnectors, lifted, TABLE_TOP_Y_PLATES) !== first) changed++;
+      if (search["carriedAt"](frameBody, lifted, TABLE_TOP_Y_PLATES) !== first) changed++;
     };
 
     const windows = allocationWindows(check, DRAG_WINDOWS);

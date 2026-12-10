@@ -22,14 +22,14 @@ pub struct Rests {
 }
 
 impl Rests {
-    fn index_mut(&mut self, handle: u32) -> Option<&mut RestFaces> {
+    pub(crate) fn index_mut(&mut self, handle: u32) -> Option<&mut RestFaces> {
         self.indexes
             .get_mut(handle as usize)
             .and_then(Option::as_mut)
     }
 }
 
-fn code(error: RestError) -> i32 {
+pub(crate) fn code(error: RestError) -> i32 {
     match error {
         RestError::UnknownPart(_) => REST_UNKNOWN_PART,
         RestError::UnknownPlacement(_) => REST_UNKNOWN_PLACEMENT,
