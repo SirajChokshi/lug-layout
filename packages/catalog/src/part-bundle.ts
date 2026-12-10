@@ -142,6 +142,7 @@ export interface ModelCells {
   readonly columnTop: Int16Array;
   readonly footing: InstanceFooting;
   readonly partCells: ModelPartCells | null;
+  readonly fieldStuds: readonly [number, number] | null;
 }
 
 export interface InstanceFooting {

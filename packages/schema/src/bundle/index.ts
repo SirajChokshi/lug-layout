@@ -250,6 +250,20 @@ export const LdrawHelpPose = v.pipe(
 );
 export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
 
+const trackPieceSizeEntries = {
+  straightStuds: v.nullable(Count),
+  turnSteps: v.nullable(Count),
+  radiusStuds: v.nullable(Count),
+};
+
+export const TrackPieceSize = v.pipe(
+  v.object(trackPieceSizeEntries),
+  v.description(
+    "a piece's size from its exact connector poses: the whole studs end to end of its first all-straight route, the sixteenths of a turn between its first two connectors, and its first arc's radius in studs; each null where the piece has none",
+  ),
+);
+export type TrackPieceSize = v.InferOutput<typeof TrackPieceSize>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -261,6 +275,7 @@ export const TrackPiece = v.pipe(
     status: PoseStatus,
     connectors: v.array(TrackConnector),
     routes: v.array(TrackRoute),
+    size: TrackPieceSize,
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
@@ -547,6 +562,13 @@ const ModelFilePartCells = v.pipe(
 );
 type ModelFilePartCells = v.InferOutput<typeof ModelFilePartCells>;
 
+const FieldStuds = v.pipe(
+  v.nullable(v.tuple([Count, Count])),
+  v.description(
+    "the studs wide and deep of the field the model stands on: the span of its lowest layer of upright studs when that layer gives its lattice, else the span of the cells that rest on the table; null when no cell rests, as for a train on its wheels",
+  ),
+);
+
 export const ModelFileCells = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -559,6 +581,7 @@ export const ModelFileCells = v.pipe(
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
     partCells: v.optional(ModelFilePartCells),
+    fieldStuds: v.optional(FieldStuds, null),
   }),
   v.check(
     ({ size, footprint, flat }) => [...footprint, ...flat].every((cell) => cell < cellCount(size)),
@@ -609,6 +632,7 @@ const BundleModelCover = v.object({
   cells: v.nullable(
     v.object({
       footprintCells: Count,
+      fieldStuds: v.optional(FieldStuds, null),
       flatCells: Count,
       restY: Finite,
       size: CellGridSize,
@@ -2350,7 +2374,12 @@ export const CompilerBaked = v.strictObject({
     coveredStuds: Count,
     keptOpenBelow: Count,
     cells: v.nullable(
-      v.strictObject({ origin: v.tuple([Finite, Finite]), size: CellGridSize, bottomY: Finite }),
+      v.strictObject({
+        origin: v.tuple([Finite, Finite]),
+        size: CellGridSize,
+        bottomY: Finite,
+        fieldStuds: FieldStuds,
+      }),
     ),
   }),
   vehicles: v.exactOptional(v.array(CompilerVehicle)),
@@ -2429,6 +2458,7 @@ const ImportedTrackPiece = v.strictObject({
       ),
     }),
   ),
+  size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;

@@ -68,6 +68,7 @@ pub struct ModelLattice {
     pub aabb_max: Vec3,
     pub framed: bool,
     pub seat_offset: [f64; 2],
+    pub base_studs: Option<[u32; 2]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +101,38 @@ impl std::fmt::Display for LatticeError {
 }
 
 type PhaseLayers = BTreeMap<i64, BTreeMap<[u32; 2], usize>>;
+type PhaseSpans = BTreeMap<(i64, [u32; 2]), StudSpan>;
+
+#[derive(Clone, Copy)]
+struct StudSpan {
+    min: [f64; 2],
+    max: [f64; 2],
+}
+
+impl StudSpan {
+    fn at(x: f64, z: f64) -> StudSpan {
+        StudSpan {
+            min: [x, z],
+            max: [x, z],
+        }
+    }
+
+    fn with(self, x: f64, z: f64) -> StudSpan {
+        StudSpan {
+            min: [self.min[0].min(x), self.min[1].min(z)],
+            max: [self.max[0].max(x), self.max[1].max(z)],
+        }
+    }
+
+    fn studs(self) -> Option<[u32; 2]> {
+        let counts =
+            [0, 1].map(|axis| ((self.max[axis] - self.min[axis]) / STUD_LDU).round() + 1.0);
+        counts
+            .iter()
+            .all(|&count| count <= f64::from(u32::MAX))
+            .then(|| counts.map(|count| count as u32))
+    }
+}
 
 struct LayerPhase {
     phase: [u32; 2],
@@ -233,6 +266,7 @@ fn layer_key(y: f64) -> i64 {
 
 fn count_vertical(
     layers: &mut PhaseLayers,
+    spans: &mut PhaseSpans,
     matrix: &Affine,
     poses: &[AxisPose],
     phases: StudPhases,
@@ -246,11 +280,16 @@ fn count_vertical(
         else {
             continue;
         };
+        let layer = layer_key(p[1]);
         *layers
-            .entry(layer_key(p[1]))
+            .entry(layer)
             .or_default()
             .entry([px, pz])
             .or_default() += 1;
+        spans
+            .entry((layer, [px, pz]))
+            .and_modify(|span| *span = span.with(p[0], p[2]))
+            .or_insert_with(|| StudSpan::at(p[0], p[2]));
     }
 }
 
@@ -369,6 +408,7 @@ pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
         aabb_max: aabb_max.map(|v| v + 0.0),
         framed: true,
         seat_offset: [0.0, 0.0],
+        base_studs: None,
     })
 }
 
@@ -389,8 +429,15 @@ pub fn model_lattice_by(
     }
     let [aabb_min, aabb_max] = instances_aabb(instances);
     let mut studs = PhaseLayers::new();
+    let mut spans = PhaseSpans::new();
     for instance in instances {
-        count_vertical(&mut studs, instance.matrix, instance.studs, phases);
+        count_vertical(
+            &mut studs,
+            &mut spans,
+            instance.matrix,
+            instance.studs,
+            phases,
+        );
     }
     let lattice = |layer_y: f64, phase: LayerPhase| ModelLattice {
         phase: phase.phase,
@@ -401,6 +448,7 @@ pub fn model_lattice_by(
         aabb_max: aabb_max.map(|v| v + 0.0),
         framed: false,
         seat_offset: [0.0, 0.0],
+        base_studs: None,
     };
     let underside = sixteenths(aabb_min[1]);
     let standing = underside.and_then(|underside| stood_on(instances, underside));
@@ -438,7 +486,15 @@ pub fn model_lattice_by(
         {
             Ok(lattice(layer_y, receptors.phase))
         }
-        _ => Ok(lattice(layer_y, stud)),
+        _ => {
+            let base_studs = spans
+                .get(&(layer, stud.phase))
+                .and_then(|span| span.studs());
+            Ok(ModelLattice {
+                base_studs,
+                ..lattice(layer_y, stud)
+            })
+        }
     }
 }
 
@@ -480,6 +536,7 @@ pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, Latti
         aabb_max: aabb_max.map(|v| v + 0.0),
         framed: true,
         seat_offset: [0.0, 0.0],
+        base_studs: None,
     })
 }
 
@@ -532,6 +589,41 @@ mod tests {
         assert_eq!(lattice.phase_layer_y, 24.0);
         assert_eq!(lattice.aabb_min, [-20.0, 0.0, -10.0]);
         assert_eq!(lattice.aabb_max, [105.0, 52.0, 10.0]);
+    }
+
+    #[test]
+    fn the_base_stud_field_spans_the_lowest_layer_only_and_ignores_parts_that_reach_past_it() {
+        let row = [at(0.0, 0.0, 0.0), at(40.0, 0.0, 0.0), at(80.0, 0.0, 20.0)];
+        let pin = LatticeInstance {
+            matrix: &row[0],
+            studs: &NONE,
+            receptors: &NONE,
+            bounds_min: [-60.0, 0.0, -10.0],
+            bounds_max: [-20.0, 8.0, 10.0],
+        };
+        let above = at(200.0, 24.0, 200.0);
+        let mut instances: Vec<LatticeInstance> = row.iter().map(brick).collect();
+        instances.push(pin);
+        instances.push(brick(&above));
+        let lattice = model_lattice(&instances, no_collision).expect("lattice");
+        assert_eq!(
+            (lattice.base_studs, lattice.aabb_min[0], lattice.aabb_max[0]),
+            (Some([6, 2]), -60.0, 220.0)
+        );
+    }
+
+    #[test]
+    fn a_model_framed_by_what_it_stands_on_has_no_base_stud_field() {
+        let origin = at(0.0, 0.0, 0.0);
+        let hub = LatticeInstance {
+            matrix: &origin,
+            studs: &NONE,
+            receptors: &NONE,
+            bounds_min: [-10.0, 0.0, -10.0],
+            bounds_max: [10.0, 20.0, 10.0],
+        };
+        let lattice = model_lattice(&[hub], no_collision).expect("lattice");
+        assert_eq!((lattice.framed, lattice.base_studs), (true, None));
     }
 
     const HUB_STUDS: [AxisPose; 2] = [

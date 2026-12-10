@@ -2,6 +2,7 @@ import {
   commandActive,
   commandEnabled,
   isShellCommand,
+  sizeText,
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
@@ -116,7 +117,9 @@ function ItemMeta({ item, kind }: { readonly item: CatalogItemView; readonly kin
   const parts = `${integer.format(item.parts)} ${item.parts === 1 ? "part" : "parts"}`;
   return (
     <span className="cmdk-result-meta">
-      {kindLabel(item, kind)} · {item.studsWide}×{item.studsDeep} studs · {parts}
+      {[kindLabel(item, kind), sizeText(item.size, "short"), parts]
+        .filter((text) => text !== "")
+        .join(" · ")}
     </span>
   );
 }
