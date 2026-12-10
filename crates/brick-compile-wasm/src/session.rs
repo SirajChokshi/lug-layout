@@ -48,8 +48,8 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, Cover, Failure, InlineOutcome, InlinePair, Lattice,
-    LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
     GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -563,6 +563,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 quads: loose.quads,
                 occurrences: loose.occurrences,
             })
+            .collect(),
+        file_colors: model
+            .file_colours
+            .into_iter()
+            .map(FileColor::from)
             .collect(),
         instances: count,
         lsynth: model

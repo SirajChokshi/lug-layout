@@ -48,6 +48,7 @@ import {
   SCENE_BACKEND,
   INSTANCE_MATRIX_FLOATS,
   SIDE_MARK_PIN,
+  finishIndexOf,
   type BackendInfo,
   type BufferMemory,
   type ChunkInstances,
@@ -2846,6 +2847,83 @@ function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
     ].join("\n"),
   );
 }
+
+const LDCONFIG_TRANS_RED = 36;
+const LDCONFIG_LACKS = 501;
+
+it("draws translucent colours a user's own file defines in their own value, alpha and edge, on a code LDConfig gives another colour as on one it lacks", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const window = await importUserFile(
+    editor,
+    "my-tinted-window.ldr",
+    usersBricks("my-tinted-window.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `0 !COLOUR My_Smoke CODE ${LDCONFIG_LACKS} VALUE #635F52 EDGE #171316 ALPHA 160`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${LDCONFIG_LACKS} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(window, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_TRANS_RED)?.rgb).not.toBe(
+    "#22AA22",
+  );
+  expect(drawn).toEqual([
+    { srgb: 0x22aa22, alpha: 128, edgeSrgb: 0x000000 },
+    { srgb: 0x635f52, alpha: 160, edgeSrgb: 0x171316 },
+  ]);
+}, 120_000);
+
+const LDCONFIG_CHROME_SILVER = 383;
+
+it("draws colours a user's own file defines on codes LDConfig gives chrome or a glow in the plain look, never LDConfig's finish or glow", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const model = await importUserFile(
+    editor,
+    "my-plain-colours.ldr",
+    usersBricks("my-plain-colours.ldr", [
+      `0 !COLOUR My_Smoke_Silver CODE ${LDCONFIG_CHROME_SILVER} VALUE #8C8C8C EDGE #333333 ALPHA 128`,
+      `0 !COLOUR My_Pale_Green CODE ${GLOW_IN_DARK_OPAQUE} VALUE #C8E6A0 EDGE #5A6E46`,
+      `1 ${LDCONFIG_CHROME_SILVER} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${GLOW_IN_DARK_OPAQUE} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const looks = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnLook(index)),
+  );
+
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_CHROME_SILVER)?.finish).toBe(
+    "chrome",
+  );
+  expect(
+    manifest.colors.find((color) => color.code === GLOW_IN_DARK_OPAQUE)?.luminance,
+  ).toBeGreaterThan(0);
+  const plain = { finish: finishIndexOf(undefined), luminance: 0 };
+  expect(looks).toEqual([plain, plain]);
+}, 120_000);
+
+it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const brick = await importUserFile(
+    editor,
+    "my-tinted-brick.ldr",
+    usersBricks("my-tinted-brick.ldr", [
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await placer(editor, backend)(brick, 0, 0);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(shoppingLines(bom.shopping?.asParts)).toEqual([
+    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+  ]);
+}, 120_000);
 
 async function realElementsOfImport(editor: IEditor, name: string, bytes: Uint8Array) {
   const item = await importUserFile(editor, name, bytes);
@@ -6041,6 +6119,52 @@ function startTab(repository: IWorldRepository, saves: IWorldSaves, locks: IWorl
     bound.rebind(WORLD_LOCKS).toConstantValue(locks);
   });
 }
+
+const MY_TINTED_PLATFORM = "my-tinted-platform.mpd";
+const MY_TINT = 501;
+
+function myTintedPlatform(): Uint8Array {
+  const platform = new TextDecoder().decode(myStationPlatform());
+  return new TextEncoder().encode(
+    platform
+      .replaceAll(MY_STATION_PLATFORM, MY_TINTED_PLATFORM)
+      .replace(
+        "1 1 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr",
+        [
+          `0 !COLOUR My_Tint CODE ${MY_TINT} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+          `1 ${MY_TINT} 30 -24 10 1 0 0 0 1 0 0 0 1 my figure.ldr`,
+        ].join("\n"),
+      ),
+  );
+}
+
+it("takes a piece out of a user's own set in a translucent colour its file defines and draws the piece in that colour, its value, alpha and edge, as the whole set drew it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_TINTED_PLATFORM, myTintedPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error(`${MY_TINTED_PLATFORM} wasn't placed`);
+  const tinted = { srgb: 0x22aa22, alpha: 128, edgeSrgb: 0x000000 };
+  const drawn = () =>
+    [...backend.chunks.values()].flatMap((chunk) =>
+      Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => backend.drawnColor(index)),
+    );
+  const tintedBefore = drawn().filter((color) => color.srgb === tinted.srgb);
+  clickGround(editor, backend, placed.x, placed.z);
+  clickGround(editor, backend, placed.x, placed.z);
+  const set = editor.snapshot().selection?.primary;
+  const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
+  editor.selectInAssembly(nodes.find((child) => child.label === "My figure (2)")?.node ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  expect({
+    tookOut,
+    tintedBefore,
+    tintedAfter: drawn().filter((color) => color.srgb === tinted.srgb),
+  }).toEqual({ tookOut: true, tintedBefore: [tinted], tintedAfter: [tinted] });
+}, 120_000);
 
 it("keeps a piece of a user's own set selected in a tab that holds the world read-only when the owning tab saves an edit elsewhere", async () => {
   const repository = new MemoryRepository();
@@ -14544,8 +14668,10 @@ function importReport(
     parts: [],
     inlineParts: [],
     looseGeometry: [],
+    fileColors: [],
     unknownColors: [],
     directColors: [],
+    mainColorParts: [],
     compileRounds: 0,
     withoutConnectorRecords: [],
     refusedConnectorRecords: [],
@@ -14585,6 +14711,7 @@ function refusedBake(fileName: string): ImportResult {
     partIndex: new Uint32Array(),
     instanceReference: new Uint32Array(),
     ldrawColor: new Uint32Array(),
+    fileColors: [],
     matrices: new Float32Array(),
     partTransforms: new Float64Array(),
     submodels: {
@@ -18737,6 +18864,7 @@ class BakedRecordImporter implements IModelImporter {
       partIndex: Uint32Array.from(model.partIndex),
       instanceReference: new Uint32Array(model.instanceCount),
       ldrawColor: model.ldrawColor,
+      fileColors: [],
       matrices: model.matrices,
       partTransforms: model.partTransforms,
       submodels: model.submodels,

@@ -1,3 +1,4 @@
+use crate::colors::{parse_colour_definition, Colour};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Decimal;
 
@@ -451,6 +452,33 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         synth,
         lsynth,
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColourDefinition {
+    pub subfiles_before: usize,
+    pub colour: Colour,
+}
+
+pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
+    let mut subfiles = 0;
+    let mut definitions = Vec::new();
+    for raw in source.lines() {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        match tokens.split_first() {
+            Some((&"1", rest)) if parse_subfile(rest).is_some() => subfiles += 1,
+            Some((&"0", _)) => {
+                if let Some(colour) = parse_colour_definition(raw) {
+                    definitions.push(ColourDefinition {
+                        subfiles_before: subfiles,
+                        colour,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    definitions
 }
 
 fn parse_subfile(rest: &[&str]) -> Option<Line> {

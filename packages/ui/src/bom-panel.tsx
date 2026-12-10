@@ -1,4 +1,5 @@
 import {
+  MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
   colourLabel,
   partLabel,
@@ -309,6 +310,12 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
   );
 }
 
+function unmappedColourLabel(names: PartNames, ldrawColor: number): string {
+  return ldrawColor === MAIN_COLOR
+    ? `in the main colour (${MAIN_COLOR}), which its file never sets`
+    : colourLabel(names, ldrawColor);
+}
+
 function UnmappedLines({
   catalog,
   name,
@@ -327,7 +334,8 @@ function UnmappedLines({
       <ul>
         {catalog.unmapped.map((line) => (
           <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
-            {line.quantity}× {partLabel(names, line.part)}, {colourLabel(names, line.ldrawColor)}{" "}
+            {line.quantity}× {partLabel(names, line.part)},{" "}
+            {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
               {line.notSoldAlone
                 ? "(not sold alone)"

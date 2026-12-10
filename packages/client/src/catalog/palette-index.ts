@@ -1,3 +1,4 @@
+import { ldrawColorText } from "@brr/catalog";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import type { CatalogColorView, CatalogItemView } from "./placeable-catalog.ts";
 import {
@@ -109,7 +110,7 @@ export function colorNamer(
   colors: ReadonlyArray<{ readonly code: number; readonly name: string }>,
 ): (ldrawColor: number) => string {
   const names = new Map(colors.map(({ code, name }) => [code, colorDisplayName(name)]));
-  return (ldrawColor) => names.get(ldrawColor) ?? `LDraw colour ${ldrawColor}`;
+  return (ldrawColor) => names.get(ldrawColor) ?? `LDraw colour ${ldrawColorText(ldrawColor)}`;
 }
 
 export interface PaletteColorChoice {

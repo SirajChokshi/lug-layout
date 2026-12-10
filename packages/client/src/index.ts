@@ -164,6 +164,7 @@ export type {
   StudioPart,
   StudioReport,
 } from "@brr/import";
+export { ldrawColorText, MAIN_COLOR } from "@brr/catalog";
 export type {
   CouplerEnd,
   GearBox,

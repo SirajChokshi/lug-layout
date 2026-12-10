@@ -314,6 +314,12 @@ pub extern "C" fn brr_layout_snap(
     STATE.with_borrow_mut(|state| state.snap(&aim))
 }
 
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_snap_joins(x: i32, z: i32, height: i32, heading: i32) -> i32 {
+    STATE.with_borrow(|state| state.snap_joins(x, z, height, heading))
+}
+
 fn held_at(
     key_low: u32,
     key_high: u32,

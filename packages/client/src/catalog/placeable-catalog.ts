@@ -96,8 +96,15 @@ import { ImportCancelled } from "../import/import-cancelled.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { playModel, type PlayModel } from "../play/play-models.ts";
 import { boxOfInstances, studPrimitiveBoxes } from "../running-gear/instance-boxes.ts";
+import {
+  fileColorCodes,
+  recolored,
+  withFileColorCodes,
+  type FileColorCodes,
+  type FileColored,
+} from "../scene/file-colors.ts";
 import { withStuds } from "../scene/stud-stream.ts";
-import { ColorTable, ldrawColors, type ModelCredit } from "../scene/viewer-scene.ts";
+import { ColorTable, type ModelCredit } from "../scene/viewer-scene.ts";
 import { MODEL_IMPORTER } from "../tokens.ts";
 import { catalogItemOf, importListing, type CatalogListing } from "./catalog-listing.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
@@ -418,7 +425,7 @@ interface AddedPlaceable {
   readonly slot: CatalogSlot;
 }
 
-type ImportedParts = Pick<ImportResult, "partIds" | "compiled"> & {
+type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors"> & {
   readonly fileInstanceCount: number;
 };
 
@@ -448,6 +455,13 @@ function placedModel(placed: PlacedSource): PlacementModel {
     submodels: placed.submodels,
     vehicles: placed.bake.vehicles,
   };
+}
+
+type FileColoredModel = PlacementModel & FileColored;
+
+function inFileColors(model: PlacementModel, codes: FileColorCodes): FileColoredModel {
+  if (codes.size === 0) return model;
+  return { ...model, ldrawColor: recolored(model.ldrawColor, codes), fileColorCodes: codes };
 }
 
 function withGlyph<M extends PlacementModel>(model: M, bake: Pick<ModelBake, "glyph">): M {
@@ -698,7 +712,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.backend.setPalette({
       detailed: { parts: palette.parts, studPrimitives },
       colors: colors.toPaletteColors(),
-      ldrawColors: ldrawColors(colorSource),
+      ldrawColors: colors.ldrawColors(),
     });
     this.installedColors = colors.size;
     void this.loader.prefetchPartConnectors(index.lod).catch(() => undefined);
@@ -903,7 +917,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const colors = this.colors();
     if (colors.size === this.installedColors) return;
     this.installedColors = colors.size;
-    this.backend.setColors(colors.toPaletteColors());
+    this.backend.setColors(colors.toPaletteColors(), colors.ldrawColors());
   }
 
   async itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null> {
@@ -1322,7 +1336,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   private adoptPlaceable(
     file: LibraryImport,
-    model: PlacementModel,
+    authored: PlacementModel,
     parts: ImportedParts,
     set: PartBundle,
     { label, shortName, officialSet }: ImportNaming,
@@ -1330,6 +1344,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     for (const { partId, source } of parts.compiled) this.compiledSources.set(partId, source);
     const palette = this.requirePalette();
     const before = palette.parts.length;
+    const model = inFileColors(authored, fileColorCodes(parts.fileColors, this.colors()));
     const remapped = palette.remap(model, set.parts);
     const credit = {
       name: file.name,
@@ -1448,11 +1463,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private importedPlaceable(
     id: string,
     name: string,
-    model: PlacementModel,
+    model: FileColoredModel,
     credit: ModelCredit,
   ): Placeable {
     const palette = this.requirePalette();
-    return modelPlaceable(
+    const placeable = modelPlaceable(
       id,
       name,
       name,
@@ -1463,11 +1478,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       null,
       this.variantOffsets.get(id) ?? NO_VARIANT_OFFSET,
     );
+    return withFileColorCodes(placeable, model);
   }
 
   private checkStuds(
     pending: Placeable,
-    model: PlacementModel,
+    model: FileColoredModel,
     result: ImportResult,
   ): CheckedStuds {
     const reports = {
@@ -1705,7 +1721,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return { kind: "refused", reason: reasonText(refusal) };
     }
     const placed = { ...result, sections: result.report.sections, bake };
-    const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
+    const model = inFileColors(
+      withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake),
+      fileColorCodes(result.fileColors, this.colors()),
+    );
     const set = await this.loader.loadPartSet(this.lod, result.partIds, result.compiled);
     for (const { partId, source: from } of result.compiled) this.compiledSources.set(partId, from);
     const palette = this.requirePalette();
@@ -1722,17 +1741,20 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       source: `${IMPORTED_SOURCE} ${source.name}`,
       sections: model.sections,
     };
-    const placeable = modelPlaceable(
-      ref,
-      label,
-      label,
-      remapped,
-      credit,
-      palette.parts,
-      this.colors(),
-      null,
-      NO_VARIANT_OFFSET,
-      spec.seat === "own" ? null : cut.frame,
+    const placeable = withFileColorCodes(
+      modelPlaceable(
+        ref,
+        label,
+        label,
+        remapped,
+        credit,
+        palette.parts,
+        this.colors(),
+        null,
+        NO_VARIANT_OFFSET,
+        spec.seat === "own" ? null : cut.frame,
+      ),
+      model,
     );
     if (model.vehicles.length > 0) {
       const identity = { name: source.name, label, sha256 };

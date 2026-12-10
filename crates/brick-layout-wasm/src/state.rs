@@ -721,6 +721,17 @@ impl State {
         written as i32
     }
 
+    pub fn snap_joins(&self, x: i32, z: i32, height: i32, heading: i32) -> i32 {
+        let Some(layout) = &self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(x);
+        position[COEFFICIENTS / 2] = i64::from(z);
+        let pose = Pose::new(position, i64::from(heading), i64::from(height));
+        layout.snap_joins(&pose) as i32
+    }
+
     pub fn candidates(&mut self) -> usize {
         self.candidates.as_mut_ptr() as usize
     }
