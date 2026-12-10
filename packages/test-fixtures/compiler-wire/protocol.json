@@ -192,6 +192,8 @@
     "bake request.request.recordedIdentification.model: string",
     "bake request.request.recordedIdentification.printed: array",
     "bake request.request.recordedIdentification.printed[]: string",
+    "bake request.request.recordedIdentification.undrawnSections: array",
+    "bake request.request.recordedIdentification.undrawnSections[]: string",
     "bake request.request.recordedIdentification: object",
     "bake request.request.seatOffset: array",
     "bake request.request.seatOffset[]: number",
@@ -842,6 +844,8 @@
     "readModel request.request.recordedIdentification.model: string",
     "readModel request.request.recordedIdentification.printed: array",
     "readModel request.request.recordedIdentification.printed[]: string",
+    "readModel request.request.recordedIdentification.undrawnSections: array",
+    "readModel request.request.recordedIdentification.undrawnSections[]: string",
     "readModel request.request.recordedIdentification: object",
     "readModel request.request: object",
     "readModel request.segments.source: array",
@@ -1187,5 +1191,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 14
+  "protocol": 15
 }

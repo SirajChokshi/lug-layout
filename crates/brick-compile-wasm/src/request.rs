@@ -133,6 +133,7 @@ pub struct RecordedIdentificationInput {
     pub identified: Vec<Option<RationalInput>>,
     #[serde(default)]
     pub carried: CarriedParts,
+    pub undrawn_sections: Vec<String>,
 }
 
 #[derive(Deserialize)]

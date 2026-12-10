@@ -2473,6 +2473,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-needs-complete.json` |
 | `packages/test-fixtures/compiler-wire/bake-needs-need.json` |
 | `packages/test-fixtures/compiler-wire/bake-piece-recorded.json` |
+| `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
 | `packages/test-fixtures/compiler-wire/bake-seated.json` |
 | `packages/test-fixtures/compiler-wire/bake-unenclosed.json` |
@@ -2492,6 +2493,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
 | `packages/test-fixtures/compiler-wire/read-model-loop.json` |
+| `packages/test-fixtures/compiler-wire/read-model-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |
 | `packages/test-fixtures/compiler-wire/read-model.json` |
 | `packages/test-fixtures/compiler-wire/read-studio-rejected.json` |
