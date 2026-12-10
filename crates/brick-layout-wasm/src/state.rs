@@ -1957,12 +1957,14 @@ pub(crate) mod tests {
             .all(|&count| count == proposed as u32));
     }
 
+    #[cfg(feature = "track")]
     fn stage_text(state: &mut State, text: &str) -> usize {
         state.text(text.len());
         state.text[..text.len()].copy_from_slice(text.as_bytes());
         text.len()
     }
 
+    #[cfg(feature = "track")]
     fn stage_connectors(state: &mut State, connectors: &[[i32; CONNECTOR_WORDS]]) -> usize {
         let words: Vec<u32> = connectors.iter().flatten().map(|&w| w as u32).collect();
         state.words(words.len());
@@ -1970,6 +1972,7 @@ pub(crate) mod tests {
         connectors.len()
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn places_holds_and_snaps_through_staged_words_and_writes_each_candidate_in_its_word_layout() {
         let mut state =
