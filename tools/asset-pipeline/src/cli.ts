@@ -1447,7 +1447,7 @@ async function bundleCommand(): Promise<void> {
     },
   ];
   const outputs = builds.map((build) => build.out);
-  if (await isBundleBuiltFrom(repoRoot, bundleRoot, outputs, buildKey)) {
+  if (await isBundleBuiltFrom(repoRoot, bundleRoot, BundleLod.options, outputs, buildKey)) {
     await reportReusedBundle(buildKey);
     return;
   }
@@ -1560,7 +1560,7 @@ async function bundleCommand(): Promise<void> {
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
   }
-  await recordBundleBuild(bundleRoot, buildKey);
+  await recordBundleBuild(bundleRoot, BundleLod.options, buildKey);
 }
 
 const STUD_AUDIT_LOD: BundleLod = "standard";
