@@ -160,7 +160,6 @@ function hover(
         turnSettled: true,
         trackEnds: 0,
         trackJoins: 0,
-        trackMiss: null,
         ...placement,
       },
     },

@@ -72,6 +72,10 @@ export interface AssistNeighbourhood {
   readonly plates: number;
 }
 
+export interface TrackMissed {
+  readonly trackMiss: Reason;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -93,7 +97,7 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
-  readonly trackMiss: Reason | null;
+  readonly trackMiss?: Reason;
 }
 
 export interface LeftJoinView {

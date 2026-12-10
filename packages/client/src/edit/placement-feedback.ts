@@ -410,7 +410,7 @@ function trackJoinsText(joins: number, ends: number): string {
 function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
   if (trackEnds === 0) return [];
   const joins = line("track", trackJoinsText(trackJoins, trackEnds));
-  return trackMiss === null ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
 }
 
 function jointsText(joints: number): string {

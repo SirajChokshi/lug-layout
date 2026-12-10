@@ -359,6 +359,7 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type TrackMissed,
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
@@ -3392,7 +3393,7 @@ interface HeldTrackMiss {
   z: number;
   yPlates: number;
   rot: number;
-  miss: Reason | null;
+  miss: TrackMissed | null;
 }
 
 @injectable()
@@ -9693,7 +9694,7 @@ export class Editor implements IEditor, IEditedWorld {
       : 0;
   }
 
-  private carriedTrackMiss(placeable: Placeable, pose: LatticePose): Reason | null {
+  private carriedTrackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null {
     const drawing = this.trackWorld.drawing();
     const carried = this.trackWorld.modelTrack(placeable);
     if (!drawing || !carried || carried.openEnds.length === 0) return null;
@@ -9726,8 +9727,8 @@ export class Editor implements IEditor, IEditedWorld {
     missed.z = pose.z;
     missed.yPlates = pose.yPlates;
     missed.rot = pose.rot;
-    missed.miss = miss;
-    return miss;
+    missed.miss = miss ? { trackMiss: miss } : null;
+    return missed.miss;
   }
 
   private trackPlacementReason(
