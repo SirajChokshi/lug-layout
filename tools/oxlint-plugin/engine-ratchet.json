@@ -271,11 +271,6 @@
       "packages/math/src/zeta16.ts#subtractZeta16",
       "packages/math/src/zeta16.ts#zeta16"
     ],
-    "packages/client/src/edit/held-end-joins.ts": [
-      "packages/math/src/pose16.ts#attachPose16",
-      "packages/math/src/pose16.ts#isLatticePose16",
-      "packages/math/src/zeta16.ts#ZETA16_COEFFICIENT_COUNT"
-    ],
     "packages/client/src/edit/held-plan-check.ts": [
       "packages/client/src/connect/model-track-ends.ts#onStudLattice",
       "packages/domain/src/plan/plan-rules.ts#BOX_STRIDE",

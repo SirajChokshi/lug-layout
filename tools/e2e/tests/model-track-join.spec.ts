@@ -35,6 +35,15 @@ const WIDE_HALT = userFile("my-wide-halt.ldr", [
   ]),
 ]);
 
+const DOUBLED_RUN = userFile("my-doubled-run.ldr", [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 640 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+]);
+const DOUBLED_SITE: LatticePoint = { x: 960, z: -1200 };
+const WEST_HEADING = 8;
+
 const RAISED_HALT = userFile("my-raised-halt.ldr", [
   ...[-300, -100, 100, 300].map((x) => `1 4 ${x} 0 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
   "1 72 -160 -8 0 1 0 0 0 1 0 0 0 1 53401.dat",
@@ -70,6 +79,16 @@ async function hoverPose(
     rot: placement.pose.rot,
     joints: placement.joints,
   };
+}
+
+async function heldTrackJoins(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{ readonly at: LatticePoint | null; readonly joins: string | null }> {
+  const pose = await hoverPose(editor, item, at);
+  const joins = /track joins at (\d+ of \d+) ends/u.exec(await editor.toolHud())?.[1] ?? null;
+  return { at: pose && { x: pose.x, z: pose.z }, joins };
 }
 
 function nearestStudPoint({ x, z }: LatticePoint): LatticePoint {
@@ -205,4 +224,36 @@ test("a user's raised halt held two studs off and refused where it would cross t
   expect(await editor.toolHint()).toMatch(
     /Placing my-raised-halt\.ldr.*Crosses the Train Track 6 Studs Wide Straight laid there/u,
   );
+});
+
+test("a user's wide halt held two studs short of a drawn run's open end is drawn onto the join and joins 1 of its 2 ends, and held two studs short of the doubled end of a user's run whose first straight is doubled it stays where it's held and joins neither", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(WIDE_TRACK);
+  await editor.dragTrack({ x: RUN_WEST, z: RUN_Z }, { x: RUN_EAST, z: RUN_Z });
+  await editor.escape();
+  await editor.escape();
+  const doubled = await imported(editor, "my-doubled-run.ldr", DOUBLED_RUN);
+  await editor.placeAt(doubled, DOUBLED_SITE);
+  await editor.escape();
+  const halt = await imported(editor, "my-wide-halt.ldr", WIDE_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(halt);
+  const [doubledEnd] = (await editor.trackEnds())
+    .filter((end) => end.zLdu === DOUBLED_SITE.z && end.heading === WEST_HEADING)
+    .toSorted((a, b) => a.xLdu - b.xLdu);
+  if (!doubledEnd) throw new Error("my-doubled-run.ldr has no open end facing west");
+  const runJoin = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+  const shortOfTheDoubledEnd = {
+    x: doubledEnd.xLdu - STRAIGHT_LDU - TWO_STUDS - shiftX,
+    z: doubledEnd.zLdu - shiftZ,
+  };
+
+  const byTheRun = await heldTrackJoins(editor, halt, { x: runJoin.x + TWO_STUDS, z: runJoin.z });
+  const byTheDoubledEnd = await heldTrackJoins(editor, halt, shortOfTheDoubledEnd);
+
+  expect({ byTheRun, byTheDoubledEnd }).toEqual({
+    byTheRun: { at: runJoin, joins: "1 of 2" },
+    byTheDoubledEnd: { at: shortOfTheDoubledEnd, joins: "0 of 2" },
+  });
 });
