@@ -10,6 +10,7 @@ import {
   CompilerError,
   type CompilerTrackGeometry,
   type CompilerWheelsetRides,
+  type FileColor,
   type StudioRead,
   type CompilerBaked,
   type CompilerBakePhases,
@@ -32,6 +33,7 @@ import {
 import type { BlueBrickRead, BlueBrickRelayed, BlueBrickRelayQuery } from "@brr/schema/bluebrick";
 import { CompilerReplies } from "@brr/schema/compiler-replies";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { ReasonError, type Reason } from "@brr/schema/outcome";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { CompilerReactor } from "./compiler-reactor.ts";
 
@@ -62,6 +64,7 @@ export interface ModelRead {
   readonly parts: ReadonlyArray<string>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly instancePart: Uint32Array;
   readonly instanceColor: Uint32Array;
   readonly instanceTransform: Float64Array;
@@ -166,6 +169,7 @@ export interface BakedModel {
   readonly phases: BakePhases;
   readonly lattice: PartModelLattice | null;
   readonly latticeIssue: string | null;
+  readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
@@ -272,7 +276,11 @@ function framed(reply: Uint8Array): Response {
 function answered(reply: Uint8Array): Response {
   const response = framed(reply);
   const error = decode(CompilerError, response.header);
-  if (error.ok) throw new Error(`brick-compile: ${error.value.message}`);
+  if (error.ok) {
+    const { message, reason } = error.value;
+    const text = `brick-compile: ${message}`;
+    throw reason === undefined ? new Error(text) : new ReasonError(reason, text);
+  }
   return response;
 }
 
@@ -380,6 +388,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             seatOffset: lattice.seatOffset ?? UNMOVED,
           },
     latticeIssue: header.latticeIssue ?? null,
+    latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
     keptAuthored: header.keptAuthored ?? null,
     studCover: {
@@ -398,6 +407,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
             restY: cells.bottomY,
             footprint: new Uint32Array(bytesOf(body, blobs, BLOB.footprint)),
             flat: new Uint32Array(bytesOf(body, blobs, BLOB.flat)),
+            unenclosed: new Uint32Array(bytesOf(body, blobs, BLOB.unenclosed)),
             columnBottom: new Int16Array(bytesOf(body, blobs, BLOB.columnBottom)),
             columnTop: new Int16Array(bytesOf(body, blobs, BLOB.columnTop)),
             footing: {
@@ -542,6 +552,7 @@ export class BrickCompiler {
       parts: read.parts,
       inlineParts: read.inlineParts,
       looseGeometry: read.looseGeometry,
+      fileColors: read.fileColors,
       instancePart: new Uint32Array(bytesOf(body, read.blobs, BLOB.instancePart)),
       instanceColor: new Uint32Array(bytesOf(body, read.blobs, BLOB.instanceColor)),
       instanceTransform: new Float64Array(bytesOf(body, read.blobs, BLOB.instanceTransform)),

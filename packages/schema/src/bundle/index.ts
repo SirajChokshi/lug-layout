@@ -12,8 +12,10 @@ import {
 import * as v from "valibot";
 import { BlueBrickRelayQuery } from "../bluebrick/index.ts";
 import { COMPILER_WIRE } from "../compiler-wire/index.ts";
+import { NO_REMEDIES, Reason, Remedy, Subject } from "../outcome/index.ts";
 import { NO_ELEMENT_FAMILY } from "./element-existence.ts";
 import { LevelCrossingFacts, PlanOutline, PlanRing } from "./level-crossing.ts";
+import * as vehicleSchema from "./vehicle.generated.ts";
 
 const MATRIX_FLOATS = 12;
 const STUD_PHASES = 20;
@@ -552,6 +554,7 @@ export const ModelFileCells = v.pipe(
     bottomY: Finite,
     footprint: v.array(Count),
     flat: v.array(Count),
+    unenclosed: v.optional(v.array(Count), []),
     columnBottom: v.array(ColumnPlates),
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
@@ -560,6 +563,10 @@ export const ModelFileCells = v.pipe(
   v.check(
     ({ size, footprint, flat }) => [...footprint, ...flat].every((cell) => cell < cellCount(size)),
     "a footprint cell lies outside the cell grid",
+  ),
+  v.check(
+    ({ footprint, unenclosed }) => unenclosed.every((cell) => footprint.includes(cell)),
+    "an unenclosed cell is not a footprint cell",
   ),
   v.check(
     ({ size, columnBottom, columnTop }) =>
@@ -1234,13 +1241,34 @@ export const StudioArchive = v.strictObject({
 });
 export type StudioArchive = v.InferOutput<typeof StudioArchive>;
 
-const StudioRejectionKind = v.picklist(["notZip", "encrypted", "noModel"]);
+const StudioRejectionKind = v.picklist([
+  "empty",
+  "incomplete",
+  "ldrawText",
+  "notZip",
+  "encrypted",
+  "noModel",
+]);
 type StudioRejectionKind = v.InferOutput<typeof StudioRejectionKind>;
+
+const CompilerRemedy = v.strictObject({
+  ...v.omit(Remedy, ["turn", "subjects"]).entries,
+  subjects: v.strictTuple([]),
+});
+
+const CompilerSubject = v.omit(Subject, ["at"]);
+
+const CompilerReason = v.strictObject({
+  ...v.omit(Reason, ["at", "detail", "remedies", "subjects"]).entries,
+  subjects: v.array(CompilerSubject),
+  remedies: v.exactOptional(v.pipe(v.array(CompilerRemedy), v.minLength(1, NO_REMEDIES))),
+});
 
 export const StudioRejection = v.strictObject({
   status: v.literal("rejected"),
   kind: StudioRejectionKind,
   message: v.string(),
+  reason: CompilerReason,
 });
 export type StudioRejection = v.InferOutput<typeof StudioRejection>;
 
@@ -1749,89 +1777,45 @@ export const OmrSetsFile = v.pipe(
 );
 export type OmrSetsFile = v.InferOutput<typeof OmrSetsFile>;
 
-const vehicleGuideEntries = { bogie: v.nullable(Count), at: Vec3, articulated: v.boolean() };
-export const VehicleGuide = v.object(vehicleGuideEntries);
-export type VehicleGuide = v.InferOutput<typeof VehicleGuide>;
-const CompilerGuide = v.strictObject(vehicleGuideEntries);
+function withVehicleInvariants<
+  const TVehicle extends typeof vehicleSchema.ModelVehicle | typeof vehicleSchema.CompilerVehicle,
+>(shape: TVehicle) {
+  return v.pipe(
+    shape,
+    v.check(
+      ({ ends: [front, rear] }) => rear < front,
+      "a vehicle's front end must lie ahead of its rear end",
+    ),
+    v.check(
+      ({ bogies, frontCoupler, rearCoupler }) =>
+        [frontCoupler, rearCoupler].every(
+          (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
+        ),
+      "a coupler names a bogie the vehicle does not have",
+    ),
+    v.check(
+      ({ bogies, guides }) =>
+        guides.every(
+          (guide) =>
+            (guide.bogie === null || guide.bogie < bogies.length) &&
+            (!guide.articulated || guide.bogie !== null),
+        ),
+      "a guide names a bogie the vehicle does not have, or is articulated without one",
+    ),
+    v.check(
+      ({ guides, frontCoupler, rearCoupler }) =>
+        !(guides[0].articulated && frontCoupler !== null) &&
+        !(guides[1].articulated && rearCoupler !== null),
+      "an articulated end also has a coupler",
+    ),
+  );
+}
 
-const vehicleCouplerEntries = {
-  instance: Count,
-  face: Vec3,
-  bogie: v.nullable(Count),
-  obsoleteSources: v.array(v.string()),
-};
-export const VehicleCoupler = v.object(vehicleCouplerEntries);
-export type VehicleCoupler = v.InferOutput<typeof VehicleCoupler>;
-const CompilerCoupler = v.strictObject(vehicleCouplerEntries);
-
-const VehicleBogie = v.object({
-  instances: v.array(Count),
-  pivot: Vec3,
-  axles: v.array(Vec3),
-});
-type VehicleBogie = v.InferOutput<typeof VehicleBogie>;
-
-const vehicleWheelsetEntries = { instance: Count, centre: Vec3 };
-const VehicleWheelset = v.object(vehicleWheelsetEntries);
-type VehicleWheelset = v.InferOutput<typeof VehicleWheelset>;
-const CompilerWheelset = v.strictObject(vehicleWheelsetEntries);
-
-const vehicleRailContactEntries = {
-  railPart: v.string(),
-  railTopY: Finite,
-  spreadLdu: Finite,
-};
-const VehicleRailContact = v.object(vehicleRailContactEntries);
-type VehicleRailContact = v.InferOutput<typeof VehicleRailContact>;
-const CompilerRailContact = v.strictObject(vehicleRailContactEntries);
-
-const VehicleEnds = v.pipe(
-  v.tuple([Finite, Finite]),
-  v.check(([front, rear]) => rear < front, "a vehicle's front end must lie ahead of its rear end"),
-);
-type VehicleEnds = v.InferOutput<typeof VehicleEnds>;
-
-export const ModelVehicle = v.pipe(
-  v.object({
-    origin: v.tuple([Finite, Finite]),
-    yaw: Finite,
-    guides: v.tuple([VehicleGuide, VehicleGuide]),
-    body: v.array(Count),
-    bogies: v.array(VehicleBogie),
-    fixedAxles: v.array(Vec3),
-    wheelsets: v.array(VehicleWheelset),
-    frontCoupler: v.nullable(VehicleCoupler),
-    rearCoupler: v.nullable(VehicleCoupler),
-    railContacts: v.array(VehicleRailContact),
-    ends: v.exactOptional(VehicleEnds),
-  }),
-  v.check(
-    ({ bogies, frontCoupler, rearCoupler }) =>
-      [frontCoupler, rearCoupler].every(
-        (coupler) => coupler === null || coupler.bogie === null || coupler.bogie < bogies.length,
-      ),
-    "a coupler names a bogie the vehicle does not have",
-  ),
-  v.check(
-    ({ bogies, guides }) =>
-      guides.every(
-        (guide) =>
-          (guide.bogie === null || guide.bogie < bogies.length) &&
-          (!guide.articulated || guide.bogie !== null),
-      ),
-    "a guide names a bogie the vehicle does not have, or is articulated without one",
-  ),
-  v.check(
-    ({ guides, frontCoupler, rearCoupler }) =>
-      !(guides[0].articulated && frontCoupler !== null) &&
-      !(guides[1].articulated && rearCoupler !== null),
-    "an articulated end also has a coupler",
-  ),
-);
+export type { ModelCoupler, ModelGuide } from "./vehicle.generated.ts";
+export const ModelVehicle = withVehicleInvariants(vehicleSchema.ModelVehicle);
 export type ModelVehicle = v.InferOutput<typeof ModelVehicle>;
 
 const ByteRange = v.pipe(v.tuple([Count, Count]), v.readonly());
-const IndexRange = v.tuple([Count, Count]);
 
 const StringList = v.pipe(v.array(v.string()), v.readonly());
 
@@ -2212,6 +2196,25 @@ export type CompilerEnvelope = v.InferOutput<typeof CompilerEnvelope>;
 export const CompilerBlobs = v.record(v.string(), ByteRange);
 export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
+const HexRgb = v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u));
+
+export const FileColor = v.pipe(
+  v.strictObject({
+    section: v.string(),
+    name: v.string(),
+    code: Count,
+    value: HexRgb,
+    alpha: v.pipe(Count, v.maxValue(255)),
+    edge: v.nullable(HexRgb),
+    drawnAs: Count,
+    instances: Count,
+  }),
+  v.description(
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one is drawn as the direct colour of its VALUE. A translucent one is drawn under a code of the model's own in the translucent file colour range, never under its own code, which LDConfig may define as another colour; its VALUE, ALPHA and `edge` (the file's EDGE when it's given as #RRGGBB, else null) say how. That code means this colour only within this model",
+  ),
+);
+export type FileColor = v.InferOutput<typeof FileColor>;
+
 export const CompilerModelRead = v.strictObject({
   status: v.literal("read"),
   sections: v.array(CompilerSection),
@@ -2221,6 +2224,7 @@ export const CompilerModelRead = v.strictObject({
   looseGeometry: v.array(
     v.strictObject({ section: v.string(), triangles: Count, quads: Count, occurrences: Count }),
   ),
+  fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
   lsynth: v.array(v.strictObject({ label: v.string(), color: Count })),
   authoredIdentification: v.optional(CompilerAuthoredIdentification),
@@ -2305,19 +2309,7 @@ export const CompilerCompile = v.strictObject({
 });
 export type CompilerCompile = v.InferOutput<typeof CompilerCompile>;
 
-export const CompilerVehicle = v.strictObject({
-  origin: v.tuple([Finite, Finite]),
-  yaw: Finite,
-  guides: v.tuple([CompilerGuide, CompilerGuide]),
-  body: IndexRange,
-  bogies: v.array(v.strictObject({ instances: IndexRange, pivot: Vec3, axles: v.array(Vec3) })),
-  fixedAxles: v.array(Vec3),
-  wheelsets: v.array(CompilerWheelset),
-  frontCoupler: v.nullable(CompilerCoupler),
-  rearCoupler: v.nullable(CompilerCoupler),
-  railContacts: v.array(CompilerRailContact),
-  ends: VehicleEnds,
-});
+export const CompilerVehicle = withVehicleInvariants(vehicleSchema.CompilerVehicle);
 export type CompilerVehicle = v.InferOutput<typeof CompilerVehicle>;
 
 const Duration = v.pipe(Finite, v.minValue(0));
@@ -2351,6 +2343,7 @@ export const CompilerBaked = v.strictObject({
   resumedParts: Count,
   lattice: v.nullable(CompilerLattice),
   latticeIssue: v.exactOptional(v.string()),
+  latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
   cover: v.strictObject({
     studs: Count,
@@ -2383,7 +2376,11 @@ export const CompilerBake = v.variant("status", [
 ]);
 export type CompilerBake = v.InferOutput<typeof CompilerBake>;
 
-export const CompilerError = v.strictObject({ status: v.literal("error"), message: v.string() });
+export const CompilerError = v.strictObject({
+  status: v.literal("error"),
+  message: v.string(),
+  reason: v.exactOptional(CompilerReason),
+});
 
 export const CompilerTrackGeometry = v.variant("status", [
   v.strictObject({

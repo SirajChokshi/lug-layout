@@ -113,7 +113,6 @@ function holdAlt(text: string, held: boolean): ToolHint {
 }
 
 const MODE_NAMES = { assist: "Magnetic", precise: "Precise" } as const;
-const TRACK_SNAPPING_OFF = "Track snapping is off: the layout engine didn't load";
 
 function counted(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -707,23 +706,17 @@ function heldFitText(held: TrackPieceView): string | null {
   return held.snapped ? "attaches exactly" : null;
 }
 
-function snappingOff(snapshot: EditorSnapshot): boolean {
-  return snapshot.engine.layout.state === "failed";
-}
-
-function heldPieceView(track: TrackView, unsnapped: boolean): HintView | null {
+function heldPieceView(track: TrackView): HintView | null {
   const held = track.held;
   if (!held) return null;
   const blocked = held.onLaid ? null : held.blocked;
   const fit = held.onLaid ? LAID_HERE : heldFitText(held);
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const notes = [unsnapped ? TRACK_SNAPPING_OFF : null, fit, outOfStep, held.otherBrush].filter(
-    (note) => note !== null,
-  );
+  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
   const shown = withHangs(
     withTableFit(
       {
-        tone: blocked ? "warn" : outOfStep !== null || unsnapped ? "caution" : "place",
+        tone: blocked ? "warn" : outOfStep !== null ? "caution" : "place",
         title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
         detail: notes.length > 0 ? notes.join("; ") : null,
       },
@@ -1026,14 +1019,11 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   const byPointer = snapshot.keyboardCursor === null;
   const said = byPointer ? [] : lines.filter(shownInDetail).map(lineText);
   const turn = lines.find((placementLine) => !unturned(placementLine));
-  const unsnapped = snappingOff(snapshot) && (snapshot.hover?.placement?.trackEnds ?? 0) > 0;
-  const tone = hintTone(feedback?.tone, unsnapped ? "caution" : "place");
+  const tone = hintTone(feedback?.tone, "place");
   return {
     tone,
     title,
-    detail: [MODE_NAMES[mode], degrees, ...(unsnapped ? [TRACK_SNAPPING_OFF] : []), ...said].join(
-      " · ",
-    ),
+    detail: [MODE_NAMES[mode], degrees, ...said].join(" · "),
     hints,
     busy: pending,
     waiting: byPointer ? null : (lines.find(showsLate)?.text ?? null),
@@ -1049,16 +1039,40 @@ function placeView(snapshot: EditorSnapshot, name: string): HintView {
   };
 }
 
+function stillWaitingFor(snapshot: EditorSnapshot): string | null {
+  const notice = snapshot.startNotice;
+  switch (notice) {
+    case "waiting":
+      return "Still waiting for the part library…";
+    case "engine-waiting":
+      return "Still waiting for the layout engine…";
+    case "unreachable":
+    case "engine":
+    case null:
+      return null;
+    default: {
+      const unhandled: never = notice;
+      throw new Error(`unhandled start notice ${String(unhandled)}`);
+    }
+  }
+}
+
 function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
   if (snapshot.status === "loading") {
-    const waiting =
-      snapshot.startNotice === "waiting" ? "Still waiting for the part library…" : null;
-    return { tone: "idle", title: "Loading…", detail: waiting, hints: [] };
+    return { tone: "idle", title: "Loading…", detail: stillWaitingFor(snapshot), hints: [] };
   }
   if (snapshot.status === "error" && snapshot.startNotice === "unreachable") {
     return {
       tone: "warn",
       title: "Can't reach the part library. Check your connection.",
+      detail: null,
+      hints: [],
+    };
+  }
+  if (snapshot.status === "error" && snapshot.startNotice === "engine") {
+    return {
+      tone: "warn",
+      title: "The layout engine didn't load. Reload the page to try again.",
       detail: null,
       hints: [],
     };
@@ -1120,7 +1134,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           hints: [key("select-tool", "stop drawing")],
         };
       }
-      const holding = track ? heldPieceView(track, snappingOff(snapshot)) : null;
+      const holding = track ? heldPieceView(track) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track, track.smart);

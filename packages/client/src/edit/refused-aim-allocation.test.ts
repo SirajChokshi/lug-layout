@@ -49,7 +49,7 @@ function sweepsOf(editor: Editor, windows: ReadonlyArray<CursorPick>) {
     return studTops.lowestPlates(
       search["held"](volumes, window).posed,
       search["heldParts"],
-      search["exempt"],
+      search["bystands"],
       search["placedConnectors"],
     );
   };

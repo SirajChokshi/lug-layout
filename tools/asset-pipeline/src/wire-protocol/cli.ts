@@ -21,7 +21,7 @@ function atCommit(commit: string): ReadWireFile {
   return (path) => {
     const spec = `${commit}:${path}`;
     if (spawnSync("git", ["cat-file", "-e", spec], { cwd: repoRoot }).status !== 0) return null;
-    return execFileSync("git", ["show", spec], {
+    return execFileSync("git", ["show", "--no-textconv", spec], {
       cwd: repoRoot,
       encoding: "utf8",
       maxBuffer: SHOW_BUFFER_BYTES,

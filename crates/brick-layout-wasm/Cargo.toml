@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 path = "src/lib.rs"
 
 [dependencies]
+brick-connect.workspace = true
 brick-layout.workspace = true
 brick-math.workspace = true
 brick-rolling.workspace = true
@@ -17,6 +18,7 @@ lug-engine.workspace = true
 
 [dev-dependencies]
 brick-plugin.workspace = true
+serde_json.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

@@ -36,7 +36,7 @@ import {
   type CustomCycle,
   type CustomSource,
 } from "./custom-parts.ts";
-import { isDirectColor } from "@brr/catalog/colors";
+import { isDirectColor, isTranslucentFileColor, MAIN_COLOR } from "@brr/catalog/colors";
 import { parseGlb } from "@brr/catalog/glb";
 import {
   CONNECTIVITY_LICENSE,
@@ -44,6 +44,7 @@ import {
   CONNECTOR_STATUS,
   submodelTreeFits,
   type CompilerVehicles,
+  type FileColor,
   type InferredConnectorRecords,
   type KeptAuthored,
   type LibraryBakePart,
@@ -55,6 +56,7 @@ import {
 } from "@brr/schema/bundle";
 import type { PieceSeat } from "@brr/schema/world";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
+import { CORE_REASON, reasonFor, type Reason } from "@brr/schema/outcome";
 import type { IPartRecords } from "./library-bake-store.ts";
 import type { LdrawMirror, MirrorSource, MirrorStats, Probe } from "./ldraw-mirror.ts";
 import type { BakeCache, CachedBake } from "./bake-cache.ts";
@@ -198,6 +200,11 @@ export interface ColorIssue {
   readonly instances: number;
 }
 
+export interface MainColorPart {
+  readonly part: string;
+  readonly instances: number;
+}
+
 export interface ImportTimings {
   readonly readMs: number;
   readonly resolveMs: number;
@@ -223,13 +230,15 @@ export interface ImportReport {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly inlineParts: ReadonlyArray<InlinePart>;
   readonly looseGeometry: ReadonlyArray<LooseGeometry>;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly unknownColors: ReadonlyArray<ColorIssue>;
   readonly directColors: ReadonlyArray<number>;
+  readonly mainColorParts: ReadonlyArray<MainColorPart>;
   readonly compileRounds: number;
   readonly withoutConnectorRecords: ReadonlyArray<string>;
   readonly refusedConnectorRecords: ReadonlyArray<RefusedConnectorRecord>;
   readonly bakeRounds: number;
-  readonly bakeIssue: string | null;
+  readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
@@ -297,6 +306,7 @@ export interface ImportResult {
   readonly partIndex: Uint32Array;
   readonly instanceReference: Uint32Array;
   readonly ldrawColor: Uint32Array;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
   readonly submodels: ImportedSubmodels;
@@ -413,6 +423,7 @@ function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
     latticeIssue: baked.latticeIssue,
+    latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
     cells: baked.cells,
     vehicles: baked.vehicles,
@@ -574,7 +585,7 @@ function narrowed<T extends InstanceArrays>(result: T, piece: Uint8Array | null)
 
 interface BakeRounds {
   readonly bake: ModelBake | null;
-  readonly issue: string | null;
+  readonly issue: Reason | null;
   readonly rounds: number;
   readonly helpersFailed: number;
   readonly shards: number;
@@ -1209,7 +1220,7 @@ export class ModelImportEngine {
     if (!drawn.mask.includes(1)) {
       return {
         bake: null,
-        issue: "nothing in the file is drawn",
+        issue: reasonFor(CORE_REASON.nothingDrawn),
         rounds: 0,
         helpersFailed: 0,
         shards: 0,
@@ -1321,7 +1332,11 @@ export class ModelImportEngine {
           case "failed":
             return {
               bake: null,
-              issue: withoutReservedPaths(outcome.message),
+              issue: {
+                code: CORE_REASON.bakeFailed,
+                subjects: [],
+                detail: withoutReservedPaths(outcome.message),
+              },
               rounds,
               helpersFailed,
               shards: shards.length,
@@ -1727,8 +1742,12 @@ function assemble(
   custom: CustomPass,
 ): Assembled {
   const ldconfig = new Set(job.ldconfigCodes);
+  const translucentFileColors = new Set(
+    read.fileColors.map((fileColor) => fileColor.drawnAs).filter(isTranslucentFileColor),
+  );
   const unknownColors = new Map<number, number>();
   const directColors = new Set<number>();
+  const mainColorParts = new Map<string, number>();
   const localIndex = new Map<string, number>();
   const partIds: string[] = [];
   const part = read.instancePart;
@@ -1751,7 +1770,7 @@ function assemble(
     if (!resolved || !isDrawable(resolved)) continue;
     if (isDirectColor(code)) {
       directColors.add(code);
-    } else if (!ldconfig.has(code)) {
+    } else if (!translucentFileColors.has(code) && !ldconfig.has(code)) {
       unknownColors.set(code, (unknownColors.get(code) ?? 0) + 1);
       continue;
     }
@@ -1760,6 +1779,10 @@ function assemble(
       local = partIds.length;
       localIndex.set(resolved.partId, local);
       partIds.push(resolved.partId);
+    }
+    if (code === MAIN_COLOR) {
+      const reference = read.parts[source] ?? resolved.partId;
+      mainColorParts.set(reference, (mainColorParts.get(reference) ?? 0) + 1);
     }
     partIndex[drawn] = local;
     instanceReference[drawn] = source;
@@ -1814,8 +1837,13 @@ function assemble(
         parts,
         inlineParts: read.inlineParts,
         looseGeometry: read.looseGeometry,
+        fileColors: read.fileColors,
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
+        mainColorParts: [...mainColorParts].map(([reference, instances]) => ({
+          part: reference,
+          instances,
+        })),
         compileRounds: outcomes.rounds + custom.rounds,
       },
       partIds,
@@ -1823,6 +1851,7 @@ function assemble(
       partIndex: partIndex.slice(0, drawn),
       instanceReference: instanceReference.slice(0, drawn),
       ldrawColor: ldrawColor.slice(0, drawn),
+      fileColors: read.fileColors,
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
       submodels,

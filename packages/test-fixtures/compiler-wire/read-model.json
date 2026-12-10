@@ -2,8 +2,8 @@
   "reply": {
     "authoredIdentification": {
       "carried": {"onto":[1],"part":[2],"via":[2]},
-      "excludedRotated": {"line":[2],"lineKind":["instance"]},
-      "excludedTrack": {"line":[3],"lineKind":["instance"]},
+      "excludedRotated": {"line":[3],"lineKind":["instance"]},
+      "excludedTrack": {"line":[4],"lineKind":["instance"]},
       "rows": {
         "axis": [2],
         "grid": ["whole"],
@@ -16,16 +16,28 @@
       "ruleVersion": 6
     },
     "blobs": {
-      "instanceColor": [20,20],
-      "instanceLsynth": [640,20],
-      "instancePart": [0,20],
-      "instanceSubmodel": [520,20],
-      "instanceTransform": [40,480],
-      "submodelMatrix": [544,96],
-      "submodelParent": [540,4]
+      "instanceColor": [24,24],
+      "instanceLsynth": [748,24],
+      "instancePart": [0,24],
+      "instanceSubmodel": [624,24],
+      "instanceTransform": [48,576],
+      "submodelMatrix": [652,96],
+      "submodelParent": [648,4]
     },
+    "fileColors": [
+      {
+        "alpha": 255,
+        "code": 500,
+        "drawnAs": 35692704,
+        "edge": "#333333",
+        "instances": 1,
+        "name": "Corpus_Teal",
+        "section": "corpus.mpd",
+        "value": "#20A0A0"
+      }
+    ],
     "inlineParts": [{"inline":"3024.dat","official":"3024.dat"}],
-    "instances": 5,
+    "instances": 6,
     "looseGeometry": [{"occurrences":1,"quads":0,"section":"corpus.mpd","triangles":1}],
     "lsynth": [{"color":0,"label":"HOSE_FLEXIBLE_8.5L"}],
     "parts": ["3001.dat","3024.dat","74746.dat"],
@@ -55,6 +67,6 @@
       "omrAuthoringIdentification": true,
       "op": "readModel"
     },
-    "segments": {"source":[0,628]}
+    "segments": {"source":[0,727]}
   }
 }

@@ -1,5 +1,5 @@
 import type { PartModel, PartVehicle } from "@brr/catalog";
-import type { VehicleCoupler, VehicleGuide } from "@brr/schema/bundle";
+import type { ModelCoupler, ModelGuide } from "@brr/schema/bundle";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import type { CouplerGeometry, CouplerMount, GuideGeometry, VehicleGeometry } from "@brr/domain";
 import type { VehicleSpec } from "@brr/sim";
@@ -40,7 +40,7 @@ function along(orientation: Orientation, x: number): number {
   return orientation.sign * x;
 }
 
-function couplerAt(orientation: Orientation, end: "front" | "rear"): VehicleCoupler | null {
+function couplerAt(orientation: Orientation, end: "front" | "rear"): ModelCoupler | null {
   const { vehicle, sign } = orientation;
   const leading = sign > 0 ? vehicle.frontCoupler : vehicle.rearCoupler;
   const trailing = sign > 0 ? vehicle.rearCoupler : vehicle.frontCoupler;
@@ -49,9 +49,6 @@ function couplerAt(orientation: Orientation, end: "front" | "rear"): VehicleCoup
 
 function endAt(orientation: Orientation, end: "front" | "rear"): number {
   const { vehicle, sign } = orientation;
-  if (!vehicle.ends) {
-    throw new Error(`the vehicle has no ${end} coupler, so it cannot join a train`);
-  }
   const [front, rear] = vehicle.ends;
   const leading = sign > 0 ? front : rear;
   const trailing = sign > 0 ? rear : front;
@@ -65,7 +62,7 @@ function couplersOf(orientation: Orientation): VehicleCouplers {
   };
 }
 
-function guideAt(orientation: Orientation, end: "front" | "rear"): VehicleGuide {
+function guideAt(orientation: Orientation, end: "front" | "rear"): ModelGuide {
   const [front, rear] = orientation.vehicle.guides;
   return (end === "front") === orientation.sign > 0 ? front : rear;
 }

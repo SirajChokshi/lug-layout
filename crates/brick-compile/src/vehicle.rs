@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 use num_bigint::BigInt;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::compile::{standard_rolling, stud_roundness, CompileError};
@@ -164,20 +164,26 @@ impl RailHeadBand {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bogie {
-    pub instances: Vec<usize>,
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Bogie<Instances = Vec<usize>> {
+    pub instances: Instances,
     pub pivot: Vec3,
     pub axles: Vec<Vec3>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Wheelset {
     pub instance: usize,
     pub centre: Vec3,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Coupler {
     pub instance: usize,
     pub face: Vec3,
@@ -185,33 +191,71 @@ pub struct Coupler {
     pub obsolete_sources: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct RailContact {
     pub rail_part: String,
     pub rail_top_y: f64,
+    #[serde(rename = "spreadLdu")]
     pub spread: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub struct Guide {
     pub bogie: Option<usize>,
     pub at: Vec3,
     pub articulated: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Vehicle {
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct Vehicle<Instances = Vec<usize>> {
     pub origin: [f64; 2],
     pub yaw: f64,
-    pub body: Vec<usize>,
-    pub bogies: Vec<Bogie>,
+    pub guides: [Guide; 2],
+    pub body: Instances,
+    pub bogies: Vec<Bogie<Instances>>,
     pub fixed_axles: Vec<Vec3>,
     pub wheelsets: Vec<Wheelset>,
-    pub guides: [Guide; 2],
     pub front_coupler: Option<Coupler>,
     pub rear_coupler: Option<Coupler>,
     pub rail_contacts: Vec<RailContact>,
     pub ends: [f64; 2],
+}
+
+impl Vehicle {
+    pub fn with_instances<Instances>(
+        &self,
+        body: Instances,
+        bogie_instances: impl IntoIterator<Item = Instances>,
+    ) -> Vehicle<Instances> {
+        Vehicle {
+            origin: self.origin,
+            yaw: self.yaw,
+            guides: self.guides.clone(),
+            body,
+            bogies: self
+                .bogies
+                .iter()
+                .zip(bogie_instances)
+                .map(|(bogie, instances)| Bogie {
+                    instances,
+                    pivot: bogie.pivot,
+                    axles: bogie.axles.clone(),
+                })
+                .collect(),
+            fixed_axles: self.fixed_axles.clone(),
+            wheelsets: self.wheelsets.clone(),
+            front_coupler: self.front_coupler.clone(),
+            rear_coupler: self.rear_coupler.clone(),
+            rail_contacts: self.rail_contacts.clone(),
+            ends: self.ends,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

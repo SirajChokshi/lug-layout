@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 brick-ldraw.workspace = true
+brick-outcome.workspace = true
+brick-plugin.workspace = true
 miniz_oxide.workspace = true
 serde_json.workspace = true
 

@@ -4,17 +4,16 @@ use std::path::{Path, PathBuf};
 
 use brick_compile_cli::layout_inputs;
 use brick_connect::{
-    engaged_offset, FacePose, FaceSection, Gender as SnapGender, MatingFace, PosedFace, SnapShape,
+    engaged_offset, FacePose, Gender as SnapGender, MatingFace, PosedFace, SnapShape,
 };
 use brick_layout::bridge::Unchecked;
-use brick_layout::connector_words::CONNECTOR_WORDS_FORMAT;
 use brick_layout::{
     Axis, Bridge, Collide, Completion, ConnectorId, Gender, Held, HeldView, LatticePose,
-    LayoutPlugin, LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, Region,
-    Shape, World, WorldView,
+    LayoutPlugin, LayoutPlugins, PartKey, PlacedFace, PlacementId, Probes, Proposals, RecordFace,
+    Region, World, WorldView,
 };
 use brick_math::units::NEAR_MARGIN_SIXTEENTHS;
-use brick_pins::Pins;
+use brick_pins::{Pins, FORMAT};
 use brick_plugin::Registry;
 
 fn root() -> PathBuf {
@@ -43,22 +42,8 @@ pub fn model_faces(source: &str, parts: &BTreeMap<String, Vec<MatingFace>>) -> V
     layout_inputs::model_faces(source, parts).expect("the model's faces place exactly")
 }
 
-pub fn connector_words(faces: &[MatingFace]) -> Vec<u32> {
-    layout_inputs::record_words(faces)
-}
-
-fn snap_shape(shape: &Shape) -> SnapShape {
-    let sections: Vec<FaceSection> = shape
-        .sections
-        .iter()
-        .map(|section| FaceSection {
-            code: section.code,
-            size: section.size,
-            length: section.length,
-        })
-        .collect();
-    SnapShape::new(shape.caps, shape.slide, shape.group.as_deref(), &sections)
-        .expect("a loaded shape reads")
+pub fn record_faces(faces: &[MatingFace]) -> Vec<RecordFace> {
+    layout_inputs::record_faces(faces).expect("every face's shape reads")
 }
 
 fn snap_gender(gender: Gender) -> SnapGender {
@@ -80,7 +65,7 @@ pub struct Scene {
     pub world: World,
     pub pins: Pins,
     keys: BTreeMap<String, PartKey>,
-    words: BTreeMap<PartKey, Vec<u32>>,
+    faces: BTreeMap<PartKey, Vec<RecordFace>>,
 }
 
 impl Scene {
@@ -92,13 +77,13 @@ impl Scene {
         let key = *self
             .keys
             .entry(name.to_string())
-            .or_insert(PartKey(self.words.len() as u64 + 1));
-        let words = connector_words(faces);
+            .or_insert(PartKey(self.faces.len() as u64 + 1));
+        let record = record_faces(faces);
         self.world
-            .load_part(key, &words)
+            .load_part(key, &record)
             .expect("the world loads the part");
-        self.pins.load(key, &words).expect("pins loads the part");
-        self.words.insert(key, words);
+        self.pins.load(key, &record).expect("pins loads the part");
+        self.faces.insert(key, record);
         key
     }
 
@@ -242,9 +227,9 @@ impl Scene {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
         registry.add(Box::new(Pins::new())).expect("pins registers");
         let mut plugins = LayoutPlugins::new(registry.seal().expect("the registry seals"));
-        for (key, words) in &self.words {
+        for (key, record) in &self.faces {
             plugins
-                .load("pins", CONNECTOR_WORDS_FORMAT, *key, words)
+                .load("pins", FORMAT, *key, record)
                 .expect("pins admits its own format");
         }
         let mut out = Proposals::default();
@@ -296,13 +281,13 @@ impl Scene {
                     face.origin[2],
                 ));
                 let at = [x + origin[0], y + origin[1], z + origin[2]];
-                let shape = snap_shape(shapes.get(face.shape).expect("an interned shape"));
+                let shape = shapes.get(face.shape).expect("an interned shape").clone();
                 (face.gender, face_pose(axis, at), shape)
             })
             .collect();
         completion.joins.iter().all(|&(placement, connector)| {
             let hole = self.face_at(placement, connector, held);
-            let hole_shape = snap_shape(shapes.get(hole.shape).expect("an interned shape"));
+            let hole_shape = shapes.get(hole.shape).expect("an interned shape");
             pin.iter().any(|(gender, pose, shape)| {
                 engaged_offset(
                     PosedFace {
@@ -313,7 +298,7 @@ impl Scene {
                     PosedFace {
                         gender: SnapGender::Female,
                         pose: face_pose(hole.axis, hole.origin),
-                        shape: &hole_shape,
+                        shape: hole_shape,
                     },
                 )
                 .is_some()

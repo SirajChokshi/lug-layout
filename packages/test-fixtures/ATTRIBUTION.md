@@ -2381,6 +2381,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-luggage-yard.mpd` | `my-luggage-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958 and 4449 |
 | `packages/import/test-data/my-luggage-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-luggage-yard.mpd` | `luggage.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-railed-oval.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-metal-railed-oval.mpd` | `my-metal-straight.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `my-mixed-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `base.ldr` |  | (no !LICENSE line) |  |
 | `packages/import/test-data/my-mixed-yard.mpd` | `shed.ldr` |  | (no !LICENSE line) |  |
@@ -2389,6 +2391,7 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-old-minifig.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-pushed-together-train.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-pushed-together-train.mpd` | `my-coach.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-repeated-straight.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `my-seated-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt | 2026-12-03 [Brick Railroad tests] Synthetic: written for this repository from official LDraw parts 3958, 3001, 3003, 3005, 3031 and 3022 |
 | `packages/import/test-data/my-seated-yard.mpd` | `platform.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-seated-yard.mpd` | `hut.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
@@ -2473,6 +2476,7 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/bake-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/bake-seat-refused.json` |
 | `packages/test-fixtures/compiler-wire/bake-seated.json` |
+| `packages/test-fixtures/compiler-wire/bake-unenclosed.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicle-issue.json` |
 | `packages/test-fixtures/compiler-wire/bake-vehicles.json` |
 | `packages/test-fixtures/compiler-wire/bake-visibility-shard-seated.json` |
@@ -2486,7 +2490,9 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick.json` |
 | `packages/test-fixtures/compiler-wire/read-model-authored.json` |
+| `packages/test-fixtures/compiler-wire/read-model-damaged.json` |
 | `packages/test-fixtures/compiler-wire/read-model-error.json` |
+| `packages/test-fixtures/compiler-wire/read-model-loop.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded-undrawn.json` |
 | `packages/test-fixtures/compiler-wire/read-model-recorded.json` |
 | `packages/test-fixtures/compiler-wire/read-model.json` |
@@ -2499,6 +2505,23 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/track-geometry-need.json` |
 | `packages/test-fixtures/compiler-wire/track-geometry.json` |
 | `packages/test-fixtures/compiler-wire/wheelset-rides.json` |
+
+## Excuse cases
+
+`packages/test-fixtures/excuse-cases.json` is a golden record, replayed by `crates/brick-layout-wasm/src/excuse_cases.rs`. It was recorded once, while the TypeScript excuses still existed, and can't be written again. Each entry is one call the placement search's kernel driver made to the layout module, with the words it staged and the answer the TypeScript excuses gave. The staged words carry what the editor derived from its models at load: cell volumes, part boxes, Technic holes and shafts, stud solids and connector origins, modified from LDraw by measuring them, and the snap shapes their connectors mate by.
+
+When the layout module began building its own mate classes (#1571), the record's inputs were converted mechanically, not recorded again. Each of its 12 uploads of TypeScript class tables became a staging of the snap shapes those classes stand for into the module's shape mirror, and each body's connectors name their shape and gender instead of a class. The conversion was checked before it was committed: the staged shapes rebuild every uploaded table word for word, pair for pair and range for range, through the module's own mate classes, the module numbers every body connector with its recorded class, and every other call is unchanged. The TypeScript excuses' answers are untouched.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| LDCad Shadow Library, github.com/RolandMelkert/LDCadShadowLibrary at 9b1131fb1991f8c0bfc072325e4e12f6271aba35 | Roland Melkert and the LDCad Shadow Library contributors | CC BY-SA 4.0 |
+| Brick Railroad shadow patches, `tools/asset-pipeline/shadow-patches` | Brick Railroad | CC BY-SA 4.0 |
+| `packages/import/test-data/terrain-module.ldr` and the users' files and generated models the recording wrote | Brick Railroad | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/excuse-cases.json` |
 
 ## BlueBrick maps
 

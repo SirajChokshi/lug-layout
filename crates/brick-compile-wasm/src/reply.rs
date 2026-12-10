@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
 use brick_compile::inline::InlineComparison;
-use brick_compile::vehicle::{Coupler, Guide, Vehicle};
+use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
 use brick_ldraw::flatten::FlattenError;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
-use brick_ldraw::model::{AuthoredColumns, RationalText};
+use brick_ldraw::model::{AuthoredColumns, FileColour, RationalText};
 use brick_math::affine::Vec3;
+use brick_outcome::Reason;
 use brick_solid::cover::{CellsCause, ModelCover};
 use brick_solid::lattice::ModelLattice;
 use brick_solid::seat::{RefusedSeat, StudIntrusion};
@@ -129,6 +130,7 @@ pub enum Reply {
         parts: Vec<String>,
         inline_parts: Vec<InlinePair>,
         loose_geometry: Vec<LooseGeometry>,
+        file_colors: Vec<FileColor>,
         instances: usize,
         lsynth: Vec<LsynthGroup>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,7 +151,11 @@ pub enum Reply {
     },
     #[cfg(feature = "studio")]
     #[serde(rename = "rejected")]
-    StudioRejected { kind: &'static str, message: String },
+    StudioRejected {
+        kind: &'static str,
+        message: String,
+        reason: Reason,
+    },
     #[serde(rename = "read")]
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
@@ -174,11 +180,13 @@ pub enum Reply {
         lattice: Option<Lattice>,
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lattice_reason: Option<Reason>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
         #[serde(skip_serializing_if = "Option::is_none")]
-        vehicles: Option<Vec<VehicleHeader>>,
+        vehicles: Option<Vec<Vehicle<Range>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         vehicle_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,7 +205,20 @@ pub enum Reply {
     #[serde(rename = "geometry")]
     TrackGeometry { result: serde_json::Value },
     #[serde(rename = "error")]
-    Error { message: String },
+    Error {
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+    },
+}
+
+impl Reply {
+    pub fn error(message: String) -> Reply {
+        Reply::Error {
+            message,
+            reason: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -253,6 +274,38 @@ pub struct LooseGeometry {
     pub triangles: usize,
     pub quads: usize,
     pub occurrences: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileColor {
+    section: String,
+    name: String,
+    code: u32,
+    value: String,
+    alpha: u8,
+    edge: Option<String>,
+    drawn_as: u32,
+    instances: usize,
+}
+
+fn hex_rgb([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
+}
+
+impl From<FileColour> for FileColor {
+    fn from(used: FileColour) -> Self {
+        FileColor {
+            section: used.section,
+            name: used.colour.name,
+            code: used.colour.code,
+            value: hex_rgb(used.colour.rgb),
+            alpha: used.colour.alpha,
+            edge: used.colour.edge.map(hex_rgb),
+            drawn_as: used.drawn_as,
+            instances: used.instances,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -522,116 +575,6 @@ impl From<&ModelCover> for Cover {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BogieHeader {
-    pub instances: Range,
-    pub pivot: Vec3,
-    pub axles: Vec<Vec3>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WheelsetHeader {
-    instance: usize,
-    centre: Vec3,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CouplerHeader {
-    instance: usize,
-    face: Vec3,
-    bogie: Option<usize>,
-    obsolete_sources: Vec<String>,
-}
-
-impl From<&Coupler> for CouplerHeader {
-    fn from(coupler: &Coupler) -> Self {
-        CouplerHeader {
-            instance: coupler.instance,
-            face: coupler.face,
-            bogie: coupler.bogie,
-            obsolete_sources: coupler.obsolete_sources.clone(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RailContactHeader {
-    rail_part: String,
-    rail_top_y: f64,
-    spread_ldu: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GuideHeader {
-    bogie: Option<usize>,
-    at: Vec3,
-    articulated: bool,
-}
-
-impl From<&Guide> for GuideHeader {
-    fn from(guide: &Guide) -> Self {
-        GuideHeader {
-            bogie: guide.bogie,
-            at: guide.at,
-            articulated: guide.articulated,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VehicleHeader {
-    origin: [f64; 2],
-    yaw: f64,
-    guides: [GuideHeader; 2],
-    body: Range,
-    bogies: Vec<BogieHeader>,
-    fixed_axles: Vec<Vec3>,
-    wheelsets: Vec<WheelsetHeader>,
-    front_coupler: Option<CouplerHeader>,
-    rear_coupler: Option<CouplerHeader>,
-    rail_contacts: Vec<RailContactHeader>,
-    ends: [f64; 2],
-}
-
-impl VehicleHeader {
-    pub fn new(vehicle: &Vehicle, body: Range, bogies: Vec<BogieHeader>) -> Self {
-        VehicleHeader {
-            origin: vehicle.origin,
-            yaw: vehicle.yaw,
-            guides: vehicle.guides.each_ref().map(GuideHeader::from),
-            body,
-            bogies,
-            fixed_axles: vehicle.fixed_axles.clone(),
-            wheelsets: vehicle
-                .wheelsets
-                .iter()
-                .map(|wheelset| WheelsetHeader {
-                    instance: wheelset.instance,
-                    centre: wheelset.centre,
-                })
-                .collect(),
-            front_coupler: vehicle.front_coupler.as_ref().map(CouplerHeader::from),
-            rear_coupler: vehicle.rear_coupler.as_ref().map(CouplerHeader::from),
-            rail_contacts: vehicle
-                .rail_contacts
-                .iter()
-                .map(|contact| RailContactHeader {
-                    rail_part: contact.rail_part.clone(),
-                    rail_top_y: contact.rail_top_y,
-                    spread_ldu: contact.spread,
-                })
-                .collect(),
-            ends: vehicle.ends,
-        }
-    }
-}
-
 #[cfg(feature = "studio")]
 impl From<StudioArchive> for Reply {
     fn from(archive: StudioArchive) -> Self {
@@ -669,11 +612,15 @@ impl From<StudioError> for Reply {
     fn from(error: StudioError) -> Self {
         Reply::StudioRejected {
             kind: match error {
+                StudioError::Empty => "empty",
+                StudioError::Incomplete => "incomplete",
+                StudioError::LdrawText => "ldrawText",
                 StudioError::NotZip(_) => "notZip",
                 StudioError::Encrypted => "encrypted",
                 StudioError::NoModel { .. } => "noModel",
             },
             message: error.to_string(),
+            reason: error.reason(),
         }
     }
 }

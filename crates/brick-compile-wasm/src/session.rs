@@ -9,6 +9,7 @@ use brick_compile::bake::{
 use brick_compile::bluebrick::read_bbm;
 use brick_compile::bluebrick::relay::relay;
 use brick_compile::compile::rolling_mode_from_studs;
+use brick_compile::file_reasons::{model_reason, seating_reason};
 use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::kept_joints::keep_authored_joints;
@@ -47,8 +48,8 @@ use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
 use crate::frame::{respond, split, Body, Request};
 use crate::reply::{
-    AuthoredIdentification, BakePhases, BogieHeader, Cover, Failure, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, VehicleHeader,
+    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
 };
 use crate::request::{
     GlyphInputs, InlineCheck, KeptAuthored, Operation, Range, RationalInput,
@@ -145,9 +146,7 @@ fn placed_glyph(
 impl Session {
     pub fn handle(&mut self, input: &[u8]) -> Vec<u8> {
         let mut body = Body::default();
-        let reply = self
-            .dispatch(input, &mut body)
-            .unwrap_or_else(|message| Reply::Error { message });
+        let reply = self.dispatch(input, &mut body).unwrap_or_else(Reply::error);
         respond(&reply, &body.into_bytes())
     }
 
@@ -188,9 +187,7 @@ impl Session {
                 Err(error) => Reply::from(error),
             }),
             #[cfg(not(feature = "studio"))]
-            Operation::ReadStudio {} => Ok(Reply::Error {
-                message: WITHOUT_STUDIO.to_string(),
-            }),
+            Operation::ReadStudio {} => Ok(Reply::error(WITHOUT_STUDIO.to_string())),
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => Reply::BlueBrickRead { map },
@@ -201,7 +198,7 @@ impl Session {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
                     Ok(map) => match relay(&map, query) {
                         Ok(relay) => Reply::BlueBrickRelayed { relay },
-                        Err(message) => Reply::Error { message },
+                        Err(message) => Reply::error(message),
                     },
                     Err(error) => Reply::from(error),
                 })
@@ -213,7 +210,7 @@ impl Session {
                     Ok(mut reply) => Reply::WheelsetRides {
                         wheelsets: reply["wheelsets"].take(),
                     },
-                    Err(message) => Reply::Error { message },
+                    Err(message) => Reply::error(message),
                 },
             ),
             Operation::TrackGeometry { query } => {
@@ -505,7 +502,15 @@ fn wire_index(index: i64) -> Result<i32, String> {
 }
 
 fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
-    let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
+    let model = match bake_model_with(source, options) {
+        Ok(model) => model,
+        Err(error) => {
+            return Ok(Reply::Error {
+                message: error.to_string(),
+                reason: model_reason(&error),
+            })
+        }
+    };
     let mut part_ids: Vec<String> = Vec::new();
     let mut part_index: HashMap<&str, u32> = HashMap::new();
     let count = model.instances.len();
@@ -558,6 +563,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 quads: loose.quads,
                 occurrences: loose.occurrences,
             })
+            .collect(),
+        file_colors: model
+            .file_colours
+            .into_iter()
+            .map(FileColor::from)
             .collect(),
         instances: count,
         lsynth: model
@@ -968,7 +978,6 @@ fn bake_drawn(
         } else {
             baker.seated(drawn, &drawn_shapes)
         }
-        .map_err(|error| error.to_string())
     });
     let seated_lattice_ms = latticing.elapsed_ms();
     let moved_for_visibility = match (&seated, inputs.seat_offset) {
@@ -1016,6 +1025,7 @@ fn bake_drawn(
             resumed_parts,
             lattice: None,
             lattice_issue: None,
+            lattice_reason: None,
             seat_refusals: Vec::new(),
             cover: Cover::from(&cover),
             vehicles: None,
@@ -1027,10 +1037,11 @@ fn bake_drawn(
         };
         return Ok((reply, baker.keep()));
     };
-    let (lattice, lattice_issue, seat_refusals) = match &seated {
+    let (lattice, lattice_issue, lattice_reason, seat_refusals) = match &seated {
         Some(Ok(seated)) => (
             seated.seating.lattice.as_ref().ok().cloned(),
             seated.seating.issue(),
+            seating_reason(&seated.seating),
             seated
                 .seating
                 .refused
@@ -1038,8 +1049,13 @@ fn bake_drawn(
                 .map(SeatRefusal::from)
                 .collect(),
         ),
-        Some(Err(error)) => (None, Some(error.clone()), Vec::new()),
-        None => (None, None, Vec::new()),
+        Some(Err(error)) => (
+            None,
+            Some(error.to_string()),
+            Some(error.reason()),
+            Vec::new(),
+        ),
+        None => (None, None, None, Vec::new()),
     };
     phases.lattice_ms = seated_lattice_ms;
     let (lattice, underside) = match &inputs.piece {
@@ -1096,6 +1112,7 @@ fn bake_drawn(
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
         lattice_issue,
+        lattice_reason,
         seat_refusals,
         cover: Cover::from(&cover),
         vehicles,
@@ -1116,7 +1133,7 @@ fn index_range(indices: &[usize], out: &mut Vec<u32>) -> Result<Range, String> {
     Ok((start, indices.len()))
 }
 
-fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleHeader>, String> {
+fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<Vehicle<Range>>, String> {
     let mut members = Vec::new();
     let mut bogie_instances = Vec::new();
     let mut headers = Vec::with_capacity(vehicles.len());
@@ -1125,15 +1142,9 @@ fn vehicle_headers(body: &mut Body, vehicles: &[Vehicle]) -> Result<Vec<VehicleH
         let bogies = vehicle
             .bogies
             .iter()
-            .map(|bogie| {
-                Ok(BogieHeader {
-                    instances: index_range(&bogie.instances, &mut bogie_instances)?,
-                    pivot: bogie.pivot,
-                    axles: bogie.axles.clone(),
-                })
-            })
+            .map(|bogie| index_range(&bogie.instances, &mut bogie_instances))
             .collect::<Result<Vec<_>, String>>()?;
-        headers.push(VehicleHeader::new(vehicle, members_range, bogies));
+        headers.push(vehicle.with_instances(members_range, bogies));
     }
     body.blob(wire::blob::VEHICLE_BODY, &members);
     body.blob(wire::blob::BOGIE_INSTANCES, &bogie_instances);
@@ -1158,6 +1169,7 @@ fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
     if let Some(cells) = &cover.cells {
         body.blob(wire::blob::FOOTPRINT, &u32_indices(&cells.footprint)?);
         body.blob(wire::blob::FLAT, &u32_indices(&cells.flat)?);
+        body.blob(wire::blob::UNENCLOSED, &u32_indices(&cells.unenclosed)?);
         body.blob(wire::blob::COLUMN_BOTTOM, &plates(&cells.column_bottom)?);
         body.blob(wire::blob::COLUMN_TOP, &plates(&cells.column_top)?);
         body.blob(

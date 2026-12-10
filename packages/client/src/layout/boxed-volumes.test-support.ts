@@ -1,5 +1,29 @@
-import type { CellVolumes } from "@brr/domain";
+import { ModelConnectors, SnapMating, SnapShapes, type CellVolumes } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import type { SearchBody } from "../connect/body-index.ts";
+import { FrozenTechnic } from "../connect/frozen-technic.ts";
+import { partBoxes } from "../connect/part-boxes.ts";
+import { StudSolids } from "../connect/stud-solids.ts";
+
+const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
+
+export const BARE_MATING = new SnapMating(new SnapShapes());
+
+export function bareBody(volumes: CellVolumes): SearchBody {
+  const boxes = partBoxes([]);
+  return {
+    volumes,
+    boxes,
+    technic: FrozenTechnic.ofParts([], NO_INSTANCES, boxes),
+    studs: StudSolids.of({
+      instances: NO_INSTANCES,
+      parts: [],
+      tables: [],
+      primitiveBoxes: [],
+      model: ModelConnectors.fromParts([], NO_INSTANCES, BARE_MATING),
+    }),
+  };
+}
 
 export function cellVolumes(boxes: ReadonlyArray<number>): CellVolumes {
   const byCell = new Map<string, Array<readonly [number, ReadonlyArray<number>]>>();

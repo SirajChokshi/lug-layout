@@ -687,6 +687,7 @@ export class TrackEditSession implements ITrackEditSession {
   private dragMisses: ReadonlyArray<number> = NO_ENDS;
   private joinableShown: number | null = null;
   private joinableEnds: ReadonlyArray<number> = NO_ENDS;
+  private candidateWords = new Int32Array(0);
   private readonly heldConnectors = new WeakMap<TrackArrangement, HeldConnectors>();
   private readonly aim: ConnectorAim = {
     xLdu: 0,
@@ -1040,7 +1041,7 @@ export class TrackEditSession implements ITrackEditSession {
       JOINABLE_REACH_LDU,
       JOINABLE_REACH_LDU,
     );
-    const words = this.connectorSnap.candidates();
+    const words = this.candidateWords;
     for (let i = 0; i < count; i++) {
       const at = i * CANDIDATE_WORDS;
       const end = track.openEndAt(
@@ -1095,7 +1096,29 @@ export class TrackEditSession implements ITrackEditSession {
     aim.anchor = normalized(held.connector, ends);
     aim.reachLdu = reachLdu;
     aim.behindLdu = behindLdu;
-    return this.connectorSnap.aim(track, this.heldConnectorsOf(held.arrangement), aim);
+    const found = this.connectorSnap.aim(track, this.heldConnectorsOf(held.arrangement), aim);
+    return this.joinableCandidates(track, found);
+  }
+
+  private joinableCandidates(track: TrackDrawing, count: number): number {
+    const found = this.connectorSnap.candidates();
+    if (this.candidateWords.length < count * CANDIDATE_WORDS) {
+      this.candidateWords = new Int32Array(count * CANDIDATE_WORDS);
+    }
+    const kept = this.candidateWords;
+    let joinable = 0;
+    for (let i = 0; i < count; i++) {
+      const at = i * CANDIDATE_WORDS;
+      const end = track.openEndAt(
+        found[at + CANDIDATE_PLACEMENT] ?? -1,
+        found[at + CANDIDATE_TARGET] ?? -1,
+      );
+      if (end !== null && !track.endMayJoin(end)) continue;
+      const to = joinable * CANDIDATE_WORDS;
+      for (let word = 0; word < CANDIDATE_WORDS; word++) kept[to + word] = found[at + word] ?? 0;
+      joinable++;
+    }
+    return joinable;
   }
 
   private jointOf(
@@ -1124,17 +1147,17 @@ export class TrackEditSession implements ITrackEditSession {
     const reach = track.endReachLdu;
     const anchor = normalized(held.connector, held.arrangement.ends.length);
     let count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU, null, 0);
-    let words = this.connectorSnap.candidates();
+    let words = this.candidateWords;
     if (count === 0) {
       count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU);
-      words = this.connectorSnap.candidates();
+      words = this.candidateWords;
       if (count > 0 && words[CANDIDATE_HELD] !== anchor) count = 0;
     }
     const atCursor = count > 0 && words[CANDIDATE_HELD] === anchor;
     const { prefer } = held;
     if (prefer && count > 0 && candidateOn(words, 0, prefer.placement, prefer.target)) {
       count = this.aimAt(track, held, latticeX, latticeZ, reach, END_PICK_FLOOR_LDU, prefer);
-      words = this.connectorSnap.candidates();
+      words = this.candidateWords;
     }
     const chosen = chosenCandidate(words, count, prefer);
     if (chosen < 0) {
@@ -1178,7 +1201,7 @@ export class TrackEditSession implements ITrackEditSession {
       track.endReachLdu,
       END_PICK_FLOOR_LDU,
     );
-    const nearWords = this.connectorSnap.candidates();
+    const nearWords = this.candidateWords;
     const shown = chosenCandidate(nearWords, near, held.prefer);
     if (shown < 0) return held.prefer;
     const at = shown * CANDIDATE_WORDS;
@@ -1196,7 +1219,7 @@ export class TrackEditSession implements ITrackEditSession {
       END_PICK_FLOOR_LDU,
       on,
     );
-    const words = this.connectorSnap.candidates();
+    const words = this.candidateWords;
     const ownEnds: number[] = [];
     for (let i = 0; i < count; i++) ownEnds.push(words[i * CANDIDATE_WORDS + CANDIDATE_HELD] ?? 0);
     ownEnds.sort((a, b) => a - b);

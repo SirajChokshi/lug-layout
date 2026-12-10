@@ -15,6 +15,7 @@ import {
   type GroundSettings,
   type GhostVerdict,
   type ISceneBackend,
+  type LdrawColor,
   type LookSettings,
   type NeededMeshListener,
   type PartMeshUpdate,
@@ -45,6 +46,7 @@ import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import type { Placeable, PlaceableCells } from "../src/edit/placeable.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const TILE_LDU = 640;
@@ -299,8 +301,8 @@ class WindowlessBackend implements ISceneBackend {
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void {
     this.scene.setFarModelMesh(modelIndex, mesh);
   }
-  setColors(colors: PaletteColors): void {
-    this.scene.setColors(colors);
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
+    this.scene.setColors(colors, ldrawColors);
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunkDigests.set(key, chunkDigest(chunk));
@@ -713,7 +715,13 @@ async function runChild(
   if (plan === undefined) throw new Error(`unknown scale ${scale}`);
   Object.assign(globalThis, { requestAnimationFrame: () => 0 });
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+    }),
+  );
   const files = new BundleDirectoryFetcher();
   container.rebind(ASSET_FETCHER).toConstantValue(files);
   if (plan.kind === "dense") {

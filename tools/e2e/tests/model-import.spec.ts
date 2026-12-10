@@ -66,6 +66,28 @@ function layoutExportedByLayer(): string {
   ].join("\n");
 }
 
+function shedInItsOwnColours(): string {
+  return [
+    "0 FILE my-orange-shed.ldr",
+    "0 A shed in colours its file defines",
+    "0 Name: my-orange-shed.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "0 !COLOUR Shed_Orange CODE 500 VALUE #E8761B EDGE #333333",
+    "0 !COLOUR Window_Tint CODE 501 VALUE #9BC7E8 EDGE #333333 ALPHA 128",
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
+    "1 500 -40 -8 -60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 500 40 -8 60 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 501 0 -32 -60 1 0 0 0 1 0 0 0 1 3065.dat",
+    "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 500 0 -32 0 1 0 0 0 1 0 0 0 1 roof.ldr",
+    "0 FILE roof.ldr",
+    "0 !LDRAW_ORG Model",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 3036.dat",
+    "",
+  ].join("\n");
+}
+
 const FAR_BASEPLATE_X = 20_480;
 const OFF_THE_LATTICE_LDU = 0.1;
 const STRAIGHT_LENGTH_LDU = 320;
@@ -232,7 +254,7 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(outcome).toHaveText(/^Imported my-red-wall\.ldr, skipped 2 files: /u, {
     timeout: 120_000,
   });
-  await expect(outcome).toContainText("empty.ldr: brick-compile: model has no content");
+  await expect(outcome).toContainText("empty.ldr: the file is empty");
   await expect(outcome).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -242,9 +264,7 @@ test("several files a builder picks at once are each reported by name in one out
   const card = menu.locator(".world-outcome");
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
-  await expect(card.locator("span")).toContainText(
-    "empty.ldr: brick-compile: model has no content",
-  );
+  await expect(card.locator("span")).toContainText("empty.ldr: the file is empty");
   await expect(card.locator("span")).toContainText(
     "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
@@ -321,11 +341,14 @@ test("a model import that fails names its file in the World menu and in its noti
   const editor = await EditorPage.open(page);
   await editor.serveLdrawLibrary();
   const failed = `Import ${SELF_PLACING}`;
+  const reason = `its submodel ${SELF_PLACING} includes itself`;
 
   await page.locator("input.model-file-import").setInputFiles(failing);
 
-  await expect(page.locator(".world-menu .world-outcome strong")).toHaveText(failed);
-  await expect(page.locator(".toast", { hasText: `${failed}: ` })).toHaveCount(1);
+  const line = page.locator('.world-menu .model-import[data-status="refused"] .world-outcome');
+  await expect(line.locator("strong")).toHaveText(failed);
+  await expect(line.locator("span")).toHaveText(reason);
+  await expect(page.locator(".toast", { hasText: `${failed}: ${reason}` })).toHaveCount(1);
 });
 
 test("a custom model imports with the compiler built into the app, and no wasm comes from the part bundle, whatever compiler the bundle names", async ({
@@ -446,6 +469,33 @@ test("a custom model with a brick in a colour it was never produced in is still 
   ).toBeVisible();
 });
 
+test("a custom file that defines its own colours draws the bricks in them, a translucent one and a submodel that inherits one included, and its Import report names each colour and the brick the file never colours", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-orange-shed.mpd");
+  await writeFile(file, shedInItsOwnColours());
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const imported = await editor.importModel(file);
+  expect(imported.status, imported.text).toBe("placeable");
+  const menu = page.locator(".world-menu");
+  if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
+  const report = page.locator('.model-import[data-file="my-orange-shed.mpd"] .model-import-report');
+  await report.locator("summary").click();
+
+  await expect(report.locator("dt", { hasText: "Instances drawn" }).locator("+ dd")).toHaveText(
+    "6 of 6",
+  );
+  const colours = report.locator('[data-kind="fileColors"] dd > div');
+  await expect(colours).toHaveText([
+    "Shed_Orange (500) ×3: drawn in #E8761B, as the file defines it",
+    "Window_Tint (501) ×1: drawn in #9BC7E8 at alpha 128, translucent, as the file defines it",
+  ]);
+  await expect(report.locator('[data-kind="mainColor"] dd')).toContainText("3003.dat ×1");
+  await expect(report.locator('[data-kind="unknownColor"]')).toHaveCount(0);
+});
+
 test("a user's file whose lowest brick, turned on the table, sits 0.004 LDU low rests by the grid offset most of what it stands on shares, so its three exact bricks join a baseplate as they do alone, and the low brick is reported off the lattice", async ({
   page,
 }) => {
@@ -518,7 +568,7 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   const held = await editor.importLayout(file);
   expect(held.status, held.text).toBe("held");
   expect(held.text).toBe(
-    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: nothing in the file is drawn",
+    "Holding layers-export.mpd as a layout: 2 models, skipped 1 item: Grid.ldr: it has only comments, no parts",
   );
   await editor.zoom(400);
   await editor.clickAt({ x: 0, z: 0 });
@@ -562,6 +612,59 @@ test("track far from an imported layout's centre is identified from its double-p
   expect(east?.zLdu).toBe(west?.zLdu);
 });
 
+const ZIP_LOCAL_HEADER = [0x50, 0x4b, 0x03, 0x04];
+const BROKEN_FILES: ReadonlyArray<readonly [string, string | Uint8Array, string]> = [
+  ["empty.ldr", "", "Import empty.ldr: the file is empty"],
+  [
+    "loop.mpd",
+    [
+      "0 FILE loop.mpd",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "0 FILE a.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr",
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "0 FILE b.ldr",
+      "1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr",
+      "",
+    ].join("\n"),
+    "Import loop.mpd: its submodels refer to each other in a loop: a.ldr → b.ldr → a.ldr",
+  ],
+  ["shopping.ldr", "Milk 2L\nEggs\n", "Import shopping.ldr: 2 of its lines aren't LDraw"],
+  [
+    "notes.ldr",
+    "0 A model I haven't built yet\n0 Author: me\n",
+    "Import notes.ldr: it has only comments, no parts",
+  ],
+  [
+    "cut-short.io",
+    Uint8Array.from([...ZIP_LOCAL_HEADER, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00]),
+    "Import cut-short.io: the file is incomplete or damaged · download or copy it again",
+  ],
+  [
+    "renamed.io",
+    "0 FILE renamed.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    "Import renamed.io: it's an LDraw text file, not a Studio file · rename it to .ldr and import it again",
+  ],
+];
+
+test("a file the importer can't take is named with what's wrong and what to do: an empty file, a submodel loop, a shopping list, comments only, a cut-short and a renamed Studio file", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const said: string[] = [];
+  for (const [name, contents] of BROKEN_FILES) {
+    const file = test.info().outputPath(name);
+    await writeFile(file, contents);
+    const refused = await editor.importModel(file);
+    said.push(`${refused.status}: ${refused.text}`);
+  }
+
+  expect(said).toEqual(BROKEN_FILES.map(([, , text]) => `refused: ${text}`));
+  expect(await editor.poses()).toEqual([]);
+});
+
 const LOOP_FILE = "my-loop.mpd";
 
 function loopingModel(): string {
@@ -598,7 +701,7 @@ test("a file whose submodels place each other in a loop is refused, naming the l
   await writeFile(file, loopingModel());
   await page.locator("input.model-file-import").setInputFiles(file);
 
-  await expect(page.locator(".world-menu .world-outcome span")).toContainText(
+  await expect(page.locator('.world-menu .model-import[data-status="refused"] p')).toContainText(
     "submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr",
   );
   expect(await editor.poses()).toEqual([]);

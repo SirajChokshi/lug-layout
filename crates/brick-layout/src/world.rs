@@ -1,8 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use crate::bridge::{HeldView, Proposals, Unchecked, WorldView};
-use crate::connector_words::{decode, WordsError};
-use crate::face::Face;
+use crate::face::{Face, RecordFace};
 use crate::ids::{PartKey, PlacementId};
 use crate::placed::{PlacedConnectors, Region};
 use crate::plugin::LayoutPlugins;
@@ -12,7 +11,6 @@ use crate::shapes::ShapeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorldError {
-    Words(WordsError),
     PartPlaced(PartKey),
     UnknownPart(PartKey),
     PlacedTwice(PlacementId),
@@ -63,16 +61,15 @@ pub struct World {
 }
 
 impl World {
-    pub fn load_part(&mut self, part: PartKey, words: &[u32]) -> Result<usize, WorldError> {
-        let record = decode(words).map_err(WorldError::Words)?;
+    pub fn load_part(&mut self, part: PartKey, record: &[RecordFace]) -> Result<usize, WorldError> {
         let faces: Box<[Face]> = record
-            .into_iter()
+            .iter()
             .map(|face| Face {
                 connector: face.connector,
                 gender: face.gender,
                 axis: face.axis,
                 origin: face.origin,
-                shape: self.shapes.intern(face.shape),
+                shape: self.shapes.intern(face.shape.clone()),
             })
             .collect();
         if self.is_placed(part) && self.parts.get(&part) != Some(&faces) {
@@ -81,17 +78,6 @@ impl World {
         let count = faces.len();
         self.parts.insert(part, faces);
         Ok(count)
-    }
-
-    pub fn restore_part(&mut self, part: PartKey, previous: Option<Box<[Face]>>) {
-        match previous {
-            Some(faces) => {
-                self.parts.insert(part, faces);
-            }
-            None => {
-                self.unload_part(part);
-            }
-        }
     }
 
     pub fn unload_part(&mut self, part: PartKey) -> bool {
@@ -270,16 +256,29 @@ mod tests {
     use super::*;
     use crate::axis::Axis;
     use crate::bridge::{Bridge, Completion, HeldView, UnmetJoin};
-    use crate::connector_words::encode;
     use crate::face::{Gender, RecordFace};
     use crate::ids::ConnectorId;
     use crate::orientation::Orientation;
     use crate::placed::PlacedFace;
     use crate::plugin::{LayoutPlugin, PluginRefusal};
-    use crate::shapes::{Section, Shape};
     use crate::turn::QuarterTurn;
     use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+    use brick_connect::{FaceSection, SnapShape};
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
+
+    fn round(caps: u8, slide: bool, length: f64) -> SnapShape {
+        SnapShape::new(
+            caps,
+            slide,
+            None,
+            &[FaceSection {
+                code: 0,
+                size: 6.0,
+                length,
+            }],
+        )
+        .unwrap()
+    }
 
     struct FacingHoles {
         id: &'static str,
@@ -293,7 +292,7 @@ mod tests {
     }
 
     impl LayoutPlugin for FacingHoles {
-        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+        fn load(&mut self, _part: PartKey, _faces: &[RecordFace]) -> Result<(), PluginRefusal> {
             Ok(())
         }
 
@@ -347,16 +346,7 @@ mod tests {
             gender: Gender::Female,
             axis,
             origin,
-            shape: Shape {
-                caps: 0,
-                slide: true,
-                group: None,
-                sections: Box::new([Section {
-                    code: 0,
-                    size: 6.0,
-                    length: 16.0,
-                }]),
-            },
+            shape: round(0, true, 16.0),
         }
     }
 
@@ -368,17 +358,8 @@ mod tests {
         LayoutPlugins::new(registry.seal().unwrap())
     }
 
-    fn pin_shape() -> Shape {
-        Shape {
-            caps: 1,
-            slide: false,
-            group: None,
-            sections: Box::new([Section {
-                code: 0,
-                size: 6.0,
-                length: 8.0,
-            }]),
-        }
+    fn pin_shape() -> SnapShape {
+        round(1, false, 8.0)
     }
 
     struct HeldPins(&'static str);
@@ -390,7 +371,7 @@ mod tests {
     }
 
     impl LayoutPlugin for HeldPins {
-        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+        fn load(&mut self, _part: PartKey, _faces: &[RecordFace]) -> Result<(), PluginRefusal> {
             Ok(())
         }
 
@@ -460,8 +441,8 @@ mod tests {
     #[test]
     fn shows_bridges_the_held_part_at_its_pose_without_placing_it() {
         let mut world = World::default();
-        let block = encode(&[hole(0, Axis::PosX, [320, 160, 0])]);
-        let peg = encode(&[pin(4, Axis::NegX, [0, 160, 0])]);
+        let block = [hole(0, Axis::PosX, [320, 160, 0])];
+        let peg = [pin(4, Axis::NegX, [0, 160, 0])];
         world.load_part(PartKey(1), &block).unwrap();
         world.load_part(PartKey(2), &peg).unwrap();
         world
@@ -544,7 +525,7 @@ mod tests {
     }
 
     impl LayoutPlugin for CountsSeven {
-        fn load(&mut self, _part: PartKey, _words: &[u32]) -> Result<(), PluginRefusal> {
+        fn load(&mut self, _part: PartKey, _faces: &[RecordFace]) -> Result<(), PluginRefusal> {
             Ok(())
         }
 
@@ -578,14 +559,14 @@ mod tests {
     #[test]
     fn counts_what_proposing_the_held_part_would_join_at_each_pose_one_at_a_time_or_batched() {
         let mut world = World::default();
-        let block = encode(&[
+        let block = [
             hole(0, Axis::PosX, [320, 160, 0]),
             hole(1, Axis::NegZ, [0, 160, -320]),
-        ]);
-        let peg = encode(&[
+        ];
+        let peg = [
             pin(4, Axis::NegX, [0, 160, 0]),
             pin(5, Axis::PosZ, [0, 160, -320]),
-        ]);
+        ];
         world.load_part(PartKey(1), &block).unwrap();
         world.load_part(PartKey(2), &peg).unwrap();
         for (k, x) in [0, 20, 120].into_iter().enumerate() {
@@ -736,7 +717,7 @@ mod tests {
                 pin(k as u32, axis, [k * 37 - 90, k * 11 - 40, 160 - k * 53])
             })
             .collect();
-        world.load_part(PartKey(5), &encode(&faces)).unwrap();
+        world.load_part(PartKey(5), &faces).unwrap();
         let mut placed = Vec::new();
         for (k, turn) in QuarterTurn::ALL.into_iter().enumerate() {
             let k = k as i32;
@@ -765,10 +746,10 @@ mod tests {
         let world_at = |x: i32| {
             let mut world = World::default();
             world
-                .load_part(PartKey(1), &encode(&[hole(0, Axis::PosX, [320, 160, 0])]))
+                .load_part(PartKey(1), &[hole(0, Axis::PosX, [320, 160, 0])])
                 .unwrap();
             world
-                .load_part(PartKey(2), &encode(&[pin(4, Axis::NegX, [0, 160, 0])]))
+                .load_part(PartKey(2), &[pin(4, Axis::NegX, [0, 160, 0])])
                 .unwrap();
             world
                 .place(
@@ -826,7 +807,7 @@ mod tests {
             world.place(PlacementId(11), PartKey(1), far),
             Err(WorldError::PoseOutOfReach(far))
         );
-        assert_eq!(world.load_part(PartKey(3), &encode(&[])), Ok(0));
+        assert_eq!(world.load_part(PartKey(3), &[]), Ok(0));
         assert_eq!(
             world.place(PlacementId(12), PartKey(3), far),
             Err(WorldError::PoseOutOfReach(far))
@@ -877,10 +858,10 @@ mod tests {
     #[test]
     fn runs_every_bridge_over_the_placed_faces_and_returns_one_sorted_list() {
         let mut world = World::default();
-        let brick = encode(&[
+        let brick = [
             hole(0, Axis::PosX, [320, 160, 0]),
             hole(1, Axis::NegX, [-320, 160, 0]),
-        ]);
+        ];
         assert_eq!(world.load_part(PartKey(1), &brick), Ok(2));
         world
             .place(
@@ -944,7 +925,7 @@ mod tests {
             world.place(PlacementId(1), PartKey(2), pose),
             Err(WorldError::UnknownPart(PartKey(2)))
         );
-        let one = encode(&[hole(0, Axis::PosY, [0, 0, 0])]);
+        let one = [hole(0, Axis::PosY, [0, 0, 0])];
         world.load_part(PartKey(2), &one).unwrap();
         world.place(PlacementId(1), PartKey(2), pose).unwrap();
         assert_eq!(
@@ -952,7 +933,7 @@ mod tests {
             Err(WorldError::PlacedTwice(PlacementId(1)))
         );
         assert_eq!(world.load_part(PartKey(2), &one), Ok(1));
-        let other = encode(&[hole(0, Axis::NegY, [0, 0, 0])]);
+        let other = [hole(0, Axis::NegY, [0, 0, 0])];
         assert_eq!(
             world.load_part(PartKey(2), &other),
             Err(WorldError::PartPlaced(PartKey(2)))

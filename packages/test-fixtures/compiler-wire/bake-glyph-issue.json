@@ -10,6 +10,7 @@
       "partBoxes": [10000,0],
       "partCell": [10000,0],
       "partInstance": [10000,0],
+      "unenclosed": [0,0],
       "visibleBits": [10000,0]
     },
     "cover": {

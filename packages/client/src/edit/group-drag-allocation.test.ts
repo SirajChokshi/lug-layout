@@ -17,7 +17,6 @@ import {
   importUsersBricks,
   startAimedEditor,
   type AimedBackend,
-  type AimedEngine,
 } from "./aimed-editor.test-support.ts";
 
 const BASES = 9;
@@ -48,7 +47,6 @@ const DRAG_WINDOWS = { windowCalls: 50, warmWindows: 80, windows: 7, confirmCall
 const AIM_WINDOWS = { windowCalls: 1000, warmWindows: 20, windows: 7 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const CHECK_COUNT_AND_WITHDRAW_TIMEOUT_MS = 240_000;
-const ENGINES: ReadonlyArray<AimedEngine> = ["TypeScript volumes", "layout module"];
 const AIM_AND_BOX_TIMEOUT_MS = 40_000;
 const PROFILED_MOVES = 400;
 const ALLOCATION_SAMPLING_BYTES = 256;
@@ -91,8 +89,8 @@ async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: n
   editor.click(0, 0, 0);
 }
 
-async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
-  const { editor, backend, bodies, solver } = await startAimedEditor(engine);
+async function holdingMyNineBases() {
+  const { editor, backend, solver } = await startAimedEditor();
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const holeWorldStarted = await editor["holePins"].start();
   for (let k = 0; k < BASES; k++) {
@@ -128,7 +126,6 @@ async function holdingMyNineBases(engine: AimedEngine = "TypeScript volumes") {
   return {
     editor,
     backend,
-    bodies,
     solver,
     held,
     frameModel: held.frameModel,
@@ -225,11 +222,10 @@ function targetsOf<P extends PlacementPose>(held: {
   }));
 }
 
-it.each(ENGINES)(
-  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with its bodies in the %s and the hole world started wherever the layout module brings its pins plugin",
-  async (engine) => {
-    const { editor, bodies, solver, held, frameModel, holeWorldStarted } =
-      await holdingMyNineBases(engine);
+it(
+  "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with the hole world started from the layout module's pins plugin",
+  async () => {
+    const { editor, solver, held, frameModel, holeWorldStarted } = await holdingMyNineBases();
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -261,7 +257,6 @@ it.each(ENGINES)(
 
     const windows = allocationWindows(move, DRAG_WINDOWS);
     const reading = {
-      onKernel: bodies.onKernel,
       holeWorldStarted,
       heldModels: held.models.length,
       framesMated: mated > 0,
@@ -274,8 +269,7 @@ it.each(ENGINES)(
       : await topAllocatingFrames(move, PROFILED_MOVES);
 
     expect({ ...reading, allocatingFrames }).toEqual({
-      onKernel: engine === "layout module",
-      holeWorldStarted: engine === "layout module",
+      holeWorldStarted: true,
       heldModels: BASES,
       framesMated: true,
       shapedMated: true,
@@ -346,7 +340,7 @@ it(
 it(
   "checks whether a held display base of a user's nine, lifted clear of every brick, is carried, allocating nothing in either generation and collecting nothing once warm, even when the pose it's given has double coordinates and the connection solver has met more pose shapes than V8 keeps polymorphic, with its bodies in the layout module",
   async () => {
-    const { editor, solver, held, frameModel } = await holdingMyNineBases("layout module");
+    const { editor, solver, held, frameModel } = await holdingMyNineBases();
     const search = editor["search"];
     if (!(search instanceof PlacementSearch)) {
       throw new Error("the placement search token is bound to another class");

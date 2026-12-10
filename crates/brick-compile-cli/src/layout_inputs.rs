@@ -1,16 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use brick_connect::MatingFace;
+use brick_connect::{Gender as SnapGender, MatingFace, ShapeError, SnapShape};
 use brick_extract::{
     published_faces, ConnectorExtractor, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps,
 };
-use brick_layout::Axis;
+use brick_layout::{Axis, ConnectorId, Gender, RecordFace};
 use brick_ldraw::model::bake_model;
 use brick_math::units::SIXTEENTHS_PER_LDU;
 
-use crate::connector_words::face_words;
 use crate::{read_json, read_section_vocabulary, verified_patch_paths, LazyLibrary};
 
 const ROTATION_ENTRIES: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
@@ -142,15 +141,36 @@ pub fn model_faces(
     Ok(faces)
 }
 
-pub fn record_words(faces: &[MatingFace]) -> Vec<u32> {
-    face_words(faces)
+fn record_face(connector: usize, face: &MatingFace) -> Option<Result<RecordFace, ShapeError>> {
+    let connector = ConnectorId(u32::try_from(connector).ok()?);
+    let axis = face.direction.and_then(Axis::from_code)?;
+    let origin = face.sixteenths?;
+    let gender = match face.gender {
+        SnapGender::Male => Gender::Male,
+        SnapGender::Female => Gender::Female,
+    };
+    Some(SnapShape::of_face(face).map(|shape| RecordFace {
+        connector,
+        gender,
+        axis,
+        origin,
+        shape,
+    }))
+}
+
+pub fn record_faces(faces: &[MatingFace]) -> Result<Vec<RecordFace>, String> {
+    faces
+        .iter()
+        .enumerate()
+        .filter_map(|(connector, face)| record_face(connector, face))
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_connect::{FaceSection, Gender as SnapGender, Source, Status};
-    use brick_layout::connector_words::decode;
+    use brick_connect::{FaceSection, Source, Status};
 
     const UP: u8 = 2;
 
@@ -175,8 +195,8 @@ mod tests {
         }
     }
 
-    fn connectors(words: &[u32]) -> Vec<u32> {
-        decode(words)
+    fn connectors(faces: &[MatingFace]) -> Vec<u32> {
+        record_faces(faces)
             .unwrap()
             .iter()
             .map(|face| face.connector.0)
@@ -186,7 +206,7 @@ mod tests {
     #[test]
     fn names_each_connector_by_its_row_in_the_record_past_a_free_face() {
         let faces = [face(None, None), face(Some([0, 128, 0]), Some(UP))];
-        assert_eq!(connectors(&record_words(&faces)), [1]);
+        assert_eq!(connectors(&faces), [1]);
     }
 
     #[test]
@@ -195,6 +215,6 @@ mod tests {
             face(Some([0, 0, 0]), None),
             face(Some([0, 128, 0]), Some(UP)),
         ];
-        assert_eq!(connectors(&record_words(&faces)), [1]);
+        assert_eq!(connectors(&faces), [1]);
     }
 }

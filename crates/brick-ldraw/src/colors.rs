@@ -63,6 +63,23 @@ pub struct Colour {
 
 const OPAQUE: u8 = 255;
 const FIRST_ATTRIBUTE: usize = 3;
+const DIRECT_COLOUR_TAG: u32 = 0x0200_0000;
+pub const TRANSLUCENT_FILE_COLOURS: std::ops::Range<u32> = 0x0800_0000..0x0900_0000;
+
+pub fn is_translucent_file_colour(code: u32) -> bool {
+    TRANSLUCENT_FILE_COLOURS.contains(&code)
+}
+
+impl Colour {
+    pub fn is_opaque(&self) -> bool {
+        self.alpha == OPAQUE
+    }
+
+    pub fn direct_code(&self) -> u32 {
+        let [red, green, blue] = self.rgb.map(u32::from);
+        DIRECT_COLOUR_TAG | red << 16 | green << 8 | blue
+    }
+}
 
 fn parse_hex_rgb(token: &str) -> Option<[u8; 3]> {
     let hex = token.strip_prefix('#')?;
@@ -147,6 +164,15 @@ fn colour_line(line: &str) -> Option<(Colour, Option<Edge>)> {
         material: material.get(1..).and_then(material_of),
     };
     Some((colour, edge_of(base)))
+}
+
+pub fn parse_colour_definition(line: &str) -> Option<Colour> {
+    let (colour, edge) = colour_line(line)?;
+    let edge = match edge {
+        Some(Edge::Rgb(rgb)) => Some(rgb),
+        Some(Edge::Code(_)) | None => None,
+    };
+    Some(Colour { edge, ..colour })
 }
 
 pub fn parse_ldconfig(source: &str) -> Vec<Colour> {

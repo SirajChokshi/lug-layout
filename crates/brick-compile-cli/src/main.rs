@@ -178,6 +178,7 @@ fn cover_json(cover: &ModelCover) -> Value {
             "bottomY": cells.bottom_y,
             "footprint": cells.footprint,
             "flat": cells.flat,
+            "unenclosed": cells.unenclosed,
             "columnBottom": cells.column_bottom,
             "columnTop": cells.column_top,
             "footing": { "instance": cells.footing.instance, "cell": cells.footing.cell },
@@ -414,27 +415,6 @@ impl PierCourses {
             "capStacks": stacked_pairs(&self.courses, &self.caps),
         })
     }
-}
-
-fn vehicle_json(vehicle: &Vehicle) -> Value {
-    let coupler = |c: &Option<brick_compile::vehicle::Coupler>| {
-        c.as_ref()
-            .map(|c| json!({ "instance": c.instance, "face": c.face, "bogie": c.bogie, "obsoleteSources": c.obsolete_sources }))
-            .unwrap_or(Value::Null)
-    };
-    json!({
-        "origin": vehicle.origin,
-        "yaw": vehicle.yaw,
-        "guides": vehicle.guides.iter().map(|g| json!({ "bogie": g.bogie, "at": g.at, "articulated": g.articulated })).collect::<Vec<_>>(),
-        "body": vehicle.body,
-        "bogies": vehicle.bogies.iter().map(|b| json!({ "instances": b.instances, "pivot": b.pivot, "axles": b.axles })).collect::<Vec<_>>(),
-        "fixedAxles": vehicle.fixed_axles,
-        "wheelsets": vehicle.wheelsets.iter().map(|w| json!({ "instance": w.instance, "centre": w.centre })).collect::<Vec<_>>(),
-        "frontCoupler": coupler(&vehicle.front_coupler),
-        "rearCoupler": coupler(&vehicle.rear_coupler),
-        "railContacts": vehicle.rail_contacts.iter().map(|r| json!({ "railPart": r.rail_part, "railTopY": r.rail_top_y, "spreadLdu": r.spread })).collect::<Vec<_>>(),
-        "ends": vehicle.ends,
-    })
 }
 
 fn glyph_file(out: &Path, file: String, glyph: Result<Glyph, BakeError>) -> Result<Value, String> {
@@ -1085,9 +1065,9 @@ fn run(args: &Args) -> Result<(), String> {
             instance_matrices.extend(instance.matrix.m.map(|v| v as f32));
             part_transforms.extend(instance.matrix.m);
         }
-        let (vehicles, vehicle_issue): (Vec<Value>, Option<String>) =
+        let (vehicles, vehicle_issue): (Vec<Vehicle>, Option<String>) =
             match baker.vehicles(&drawn, &drawn_faces, &rails) {
-                Ok(detected) => (detected.iter().map(vehicle_json).collect(), None),
+                Ok(detected) => (detected, None),
                 Err(VehiclesError::Detection(refusal)) => {
                     eprintln!("brick-compile: {file}: its vehicles are refused: {refusal}");
                     (Vec::new(), Some(refusal.to_string()))

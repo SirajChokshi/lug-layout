@@ -40,10 +40,8 @@ const shadowLibraryRoot = join(repoRoot, ".cache", "ldcad-shadow-library");
 const buildPrefix = join(repoRoot, ".cache", "library-connectors-build-");
 const outRoot = join(repoRoot, LIBRARY_CONNECTORS_OUT);
 const binary = join(repoRoot, "target", "release", "library-connectors");
-const trackGeometryBinary = join(repoRoot, "target", "release", "track-geometry");
 const LDRAW_NAMESPACE = "ldraw:";
 const storeConfigPath = join(repoRoot, "infra", "cloudflare", "part-bundles.json");
-const bundleFallbackPath = join(repoRoot, "infra", "cloudflare", "bundle-fallback.json");
 
 async function readLock(): Promise<InputLock> {
   return JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.lock), "utf8")) as InputLock;
@@ -185,7 +183,6 @@ async function surveyOrCheckEndFaces(
 ): Promise<void> {
   const started = performance.now();
   const survey = await surveyEndFaces({
-    binary: trackGeometryBinary,
     libraryRoot: ldrawLibraryRoot,
     ldraw: lock.source,
     catalogParts: await catalogTrackParts(),
@@ -214,7 +211,6 @@ async function surveyOrCheckEndFaces(
 async function surveyOrCheckMoves(lock: InputLock, check: boolean): Promise<void> {
   const started = performance.now();
   const survey = await surveyMoves({
-    binary: trackGeometryBinary,
     libraryRoot: ldrawLibraryRoot,
     ldraw: lock.source,
   });
@@ -275,10 +271,7 @@ const commands = {
 const libraryConnectorsPointerRetainingLiveBundles = {
   ...libraryConnectorsPointer,
   retained: async () =>
-    liveBundleLibraryConnectorsIndexes(
-      httpReader(await bundleBaseUrl(storeConfigPath)),
-      bundleFallbackPath,
-    ),
+    liveBundleLibraryConnectorsIndexes(httpReader(await bundleBaseUrl(storeConfigPath))),
 };
 
 switch (process.argv[2]) {

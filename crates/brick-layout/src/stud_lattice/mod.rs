@@ -6,7 +6,9 @@ use std::cell::RefCell;
 
 use rustc_hash::FxHashMap;
 
-pub use classes::{ClassTableError, MateClassTable};
+#[cfg(test)]
+pub(crate) use classes::round_table;
+pub use classes::{MateClassTable, MateClasses, UnknownShape};
 pub use connectors::StudConnectors;
 pub use phases::StudPhases;
 use phases::{centred_cell, partner_phase};
@@ -44,6 +46,7 @@ const KEPT_ENGAGEMENTS: usize = 1 << 16;
 pub enum StudLatticeError {
     UnknownPart(PartKey),
     UnknownPlacement(PlacementId),
+    PlacedElsewhere(PlacementId),
     PlacedTwice(PlacementId),
     ProvenanceOutOfRange(u8),
     ClassesDisagree { connectors: usize, classes: usize },
@@ -67,6 +70,7 @@ struct Engagement {
     provenance: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Placed {
     part: PartKey,
     pose: LatticePose,
@@ -248,11 +252,20 @@ impl StudLatticeFinder {
         Ok(())
     }
 
-    pub fn remove(&mut self, placement: PlacementId) -> Result<(), StudLatticeError> {
-        let Placed { part, pose } = self
+    pub fn remove(
+        &mut self,
+        placement: PlacementId,
+        part: PartKey,
+        pose: LatticePose,
+    ) -> Result<(), StudLatticeError> {
+        let placed = self
             .placed
-            .remove(&placement)
+            .get(&placement)
             .ok_or(StudLatticeError::UnknownPlacement(placement))?;
+        if *placed != (Placed { part, pose }) {
+            return Err(StudLatticeError::PlacedElsewhere(placement));
+        }
+        self.placed.remove(&placement);
         self.stamp(part, pose, placement, false)
     }
 
@@ -621,8 +634,12 @@ mod tests {
     use crate::axis::Axis;
     use crate::units::STUD_SIXTEENTHS;
 
+    use crate::face::Gender;
+    use brick_connect::{CAP_FAR, CAP_ROOT};
+
     const STUD: u32 = 0;
     const SOCKET: u32 = 1;
+    const STUD_LENGTH_LDU: f64 = 4.0;
     const PLATE_PART: PartKey = PartKey(1);
     const HELD: PartKey = PartKey(2);
 
@@ -639,14 +656,10 @@ mod tests {
     }
 
     fn classes() -> MateClassTable {
-        MateClassTable::new(
-            vec![0, 1, 2],
-            vec![SOCKET, STUD],
-            vec![0, 1, 2],
-            vec![0, 0],
-            vec![0, 0],
-        )
-        .unwrap_or_default()
+        round_table(&[
+            (CAP_ROOT, STUD_LENGTH_LDU, Gender::Male),
+            (CAP_FAR, STUD_LENGTH_LDU, Gender::Female),
+        ])
     }
 
     fn plate(wide: i32, deep: i32, provenance: u8) -> (StudConnectors, Vec<u32>) {
@@ -973,15 +986,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(owners(&finder), [9, 5, 3]);
-        finder.remove(PlacementId(5)).unwrap();
+        finder.remove(PlacementId(5), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [9, 3]);
-        finder.remove(PlacementId(9)).unwrap();
+        finder.remove(PlacementId(9), PLATE_PART, base).unwrap();
         assert_eq!(owners(&finder), [3]);
         assert_eq!(
-            finder.remove(PlacementId(9)),
+            finder.remove(PlacementId(9), PLATE_PART, base),
             Err(StudLatticeError::UnknownPlacement(PlacementId(9)))
         );
-        finder.remove(PlacementId(3)).unwrap();
+        assert_eq!(
+            finder.remove(PlacementId(3), PLATE_PART, on_top),
+            Err(StudLatticeError::PlacedElsewhere(PlacementId(3)))
+        );
+        assert_eq!(owners(&finder), [3]);
+        finder.remove(PlacementId(3), PLATE_PART, base).unwrap();
         assert_eq!(signature(&finder, on_top), (0, Vec::new()));
     }
 }

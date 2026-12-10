@@ -13,7 +13,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p bench/tsconfig.json",
     "test": "vitest run",
-    "bench": "node --experimental-transform-types --no-warnings --expose-gc bench/connection-solver.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/technic-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solid-contact.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/plan-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/rail-aim.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/near-disk.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/road-network.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/level-crossings.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/closures-within-turns.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solve-closure.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/reversing-sections.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/mixed-power-loops.bench.ts"
+    "bench": "node --experimental-transform-types --no-warnings --expose-gc bench/connection-solver.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solid-contact.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/plan-fit.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/rail-aim.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/near-disk.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/road-network.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/level-crossings.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/closures-within-turns.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/solve-closure.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/reversing-sections.bench.ts && node --experimental-transform-types --no-warnings --expose-gc bench/mixed-power-loops.bench.ts"
   },
   "dependencies": {
     "@brr/math": "workspace:*",
@@ -21,6 +21,8 @@
   },
   "devDependencies": {
     "@brr/config": "workspace:*",
+    "@brr/engine-wasm": "workspace:*",
+    "@brr/test-fixtures": "workspace:*",
     "@types/node": "22.20.5",
     "typescript": "7.0.2",
     "vitest": "5.1.0"

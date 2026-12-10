@@ -596,7 +596,9 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
 0 Compiler wire corpus model
 0 Name: corpus.mpd
 0 Author: Brick Railroad
+0 !COLOUR Corpus_Teal CODE 500 VALUE #20A0A0 EDGE #333333
 1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat
 1 1 40.0003 -48 -20.25 0 0 1 0 1 0 -1 0 0 corpus-sub.ldr
 1 14 0 0 0 0.7071 0 0.7071 0 1 0 -0.7071 0 0.7071 3024.dat
 1 16 706.146652 0 0.02 1 0 0 0 1 0 0 0 1 74746.dat
@@ -635,6 +637,28 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-loop",
+        "0 FILE left.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 right.ldr\n0 FILE right.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 left.ldr\n",
+    );
+    refused_model(
+        corpus,
+        &mut compiler,
+        "read-model-damaged",
+        "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
+    );
+}
+
+fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
+    let refused = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, source.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record(name, compiler, &refused);
 }
 
 fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
@@ -1260,6 +1284,12 @@ const A_WAGON_ON_ONE_BOGIE: &str = "0 Custom wagon on one bogie and a pair of fi
 1 0 -80 -71 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
 
+const MY_WALL_ON_OPEN_STUDS: &str =
+    "0 Custom 1 x 6 x 5 wall turned half round, capped with a 1 x 6 plate, standing on its open studs' anti-studs
+1 4 0 0 0 -1 0 0 0 1 0 0 0 -1 3754.dat
+1 15 0 -8 0 -1 0 0 0 1 0 0 0 -1 3666.dat
+";
+
 fn bake_outcome(corpus: &mut Corpus, inputs: &Inputs, name: &str, model: &str, vehicles: bool) {
     let mut request = bake_request(inputs, vehicles);
     request["glyph"] = json!(true);
@@ -1301,6 +1331,13 @@ fn bake_outcomes(corpus: &mut Corpus, inputs: &Inputs) {
         inputs,
         "bake-seated",
         A_PLATE_A_QUARTER_LDU_OFF,
+        false,
+    );
+    bake_outcome(
+        corpus,
+        inputs,
+        "bake-unenclosed",
+        MY_WALL_ON_OPEN_STUDS,
         false,
     );
     bake_outcome(

@@ -18,6 +18,7 @@ brick-compile.workspace = true
 brick-extract.workspace = true
 brick-ldraw.workspace = true
 brick-math.workspace = true
+brick-outcome.workspace = true
 brick-solid.workspace = true
 brick-studio = { workspace = true, optional = true }
 serde.workspace = true

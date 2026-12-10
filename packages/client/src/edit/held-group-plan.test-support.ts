@@ -9,6 +9,7 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlanPose } from "./placed-chunks.ts";
+import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const MY_SIGNAL_BOX = [
   "0 My signal box, a user's own model built from official parts",
@@ -34,6 +35,7 @@ export async function twoSignalBoxesOnATable() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

@@ -20,10 +20,33 @@ export interface ModelCredit {
 
 export type ColorSource = Pick<PartBundle, "colors" | "parts">;
 
+export interface DefinedColor {
+  readonly name: string;
+  readonly srgb: number;
+  readonly alpha: number;
+  readonly edgeSrgb: number;
+}
+
+const FIRST_DEFINED_COLOR = 0x9000000;
+
+function sameDefinition(a: DefinedColor, b: DefinedColor): boolean {
+  return a.name === b.name && a.srgb === b.srgb && a.alpha === b.alpha && a.edgeSrgb === b.edgeSrgb;
+}
+
 export class ColorTable {
   private readonly codes: number[] = [];
+  private readonly defined = new Map<number, DefinedColor>();
 
   constructor(private readonly bundle: ColorSource) {}
+
+  defineColor(color: DefinedColor): number {
+    for (const [code, held] of this.defined) {
+      if (sameDefinition(held, color)) return code;
+    }
+    const code = FIRST_DEFINED_COLOR + this.defined.size;
+    this.defined.set(code, color);
+    return code;
+  }
 
   get size(): number {
     return this.codes.length;
@@ -32,7 +55,11 @@ export class ColorTable {
   indexOfCode(code: number): number {
     const existing = this.codes.indexOf(code);
     if (existing >= 0) return existing;
-    if (!isDirectColor(code) && !this.bundle.colors.some((c) => c.code === code)) {
+    if (
+      !isDirectColor(code) &&
+      !this.defined.has(code) &&
+      !this.bundle.colors.some((c) => c.code === code)
+    ) {
       throw new Error(`LDraw colour ${code} is not in LDConfig`);
     }
     this.codes.push(code);
@@ -60,7 +87,7 @@ export class ColorTable {
   }
 
   toSrgb(): Uint8Array {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => writeSrgb(srgb, i, colorOf(lookup, code).srgb));
     return srgb;
@@ -101,7 +128,9 @@ export class ColorTable {
     );
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => {
-      const value = isDirectColor(code) ? UNCOLOURED_EDGE_SRGB : edges.get(code);
+      const value = isDirectColor(code)
+        ? UNCOLOURED_EDGE_SRGB
+        : (this.defined.get(code)?.edgeSrgb ?? edges.get(code));
       if (value === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);
       writeSrgb(srgb, i, value);
     });
@@ -109,12 +138,25 @@ export class ColorTable {
   }
 
   toAlpha(): Uint8Array {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     return Uint8Array.from(this.codes, (code) => colorOf(lookup, code).alpha);
   }
 
+  ldrawColors(): ReadonlyMap<number, LdrawColor> {
+    return this.withDefined(ldrawColors(this.bundle));
+  }
+
+  withDefined(colors: ReadonlyMap<number, LdrawColor>): ReadonlyMap<number, LdrawColor> {
+    if (this.defined.size === 0) return colors;
+    const all = new Map(colors);
+    for (const [code, color] of this.defined) {
+      all.set(code, { srgb: color.srgb, alpha: color.alpha });
+    }
+    return all;
+  }
+
   thumbnailColors(codes: Iterable<number>): ReadonlyArray<ThumbnailColor> {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     return Array.from(codes, (code) => {
       const { srgb, alpha } = colorOf(lookup, code);
       return { code, rgb: `#${srgb.toString(HEX_RADIX).padStart(SRGB_HEX_DIGITS, "0")}`, alpha };
