@@ -134,8 +134,8 @@ import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
-const settled = settledClosures(kernel);
-const settledNow = () => settled;
+const settledSearch = settledClosures(kernel);
+const settledNow = () => settledSearch;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();

@@ -32,7 +32,10 @@ import {
   PLAN_SERVICE,
   STARTER_FILES,
   STARTER_WORLDS,
+  TRACK_WORLD,
 } from "../src/tokens.ts";
+import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
+import { pose16, zeta16 } from "@brr/math";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
@@ -107,6 +110,18 @@ const USER_ROAD_SWEEP_ROWS = 7;
 const SWEEP_STUD_LDU = 20;
 const SWEEP_ROW_LDU = 340;
 const IMPORT_WAITS = 6_000;
+const USER_TRACK_MODE = "user-track-hover";
+const USER_TRACK_FILE = "my-twin-line-yard.ldr";
+const USER_TRACK_PATH = new URL(`../../../import/test-data/${USER_TRACK_FILE}`, import.meta.url);
+const FAR_STRAIGHT = "ldraw:74746";
+const FAR_STRAIGHTS = 2;
+const FAR_EAST_STUDS = 16n;
+const FAR_FIRST_ROW_STUDS = -400n;
+const FAR_ROW_STEP_STUDS = -100n;
+const FAR_RUNS: ReadonlyArray<readonly [bigint, bigint]> = [
+  [4_478_554_083n, 3_166_815_962n],
+  [14_398_739_476_117_879n, 10_181_446_324_101_389n],
+];
 const NEAR_CELLS = 9;
 const STUD_OFF_LDU = 20;
 const P95 = 0.95;
@@ -257,6 +272,7 @@ function median(values: ReadonlyArray<number>): number {
 
 const mode = process.argv[2] ?? "held";
 const fixture = process.argv.includes("--fixture");
+const far = process.argv.includes("--far");
 const straightRuns = Number(flag("--straight-runs") ?? (fixture ? FIXTURE_RUNS : 0));
 const warmupMoves = Number(flag("--warmup") ?? 400);
 const windowMoves = Number(flag("--window") ?? 200);
@@ -290,7 +306,7 @@ if (fixture) {
     }),
   );
 }
-if (mode === USER_ROAD_MODE) {
+if (mode === USER_ROAD_MODE || mode === USER_TRACK_MODE) {
   container
     .rebind(MODEL_IMPORTER)
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
@@ -318,6 +334,36 @@ if (fixture) {
   await declareStarterOutsideParts(FIXTURE_STARTER);
   await openStarter(FIXTURE_STARTER);
 }
+
+async function layFarRuns(): Promise<void> {
+  const { trackCatalog } = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+  const world = container.get(TRACK_WORLD);
+  const drawing = world.drawing();
+  const straight = trackCatalog.pieces.findIndex((piece) => piece.part === FAR_STRAIGHT);
+  if (!drawing || straight < 0) throw new Error("the track world has no 9V straight to lay far");
+  FAR_RUNS.forEach(([numerator, denominator], row) => {
+    const origin = zeta16([
+      numerator + FAR_EAST_STUDS,
+      0n,
+      -denominator,
+      0n,
+      FAR_FIRST_ROW_STUDS + BigInt(row) * FAR_ROW_STEP_STUDS,
+      0n,
+      denominator,
+      0n,
+    ]);
+    const run = chainedPoses(
+      { parts: [], trackCatalog },
+      pose16(origin, 0),
+      Array.from({ length: FAR_STRAIGHTS }, () => FAR_STRAIGHT),
+    );
+    for (const [, placement] of run) {
+      world.apply(drawing.arrangementChange(drawing.arrangementOfPiece(straight), placement, 0));
+    }
+  });
+}
+
+if (far) await layFarRuns();
 
 function aimAt(x: number, z: number): void {
   backend.aim(x, z);
@@ -488,6 +534,37 @@ async function importedUserRoads(): Promise<string> {
   throw new Error(`${USER_ROAD_FILE} didn't settle after import`);
 }
 
+async function importedUserTrack(): Promise<string> {
+  const bytes = new Uint8Array(await readFile(USER_TRACK_PATH));
+  if (!(await editor.importModelFile({ name: USER_TRACK_FILE, bytes }))) {
+    throw new Error(`${USER_TRACK_FILE} didn't import`);
+  }
+  for (let wait = 0; wait < IMPORT_WAITS; wait++) {
+    const item = editor.snapshot().modelImport?.item;
+    if (item && editor.snapshot().studChecks === 0) return item;
+    await new Promise((resolve) => setTimeout(resolve, LOAD_WAIT_MS));
+  }
+  throw new Error(`${USER_TRACK_FILE} didn't settle after import`);
+}
+
+async function userTrackNearEnds(): Promise<(i: number) => void> {
+  editor.chooseItem(TRACK_ITEM);
+  for (let run = 0; run < NEAR_END_RUNS; run++) {
+    const z = NEAR_ENDS_Z + run * RUN_SPACING_LDU;
+    stroke([
+      [-1280, z],
+      [-640, z],
+      [0, z],
+    ]);
+  }
+  editor.dropTrackEnd();
+  await hold(await importedUserTrack());
+  return (i) => {
+    aimAt(-1600 + (i % 37) * 53.1, NEAR_ENDS_Z - 320 + (i % 13) * 241.3);
+    editor.pointerMove(0, 0);
+  };
+}
+
 async function userRoadsBesideTheRoadRow(): Promise<(i: number) => void> {
   const userRoads = await importedUserRoads();
   await hold(userRoads);
@@ -561,6 +638,8 @@ async function moves(): Promise<(i: number) => void> {
       };
     case USER_ROAD_MODE:
       return userRoadsBesideTheRoadRow();
+    case USER_TRACK_MODE:
+      return userTrackNearEnds();
     case "road-hover":
       editor.chooseItem(ROAD_PLATE);
       return (i) => {
@@ -859,6 +938,7 @@ function measureWindows(move: (i: number) => void): void {
     mode,
     smart,
     fixture,
+    far,
     straightRuns,
     warmupMoves,
     laidPieces,
