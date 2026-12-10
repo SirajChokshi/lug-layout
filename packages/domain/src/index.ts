@@ -4,22 +4,25 @@ export {
   PLACEMENT_CELL_INTS,
   PLACEMENT_JOINED,
   PLACEMENT_MISMATCHED,
-  RoadNetwork,
-  closesRoadEdge,
   roadwayCells,
   type RoadEdgeSegment,
-  type RoadFitSource,
   type RoadJoinReport,
   type RoadPlacement,
   type RoadSurface,
 } from "./road-joins.ts";
 export { RoadFit } from "./road-fit.ts";
+export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
-  NOTHING_BESIDE,
-  RoadMeeting,
-  UNNAMED_PARTNER,
-  type RoadSurroundings,
-} from "./road-meeting.ts";
+  KernelRoadWorld,
+  LIVE_ROAD_VIEW,
+  type LiftVerdict,
+  type RoadCellVolumes,
+  type RoadFitCounts,
+  type RoadHeight,
+  RoadSnaps,
+  type RoadMeetingRows,
+  type RoadTurns,
+} from "./kernel-roads.ts";
 export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
 export {
   EditHistory,
