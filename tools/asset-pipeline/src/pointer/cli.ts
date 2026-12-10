@@ -1,4 +1,5 @@
 import { BundleLod } from "@brr/schema/bundle";
+import { BUNDLE_POINTER_FILE } from "@brr/schema/bundle-pointer";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundleInputKey, remoteManifestFile } from "../bundle-key.ts";
@@ -9,6 +10,7 @@ import {
   type ServedScope,
 } from "../publication/pinned-publication.ts";
 import { waitUntilServed } from "../remote-bundle.ts";
+import { liveAppProblems } from "./live-app.ts";
 import { bundleBaseUrl } from "./live-bundles.ts";
 import { partBundlePointer } from "./part-bundle-pointer.ts";
 
@@ -52,10 +54,36 @@ async function verifyServedCommand(flags: ReadonlyArray<string>): Promise<void> 
   );
 }
 
+async function verifyLiveCommand(): Promise<void> {
+  const appUrl = process.env["PRODUCTION_URL"];
+  if (!appUrl) throw new Error("set PRODUCTION_URL to the app whose bundle to check");
+  const baseUrl = await bundleBaseUrl(storeConfigPath);
+  const response = await fetch(appUrl);
+  if (!response.ok) throw new Error(`GET ${appUrl} failed with ${response.status}`);
+  const problems = await liveAppProblems(
+    appUrl,
+    await response.text(),
+    baseUrl,
+    httpReader(baseUrl),
+  );
+  if (problems.length > 0) {
+    const annotation = process.env["GITHUB_ACTIONS"] ? "::error::" : "";
+    process.stdout.write(problems.map((problem) => `${annotation}${problem}\n`).join(""));
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(
+    `${appUrl} pins the bundle ${BUNDLE_POINTER_FILE} names at ${baseUrl}, and every LOD's manifest is served\n`,
+  );
+}
+
 const command = process.argv[2];
 switch (command) {
   case "verify-served":
     await verifyServedCommand(process.argv.slice(3));
+    break;
+  case "verify-live":
+    await verifyLiveCommand();
     break;
   case "point":
   case "current":
@@ -73,7 +101,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: pointer/cli.ts verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: pointer/cli.ts verify-served [--all] [--wait] | verify-live | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 2;
 }
