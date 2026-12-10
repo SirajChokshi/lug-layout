@@ -3,6 +3,7 @@ import {
   LIVE_ROAD_VIEW,
   NO_STUD,
   RoadFit,
+  RoadSnaps,
   type RoadFitCounts,
   type RoadHeight,
   type RoadPlacement,
@@ -116,6 +117,33 @@ function roadWorld(placements: ReadonlyArray<RoadPlacement>): KernelRoadWorld {
 function world(placements: ReadonlyArray<RoadPlacement>): PlacedRoads {
   const roads = roadWorld(placements);
   return PlacedRoads.live(() => roads);
+}
+
+const snapped = new RoadSnaps();
+
+function snapOf(
+  roads: PlacedRoads,
+  surface: RoadSurface,
+  preferredRot: number,
+  direction: 1 | -1,
+  height: RoadHeight,
+  cursorX: number,
+  cursorZ: number,
+  turns: number,
+) {
+  if (
+    !roads.snapToEdge(surface, preferredRot, direction, height, cursorX, cursorZ, turns, snapped)
+  ) {
+    return null;
+  }
+  return {
+    x: snapped.x[0] ?? 0,
+    z: snapped.z[0] ?? 0,
+    rot: snapped.rot[0] ?? 0,
+    metCells: snapped.metCells[0] ?? 0,
+    joinedCells: snapped.joinedCells[0] ?? 0,
+    joinedRoadCells: snapped.joinedRoadCells[0] ?? 0,
+  };
 }
 
 function counted(pieces: ReadonlyArray<RoadPlacement>, at: RoadPlacement): number {
@@ -236,7 +264,7 @@ describe("road-edge snap", () => {
 
   it("turns a curve to whichever quarter turn joins its lanes to an open straight end, from any starting rotation", () => {
     for (const preferred of QUARTER_TURNS) {
-      const snap = roads.snapToEdge(curve, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
+      const snap = snapOf(roads, curve, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
       expect(snap).not.toBeNull();
       if (!snap) continue;
       const fit = roads.fit(
@@ -257,18 +285,11 @@ describe("road-edge snap", () => {
     "offers the curve's other lane-joining turn when the user asks for the %s rotation",
     (_, direction) => {
       for (const preferred of QUARTER_TURNS) {
-        const first = roads.snapToEdge(
-          curve,
-          preferred,
-          1,
-          ON_THE_TABLE,
-          0,
-          openEnd + 200,
-          ANY_TURN,
-        );
+        const first = snapOf(roads, curve, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
         if (!first) throw new Error("the curve does not snap to the open end");
         const turned = (first.rot + direction + 4) % 4;
-        const next = roads.snapToEdge(
+        const next = snapOf(
+          roads,
           curve,
           turned,
           direction,
@@ -286,7 +307,7 @@ describe("road-edge snap", () => {
   it("snaps a turned non-square end strip flush onto the open end at a turn whose lanes meet it, and never into the end", () => {
     const strip = rowsOf(roadBaseplate("44336"), 0, 2);
     for (const preferred of QUARTER_TURNS) {
-      const snap = roads.snapToEdge(strip, preferred, 1, ON_THE_TABLE, 0, openEnd + 30, ANY_TURN);
+      const snap = snapOf(roads, strip, preferred, 1, ON_THE_TABLE, 0, openEnd + 30, ANY_TURN);
       expect(snap, `preferred ${preferred}`).not.toBeNull();
       if (!snap) continue;
       const placed = { id: -1, x: snap.x, z: snap.z, yLdu: 0, rot: snap.rot, surface: strip };
@@ -300,7 +321,7 @@ describe("road-edge snap", () => {
   it("snaps a piece beside a sidewalk at the stud under the cursor, part-way along it as well as flush with its corner, meeting exactly the cells that overlap", () => {
     const sideX = cellExtent(straight).maxX;
     for (const cursorZ of [-260, -60, 0, 140, 300]) {
-      const snap = roads.snapToEdge(curve, 0, 1, ON_THE_TABLE, sideX + 300, cursorZ, ANY_TURN);
+      const snap = snapOf(roads, curve, 0, 1, ON_THE_TABLE, sideX + 300, cursorZ, ANY_TURN);
       expect(snap).toEqual({
         x: sideX + PLATE_SPAN / 2,
         z: cursorZ,
@@ -317,7 +338,8 @@ describe("road-edge snap", () => {
     const sideX = cellExtent(straight).maxX;
     for (const preferred of QUARTER_TURNS) {
       for (const cursorZ of [-260, 0, 300]) {
-        const snap = roads.snapToEdge(
+        const snap = snapOf(
+          roads,
           crossroads,
           preferred,
           1,
@@ -343,7 +365,7 @@ describe("road-edge snap", () => {
         surface: roadBaseplate("44343"),
       };
       const both = world([turned, crossroads]);
-      const snap = both.snapToEdge(straight.surface, 0, 1, ON_THE_TABLE, -400, -160, ANY_TURN);
+      const snap = snapOf(both, straight.surface, 0, 1, ON_THE_TABLE, -400, -160, ANY_TURN);
       expect(snap).toMatchObject({ x: -PLATE_SPAN, z: 0, joinedRoadCells: 20 });
     }
   });
@@ -364,7 +386,8 @@ describe("road-edge snap", () => {
     placed.place(raised.id, key, { x: 0, z: 0, yPlates: 0, rot: 0 }, raisedExtent);
     const both = PlacedRoads.live(() => placed);
     for (const preferred of QUARTER_TURNS) {
-      const snap = both.snapToEdge(
+      const snap = snapOf(
+        both,
         straight.surface,
         preferred,
         1,
@@ -381,15 +404,7 @@ describe("road-edge snap", () => {
     for (const offsetZ of [-7, 7]) {
       const offset: RoadPlacement = { ...straight, id: 1, x: PLATE_SPAN, z: PLATE_SPAN + offsetZ };
       const both = world([straight, offset]);
-      const snap = both.snapToEdge(
-        straight.surface,
-        0,
-        1,
-        ON_THE_TABLE,
-        PLATE_SPAN + 80,
-        0,
-        ANY_TURN,
-      );
+      const snap = snapOf(both, straight.surface, 0, 1, ON_THE_TABLE, PLATE_SPAN + 80, 0, ANY_TURN);
       expect(snap).toEqual({
         x: PLATE_SPAN,
         z: offsetZ,
@@ -404,7 +419,7 @@ describe("road-edge snap", () => {
   it("never snaps an 8-stud dual carriageway end onto a 6-stud road end, whatever the rotation", () => {
     const dual = roadBaseplate("30225b");
     for (const preferred of QUARTER_TURNS) {
-      const snap = roads.snapToEdge(dual, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
+      const snap = snapOf(roads, dual, preferred, 1, ON_THE_TABLE, 0, openEnd + 200, ANY_TURN);
       expect(snap).toBeNull();
     }
   });

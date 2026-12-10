@@ -8,7 +8,7 @@ import {
   type RoadMeetingRows,
   type RoadCellVolumes,
   type RoadPlacement,
-  type RoadSnap,
+  type RoadSnaps,
   type RoadSurface,
 } from "@brr/domain";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
@@ -56,6 +56,8 @@ const viewDrops = new FinalizationRegistry<{
 }>(({ world, view }) => world.dropView(view));
 
 export class PlacedRoads {
+  private readonly turns = { preferredRot: 0, direction: 1, turns: 1 };
+
   private constructor(
     private readonly worldOf: RoadWorldOf,
     readonly view: number,
@@ -103,15 +105,13 @@ export class PlacedRoads {
     cursorX: number,
     cursorZ: number,
     turns: number,
-  ): ReadonlyArray<RoadSnap> {
-    return this.worldOf().snaps(
-      this.view,
-      surface,
-      { preferredRot, direction, turns },
-      cursorX,
-      cursorZ,
-      height,
-    );
+    into: RoadSnaps,
+  ): RoadSnaps {
+    const turning = this.turns;
+    turning.preferredRot = preferredRot;
+    turning.direction = direction;
+    turning.turns = turns;
+    return this.worldOf().snaps(this.view, surface, turning, cursorX, cursorZ, height, into);
   }
 
   snapToEdge(
@@ -122,9 +122,11 @@ export class PlacedRoads {
     cursorX: number,
     cursorZ: number,
     turns: number,
-  ): RoadSnap | null {
+    into: RoadSnaps,
+  ): boolean {
     return (
-      this.snapsNear(surface, preferredRot, direction, height, cursorX, cursorZ, turns)[0] ?? null
+      this.snapsNear(surface, preferredRot, direction, height, cursorX, cursorZ, turns, into)
+        .count > 0
     );
   }
 }

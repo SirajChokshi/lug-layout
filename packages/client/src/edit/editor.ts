@@ -37,8 +37,8 @@ import {
   RoadMeeting,
   UNNAMED_PARTNER,
   World,
+  RoadSnaps,
   type RoadHeight,
-  type RoadSnap,
   addShards,
   withoutUnresolved,
   shardPoses,
@@ -1442,8 +1442,8 @@ function sameLatticePose(a: LatticePose, b: LatticePose): boolean {
   return a.x === b.x && a.z === b.z && a.rot === b.rot && a.yPlates === b.yPlates;
 }
 
-function atSnap(pose: LatticePose, snap: RoadSnap): boolean {
-  return pose.x === snap.x && pose.z === snap.z && pose.rot === snap.rot;
+function atSnap(pose: LatticePose, snaps: RoadSnaps, s: number): boolean {
+  return pose.x === snaps.x[s] && pose.z === snaps.z[s] && pose.rot === snaps.rot[s];
 }
 
 function roadOverlapReason(overlapping: number): Reason {
@@ -2057,6 +2057,8 @@ const ACTION_NAMES: Readonly<Record<GroupAction, string>> = {
 const NO_OFFSET = { dx: 0, dz: 0 } as const;
 const NO_JOINTS_TO_KEEP = 0;
 const CURSOR_LIFT_STEP = 0;
+const NO_ROAD_SNAP = -1;
+const TABLE_ROAD_Y_LDU = RESTS_ON_TABLE_Y_PLATES * PLATE_LDU;
 
 interface KeptRoadSnap {
   readonly item: string;
@@ -2170,7 +2172,7 @@ class RoadSnapQuery {
   cursorZ = 0;
   revision = -1;
   placedRoads: PlacedRoads | null = null;
-  snaps: ReadonlyArray<RoadSnap> = [];
+  readonly snaps = new RoadSnaps();
 
   answers(
     surface: RoadSurface,
@@ -2203,7 +2205,6 @@ class RoadSnapQuery {
     cursorZ: number,
     revision: number,
     placedRoads: PlacedRoads,
-    snaps: ReadonlyArray<RoadSnap>,
   ): void {
     this.surface = surface;
     this.rot = rot;
@@ -2213,7 +2214,6 @@ class RoadSnapQuery {
     this.cursorZ = cursorZ;
     this.revision = revision;
     this.placedRoads = placedRoads;
-    this.snaps = snaps;
   }
 }
 const WHOLE_GROUP_COMPONENT = 0;
@@ -3850,6 +3850,11 @@ export class Editor implements IEditor, IEditedWorld {
     fixedYLdu: null,
     tablePlates: RESTS_ON_TABLE_Y_PLATES,
   };
+  private readonly groupRoadHeight: { fixedYLdu: number | null; tablePlates: number } = {
+    fixedYLdu: TABLE_ROAD_Y_LDU,
+    tablePlates: RESTS_ON_TABLE_Y_PLATES,
+  };
+  private readonly groupRoadSnaps = new RoadSnaps();
   private readonly roadFit = new RoadFit();
   private readonly roadMeeting = new RoadMeeting();
   private metRoads: MetRoads | null = null;
@@ -8346,26 +8351,26 @@ export class Editor implements IEditor, IEditedWorld {
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
     const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
-    const snap = this.acceptedRoadSnap(placeable, shown, snaps);
-    if (!snap) return null;
+    const s = this.acceptedRoadSnap(placeable, shown, snaps);
+    if (s === NO_ROAD_SNAP) return null;
     const { pose } = shown;
-    const moved = !atSnap(pose, snap);
+    const moved = !atSnap(pose, snaps, s);
     const snapped = moved ? { ...this.tilePose } : { ...pose };
     if (moved) {
-      this.hoverX = snap.x;
-      this.hoverZ = snap.z;
-      this.placeRot = snap.rot;
+      this.hoverX = snaps.x[s] ?? 0;
+      this.hoverZ = snaps.z[s] ?? 0;
+      this.placeRot = snaps.rot[s] ?? 0;
       this.aimRoadSnap(placeable, snapped);
     }
     if (turns !== HELD_TURN) {
-      this.setHeldTurn(snap.rot);
+      this.setHeldTurn(snaps.rot[s] ?? 0);
       this.pendingTurns = HELD_TURN;
     }
     const view: RoadSnapView = {
       state: "snapped",
-      metCells: snap.metCells,
-      joinedCells: snap.joinedCells,
-      joinedRoadCells: snap.joinedRoadCells,
+      metCells: snaps.metCells[s] ?? 0,
+      joinedCells: snaps.joinedCells[s] ?? 0,
+      joinedRoadCells: snaps.joinedRoadCells[s] ?? 0,
       mismatchedCells: 0,
       overlappingCells: 0,
       partners: this.roadPartnersAt(surface, snapped),
@@ -8383,19 +8388,13 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
-  private acceptedRoadSnap(
-    placeable: Placeable,
-    shown: PlacementHover,
-    snaps: ReadonlyArray<RoadSnap>,
-  ): RoadSnap | null {
+  private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {
     const joints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
-    for (let s = 0; s < snaps.length; s++) {
-      const snap = snaps[s];
-      if (!snap) continue;
-      if (shown.accepted && atSnap(shown.pose, snap)) return snap;
-      if (this.roadSnapAccepted(placeable, snap, joints)) return snap;
+    for (let s = 0; s < snaps.count; s++) {
+      if (shown.accepted && atSnap(shown.pose, snaps, s)) return s;
+      if (this.roadSnapAccepted(placeable, snaps, s, joints)) return s;
     }
-    return null;
+    return NO_ROAD_SNAP;
   }
 
   private snapsNear(
@@ -8403,7 +8402,7 @@ export class Editor implements IEditor, IEditedWorld {
     cursorX: number,
     cursorZ: number,
     turns: number,
-  ): ReadonlyArray<RoadSnap> {
+  ): RoadSnaps {
     const query = this.snapQuery;
     const revision = this.search.revision();
     const { ghostRot, turnDirection, placedRoads } = this;
@@ -8421,7 +8420,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       return query.snaps;
     }
-    const snaps = placedRoads.snapsNear(
+    placedRoads.snapsNear(
       surface,
       ghostRot,
       turnDirection,
@@ -8429,6 +8428,7 @@ export class Editor implements IEditor, IEditedWorld {
       cursorX,
       cursorZ,
       turns,
+      query.snaps,
     );
     query.remember(
       surface,
@@ -8439,9 +8439,8 @@ export class Editor implements IEditor, IEditedWorld {
       cursorZ,
       revision,
       placedRoads,
-      snaps,
     );
-    return snaps;
+    return query.snaps;
   }
 
   private keptSnapHolds(): KeptRoadSnap | null {
@@ -8542,13 +8541,18 @@ export class Editor implements IEditor, IEditedWorld {
     return this.snapMates.jointCount - trackJoins >= kept.connectorJoints;
   }
 
-  private roadSnapAccepted(placeable: Placeable, snap: RoadSnap, joints: number): boolean {
+  private roadSnapAccepted(
+    placeable: Placeable,
+    snaps: RoadSnaps,
+    s: number,
+    joints: number,
+  ): boolean {
     const connected = this.connectedOf(placeable);
     const pose = this.tilePose;
-    pose.x = snap.x;
-    pose.z = snap.z;
-    pose.rot = snap.rot;
-    pose.yPlates = this.restingYPlatesAt(snap.x, snap.z);
+    pose.x = snaps.x[s] ?? 0;
+    pose.z = snaps.z[s] ?? 0;
+    pose.rot = snaps.rot[s] ?? 0;
+    pose.yPlates = this.restingYPlatesAt(pose.x, pose.z);
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     if (!choice.accepted) return false;
@@ -14192,19 +14196,14 @@ export class Editor implements IEditor, IEditedWorld {
       const surface = members[index]?.placeable.road;
       const pose = targets[index];
       if (!surface || !pose) continue;
-      const height = { fixedYLdu: pose.yPlates * PLATE_LDU, tablePlates: RESTS_ON_TABLE_Y_PLATES };
-      const snapped = placedRoads.snapToEdge(
-        surface,
-        pose.rot,
-        1,
-        height,
-        pose.x,
-        pose.z,
-        HELD_TURN,
-      );
-      if (!snapped) continue;
-      const dx = snapped.x - pose.x;
-      const dz = snapped.z - pose.z;
+      const height = this.groupRoadHeight;
+      height.fixedYLdu = pose.yPlates * PLATE_LDU;
+      const snaps = this.groupRoadSnaps;
+      if (!placedRoads.snapToEdge(surface, pose.rot, 1, height, pose.x, pose.z, HELD_TURN, snaps)) {
+        continue;
+      }
+      const dx = (snaps.x[0] ?? 0) - pose.x;
+      const dz = (snaps.z[0] ?? 0) - pose.z;
       const distance = planeHypot(dx, dz);
       if (!best || distance < best.distance) best = { dx, dz, distance };
     }

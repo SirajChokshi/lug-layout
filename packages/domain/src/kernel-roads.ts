@@ -44,13 +44,33 @@ export interface RoadMeetingRows {
   readonly unevenSteps: Uint8Array;
 }
 
-export interface RoadSnap {
-  readonly x: number;
-  readonly z: number;
-  readonly rot: number;
-  readonly metCells: number;
-  readonly joinedCells: number;
-  readonly joinedRoadCells: number;
+const FIRST_SNAPS = 16;
+
+function grownInts(from: Int32Array, length: number): Int32Array<ArrayBuffer> {
+  const to = new Int32Array(length);
+  to.set(from);
+  return to;
+}
+
+export class RoadSnaps {
+  count = 0;
+  x = new Int32Array(FIRST_SNAPS);
+  z = new Int32Array(FIRST_SNAPS);
+  rot = new Int32Array(FIRST_SNAPS);
+  metCells = new Int32Array(FIRST_SNAPS);
+  joinedCells = new Int32Array(FIRST_SNAPS);
+  joinedRoadCells = new Int32Array(FIRST_SNAPS);
+
+  reserve(count: number): void {
+    if (this.x.length >= count) return;
+    const length = Math.max(count, 2 * this.x.length);
+    this.x = grownInts(this.x, length);
+    this.z = grownInts(this.z, length);
+    this.rot = grownInts(this.rot, length);
+    this.metCells = grownInts(this.metCells, length);
+    this.joinedCells = grownInts(this.joinedCells, length);
+    this.joinedRoadCells = grownInts(this.joinedRoadCells, length);
+  }
 }
 
 export interface RoadHeight {
@@ -340,7 +360,8 @@ export class KernelRoadWorld {
     cursorX: number,
     cursorZ: number,
     height: RoadHeight,
-  ): ReadonlyArray<RoadSnap> {
+    into: RoadSnaps,
+  ): RoadSnaps {
     if (!isRot90(turns.preferredRot)) {
       throw new Error(`rotation ${turns.preferredRot} is not a quarter turn 0-3`);
     }
@@ -357,19 +378,18 @@ export class KernelRoadWorld {
     );
     const words = this.kernel.outSignedWords();
     const at = this.kernel.outAt();
-    const snaps: RoadSnap[] = [];
+    into.reserve(count);
     for (let s = 0; s < count; s++) {
       const w = at + s * ROAD_SNAP_WORDS;
-      snaps.push({
-        x: words[w] ?? 0,
-        z: words[w + 1] ?? 0,
-        rot: words[w + 2] ?? 0,
-        metCells: words[w + 3] ?? 0,
-        joinedCells: words[w + 4] ?? 0,
-        joinedRoadCells: words[w + 5] ?? 0,
-      });
+      into.x[s] = words[w] ?? 0;
+      into.z[s] = words[w + 1] ?? 0;
+      into.rot[s] = words[w + 2] ?? 0;
+      into.metCells[s] = words[w + 3] ?? 0;
+      into.joinedCells[s] = words[w + 4] ?? 0;
+      into.joinedRoadCells[s] = words[w + 5] ?? 0;
     }
-    return snaps;
+    into.count = count;
+    return into;
   }
 
   resting(x: number, z: number, tablePlates: number): number {

@@ -19,8 +19,8 @@ export {
   type RoadCellVolumes,
   type RoadFitCounts,
   type RoadHeight,
+  RoadSnaps,
   type RoadMeetingRows,
-  type RoadSnap,
   type RoadTurns,
 } from "./kernel-roads.ts";
 export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
