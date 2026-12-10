@@ -463,15 +463,21 @@ impl Checker {
         )?;
         if overlapping != NO_OVERLAP {
             self.remember(overlapping);
-            let exemptable = match exempt {
+            let zoned = match exempt {
                 Exempt::Never => false,
-                Exempt::Always => true,
-                Exempt::Mated { bridges } => self.voted(worlds, query, bridges, votes)? > 0,
+                Exempt::Always if hinted && !self.hit_pair_joins(worlds, query)? => {
+                    return Ok(true);
+                }
+                Exempt::Always => self.zones(worlds, query, held)? > 0,
+                Exempt::Mated { bridges } if votes.is_some() => {
+                    self.voted(worlds, query, bridges, votes)? > 0
+                        && self.zones(worlds, query, held)? > 0
+                }
+                Exempt::Mated { bridges } => {
+                    self.zones(worlds, query, held)? > 0
+                        && self.voted(worlds, query, bridges, votes)? > 0
+                }
             };
-            if hinted && exemptable && !self.hit_pair_joins(worlds, query)? {
-                return Ok(true);
-            }
-            let zoned = exemptable && self.zones(worlds, query, held)? > 0;
             let blocking = if zoned {
                 let mut hit = OverlapHit {
                     instance: UNWRITTEN,

@@ -108,10 +108,36 @@ fn copy_blocker(owner: i32, from: &OverlapHit, to: &mut OverlapHit) {
     };
 }
 
-fn local_bounds(local: &LocalVolumes) -> Option<[i32; 4]> {
-    let xs = local.cell_x.iter().copied();
-    let zs = local.cell_z.iter().copied();
-    Some([xs.clone().min()?, zs.clone().min()?, xs.max()?, zs.max()?])
+struct CellGrid {
+    min: [i32; 2],
+    max: [i32; 2],
+    cells: Vec<Option<usize>>,
+}
+
+impl CellGrid {
+    fn of(local: &LocalVolumes) -> Option<Self> {
+        let xs = local.cell_x.iter().copied();
+        let zs = local.cell_z.iter().copied();
+        let min = [xs.clone().min()?, zs.clone().min()?];
+        let max = [xs.max()?, zs.max()?];
+        let width = (max[0] - min[0] + 1) as usize;
+        let depth = (max[1] - min[1] + 1) as usize;
+        let mut grid = Self {
+            min,
+            max,
+            cells: vec![None; width * depth],
+        };
+        for c in 0..local.count() {
+            let at = grid.index(local.cell_x[c], local.cell_z[c]);
+            grid.cells[at] = Some(c);
+        }
+        Some(grid)
+    }
+
+    fn index(&self, x: i32, z: i32) -> usize {
+        let width = (self.max[0] - self.min[0] + 1) as usize;
+        (z - self.min[1]) as usize * width + (x - self.min[0]) as usize
+    }
 }
 
 fn contains(rect: &[i32; 4], x: i32, z: i32) -> bool {
@@ -121,7 +147,6 @@ fn contains(rect: &[i32; 4], x: i32, z: i32) -> bool {
 #[derive(Default)]
 pub struct CellScan {
     near: Vec<[i32; 4]>,
-    cells: Vec<(i32, i32, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,16 +170,19 @@ pub struct BodyWorld {
     held_as: Option<(u64, VolumePose)>,
     studs: PosedCells,
     studs_as: Option<(u64, VolumePose)>,
+    grids: FxHashMap<u64, Option<CellGrid>>,
 }
 
 impl BodyWorld {
     pub fn load_volumes(&mut self, key: u64, volumes: LocalVolumes) -> Result<(), BodyError> {
         self.held_as = None;
+        self.grids.remove(&key);
         Ok(self.volumes.load(key, volumes)?)
     }
 
     pub fn unload_volumes(&mut self, key: u64) {
         self.held_as = None;
+        self.grids.remove(&key);
         self.volumes.unload(key);
     }
 
@@ -309,19 +337,23 @@ impl BodyWorld {
     ) -> Result<i32, BodyError> {
         self.pose_held(volumes, pose)?;
         self.exemptions.moving = moving;
-        let Some([x0, z0, x1, z1]) = self.volumes.volumes(volumes).and_then(local_bounds) else {
-            return Ok(NO_OVERLAP);
-        };
-        let (ax, az) = posed_cell(x0, z0, pose);
-        let (bx, bz) = posed_cell(x1, z1, pose);
-        let extent = [ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)];
         let BodyWorld {
             volumes: world,
             held,
             exemptions,
+            grids,
             ..
         } = self;
-        let CellScan { near, cells } = scan;
+        let grid = grids
+            .entry(volumes)
+            .or_insert_with(|| world.volumes(volumes).and_then(CellGrid::of));
+        let Some(grid) = grid.as_ref() else {
+            return Ok(NO_OVERLAP);
+        };
+        let (ax, az) = posed_cell(grid.min[0], grid.min[1], pose);
+        let (bx, bz) = posed_cell(grid.max[0], grid.max[1], pose);
+        let extent = [ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)];
+        let near = &mut scan.near;
         near.clear();
         world.index.footprints_meeting(
             extent[0],
@@ -346,35 +378,28 @@ impl BodyWorld {
         }
         let (ax, az) = unposed_cell(window[0], window[1], pose);
         let (bx, bz) = unposed_cell(window[2], window[3], pose);
-        let local = world
-            .volumes(volumes)
-            .ok_or(BodyError::Volumes(VolumeError::UnknownVolumes(volumes)))?;
-        cells.clear();
-        for c in 0..local.count() {
-            let (lx, lz) = (local.cell_x[c], local.cell_z[c]);
-            let inside =
-                (ax.min(bx)..=ax.max(bx)).contains(&lx) && (az.min(bz)..=az.max(bz)).contains(&lz);
-            if !inside || held.top_ldu[c] <= held.bottom_ldu[c] {
-                continue;
-            }
-            let (x, z) = (held.cell_x[c], held.cell_z[c]);
-            if near.iter().any(|rect| contains(rect, x, z)) {
-                cells.push((lz, lx, c));
-            }
-        }
-        cells.sort_unstable();
-        for &(_, _, c) in cells.iter() {
-            let (x, z) = (held.cell_x[c], held.cell_z[c]);
-            let mut hit = OverlapHit::default();
-            let mut ignore = Ignore::Bystanders(exemptions);
-            if world
-                .index
-                .first_overlap(x, z, held, c, &mut ignore, &mut hit)
-            {
-                hit.cell_x = x;
-                hit.cell_z = z;
-                *out = hit;
-                return Ok(c as i32);
+        for local_z in az.min(bz).max(grid.min[1])..=az.max(bz).min(grid.max[1]) {
+            for local_x in ax.min(bx).max(grid.min[0])..=ax.max(bx).min(grid.max[0]) {
+                let Some(c) = grid.cells[grid.index(local_x, local_z)] else {
+                    continue;
+                };
+                let (x, z) = (held.cell_x[c], held.cell_z[c]);
+                if held.top_ldu[c] <= held.bottom_ldu[c]
+                    || !near.iter().any(|rect| contains(rect, x, z))
+                {
+                    continue;
+                }
+                let mut hit = OverlapHit::default();
+                let mut ignore = Ignore::Bystanders(exemptions);
+                if world
+                    .index
+                    .first_overlap(x, z, held, c, &mut ignore, &mut hit)
+                {
+                    hit.cell_x = x;
+                    hit.cell_z = z;
+                    *out = hit;
+                    return Ok(c as i32);
+                }
             }
         }
         Ok(NO_OVERLAP)
