@@ -12,6 +12,7 @@ import type {
   GroundSettings,
   ISceneBackend,
   LookSettings,
+  PaletteColors,
   PartMeshUpdate,
   PartPalette,
   RebaseEvent,
@@ -67,6 +68,7 @@ export class HeadlessBackend implements ISceneBackend {
   readonly chunksSet: number[] = [];
   readonly farModels = new Map<number, FarModelPlacement>();
   private readonly detailedMeshes: PartMesh[] = [];
+  private colors: PaletteColors | null = null;
   setPalette(palette: PartPalette): void {
     this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
     this.detailedMeshes.splice(
@@ -74,6 +76,31 @@ export class HeadlessBackend implements ISceneBackend {
       this.detailedMeshes.length,
       ...palette.detailed.parts.map((part) => part.mesh),
     );
+    this.setColors(palette.colors);
+  }
+  private drawnColors(): PaletteColors {
+    if (this.colors === null) throw new Error("the backend has no colours yet");
+    return this.colors;
+  }
+  drawnColor(index: number): {
+    readonly srgb: number;
+    readonly alpha: number;
+    readonly edgeSrgb: number;
+  } {
+    const colors = this.drawnColors();
+    const rgb = (channels: Uint8Array) =>
+      ((channels[index * 3] ?? 0) << 16) |
+      ((channels[index * 3 + 1] ?? 0) << 8) |
+      (channels[index * 3 + 2] ?? 0);
+    return {
+      srgb: rgb(colors.srgb),
+      alpha: colors.alpha[index] ?? 0,
+      edgeSrgb: rgb(colors.edgeSrgb),
+    };
+  }
+  drawnLook(index: number): { readonly finish: number; readonly luminance: number } {
+    const colors = this.drawnColors();
+    return { finish: colors.finish[index] ?? 0, luminance: colors.luminance[index] ?? 0 };
   }
   addParts(parts: ReadonlyArray<PartAsset>): void {
     this.partIds.push(...parts.map((part) => part.id));
@@ -90,7 +117,9 @@ export class HeadlessBackend implements ISceneBackend {
   }
   setFarStuds(): void {}
   setFarModelMesh(): void {}
-  setColors(): void {}
+  setColors(colors: PaletteColors): void {
+    this.colors = colors;
+  }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, copiedChunk(chunk));
     this.chunksSet.push(key);

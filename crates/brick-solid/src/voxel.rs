@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::lattice::ModelLattice;
 use crate::mesh::{ColorGroup, Mesh, WELD_EPSILON_LDU};
 use brick_geom::clip::{clip_to_box, polygon_area};
+use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
@@ -134,7 +135,7 @@ fn dominant_color(areas: &BTreeMap<u32, f64>, translucent: &HashSet<u32>) -> u32
     let pick = |opaque_only: bool| {
         let mut best: Option<(u32, f64)> = None;
         for (&color, &area) in areas {
-            if opaque_only && translucent.contains(&color) {
+            if opaque_only && (translucent.contains(&color) || is_translucent_file_colour(color)) {
                 continue;
             }
             if best.is_none_or(|(_, top)| area > top + AREA_TIE_LDU2) {

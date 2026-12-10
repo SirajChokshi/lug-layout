@@ -2002,7 +2002,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
   }
 
-  setColors(colors: PaletteColors): void {
+  setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void {
     const { colorLookSlot } = lookSlotsOf(colors);
     if (!this.everyPage((page) => preservesLookSlotSharing(page, colorLookSlot))) {
       throw new Error(
@@ -2010,6 +2010,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       );
     }
     this.changed = true;
+    this.ldrawColorTable = ldrawColors;
     this.installColors(colors);
     this.rebuildPages(
       () => true,
