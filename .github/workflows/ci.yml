@@ -625,6 +625,54 @@ jobs:
           path: .cache/wasm-parity-pass
           key: ${{ steps.wasm-parity.outputs.key }}
 
+  production:
+    name: Production serves main's app and the bundle it pins (not a merge gate)
+    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - name: Fail when main's last Deploy run failed, with the reason it gave
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy.yml --branch main --status completed --limit 50 \
+            --json databaseId,conclusion,createdAt,headSha,url \
+            --jq '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")][0] // empty')
+          if [ -z "$run" ]; then
+            echo "::notice::main has no finished Deploy run."
+            exit 0
+          fi
+          url=$(jq -r .url <<<"$run")
+          summary="main's last Deploy run, $url ($(jq -r .createdAt <<<"$run")), for $(jq -r .headSha <<<"$run")"
+          if [ "$(jq -r .conclusion <<<"$run")" = success ]; then
+            echo "$summary, succeeded." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          reasons=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$(jq -r .databaseId <<<"$run")/jobs" --paginate \
+            --jq '.jobs[] | select(.conclusion == "failure") | .id' |
+            while read -r job; do
+              gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" \
+                --jq '.[] | select(.annotation_level == "failure" and (.message | startswith("Process completed with exit code") | not)) | .message'
+            done | paste -sd ' ' -)
+          echo "::error::Production isn't serving main: $summary, failed. ${reasons:-Its failed jobs left no error message.}"
+          exit 1
+      - if: ${{ !cancelled() }}
+        uses: actions/checkout@v4
+      - if: ${{ !cancelled() }}
+        uses: ./.github/actions/pnpm-install
+        with:
+          filter: "@brr/asset-pipeline..."
+      - name: Check that the app Production serves pins the bundle current/latest.json names, and that it's served
+        if: ${{ !cancelled() }}
+        env:
+          PRODUCTION_URL: https://brick-railroad.vercel.app/
+          PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
+        run: node tools/asset-pipeline/src/pointer/cli.ts verify-live
+
   check:
     name: ${{ (github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/siraj/queue-tail-')) && 'check (branch push)' || 'check' }}
     if: ${{ !cancelled() }}
