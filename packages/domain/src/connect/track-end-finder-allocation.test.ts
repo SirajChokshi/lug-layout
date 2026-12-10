@@ -3,7 +3,6 @@ import { STUD_LDU, ZETA16_ZERO, pose16, zeta16 } from "@brr/math";
 import { expect, it } from "vitest";
 import { WORLD_TRACK_FRAME, type TrackEnd } from "../track/end-gaps.ts";
 import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
-import { TrackNetwork } from "../track/track-network.ts";
 import { CandidatePoses, type LatticePose, type SnapWindow } from "./candidate-poses.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { ConnectionSolver } from "./connection-solver.ts";
@@ -65,11 +64,12 @@ function end(coefficients: ReadonlyArray<number>, heading: number): TrackEnd {
 it(
   "ranks two held track models in turn, as a held group's hover does, allocating 0 young and 0 old bytes in every window of 100 rankings once warm, and every ranking finds the placed end it joins",
   () => {
+    const kernel = freshLayoutKernel();
     const solver = new ConnectionSolver(
       mating,
       [],
-      [new TrackEndFinder(new TrackNetwork())],
-    ).useKernel(freshLayoutKernel());
+      [new TrackEndFinder(new KernelTrackNetwork(kernel))],
+    ).useKernel(kernel);
     solver.insert(
       trackModel([end([10, 0, 0, 0, 0, 0, 0, 0], 0), end([0, 0, 0, 40, -40, 0, 0, 0], 2)]),
       ORIGIN,
@@ -105,7 +105,7 @@ it(
 it(
   "counts a track model between more studded models without track ends than the model cache holds, allocating 0 young and 0 old bytes and no collection in every window once warm",
   () => {
-    const finder = new TrackEndFinder(new TrackNetwork());
+    const finder = new TrackEndFinder(new KernelTrackNetwork(freshLayoutKernel()));
     const curve = trackModel([end([-10, 0, 0, 40, -40, 0, 0, 0], 10)]);
     const studded = Array.from({ length: STUDDED_MODELS }, () => studs(1));
     let turns = 0;
@@ -128,7 +128,7 @@ it(
 it(
   "counts studded models without track ends that it has never seen, each once, allocating 0 young and 0 old bytes and no collection in every window once warm, so a model without track ends takes no held-ends entry",
   () => {
-    const finder = new TrackEndFinder(new TrackNetwork());
+    const finder = new TrackEndFinder(new KernelTrackNetwork(freshLayoutKernel()));
     finder.count(trackModel([end([-10, 0, 0, 40, -40, 0, 0, 0], 10)]), ORIGIN);
     const fresh = Array.from({ length: FRESH_MODELS }, () => studs(1));
     let counted = 0;

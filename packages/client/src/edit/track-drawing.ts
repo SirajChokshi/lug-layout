@@ -137,7 +137,8 @@ import {
   rampShear as shearOfRamp,
   type RampShear,
   type RunHeights,
-  SYNCHRONOUS_CLEAR_CLOSURE,
+  KernelClearClosure,
+  type LayoutKernel,
   type ResumableClearClosure,
   LAID_TRACK_OWNER,
   NO_TRACK_INSTANCE,
@@ -1780,6 +1781,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
   private smartFitsTables = -1;
+  private closures: { readonly kernel: LayoutKernel; readonly engine: KernelClearClosure } | null =
+    null;
+
+  private kernelClosures(): KernelClearClosure {
+    const kernel = this.kernel();
+    if (this.closures?.kernel !== kernel) {
+      this.closures = { kernel, engine: new KernelClearClosure(kernel) };
+    }
+    return this.closures.engine;
+  }
 
   constructor(
     {
@@ -1790,7 +1801,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }: Pick<PartBundle, "trackCatalog" | "trackShapes" | "trackBrushes"> & RailHeadSource,
     private readonly parts: ReadonlyArray<PartShapeAsset>,
     private readonly colors: ColorTable,
-    private readonly closureEngine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
+    private readonly kernel: () => LayoutKernel,
+    private readonly closureEngine: () => ResumableClearClosure = () => this.kernelClosures(),
   ) {
     this.pieces = catalog.pieces;
     this.contactColors = new Set(catalog.contactColors ?? []);
@@ -1802,7 +1814,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.layout = new TrackLayout(catalog.pieces.map(pieceSpec));
     this.pieceSpecs = this.layout.pieces;
     this.combined = this.layout;
-    this.graph = TrackGraph.of(this.layout);
+    this.graph = TrackGraph.of(this.layout, kernel());
     const placeable: Array<readonly [number, TrackPiece]> = [];
     catalog.pieces.forEach((piece, catalogIndex) => {
       const shape = kitFootprints(piece, shapes);
@@ -6478,7 +6490,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private graphOf(ends: ReadonlyArray<PieceEnds>): TrackGraph {
     const world = this.world;
     const members = world ? this.worldMembers(world) : null;
-    if (!world || !members) return TrackGraph.fromEnds(this.combined, ends);
+    if (!world || !members) return TrackGraph.fromEnds(this.combined, ends, this.kernel());
     world.syncLaid(this.laidMembers());
     return TrackGraph.fromNetwork(this.combined, ends, members);
   }

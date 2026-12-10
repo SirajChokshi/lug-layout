@@ -1,6 +1,5 @@
 import {
   CLOSURE_BUDGET,
-  SYNCHRONOUS_CLEAR_CLOSURE,
   beginClosure,
   type ClosureJob,
   type ClosureResult,
@@ -33,7 +32,7 @@ export class FieldClosures {
   constructor(
     private readonly kit: DrawingKit,
     private readonly outlines: KitOutlines,
-    private readonly engine: () => ResumableClearClosure = () => SYNCHRONOUS_CLEAR_CLOSURE,
+    private readonly engine: () => ResumableClearClosure,
   ) {}
 
   readonly closeWhole: WholeClosureOf = (start, goal, field, startOwner, goalOwner) =>

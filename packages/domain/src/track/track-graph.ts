@@ -1,7 +1,8 @@
-import { POSE16_IDENTITY } from "@brr/math";
+import type { LayoutKernel } from "../layout-kernel.ts";
+import { membersAmong } from "./kernel-track-network.ts";
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import type { TrackLayout } from "./track-layout.ts";
-import { NO_TRACK_INSTANCE, TrackNetwork, type TrackNetworkIndex } from "./track-network.ts";
+import type { TrackNetworkIndex } from "./track-network.ts";
 
 export const NO_END = -1;
 export const NO_EDGE = -1;
@@ -25,7 +26,6 @@ export interface GraphMembers {
   placementOf(owner: number, piece: number): number;
 }
 
-const OWN_LAYOUT_OWNER = 0;
 const NOT_IN_LAYOUT = -1;
 
 export class TrackGraph {
@@ -52,14 +52,18 @@ export class TrackGraph {
   readonly openEnds: Int32Array;
   readonly issues: ReadonlyArray<TrackGraphIssue>;
 
-  static of(layout: TrackLayout): TrackGraph {
+  static of(layout: TrackLayout, kernel: LayoutKernel): TrackGraph {
     const ends = layoutEnds(layout);
-    return new TrackGraph(layout, ends, ownMembers(layout, ends));
+    return new TrackGraph(layout, ends, membersAmong(layout.count, ends, kernel));
   }
 
-  static fromEnds(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): TrackGraph {
+  static fromEnds(
+    layout: TrackLayout,
+    ends: ReadonlyArray<PieceEnds>,
+    kernel: LayoutKernel,
+  ): TrackGraph {
     checkEnds(layout, ends);
-    return new TrackGraph(layout, ends, ownMembers(layout, ends));
+    return new TrackGraph(layout, ends, membersAmong(layout.count, ends, kernel));
   }
 
   static fromNetwork(
@@ -301,31 +305,6 @@ function checkEnds(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): void {
       throw new Error(`the ends given for placement ${p} weren't computed from its row`);
     }
   }
-}
-
-function ownMembers(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): GraphMembers {
-  const network = new TrackNetwork();
-  for (let p = 0; p < layout.count; p++) {
-    const piece = ends[p];
-    if (!piece) continue;
-    const yPlates = layout.yPlates(p);
-    network.insert({
-      owner: OWN_LAYOUT_OWNER,
-      piece: p,
-      instance: NO_TRACK_INSTANCE,
-      frame: piece.placement.frame.id,
-      yPlates,
-      ownerFrame: POSE16_IDENTITY,
-      placement: POSE16_IDENTITY,
-      ends: piece.ends.map((end) => ({ pose: end.pose, risePlates: end.yPlates - yPlates })),
-    });
-  }
-  return {
-    network,
-    member: (placement) => ({ owner: OWN_LAYOUT_OWNER, piece: placement }),
-    placementOf: (owner, piece) =>
-      owner === OWN_LAYOUT_OWNER && piece < layout.count ? piece : NOT_IN_LAYOUT,
-  };
 }
 
 function layoutEnds(layout: TrackLayout): ReadonlyArray<PieceEnds> {

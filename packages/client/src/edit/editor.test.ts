@@ -115,7 +115,7 @@ import {
 } from "@brr/math";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { CHUNK_LDU, ZETA16_ORDER, lduFromMm } from "@brr/math";
 import type { Decoded } from "@brr/schema/decode";
@@ -273,7 +273,11 @@ import type { IInputController, InputShell, PointerInput } from "../input/input-
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
-import { layoutEngine, TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import {
+  layoutEngine,
+  layoutKernelForTests,
+  TestLayoutKernelLoader,
+} from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
@@ -17703,7 +17707,7 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   const poses = posesOf(editor);
   return {
     drawn: graphShape(track.graph),
-    own: graphShape(TrackGraph.of(track.layout)),
+    own: graphShape(TrackGraph.of(track.layout, graphModule)),
     during,
     open: network.openEnds().length,
     joins: network.joins(),
@@ -28159,7 +28163,7 @@ it("reads the track graph from the one track network exactly as the combined lay
   const network = captured.network;
   if (!drawing || !network) throw new Error("the editor has no track drawing or network");
   const track = drawing.playTrack();
-  const own = TrackGraph.of(track.layout);
+  const own = TrackGraph.of(track.layout, graphModule);
 
   expect(graphShape(track.graph)).toEqual(graphShape(own));
   expect({ members: network.memberCount, joins: network.joins() }).toEqual({
@@ -43975,8 +43979,8 @@ for (const seed of LIFT_PARITY_SEEDS) {
   );
 }
 
+const graphModule = await layoutKernelForTests();
 const TRACK_PARITY_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-const TRACK_PARITY_STEPS = 48;
 const TRACK_PARITY_SEED_STRIDE = 104_729;
 const TRACK_PARITY_SPAN_STUDS = 120;
 const TRACK_PARITY_REACH_STUDS = 3;
@@ -44019,14 +44023,11 @@ const TRACK_PARITY_ANSWERS = new URL(
   "../../../test-fixtures/track-parity/typescript-track-answers.json.gz",
   import.meta.url,
 );
-const RECORD_TRACK_PARITY = process.env["RECORD_TRACK_PARITY"] === "1";
 
 interface RecordedTrackRun {
   readonly seed: number;
   readonly answers: ReadonlyArray<unknown>;
 }
-
-const recordedTrackRuns: RecordedTrackRun[] = [];
 
 async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
   const gz = await readFile(TRACK_PARITY_ANSWERS);
@@ -44066,10 +44067,8 @@ for (const seed of TRACK_PARITY_SEEDS) {
           bound
             .rebind(MODEL_IMPORTER)
             .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
-          if (RECORD_TRACK_PARITY) bound.get(TRACK_NETWORK).withoutKernel();
         },
       );
-      if (RECORD_TRACK_PARITY) Reflect.set(container.get(TRACK_WORLD), "layoutKernel", undefined);
       const network = container.get(TRACK_NETWORK);
       const { trackCatalog } = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
       const farWorld = await withFarTrack(
@@ -44112,10 +44111,8 @@ for (const seed of TRACK_PARITY_SEEDS) {
         return [studs(TRACK_PARITY_SPAN_STUDS), studs(TRACK_PARITY_SPAN_STUDS)];
       };
       const log: unknown[] = [];
-      const steps = RECORD_TRACK_PARITY
-        ? TRACK_PARITY_STEPS
-        : (await recordedTrackRun(seed)).answers.length;
-      for (let step = 0; step < steps; step++) {
+      const recorded = await recordedTrackRun(seed);
+      for (let step = 0; step < recorded.answers.length; step++) {
         const roll = rand();
         let did: unknown;
         if (roll < 0.3) {
@@ -44192,18 +44189,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           network: networkAnswers(network, laidTrack.length),
         });
       }
-      if (RECORD_TRACK_PARITY) {
-        recordedTrackRuns.push({ seed, answers: JSON.parse(parityText(log)) });
-        if (recordedTrackRuns.length === TRACK_PARITY_SEEDS.length) {
-          await mkdir(new URL(".", TRACK_PARITY_ANSWERS), { recursive: true });
-          await writeFile(
-            TRACK_PARITY_ANSWERS,
-            gzipSync(JSON.stringify(recordedTrackRuns.toSorted((a, b) => a.seed - b.seed))),
-          );
-        }
-        return;
-      }
-      expect(parityText(log)).toBe(parityText((await recordedTrackRun(seed)).answers));
+      expect(parityText(log)).toBe(parityText(recorded.answers));
     },
     PARITY_TIMEOUT_MS,
   );

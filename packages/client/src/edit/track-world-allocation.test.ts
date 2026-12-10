@@ -1,12 +1,11 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import { pose16, zeta16 } from "@brr/math";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
@@ -24,7 +23,7 @@ function collectSetupGarbage(): void {
   globalThis.gc?.();
 }
 
-async function withdrawingWorld(laid: number, engine: "twin" | "module") {
+async function withdrawingWorld(laid: number) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -36,14 +35,8 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await container.get(PLACEABLE_CATALOG).start(bundle);
+  await installTestLayoutKernel(container);
   const network = container.get(TRACK_NETWORK);
-  if (engine === "module") {
-    network.useKernel(
-      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
-    );
-  } else {
-    network.withoutKernel();
-  }
   const world = container.get(TRACK_WORLD);
   world.start(bundle, NO_PLACED);
   const drawing = world.drawing();
@@ -78,16 +71,14 @@ async function withdrawingWorld(laid: number, engine: "twin" | "module") {
 }
 
 it(
-  "withdraws a held group's laid pieces from the track network and puts them back without allocating in young or old space, however much track is laid, on the module and the twin",
+  "withdraws a held group's laid pieces from the layout module's track network and puts them back without allocating in young or old space, however much track is laid",
   async () => {
     const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
     const measured = [];
     const expected = [];
-    for (const engine of ["module", "twin"] as const) {
-      for (const laid of LAID_SIZES) {
-        measured.push({ engine, ...(await withdrawingWorld(laid, engine)) });
-        expected.push({ engine, members: laid, windows: quiet, withdrawnEveryCall: true });
-      }
+    for (const laid of LAID_SIZES) {
+      measured.push(await withdrawingWorld(laid));
+      expected.push({ members: laid, windows: quiet, withdrawnEveryCall: true });
     }
 
     expect(measured).toEqual(expected);

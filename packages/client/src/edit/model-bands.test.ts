@@ -20,6 +20,9 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
 
 const SEEDS = [21, 22, 23, 24];
 const STEPS = 90;
@@ -140,7 +143,7 @@ async function modelPair(name: string): Promise<ModelPair> {
       null,
     );
   const checked = placeable(model.studCover);
-  const track = modelTrackEnds(checked.partTransforms, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(kernel, checked.partTransforms, bundle.parts, bundle.trackCatalog);
   const carried = new Set(
     [...track.pieces, ...track.runs.flatMap((run) => run.pieces)].map((piece) => piece.instance),
   );

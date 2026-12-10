@@ -1,9 +1,12 @@
 import { HALF_TURN_16, POSE16_IDENTITY, pose16, zeta16 } from "@brr/math";
 import { describe, expect, it } from "vitest";
-import { TrackNetwork, WORLD_NETWORK_FRAME, type NetworkMember } from "./track-network.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { KernelTrackNetwork } from "./kernel-track-network.ts";
+import { WORLD_NETWORK_FRAME, type NetworkMember } from "./track-network.ts";
 
 const WORD_SPAN = 2n ** 32n;
 const PAST_INT32 = 3n * WORD_SPAN + 7n;
+const PAST_INT64 = 2n ** 63n;
 const WIDE_POSITION: ReadonlyArray<bigint> = [
   PAST_INT32,
   0n,
@@ -33,13 +36,13 @@ function aWordApartIn(coefficient: number): ReadonlyArray<bigint> {
 }
 
 function facingAcross(position: ReadonlyArray<bigint>) {
-  const network = new TrackNetwork();
+  const network = new KernelTrackNetwork(freshLayoutKernel());
   network.insert(endAt(1, WIDE_POSITION, 0));
   network.insert(endAt(2, position, HALF_TURN_16));
   return { joins: network.joins(), open: network.openEnds().length };
 }
 
-describe("TrackNetwork past int32", () => {
+describe("the layout module's track network past int32", () => {
   it("joins two facing ends at the same exact position, and never two whose positions differ by 2^32 in one coefficient", () => {
     expect({
       samePosition: facingAcross(WIDE_POSITION),
@@ -48,5 +51,20 @@ describe("TrackNetwork past int32", () => {
       samePosition: { joins: 1, open: 0 },
       aWordApart: WIDE_POSITION.map(() => ({ joins: 0, open: 2 })),
     });
+  });
+
+  it("refuses a member whose coefficient passes the network's 64-bit words, naming it", () => {
+    const network = new KernelTrackNetwork(freshLayoutKernel());
+
+    expect(() =>
+      network.insert(
+        endAt(
+          1,
+          WIDE_POSITION.map((value, k) => (k === 0 ? PAST_INT64 : value)),
+          0,
+        ),
+      ),
+    ).toThrow(`track coefficient ${PAST_INT64} passes the network's 64-bit words`);
+    expect(network.memberCount).toBe(0);
   });
 });

@@ -8,8 +8,15 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable } from "../engine/engine-modules.ts";
 import type { RestFaces } from "../connect/rest-faces.ts";
 import type { BodyIndex } from "../connect/body-index.ts";
-import { BODY_INDEX, CONNECTION_SOLVER, LAYOUT_KERNEL_LOADER, REST_FACES } from "../tokens.ts";
+import {
+  BODY_INDEX,
+  CONNECTION_SOLVER,
+  LAYOUT_KERNEL_LOADER,
+  REST_FACES,
+  TRACK_NETWORK,
+} from "../tokens.ts";
 import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
+import type { ITrackNetwork } from "./track-network.ts";
 
 export type LayoutModuleStatus =
   | { readonly state: "loading" }
@@ -60,6 +67,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
     @inject(REST_FACES) private readonly restFaces: RestFaces,
     @inject(BODY_INDEX) private readonly bodies: BodyIndex,
+    @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
   ) {}
 
   get status(): LayoutModuleStatus {
@@ -90,6 +98,7 @@ export class LayoutKernelInstaller implements ILayoutKernelInstaller {
       this.solver.useKernel(kernel);
       this.restFaces.useKernel(kernel);
       this.bodies.useKernel(kernel);
+      this.trackNetwork.useKernel(kernel);
       this.loaded = kernel;
       this.current = { state: "loaded", protocol: LAYOUT_PROTOCOL, plugins: kernel.plugins };
     } catch (error) {

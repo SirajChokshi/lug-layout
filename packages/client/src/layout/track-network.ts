@@ -1,7 +1,6 @@
 import {
   KernelTrackNetwork,
   LAID_TRACK_OWNER,
-  TrackNetwork,
   type CandidatePoses,
   type LatticePose,
   type LayoutKernel,
@@ -14,25 +13,13 @@ import {
 } from "@brr/domain";
 import { pose16Equals } from "@brr/math";
 import { injectable } from "inversify";
+import { layoutEngineMissing } from "./layout-engine-missing.ts";
 
 export interface ITrackNetwork extends TrackNetworkIndex {
-  readonly onKernel: boolean;
   readonly laidVersion: number;
   useKernel(kernel: LayoutKernel): void;
-  withoutKernel(): void;
   syncLaid(members: ReadonlyArray<NetworkMember>): void;
   onLaidChange(changed: () => void): void;
-}
-
-const JOURNAL_INSERT = 0;
-const JOURNAL_REMOVE = 1;
-const JOURNAL_REMOVE_OWNER = 2;
-const JOURNAL_WITHDRAW_OWNER = 3;
-const JOURNAL_WORDS = 3;
-
-interface Journal {
-  readonly members: Array<NetworkMember | null>;
-  readonly words: number[];
 }
 
 function sameMember(a: NetworkMember, b: NetworkMember): boolean {
@@ -58,13 +45,14 @@ function sameMember(a: NetworkMember, b: NetworkMember): boolean {
 
 @injectable()
 export class TrackNetworkService implements ITrackNetwork {
-  private index: TrackNetworkIndex = new TrackNetwork();
-  private journal: Journal | null = { members: [], words: [] };
-  private kernelled = false;
-  private held: ReadonlyArray<NetworkHeldEnd> = [];
+  private installed: KernelTrackNetwork | null = null;
   private laid = 0;
   private readonly laidListeners: Array<() => void> = [];
   private laidSynced: ReadonlyArray<NetworkMember> = [];
+
+  private get index(): KernelTrackNetwork {
+    return this.installed ?? layoutEngineMissing();
+  }
 
   get current(): TrackNetworkIndex {
     return this.index;
@@ -74,47 +62,12 @@ export class TrackNetworkService implements ITrackNetwork {
     return this.index.memberCount;
   }
 
-  get onKernel(): boolean {
-    return this.kernelled;
-  }
-
   get laidVersion(): number {
     return this.laid;
   }
 
   useKernel(kernel: LayoutKernel): void {
-    const journal = this.journal;
-    if (journal === null) return;
-    const next = new KernelTrackNetwork(kernel);
-    for (let entry = 0; entry < journal.members.length; entry++) {
-      const at = entry * JOURNAL_WORDS;
-      const kind = journal.words[at];
-      const owner = journal.words[at + 1] ?? 0;
-      const member = journal.members[entry];
-      if (kind === JOURNAL_INSERT && member) next.insert(member);
-      else if (kind === JOURNAL_REMOVE) next.remove(owner, journal.words[at + 2] ?? 0);
-      else if (kind === JOURNAL_REMOVE_OWNER) next.removeOwner(owner);
-      else if (kind === JOURNAL_WITHDRAW_OWNER) next.withdrawOwner(owner);
-    }
-    this.index = next;
-    this.journal = null;
-    this.kernelled = true;
-  }
-
-  withoutKernel(): void {
-    this.journal = null;
-  }
-
-  private journaled(
-    kind: number,
-    member: NetworkMember | null,
-    owner: number,
-    piece: number,
-  ): void {
-    const journal = this.journal;
-    if (!journal) return;
-    journal.members.push(member === null ? null : { ...member });
-    journal.words.push(kind, owner, piece);
+    this.installed ??= new KernelTrackNetwork(kernel);
   }
 
   onLaidChange(changed: () => void): void {
@@ -147,50 +100,28 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   clear(): void {
-    this.index.clear();
+    this.installed?.clear();
     this.laidSynced = [];
-    const journal = this.journal;
-    if (!journal) return;
-    journal.members.length = 0;
-    journal.words.length = 0;
   }
 
   insert(member: NetworkMember): void {
-    const index = this.index;
-    if (index instanceof KernelTrackNetwork && !index.accepts(member)) this.leaveKernel(index);
     this.index.insert(member);
-    if (this.journal) this.journaled(JOURNAL_INSERT, member, 0, 0);
-  }
-
-  private leaveKernel(kernel: KernelTrackNetwork): void {
-    const twin = new TrackNetwork();
-    for (const member of kernel.liveMembers()) twin.insert(member);
-    twin.hold(this.held);
-    kernel.clear();
-    this.index = twin;
-    this.kernelled = false;
   }
 
   remove(owner: number, piece: number): void {
     this.index.remove(owner, piece);
-    if (this.journal) this.journaled(JOURNAL_REMOVE, null, owner, piece);
   }
 
   removeOwner(owner: number): number {
     if (owner === LAID_TRACK_OWNER) this.laidSynced = [];
-    const removed = this.index.removeOwner(owner);
-    if (this.journal) this.journaled(JOURNAL_REMOVE_OWNER, null, owner, 0);
-    return removed;
+    return this.index.removeOwner(owner);
   }
 
   withdrawOwner(owner: number): number {
-    const withdrawn = this.index.withdrawOwner(owner);
-    if (this.journal) this.journaled(JOURNAL_WITHDRAW_OWNER, null, owner, 0);
-    return withdrawn;
+    return this.index.withdrawOwner(owner);
   }
 
   hold(ends: ReadonlyArray<NetworkHeldEnd>): void {
-    this.held = ends;
     this.index.hold(ends);
   }
 

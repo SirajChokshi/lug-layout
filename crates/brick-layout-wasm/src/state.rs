@@ -1,6 +1,9 @@
+#[cfg(feature = "rolling")]
 use crate::envelope::Envelopes;
 use crate::faces::{Shapes, StagedShapes, StagingError};
+#[cfg(feature = "track")]
 use crate::network::Network;
+#[cfg(feature = "track")]
 use crate::track::Tracks;
 use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
@@ -13,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 19;
+pub const PROTOCOL: u32 = 21;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -53,10 +56,14 @@ pub struct State {
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
     pub(crate) solvers: crate::solver::Solvers,
+    #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
+    #[cfg(feature = "rolling")]
     pub(crate) envelopes: Envelopes,
+    #[cfg(feature = "track")]
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
+    #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
     detail: u32,
@@ -189,10 +196,14 @@ impl State {
             text: Vec::new(),
             out: Vec::new(),
             solvers: crate::solver::Solvers::default(),
+            #[cfg(feature = "track")]
             tracks: Tracks::default(),
+            #[cfg(feature = "rolling")]
             envelopes: Envelopes::default(),
+            #[cfg(feature = "track")]
             network: Network::default(),
             rests: crate::rest::Rests::default(),
+            #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
             detail: 0,
@@ -777,9 +788,12 @@ pub struct Aim {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[cfg(feature = "rolling")]
     use crate::envelope::{BAD_ENVELOPE_STAGING, ROUTE_WORDS};
     use crate::faces::{StagingError, FACE_WORDS, SHAPE_WORDS};
-    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS};
+    #[cfg(feature = "track")]
+    use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
+    #[cfg(feature = "track")]
     use crate::track::{
         Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
@@ -791,7 +805,8 @@ pub(crate) mod tests {
         RecordFace, WorldView,
     };
     use brick_plugin::{Described, Descriptor, PluginId, Registry};
-    use brick_track::HEADINGS;
+    #[cfg(feature = "track")]
+    use lug_engine::track::HEADINGS;
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
@@ -2004,8 +2019,10 @@ pub(crate) mod tests {
         assert_eq!(state.place(1, 2), BAD_ID);
     }
 
+    #[cfg(feature = "track")]
     const STAGED_FRAMES: usize = 4096;
 
+    #[cfg(feature = "track")]
     fn begin_on(kit: i32, clearance: i32, studless_tops: i32, words: usize) -> Begin {
         Begin {
             kit: kit as u32,
@@ -2019,6 +2036,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn refuses_track_staging_counting_more_frames_or_runs_than_it_holds_without_reserving_and_keeps_beginning(
     ) {
@@ -2051,10 +2069,14 @@ pub(crate) mod tests {
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
     }
 
+    #[cfg(feature = "track")]
     const MORE_THAN_STAGED: u32 = 1_000_000;
+    #[cfg(feature = "rolling")]
     const STAGED_ENVELOPE_ITEMS: usize = 64;
+    #[cfg(feature = "track")]
     const BODY_BOXES_WORD: usize = 5;
 
+    #[cfg(feature = "rolling")]
     fn refused_without_reserving_per_item(what: &str, (status, bytes): (i32, usize)) {
         assert!(
             status == BAD_ENVELOPE_STAGING && bytes < MORE_THAN_STAGED as usize,
@@ -2062,6 +2084,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(feature = "rolling")]
     #[test]
     fn refuses_envelope_staging_counting_more_routes_segments_trains_or_boxes_than_it_holds_without_reserving_for_them(
     ) {
@@ -2094,8 +2117,10 @@ pub(crate) mod tests {
         assert!(state.envelope_new(guideway as u32, 0) >= 0);
     }
 
-    const PIECE_POSES_WORDS: usize = 2 * POSE_WORDS;
+    #[cfg(feature = "track")]
+    const PIECE_POSES_WORDS: usize = 2 * NETWORK_POSE_WORDS;
 
+    #[cfg(feature = "track")]
     fn piece_staged_in(words: usize) -> Insert {
         Insert {
             owner: 0,
@@ -2107,6 +2132,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn refuses_network_staging_counting_more_ends_than_it_holds_without_reserving_and_keeps_staging(
     ) {
@@ -2136,9 +2162,12 @@ pub(crate) mod tests {
         assert_eq!(state.network_hold(1), 0);
     }
 
+    #[cfg(feature = "track")]
     const KIT_FRAMES: usize = 1;
+    #[cfg(feature = "track")]
     const SQUARE: [f64; 8] = [0.0, 0.0, 20.0, 0.0, 20.0, 20.0, 0.0, 20.0];
 
+    #[cfg(feature = "track")]
     fn stage_kit(state: &mut State, first_outline: usize) -> usize {
         let lengths = KIT_FRAMES * HEADINGS;
         state.words(lengths);
@@ -2150,6 +2179,7 @@ pub(crate) mod tests {
         floats
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn refuses_a_staged_run_naming_a_frame_the_kit_lacks_and_keeps_beginning_runs_within_it() {
         let mut state = State::new(None);
@@ -2180,6 +2210,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn refuses_a_clearance_outline_or_float_count_of_odd_length_and_keeps_the_outlines_it_had() {
         let mut state = State::new(None);
@@ -2207,6 +2238,7 @@ pub(crate) mod tests {
         assert_eq!(state.clearance_add(clearance, 1, whole), 1);
     }
 
+    #[cfg(feature = "track")]
     #[test]
     fn refuses_a_kit_staging_an_outline_of_odd_length_and_keeps_making_kits() {
         let mut state = State::new(None);

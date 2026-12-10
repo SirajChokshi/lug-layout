@@ -3,7 +3,6 @@ import {
   KernelTrackNetwork,
   MateReport,
   TrackEndFinder,
-  TrackNetwork,
   type TrackNetworkIndex,
 } from "@brr/domain";
 import { allocationWindows } from "@brr/config/allocation";
@@ -16,7 +15,7 @@ import {
   loadTrackNetworkScene,
   modelOf,
   Seeded,
-} from "./track-network-parity.test-support.ts";
+} from "./track-network-scene.test-support.ts";
 
 beforeAll(loadTrackNetworkScene);
 
@@ -87,7 +86,7 @@ function hoveringHeldTrack(network: TrackNetworkIndex) {
 }
 
 describe(
-  "the track network in the layout module and its TypeScript twin",
+  "the track network in the layout module",
   () => {
     it("answer a held model's hover queries, move after move over laid catalog track, without allocating once warm", async () => {
       const kernel = await layoutKernelOf(
@@ -95,12 +94,9 @@ describe(
       );
       const quiet = Array.from({ length: HOVER_WINDOWS }, () => QUIET_WINDOW);
 
-      expect({
-        twin: hoveringHeldTrack(new TrackNetwork()),
-        module: hoveringHeldTrack(new KernelTrackNetwork(kernel)),
-      }).toEqual({
-        twin: { windows: quiet, answeredSomething: true },
-        module: { windows: quiet, answeredSomething: true },
+      expect(hoveringHeldTrack(new KernelTrackNetwork(kernel))).toEqual({
+        windows: quiet,
+        answeredSomething: true,
       });
     });
   },

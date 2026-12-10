@@ -45,7 +45,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { searchingClosures } from "./closure-search.test-support.ts";
+import { searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
@@ -66,6 +66,10 @@ import {
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { SUBJECT } from "../outcomes/outcome-codes.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -169,7 +173,13 @@ function drawingWith(
   smart: boolean,
   closures?: () => ResumableClearClosure,
 ): TrackDrawing {
-  const made = new TrackDrawing({ ...bundle, ...railHeads }, bundle.parts, colors, closures);
+  const made = new TrackDrawing(
+    { ...bundle, ...railHeads },
+    bundle.parts,
+    colors,
+    onKernel,
+    closures,
+  );
   made.setSmart(smart);
   return made;
 }
@@ -488,7 +498,7 @@ async function usersYardInstances(): Promise<TrackInstances> {
 }
 
 function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
-  const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
   const pieces = heldPieces(track, frame, 0);
@@ -506,6 +516,7 @@ function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArra
 
 async function filePieces(name: string, text: string): Promise<ReadonlyArray<FramedTrackPiece>> {
   const track = modelTrackEnds(
+    kernel,
     await importedInstances(name, text),
     bundle.parts,
     bundle.trackCatalog,
@@ -1846,9 +1857,10 @@ function compareSliced(
 }
 
 it(
-  "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what the TypeScript search shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what it lays with the TypeScript search",
+  "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what a search run to the end shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what that search lays",
   async () => {
     const searching = await searchingClosures();
+    const settled = settledClosures(kernel);
     const random = seeded(PENDING_SEED);
     const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     const layouts = [
@@ -1862,7 +1874,7 @@ it(
     ];
     const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
     for (let i = 0; i < PENDING_STROKES; i++) {
-      const oracle = drawing(true);
+      const oracle = drawing(true, () => settled);
       const sliced = drawing(true, () => searching);
       await layouts[i % layouts.length]?.(oracle);
       await layouts[i % layouts.length]?.(sliced);
@@ -1875,7 +1887,7 @@ it(
       if (i % 3 === 2) corners[corners.length - 1] = onTrack;
       compareSliced(`stroke ${i}`, oracle, sliced, polyline(corners), tally);
     }
-    const [oracle, sliced] = [drawing(true), drawing(true, () => searching)];
+    const [oracle, sliced] = [drawing(true, () => settled), drawing(true, () => searching)];
     for (const layout of [oracle, sliced]) {
       layLine(layout, [-48, 0], 0, OPEN_GROUND_LINE);
       layLine(layout, OPEN_GROUND_GOAL, 0, OPEN_GROUND_LINE);

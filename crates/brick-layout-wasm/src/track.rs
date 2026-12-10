@@ -1,8 +1,9 @@
-use brick_track::{
+use lug_engine::track::{
     Algebraic, ClearClosure, Clearance, ClosureEnds, Frame, KitFrames, Outcome, Step, HEADINGS,
 };
 
 use crate::state::State;
+use crate::STATE;
 
 pub const CLOSURE_EXACT: i32 = 0;
 pub const CLOSURE_BLOCKED: i32 = 1;
@@ -361,4 +362,90 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_new() -> i32 {
+    STATE.with_borrow_mut(State::clearance_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.clearance_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_count(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.clearance_count(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_truncate(handle: u32, count: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_truncate(handle, count))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_add(handle: u32, outlines: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_add(handle, outlines, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_kit_new(frames, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_begin(
+    kit: u32,
+    clearance: u32,
+    studless_tops: u32,
+    start_heading: u32,
+    final_heading: u32,
+    start_owner: i32,
+    goal_owner: i32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.closure_begin(Begin {
+            kit,
+            clearance,
+            studless_tops,
+            start_heading,
+            final_heading,
+            start_owner,
+            goal_owner,
+            words,
+        })
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_advance(handle, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.closure_drop(handle));
 }
