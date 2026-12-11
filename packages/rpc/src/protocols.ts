@@ -9,3 +9,8 @@ export const LINK_PROGRESS_PROTOCOL: RpcProtocol = { name: "brr.linkProgress", v
 export type BakeHelperHandoff =
   | { readonly kind: "useBakeHelpers"; readonly ports: ReadonlyArray<MessagePort> }
   | { readonly kind: "serveBakes"; readonly port: MessagePort };
+
+export interface LayoutWorkerStart {
+  readonly kind: "start";
+  readonly module: WebAssembly.Module;
+}

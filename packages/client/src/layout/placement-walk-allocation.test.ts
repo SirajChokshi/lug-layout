@@ -1,10 +1,6 @@
+import { placementChoice, type PlacementWindow, SETTLED_AT_ONCE } from "@brr/domain";
 import { allocationWindows } from "@brr/config/allocation";
 import { afterEach, expect, it } from "vitest";
-import {
-  SETTLED_AT_ONCE,
-  placementChoice,
-  type PlacementWindow,
-} from "../connect/placement-search.ts";
 import {
   TABLE_Y_PLATES,
   TECHNIC_AND_ROAD_SCENE,

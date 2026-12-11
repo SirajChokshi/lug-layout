@@ -309,7 +309,7 @@ export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): 
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
 const FIT_MISS_FOUND = 1;
-const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
+export const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
 export interface KernelZetaPose {
   readonly position: ReadonlyArray<bigint>;
@@ -1274,6 +1274,38 @@ function checkWindow(window: KernelSnapWindow): void {
     );
   }
 }
+
+export type NetworkAmongKernel = Pick<LayoutKernel, "networkAmong">;
+
+export type ConnectorKernel = Pick<
+  LayoutKernel,
+  | "kind"
+  | "lattice"
+  | "connectorWords"
+  | "place"
+  | "clearConnectors"
+  | "hold"
+  | "snap"
+  | "candidates"
+  | "snapJoins"
+>;
+
+export type ClosureKernel = Pick<
+  LayoutKernel,
+  | "clearanceNew"
+  | "clearanceDrop"
+  | "clearanceCount"
+  | "clearanceTruncate"
+  | "clearanceAdd"
+  | "trackKitNew"
+  | "trackKitDrop"
+  | "closureBegin"
+  | "closureAdvance"
+  | "closureAnswer"
+  | "closureRun"
+  | "closureBlocker"
+  | "closureDrop"
+>;
 
 export class LayoutKernel {
   readonly plugins: ReadonlyArray<LayoutPluginInfo>;

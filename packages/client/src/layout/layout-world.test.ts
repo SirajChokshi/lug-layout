@@ -12,7 +12,7 @@ import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readFile } from "node:fs/promises";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 
 const bundle = new URL("../../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const TECHNIC_BRICK = "ldraw:3701";

@@ -17,7 +17,9 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import type { PlacementHover } from "./placement-hover.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+} from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_LOOK: LookSettings = {
@@ -150,7 +152,7 @@ async function startEditor() {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

@@ -12,12 +12,15 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+  sessionOf,
+} from "../layout/layout-module.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import type { IEditor } from "./editor.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -127,6 +130,7 @@ export async function startAimedEditor(): Promise<{
   editor: IEditor;
   backend: AimedBackend;
   solver: ConnectionSolver;
+  container: Container;
 }> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -135,7 +139,7 @@ export async function startAimedEditor(): Promise<{
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -154,7 +158,8 @@ export async function startAimedEditor(): Promise<{
   return {
     editor,
     backend,
-    solver: container.get(CONNECTION_SOLVER),
+    solver: sessionOf(container).search["solver"],
+    container,
   };
 }
 

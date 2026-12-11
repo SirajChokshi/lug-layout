@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   KitOutlines,
   NO_OBSTACLE,
@@ -22,7 +23,7 @@ import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const STROKE_SPACING_LDU = 10;
 const OUT_OF_BUDGET: ClosureResult = { kind: "limit" };
@@ -90,7 +91,7 @@ function fixedRun(moves: ReadonlyArray<TrackMove>, progressLdu: Float64Array): F
 
 beforeAll(async () => {
   const bundle = await fixtureBundleLoader().load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const { kit } = drawing;
   const outlineById = new Map(drawing.kitParts().map((part) => [part.def.id, part.outline]));
   const outlines = new KitOutlines(kit, (piece) => {

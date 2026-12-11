@@ -18,7 +18,8 @@ export {
 } from "@brr/render";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
-export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
+export type { LayoutModuleStatus } from "./layout/layout-module-installer.ts";
+export type { ILayoutDrive } from "./layout/layout-link.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
 export type { ICredits } from "./credits/credits-service.ts";
 export {

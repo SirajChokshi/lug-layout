@@ -1,11 +1,14 @@
 import {
-  GENDER_MALE,
+  acrossU,
+  acrossV,
   axisDimension,
   axisSign,
-  oppositeAxis,
-  rotatedAxis,
+  type ConnectorLines,
+  GENDER_MALE,
   type LatticePose,
   type ModelConnectors,
+  oppositeAxis,
+  rotatedAxis,
   type SnapMating,
 } from "@brr/domain";
 import {
@@ -18,7 +21,6 @@ import {
   rot90Sin,
   type Rot90,
 } from "@brr/math";
-import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 
 export const FRAME_OFFSET_INTS = 3;
 

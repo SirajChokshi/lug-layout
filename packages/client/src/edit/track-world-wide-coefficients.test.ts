@@ -4,8 +4,8 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
-import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
+import { installTestLayoutKernel, sessionOf } from "../layout/layout-module.test-support.ts";
+import { PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
@@ -41,7 +41,7 @@ async function farTrackWorld() {
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await container.get(PLACEABLE_CATALOG).start(bundle);
   await installTestLayoutKernel(container);
-  const network = container.get(TRACK_NETWORK);
+  const network = sessionOf(container).search.network;
   const world = container.get(TRACK_WORLD);
   world.start(bundle, NO_PLACED);
   const drawing = world.drawing();

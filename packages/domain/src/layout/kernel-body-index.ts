@@ -1,12 +1,8 @@
-import {
-  NO_OVERLAP,
-  VOLUME_CELL_WORDS,
-  type CellVolumes,
-  type LatticePose,
-  type LayoutKernel,
-  type SnapMating,
-  type TechnicSet,
-} from "@brr/domain";
+import type { LatticePose } from "../connect/candidate-poses.ts";
+import type { SnapMating } from "../connect/mating.ts";
+import { type LayoutKernel, VOLUME_CELL_WORDS } from "../layout-kernel.ts";
+import type { TechnicSet } from "../technic-fit.ts";
+import { type CellVolumes, NO_OVERLAP } from "../volume-index.ts";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { HeldCells, IBodyIndex, SearchBody, TableCellCovered } from "../connect/body-index.ts";
 

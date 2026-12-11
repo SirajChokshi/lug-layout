@@ -12,7 +12,9 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_PART_HIT, PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+} from "../layout/layout-module.test-support.ts";
 
 const WINDOW_PICKS = 200;
 const WARM_WINDOWS = 20;
@@ -63,7 +65,7 @@ it("picks the part of a user's own set under a ray, as a click on the set does, 
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

@@ -1,9 +1,16 @@
+import {
+  BARE_TABLE,
+  NO_OVERRIDES,
+  type IPlacementSearch,
+} from "../layout/layout-placement-search.ts";
 import type { BundleColor, BundleIndex, BundleLod, TrackPiece } from "@brr/schema/bundle";
 import {
   layoutModuleError,
-  type ILayoutKernelInstaller,
+  type ILayoutModuleInstaller,
   type LayoutModuleStatus,
-} from "../layout/layout-kernel-installer.ts";
+} from "../layout/layout-module-installer.ts";
+import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
+import type { LayoutLink } from "../layout/layout-link.ts";
 import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -13,116 +20,19 @@ import {
   type ModelCells,
   type PartAsset,
   type PartModelLattice,
+  type PartShapeAsset,
 } from "@brr/catalog";
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
 import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
-  pointInRoom,
-  regionHolds,
-  BomCounter,
-  WORLD_TRACK_FRAME,
-  countPlacements,
-  PlacedCounts,
-  EditHistory,
-  GroupTable,
-  groupingChange,
-  ungroupingChange,
-  NO_ANCHOR,
-  NO_ROW,
-  NO_TARGET,
-  PlanDelta,
-  placementKeyText,
-  RoadFit,
-  RoadMeeting,
-  UNNAMED_PARTNER,
-  World,
-  RoadSnaps,
-  type RoadHeight,
-  addShards,
-  withoutUnresolved,
-  shardPoses,
-  ConsistLayout,
-  consistPoseProblem,
-  type AppliedEdit,
-  type AppliedGroupChange,
-  type ConsistHandle,
-  type ConsistAnchor,
-  type ConsistPose,
-  type CoupledVehicle,
-  type ConsistRef,
-  modelEnd,
-  type DocumentChange,
-  type NoteBody,
-  type ConsistRequest,
-  consistMembers,
-  consistOf,
-  memberTurned,
-  membersSwapped,
-  turnedRound,
-  NO_TRACK_CHANGE,
   tableNeeds,
   tableTypeSize,
-  type TableNeeds,
-  labelsOf,
-  layOnLayer,
-  relabellingChange,
-  type GroupAction as GroupingAction,
-  type GroupTableChange,
-  type LayerAction,
-  type LayerChange,
-  type LayerLocks,
-  type TaggedPose,
-  type TrackPieceAt,
-  type TrackPieceRef,
-  type EditKind,
-  type EditSummary,
-  type EventChange,
-  type HistoryStep,
-  type NoteChange,
-  type PlanChange,
-  type PlanState,
-  type PlacementHandle,
-  type PlacementLabels,
-  type PlacementRef,
-  type PlacementKey,
-  type PlacementContents,
-  type PlacementPose,
-  type PlacementRegion,
-  type PlacementRequest,
-  type PlateHeights,
-  type RoadEdgeSegment,
-  type RoadJoinReport,
-  type RoadPlacement,
-  type RoadSurface,
-  type TrackChange,
-  MateReport,
-  type LatticePose,
-  type OverlapHit,
-  type SnapMating,
-  type SnapShapes,
-  roadwayCells,
-  trackRuns,
-  PartTally,
-  type PartSink,
-  outlinesOverlap,
-  GENDER_MALE,
-  NO_SHAPE,
-  NO_OBSTACLE,
-  CandidatePoses,
-  type ConnectorTable,
-  type ModelConnectors,
+  addShards,
+  type AppliedEdit,
+  type AppliedGroupChange,
+  partBoxes,
   ASSEMBLY_ROOT,
-  NO_NODE,
-  SOLID_BOX_FLOATS,
-  type TrainBlock,
-  IdTable,
-  NO_ID,
-  type TrainClearanceGap,
-  type PartInstances,
-  type TrackEndFinder,
-  rulerSpan,
-  type TrackEnd,
-  type UnloadedPoint,
+  BomCounter,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -131,6 +41,115 @@ import {
   BOX_MIN_Z,
   CANDIDATE_JOINS,
   CANDIDATE_WORDS,
+  CandidatePoses,
+  type BodyFacts,
+  type ConnectorTable,
+  type ConsistAnchor,
+  type ConsistHandle,
+  ConsistLayout,
+  consistMembers,
+  consistOf,
+  type ConsistPose,
+  consistPoseProblem,
+  type ConsistRef,
+  type ConsistRequest,
+  countPlacements,
+  type CoupledVehicle,
+  type DocumentChange,
+  EditHistory,
+  type EditKind,
+  type EditSummary,
+  type EventChange,
+  FrozenTechnic,
+  FrozenVolumes,
+  GENDER_MALE,
+  type GroupAction as GroupingAction,
+  groupingChange,
+  GroupTable,
+  type GroupTableChange,
+  type HistoryStep,
+  IdTable,
+  labelsOf,
+  placementBefore,
+  placementChoice,
+  placementKeyText,
+  type LatticePose,
+  type LayerAction,
+  type LayerChange,
+  type LayerLocks,
+  layOnLayer,
+  MateReport,
+  membersSwapped,
+  memberTurned,
+  type ModelConnectors,
+  modelEnd,
+  NO_ANCHOR,
+  NO_ID,
+  NO_NODE,
+  NO_OBSTACLE,
+  NO_ROW,
+  NO_SHAPE,
+  NO_TARGET,
+  NO_TRACK_CHANGE,
+  type NoteBody,
+  type NoteChange,
+  pointInRoom,
+  outlinesOverlap,
+  type OverlapHit,
+  type PartInstances,
+  type PartSink,
+  PartTally,
+  PlacedCounts,
+  type PlacementChoice,
+  type PlacementContents,
+  type PlacementHandle,
+  type PlacementKey,
+  type PlacementLabels,
+  type PlacementPose,
+  type PlacementRef,
+  type PlacementRegion,
+  type PlacementRequest,
+  type PlacementWindow,
+  type PlanChange,
+  PlanDelta,
+  type PlanState,
+  type PlateHeights,
+  trackRuns,
+  regionHolds,
+  relabellingChange,
+  type RoadEdgeSegment,
+  RoadFit,
+  type RoadHeight,
+  type RoadJoinReport,
+  RoadMeeting,
+  type RoadPlacement,
+  RoadSnaps,
+  type RoadWorld,
+  type RoadSurface,
+  roadwayCells,
+  rulerSpan,
+  shardPoses,
+  type SnapMating,
+  type SnapShapes,
+  SOLID_BOX_FLOATS,
+  StudSolids,
+  type TableCellCovered,
+  type TableNeeds,
+  type TaggedPose,
+  type TrackChange,
+  type TrackEnd,
+  type TrackEndFinder,
+  type TrackPieceAt,
+  type TrackPieceRef,
+  type TrainBlock,
+  type TrainClearanceGap,
+  ungroupingChange,
+  type UnloadedPoint,
+  UNNAMED_PARTNER,
+  turnedRound,
+  withoutUnresolved,
+  World,
+  WORLD_TRACK_FRAME,
 } from "@brr/domain";
 import {
   BRICK_LDU,
@@ -269,7 +288,10 @@ import {
   EDITOR_FRAME_LOOP,
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
-  LAYOUT_KERNEL_INSTALLER,
+  LAYOUT_ENVELOPES,
+  LAYOUT_LINK,
+  LAYOUT_MODULE,
+  LAYOUT_ROADS,
   TRACK_END_FINDER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
@@ -332,7 +354,6 @@ import {
   type IConnectorSnap,
   type LatticeSpot,
 } from "../connect/connector-snap.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
 import {
   FRAME_OFFSET_INTS,
   FrameSnap,
@@ -347,8 +368,6 @@ import { FrameVariants, type FrameRefusal } from "./frame-variants.ts";
 import { HeldSides } from "./held-sides.ts";
 import { pieceInVariant } from "./piece-variant.ts";
 import type { FrameSource } from "./frame-variant.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 import {
   NO_BRIDGES,
   type HoverBridgeCount,
@@ -388,8 +407,6 @@ import {
 } from "../outcomes/reason-subjects.ts";
 import { ghostSettles, ghostVerdict, sameVerdict } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
-import { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import { placementBefore } from "../connect/placement-order.ts";
 import { MemberRanking } from "./member-ranking.ts";
 import {
   CLASH_RANK,
@@ -404,14 +421,6 @@ import {
   type EnvelopeState,
   type TrainClearance,
 } from "../trains/clearance-envelopes.ts";
-import {
-  BARE_TABLE,
-  placementChoice,
-  type IPlacementSearch,
-  type PlacementChoice,
-  type PlacementWindow,
-  type TableCellCovered,
-} from "../connect/placement-search.ts";
 import {
   END_PICK_FLOOR_LDU,
   NO_SEAT_PIECES,
@@ -511,12 +520,12 @@ import {
 import {
   ANY_TURN,
   HELD_TURN,
-  KernelRoads,
+  RoadIndex,
   LiftVerdicts,
   NO_ROAD_SURFACE,
   type PlacedRoads,
   type ProbedRoad,
-} from "../layout/kernel-roads.ts";
+} from "../layout/road-index.ts";
 import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
@@ -1274,7 +1283,6 @@ const ASSIST_FLOOR_LDU = STUD_LDU;
 const ASSIST_BASIN_LDU = 3 * STUD_LDU;
 const LOOP_SCAN_FRAME_BUDGET_MS = 10;
 const CLOSURE_FRAME_BUDGET_MS = 4;
-const ENVELOPE_FRAME_BUDGET_MS = 4;
 const CLEARANCE_FRAME_BUDGET_MS = 4;
 const EVERY_BOX = (): boolean => true;
 const CUT_GUIDE_REACH_LDU = 100_000;
@@ -1514,6 +1522,52 @@ const IMPORT_LABEL_DIGITS = 8;
 
 function partNumber(ref: string): string {
   return ref.slice(ref.indexOf(":") + 1);
+}
+
+function bodyFacts(
+  placeable: Placeable,
+  tables: ReadonlyArray<ConnectorTable | null>,
+  parts: ReadonlyArray<PartShapeAsset>,
+  extra: Pick<BodyFacts, "trackEnds" | "trackPieces" | "primitiveBoxes">,
+): BodyFacts {
+  const { partTransforms, cells } = placeable;
+  const technic: Array<PartShapeAsset["technic"] | null> = [];
+  const studParts: Array<Pick<PartShapeAsset, "studPrimitiveIndex" | "studMatrices"> | undefined> =
+    [];
+  for (let i = 0; i < partTransforms.count; i++) {
+    const index = partTransforms.partIndex[i] ?? 0;
+    const part = parts[index];
+    if (!part || technic[index] !== undefined) continue;
+    while (technic.length < index) {
+      technic.push(null);
+      studParts.push(undefined);
+    }
+    technic[index] = part.technic;
+    studParts[index] = { studPrimitiveIndex: part.studPrimitiveIndex, studMatrices: part.studMatrices };
+  }
+  return {
+    ...extra,
+    tables,
+    instances: partTransforms,
+    cells: {
+      cellX0: cells.cellX0,
+      cellZ0: cells.cellZ0,
+      width: cells.width,
+      depth: cells.depth,
+      columnBottom: cells.columnBottom,
+      columnTop: cells.columnTop,
+      parts: cells.parts,
+    },
+    slabBoxes: placeable.slabBoxes,
+    road: placeable.road,
+    partBoxes: placeable.partBoxes,
+    technic,
+    studParts,
+  };
+}
+
+function restsOnTable(model: PlacedModel): boolean {
+  return lowestOnTable(model.placeable, model.handle.yPlates);
 }
 
 function standsOnTable(model: PlacedModel): boolean {
@@ -3649,9 +3703,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly liftSupportModels: SupportModel[] = [];
   private readonly liftPlateBoxes = new Map<number, Float64Array>();
   private readonly liftPartBoxes = new Map<number, Float64Array>();
-  private readonly kernelRoads = new KernelRoads({ topBoxesOf });
-  private readonly liftCover = new LiftVerdicts(this.kernelRoads.worldOf);
-  private readonly flatCover = new LiftVerdicts(this.kernelRoads.worldOf);
+  private readonly roadIndex = new RoadIndex({ topBoxesOf });
+  private readonly liftCover = new LiftVerdicts(this.roadIndex.worldOf);
+  private readonly flatCover = new LiftVerdicts(this.roadIndex.worldOf);
   private readonly liftNearby: PlacedModel[] = [];
   private liftNearbyCount = 0;
   private liftSteps = new Float64Array(0);
@@ -3692,10 +3746,6 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
     this.liftPlanModel?.meetsInPlan(box) ?? false;
-  private readonly restsOnTable = (other: number): boolean => {
-    const model = this.searchModels.get(other);
-    return model === undefined || lowestOnTable(model.placeable, model.handle.yPlates);
-  };
   private readonly viewOfPlaced = (owner: number): PlacedModelView | null =>
     this.placedViewOf(owner);
   private readonly memberMates = new MateReport();
@@ -3837,7 +3887,7 @@ export class Editor implements IEditor, IEditedWorld {
   private mappingRequested = false;
   private trackSupportError: string | null = null;
   private trackSupportLoad: Promise<void> | null = null;
-  private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
+  private readonly liveRoads = new LiveRoads(this.roadIndex.worldOf);
   private readonly joinMarkers = new WeakMap<RoadEdgeSegment, EdgeMarker>();
   private placedRoads: PlacedRoads = this.liveRoads.placedRoads;
   private keptRoadSnap: KeptRoadSnap | null = null;
@@ -4057,7 +4107,7 @@ export class Editor implements IEditor, IEditedWorld {
     seen: (placed, x16, y16, z16) => this.seatSeen(placed, x16, y16, z16),
   };
   private readonly clearance = new ClearanceEnvelopes({
-    kernel: () => this.layoutKernel.kernel,
+    kernel: () => (this.layoutModule.status.state === "loaded" ? this.envelopeKernel : null),
     rails: () => this.railYard.rails(),
     trains: () => this.railYard.trains(),
     trainsVersion: () => this.railYard.trainsVersion(),
@@ -4126,7 +4176,10 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(VIEW_PREFERENCES_STORE) private readonly viewPreferences: IViewPreferencesStore,
     @inject(HOLE_PINS) private readonly holePins: IHolePins,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
-    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
+    @inject(LAYOUT_MODULE) private readonly layoutModule: ILayoutModuleInstaller,
+    @inject(LAYOUT_LINK) private readonly layoutLink: LayoutLink,
+    @inject(LAYOUT_ENVELOPES) private readonly envelopeKernel: EnvelopeKernel,
+    @inject(LAYOUT_ROADS) private readonly roadWorld: RoadWorld,
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -4141,7 +4194,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack);
-    this.placed.listen(this.kernelRoads);
+    this.placed.listen(this.roadIndex);
     this.trackBridges = new TrackBridges(search);
     this.facts = new PlanFacts(
       this.placed,
@@ -4477,7 +4530,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.canvas = canvas;
     try {
       const started = performance.now();
-      const layoutInstall = this.layoutKernel.install();
+      const layoutInstall = this.layoutModule.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
       const backend = await this.backend.init({
@@ -4567,15 +4620,14 @@ export class Editor implements IEditor, IEditedWorld {
     for (let attempt = 0; layout.state === "unreachable"; attempt++) {
       this.update({ engine: { layout }, startNotice: "engine-waiting" });
       await this.startRetry.wait(retryDelayMs(attempt));
-      layout = await this.layoutKernel.install();
+      layout = await this.layoutModule.install();
     }
     this.update({ engine: { layout }, startNotice: null });
-    const kernel = this.layoutKernel.kernel;
-    if (kernel === null) {
+    if (layout.state !== "loaded") {
       this.update({ status: "error", error: layoutModuleError(layout), startNotice: "engine" });
       return false;
     }
-    this.kernelRoads.useKernel(kernel, this.placed.models());
+    this.roadIndex.useWorld(this.roadWorld, this.placed.models());
     return true;
   }
 
@@ -4932,7 +4984,7 @@ export class Editor implements IEditor, IEditedWorld {
         }
         const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
-        this.search.add(id, connected, { x, z, yPlates, rot }, fresh.id);
+        this.search.add(id, connected, { x, z, yPlates, rot }, true);
         trial.push(id);
         const stranding = this.strandedBy(
           new Set([...around, copy]),
@@ -5408,9 +5460,9 @@ export class Editor implements IEditor, IEditedWorld {
           pose.yPlates,
           pose.rot,
         );
-        verdict = this.clearance.startCheck(this.obstacleBoxes, count, deadlineMs);
+        verdict = this.clearance.startCheck(this.obstacleBoxes, count);
       } else {
-        verdict = this.clearance.continueCheck(deadlineMs);
+        verdict = this.clearance.continueCheck();
       }
       if (verdict === null) break;
       this.recordVerdict(model, verdict);
@@ -5598,11 +5650,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setEnvelope(null);
   }
 
-  private envelopeFrame(startMs: number): void {
+  private envelopeFrame(): void {
     if (this.clearanceBusy()) return;
     const revision = this.clearance.revision();
     if (this.shownEnvelope === revision) return;
-    const segments = this.clearance.outline(ENVELOPE_STEP_LDU, startMs + ENVELOPE_FRAME_BUDGET_MS);
+    const segments = this.clearance.outline(ENVELOPE_STEP_LDU);
     if (!segments) return;
     this.shownEnvelope = revision;
     const rails = this.railYard.rails();
@@ -7302,7 +7354,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameWork = (startMs: number): void => {
     this.betweenFrames.frame(startMs);
     this.clearanceFrame(startMs);
-    this.envelopeFrame(startMs);
+    this.envelopeFrame();
     this.assistFrame(startMs);
     this.closureFrame(startMs);
     this.loopScanFrame(startMs);
@@ -7710,7 +7762,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (
       ids.size > 0 &&
-      this.search.strandedByRemoval(ids.owners, this.restsOnTable).kind !== "none"
+      this.search.strandedByRemoval(ids.owners, NO_OVERRIDES).kind !== "none"
     ) {
       return true;
     }
@@ -8030,7 +8082,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private partClashes(): PartClash {
-    this.partClash ??= new PartClash(this.catalog.partSolids(), this.layoutKernel);
+    this.partClash ??= new PartClash(this.catalog.partSolids(), this.layoutLink);
     return this.partClash;
   }
 
@@ -8343,7 +8395,7 @@ export class Editor implements IEditor, IEditedWorld {
       const model =
         id === UNNAMED_PARTNER
           ? null
-          : (this.liveRoads.modelOf(id) ?? this.kernelRoads.modelOf(id));
+          : (this.liveRoads.modelOf(id) ?? this.roadIndex.modelOf(id));
       partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
     }
     this.metRoads = {
@@ -8369,7 +8421,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private restingYPlatesAt(x: number, z: number): number {
-    return this.kernelRoads.resting(x, z, RESTS_ON_TABLE_Y_PLATES);
+    return this.roadIndex.resting(x, z, RESTS_ON_TABLE_Y_PLATES);
   }
 
   private roadFallback(turns: number): RoadSnapView | null {
@@ -9051,7 +9103,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
     const held = this.nextSearchId;
-    this.search.add(held, connected, pose, placeable.id);
+    this.search.add(held, connected, pose, true);
     try {
       for (const pair of pairs) {
         let chosen: { readonly title: string; readonly seat: PlacementPose } | null = null;
@@ -15177,32 +15229,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (!connected) {
       const tables = this.connectorTables.loaded(placeable);
       if (!tables) throw new Error(`${placeable.id} has no connector tables loaded yet`);
-      const parts = this.catalog.parts();
-      const boxes = partBoxes(placeable.partBoxes);
       const track = this.trackWorld.modelTrack(placeable);
-      const model = this.search.model(
-        tables.tables,
-        placeable.partTransforms,
-        track?.openEnds ?? [],
-        track?.modelPieces ?? [],
-      );
-      connected = {
-        model,
-        volumes: this.volumesOf(placeable),
-        boxes,
-        technic: FrozenTechnic.ofParts(
-          parts.map((part) => part.technic),
-          placeable.partTransforms,
-          boxes,
-        ),
-        studs: StudSolids.of({
-          instances: placeable.partTransforms,
-          parts,
-          tables: tables.tables,
+      connected = this.search.body(
+        placeable.id,
+        bodyFacts(placeable, tables.tables, this.catalog.parts(), {
+          trackEnds: track?.openEnds ?? [],
+          trackPieces: track?.modelPieces ?? [],
           primitiveBoxes: this.catalog.studPrimitiveBoxes(),
-          model,
         }),
-      };
+      );
       this.connected.set(placeable.id, connected);
       this.noteStudShapes(placeable, connected.model);
     }
@@ -15223,7 +15258,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { x, z, yPlates, rot } = model.handle;
     const id = this.nextSearchId++;
     const pose = { x, z, yPlates, rot };
-    this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
+    this.search.add(id, this.connectedOf(model.placeable), pose, restsOnTable(model));
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
@@ -15233,7 +15268,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { x, z, yPlates, rot } = model.handle;
     const pose = { x, z, yPlates, rot };
     this.search.remove(id);
-    this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
+    this.search.add(id, this.connectedOf(model.placeable), pose, restsOnTable(model));
     this.searchModels.set(id, model);
   }
 
@@ -15285,13 +15320,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (ids.size === 0) return NOT_STRANDED;
     const riders = this.stagedRiders(staged);
     try {
-      const stranding = this.search.strandedByRemoval(ids, (other) => {
-        if (swapping.has(other)) return true;
-        const rider = riders.get(other);
-        if (rider) return lowestOnTable(rider.placeable, rider.pose.yPlates);
-        const model = this.searchModels.get(other);
-        return model === undefined || lowestOnTable(model.placeable, model.handle.yPlates);
-      });
+      const overrides = new Map<number, boolean>();
+      for (const [other, rider] of riders) {
+        overrides.set(other, lowestOnTable(rider.placeable, rider.pose.yPlates));
+      }
+      for (const other of swapping) overrides.set(other, true);
+      const stranding = this.search.strandedByRemoval(ids, overrides);
       switch (stranding.kind) {
         case "none":
           return NOT_STRANDED;
@@ -15315,7 +15349,7 @@ export class Editor implements IEditor, IEditedWorld {
     const riders = new Map<number, SupportRider>();
     for (const { placeable, pose } of staged) {
       const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
-      this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, placeable.id);
+      this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, true);
       riders.set(rider.searchId, rider);
     }
     return riders;

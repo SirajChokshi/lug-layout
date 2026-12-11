@@ -1,17 +1,17 @@
-import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
-import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
-import { PLATE_LDU } from "@brr/math";
-import type { FrozenTechnic } from "../connect/frozen-technic.ts";
-import type { PartBoxes } from "../connect/part-boxes.ts";
-import type { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import type { StudSolids } from "../connect/stud-solids.ts";
+import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
-  SETTLED_AT_ONCE,
   placementChoice,
-  type IPlacementSearch,
+  type LatticePose,
+  MateReport,
+  type ModelConnectors,
+  type OverlapHit,
+  type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
-} from "../connect/placement-search.ts";
+  SETTLED_AT_ONCE,
+} from "@brr/domain";
+import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
+import { PLATE_LDU } from "@brr/math";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
@@ -27,15 +27,10 @@ import {
   type TrackMissed,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
+import { isLayoutPending } from "../layout/layout-link.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
-export interface Connected {
-  readonly model: ModelConnectors;
-  readonly volumes: FrozenVolumes;
-  readonly boxes: PartBoxes;
-  readonly technic: FrozenTechnic;
-  readonly studs: StudSolids;
-}
+export type Connected = PlacementBody;
 
 export interface HeldItem {
   readonly kind: "item";
@@ -108,7 +103,7 @@ export interface PlacementHost<Group> {
   showGhost(pose: LatticePose): void;
 }
 
-export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
+export type QueryPhase = "idle" | "aiming" | "held" | "held-due" | "turn-next" | "turn";
 export type QuerySlice = "pointer" | "frame" | "between" | "commit";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
@@ -231,6 +226,7 @@ function atCursor(cursor: CursorPick, pose: LatticePose): boolean {
 
 export class PlacementQuery<Group> {
   private phase: QueryPhase = "idle";
+  private provisionalDue = false;
   private ticket = SETTLED_AT_ONCE;
   private subject: PlacementSubject | null = null;
   private readonly window = new CursorPick();
@@ -305,30 +301,50 @@ export class PlacementQuery<Group> {
     this.drop();
     this.pick.copy(window);
     this.subject = subject;
-    this.phase = "held";
-    this.ticket = this.begin(subject, this.choice);
+    this.phase = "aiming";
     this.cell.keep(subject, window, this.search);
     this.revision = this.search.revision();
     this.sliceSinceFrame = true;
-    if (!this.continue(startedMs, "pointer")) this.publish(subject, "provisional");
+    this.provisionalDue = true;
+    this.resume(startedMs, "pointer");
   }
 
   frame(startMs: number): QueryFrameOutcome {
     const sliced = this.sliceSinceFrame;
     this.sliceSinceFrame = false;
     if (sliced || this.idle()) return "quiet";
-    if (this.continue(startMs, "frame")) return "published";
+    if (this.resume(startMs, "frame")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
   between(startMs: number): QueryFrameOutcome {
     if (this.idle()) return "quiet";
-    if (this.continue(startMs, "between")) return "published";
+    if (this.resume(startMs, "between")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
   commit(): void {
-    this.continue(performance.now(), "commit");
+    this.resume(performance.now(), "commit");
+  }
+
+  private resume(startedMs: number, slice: QuerySlice): boolean {
+    const subject = this.subject;
+    if (!subject) return false;
+    try {
+      if (this.phase === "aiming") {
+        const ticket = this.begin(subject, this.choice);
+        this.ticket = ticket;
+        this.phase = "held";
+      }
+      const published = this.continue(startedMs, slice);
+      if (published || !this.provisionalDue || this.phase !== "held") return published;
+      this.publish(subject, "provisional");
+      this.provisionalDue = false;
+      return false;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      return false;
+    }
   }
 
   cancel(): void {
@@ -385,8 +401,8 @@ export class PlacementQuery<Group> {
         return false;
       }
       if (subject.kind === "group") {
-        this.drop();
         this.publish(subject, "final");
+        this.drop();
         return true;
       }
       if (this.choice.accepted && this.choice.votes > 0) {
@@ -404,10 +420,11 @@ export class PlacementQuery<Group> {
     if (slice === "commit") return published;
     if (this.phase === "turn-next") {
       if (performance.now() >= deadline) return published;
-      this.phase = "turn";
       this.pick.turns = EVERY_TURN;
       this.pick.firstTurn = NEXT_TURN;
-      this.ticket = this.begin(subject, this.turnChoice);
+      const ticket = this.begin(subject, this.turnChoice);
+      this.ticket = ticket;
+      this.phase = "turn";
     }
     if (!this.advance(subject, deadline)) return published;
     this.settleTurn();
@@ -420,17 +437,16 @@ export class PlacementQuery<Group> {
     const turned = this.turnChoice;
     this.snapRot = turned.rot;
     const held = this.shown;
-    this.drop();
-    if (!held || !connected || !subject) return;
+    if (!held || !connected || !subject) {
+      this.drop();
+      return;
+    }
     const turnFits = subject.kind === "item" && this.turnFits(subject.placeable, held);
     const turnBlocksSnap = turnFits && turned.votes > 0;
+    const mates = turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES;
+    this.drop();
     if (turnFits && !turnBlocksSnap && !held.accepted) this.offerTurn();
-    this.shown = {
-      ...held,
-      turnBlocksSnap,
-      ...(turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES),
-      turnSettled: true,
-    };
+    this.shown = { ...held, turnBlocksSnap, ...mates, turnSettled: true };
   }
 
   private turnFits(placeable: Placeable, held: PlacementHover): boolean {
@@ -481,6 +497,7 @@ export class PlacementQuery<Group> {
     this.ticket = SETTLED_AT_ONCE;
     this.phase = "idle";
     this.subject = null;
+    this.provisionalDue = false;
   }
 
   private turnMates(connected: Connected): TurnMates {

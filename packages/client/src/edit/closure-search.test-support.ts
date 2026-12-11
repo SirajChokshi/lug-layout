@@ -1,6 +1,6 @@
 import { KernelClearClosure, type LayoutKernel, type ResumableClearClosure } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
 
 export async function layoutKernel(): Promise<LayoutKernel> {
   return layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));

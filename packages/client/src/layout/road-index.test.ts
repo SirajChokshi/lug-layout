@@ -11,7 +11,7 @@ import {
 } from "@brr/domain";
 import { describe, expect, it } from "vitest";
 import measured from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
-import { ANY_TURN, PlacedRoads } from "./kernel-roads.ts";
+import { ANY_TURN, PlacedRoads } from "./road-index.ts";
 import { layoutKernelForTests } from "./layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();

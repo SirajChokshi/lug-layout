@@ -15,7 +15,9 @@ import {
   HeadlessBackend,
   NO_LOOK,
 } from "./headless-editor.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+} from "../layout/layout-module.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 3;
@@ -62,7 +64,7 @@ it(
         bundleBaseUrl: "unused",
         disclaimer: "unused",
         startSimWorker: () => new MessageChannel().port1,
-        engine: await layoutEngine(),
+        ...(await layoutConfig()),
       }),
     );
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

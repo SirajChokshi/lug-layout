@@ -9,11 +9,13 @@ import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { PosedPlaceable, type ClashOut, type PartClash } from "./part-clash.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+} from "../layout/layout-module.test-support.ts";
 
 const SIDING = "my-gantry-siding.ldr";
 const STRAIGHT = "ldraw:74746";
@@ -59,7 +61,7 @@ export async function importedSiding(plate: string): Promise<ImportedSiding> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

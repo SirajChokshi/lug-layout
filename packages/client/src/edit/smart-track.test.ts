@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -72,7 +73,7 @@ import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -174,26 +175,21 @@ function pieceIndex(id: string): number {
 function drawingWith(
   colors: ColorTable,
   smart: boolean,
-  closures?: () => ResumableClearClosure,
-  module: () => LayoutKernel = onKernel,
+  closures: () => ResumableClearClosure = onKernel[1],
 ): TrackDrawing {
   const made = new TrackDrawing(
     { ...bundle, ...railHeads },
     bundle.parts,
     colors,
-    module,
+    onKernel[0],
     closures,
   );
   made.setSmart(smart);
   return made;
 }
 
-function drawing(
-  smart: boolean,
-  closures?: () => ResumableClearClosure,
-  module?: () => LayoutKernel,
-): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures, module);
+function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart, closures);
 }
 
 function layLine(

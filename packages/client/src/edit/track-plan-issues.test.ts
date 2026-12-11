@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -53,7 +54,7 @@ import { TrackDrawing, type TrackCarrier } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -132,7 +133,7 @@ function room(widthMm = 4000): Room {
     rect: { x: 0, z: 0, width: widthMm, depth: ROOM_DEPTH_MM },
     heightMm: 750,
   });
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   return { plans, backend, planId, tableId, drawing, delta: new PlanDelta() };
 }
 

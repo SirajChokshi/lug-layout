@@ -1,10 +1,13 @@
+import { BARE_TABLE } from "../layout/layout-placement-search.ts";
 import {
+  partBoxes,
   AXIS_NEG_X,
   AXIS_NEG_Y,
   AXIS_NEG_Z,
   AXIS_POS_X,
   AXIS_POS_Y,
   AXIS_POS_Z,
+  type BodyIndex,
   BOX_MAX_X,
   BOX_MAX_Z,
   BOX_MIN_X,
@@ -21,31 +24,44 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
-  LAYOUT_IMPORTS,
-  LayoutKernel,
+  FrozenTechnic,
+  FrozenVolumes,
   GENDER_FEMALE,
   GENDER_MALE,
+  type HeldCells,
+  placementChoice,
+  type LatticePose,
+  LAYOUT_IMPORTS,
+  LayoutKernel,
+  LazyHeld,
   MateReport,
   ModelConnectors,
   NO_INSTANCE,
   NO_PARTNER,
   NO_SHAPE,
   NOT_ENGAGED,
+  type OverlapHit,
+  type PartBoxes,
+  type PlacementBody,
+  PlacementSearch,
+  type PlacementChoice,
+  type PlacementWindow,
+  PosedCells,
   SECTION_AXLE,
   SECTION_FEMALE_FINGER,
   SECTION_MALE_FINGER,
   SECTION_ROUND,
+  SETTLED_AT_ONCE,
   type SnapMating,
   type SnapShapes,
   SOURCE_INFERRED,
   SOURCE_SHADOW,
   STATUS_VERIFIED,
-  type LatticePose,
-  type OverlapHit,
+  StudSolids,
+  TRACK_FAMILY,
   type TrackEnd,
   WORLD_TRACK_FRAME,
 } from "@brr/domain";
-import { TRACK_FAMILY } from "./finders.ts";
 import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import {
   PLATE_LDU,
@@ -72,36 +88,16 @@ import type { HoverMateCount, PlacedModelView } from "../edit/placement-hover.ts
 import type { PlaceablePartCells } from "../edit/placeable.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import {
-  BODY_INDEX,
-  CONNECTION_SOLVER,
   CONNECTOR_TABLES,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
-  PLACEMENT_SEARCH,
-  REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
-  TRACK_NETWORK,
 } from "../tokens.ts";
-import { partBoxes, type PartBoxes } from "./part-boxes.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
 import { typedArraysConstructedDuring } from "./typed-arrays.test-support.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
-import { StudSolids } from "./stud-solids.ts";
-import {
-  BARE_TABLE,
-  SETTLED_AT_ONCE,
-  placementChoice,
-  type IPlacementSearch,
-  type PlacementBody,
-  type PlacementChoice,
-  type PlacementWindow,
-} from "./placement-search.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
-import { LazyHeld, type BodyIndex, type HeldCells } from "./body-index.ts";
-import { PosedCells } from "./posed-cells.ts";
+import { engineSearchOn, layoutExportsOf } from "../layout/layout-module.test-support.ts";
 
 const HALF = STUD_LDU / 2;
 const SLAB_LDU = 4;
@@ -137,7 +133,7 @@ type Box = ReadonlyArray<number>;
 type Spec = readonly [shape: number, gender: number, x: number, y: number, z: number, axis: number];
 
 interface Fixture {
-  readonly search: IPlacementSearch;
+  readonly search: PlacementSearch;
   readonly bodies: BodyIndex;
   readonly solver: ConnectionSolver;
   readonly shapes: SnapShapes;
@@ -171,15 +167,22 @@ function freshLayoutKernel(): LayoutKernel {
   return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
 }
 
+const searches = new WeakMap<Container, PlacementSearch>();
+
 function searchContainer(): Container {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  const layoutKernel = freshLayoutKernel();
-  container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
-  container.get(REST_FACES).useKernel(layoutKernel);
-  container.get(BODY_INDEX).useKernel(layoutKernel);
-  container.get(TRACK_NETWORK).useKernel(layoutKernel);
+  const search = engineSearchOn(freshLayoutKernel());
+  container.rebind(SNAP_SHAPES).toConstantValue(search.shapes);
+  container.rebind(SNAP_MATING).toConstantValue(search.mating);
+  searches.set(container, search);
   return container;
+}
+
+function searchIn(container: Container): PlacementSearch {
+  const search = searches.get(container);
+  if (!search) throw new Error("this container holds no placement search");
+  return search;
 }
 
 function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
@@ -187,10 +190,11 @@ function fixture(prelude: (shapes: SnapShapes) => void = () => {}): Fixture {
   const shapes = container.get(SNAP_SHAPES);
   prelude(shapes);
   const mating = container.get(SNAP_MATING);
+  const search = searchIn(container);
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    bodies: container.get(BODY_INDEX),
-    solver: container.get(CONNECTION_SOLVER),
+    search,
+    bodies: search["bodies"],
+    solver: search["solver"],
     shapes,
     connectors: (parts, trackEnds = []) =>
       ModelConnectors.fromParts(
@@ -1627,7 +1631,7 @@ interface Listed {
 class LiveWorld {
   readonly listed = new Map<number, Listed>();
 
-  constructor(readonly search: IPlacementSearch) {}
+  constructor(readonly search: PlacementSearch) {}
 
   readonly restsOnTable = (placement: number): boolean =>
     this.listed.get(placement)?.pose.yPlates === TABLE_Y_PLATES;
@@ -2317,7 +2321,7 @@ async function officialParts() {
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
   const tables = container.get(CONNECTOR_TABLES);
-  const search = container.get(PLACEMENT_SEARCH);
+  const search = searchIn(container);
   const loaded = async (item: string) => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
@@ -2327,7 +2331,7 @@ async function officialParts() {
     const { placeable, parts } = await loaded(item);
     const boxes = partBoxes(placeable.partBoxes);
     return {
-      connectors: search.model(parts, placeable.partTransforms, []),
+      connectors: PlacementSearch.model(search.mating, parts, placeable.partTransforms, []),
       volumes: FrozenVolumes.ofPlaceable(placeable),
       parts: {
         boxes,
@@ -2360,8 +2364,7 @@ async function officialParts() {
     }
     return {
       ...officialBaseplate,
-      connectors: search.model(
-        baseplate.parts,
+      connectors: PlacementSearch.model(search.mating, baseplate.parts,
         { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
         [],
       ),
@@ -2379,15 +2382,14 @@ async function officialParts() {
   );
   const custom = (partIndex: ReadonlyArray<number>, matrices: ReadonlyArray<number>): Piece => ({
     ...officialBrick,
-    connectors: search.model(
-      both,
+    connectors: PlacementSearch.model(search.mating, both,
       { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
       [],
     ),
   });
   return {
     live: new LiveWorld(search),
-    solver: container.get(CONNECTION_SOLVER),
+    solver: search["solver"],
     shapes: container.get(SNAP_SHAPES),
     officialBaseplate,
     officialBrick,
@@ -3602,7 +3604,7 @@ interface NamedEntry {
 }
 
 interface NamingParts {
-  readonly search: IPlacementSearch;
+  readonly search: PlacementSearch;
   readonly solver: ConnectionSolver;
   readonly mating: SnapMating;
   readonly shapes: SnapShapes;
@@ -3840,15 +3842,8 @@ function cellBody(body: PlacementBody, c: number, mating: SnapMating): Placement
   return one;
 }
 
-function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): IPlacementSearch {
-  const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  container.rebind(SNAP_SHAPES).toConstantValue(parts.shapes);
-  container.rebind(SNAP_MATING).toConstantValue(parts.mating);
-  container.get(CONNECTION_SOLVER).useKernel(kernel);
-  container.get(REST_FACES).useKernel(kernel);
-  container.get(BODY_INDEX).useKernel(kernel);
-  return container.get(PLACEMENT_SEARCH);
+function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): PlacementSearch {
+  return engineSearchOn(kernel, parts.mating);
 }
 
 class NamingHistory {
@@ -3950,13 +3945,13 @@ class NamingHistory {
 }
 
 class NamingOracle {
-  private readonly soloWorlds = new Map<string, IPlacementSearch>();
+  private readonly soloWorlds = new Map<string, PlacementSearch>();
   private readonly kernel = freshLayoutKernel();
   private readonly checked = placementChoice();
 
   constructor(private readonly history: NamingHistory) {}
 
-  private solo(name: string): IPlacementSearch {
+  private solo(name: string): PlacementSearch {
     let alone = this.soloWorlds.get(name);
     if (!alone) {
       const { piece, pose } = this.history.entry(name);
@@ -4117,7 +4112,7 @@ class MainMirror {
 async function namedPieceLoader(container: Container) {
   const catalog = container.get(PLACEABLE_CATALOG);
   const tables = container.get(CONNECTOR_TABLES);
-  const search = container.get(PLACEMENT_SEARCH);
+  const search = searchIn(container);
   return async (item: string, as: string = item): Promise<NamedPiece> => {
     const placeable = await catalog.load(catalog.itemRefId(item) ?? -1);
     const { tables: parts } = await tables.load(placeable);
@@ -4125,7 +4120,7 @@ async function namedPieceLoader(container: Container) {
     const { partTransforms } = placeable;
     return {
       item: as,
-      connectors: search.model(parts, partTransforms, []),
+      connectors: PlacementSearch.model(search.mating, parts, partTransforms, []),
       volumes: FrozenVolumes.ofPlaceable(placeable),
       parts: {
         boxes,
@@ -4160,8 +4155,8 @@ async function officialNamingParts(reinterned: boolean): Promise<NamingParts> {
   const pieces: Record<string, NamedPiece> = {};
   for (const [key, item, as] of loaded) pieces[key] = await load(item, as);
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    solver: container.get(CONNECTION_SOLVER),
+    search: searchIn(container),
+    solver: searchIn(container)["solver"],
     mating: container.get(SNAP_MATING),
     shapes,
     pieces,
@@ -4206,8 +4201,8 @@ async function technicNamingParts(): Promise<NamingParts> {
     return load(outcome.item.id);
   };
   return {
-    search: container.get(PLACEMENT_SEARCH),
-    solver: container.get(CONNECTION_SOLVER),
+    search: searchIn(container),
+    solver: searchIn(container)["solver"],
     mating: container.get(SNAP_MATING),
     shapes: container.get(SNAP_SHAPES),
     pieces: {

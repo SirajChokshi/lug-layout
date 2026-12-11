@@ -16,7 +16,7 @@ import type { IPartSolids } from "../catalog/part-solids.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { PLACEABLE_CATALOG } from "../tokens.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 
 const TRACK_PARTS: ReadonlyArray<string> = ["ldraw:74746", "ldraw:53401"];
 const MODEL = "omr:10133-1";

@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   KernelClearClosure,
@@ -22,7 +23,7 @@ import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const ALLOCATION_FLAGS: ReadonlyArray<string> = [
   "--expose-gc",
@@ -84,7 +85,7 @@ async function trackKitOutlines(): Promise<KitOutlines> {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const parts = drawing.kitParts();
   return new KitOutlines(drawing.kit, (piece) => {
     const part = parts.find((kitPart) => kitPart.piece.id === piece.id);

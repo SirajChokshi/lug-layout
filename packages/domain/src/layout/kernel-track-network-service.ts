@@ -1,28 +1,24 @@
+import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
+import type { LayoutKernel } from "../layout-kernel.ts";
+import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
 import {
-  KernelTrackNetwork,
   LAID_TRACK_OWNER,
-  type CandidatePoses,
-  type LatticePose,
-  type LayoutKernel,
   type NetworkEndRef,
   type NetworkHeldEnd,
   type NetworkMates,
   type NetworkMember,
   type NetworkWindow,
   type TrackNetworkIndex,
-} from "@brr/domain";
+} from "../track/track-network.ts";
 import { pose16Equals } from "@brr/math";
-import { injectable } from "inversify";
-import { layoutEngineMissing } from "./layout-engine-missing.ts";
 
 export interface ITrackNetwork extends TrackNetworkIndex {
   readonly laidVersion: number;
-  useKernel(kernel: LayoutKernel): void;
   syncLaid(members: ReadonlyArray<NetworkMember>): void;
   onLaidChange(changed: () => void): void;
 }
 
-function sameMember(a: NetworkMember, b: NetworkMember): boolean {
+export function sameMember(a: NetworkMember, b: NetworkMember): boolean {
   return (
     a.owner === b.owner &&
     a.piece === b.piece &&
@@ -43,15 +39,14 @@ function sameMember(a: NetworkMember, b: NetworkMember): boolean {
   );
 }
 
-@injectable()
 export class TrackNetworkService implements ITrackNetwork {
-  private installed: KernelTrackNetwork | null = null;
+  private readonly index: KernelTrackNetwork;
   private laid = 0;
   private readonly laidListeners: Array<() => void> = [];
   private laidSynced: ReadonlyArray<NetworkMember> = [];
 
-  private get index(): KernelTrackNetwork {
-    return this.installed ?? layoutEngineMissing();
+  constructor(kernel: LayoutKernel) {
+    this.index = new KernelTrackNetwork(kernel);
   }
 
   get current(): TrackNetworkIndex {
@@ -64,10 +59,6 @@ export class TrackNetworkService implements ITrackNetwork {
 
   get laidVersion(): number {
     return this.laid;
-  }
-
-  useKernel(kernel: LayoutKernel): void {
-    this.installed ??= new KernelTrackNetwork(kernel);
   }
 
   onLaidChange(changed: () => void): void {
@@ -100,7 +91,7 @@ export class TrackNetworkService implements ITrackNetwork {
   }
 
   clear(): void {
-    this.installed?.clear();
+    this.index.clear();
     this.laidSynced = [];
   }
 

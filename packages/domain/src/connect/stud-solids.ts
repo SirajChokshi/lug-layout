@@ -1,18 +1,19 @@
-import type { PartShapeAsset } from "@brr/catalog";
 import {
-  ALL_COORDINATES,
   AXIS_FREE,
   AXIS_POS_Y,
-  GENDER_MALE,
-  IdentifiedPoint,
-  TRANSFORM_FLOATS,
   axisDimension,
+  type ConnectorTable,
+  GENDER_MALE,
+} from "./connector-table.ts";
+import type { ModelConnectors } from "./model-connectors.ts";
+import {
+  ALL_COORDINATES,
+  IdentifiedPoint,
   identifyDirection,
   identifyPoint,
-  type ConnectorTable,
-  type ModelConnectors,
   type PartInstances,
-} from "@brr/domain";
+  TRANSFORM_FLOATS,
+} from "./submodel-frames.ts";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { ConnectorLines, acrossU, acrossV } from "./connector-lines.ts";
 import { boxSixteenths, highSixteenths, lowSixteenths } from "./part-boxes.ts";
@@ -30,7 +31,7 @@ const NO_CONNECTOR = -1;
 const STUD_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 
-type StuddedPart = Pick<PartShapeAsset, "studPrimitiveIndex" | "studMatrices">;
+type StuddedPart = { readonly studPrimitiveIndex: Uint8Array; readonly studMatrices: Float32Array };
 
 export interface StudSources {
   readonly instances: PartInstances;

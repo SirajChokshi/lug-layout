@@ -22,6 +22,8 @@ export {
   RoadSnaps,
   type RoadMeetingRows,
   type RoadTurns,
+  type RoadWorld,
+  liftVerdictOf,
 } from "./kernel-roads.ts";
 export { SLOT_LIVE, World, groupAt, type PlacementHandle, type PlacementLabels } from "./world.ts";
 export {
@@ -668,6 +670,16 @@ export {
   NOT_JOINED,
   type NetworkAmongEnd,
   type NetworkEndsJoined,
+  END_MISS_KINDS,
+  SUPPORT_QUERY_WORDS,
+  type ClosureKernel,
+  type KernelClosureStatus,
+  type NetworkAmongKernel,
+  type KernelClosureBegin,
+  type KernelKit,
+  type KernelPose,
+  type RoadPlacedBox,
+  type ConnectorKernel,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
@@ -730,3 +742,65 @@ export {
   type RampCandidate,
   type RampPart,
 } from "./level-crossings.ts";
+export {
+  PlacementSearch,
+  SETTLED_AT_ONCE,
+  placementChoice,
+  type BodyFacts,
+  type Footing,
+  type PlacementBody,
+  type PlacementChoice,
+  type PlacementWindow,
+  type RestsOnTable,
+  type SearchStep,
+  type Stranding,
+  type TableColumns,
+} from "./layout/kernel-placement-search.ts";
+export { HELD_PLACEMENT, KernelHoleWorld, type IHoleWorld } from "./layout/kernel-hole-world.ts";
+export {
+  TrackNetworkService,
+  sameMember,
+  type ITrackNetwork,
+} from "./layout/kernel-track-network-service.ts";
+export { KernelBodyIndex } from "./layout/kernel-body-index.ts";
+export {
+  BodyIndex,
+  LazyHeld,
+  type HeldCells,
+  type IBodyIndex,
+  type SearchBody,
+  type TableCellCovered,
+} from "./connect/body-index.ts";
+export { RestFaces } from "./connect/rest-faces.ts";
+export { FrozenVolumes, type PlaceableColumns } from "./connect/placeable-volumes.ts";
+export { FrozenTechnic } from "./connect/frozen-technic.ts";
+export { StudSolids, type StudSources } from "./connect/stud-solids.ts";
+export { ConnectorLines, acrossU, acrossV } from "./connect/connector-lines.ts";
+export { partBoxes, type PartBoxes } from "./connect/part-boxes.ts";
+export { PosedCells } from "./connect/posed-cells.ts";
+export { placementBefore } from "./connect/placement-order.ts";
+export { TRACK_FAMILY } from "./connect/finders.ts";
+export {
+  CONNECTOR_KIND_NAMES,
+  LAYOUT_ASK,
+  LAYOUT_EDIT,
+  SNAP_LATTICE_NAMES,
+  type ConnectorCall,
+  type BodyDefinition,
+  type ClosureCall,
+  type ClosureStepped,
+  type EnvelopeCall,
+  type EnvelopeReply,
+  type RoadCall,
+  type LayoutAskOp,
+  type LayoutEditOp,
+  type LayoutFacts,
+  type LayoutReply,
+  type LayoutRequest,
+  type ModelDefinition,
+  type ShapeDefinitions,
+  type SolidFacts,
+} from "./layout/layout-protocol.ts";
+export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
+export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";
+export { resumableClearClosure } from "./layout/closure-factory.ts";

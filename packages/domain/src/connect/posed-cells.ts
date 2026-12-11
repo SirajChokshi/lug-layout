@@ -1,4 +1,5 @@
-import type { CellParts, CellVolumes, LatticePose } from "@brr/domain";
+import type { CellParts, CellVolumes } from "../volume-index.ts";
+import type { LatticePose } from "./candidate-poses.ts";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 
 const HALF_STUD_LDU = STUD_LDU / 2;

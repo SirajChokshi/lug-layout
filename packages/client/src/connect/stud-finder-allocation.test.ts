@@ -10,7 +10,7 @@ import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
 import {
   CONNECTOR_TABLES,
   MODEL_IMPORTER,

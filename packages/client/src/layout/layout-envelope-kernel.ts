@@ -1,0 +1,144 @@
+import type {
+  EnvelopeReply,
+  KernelClearance,
+  KernelGuideway,
+  KernelTrainSection,
+} from "@brr/domain";
+import { inject, injectable } from "inversify";
+import { LAYOUT_LINK } from "../tokens.ts";
+import type { LayoutLink } from "./layout-link.ts";
+
+export interface GuidewayResult {
+  readonly refused: ReadonlyArray<number>;
+  readonly failed: string | null;
+}
+
+export interface EnvelopeKernel {
+  guidewayNew(guideway: KernelGuideway): number;
+  guidewayResult(handle: number): GuidewayResult | null;
+  guidewayDrop(handle: number): void;
+  envelopeNew(guideway: number, sections: ReadonlyArray<KernelTrainSection>): number;
+  envelopeMade(handle: number): boolean | null;
+  envelopeDrop(handle: number): void;
+  envelopeCheckStart(
+    handle: number,
+    boxes: Float64Array,
+    count: number,
+    budget: number,
+    units: number,
+  ): KernelClearance | null;
+  envelopeCheckResume(handle: number, units: number): KernelClearance | null;
+  envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null;
+}
+
+interface Job<T> {
+  readonly job: number;
+  readonly stepLdu: number;
+  answer: T | null;
+}
+
+@injectable()
+export class LayoutEnvelopeKernel implements EnvelopeKernel {
+  private nextHandle = 1;
+  private readonly guideways = new Map<number, GuidewayResult | null>();
+  private readonly envelopes = new Map<number, boolean | null>();
+  private readonly checks = new Map<number, Job<KernelClearance>>();
+  private readonly outlines = new Map<number, Job<Float64Array>>();
+
+  constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {
+    link.onEnvelopeReply(this.replied);
+  }
+
+  private readonly replied = (reply: EnvelopeReply): void => {
+    switch (reply.kind) {
+      case "guideway":
+        if (this.guideways.has(reply.handle)) {
+          this.guideways.set(reply.handle, { refused: reply.refused, failed: reply.failed });
+        }
+        return;
+      case "envelope":
+        if (this.envelopes.has(reply.handle)) this.envelopes.set(reply.handle, reply.made);
+        return;
+      case "clearance":
+        for (const job of this.checks.values()) {
+          if (job.job === reply.job) job.answer = reply.verdict;
+        }
+        return;
+      case "outline":
+        for (const job of this.outlines.values()) {
+          if (job.job === reply.job) job.answer = reply.segments;
+        }
+        return;
+      default: {
+        const unhandled: never = reply;
+        throw new Error(`unhandled envelope reply ${String(unhandled)}`);
+      }
+    }
+  };
+
+  guidewayNew(guideway: KernelGuideway): number {
+    const handle = this.nextHandle++;
+    this.guideways.set(handle, null);
+    this.link.envelopes({ op: "guideway", handle, guideway });
+    return handle;
+  }
+
+  guidewayResult(handle: number): GuidewayResult | null {
+    return this.guideways.get(handle) ?? null;
+  }
+
+  guidewayDrop(handle: number): void {
+    this.guideways.delete(handle);
+    this.link.envelopes({ op: "dropGuideway", handle });
+  }
+
+  envelopeNew(guideway: number, sections: ReadonlyArray<KernelTrainSection>): number {
+    const handle = this.nextHandle++;
+    this.envelopes.set(handle, null);
+    this.link.envelopes({ op: "envelope", handle, guideway, sections });
+    return handle;
+  }
+
+  envelopeMade(handle: number): boolean | null {
+    return this.envelopes.get(handle) ?? null;
+  }
+
+  envelopeDrop(handle: number): void {
+    this.envelopes.delete(handle);
+    this.checks.delete(handle);
+    this.outlines.delete(handle);
+    this.link.envelopes({ op: "dropEnvelope", handle });
+  }
+
+  envelopeCheckStart(
+    handle: number,
+    boxes: Float64Array,
+    count: number,
+    budget: number,
+    units: number,
+  ): KernelClearance | null {
+    const job = this.nextHandle++;
+    this.checks.set(handle, { job, stepLdu: 0, answer: null });
+    this.link.envelopes({ op: "check", handle, job, boxes: boxes.slice(), count, budget, units });
+    return this.envelopeCheckResume(handle, units);
+  }
+
+  envelopeCheckResume(handle: number, _units: number): KernelClearance | null {
+    const check = this.checks.get(handle);
+    if (!check || check.answer === null) return null;
+    this.checks.delete(handle);
+    return check.answer;
+  }
+
+  envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null {
+    let outline = this.outlines.get(handle);
+    if (!outline || outline.stepLdu !== stepLdu) {
+      outline = { job: this.nextHandle++, stepLdu, answer: null };
+      this.outlines.set(handle, outline);
+      this.link.envelopes({ op: "outline", handle, job: outline.job, stepLdu, pairs });
+    }
+    if (outline.answer === null) return null;
+    this.outlines.delete(handle);
+    return outline.answer;
+  }
+}

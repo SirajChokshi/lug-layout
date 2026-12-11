@@ -1,5 +1,9 @@
+import type { IPlacementSearch, TableStanding } from "../layout/layout-placement-search.ts";
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
+  type BomLine,
+  type CatalogSystem,
+  type Crosswalk,
   FACT_CONNECTIONS,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
@@ -17,8 +21,15 @@ import {
   MEETING_JOINED,
   MEETING_LINE,
   MEETING_TO,
+  meetingStretches,
   MODEL_SEGMENT,
   NO_MEETINGS,
+  NO_OVERLAP_PARTNER,
+  toCatalog,
+  PLACEMENT_CELL_INTS,
+  PLACEMENT_JOINED,
+  PLACEMENT_MISMATCHED,
+  type PlacementKey,
   REGION_FLOATS,
   REGION_MAX_X,
   REGION_MAX_Y,
@@ -26,24 +37,14 @@ import {
   REGION_MIN_X,
   REGION_MIN_Y,
   REGION_MIN_Z,
-  NO_OVERLAP_PARTNER,
-  PLACEMENT_CELL_INTS,
-  PLACEMENT_JOINED,
-  PLACEMENT_MISMATCHED,
-  TRACK_SEGMENT,
-  meetingStretches,
-  sameMeetings,
-  toCatalog,
-  type BomLine,
-  type CatalogSystem,
-  type Crosswalk,
-  type PlacementKey,
   type RoadJoinReport,
+  sameMeetings,
+  type TableCellCovered,
+  TRACK_SEGMENT,
 } from "@brr/domain";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
-import type { IPlacementSearch, TableCellCovered } from "../connect/placement-search.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
 import type { PlacedChunks, PlacedModel } from "./placed-chunks.ts";
@@ -141,13 +142,7 @@ export class PlanFacts {
   private readonly unsupportedIds = new Set<number>();
   private readonly onTrack = new Set<PlacedModel>();
   private readonly overTrack = new Set<PlacedModel>();
-  private coverage: TableCellCovered = () => false;
-  private coveredSeen = false;
-  private readonly seenCovered: TableCellCovered = (cellX, cellZ) => {
-    const covered = this.coverage(cellX, cellZ);
-    if (covered) this.coveredSeen = true;
-    return covered;
-  };
+  private readonly standingOut: TableStanding = { stands: false, coveredSeen: false };
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
   private readonly standing = new Map<number, boolean>();
@@ -461,10 +456,14 @@ export class PlanFacts {
   private stands(model: PlacedModel, id: number): boolean {
     const known = this.standing.get(id);
     if (known !== undefined) return known;
-    this.coverage = this.track.tableCovered(model);
-    this.coveredSeen = false;
-    const stands = this.search.standsOnTable(id, this.tableYPlates, this.seenCovered);
-    if (this.coveredSeen) this.overTrack.add(model);
+    const standing = this.standingOut;
+    const stands = this.search.standsOnTable(
+      id,
+      this.tableYPlates,
+      this.track.tableCovered(model),
+      standing,
+    );
+    if (standing.coveredSeen) this.overTrack.add(model);
     else this.overTrack.delete(model);
     this.standing.set(id, stands);
     return stands;

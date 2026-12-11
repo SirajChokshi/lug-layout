@@ -1,4 +1,4 @@
-import type { LayoutKernel } from "../layout-kernel.ts";
+import type { NetworkAmongKernel } from "../layout-kernel.ts";
 import { membersAmong } from "./kernel-track-network.ts";
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import type { TrackLayout } from "./track-layout.ts";
@@ -52,7 +52,7 @@ export class TrackGraph {
   readonly openEnds: Int32Array;
   readonly issues: ReadonlyArray<TrackGraphIssue>;
 
-  static of(layout: TrackLayout, kernel: LayoutKernel): TrackGraph {
+  static of(layout: TrackLayout, kernel: NetworkAmongKernel): TrackGraph {
     const ends = layoutEnds(layout);
     return new TrackGraph(layout, ends, membersAmong(layout.count, ends, kernel));
   }
@@ -60,7 +60,7 @@ export class TrackGraph {
   static fromEnds(
     layout: TrackLayout,
     ends: ReadonlyArray<PieceEnds>,
-    kernel: LayoutKernel,
+    kernel: NetworkAmongKernel,
   ): TrackGraph {
     checkEnds(layout, ends);
     return new TrackGraph(layout, ends, membersAmong(layout.count, ends, kernel));

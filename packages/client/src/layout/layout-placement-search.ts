@@ -1,0 +1,518 @@
+import {
+  LAYOUT_ASK,
+  LAYOUT_EDIT,
+  PlacementSearch,
+  SETTLED_AT_ONCE,
+  type BodyFacts,
+  type CellVolumes,
+  type ConnectorTable,
+  type LatticePose,
+  type LayoutCursor,
+  type LayoutWords,
+  type MateReport,
+  type ModelConnectors,
+  type ModelTrackPiece,
+  type OverlapHit,
+  type PartInstances,
+  type PlacementBody,
+  type PlacementChoice,
+  type PlacementWindow,
+  type SearchStep,
+  type SnapMating,
+  type Stranding,
+  type TableCellCovered,
+  type TrackEnd,
+} from "@brr/domain";
+import { inject, injectable } from "inversify";
+import { LAYOUT_LINK, SNAP_MATING } from "../tokens.ts";
+import { type LayoutLink } from "./layout-link.ts";
+
+export type { PlacementBody, PlacementChoice, PlacementWindow, SearchStep, Stranding };
+export type { TableCellCovered };
+
+export const BARE_TABLE: TableCellCovered = () => false;
+
+export type StrandingOverrides = ReadonlyMap<number, boolean>;
+
+export interface TableStanding {
+  stands: boolean;
+  coveredSeen: boolean;
+}
+
+export interface IPlacementSearch {
+  body(item: string, facts: BodyFacts): PlacementBody;
+  model(
+    parts: ReadonlyArray<ConnectorTable | null>,
+    instances: PartInstances,
+    trackEnds: ReadonlyArray<TrackEnd>,
+    trackPieces?: ReadonlyArray<ModelTrackPiece>,
+  ): ModelConnectors;
+  add(placement: number, body: PlacementBody, pose: LatticePose, onTable: boolean): void;
+  remove(placement: number): void;
+  insertFixed(owner: number, model: ModelConnectors): void;
+  removeFixed(owner: number): void;
+  clear(): void;
+  search(
+    body: PlacementBody,
+    window: PlacementWindow,
+    tableYPlates: number,
+    moving: number | null,
+    out: PlacementChoice,
+  ): void;
+  begin(
+    body: PlacementBody,
+    window: PlacementWindow,
+    tableYPlates: number,
+    moving: number | null,
+    out: PlacementChoice,
+  ): number;
+  advance(ticket: number, deadlineMs: number): SearchStep;
+  step(ticket: number, budget: number): SearchStep;
+  cancel(): void;
+  evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
+  restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number;
+  bridgesChanged(): void;
+  strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding;
+  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T;
+  settleWithdrawn(): void;
+  pinModels(models: ReadonlySet<ModelConnectors>): void;
+  check(body: PlacementBody, pose: LatticePose, tableYPlates: number, out: PlacementChoice): void;
+  accepts(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    overlap: OverlapHit,
+  ): boolean;
+  revision(): number;
+  has(placement: number): boolean;
+  holdingMates(placement: number): number;
+  matedPartners(placement: number, out: Set<number>): void;
+  partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void;
+  connectorCount(placement: number): number;
+  connections(placement: number): number;
+  keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean;
+  overlapOf(placement: number): number;
+  standsOnTable(
+    placement: number,
+    tableYPlates: number,
+    covered: TableCellCovered,
+    out: TableStanding,
+  ): boolean;
+}
+
+const NO_MOVING = -1;
+const ABSENT = -1;
+const SETTLED = 1;
+const STRANDED: { kind: "stranded"; placement: number }[] = [];
+const NOT_STRANDED: Stranding = { kind: "none" };
+const NO_OVERRIDES: StrandingOverrides = new Map();
+const FIXED_TAG = -2;
+const AIM_WORDS = 32;
+
+type PlacementCountAsk =
+  | typeof LAYOUT_ASK.holdingMates
+  | typeof LAYOUT_ASK.connections
+  | typeof LAYOUT_ASK.overlapOf;
+
+interface Placed {
+  readonly body: PlacementBody;
+  readonly words: Float64Array;
+}
+
+function strandedAt(placement: number): Stranding {
+  let stranded = STRANDED[placement];
+  if (!stranded) {
+    stranded = { kind: "stranded", placement };
+    STRANDED[placement] = stranded;
+  }
+  return stranded;
+}
+
+@injectable()
+export class LayoutPlacementSearch implements IPlacementSearch {
+  private readonly placed = new Map<number, Placed>();
+  private readonly fixed = new Map<number, Float64Array>();
+  private edits = 0;
+  private walk = SETTLED_AT_ONCE;
+  private walkRevision = 0;
+  private walkOut: PlacementChoice | null = null;
+  private aimWords = new Float64Array(AIM_WORDS);
+  private aimCount = 0;
+  private aimGeneration = -1;
+  private aimed = SETTLED_AT_ONCE;
+  private readonly owners: number[] = [];
+  private readonly asked: number[] = [];
+  private readonly coverage: number[] = [];
+
+  constructor(
+    @inject(LAYOUT_LINK) private readonly link: LayoutLink,
+    @inject(SNAP_MATING) private readonly mating: SnapMating,
+  ) {
+    link.onLaidChange(() => {
+      this.edits++;
+    });
+  }
+
+  body(item: string, facts: BodyFacts): PlacementBody {
+    const body = PlacementSearch.body(this.mating, facts);
+    this.link.registerBody(item, facts, body);
+    return body;
+  }
+
+  model(
+    parts: ReadonlyArray<ConnectorTable | null>,
+    instances: PartInstances,
+    trackEnds: ReadonlyArray<TrackEnd>,
+    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+  ): ModelConnectors {
+    const model = PlacementSearch.model(this.mating, parts, instances, trackEnds, trackPieces);
+    this.link.registerModel(model, { tables: parts, instances, trackEnds, trackPieces });
+    return model;
+  }
+
+  private bodyId(body: PlacementBody): number {
+    return this.link.bodyId(body);
+  }
+
+  private volumesId(volumes: CellVolumes): number {
+    return this.link.volumesId(volumes);
+  }
+
+  private modelId(model: ModelConnectors): number {
+    return this.link.modelId(model);
+  }
+
+  add(placement: number, body: PlacementBody, pose: LatticePose, onTable: boolean): void {
+    if (this.placed.has(placement)) {
+      throw new RangeError(`placement ${placement} is already placed`);
+    }
+    const words = this.link.editWords();
+    words.push(placement);
+    words.push(this.bodyId(body));
+    words.pose(pose);
+    words.push(onTable ? 1 : 0);
+    const placedWords = words.words.slice(0, words.count);
+    this.placed.set(placement, { body, words: placedWords });
+    this.link.changeWorld(placedWords, placedWords.length);
+    this.edits++;
+    this.link.edit(LAYOUT_EDIT.add);
+  }
+
+  remove(placement: number): void {
+    const placed = this.placed.get(placement);
+    if (!placed) throw new RangeError(`placement ${placement} is not placed`);
+    this.placed.delete(placement);
+    this.link.changeWorld(placed.words, placed.words.length);
+    this.edits++;
+    this.link.editWords().push(placement);
+    this.link.edit(LAYOUT_EDIT.remove);
+  }
+
+  insertFixed(owner: number, model: ModelConnectors): void {
+    if (this.fixed.has(owner)) throw new RangeError(`fixed connectors ${owner} are already in`);
+    const words = this.link.editWords();
+    words.push(owner);
+    words.push(this.modelId(model));
+    const fixedWords = Float64Array.of(FIXED_TAG, owner, this.modelId(model));
+    this.fixed.set(owner, fixedWords);
+    this.link.changeWorld(fixedWords, fixedWords.length);
+    this.edits++;
+    this.link.edit(LAYOUT_EDIT.insertFixed);
+  }
+
+  removeFixed(owner: number): void {
+    const fixedWords = this.fixed.get(owner);
+    if (!fixedWords) throw new RangeError(`fixed connectors ${owner} aren't in`);
+    this.fixed.delete(owner);
+    this.link.changeWorld(fixedWords, fixedWords.length);
+    this.edits++;
+    this.link.editWords().push(owner);
+    this.link.edit(LAYOUT_EDIT.removeFixed);
+  }
+
+  clear(): void {
+    if (this.placed.size > 0 || this.fixed.size > 0) {
+      for (const { words } of this.placed.values()) this.link.changeWorld(words, words.length);
+      for (const words of this.fixed.values()) this.link.changeWorld(words, words.length);
+      this.placed.clear();
+      this.fixed.clear();
+      this.edits++;
+    }
+    this.link.editWords();
+    this.link.edit(LAYOUT_EDIT.clear);
+  }
+
+  search(
+    body: PlacementBody,
+    window: PlacementWindow,
+    tableYPlates: number,
+    moving: number | null,
+    out: PlacementChoice,
+  ): void {
+    const ticket = this.begin(body, window, tableYPlates, moving, out);
+    if (ticket !== SETTLED_AT_ONCE) this.step(ticket, Number.POSITIVE_INFINITY);
+  }
+
+  begin(
+    body: PlacementBody,
+    window: PlacementWindow,
+    tableYPlates: number,
+    moving: number | null,
+    out: PlacementChoice,
+  ): number {
+    this.cancel();
+    const words = this.link.request();
+    words.push(this.bodyId(body));
+    words.pose(window);
+    words.push(window.cells);
+    words.push(window.plates);
+    words.push(window.turns);
+    words.push(window.radiusLdu);
+    words.push(window.firstTurn);
+    words.push(tableYPlates);
+    words.push(moving ?? NO_MOVING);
+    const walk = this.walkFor(words);
+    words.push(walk);
+    const answer = this.link.ask(LAYOUT_ASK.aim);
+    this.aimed = SETTLED_AT_ONCE;
+    const settled = answer.next() === SETTLED;
+    answer.choice(out);
+    if (settled) return SETTLED_AT_ONCE;
+    this.walk = walk;
+    this.walkRevision = this.edits;
+    this.walkOut = out;
+    return walk;
+  }
+
+  private walkFor(words: LayoutWords): number {
+    const generation = this.link.generation;
+    const aim = this.aimWords;
+    let same = this.aimed !== SETTLED_AT_ONCE && this.aimGeneration === generation;
+    same &&= aim.length >= words.count;
+    for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
+    if (same && this.aimCount === words.count) return this.aimed;
+    if (aim.length < words.count) this.aimWords = new Float64Array(words.count * 2);
+    this.aimWords.set(words.words.subarray(0, words.count));
+    this.aimCount = words.count;
+    this.aimGeneration = generation;
+    this.aimed = this.link.beginWalk();
+    return this.aimed;
+  }
+
+  advance(ticket: number, deadlineMs: number): SearchStep {
+    return this.stepWalk(ticket, deadlineMs, -1);
+  }
+
+  step(ticket: number, budget: number): SearchStep {
+    return this.stepWalk(ticket, Number.POSITIVE_INFINITY, budget);
+  }
+
+  private stepWalk(ticket: number, deadlineMs: number, budget: number): SearchStep {
+    const out = this.walkOut;
+    if (ticket !== this.walk || ticket === SETTLED_AT_ONCE || out === null) return "stale";
+    if (this.walkRevision !== this.edits) {
+      this.cancel();
+      return "stale";
+    }
+    const answer = this.link.walkAnswer(ticket, deadlineMs, budget);
+    if (answer === null) return "running";
+    this.walk = SETTLED_AT_ONCE;
+    this.walkOut = null;
+    if (answer.next() !== SETTLED) return "stale";
+    answer.choice(out);
+    return "settled";
+  }
+
+  cancel(): void {
+    if (this.walk === SETTLED_AT_ONCE) return;
+    this.walk = SETTLED_AT_ONCE;
+    this.walkOut = null;
+    this.link.editWords();
+    this.link.edit(LAYOUT_EDIT.cancelWalk);
+  }
+
+  private posed(id: number, pose: LatticePose): LayoutWords {
+    const words = this.link.request();
+    words.push(id);
+    words.pose(pose);
+    return words;
+  }
+
+  evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
+    this.posed(this.modelId(model), pose);
+    this.link.ask(LAYOUT_ASK.evaluate).mates(out, this.link.mainShape);
+  }
+
+  restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {
+    const owners: number[] = [];
+    this.restingOnInto(volumes, pose, moving, owners);
+    return owners;
+  }
+
+  restingOnInto(
+    volumes: CellVolumes,
+    pose: LatticePose,
+    moving: number | null,
+    out: number[],
+  ): number {
+    const words = this.posed(this.volumesId(volumes), pose);
+    words.push(moving ?? NO_MOVING);
+    this.link.ask(LAYOUT_ASK.restingOn).list(out);
+    return out.length;
+  }
+
+  bridgesChanged(): void {
+    this.edits++;
+    this.link.editWords();
+    this.link.edit(LAYOUT_EDIT.bridgesChanged);
+  }
+
+  strandedByRemoval(placements: ReadonlySet<number>, overrides: StrandingOverrides): Stranding {
+    const words = this.link.request();
+    words.ids(placements);
+    words.push(overrides.size);
+    for (const [placement, onTable] of overrides) {
+      words.push(placement);
+      words.push(onTable ? 1 : 0);
+    }
+    const stranded = this.link.ask(LAYOUT_ASK.stranded).next();
+    return stranded === ABSENT ? NOT_STRANDED : strandedAt(stranded);
+  }
+
+  withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
+    return this.link.withdrawn(placements, during);
+  }
+
+  settleWithdrawn(): void {
+    this.link.editWords();
+    this.link.edit(LAYOUT_EDIT.settleWithdrawn);
+  }
+
+  pinModels(models: ReadonlySet<ModelConnectors>): void {
+    const words = this.link.editWords();
+    words.push(models.size);
+    for (const model of models) words.push(this.modelId(model));
+    this.link.edit(LAYOUT_EDIT.pinModels);
+  }
+
+  check(body: PlacementBody, pose: LatticePose, tableYPlates: number, out: PlacementChoice): void {
+    this.posed(this.bodyId(body), pose).push(tableYPlates);
+    this.link.ask(LAYOUT_ASK.check).choice(out);
+  }
+
+  accepts(
+    body: PlacementBody,
+    pose: LatticePose,
+    tableYPlates: number,
+    overlap: OverlapHit,
+  ): boolean {
+    this.posed(this.bodyId(body), pose).push(tableYPlates);
+    const answer = this.link.ask(LAYOUT_ASK.accepts);
+    const accepted = answer.next() === 1;
+    answer.overlap(overlap);
+    return accepted;
+  }
+
+  revision(): number {
+    return this.edits;
+  }
+
+  has(placement: number): boolean {
+    return this.placed.has(placement);
+  }
+
+  private one(op: PlacementCountAsk, placement: number): number {
+    this.link.request().push(placement);
+    return this.link.ask(op).next();
+  }
+
+  holdingMates(placement: number): number {
+    return this.one(LAYOUT_ASK.holdingMates, placement);
+  }
+
+  matedPartners(placement: number, out: Set<number>): void {
+    this.link.request().push(placement);
+    readInto(this.link.ask(LAYOUT_ASK.matedPartners), out);
+  }
+
+  partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
+    const words = this.link.request();
+    words.push(placement);
+    for (let k = 0; k < region.length; k++) words.push(region[k] ?? 0);
+    out.clear();
+    readInto(this.link.ask(LAYOUT_ASK.partnersReaching), out);
+  }
+
+  partnersOfConnectors(model: ModelConnectors, pose: LatticePose, out: Set<number>): void {
+    this.posed(this.modelId(model), pose);
+    out.clear();
+    readInto(this.link.ask(LAYOUT_ASK.partnersOfConnectors), out);
+  }
+
+  connectorCount(placement: number): number {
+    const placed = this.placed.get(placement);
+    if (!placed) throw new RangeError(`placement ${placement} is not placed`);
+    return placed.body.model.count + placed.body.model.trackEndCount;
+  }
+
+  connections(placement: number): number {
+    return this.one(LAYOUT_ASK.connections, placement);
+  }
+
+  keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean {
+    const words = this.link.request();
+    words.push(placement);
+    words.push(dxLdu);
+    words.push(dzLdu);
+    return this.link.ask(LAYOUT_ASK.keepsConnectionsMoved).next() === 1;
+  }
+
+  overlapOf(placement: number): number {
+    return this.one(LAYOUT_ASK.overlapOf, placement);
+  }
+
+  standsOnTable(
+    placement: number,
+    tableYPlates: number,
+    covered: TableCellCovered,
+    out: TableStanding,
+  ): boolean {
+    let words = this.link.request();
+    words.push(placement);
+    words.push(tableYPlates);
+    words.push(ABSENT);
+    const cells = this.link.ask(LAYOUT_ASK.standsOnTable);
+    cells.next();
+    const asked = cells.list(this.asked);
+    const coverage = this.coverage;
+    coverage.length = 0;
+    for (let k = 0; k < asked.length; k += 2) {
+      coverage.push(covered(asked[k] ?? 0, asked[k + 1] ?? 0) ? 1 : 0);
+    }
+    words = this.link.request();
+    words.push(placement);
+    words.push(tableYPlates);
+    words.push(1);
+    words.list(coverage);
+    const answer = this.link.ask(LAYOUT_ASK.standsOnTable);
+    out.stands = answer.next() === 1;
+    const seen = answer.next();
+    out.coveredSeen = false;
+    for (let k = 0; k < seen; k++) if (coverage[k] === 1) out.coveredSeen = true;
+    return out.stands;
+  }
+}
+
+function readInto(answer: LayoutCursor, out: Set<number>): void {
+  const count = answer.next();
+  for (let k = 0; k < count; k++) out.add(answer.next());
+}
+
+export { NO_OVERRIDES };

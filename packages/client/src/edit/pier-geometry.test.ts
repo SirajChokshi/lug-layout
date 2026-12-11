@@ -15,7 +15,9 @@ import { CONNECTOR_TABLES, EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  layoutConfig,
+} from "../layout/layout-module.test-support.ts";
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 const NO_LOOK: LookSettings = {
@@ -100,7 +102,7 @@ it("reads the same pier geometry from a user's own one-part file of every kit co
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

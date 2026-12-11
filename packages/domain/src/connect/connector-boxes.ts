@@ -1,4 +1,6 @@
-import { INT_KEY_MISSING, IntKeyMap, type LatticePose, type ModelConnectors } from "@brr/domain";
+import type { LatticePose } from "./candidate-poses.ts";
+import { IntKeyMap, MISSING as INT_KEY_MISSING } from "./int-key-map.ts";
+import type { ModelConnectors } from "./model-connectors.ts";
 import { CHUNK_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU, isRot90, rot90Cos, rot90Sin } from "@brr/math";
 
 const BOX_INTS = 6;

@@ -1,6 +1,9 @@
-import type { CellVolumes, LatticePose, LayoutKernel, SnapMating, TechnicSet } from "@brr/domain";
+import type { LayoutKernel } from "../layout-kernel.ts";
+import type { TechnicSet } from "../technic-fit.ts";
+import type { CellVolumes } from "../volume-index.ts";
+import type { LatticePose } from "./candidate-poses.ts";
+import type { SnapMating } from "./mating.ts";
 import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
-import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { PartBoxes } from "./part-boxes.ts";
 import type { PosedCells } from "./posed-cells.ts";
 import type { StudSolids } from "./stud-solids.ts";
@@ -91,16 +94,10 @@ export class PartlyPosedHeld implements HeldCells {
 }
 
 export class BodyIndex implements IBodyIndex {
-  private installed: KernelBodyIndex | null = null;
+  private readonly inner: KernelBodyIndex;
 
-  constructor(private readonly mating: SnapMating) {}
-
-  useKernel(kernel: LayoutKernel): void {
-    this.installed = new KernelBodyIndex(kernel, this.mating);
-  }
-
-  private get inner(): KernelBodyIndex {
-    return this.installed ?? layoutEngineMissing();
+  constructor(kernel: LayoutKernel, mating: SnapMating) {
+    this.inner = new KernelBodyIndex(kernel, mating);
   }
 
   checkIndex(): KernelBodyIndex {
@@ -116,7 +113,7 @@ export class BodyIndex implements IBodyIndex {
   }
 
   clear(): void {
-    this.installed?.clear();
+    this.inner.clear();
   }
 
   withhold(placements: ReadonlySet<number>): void {
