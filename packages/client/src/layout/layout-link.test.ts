@@ -1,7 +1,9 @@
 import {
   LAID_TRACK_OWNER,
+  LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
   type KernelZetaPose,
+  type LayoutAskOp,
   type LayoutReply,
   type LayoutRequest,
   type NetworkEndRef,
@@ -35,6 +37,30 @@ const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const NO_DRIVE = { until: () => undefined };
 
+function asksIn(words: Float64Array, count: number) {
+  const asks: Array<{
+    op: LayoutAskOp;
+    generation: number;
+    args: Float64Array;
+    argCount: number;
+  }> = [];
+  for (let at = 0; at < count;) {
+    const asking = words[at] === LAYOUT_BATCH.ask;
+    const head = asking ? 4 : 3;
+    const argCount = words[at + head - 1] ?? 0;
+    if (asking) {
+      asks.push({
+        op: (words[at + 1] ?? 0) as LayoutAskOp,
+        generation: words[at + 2] ?? 0,
+        args: words.slice(at + head, at + head + argCount),
+        argCount,
+      });
+    }
+    at += head + argCount;
+  }
+  return asks;
+}
+
 function longAnswerWorker(): RpcPort {
   const [main, worker] = loopbackPorts();
   const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
@@ -45,19 +71,18 @@ function longAnswerWorker(): RpcPort {
   host.listen((request) => {
     if (request.kind === "start") {
       host.post({ kind: "ready", protocol: LAYOUT_PROTOCOL, plugins: [], kinds: {}, lattices: {} });
-    } else if (request.kind === "ask") {
-      host.post({
-        kind: "answer",
-        op: request.op,
-        generation: request.generation,
-        args: request.args,
-        argCount: request.count,
-        answer,
-        answerCount: LONG_ANSWER_WORDS,
-        firstShape: 0,
-        shapes: null,
-        error: null,
-      });
+    } else if (request.kind === "batch") {
+      for (const asked of asksIn(request.words, request.count)) {
+        host.post({
+          kind: "answer",
+          ...asked,
+          answer,
+          answerCount: LONG_ANSWER_WORDS,
+          firstShape: 0,
+          shapes: null,
+          error: null,
+        });
+      }
     }
   });
   return main;

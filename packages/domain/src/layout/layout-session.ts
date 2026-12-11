@@ -36,6 +36,7 @@ import {
 } from "./kernel-placement-search.ts";
 import {
   LAYOUT_ASK,
+  LAYOUT_BATCH,
   LAYOUT_EDIT,
   CONNECTOR_KIND_NAMES,
   SNAP_LATTICE_NAMES,
@@ -57,6 +58,9 @@ export type LayoutReplier = (reply: LayoutReply) => void;
 
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MOVING = -1;
+const BATCH_ARGS_WORDS = 64;
+const BATCH_EDIT_HEAD = 3;
+const BATCH_ASK_HEAD = 4;
 const STALE_WALK = -1;
 const NO_BUDGET = -1;
 const ZETA_WORDS = 8;
@@ -258,11 +262,8 @@ export class LayoutSession {
       case "pins":
         this.reply({ kind: "pinned", keys: this.holes.open(request.tables.map(this.mainShaped)) });
         return;
-      case "edit":
-        this.edit(request.op, request.args);
-        return;
-      case "ask":
-        this.ask(request.op, request.generation, request.args, request.count);
+      case "batch":
+        this.batch(request.words, request.count);
         return;
       case "closure":
         this.closure(request.call);
@@ -463,6 +464,32 @@ export class LayoutSession {
         throw new Error(`unhandled layout edit ${String(unhandled)}`);
       }
     }
+  }
+
+  private batchArgs = new Float64Array(BATCH_ARGS_WORDS);
+
+  private batch(words: Float64Array, count: number): void {
+    let at = 0;
+    while (at < count) {
+      const asks = words[at] === LAYOUT_BATCH.ask;
+      const op = words[at + 1] ?? 0;
+      const generation = asks ? (words[at + 2] ?? 0) : 0;
+      const head = asks ? BATCH_ASK_HEAD : BATCH_EDIT_HEAD;
+      const argCount = words[at + head - 1] ?? 0;
+      const args = this.batchArgsOf(words, at + head, argCount);
+      if (asks) this.ask(op as LayoutAskOp, generation, args, argCount);
+      else this.edit(op as LayoutEditOp, args);
+      at += head + argCount;
+    }
+  }
+
+  private batchArgsOf(words: Float64Array, from: number, count: number): Float64Array {
+    if (this.batchArgs.length < count) {
+      this.batchArgs = new Float64Array(Math.max(count, this.batchArgs.length * 2));
+    }
+    const args = this.batchArgs;
+    for (let k = 0; k < count; k++) args[k] = words[from + k] ?? 0;
+    return args;
   }
 
   private ask(op: LayoutAskOp, generation: number, args: Float64Array, count: number): void {

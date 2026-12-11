@@ -784,6 +784,7 @@ export { placementBefore } from "./connect/placement-order.ts";
 export {
   CONNECTOR_KIND_NAMES,
   LAYOUT_ASK,
+  LAYOUT_BATCH,
   LAYOUT_EDIT,
   SNAP_LATTICE_NAMES,
   type ConnectorCall,

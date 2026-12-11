@@ -4261,6 +4261,7 @@ export class Editor implements IEditor, IEditedWorld {
       carriedParts: (placeable) => this.trackWorld.carriedParts(placeable),
     });
     frames.setFrameWork(this.frameWork);
+    frames.setBeforeRender(this.deliverAnswers);
     layoutLink.onAnswers(this.layoutAnswered);
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
@@ -4628,6 +4629,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.frames.start(canvas, (error) =>
         this.update({ status: "stopped", error: String(error) }),
       );
+      this.layoutLink.deliverOnFrames();
       void this.startFarTier();
       void this.countCreditedFiles();
       this.startPins();
@@ -7490,6 +7492,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
     return true;
   }
+
+  private readonly deliverAnswers = (): void => {
+    this.layoutLink.deliver();
+  };
 
   private readonly frameWork = (startMs: number): void => {
     this.betweenFrames.frame(startMs);

@@ -34,6 +34,8 @@ export const LAYOUT_EDIT = {
 
 export type LayoutEditOp = (typeof LAYOUT_EDIT)[keyof typeof LAYOUT_EDIT];
 
+export const LAYOUT_BATCH = { edit: 0, ask: 1 } as const;
+
 export const LAYOUT_ASK = {
   aim: 1,
   check: 2,
@@ -237,19 +239,7 @@ export type LayoutRequest =
   | { readonly kind: "facts"; readonly facts: LayoutFacts }
   | { readonly kind: "laid"; readonly members: ReadonlyArray<NetworkMember> }
   | { readonly kind: "pins"; readonly tables: ReadonlyArray<TableColumns> }
-  | {
-      readonly kind: "edit";
-      readonly op: LayoutEditOp;
-      readonly args: Float64Array;
-      readonly count: number;
-    }
-  | {
-      readonly kind: "ask";
-      readonly op: LayoutAskOp;
-      readonly generation: number;
-      readonly args: Float64Array;
-      readonly count: number;
-    };
+  | { readonly kind: "batch"; readonly words: Float64Array; readonly count: number };
 
 export type LayoutReply =
   | {

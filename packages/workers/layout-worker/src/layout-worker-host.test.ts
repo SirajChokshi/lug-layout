@@ -1,5 +1,6 @@
 import {
   LAYOUT_ASK,
+  LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
   LayoutWords,
   type LayoutReply,
@@ -51,19 +52,14 @@ it("starts the shipped layout module on its own thread, says which protocol it s
     module: new WebAssembly.Module(await engineModuleBytes("layout")),
   });
   const started = await ready;
-  const words = new LayoutWords();
-  words.push(0);
-  words.push(0);
   const origin = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-  for (const word of [...origin, ...origin, 1]) words.push(word);
+  const args = [0, 0, ...origin, ...origin, 1];
+  const words = new LayoutWords();
+  for (const word of [LAYOUT_BATCH.ask, LAYOUT_ASK.trackFitMiss, 7, args.length, ...args]) {
+    words.push(word);
+  }
   const answered = nextReply(endpoint);
-  endpoint.post({
-    kind: "ask",
-    op: LAYOUT_ASK.trackFitMiss,
-    generation: 7,
-    args: words.words,
-    count: words.count,
-  });
+  endpoint.post({ kind: "batch", words: words.words, count: words.count });
   const answer = await answered;
 
   expect({
