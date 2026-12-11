@@ -50,6 +50,12 @@ pub struct Algebraic {
     pub within_turns: Vec<Vec<u8>>,
 }
 
+impl Algebraic {
+    fn leaves_room_to_search(&self) -> bool {
+        self.fewest_pieces != f64::INFINITY
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     Exact(Vec<u8>),
@@ -782,6 +788,10 @@ impl ClearClosure {
                     }
                     Ok(Prepare::Pending) => (Phase::Prepare(preparing), Step::Pending),
                     Ok(Prepare::Done(outcome)) => {
+                        (Phase::Done(outcome.clone()), Step::Done(outcome))
+                    }
+                    Ok(Prepare::Ready(prepared)) if !self.algebraic.leaves_room_to_search() => {
+                        let outcome = finish(prepared, false, SearchEnd::Exhausted);
                         (Phase::Done(outcome.clone()), Step::Done(outcome))
                     }
                     Ok(Prepare::Ready(prepared)) => {

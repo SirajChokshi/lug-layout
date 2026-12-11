@@ -1967,7 +1967,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       curve: parts.find((part) => part.piece.kind === "curve") ?? null,
       kit: result.kit,
       outlines,
-      router: new StrokeRouter(outlines),
+      router: new StrokeRouter(outlines, this.closureEngine),
       closures: new FieldClosures(result.kit, outlines, this.closureEngine),
       railTopLdu: straight.yLdu + straightPart.boundsMax[1],
     };
@@ -2859,6 +2859,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,
+      this.closureEngine,
     );
   }
 

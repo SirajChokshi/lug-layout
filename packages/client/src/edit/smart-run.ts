@@ -22,6 +22,7 @@ import {
   solveClosure,
   studlessTopOf,
   trackMove,
+  type ClosureEngine,
   type ClosureResult,
   type ClosureSite,
   type FollowedRun,
@@ -402,6 +403,7 @@ export class SmartRun {
     private readonly parts: SmartParts,
     private readonly liftable: number,
     private readonly canLift: (placement: number) => boolean,
+    private readonly closures: ClosureEngine,
   ) {
     this.headingWeightLdu = HEADING_WEIGHT_PIECES_PER_RADIAN * outlines.maxLengthLdu;
   }
@@ -680,7 +682,7 @@ export class SmartRun {
     return bounded(
       this.wholes,
       key,
-      solveClosure(this.outlines.kit, from, goal, CLOSURE_BUDGET, site),
+      solveClosure(this.outlines.kit, from, goal, CLOSURE_BUDGET, site, this.closures()),
     );
   }
 
@@ -963,11 +965,11 @@ export class SmartRun {
             this.leads,
             key,
             shortClearClosure(
-              outlines.kit,
               from,
               ends.entryPose,
               { clearance, support, outlines, startOwner, goalOwner },
               maxPieces,
+              this.closures(),
             ),
           );
         }

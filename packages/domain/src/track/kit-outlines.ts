@@ -12,9 +12,7 @@ import {
 import type { DrawingKit } from "./drawing-kit.ts";
 import {
   OUTLINE_BOX_FLOATS,
-  boxesOverlap,
   outlineBox,
-  outlinesOverlap,
   rotateOutline,
   type TrackClearance,
 } from "./track-clearance.ts";
@@ -44,12 +42,6 @@ export const BASIS_Z: Readonly<Float64Array> = Float64Array.from(
 
 export function coefficientNumbers(value: Zeta16): Float64Array {
   return Float64Array.from(value, (c) => Number(c));
-}
-
-export function coefficientsLdu(coefficients: Float64Array): readonly [number, number] {
-  const out = new Float64Array(2);
-  coefficientsLduInto(coefficients, out);
-  return [out[0] ?? 0, out[1] ?? 0];
 }
 
 export function coefficientsLduInto(coefficients: Float64Array, out: Float64Array): void {
@@ -95,7 +87,6 @@ export class KitOutlines {
   readonly maxLengthLdu: number;
   readonly minLengthLdu: number;
   readonly maxStepLdu: number;
-  private readonly shifted = new Float64Array(OUTLINE_BOX_FLOATS);
 
   constructor(
     readonly kit: DrawingKit,
@@ -217,25 +208,5 @@ export class KitOutlines {
     z: number,
   ): number {
     return clearance.addRotated(this.outline(frame, heading), 0, x, z);
-  }
-
-  meet(
-    a: MoveFrame,
-    aHeading: number,
-    ax: number,
-    az: number,
-    b: MoveFrame,
-    bHeading: number,
-    bx: number,
-    bz: number,
-  ): boolean {
-    const shifted = this.shifted;
-    const bo = bHeading * OUTLINE_BOX_FLOATS;
-    shifted[0] = (b.boxes[bo] ?? 0) + bx;
-    shifted[1] = (b.boxes[bo + 1] ?? 0) + bz;
-    shifted[2] = (b.boxes[bo + 2] ?? 0) + bx;
-    shifted[3] = (b.boxes[bo + 3] ?? 0) + bz;
-    if (!boxesOverlap(a.boxes, aHeading * OUTLINE_BOX_FLOATS, ax, az, shifted, 0)) return false;
-    return outlinesOverlap(this.outline(a, aHeading), ax, az, this.outline(b, bHeading), bx, bz);
   }
 }
