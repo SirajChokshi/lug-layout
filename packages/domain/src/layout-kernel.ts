@@ -113,9 +113,6 @@ const VOLUMES_BAD_STUDS = -106;
 const VOLUMES_NO_MOVING = -0x80000000;
 const VOLUMES_NO_OVERLAP = -1;
 export const VOLUME_CELL_WORDS = 5;
-export const VOLUME_HIT_WORDS = 9;
-export const VOLUME_ROW_WORDS = 6;
-export const VOLUME_ROW_FLOATS = 5;
 const SOLVER_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const UNKNOWN_SHAPE = -120;
@@ -338,9 +335,6 @@ export interface LayoutExports {
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
   readonly brr_layout_volumes_withhold: Call;
-  readonly brr_layout_volumes_overlap_at: Call;
-  readonly brr_layout_volumes_zones: Call;
-  readonly brr_layout_volumes_blocking: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
   readonly brr_layout_volumes_overlapping_parts: Call;
@@ -480,9 +474,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
   "brr_layout_volumes_withhold",
-  "brr_layout_volumes_overlap_at",
-  "brr_layout_volumes_zones",
-  "brr_layout_volumes_blocking",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
   "brr_layout_volumes_overlapping_parts",
@@ -619,9 +610,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
-    brr_layout_volumes_overlap_at: take("brr_layout_volumes_overlap_at"),
-    brr_layout_volumes_zones: take("brr_layout_volumes_zones"),
-    brr_layout_volumes_blocking: take("brr_layout_volumes_blocking"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
     brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
@@ -2271,76 +2259,6 @@ export class LayoutKernel {
   volumesWithhold(world: number, owners: Uint32Array, count: number): void {
     this.stageLeadingWords(owners, count);
     this.volumes(this.exports.brr_layout_volumes_withhold(world, count));
-  }
-
-  volumesOverlapAt(
-    world: number,
-    key: number,
-    pose: KernelPose,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    moving: number | null,
-  ): boolean {
-    return (
-      this.volumes(
-        this.exports.brr_layout_volumes_overlap_at(
-          world,
-          lowHalf(key),
-          highHalf(key),
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-          cellX,
-          cellZ,
-          heldCell,
-          moving ?? VOLUMES_NO_MOVING,
-        ),
-      ) === 1
-    );
-  }
-
-  volumesZones(
-    world: number,
-    body: number,
-    pose: KernelPose,
-    words: Uint32Array,
-    floats: Float64Array,
-    rows: number,
-    joints: number,
-  ): number {
-    this.stageLeadingWords(words, rows * VOLUME_ROW_WORDS);
-    const length = rows * VOLUME_ROW_FLOATS;
-    const at = this.stageFloats(length);
-    for (let f = 0; f < length; f++) this.floatView[at + f] = floats[f] ?? 0;
-    return this.volumes(
-      this.exports.brr_layout_volumes_zones(
-        world,
-        lowHalf(body),
-        highHalf(body),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        rows,
-        joints,
-      ),
-    );
-  }
-
-  volumesBlocking(world: number, body: number, pose: KernelPose, moving: number | null): number {
-    const at = this.exports.brr_layout_volumes_blocking(
-      world,
-      lowHalf(body),
-      highHalf(body),
-      pose.x,
-      pose.z,
-      pose.yPlates,
-      pose.rot,
-      moving ?? VOLUMES_NO_MOVING,
-    );
-    return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
   }
 
   volumesRestingOn(world: number, key: number, pose: KernelPose, moving: number | null): number {

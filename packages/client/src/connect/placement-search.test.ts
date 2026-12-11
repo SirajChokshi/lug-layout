@@ -27,7 +27,6 @@ import {
   MateReport,
   ModelConnectors,
   NO_INSTANCE,
-  NO_OVERLAP,
   NO_PARTNER,
   NO_SHAPE,
   NOT_ENGAGED,
@@ -99,8 +98,7 @@ import {
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { layoutExportsOf } from "../layout/layout-kernel-instance.ts";
-import { LazyHeld, type BodyIndex, type HeldCells, type SearchBody } from "./body-index.ts";
-import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
+import { LazyHeld, type BodyIndex, type HeldCells } from "./body-index.ts";
 import { PosedCells } from "./posed-cells.ts";
 
 const HALF = STUD_LDU / 2;
@@ -3639,7 +3637,6 @@ const AXIS_X = 0;
 const AXIS_Y = 1;
 const AXIS_Z = 2;
 const CELL_SIXTEENTHS = STUD_LDU * SIXTEENTHS_PER_LDU;
-const NOT_MOVING = -1;
 
 interface ZoneCells {
   readonly owner: number;
@@ -3769,9 +3766,64 @@ function heldAt(local: CellVolumes, pose: LatticePose): HeldCells {
   return new LazyHeld(new PosedCells(0)).as(local, pose);
 }
 
-const cellBodies = new WeakMap<SearchBody, SearchBody[]>();
+const cellBodies = new WeakMap<PlacementBody, PlacementBody[]>();
+const noStuds = new WeakMap<SnapMating, StudSolids>();
 
-function cellBody(body: SearchBody, c: number): SearchBody {
+function studlessFor(mating: SnapMating): StudSolids {
+  let studs = noStuds.get(mating);
+  if (!studs) {
+    studs = StudSolids.of({
+      instances: NO_INSTANCES,
+      parts: [],
+      tables: [],
+      primitiveBoxes: [],
+      model: ModelConnectors.fromParts([], NO_INSTANCES, mating),
+    });
+    noStuds.set(mating, studs);
+  }
+  return studs;
+}
+
+function oneCell(local: FrozenVolumes, c: number): FrozenVolumes {
+  const { parts } = local;
+  const group = local.partsAt[c] ?? 0;
+  const from = parts.start[group] ?? 0;
+  const to = parts.start[group + 1] ?? from;
+  const cellX = local.cellX[c] ?? 0;
+  const cellZ = local.cellZ[c] ?? 0;
+  const bottom = local.bottomLdu[c] ?? 0;
+  const onPlates = bottom % PLATE_LDU === 0;
+  const slice = (values: ArrayLike<number>, stride: number) =>
+    Array.from({ length: (to - from) * stride }, (_, k) => values[from * stride + k] ?? 0);
+  return FrozenVolumes.ofPlaceable({
+    cells: {
+      cellX0: cellX,
+      cellZ0: cellZ,
+      width: 1,
+      depth: 1,
+      columnBottom: Int16Array.of(onPlates ? bottom / PLATE_LDU : 0),
+      columnTop: Int16Array.of((local.topLdu[c] ?? 0) / PLATE_LDU),
+      parts: {
+        start: Int32Array.of(0, to - from),
+        instance: Uint32Array.from(slice(parts.instance, 1)),
+        cellBox: Int16Array.from(slice(parts.cellBox, 4)),
+        heightBox: Int32Array.from(slice(parts.heightBox, 2)),
+      },
+    },
+    slabBoxes: onPlates
+      ? new Float32Array(0)
+      : Float32Array.of(
+          cellX * STUD_LDU,
+          bottom,
+          cellZ * STUD_LDU,
+          (cellX + 1) * STUD_LDU,
+          0,
+          (cellZ + 1) * STUD_LDU,
+        ),
+  });
+}
+
+function cellBody(body: PlacementBody, c: number, mating: SnapMating): PlacementBody {
   let cells = cellBodies.get(body);
   if (!cells) {
     cells = [];
@@ -3779,28 +3831,21 @@ function cellBody(body: SearchBody, c: number): SearchBody {
   }
   let one = cells[c];
   if (!one) {
-    const local = body.volumes;
-    one = {
-      ...body,
-      volumes: {
-        count: 1,
-        cellX: Int32Array.of(local.cellX[c] ?? 0),
-        cellZ: Int32Array.of(local.cellZ[c] ?? 0),
-        bottomLdu: Int32Array.of(local.bottomLdu[c] ?? 0),
-        topLdu: Int32Array.of(local.topLdu[c] ?? 0),
-        partsAt: Int32Array.of(local.partsAt[c] ?? 0),
-        parts: local.parts,
-        turn: local.turn,
-        sixteenthsUp: local.sixteenthsUp,
-      },
-    };
+    one = { ...body, volumes: oneCell(body.volumes, c), studs: studlessFor(mating) };
     cells[c] = one;
   }
   return one;
 }
 
-function emptyHit(): OverlapHit {
-  return placementChoice().overlap;
+function oneOwnerSearch(parts: NamingParts, kernel: LayoutKernel): IPlacementSearch {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.rebind(SNAP_SHAPES).toConstantValue(parts.shapes);
+  container.rebind(SNAP_MATING).toConstantValue(parts.mating);
+  container.get(CONNECTION_SOLVER).useKernel(kernel);
+  container.get(REST_FACES).useKernel(kernel);
+  container.get(BODY_INDEX).useKernel(kernel);
+  return container.get(PLACEMENT_SEARCH);
 }
 
 class NamingHistory {
@@ -3902,20 +3947,25 @@ class NamingHistory {
 }
 
 class NamingOracle {
-  private readonly soloWorlds = new Map<string, KernelBodyIndex>();
+  private readonly soloWorlds = new Map<string, IPlacementSearch>();
   private readonly kernel = freshLayoutKernel();
+  private readonly checked = placementChoice();
 
   constructor(private readonly history: NamingHistory) {}
 
-  private solo(name: string): KernelBodyIndex {
+  private solo(name: string): IPlacementSearch {
     let alone = this.soloWorlds.get(name);
     if (!alone) {
       const { piece, pose } = this.history.entry(name);
-      alone = new KernelBodyIndex(this.kernel, this.history.parts.mating);
+      alone = oneOwnerSearch(this.history.parts, this.kernel);
       alone.add(this.history.idOf(name), bodyOf(piece), pose, piece.item);
       this.soloWorlds.set(name, alone);
     }
     return alone;
+  }
+
+  private cellOf(piece: NamedPiece, c: number): PlacementBody {
+    return cellBody(bodyOf(piece), c, this.history.parts.mating);
   }
 
   private placedParts(owner: number): PosedParts | undefined {
@@ -3936,13 +3986,12 @@ class NamingOracle {
   }
 
   contactsByCell(held: NamedEntry): ReadonlyArray<ReadonlyArray<string>> {
-    const body = bodyOf(held.piece);
     const cells = heldAt(held.piece.volumes, held.pose).posed;
     return Array.from({ length: cells.count }, (_, c) => {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) return [];
-      const one = heldAt(cellBody(body, c).volumes, held.pose);
+      const one = this.cellOf(held.piece, c).volumes;
       return this.history.linked.filter(
-        (name) => this.solo(name).restingOn(one, NOT_MOVING).length > 0,
+        (name) => this.solo(name).restingOn(one, held.pose, null).length > 0,
       );
     });
   }
@@ -3955,19 +4004,14 @@ class NamingOracle {
   blockers(held: NamedEntry, moving: string | null): Blockers | null {
     const { piece, pose } = held;
     const { solver } = this.history.parts;
-    const body = bodyOf(piece);
     const report = new MateReport();
     if (solver.votes(piece.connectors, pose) > 0) solver.partMates(piece.connectors, pose, report);
     const zones = mateZoneCells(report, { boxes: piece.parts.boxes, pose }, (owner) =>
       this.placedParts(owner),
     );
     const others = this.history.linked.filter((name) => name !== moving);
-    for (const name of others) {
-      if (zones.length > 0) this.solo(name).collectZones(report, body, pose);
-      else this.solo(name).clearZones();
-    }
-    const heldCells = heldAt(piece.volumes, pose);
-    const cells = heldCells.posed;
+    const cells = heldAt(piece.volumes, pose).posed;
+    const checked = this.checked;
     const tiers: Array<Array<Blockers>> = [[], []];
     for (let c = 0; c < cells.count; c++) {
       if ((cells.topLdu[c] ?? 0) <= (cells.bottomLdu[c] ?? 0)) continue;
@@ -3978,20 +4022,12 @@ class NamingOracle {
         { names: [], hits: new Map() },
       ];
       for (const name of others) {
-        const alone = this.solo(name);
         const owner = this.history.idOf(name);
-        const raw = emptyHit();
-        if (!alone.firstOverlapAt(heldCells, x, z, c, NOT_MOVING, raw)) continue;
-        if (!zoneCovers(zones, owner, x, z)) {
-          found[0]?.names.push(name);
-          found[0]?.hits.set(name, { ...raw, owner, cellX: x, cellZ: z });
-          continue;
-        }
-        const unexcused = emptyHit();
-        if (alone.firstZonedOverlap(cellBody(body, c), pose, NOT_MOVING, unexcused) === NO_OVERLAP)
-          continue;
-        found[1]?.names.push(name);
-        found[1]?.hits.set(name, { ...unexcused, owner, cellX: x, cellZ: z });
+        this.solo(name).check(this.cellOf(piece, c), pose, TABLE_Y_PLATES, checked);
+        if (checked.overlap.owner !== owner) continue;
+        const tier = found[zoneCovers(zones, owner, x, z) ? 1 : 0];
+        tier?.names.push(name);
+        tier?.hits.set(name, { ...checked.overlap, owner, cellX: x, cellZ: z });
       }
       found.forEach((tier, t) => {
         if (tier.names.length > 0) tiers[t]?.push(tier);

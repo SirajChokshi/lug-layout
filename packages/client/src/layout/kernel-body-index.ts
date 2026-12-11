@@ -1,21 +1,9 @@
 import {
-  ENGAGED_AXIS,
-  ENGAGED_FROM,
-  ENGAGED_RADIUS,
-  ENGAGED_TO,
-  ENGAGED_U,
-  ENGAGED_V,
-  ENGAGEMENT_FLOATS,
   NO_OVERLAP,
   VOLUME_CELL_WORDS,
-  VOLUME_HIT_WORDS,
-  VOLUME_ROW_FLOATS,
-  VOLUME_ROW_WORDS,
   type CellVolumes,
   type LatticePose,
   type LayoutKernel,
-  type MateReport,
-  type OverlapHit,
   type OwnerFilter,
   type PartOverlaps,
   type PlacedPartVisitor,
@@ -25,15 +13,6 @@ import {
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { HeldCells, IBodyIndex, SearchBody, TableCellCovered } from "../connect/body-index.ts";
 
-const HIT_OWNER = 0;
-const HIT_INSTANCE = 1;
-const HIT_BOTTOM = 2;
-const HIT_TOP = 3;
-const HIT_CELL_X = 4;
-const HIT_CELL_Z = 5;
-const HIT_CANDIDATE = 6;
-const HIT_CANDIDATE_BOTTOM = 7;
-const HIT_CANDIDATE_TOP = 8;
 const PART_ROW_OWNER = 0;
 const PART_ROW_COUNT = 1;
 const PART_ROW_HEADER = 2;
@@ -47,18 +26,6 @@ const COORDINATES = 3;
 
 function movingOrNull(moving: number): number | null {
   return moving === NO_MOVING ? null : moving;
-}
-
-function readHit(view: Int32Array, out: OverlapHit): void {
-  out.owner = view[HIT_OWNER] ?? 0;
-  out.instance = view[HIT_INSTANCE] ?? 0;
-  out.bottomLdu = (view[HIT_BOTTOM] ?? 0) / SIXTEENTHS_PER_LDU;
-  out.topLdu = (view[HIT_TOP] ?? 0) / SIXTEENTHS_PER_LDU;
-  out.cellX = view[HIT_CELL_X] ?? 0;
-  out.cellZ = view[HIT_CELL_Z] ?? 0;
-  out.candidateInstance = view[HIT_CANDIDATE] ?? 0;
-  out.candidateBottomLdu = (view[HIT_CANDIDATE_BOTTOM] ?? 0) / SIXTEENTHS_PER_LDU;
-  out.candidateTopLdu = (view[HIT_CANDIDATE_TOP] ?? 0) / SIXTEENTHS_PER_LDU;
 }
 
 function technicWords(technic: TechnicSet): number {
@@ -88,8 +55,6 @@ export class KernelBodyIndex implements IBodyIndex {
   private readonly stageWithheld = (placement: number): void => {
     this.withheldWords[this.withheldCount++] = placement;
   };
-  private rowWords = new Uint32Array(0);
-  private rowFloats = new Float64Array(0);
 
   constructor(
     readonly kernel: LayoutKernel,
@@ -125,80 +90,6 @@ export class KernelBodyIndex implements IBodyIndex {
     this.withheldCount = 0;
     placements.forEach(this.stageWithheld);
     this.kernel.volumesWithhold(this.world, this.withheldWords, this.withheldCount);
-  }
-
-  firstOverlapAt(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): boolean {
-    const found = this.kernel.volumesOverlapAt(
-      this.world,
-      this.volumesKeyOf(held.local),
-      held.pose,
-      cellX,
-      cellZ,
-      heldCell,
-      movingOrNull(moving),
-    );
-    if (!found) return false;
-    const view = this.kernel.rows(VOLUME_HIT_WORDS);
-    const x = out.cellX;
-    const z = out.cellZ;
-    readHit(view, out);
-    out.cellX = x;
-    out.cellZ = z;
-    return true;
-  }
-
-  collectZones(report: MateReport, body: SearchBody, pose: LatticePose): number {
-    const rows = report.count;
-    if (this.rowWords.length < rows * VOLUME_ROW_WORDS) {
-      this.rowWords = new Uint32Array(rows * VOLUME_ROW_WORDS);
-      this.rowFloats = new Float64Array(rows * VOLUME_ROW_FLOATS);
-    }
-    const engagement = report.engagement;
-    for (let k = 0; k < rows; k++) {
-      const w = k * VOLUME_ROW_WORDS;
-      const f = k * VOLUME_ROW_FLOATS;
-      const e = k * ENGAGEMENT_FLOATS;
-      this.rowWords[w] = report.partner[k] ?? 0;
-      this.rowWords[w + 1] = report.instance[k] ?? 0;
-      this.rowWords[w + 2] = report.partnerInstance[k] ?? 0;
-      this.rowWords[w + 3] = report.joint[k] ?? 0;
-      this.rowWords[w + 4] = report.gender[k] ?? 0;
-      this.rowWords[w + 5] = engagement[e + ENGAGED_AXIS] ?? 0;
-      this.rowFloats[f] = engagement[e + ENGAGED_U] ?? 0;
-      this.rowFloats[f + 1] = engagement[e + ENGAGED_V] ?? 0;
-      this.rowFloats[f + 2] = engagement[e + ENGAGED_FROM] ?? 0;
-      this.rowFloats[f + 3] = engagement[e + ENGAGED_TO] ?? 0;
-      this.rowFloats[f + 4] = engagement[e + ENGAGED_RADIUS] ?? 0;
-    }
-    return this.kernel.volumesZones(
-      this.world,
-      this.bodyKeyOf(body),
-      pose,
-      this.rowWords,
-      this.rowFloats,
-      rows,
-      report.jointCount,
-    );
-  }
-
-  clearZones(): void {}
-
-  firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number {
-    const cell = this.kernel.volumesBlocking(
-      this.world,
-      this.bodyKeyOf(body),
-      pose,
-      movingOrNull(moving),
-    );
-    if (cell !== NO_OVERLAP) readHit(this.kernel.rows(VOLUME_HIT_WORDS), out);
-    return cell;
   }
 
   restingOn(held: HeldCells, moving: number): number[] {

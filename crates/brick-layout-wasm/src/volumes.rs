@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use brick_layout::bodies::{Body, BodyError, BodyWorld, HeldBody};
+#[cfg(test)]
+use brick_layout::bodies::HeldBody;
+use brick_layout::bodies::{Body, BodyError, BodyWorld};
+#[cfg(test)]
 use brick_layout::mate_zones::{Engagement, MateRow};
 use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, StudSolids};
 use brick_layout::stud_lattice::MateClasses;
@@ -37,19 +40,24 @@ const BODY_HEADER_WORDS: usize = 8;
 const BOX_WORDS: usize = 6;
 const FEATURE_WORDS: usize = 6;
 const CONNECTOR_WORDS: usize = 6;
+#[cfg(test)]
 const ROW_WORDS: usize = 6;
+#[cfg(test)]
 const ROW_FLOATS: usize = 5;
 const NO_AXIS: u32 = u32::MAX;
+#[cfg(test)]
 const NOT_ENGAGED: u32 = u32::MAX;
 const KIND_HOLE: u32 = 1;
 const KIND_SHAFT: u32 = 2;
 const NO_MOVING: i32 = i32::MIN;
+#[cfg(test)]
 const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
     worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
+    #[cfg(test)]
     rows: Vec<MateRow>,
     owners: Vec<i32>,
     passed: Vec<i32>,
@@ -142,6 +150,7 @@ pub(crate) fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
     }
 }
 
+#[cfg(test)]
 fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
     out.extend(
         [
@@ -360,6 +369,7 @@ fn body_connectors(staged: &[StagedConnector], classes: &[u32]) -> Option<BodyCo
     Some(BodyConnectors::new(connectors))
 }
 
+#[cfg(test)]
 fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> {
     out.clear();
     let rows = words.as_chunks::<ROW_WORDS>().0;
@@ -624,6 +634,7 @@ impl State {
         found
     }
 
+    #[cfg(test)]
     pub fn volumes_overlap_at(
         &mut self,
         handle: u32,
@@ -665,6 +676,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_zones(
         &mut self,
         handle: u32,
@@ -704,6 +716,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_blocking(&mut self, handle: u32, held: Option<Held>, moving: i32) -> i32 {
         let Some(held) = held else {
             return BAD_POSE;

@@ -80,6 +80,7 @@ interface Scene {
   readonly placed: ReadonlyArray<Placed>;
   readonly held: ReadonlyArray<string>;
   readonly fixed: ReadonlyArray<readonly [held: string, pose: LatticePose]>;
+  readonly fixedSearches: ReadonlyArray<readonly [held: string, pose: LatticePose]>;
   readonly checksPerHeld: number;
   readonly searchesPerHeld: number;
   readonly seed: number;
@@ -168,6 +169,7 @@ const OFFICIAL_SCENE: Scene = {
     ["jumper", at(1010, 0, 6)],
     ["brick", at(1210, 10, 6)],
   ],
+  fixedSearches: [],
   checksPerHeld: 100,
   searchesPerHeld: 10,
   seed: 1,
@@ -220,6 +222,25 @@ function overTheRaisedRoadsEdges(held: string): Array<readonly [string, LatticeP
   return sites;
 }
 
+const FLOATING_TECHNIC = at(12000, 0, 3);
+const TABLED_TECHNIC = at(12000, 400);
+const BRIDGE_STEPS = [-40, -20, 0, 20, 40];
+const BRIDGE_ROWS = [-20, 0, 20];
+
+function besideTheTechnicBricks(held: string): Array<readonly [string, LatticePose]> {
+  const sites: Array<readonly [string, LatticePose]> = [];
+  for (const base of [FLOATING_TECHNIC, TABLED_TECHNIC]) {
+    for (let rot = 0; rot < TURNS; rot++) {
+      for (const dz of BRIDGE_ROWS) {
+        for (const dx of BRIDGE_STEPS) {
+          sites.push([held, at(base.x + dx, base.z + dz, base.yPlates, rot)]);
+        }
+      }
+    }
+  }
+  return sites;
+}
+
 const TECHNIC_AND_ROAD_SCENE: Scene = {
   name: "Technic pins, road plates and users' files",
   fetcher: builtBundleFetcher(),
@@ -254,6 +275,8 @@ const TECHNIC_AND_ROAD_SCENE: Scene = {
     { piece: "siding", pose: at(8000, 0) },
     { piece: "siding", pose: at(8320, 0) },
     { piece: "road straight", pose: RAISED_ROAD },
+    { piece: "technic brick", pose: FLOATING_TECHNIC },
+    { piece: "technic brick", pose: TABLED_TECHNIC },
   ],
   held: [
     "technic brick",
@@ -280,6 +303,13 @@ const TECHNIC_AND_ROAD_SCENE: Scene = {
     ...acrossTheRaisedRoad("technic brick"),
     ...overTheRaisedRoadsEdges("brick on a plate"),
     ...overTheRaisedRoadsEdges("steering pins"),
+    ...besideTheTechnicBricks("technic brick"),
+  ],
+  fixedSearches: [
+    ["technic brick", at(FLOATING_TECHNIC.x + 20, FLOATING_TECHNIC.z, FLOATING_TECHNIC.yPlates)],
+    ["technic brick", at(FLOATING_TECHNIC.x - 40, FLOATING_TECHNIC.z, FLOATING_TECHNIC.yPlates, 2)],
+    ["technic brick", at(TABLED_TECHNIC.x + 20, TABLED_TECHNIC.z, TABLED_TECHNIC.yPlates)],
+    ["technic brick", at(TABLED_TECHNIC.x - 40, TABLED_TECHNIC.z, TABLED_TECHNIC.yPlates, 2)],
   ],
   checksPerHeld: 60,
   searchesPerHeld: 6,
@@ -447,6 +477,19 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
     if (probe) probed.push(probe(search, site));
   }
   const searches: unknown[] = [];
+  for (const [held, pose] of scene.fixedSearches) {
+    const window = {
+      ...pose,
+      cells: SEARCH_CELLS,
+      plates: SEARCH_PLATES,
+      turns: TURNS,
+      radiusLdu: SEARCH_CELLS * 20,
+      firstTurn: 0,
+    };
+    const found = placementChoice();
+    search.search(pieceOf(pieces, held).body, window, TABLE_Y_PLATES, null, found);
+    searches.push([held, window, null, answer(found)]);
+  }
   for (const held of scene.held) {
     const { body } = pieceOf(pieces, held);
     for (let k = 0; k < scene.searchesPerHeld; k++) {
