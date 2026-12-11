@@ -3,6 +3,7 @@ import {
   NO_SWITCH,
   TrackGraph,
   TrackLayout,
+  LAYOUT_IMPORTS,
   layoutExportsFrom,
   backwardEdge,
   buildSimTrack,
@@ -26,7 +27,10 @@ import { SIM_TICK_HZ, type Simulation, type TrainSpec } from "../src/simulation.
 
 const kernel = new LayoutKernel(
   layoutExportsFrom(
-    new WebAssembly.Instance(new WebAssembly.Module(await engineModuleBytes("layout")), {}).exports,
+    new WebAssembly.Instance(
+      new WebAssembly.Module(await engineModuleBytes("layout")),
+      LAYOUT_IMPORTS,
+    ).exports,
   ),
 );
 

@@ -325,7 +325,14 @@ async function userFile(file: string | ReadonlyArray<string>, name: string): Pro
   return new TextEncoder().encode([...text, ...file, ""].join("\n"));
 }
 
-async function sceneContainer(scene: Scene): Promise<Container> {
+export interface SceneOptions {
+  readonly trackWorld: boolean;
+}
+
+const WITHOUT_TRACK_WORLD: SceneOptions = { trackWorld: false };
+const NO_PLACED_MODELS = { models: () => [], version: 0 };
+
+async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Container> {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   container.rebind(ASSET_FETCHER).toConstantValue(scene.fetcher);
@@ -336,7 +343,9 @@ async function sceneContainer(scene: Scene): Promise<Container> {
   const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
   if (!kernel) throw new Error("the parity scenes have no layout module");
   container.get(TRACK_NETWORK).useKernel(kernel);
-  await container.get(PLACEABLE_CATALOG).start(await loader.loadIndex("standard"));
+  const index = await loader.loadIndex("standard");
+  await container.get(PLACEABLE_CATALOG).start(index);
+  if (options.trackWorld) container.get(TRACK_WORLD).start(index, NO_PLACED_MODELS);
   await container.get(HOLE_PINS).start();
   return container;
 }
@@ -448,8 +457,11 @@ export interface PlacedScene {
   readonly pieces: ReadonlyMap<string, Piece>;
 }
 
-export async function placedScene(scene: Scene): Promise<PlacedScene> {
-  const container = await sceneContainer(scene);
+export async function placedScene(
+  scene: Scene,
+  options: SceneOptions = WITHOUT_TRACK_WORLD,
+): Promise<PlacedScene> {
+  const container = await sceneContainer(scene, options);
   const pieces = await piecesOf(container, scene);
   const search = container.get(PLACEMENT_SEARCH);
   const ids = scene.placed.map((_, k) => 1 + k);

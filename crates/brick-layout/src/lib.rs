@@ -28,6 +28,7 @@ pub mod technic_fit;
 pub mod turn;
 pub mod units;
 pub mod volume;
+pub mod walk;
 pub mod world;
 
 pub use axis::Axis;

@@ -15,7 +15,7 @@ import type { Footing, PlacementBody } from "../connect/placement-search.ts";
 import type { IHoleWorld } from "../edit/hole-pins.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";
 
-const FOOTINGS: ReadonlyArray<Footing> = [
+export const FOOTINGS: ReadonlyArray<Footing> = [
   "mated",
   "table",
   "loose",
@@ -24,13 +24,7 @@ const FOOTINGS: ReadonlyArray<Footing> = [
   "nothing",
 ];
 const PLUGIN_FAMILY = SOLVER_FAMILIES.length;
-const COUNTS_VOTES: ReadonlySet<CheckOp> = new Set([
-  "cursor",
-  "cursor-support",
-  "verdict",
-  "overlap",
-]);
-const BRIDGES: ReadonlySet<CheckOp> = new Set(["cursor", "cursor-support", "verdict", "support"]);
+const BRIDGES: ReadonlySet<CheckOp> = new Set(["cursor", "verdict"]);
 
 type CheckQuery = { -readonly [K in keyof KernelCheckQuery]: KernelCheckQuery[K] };
 
@@ -40,8 +34,6 @@ export class PlacementCheckAnswer {
   blocked = false;
   footing: Footing = "nothing";
   footedBy = 0;
-  support = 0;
-  joints = 0;
   readonly hit: OverlapHit = {
     owner: 0,
     instance: 0,
@@ -65,6 +57,18 @@ export function copyHit(from: OverlapHit, to: OverlapHit): void {
   to.cellZ = from.cellZ;
   to.candidateBottomLdu = from.candidateBottomLdu;
   to.candidateTopLdu = from.candidateTopLdu;
+}
+
+export function readHit(answer: Int32Array, at: number, hit: OverlapHit): void {
+  hit.owner = answer[at] ?? 0;
+  hit.instance = answer[at + 1] ?? 0;
+  hit.bottomLdu = (answer[at + 2] ?? 0) / SIXTEENTHS_PER_LDU;
+  hit.topLdu = (answer[at + 3] ?? 0) / SIXTEENTHS_PER_LDU;
+  hit.cellX = answer[at + 4] ?? 0;
+  hit.cellZ = answer[at + 5] ?? 0;
+  hit.candidateInstance = answer[at + 6] ?? 0;
+  hit.candidateBottomLdu = (answer[at + 7] ?? 0) / SIXTEENTHS_PER_LDU;
+  hit.candidateTopLdu = (answer[at + 8] ?? 0) / SIXTEENTHS_PER_LDU;
 }
 
 export class KernelPlacementCheck {
@@ -108,7 +112,7 @@ export class KernelPlacementCheck {
     query.solver = handle;
     query.solverPart = keys.keyOf(model);
     this.solver.familyMates(PLUGIN_FAMILY, model, pose, this.plugged);
-    query.pluginVotes = COUNTS_VOTES.has(op) ? this.solver.pluginVotes(model, pose) : 0;
+    query.pluginVotes = this.solver.pluginVotes(model, pose);
     query.body = this.bodies.bodyKeyOf(body);
     query.restPart = this.rests.keyOf(body.volumes);
     query.pose = pose;
@@ -123,19 +127,7 @@ export class KernelPlacementCheck {
     out.blocked = answer[CHECK_ANSWER.blocked] === 1;
     out.footing = FOOTINGS[answer[CHECK_ANSWER.footing] ?? 0] ?? "nothing";
     out.footedBy = answer[CHECK_ANSWER.footedBy] ?? 0;
-    out.support = answer[CHECK_ANSWER.support] ?? 0;
-    out.joints = answer[CHECK_ANSWER.joints] ?? 0;
-    const at = CHECK_ANSWER.hit;
-    const hit = out.hit;
-    hit.owner = answer[at] ?? 0;
-    hit.instance = answer[at + 1] ?? 0;
-    hit.bottomLdu = (answer[at + 2] ?? 0) / SIXTEENTHS_PER_LDU;
-    hit.topLdu = (answer[at + 3] ?? 0) / SIXTEENTHS_PER_LDU;
-    hit.cellX = answer[at + 4] ?? 0;
-    hit.cellZ = answer[at + 5] ?? 0;
-    hit.candidateInstance = answer[at + 6] ?? 0;
-    hit.candidateBottomLdu = (answer[at + 7] ?? 0) / SIXTEENTHS_PER_LDU;
-    hit.candidateTopLdu = (answer[at + 8] ?? 0) / SIXTEENTHS_PER_LDU;
+    readHit(answer, CHECK_ANSWER.hit, out.hit);
     return out;
   }
 }

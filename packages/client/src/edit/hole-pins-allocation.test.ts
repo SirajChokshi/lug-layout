@@ -1,7 +1,13 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { measureSteady } from "@brr/config/allocation";
-import { ConnectorTable, ModelConnectors, SnapMating, type LatticePose } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU } from "@brr/math";
+import {
+  ConnectorTable,
+  ModelConnectors,
+  SnapMating,
+  type LatticePose,
+  type SnapWindow,
+} from "@brr/domain";
+import { CHUNK_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -28,18 +34,6 @@ const PIN_HOLE_MODULE_TEXT = [
   "1 0 -310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
   "",
 ].join("\n");
-const POSE_WORDS = 4;
-const CLEAR_OF_ITS_COPY_STUDS = -8;
-const BESIDE_WITH_NO_HOLE_LINED_UP_STUDS = -3;
-const ONE_HOLE_OF_EACH_BRICK_LINED_UP_STUDS = -2;
-const EVERY_HOLE_LINED_UP_STUDS = 0;
-const SLIDES_ALONG_ITS_COPY_STUDS: ReadonlyArray<number> = [
-  CLEAR_OF_ITS_COPY_STUDS,
-  BESIDE_WITH_NO_HOLE_LINED_UP_STUDS,
-  ONE_HOLE_OF_EACH_BRICK_LINED_UP_STUDS,
-  EVERY_HOLE_LINED_UP_STUDS,
-];
-const POSES = SLIDES_ALONG_ITS_COPY_STUDS.length;
 const CONSTRUCTION_CALLS = 1_000;
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 2;
@@ -54,6 +48,12 @@ const STEADY = {
 const PLACED_COPY = 1;
 const AT_ORIGIN: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const BESIDE_ITS_COPY: LatticePose = { x: CHUNK_LDU, z: 0, yPlates: 0, rot: 0 };
+const ACROSS_THE_WALK: SnapWindow = {
+  ...BESIDE_ITS_COPY,
+  cells: 3,
+  plates: 5,
+  turns: 4,
+};
 
 interface BesideAPlacedCopy {
   readonly holes: IHolePins;
@@ -112,15 +112,6 @@ beforeAll(async () => {
   besideItsCopy = await holesBesideAPlacedCopy();
 });
 
-function posesAlongItsCopy(): Int32Array {
-  const poses = new Int32Array(POSES * POSE_WORDS);
-  SLIDES_ALONG_ITS_COPY_STUDS.forEach((slide, k) => {
-    poses[k * POSE_WORDS] = CHUNK_LDU;
-    poses[k * POSE_WORDS + 1] = slide * STUD_LDU;
-  });
-  return poses;
-}
-
 it("counts what my own module's empty Technic holes join beside a placed copy, one pose at a time, without allocating, with inlining off", async () => {
   const { holes, model } = besideItsCopy;
   let joined = 0;
@@ -140,23 +131,21 @@ it("counts what my own module's empty Technic holes join beside a placed copy, o
   });
 }, 120_000);
 
-it("counts what my own module's empty Technic holes join at a batch of poses along a placed copy, as the search's vote does for each level of fresh cells, without allocating, with inlining off", async () => {
+it("stages my own module's empty Technic holes across a walk's whole window beside a placed copy, every turn and reach the walk visits, flushing the hole world once for the window, without allocating, with inlining off", async () => {
   const { holes, model } = besideItsCopy;
-  const poses = posesAlongItsCopy();
-  const count = (): void => {
-    holes.countPoses(model, poses, POSES, null);
+  let staged = 0;
+  const stage = (): void => {
+    if (holes.heldPinsAcross(model, ACROSS_THE_WALK, null)) staged++;
   };
 
-  const perCall = measureSteady(count, STEADY);
+  const perCall = measureSteady(stage, STEADY);
   const constructed = await typedArraysConstructedDuring(() => {
-    for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
+    for (let i = 0; i < CONSTRUCTION_CALLS; i++) stage();
   });
-  const counts = holes.countPoses(model, poses, POSES, null);
-  const joinedSomewhere = counts !== null && counts.some((joins) => joins > 0);
 
-  expect({ perCall, constructed, joinedSomewhere }).toEqual({
+  expect({ perCall, constructed, staged: staged > 0 }).toEqual({
     perCall: { young: 0, old: 0 },
     constructed: 0,
-    joinedSomewhere: true,
+    staged: true,
   });
 }, 120_000);

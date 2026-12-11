@@ -121,21 +121,6 @@ describe("faces through the brick-layout module's world", () => {
     expect(layout.proposeHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
     expect(layout.countHeld(held, near)).toBe(0);
     expect(layout.countHeld({ ...held, part: 2 }, near)).toBe("unknown-part");
-    const poses = Int32Array.of(0, 0, 0, 0, 20, -40, 3, 1, -60, 20, -2, 3, 40, 0, 1, 5);
-    const untouched = 7;
-    const counts = Uint32Array.of(untouched, untouched, untouched, untouched);
-    expect(layout.countHeldPoses(held, poses, 3, near, counts)).toEqual(
-      Uint32Array.of(0, 0, 0, untouched),
-    );
-    expect(layout.countHeldPoses({ ...held, part: 2 }, poses, 3, near, counts)).toBe(
-      "unknown-part",
-    );
-    expect(() => layout.countHeldPoses(held, poses, 5, near, new Uint32Array(5))).toThrow(
-      RangeError,
-    );
-    expect(() => layout.countHeldPoses(held, poses, 3, near, new Uint32Array(2))).toThrow(
-      RangeError,
-    );
     expect(layout.unplacePart(10)).toBe(true);
     expect(layout.unplacePart(10)).toBe(false);
     expect(layout.unplacePart(11)).toBe(true);
@@ -156,7 +141,6 @@ describe("faces through the brick-layout module's world", () => {
     const near = { min: [-4000, -4000, -4000], max: [4000, 4000, 4000] } as const;
     const heldPart = { placement: 20, part: 1 };
     const refusal = "the layout module refused a pose past its reach";
-    const poses = Int32Array.of(LAST_STUD_IN_REACH_LDU, 0, 0, 0, PAST_REACH_LDU, 0, 0, 0);
     const farFace = changed(
       brick,
       "origin",
@@ -169,14 +153,8 @@ describe("faces through the brick-layout module's world", () => {
     expect(() => layout.placePart(11, 3, pastReach)).toThrow(refusal);
     expect(() => layout.proposeHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
     expect(() => layout.countHeld({ ...heldPart, pose: pastReach }, near)).toThrow(refusal);
-    expect(() => layout.countHeldPoses(heldPart, poses, 2, near, new Uint32Array(2))).toThrow(
-      refusal,
-    );
     expect(() => layout.partLoad(2, farFace, shapes)).toThrow(STAGED_ORIGIN_REFUSAL);
     expect(layout.placePart(10, 1, lastStud)).toBe("placed");
     expect(layout.countHeld({ ...heldPart, pose: lastStud }, near)).toBe(0);
-    expect(layout.countHeldPoses(heldPart, poses, 1, near, new Uint32Array(1))).toEqual(
-      Uint32Array.of(0),
-    );
   });
 });

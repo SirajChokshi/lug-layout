@@ -2577,6 +2577,19 @@ When the layout module began building its own mate classes (#1571), the record's
 |---|
 | `packages/test-fixtures/track-drawing/typescript-closure-answers.json.gz` |
 
+## Placement walk answers
+
+`packages/test-fixtures/placement-walk/typescript-walk-answers.json.gz` is a golden record, replayed by `packages/client/src/layout/placement-walk-parity.test.ts`. It was recorded once, on main at layout protocol 21, while the TypeScript placement search still walked the poses around the cursor, and can't be written again. It holds the walks that `packages/client/src/layout/placement-walk-parity.test-support.ts` aims in the two scenes built in `packages/client/src/layout/placement-check-parity.test-support.ts`: the naming test's world of generated bricks and jumpers, and a world of real Technic pins and holes, Technic bricks whose holes a pin could bridge, palette road plates, a user's sidings on laid track and users' own files. In each scene the search aims a held piece at seeded windows (the held turn, the turn probe and every turn, reaches from one to three studs, precise windows and wide ones), some with a model moving or two withdrawn, and advances each walk whole or a few pauses at a time, a pause being one reading of the clock between the walk's steps. Some walks have a model placed between their steps. It records what `begin` answered and what each advance answered (running, settled or stale, with the choice it left). The record is gzipped JSON, `[{ scene, walks }]`. What the walks read was derived from LDraw parts by the editor: cell volumes, part boxes, Technic features, stud solids, connectors and track ends, modified from LDraw by measuring them.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| The users' files the scenes import, written inline in `packages/client/src/layout/placement-check-parity.test-support.ts` or read from `packages/test-fixtures/user-files` | lug-layout tests | (no !LICENSE line) |
+
+| File |
+|---|
+| `packages/test-fixtures/placement-walk/typescript-walk-answers.json.gz` |
+
 ## BlueBrick maps
 
 BlueBrick `.bbm` layouts read by the `.bbm` reader's tests, listed in `packages/test-fixtures/bluebrick/sources.json`. Each published map is committed byte for byte as its source holds it at the commit linked, under the licence named, with the full licence text beside it. BlueBrick is © Alban Nanty and free software under GPL-3.0; these maps were saved with it and aren't part of it.

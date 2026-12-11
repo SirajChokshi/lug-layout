@@ -69,6 +69,43 @@ pub struct ConnectorFact {
     pub facing: Facing,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StudTops {
+    start: Vec<u32>,
+    origins: Vec<[i32; 3]>,
+}
+
+impl StudTops {
+    fn of(connectors: &[SolverConnector], instance_start: &[u32]) -> Self {
+        let mut tops = Self::default();
+        for range in instance_start.windows(2) {
+            tops.start.push(tops.origins.len() as u32);
+            let (from, to) = (range[0] as usize, range[1] as usize);
+            let Some(instance) = connectors.get(from..to.max(from)) else {
+                continue;
+            };
+            tops.origins.extend(
+                instance
+                    .iter()
+                    .filter(|c| c.gender == Gender::Male && c.axis == Axis::PosY.code())
+                    .map(|c| c.origin),
+            );
+        }
+        tops.start.push(tops.origins.len() as u32);
+        tops
+    }
+
+    pub fn of_instance(&self, instance: i32) -> &[[i32; 3]] {
+        let Ok(instance) = usize::try_from(instance) else {
+            return &[];
+        };
+        match (self.start.get(instance), self.start.get(instance + 1)) {
+            (Some(&from), Some(&to)) => &self.origins[from as usize..to as usize],
+            _ => &[],
+        }
+    }
+}
+
 fn facts_of(connectors: &[SolverConnector]) -> Vec<ConnectorFact> {
     let down = |c: &SolverConnector| Axis::from_code(c.axis) == Some(Axis::NegY);
     let lowest = connectors
@@ -355,6 +392,8 @@ pub struct ConnectionSolver {
     scratch: Scratch,
     candidates: Candidates,
     facts: FxHashMap<PartKey, Vec<ConnectorFact>>,
+    stud_tops: FxHashMap<PartKey, StudTops>,
+    placed: FxHashMap<i32, (PartKey, LatticePose)>,
 }
 
 impl ConnectionSolver {
@@ -376,11 +415,18 @@ impl ConnectionSolver {
             scratch: Scratch::default(),
             candidates: Candidates::default(),
             facts: FxHashMap::default(),
+            stud_tops: FxHashMap::default(),
+            placed: FxHashMap::default(),
         }
     }
 
     pub fn facts(&self, part: PartKey) -> Option<&[ConnectorFact]> {
         self.facts.get(&part).map(Vec::as_slice)
+    }
+
+    pub fn placed_stud_tops(&self, owner: i32) -> Option<(&StudTops, LatticePose)> {
+        let &(part, pose) = self.placed.get(&owner)?;
+        Some((self.stud_tops.get(&part)?, pose))
     }
 
     pub fn families(&self) -> usize {
@@ -468,11 +514,14 @@ impl ConnectionSolver {
             }
         }
         self.facts.insert(part, facts_of(connectors));
+        self.stud_tops
+            .insert(part, StudTops::of(connectors, instance_start));
         Ok(())
     }
 
     pub fn unload(&mut self, part: PartKey) {
         self.facts.remove(&part);
+        self.stud_tops.remove(&part);
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => studs.unload(part),
@@ -496,6 +545,7 @@ impl ConnectionSolver {
         for family in &mut self.families {
             family.place(placed, true)?;
         }
+        self.placed.insert(placed.owner, (placed.part, placed.pose));
         Ok(())
     }
 
@@ -505,6 +555,7 @@ impl ConnectionSolver {
                 self.withdrawn.remove(at);
                 self.owed = !self.withdrawn.is_empty();
                 self.changed();
+                self.placed.remove(&placed.owner);
                 return Ok(Removal::Forgotten);
             }
         }
@@ -513,10 +564,12 @@ impl ConnectionSolver {
         for family in &mut self.families {
             family.place(placed, false)?;
         }
+        self.placed.remove(&placed.owner);
         Ok(Removal::Removed)
     }
 
     pub fn clear(&mut self) {
+        self.placed.clear();
         self.withdrawn.clear();
         self.owed = false;
         self.revision = self.revision.wrapping_add(1);
