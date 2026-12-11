@@ -3683,6 +3683,9 @@ export class Editor implements IEditor, IEditedWorld {
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
   private layoutWaits = false;
+  private shownEdits = 0;
+  private editing = 0;
+  private readonly queuedEdits: Array<() => void> = [];
   private roadReportOwed = false;
   private roadFollowUpsOwed = false;
   private readonly deferredWork = new Map<string, () => void>();
@@ -4903,24 +4906,28 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   replacePlacedCopies(item: string, eventTimeMs: number): void {
-    const fresh = this.importedPlaceable(item);
-    if (fresh === null || fresh.credit === null) return;
-    const done = this.replaceCopies(this.olderCopies(fresh), fresh, eventTimeMs);
-    const current = this.state.modelImport;
-    if (done === null || current?.item !== item) return;
-    const { replaces: _offered, ...report } = current;
-    const replaced = { name: fresh.credit.name, ...done };
-    this.update({ modelImport: { ...report, ...this.replaceOffer(fresh), replaced } });
+    this.settleEdit(() => {
+      const fresh = this.importedPlaceable(item);
+      if (fresh === null || fresh.credit === null) return;
+      const done = this.replaceCopies(this.olderCopies(fresh), fresh, eventTimeMs);
+      const current = this.state.modelImport;
+      if (done === null || current?.item !== item) return;
+      const { replaces: _offered, ...report } = current;
+      const replaced = { name: fresh.credit.name, ...done };
+      this.update({ modelImport: { ...report, ...this.replaceOffer(fresh), replaced } });
+    });
   }
 
   replaceCopiesWith(from: string, to: string, eventTimeMs: number): void {
-    const fresh = this.importedPlaceable(to);
-    if (fresh === null || from === to || importedSha256(from) === null) return;
-    const copies = this.placed
-      .models()
-      .filter(({ placeable }) => placeable.id === from)
-      .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
-    this.replaceCopies(copies, fresh, eventTimeMs);
+    this.settleEdit(() => {
+      const fresh = this.importedPlaceable(to);
+      if (fresh === null || from === to || importedSha256(from) === null) return;
+      const copies = this.placed
+        .models()
+        .filter(({ placeable }) => placeable.id === from)
+        .toSorted((a, b) => a.handle.yPlates - b.handle.yPlates);
+      this.replaceCopies(copies, fresh, eventTimeMs);
+    });
   }
 
   private importedPlaceable(item: string): Placeable | null {
@@ -6703,13 +6710,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   extendTrack(turn: ExtensionTurn | null, eventTimeMs: number): void {
-    if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
-    if (this.tracks.dragging() || this.tracks.piering()) return;
-    if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
-      this.repaintTrackPreview();
-      return;
-    }
-    this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
+    this.settleEdit(() => {
+      if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
+      if (this.tracks.dragging() || this.tracks.piering()) return;
+      if (!this.state.track?.extend && this.tracks.armNear(this.hitX, this.hitZ)) {
+        this.repaintTrackPreview();
+        return;
+      }
+      this.layExtension(this.tracks.extend(turn), eventTimeMs, this.state.activeItem);
+    });
   }
 
   private appendTrackPiece(id: string): boolean {
@@ -6740,17 +6749,19 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   raiseTrack(plates: number): void {
-    if (this.state.mode !== "track") return;
-    const height = this.tracks.raise(plates);
-    if (height === null) return;
-    if (height > 0) {
-      this.measureTallestTrain();
-      this.preparePiers();
-    }
-    if (this.hovering) this.groundHit(this.pointerNdcX, this.pointerNdcY);
-    if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
-    else this.refreshTrackPreview();
-    this.update({ ...this.tracks.view(), hover: this.hoverView() });
+    this.settleEdit(() => {
+      if (this.state.mode !== "track") return;
+      const height = this.tracks.raise(plates);
+      if (height === null) return;
+      if (height > 0) {
+        this.measureTallestTrain();
+        this.preparePiers();
+      }
+      if (this.hovering) this.groundHit(this.pointerNdcX, this.pointerNdcY);
+      if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+      else this.refreshTrackPreview();
+      this.update({ ...this.tracks.view(), hover: this.hoverView() });
+    });
   }
 
   setTrackRampPlates(plates: number): void {
@@ -6768,19 +6779,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cycleTrackChoice(step: 1 | -1): void {
-    if (this.state.mode !== "track") return;
-    if (this.tracks.resizeHeld(step)) {
-      this.showHeldPiece();
-      return;
-    }
-    const view = this.tracks.cycleChoice(step);
-    if (view) this.update(view);
+    this.settleEdit(() => {
+      if (this.state.mode !== "track") return;
+      if (this.tracks.resizeHeld(step)) {
+        this.showHeldPiece();
+        return;
+      }
+      const view = this.tracks.cycleChoice(step);
+      if (view) this.update(view);
+    });
   }
 
   selectTrackChoice(index: number): void {
-    if (this.state.mode !== "track") return;
-    const view = this.tracks.selectChoice(index);
-    if (view) this.update(view);
+    this.settleEdit(() => {
+      if (this.state.mode !== "track") return;
+      const view = this.tracks.selectChoice(index);
+      if (view) this.update(view);
+    });
   }
 
   dropTrackEnd(): boolean {
@@ -6790,18 +6805,22 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   previewTrackLoop(key: string | null): void {
-    if (this.state.mode !== "track") return;
-    const view = this.tracks.previewLoop(key);
-    if (view) this.update(view);
+    this.settleEdit(() => {
+      if (this.state.mode !== "track") return;
+      const view = this.tracks.previewLoop(key);
+      if (view) this.update(view);
+    });
   }
 
   closeTrackLoop(key: string | null, eventTimeMs: number): void {
-    if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
-    if (this.tracks.dragging() || this.tracks.piering()) return;
-    const lay = this.tracks.closeLoop(key);
-    if (!lay) return;
-    this.commitLay(lay, eventTimeMs, this.state.activeItem);
-    this.repaintTrackPreview();
+    this.settleEdit(() => {
+      if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
+      if (this.tracks.dragging() || this.tracks.piering()) return;
+      const lay = this.tracks.closeLoop(key);
+      if (!lay) return;
+      this.commitLay(lay, eventTimeMs, this.state.activeItem);
+      this.repaintTrackPreview();
+    });
   }
 
   chooseTrackBrush(brush: string): void {
@@ -7062,8 +7081,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   throwSelectedSwitches(eventTimeMs: number): void {
-    if (this.state.mode !== "select" || this.gesture || this.state.readOnly) return;
-    this.attemptThrow(this.tracks.throwSwitches(this.selection.pieces), eventTimeMs);
+    this.settleEdit(() => {
+      if (this.state.mode !== "select" || this.gesture || this.state.readOnly) return;
+      this.attemptThrow(this.tracks.throwSwitches(this.selection.pieces), eventTimeMs);
+    });
   }
 
   private attemptThrow(attempt: SwitchAttempt, eventTimeMs: number): boolean {
@@ -7085,16 +7106,18 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cycleConnector(): void {
-    if (this.tracks.holding()) {
-      this.tracks.nextConnector();
-      this.showHeldPiece();
-      return;
-    }
-    if (this.state.mode !== "track" || this.state.readOnly) return;
-    const view = this.tracks.nextPreviewEnd();
-    if (!view) return;
-    this.update(view);
-    this.repaintTrackPreview();
+    this.settleEdit(() => {
+      if (this.tracks.holding()) {
+        this.tracks.nextConnector();
+        this.showHeldPiece();
+        return;
+      }
+      if (this.state.mode !== "track" || this.state.readOnly) return;
+      const view = this.tracks.nextPreviewEnd();
+      if (!view) return;
+      this.update(view);
+      this.repaintTrackPreview();
+    });
   }
 
   mirrorPiece(): void {
@@ -7417,10 +7440,36 @@ export class Editor implements IEditor, IEditedWorld {
 
   private settleOr(key: string, run: () => void): void {
     this.deferredWork.delete(key);
-    if (!this.unlessLayoutWaits(run)) this.deferredWork.set(key, run);
+    const shown = this.shownEdits;
+    if (!this.unlessLayoutWaits(run) && this.shownEdits === shown) this.deferredWork.set(key, run);
+  }
+
+  private settleEdit(run: () => void): void {
+    if (this.editing > 0) run();
+    else if (this.queuedEdits.length > 0 || !this.editSettled(run)) this.queuedEdits.push(run);
+  }
+
+  private editSettled(run: () => void): boolean {
+    const shown = this.shownEdits;
+    this.editing++;
+    try {
+      return this.unlessLayoutWaits(run) || this.shownEdits !== shown;
+    } finally {
+      this.editing--;
+    }
+  }
+
+  private drainEdits(): void {
+    for (let next = this.queuedEdits[0]; next; next = this.queuedEdits[0]) {
+      if (!this.editSettled(next)) return;
+      this.queuedEdits.shift();
+    }
   }
 
   private readonly layoutAnswered = (): void => {
+    if (this.query.searching) this.unlessLayoutWaits(() => this.assistBetweenFrames());
+    if (this.layoutLink.waiting) return;
+    this.drainEdits();
     this.unlessLayoutWaits(() => {
       if (this.trackWorld.settleGraph()) this.trackGraphSettled();
     });
@@ -7428,7 +7477,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.deferredWork.clear();
     for (const [key, run] of deferred) this.settleOr(key, run);
     if (this.facts.owes) this.queueFactFlush();
-    if (this.query.searching) this.unlessLayoutWaits(() => this.assistBetweenFrames());
     if (!this.layoutWaits) return;
     this.layoutWaits = false;
     this.unlessLayoutWaits(() => this.replayOrRehover());
@@ -8796,13 +8844,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   commitKeyboard(eventTimeMs: number): void {
-    const cell = this.state.keyboardCursor;
-    if (cell === null) return;
-    this.clickWith(
-      () => this.cellHit(cell.x, cell.z),
-      () => this.pickBelow(cell.x, cell.z),
-      eventTimeMs,
-    );
+    this.settleEdit(() => {
+      const cell = this.state.keyboardCursor;
+      if (cell === null) return;
+      this.clickWith(
+        () => this.cellHit(cell.x, cell.z),
+        () => this.pickBelow(cell.x, cell.z),
+        eventTimeMs,
+      );
+    });
   }
 
   releaseKeyboard(): void {
@@ -9291,11 +9341,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.clickWith(
-      () => this.groundHit(ndcX, ndcY),
-      () => this.pickAt(ndcX, ndcY, true),
-      eventTimeMs,
-    );
+    this.settleEdit(() => {
+      this.clickWith(
+        () => this.groundHit(ndcX, ndcY),
+        () => this.pickAt(ndcX, ndcY, true),
+        eventTimeMs,
+      );
+    });
   }
 
   private clickWith(
@@ -10552,6 +10604,7 @@ export class Editor implements IEditor, IEditedWorld {
     used: string | null = this.state.activeItem,
     extra: EditExtra | null = null,
   ): ViewUpdate {
+    this.shownEdits++;
     this.dropQueuedGroup();
     this.tracks.edited(edit.step === "redo" ? edit.track : null);
     this.hoverStale = true;
@@ -12070,63 +12123,65 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   rotate(eventTimeMs: number, direction: TurnDirection = 1): void {
-    if (this.state.mode === "table") {
-      if (!this.state.readOnly && this.tables?.turn()) this.showGuides();
-      return;
-    }
-    if (this.state.mode === "text") {
-      this.notes.turnSelected(direction);
-      return;
-    }
-    if (this.tracks.holding()) {
-      this.tracks.turnHeld(direction);
-      this.showHeldPiece();
-      return;
-    }
-    if (this.active) {
-      this.turnDirection = direction;
-      const fill = this.fillTool;
-      const drafting = fill?.drafting === true && !fill.cancelled;
-      const turnedFrom = drafting ? this.ghostRot : this.placeRot;
-      const snapTurn = drafting || direction !== 1 || !this.hovering ? null : this.query.snapTurn;
-      this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
-      if (this.hovering) {
-        this.hoverX = nearestStud(this.hitX);
-        this.hoverZ = nearestStud(this.hitZ);
+    this.settleEdit(() => {
+      if (this.state.mode === "table") {
+        if (!this.state.readOnly && this.tables?.turn()) this.showGuides();
+        return;
       }
-      this.keptRoadSnap = null;
-      this.pendingTurns = ANY_TURN;
-      this.pendingTurnsAtX = nearestStud(this.hitX);
-      this.pendingTurnsAtZ = nearestStud(this.hitZ);
-      this.settleOr("turn", () => {
-        const snap = this.settleGhostHere();
-        this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
-        this.reframeFill();
-      });
-      return;
-    }
-    const gesture = this.gesture;
-    if (gesture?.kind === "train") {
-      this.aimHeldTrain({ ...gesture, reversed: !gesture.reversed });
-      return;
-    }
-    if (gesture && gesture.kind !== "box") {
-      this.turnHeld(gesture, direction);
-      return;
-    }
-    const vehicle = this.selection.vehicle;
-    if (vehicle) {
-      if (!this.state.readOnly) this.turnVehicle(vehicle.train, vehicle.member, eventTimeMs);
-      return;
-    }
-    const [only, second] = this.selection.members;
-    if (only?.kind === "train" && !second) {
-      if (!this.state.readOnly) this.turnTrain(only.train, eventTimeMs);
-      return;
-    }
-    const pivot = this.selection.turnPivot(this.views);
-    if (!pivot || this.state.readOnly) return;
-    this.turnSelection(pivot, direction, eventTimeMs);
+      if (this.state.mode === "text") {
+        this.notes.turnSelected(direction);
+        return;
+      }
+      if (this.tracks.holding()) {
+        this.tracks.turnHeld(direction);
+        this.showHeldPiece();
+        return;
+      }
+      if (this.active) {
+        this.turnDirection = direction;
+        const fill = this.fillTool;
+        const drafting = fill?.drafting === true && !fill.cancelled;
+        const turnedFrom = drafting ? this.ghostRot : this.placeRot;
+        const snapTurn = drafting || direction !== 1 || !this.hovering ? null : this.query.snapTurn;
+        this.setHeldTurn(snapTurn ?? quarterTurned(turnedFrom, direction));
+        if (this.hovering) {
+          this.hoverX = nearestStud(this.hitX);
+          this.hoverZ = nearestStud(this.hitZ);
+        }
+        this.keptRoadSnap = null;
+        this.pendingTurns = ANY_TURN;
+        this.pendingTurnsAtX = nearestStud(this.hitX);
+        this.pendingTurnsAtZ = nearestStud(this.hitZ);
+        this.settleOr("turn", () => {
+          const snap = this.settleGhostHere();
+          this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
+          this.reframeFill();
+        });
+        return;
+      }
+      const gesture = this.gesture;
+      if (gesture?.kind === "train") {
+        this.aimHeldTrain({ ...gesture, reversed: !gesture.reversed });
+        return;
+      }
+      if (gesture && gesture.kind !== "box") {
+        this.turnHeld(gesture, direction);
+        return;
+      }
+      const vehicle = this.selection.vehicle;
+      if (vehicle) {
+        if (!this.state.readOnly) this.turnVehicle(vehicle.train, vehicle.member, eventTimeMs);
+        return;
+      }
+      const [only, second] = this.selection.members;
+      if (only?.kind === "train" && !second) {
+        if (!this.state.readOnly) this.turnTrain(only.train, eventTimeMs);
+        return;
+      }
+      const pivot = this.selection.turnPivot(this.views);
+      if (!pivot || this.state.readOnly) return;
+      this.turnSelection(pivot, direction, eventTimeMs);
+    });
   }
 
   private turnTrain(handle: ConsistHandle, eventTimeMs: number): void {
@@ -12168,23 +12223,25 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   moveSelectedVehicle(toward: VehicleEnd, eventTimeMs: number): void {
-    const vehicle = this.selection.vehicle;
-    if (!vehicle || this.state.readOnly || this.gesture) return;
-    const { train: handle, member } = vehicle;
-    const ref = this.consistRefs.get(handle);
-    const members = consistMembers(handle.pose);
-    const other = toward === "front" ? member - 1 : member + 1;
-    if (!ref || other < 0 || other >= members.length) return;
-    const pose = consistOf(membersSwapped(members, member, other), handle.pose.anchor);
-    const edit = this.rearrange(
-      "move",
-      [{ consist: ref, to: pose }],
-      handle,
-      REORDER_REFUSED,
-      eventTimeMs,
-    );
-    const moved = edit?.consists[0]?.added;
-    if (moved) this.select([{ kind: "vehicle", train: moved, member: other }]);
+    this.settleEdit(() => {
+      const vehicle = this.selection.vehicle;
+      if (!vehicle || this.state.readOnly || this.gesture) return;
+      const { train: handle, member } = vehicle;
+      const ref = this.consistRefs.get(handle);
+      const members = consistMembers(handle.pose);
+      const other = toward === "front" ? member - 1 : member + 1;
+      if (!ref || other < 0 || other >= members.length) return;
+      const pose = consistOf(membersSwapped(members, member, other), handle.pose.anchor);
+      const edit = this.rearrange(
+        "move",
+        [{ consist: ref, to: pose }],
+        handle,
+        REORDER_REFUSED,
+        eventTimeMs,
+      );
+      const moved = edit?.consists[0]?.added;
+      if (moved) this.select([{ kind: "vehicle", train: moved, member: other }]);
+    });
   }
 
   private takeOutVehicle(handle: ConsistHandle, member: number, eventTimeMs: number): void {
@@ -12199,19 +12256,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   uncoupleSelectedVehicle(side: VehicleEnd, eventTimeMs: number): void {
-    const vehicle = this.selection.vehicle;
-    if (!vehicle || this.state.readOnly || this.gesture) return;
-    const { train: handle, member } = vehicle;
-    const count = consistMembers(handle.pose).length;
-    const joint = side === "front" ? member : member + 1;
-    if (joint <= 0 || joint >= count) return;
-    const parts = [
-      { from: 0, to: joint },
-      { from: joint, to: count },
-    ];
-    const edit = this.splitTrain(handle, parts, "move", "joint", UNCOUPLE_REFUSED, eventTimeMs);
-    const own = edit?.consists[side === "front" ? 1 : 0]?.added;
-    if (own) this.select([{ kind: "train", train: own }]);
+    this.settleEdit(() => {
+      const vehicle = this.selection.vehicle;
+      if (!vehicle || this.state.readOnly || this.gesture) return;
+      const { train: handle, member } = vehicle;
+      const count = consistMembers(handle.pose).length;
+      const joint = side === "front" ? member : member + 1;
+      if (joint <= 0 || joint >= count) return;
+      const parts = [
+        { from: 0, to: joint },
+        { from: joint, to: count },
+      ];
+      const edit = this.splitTrain(handle, parts, "move", "joint", UNCOUPLE_REFUSED, eventTimeMs);
+      const own = edit?.consists[side === "front" ? 1 : 0]?.added;
+      if (own) this.select([{ kind: "train", train: own }]);
+    });
   }
 
   private splitTrain(
@@ -12333,73 +12392,81 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   turnSelectedModelTo(rot: number, eventTimeMs: number): void {
-    const [only, second] = this.selection.members;
-    const pivot = this.selection.turnPivot(this.views);
-    if (only?.kind !== "model" || second || !pivot || this.state.readOnly || this.gesture) return;
-    const turns = quarterTurned(rot, -only.model.handle.rot);
-    if (turns !== 0) this.turnSelection(pivot, turns, eventTimeMs);
+    this.settleEdit(() => {
+      const [only, second] = this.selection.members;
+      const pivot = this.selection.turnPivot(this.views);
+      if (only?.kind !== "model" || second || !pivot || this.state.readOnly || this.gesture) return;
+      const turns = quarterTurned(rot, -only.model.handle.rot);
+      if (turns !== 0) this.turnSelection(pivot, turns, eventTimeMs);
+    });
   }
 
   removeTrain(index: number, eventTimeMs: number): void {
-    if (this.state.readOnly) return;
-    const handle = this.consists.consists()[index];
-    const ref = handle ? this.consistRefs.get(handle) : undefined;
-    if (!handle || !ref) return;
-    if (this.selection.trains.includes(handle)) this.select([]);
-    this.show(this.history.removeConsist(ref), eventTimeMs);
+    this.settleEdit(() => {
+      if (this.state.readOnly) return;
+      const handle = this.consists.consists()[index];
+      const ref = handle ? this.consistRefs.get(handle) : undefined;
+      if (!handle || !ref) return;
+      if (this.selection.trains.includes(handle)) this.select([]);
+      this.show(this.history.removeConsist(ref), eventTimeMs);
+    });
   }
 
   deleteSelection(eventTimeMs: number): void {
-    if (noteToolOf(this.state.mode) !== null) {
-      this.notes.deleteSelected();
-      return;
-    }
-    const measure = this.measure;
-    if (this.state.mode === "measure" && measure) {
-      if (measure.drafting) measure.cancel();
-      else measure.removeLast();
-      this.showGuides();
-      return;
-    }
-    if (this.state.mode === "table") {
-      this.tables?.removeHovered();
-      this.showGuides();
-      return;
-    }
-    if (this.state.readOnly || this.gesture) return;
-    if (this.selection.child) {
-      void this.pieceOut("delete", eventTimeMs);
-      return;
-    }
-    const vehicle = this.selection.vehicle;
-    if (vehicle) {
-      this.takeOutVehicle(vehicle.train, vehicle.member, eventTimeMs);
-      return;
-    }
-    const chosen = this.selection.members;
-    if (chosen.length === 0) return;
-    const edit = this.groupEdit(chosen, "delete");
-    if (edit.block) {
-      this.refuse(edit.block, `${DELETE_REFUSED} ${edit.block.reason}`, DELETE);
-      return;
-    }
-    const requests = edit.models.map(({ model }) => {
-      if (!model) throw new Error("a deleted selection holds a model that isn't placed");
-      return { placement: model.placement, to: null };
+    this.settleEdit(() => {
+      if (noteToolOf(this.state.mode) !== null) {
+        this.notes.deleteSelected();
+        return;
+      }
+      const measure = this.measure;
+      if (this.state.mode === "measure" && measure) {
+        if (measure.drafting) measure.cancel();
+        else measure.removeLast();
+        this.showGuides();
+        return;
+      }
+      if (this.state.mode === "table") {
+        this.tables?.removeHovered();
+        this.showGuides();
+        return;
+      }
+      if (this.state.readOnly || this.gesture) return;
+      if (this.selection.child) {
+        void this.pieceOut("delete", eventTimeMs);
+        return;
+      }
+      const vehicle = this.selection.vehicle;
+      if (vehicle) {
+        this.takeOutVehicle(vehicle.train, vehicle.member, eventTimeMs);
+        return;
+      }
+      const chosen = this.selection.members;
+      if (chosen.length === 0) return;
+      const edit = this.groupEdit(chosen, "delete");
+      if (edit.block) {
+        this.refuse(edit.block, `${DELETE_REFUSED} ${edit.block.reason}`, DELETE);
+        return;
+      }
+      const requests = edit.models.map(({ model }) => {
+        if (!model) throw new Error("a deleted selection holds a model that isn't placed");
+        return { placement: model.placement, to: null };
+      });
+      const consists = edit.trains.map((train) => ({ consist: train.ref, to: null }));
+      const change = this.trackChange(edit.pieces, null);
+      this.show(
+        this.history.commit("remove", requests, change, null, null, null, consists),
+        eventTimeMs,
+      );
+      this.select([]);
     });
-    const consists = edit.trains.map((train) => ({ consist: train.ref, to: null }));
-    const change = this.trackChange(edit.pieces, null);
-    this.show(
-      this.history.commit("remove", requests, change, null, null, null, consists),
-      eventTimeMs,
-    );
-    this.select([]);
   }
 
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void {
-    const pivot = this.selection.turnPivot(this.views);
-    if (!pivot || this.state.readOnly || this.gesture) return;
-    this.withSelectionPinned(() => this.movePinnedSelection(pivot, dx, dz, eventTimeMs));
+    this.settleEdit(() => {
+      const pivot = this.selection.turnPivot(this.views);
+      if (!pivot || this.state.readOnly || this.gesture) return;
+      this.withSelectionPinned(() => this.movePinnedSelection(pivot, dx, dz, eventTimeMs));
+    });
   }
 
   private movePinnedSelection(
@@ -12478,36 +12545,40 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   placeMoreLikeSelection(eventTimeMs: number): void {
-    const { selection, readOnly } = this.state;
-    if (!selection || readOnly) return;
-    const { primary, members } = selection;
-    if (members.some((member) => member.item !== primary.item)) {
-      this.update({ selectionRefusal: MIXED_PLACE_MORE_REFUSED });
-      reportRefused(this.outcomes, PLACE_MORE, {
-        code: REASON.mixedSelection,
-        subjects: members.map((member, index) => ({
-          kind: SUBJECT.selection,
-          id: String(index),
-          name: member.label,
-        })),
-      });
-      return;
-    }
-    this.chooseItem(primary.item);
-    if (primary.kind === "track") return;
-    const turns = shortestTurns(this.state.ghostRot, primary.kind === "model" ? primary.rot : 0);
-    const direction: TurnDirection = turns < 0 ? -1 : 1;
-    for (let press = 0; press < Math.abs(turns); press++) this.rotate(eventTimeMs, direction);
+    this.settleEdit(() => {
+      const { selection, readOnly } = this.state;
+      if (!selection || readOnly) return;
+      const { primary, members } = selection;
+      if (members.some((member) => member.item !== primary.item)) {
+        this.update({ selectionRefusal: MIXED_PLACE_MORE_REFUSED });
+        reportRefused(this.outcomes, PLACE_MORE, {
+          code: REASON.mixedSelection,
+          subjects: members.map((member, index) => ({
+            kind: SUBJECT.selection,
+            id: String(index),
+            name: member.label,
+          })),
+        });
+        return;
+      }
+      this.chooseItem(primary.item);
+      if (primary.kind === "track") return;
+      const turns = shortestTurns(this.state.ghostRot, primary.kind === "model" ? primary.rot : 0);
+      const direction: TurnDirection = turns < 0 ? -1 : 1;
+      for (let press = 0; press < Math.abs(turns); press++) this.rotate(eventTimeMs, direction);
+    });
   }
 
   pasteClipboard(): void {
-    const copied = this.copied;
-    if (!copied) return;
-    if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdCopied(copied, null));
-      return;
-    }
-    this.holdCopied(copied, null);
+    this.settleEdit(() => {
+      const copied = this.copied;
+      if (!copied) return;
+      if (this.clickQueued()) {
+        this.afterQueuedClick.push(() => this.holdCopied(copied, null));
+        return;
+      }
+      this.holdCopied(copied, null);
+    });
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
@@ -12597,11 +12668,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   groupSelection(eventTimeMs: number): void {
-    this.regroupSelection("group", eventTimeMs);
+    this.settleEdit(() => {
+      this.regroupSelection("group", eventTimeMs);
+    });
   }
 
   ungroupSelection(eventTimeMs: number): void {
-    this.regroupSelection("ungroup", eventTimeMs);
+    this.settleEdit(() => {
+      this.regroupSelection("ungroup", eventTimeMs);
+    });
   }
 
   private regroupSelection(action: RegroupAction, eventTimeMs: number): void {
@@ -12621,25 +12696,27 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   labelSelection(patch: SelectionLabelPatch, eventTimeMs: number): void {
-    if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
-    const labels = this.state.selection?.labels;
-    if (!labels) return;
-    const [groupId] = this.grouping.summary(this.selection.members).groupIds;
-    if (labels.target === "group" && groupId !== undefined) {
-      this.relabelGroup(groupId, patch, eventTimeMs);
-      return;
-    }
-    const requests = this.selection.models.flatMap((model) => {
-      const before = labelsOf(model.handle);
-      const after = patchedLabels(before, patch);
-      return before.name === after.name && before.owner === after.owner
-        ? []
-        : [{ placement: model.placement, labels: after }];
+    this.settleEdit(() => {
+      if (this.state.readOnly || this.gesture || this.state.mode !== "select") return;
+      const labels = this.state.selection?.labels;
+      if (!labels) return;
+      const [groupId] = this.grouping.summary(this.selection.members).groupIds;
+      if (labels.target === "group" && groupId !== undefined) {
+        this.relabelGroup(groupId, patch, eventTimeMs);
+        return;
+      }
+      const requests = this.selection.models.flatMap((model) => {
+        const before = labelsOf(model.handle);
+        const after = patchedLabels(before, patch);
+        return before.name === after.name && before.owner === after.owner
+          ? []
+          : [{ placement: model.placement, labels: after }];
+      });
+      if (requests.length === 0) return;
+      const pivot = this.selection.rememberedPivot;
+      const { added } = this.show(this.history.relabel(requests), eventTimeMs);
+      this.select(restoredMembers(added, NO_TRACK_CHANGE), pivot);
     });
-    if (requests.length === 0) return;
-    const pivot = this.selection.rememberedPivot;
-    const { added } = this.show(this.history.relabel(requests), eventTimeMs);
-    this.select(restoredMembers(added, NO_TRACK_CHANGE), pivot);
   }
 
   private relabelGroup(id: number, patch: SelectionLabelPatch, eventTimeMs: number): void {
@@ -12851,27 +12928,29 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    const gesture = this.gesture;
-    if (!gesture || gesture.kind === "paste") return;
-    if (gesture.kind === "box") {
-      const inside = this.membersInBox(gesture, ndcX, ndcY);
+    this.settleEdit(() => {
+      const gesture = this.gesture;
+      if (!gesture || gesture.kind === "paste") return;
+      if (gesture.kind === "box") {
+        const inside = this.membersInBox(gesture, ndcX, ndcY);
+        this.endGesture();
+        this.select(this.boxSelection(gesture, inside));
+        this.reportLeftOut(this.lockedInBox, inside);
+        return;
+      }
+      if (gesture.kind === "train") {
+        this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
+        return;
+      }
+      const aimed = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
+      const placement = this.settledGroup(gesture, aimed);
       this.endGesture();
-      this.select(this.boxSelection(gesture, inside));
-      this.reportLeftOut(this.lockedInBox, inside);
-      return;
-    }
-    if (gesture.kind === "train") {
-      this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
-      return;
-    }
-    const aimed = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
-    const placement = this.settledGroup(gesture, aimed);
-    this.endGesture();
-    if (!placement || this.state.readOnly || !this.moves(gesture, placement)) return;
-    const pivot = this.selection.turnPivot(this.views);
-    const { dx, dz } = this.heldShift(gesture, placement, this.cursorShift(gesture));
-    const moved = pivot && { x: pivot.x + dx, z: pivot.z + dz };
-    this.commitGroup("move", gesture, placement, eventTimeMs, moveRefused(gesture), moved);
+      if (!placement || this.state.readOnly || !this.moves(gesture, placement)) return;
+      const pivot = this.selection.turnPivot(this.views);
+      const { dx, dz } = this.heldShift(gesture, placement, this.cursorShift(gesture));
+      const moved = pivot && { x: pivot.x + dx, z: pivot.z + dz };
+      this.commitGroup("move", gesture, placement, eventTimeMs, moveRefused(gesture), moved);
+    });
   }
 
   cancelGesture(): void {
@@ -14862,16 +14941,23 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
-    const next = this.history.nextUndo();
-    const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
-    if (this.historyStepBlocked(UNDO, next, empty)) return;
-    this.replay(this.history.undo(), eventTimeMs, "undo");
+    this.settleEdit(() => {
+      const next = this.history.nextUndo();
+      const empty = emptyUndoReason({
+        redoDepth: this.history.redoDepth,
+        began: this.historyBegan,
+      });
+      if (this.historyStepBlocked(UNDO, next, empty)) return;
+      this.replay(this.history.undo(), eventTimeMs, "undo");
+    });
   }
 
   redo(eventTimeMs: number): void {
-    const next = this.history.nextRedo();
-    if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
-    this.replay(this.history.redo(), eventTimeMs, "redo");
+    this.settleEdit(() => {
+      const next = this.history.nextRedo();
+      if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
+      this.replay(this.history.redo(), eventTimeMs, "redo");
+    });
   }
 
   private historyStepBlocked(

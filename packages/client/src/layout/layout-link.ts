@@ -826,6 +826,10 @@ export class LayoutLink {
     if (!this.laidIds.includes(piece)) this.laidIds.push(piece);
   };
 
+  get waiting(): boolean {
+    return this.owedReplies > 0;
+  }
+
   idle(): Promise<void> {
     return new Promise((resolve) => {
       const check = (): void => {
