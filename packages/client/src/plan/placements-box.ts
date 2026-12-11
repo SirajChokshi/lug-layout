@@ -1,5 +1,6 @@
 import { NO_ROW } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
+import { BOX_FLOATS } from "../camera/projected-fit.ts";
 import type { PlanPlacementsView } from "./plan-service.ts";
 
 export function placementsBox(view: PlanPlacementsView): WorldBox | null {
@@ -20,4 +21,20 @@ export function placementsBox(view: PlanPlacementsView): WorldBox | null {
     maxZ = Math.max(maxZ, view.maxZ(row));
   }
   return { minX, minY, minZ, maxX, maxY, maxZ };
+}
+
+export function placementBoxes(view: PlanPlacementsView): Float64Array {
+  let count = 0;
+  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) count++;
+  const boxes = new Float64Array(count * BOX_FLOATS);
+  let at = 0;
+  for (let row = view.first(); row !== NO_ROW; row = view.next(row)) {
+    boxes[at++] = view.minX(row);
+    boxes[at++] = view.minY(row);
+    boxes[at++] = view.minZ(row);
+    boxes[at++] = view.maxX(row);
+    boxes[at++] = view.maxY(row);
+    boxes[at++] = view.maxZ(row);
+  }
+  return boxes;
 }

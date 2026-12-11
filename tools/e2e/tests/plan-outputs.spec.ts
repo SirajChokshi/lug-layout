@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import { readZip } from "@brr/storage/zip";
 
 const MODULE_FILE = "my-track-module.ldr";
 const USER_MODULE = [
@@ -67,9 +68,17 @@ async function mainSheetTexts(page: Page): Promise<ReadonlyArray<string>> {
     page.waitForEvent("download"),
     sheets.getByRole("button", { name: "Download sheet" }).click(),
   ]);
-  const bytes = await readFile(await file.path(), "utf8");
+  const bytes = await readFile(await file.path());
   await writeFile(test.info().outputPath(file.suggestedFilename()), bytes);
-  return [...bytes.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? "");
+  const zip = file.suggestedFilename().endsWith(".zip") ? await readZip(bytes) : null;
+  if (zip !== null && !zip.ok) throw new Error(`${file.suggestedFilename()} is not a readable zip`);
+  const pages =
+    zip === null
+      ? [new TextDecoder().decode(bytes)]
+      : [...zip.value.values()].map((entry) => new TextDecoder().decode(entry));
+  return pages.flatMap((svg) =>
+    [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map(([, text]) => text ?? ""),
+  );
 }
 
 function counted(count: number, one: string, many: string): string {
@@ -129,7 +138,7 @@ test("in a hall of two plans, the parts list always shows the plan it names: swi
   ]);
 });
 
-test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks its key lists as not made yet", async ({
+test("the hall's Main plan sheet states, in one title line, the errors and warnings the plan panel shows and the checks it lists as not made yet", async ({
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
@@ -138,7 +147,9 @@ test("the hall's Main plan sheet states, in one title line, the errors and warni
   const errors = Number(await tally.getAttribute("data-plan-errors"));
   const shown = (await tally.textContent()) ?? "";
   const texts = await mainSheetTexts(page);
-  const notMadeYet = texts.filter((text) => text.startsWith("· ")).length;
+  const notMadeYet = texts
+    .slice(texts.indexOf("Not checked yet"))
+    .filter((text) => text.startsWith("· ")).length;
   expect([errors > 0, notMadeYet > 0]).toEqual([true, true]);
   expect(texts).toContain(`${shown} · ${counted(notMadeYet, "check", "checks")} not made yet`);
 });
@@ -255,5 +266,5 @@ test("every Print sheets layer checkbox has a target at least 24 px square: its 
     layers: sides.length,
     tooSmall: sides.filter((side) => side < MIN_TARGET_PX).length,
     toggledFromTheCorner: (await room.isChecked()) !== wasChecked,
-  }).toEqual({ layers: 11, tooSmall: 0, toggledFromTheCorner: true });
+  }).toEqual({ layers: 12, tooSmall: 0, toggledFromTheCorner: true });
 });

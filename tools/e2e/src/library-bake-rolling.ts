@@ -4,7 +4,7 @@ import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as v from "valibot";
 
-export const LIBRARY_BAKE_INDEX_FILE = "library-bake.json";
+const LIBRARY_BAKE_INDEX_FILE = "library-bake.json";
 const GLB_PREFIX_BYTES = 20;
 const GLB_JSON_LENGTH_OFFSET = 12;
 

@@ -1,12 +1,28 @@
-import { TrackGraph, TrackLayout } from "@brr/domain";
+import {
+  LAYOUT_IMPORTS,
+  LayoutKernel,
+  TrackGraph,
+  TrackLayout,
+  layoutExportsFrom,
+} from "@brr/domain";
 import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/math";
 import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { SimLoad, SimReply, SimRequest } from "@brr/sim";
 import { Container } from "inversify";
 import { afterEach, expect, it } from "vitest";
 import type { ISimClock } from "./sim-worker-host.ts";
 import { simWorkerModule } from "./sim-worker.module.ts";
 import { SIM_CLOCK, SIM_WORKER_HOST } from "./tokens.ts";
+
+const kernel = new LayoutKernel(
+  layoutExportsFrom(
+    new WebAssembly.Instance(
+      new WebAssembly.Module(await engineModuleBytes("layout")),
+      LAYOUT_IMPORTS,
+    ).exports,
+  ),
+);
 
 const STRAIGHT_STUDS = 16n;
 const PIECES = 6;
@@ -44,7 +60,7 @@ function straightLine(): SimLoad {
   const layout = new TrackLayout([{ connectors: [entry, exit], routes: [{ from: 0, to: 1 }] }]);
   let last = layout.place(0, POSE16_IDENTITY, 0);
   for (let i = 1; i < PIECES; i++) last = layout.attach(0, 0, { placement: last, connector: 1 });
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
   const straight = { kind: "straight", lengthLdu: Number(STRAIGHT_STUDS) * STUD_LDU } as const;
   return {
     graph: {

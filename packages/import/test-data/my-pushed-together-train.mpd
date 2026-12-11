@@ -1,0 +1,46 @@
+0 FILE my-pushed-together-train.ldr
+0 My pushed-together train
+0 Name: my-pushed-together-train.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-coach.ldr
+1 16 -620 0 0 1 0 0 0 1 0 0 0 1 my-coach.ldr
+0 NOFILE
+
+0 FILE my-coach.ldr
+0 My coach, on bogies that carry buffer beams
+0 Name: my-coach.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 7 0 -86 0 1 0 0 0 1 0 0 0 1 4093c.dat
+1 0 -230 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat
+1 0 -230 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat
+1 0 -150 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat
+1 0 -150 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat
+1 0 -240 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat
+1 0 -180 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat
+1 0 180 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat
+1 0 230 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat
+1 0 150 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat
+1 0 240 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat
+1 0 150 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat
+1 0 230 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat
+1 0 -270 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat
+1 0 -303 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat
+1 0 -303 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat
+1 0 270 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat
+1 0 304 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat
+1 0 304 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat
+1 4 -180 -110 -50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 -60 -110 -50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 60 -110 -50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 180 -110 -50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 -180 -110 50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 -60 -110 50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 60 -110 50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 180 -110 50 1 0 0 0 1 0 0 0 1 3009.dat
+1 4 -250 -110 0 0 0 1 0 1 0 -1 0 0 3009.dat
+1 4 250 -110 0 0 0 1 0 1 0 -1 0 0 3009.dat
+0 NOFILE

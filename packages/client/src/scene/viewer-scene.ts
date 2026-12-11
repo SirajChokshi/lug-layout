@@ -3,57 +3,14 @@ import {
   DIRECT_COLOR_ALPHA,
   UNCOLOURED_EDGE_SRGB,
   isDirectColor,
-  type ModelFarMesh,
-  type PartAsset,
   type PartBundle,
-  type StudPrimitiveAsset,
 } from "@brr/catalog";
 import type { ThumbnailColor } from "@brr/catalog/thumbnail";
-import type { BundleLod, ModelSection } from "@brr/schema/bundle";
-import {
-  COLOR_CHANNELS,
-  finishIndexOf,
-  type ChunkInstances,
-  type ISceneBackend,
-  type LdrawColor,
-  type PaletteColors,
-  type PartPalette,
-} from "@brr/render";
+import type { ColorFinish, ColorMaterial, ModelSection } from "@brr/schema/bundle";
+import { COLOR_CHANNELS, finishIndexOf, type LdrawColor, type PaletteColors } from "@brr/render";
 
 const HEX_RADIX = 16;
 const SRGB_HEX_DIGITS = 6;
-
-export interface SceneSummary {
-  readonly bundleVersion: string;
-  readonly parts: number;
-  readonly modules: number;
-  readonly studInstances: number;
-  readonly visibleStudInstances: number;
-  readonly bodyTriangles: number;
-  readonly studTriangles: number;
-  readonly creditedFiles: number;
-  readonly model: ModelCredit | null;
-  readonly track: TrackSummary | null;
-  readonly farModel: FarModelSummary | null;
-}
-
-export interface FarModelSummary {
-  readonly voxels: number;
-  readonly triangles: number;
-}
-
-export interface TrackSummary {
-  readonly plan: string;
-  readonly placements: number;
-  readonly ends: number;
-  readonly joins: number;
-  readonly openEnds: number;
-  readonly coincidentNotJoined: number;
-  readonly switches: number;
-  readonly directedEdges: number;
-  readonly reachableFromFirstEdge: number;
-  readonly unverifiedPlacements: number;
-}
 
 export interface ModelCredit {
   readonly name: string;
@@ -61,29 +18,46 @@ export interface ModelCredit {
   readonly sections: ReadonlyArray<ModelSection>;
 }
 
-interface InstanceList {
-  readonly count: number;
-  readonly partIndex: Uint16Array;
-}
-
-interface StudList {
-  readonly count: number;
-  readonly primitiveIndex: Uint8Array;
-}
-
-export interface IViewerScene {
-  readonly backend: ISceneBackend;
-  load(lod: BundleLod): Promise<SceneSummary>;
-  setCamera(t: number): void;
-  onFrame?(): void;
-}
-
 export type ColorSource = Pick<PartBundle, "colors" | "parts">;
+
+export interface DefinedColor {
+  readonly name: string;
+  readonly srgb: number;
+  readonly alpha: number;
+  readonly edgeSrgb: number;
+  readonly finish?: ColorFinish;
+  readonly luminance?: number;
+  readonly material?: ColorMaterial;
+}
+
+const FIRST_DEFINED_COLOR = 0x9000000;
+
+function sameDefinition(a: DefinedColor, b: DefinedColor): boolean {
+  return (
+    a.name === b.name &&
+    a.srgb === b.srgb &&
+    a.alpha === b.alpha &&
+    a.edgeSrgb === b.edgeSrgb &&
+    a.finish === b.finish &&
+    a.luminance === b.luminance &&
+    JSON.stringify(a.material) === JSON.stringify(b.material)
+  );
+}
 
 export class ColorTable {
   private readonly codes: number[] = [];
+  private readonly defined = new Map<number, DefinedColor>();
 
   constructor(private readonly bundle: ColorSource) {}
+
+  defineColor(color: DefinedColor): number {
+    for (const [code, held] of this.defined) {
+      if (sameDefinition(held, color)) return code;
+    }
+    const code = FIRST_DEFINED_COLOR + this.defined.size;
+    this.defined.set(code, color);
+    return code;
+  }
 
   get size(): number {
     return this.codes.length;
@@ -92,7 +66,11 @@ export class ColorTable {
   indexOfCode(code: number): number {
     const existing = this.codes.indexOf(code);
     if (existing >= 0) return existing;
-    if (!isDirectColor(code) && !this.bundle.colors.some((c) => c.code === code)) {
+    if (
+      !isDirectColor(code) &&
+      !this.defined.has(code) &&
+      !this.bundle.colors.some((c) => c.code === code)
+    ) {
       throw new Error(`LDraw colour ${code} is not in LDConfig`);
     }
     this.codes.push(code);
@@ -120,7 +98,7 @@ export class ColorTable {
   }
 
   toSrgb(): Uint8Array {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => writeSrgb(srgb, i, colorOf(lookup, code).srgb));
     return srgb;
@@ -134,13 +112,15 @@ export class ColorTable {
     const grainSrgb = new Uint8Array(count * COLOR_CHANNELS);
     const grainFraction = new Float32Array(count);
     this.codes.forEach((code, i) => {
-      const entry = isDirectColor(code) ? undefined : entries.get(code);
-      finish[i] = finishIndexOf(entry?.finish);
+      const entry = isDirectColor(code) ? undefined : (this.defined.get(code) ?? entries.get(code));
+      const material = entry?.material;
+      finish[i] = finishIndexOf(
+        entry?.finish ?? (material?.kind === "fabric" ? "fabric" : undefined),
+      );
       luminance[i] = entry?.luminance ?? 0;
-      const grain = entry?.material;
-      if (grain === undefined || grain.kind === "fabric") return;
-      writeSrgb(grainSrgb, i, srgbOf(grain.rgb));
-      grainFraction[i] = grain.fraction;
+      if (material === undefined || material.kind === "fabric") return;
+      writeSrgb(grainSrgb, i, srgbOf(material.rgb));
+      grainFraction[i] = material.fraction;
     });
     return {
       srgb: this.toSrgb(),
@@ -161,7 +141,9 @@ export class ColorTable {
     );
     const srgb = new Uint8Array(this.codes.length * COLOR_CHANNELS);
     this.codes.forEach((code, i) => {
-      const value = isDirectColor(code) ? UNCOLOURED_EDGE_SRGB : edges.get(code);
+      const value = isDirectColor(code)
+        ? UNCOLOURED_EDGE_SRGB
+        : (this.defined.get(code)?.edgeSrgb ?? edges.get(code));
       if (value === undefined) throw new Error(`LDraw colour ${code} is not in LDConfig`);
       writeSrgb(srgb, i, value);
     });
@@ -169,12 +151,25 @@ export class ColorTable {
   }
 
   toAlpha(): Uint8Array {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     return Uint8Array.from(this.codes, (code) => colorOf(lookup, code).alpha);
   }
 
+  ldrawColors(): ReadonlyMap<number, LdrawColor> {
+    return this.withDefined(ldrawColors(this.bundle));
+  }
+
+  withDefined(colors: ReadonlyMap<number, LdrawColor>): ReadonlyMap<number, LdrawColor> {
+    if (this.defined.size === 0) return colors;
+    const all = new Map(colors);
+    for (const [code, color] of this.defined) {
+      all.set(code, { srgb: color.srgb, alpha: color.alpha });
+    }
+    return all;
+  }
+
   thumbnailColors(codes: Iterable<number>): ReadonlyArray<ThumbnailColor> {
-    const lookup = ldrawColors(this.bundle);
+    const lookup = this.ldrawColors();
     return Array.from(codes, (code) => {
       const { srgb, alpha } = colorOf(lookup, code);
       return { code, rgb: `#${srgb.toString(HEX_RADIX).padStart(SRGB_HEX_DIGITS, "0")}`, alpha };
@@ -214,127 +209,4 @@ export function ldrawColors(bundle: ColorSource): ReadonlyMap<number, LdrawColor
     }
   }
   return colors;
-}
-
-function partPalette(
-  bundle: PartBundle,
-  far: PartBundle | undefined,
-  farModel: ModelFarMesh | undefined,
-  colors: ColorTable,
-): PartPalette {
-  return {
-    detailed: { parts: bundle.parts, studPrimitives: bundle.studPrimitives },
-    ...(far ? { far: { parts: far.parts, studPrimitives: far.studPrimitives } } : {}),
-    ...(farModel ? { farModels: [farModel.mesh] } : {}),
-    colors: colors.toPaletteColors(),
-    ldrawColors: ldrawColors(bundle),
-  };
-}
-
-interface SummarySource {
-  readonly bundleVersion: string;
-  readonly parts: ReadonlyArray<PartAsset>;
-  readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
-  readonly creditedFiles: number;
-}
-
-function summarize(
-  source: SummarySource,
-  chunks: ReadonlyArray<InstanceList>,
-  studs: ReadonlyArray<StudList>,
-  model: ModelCredit | null,
-  farModel: ModelFarMesh | undefined,
-): SceneSummary {
-  const instances = new Float64Array(source.parts.length);
-  for (const chunk of chunks) {
-    for (let i = 0; i < chunk.count; i++) {
-      const part = chunk.partIndex[i] ?? 0;
-      instances[part] = (instances[part] ?? 0) + 1;
-    }
-  }
-  let parts = 0;
-  let studInstances = 0;
-  let bodyTriangles = 0;
-  source.parts.forEach((part, p) => {
-    const count = instances[p] ?? 0;
-    let body = 0;
-    for (const group of part.mesh.groups) body += group.indices.length / 3;
-    parts += count;
-    studInstances += count * part.studPrimitiveIndex.length;
-    bodyTriangles += count * body;
-  });
-  const primitiveTriangles = source.studPrimitives.map(
-    (primitive) => primitive.mesh.indices.length / 3,
-  );
-  let visibleStudInstances = 0;
-  let studTriangles = 0;
-  for (const list of studs) {
-    visibleStudInstances += list.count;
-    for (let s = 0; s < list.count; s++) {
-      studTriangles += primitiveTriangles[list.primitiveIndex[s] ?? 0] ?? 0;
-    }
-  }
-  return {
-    bundleVersion: source.bundleVersion,
-    parts,
-    modules: chunks.length,
-    studInstances,
-    visibleStudInstances,
-    bodyTriangles,
-    studTriangles,
-    creditedFiles: source.creditedFiles,
-    model,
-    track: null,
-    farModel: farModel
-      ? {
-          voxels: farModel.voxels.cellIndex.length,
-          triangles: farModel.mesh.groups.reduce((sum, g) => sum + g.indices.length / 3, 0),
-        }
-      : null,
-  };
-}
-
-export interface KeyedChunk {
-  readonly key: number;
-  readonly instances: ChunkInstances;
-}
-
-export function showChunks(
-  backend: ISceneBackend,
-  bundle: PartBundle,
-  far: PartBundle | undefined,
-  colors: ColorTable,
-  chunks: ReadonlyArray<KeyedChunk>,
-  model: ModelCredit | null,
-  farModel?: ModelFarMesh,
-): SceneSummary {
-  backend.setPalette(partPalette(bundle, far, farModel, colors));
-  for (const chunk of chunks) backend.setChunk(chunk.key, chunk.instances);
-  return summarizeChunks(
-    {
-      bundleVersion: bundle.bundleVersion,
-      parts: bundle.parts,
-      studPrimitives: bundle.studPrimitives,
-      creditedFiles: bundle.credits.length,
-    },
-    chunks,
-    model,
-    farModel,
-  );
-}
-
-function summarizeChunks(
-  source: SummarySource,
-  chunks: ReadonlyArray<KeyedChunk>,
-  model: ModelCredit | null,
-  farModel?: ModelFarMesh,
-): SceneSummary {
-  const instances = chunks.map((chunk) => chunk.instances);
-  return summarize(
-    source,
-    instances,
-    instances.map((chunk) => chunk.studs),
-    model,
-    farModel,
-  );
 }

@@ -1,0 +1,59 @@
+{
+  "bundleVersion": "9e53846da30a87b2",
+  "consists": [
+    {
+      "color": 0,
+      "coupled": [
+        { "color": 0, "ref": "omr:10025-1_Baggage-Car", "reversed": false },
+        { "color": 0, "ref": "omr:10022-1_Dining-Car", "reversed": false }
+      ],
+      "offsetLdu": 201,
+      "ref": "omr:10020-1",
+      "reversed": false,
+      "route": 0,
+      "track": {
+        "heading": 8,
+        "on": "track",
+        "position": ["88", "0", "0", "0", "120", "0", "0", "0"],
+        "ref": "ldraw:74746",
+        "yPlates": 0
+      }
+    },
+    {
+      "color": 0,
+      "coupled": [{ "color": 0, "ref": "omr:10014-1", "reversed": false }],
+      "offsetLdu": 233,
+      "ref": "omr:10133-1",
+      "reversed": false,
+      "route": 0,
+      "track": {
+        "heading": 8,
+        "on": "track",
+        "position": ["104", "0", "0", "0", "136", "0", "0", "0"],
+        "ref": "ldraw:74746",
+        "yPlates": 0
+      }
+    }
+  ],
+  "credits": "CREDITS.txt",
+  "disclaimer": "LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this site.",
+  "format": "brr.world",
+  "layers": [
+    { "id": 0, "kind": "parts", "locked": false, "name": "Parts", "opacity": 100, "visible": true }
+  ],
+  "name": "Station Street",
+  "noteShards": [],
+  "notes": 0,
+  "placements": 104,
+  "schemaVersion": 2,
+  "shards": [
+    { "placements": 1, "superChunk": [-1, -1], "track": 0 },
+    { "placements": 4, "superChunk": [-1, 0], "track": 0 },
+    { "placements": 0, "superChunk": [0, -1], "track": 14 },
+    { "placements": 89, "superChunk": [0, 0], "track": 31 },
+    { "placements": 1, "superChunk": [1, -1], "track": 0 },
+    { "placements": 9, "superChunk": [1, 0], "track": 4 }
+  ],
+  "track": 49,
+  "view": { "distance": 2600, "pitch": 0.5, "targetX": 0, "targetY": 0, "targetZ": 0, "yaw": 2.09 }
+}
