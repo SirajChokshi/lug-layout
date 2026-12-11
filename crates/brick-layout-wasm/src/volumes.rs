@@ -9,8 +9,7 @@ use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, Stu
 use brick_layout::stud_lattice::MateClasses;
 use brick_layout::technic_fit::{Feature, TechnicError, TechnicKind, TechnicSet};
 use brick_layout::volume::{
-    CellParts, Ignore, LocalVolumes, OverlapHit, PartVisit, PosedCells, VolumeError, VolumePose,
-    NO_OVERLAP,
+    CellParts, Ignore, LocalVolumes, OverlapHit, PosedCells, VolumeError, VolumePose, NO_OVERLAP,
 };
 use brick_layout::Axis;
 
@@ -886,81 +885,5 @@ impl State {
             }
         }
         NO_OVERLAP
-    }
-
-    pub fn volumes_overlapping_parts(
-        &mut self,
-        handle: u32,
-        held: Option<Held>,
-        cell: [i32; 2],
-        held_cell: i32,
-    ) -> i32 {
-        let Some(held) = held else {
-            return BAD_POSE;
-        };
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let (volumes, posed, _) = match world.split_held(held.key, held.pose) {
-            Ok(split) => split,
-            Err(error) => return report(&mut self.out, error),
-        };
-        if held_cell < 0 || held_cell as usize >= posed.count() {
-            return BAD_STAGING;
-        }
-        let out = &mut self.out;
-        out.clear();
-        let mut row_at = 0;
-        volumes
-            .index
-            .overlapping_parts(cell[0], cell[1], posed, held_cell as usize, |visit| {
-                write_part_visit(out, &mut row_at, visit)
-            });
-        out.len() as i32
-    }
-
-    pub fn volumes_placed_parts(&mut self, handle: u32, cell: [i32; 2]) -> i32 {
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get(handle as usize)
-            .and_then(Option::as_ref)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let out = &mut self.out;
-        out.clear();
-        let mut row_at = 0;
-        world
-            .volumes
-            .index
-            .placed_parts_at(cell[0], cell[1], |visit| {
-                write_part_visit(out, &mut row_at, visit)
-            });
-        out.len() as i32
-    }
-}
-
-fn write_part_visit(out: &mut Vec<u32>, row_at: &mut usize, visit: PartVisit) {
-    match visit {
-        PartVisit::Row(owner) => {
-            out.push(owner as u32);
-            *row_at = out.len();
-            out.push(0);
-        }
-        PartVisit::Pair(held_instance, placed_instance) => {
-            out[*row_at] += 1;
-            out.push(held_instance as u32);
-            out.push(placed_instance as u32);
-        }
-        PartVisit::Part(placed_instance) => {
-            out[*row_at] += 1;
-            out.push(placed_instance as u32);
-        }
     }
 }

@@ -294,6 +294,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import { InThreadSim } from "../sim/in-thread-sim.test-support.ts";
 import {
+  LAYOUT_IMPORTS,
   LAYOUT_PROTOCOL,
   LayoutKernel,
   TRACK_SEGMENT,
@@ -36220,7 +36221,7 @@ it("takes the trains' swept envelope off the plan the moment the track under it 
 it("frees the guideway and says the trains weren't checked when the layout module refuses to build their envelope", async () => {
   const instance = await WebAssembly.instantiate(
     await WebAssembly.compile(await engineModuleBytes("layout")),
-    {},
+    LAYOUT_IMPORTS,
   );
   const real = layoutExportsOf(instance);
   const live = new Set<number>();

@@ -10,13 +10,13 @@ use brick_layout::solid_contact::{
     Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
 };
 use brick_layout::{
-    Candidate, Connector, ConnectorKind, Held, HeldPart, HoldError, LatticeId, LatticePose, Layout,
+    Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacementId, PluginLoadError, Pose, Probes,
     Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 22;
+pub const PROTOCOL: u32 = 23;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -47,7 +47,6 @@ pub const CANDIDATE_WORDS: usize = 7 + COEFFICIENTS;
 const PROPOSAL_HEADER_WORDS: usize = 2;
 const COMPLETION_WORDS: usize = 18;
 const UNMET_WORDS: usize = 4;
-const POSE_WORDS: usize = 4;
 
 pub struct State {
     pub(crate) layout: Option<Layout>,
@@ -73,8 +72,7 @@ pub struct State {
     pub(crate) probes: Probes,
     pub(crate) checker: brick_layout::check::Checker,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
-    poses: Vec<LatticePose>,
-    counts: Vec<u32>,
+    pub(crate) walkers: crate::walk::Walkers,
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
     solids: Option<SolidTable>,
@@ -215,8 +213,7 @@ impl State {
             probes: Probes::default(),
             checker: brick_layout::check::Checker::default(),
             check_mates: Vec::new(),
-            poses: Vec::new(),
-            counts: Vec::new(),
+            walkers: crate::walk::Walkers::default(),
             connectors: Vec::new(),
             candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
             solids: None,
@@ -473,51 +470,6 @@ impl State {
             .count_held(plugins, held, near, &mut self.proposals, &mut self.probes)
         {
             Ok(count) => i32::try_from(count).unwrap_or(i32::MAX),
-            Err(error) => Self::world_refusal(error),
-        }
-    }
-
-    pub fn count_held_poses(
-        &mut self,
-        placement: u32,
-        part: PartKey,
-        poses: usize,
-        near: Region,
-    ) -> i32 {
-        let Some(plugins) = self.layout.as_ref().map(Layout::plugins) else {
-            return REGISTRY_BROKEN;
-        };
-        let Some(staged) = poses
-            .checked_mul(POSE_WORDS)
-            .and_then(|end| self.words.get(..end))
-        else {
-            return BAD_POSE;
-        };
-        self.poses.clear();
-        for &[x, z, y_plates, turn] in staged.as_chunks::<POSE_WORDS>().0 {
-            let Some(pose) = lattice_pose(x as i32, z as i32, y_plates as i32, turn) else {
-                return BAD_POSE;
-            };
-            self.poses.push(pose);
-        }
-        let held = HeldPart {
-            placement: PlacementId(placement),
-            part,
-        };
-        match self.world.count_held_poses(
-            plugins,
-            held,
-            &self.poses,
-            near,
-            &mut self.counts,
-            &mut self.proposals,
-            &mut self.probes,
-        ) {
-            Ok(()) => {
-                self.out.clear();
-                self.out.extend_from_slice(&self.counts);
-                i32::try_from(self.counts.len()).unwrap_or(i32::MAX)
-            }
             Err(error) => Self::world_refusal(error),
         }
     }
@@ -803,7 +755,7 @@ pub(crate) mod tests {
         NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
-    use brick_layout::units::{REACH_SIXTEENTHS, STUD_LDU};
+    use brick_layout::units::REACH_SIXTEENTHS;
     use brick_layout::{
         Axis, Bridge, Completion, ConnectorId, Gender, LayoutPlugin, Orientation, PluginRefusal,
         RecordFace, WorldView,
@@ -1075,18 +1027,6 @@ pub(crate) mod tests {
             ),
             REGISTRY_BROKEN
         );
-        assert_eq!(
-            state.count_held_poses(
-                1,
-                part_key(5, 0),
-                0,
-                Region {
-                    min: [0; 3],
-                    max: [0; 3]
-                }
-            ),
-            REGISTRY_BROKEN
-        );
     }
 
     struct EchoesHeld;
@@ -1202,27 +1142,6 @@ pub(crate) mod tests {
                 near
             ),
             1
-        );
-        let poses = [0, 0, 0, 0, 20, 0, 1, 2, 40, (-20i32) as u32, 3, 3];
-        state.words(poses.len());
-        state.words[..poses.len()].copy_from_slice(&poses);
-        assert_eq!(
-            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
-            3
-        );
-        assert_eq!(&state.out[..3], &[1, 1, 1]);
-        assert_eq!(
-            state.count_held_poses(9, part_key(7, 0), 3, near),
-            UNKNOWN_PART
-        );
-        assert_eq!(
-            state.count_held_poses(9, part_key(part.0, part.1), usize::MAX, near),
-            BAD_POSE
-        );
-        state.words[7] = 4;
-        assert_eq!(
-            state.count_held_poses(9, part_key(part.0, part.1), 3, near),
-            BAD_POSE
         );
     }
 
@@ -1925,7 +1844,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call_or_per_pose() {
+    fn counts_what_every_bridge_would_propose_once_without_allocating_per_call() {
         let mut registry: Registry<dyn LayoutPlugin> = Registry::new();
         registry.add(Box::new(Repeats("repeats"))).unwrap();
         registry.add(Box::new(Repeats("repeats-too"))).unwrap();
@@ -1939,26 +1858,17 @@ pub(crate) mod tests {
         let pose = lattice_pose(40, -20, 3, 1);
         let proposed = state.propose_held(9, part, pose, near);
         assert_eq!(proposed, 3 * REPEATED_JOINS as i32);
-        let stud = STUD_LDU.unsigned_abs();
-        let poses: Vec<u32> = (0..8u32).flat_map(|k| [stud * k, 0, k, k % 4]).collect();
-        staged(&mut state, &poses);
-        let batch = poses.len() / POSE_WORDS;
         assert_eq!(state.count_held(9, part, pose, near), proposed);
-        assert_eq!(state.count_held_poses(9, part, batch, near), batch as i32);
 
         let (answers, bytes) = bytes_allocated_by(|| {
             let mut answers = [i32::MAX, i32::MIN];
             for _ in 0..50 {
                 let one = state.count_held(9, part, pose, near);
-                let many = state.count_held_poses(9, part, batch, near);
-                answers = [answers[0].min(one.min(many)), answers[1].max(one.max(many))];
+                answers = [answers[0].min(one), answers[1].max(one)];
             }
             answers
         });
-        assert_eq!((answers, bytes), ([batch as i32, proposed], 0));
-        assert!(state.out[..batch]
-            .iter()
-            .all(|&count| count == proposed as u32));
+        assert_eq!((answers, bytes), ([proposed, proposed], 0));
     }
 
     #[cfg(feature = "track")]

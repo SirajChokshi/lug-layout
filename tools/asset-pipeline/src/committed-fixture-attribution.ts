@@ -5,6 +5,7 @@ import { renderExcuseCasesAttribution } from "./excuse-cases-attribution.ts";
 import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
 import { renderPlacementCheckAttribution } from "./placement-check-attribution.ts";
+import { renderPlacementWalkAttribution } from "./placement-walk-attribution.ts";
 import { renderRoadParityAttribution } from "./road-parity-attribution.ts";
 import { renderTrackParityAttribution } from "./track-parity-attribution.ts";
 import type { ThirdPartyTrackFile } from "./third-party/third-party-sources.ts";
@@ -32,6 +33,7 @@ export async function renderCommittedFixtureAttribution(
     await renderRoadParityAttribution(repoRoot),
     await renderPlacementCheckAttribution(repoRoot),
     await renderTrackParityAttribution(repoRoot),
+    await renderPlacementWalkAttribution(repoRoot),
     await renderBlueBrickAttribution(repoRoot),
   ];
 }

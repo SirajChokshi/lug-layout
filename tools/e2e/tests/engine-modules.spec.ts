@@ -4,9 +4,13 @@ import { EditorPage } from "./editor-page.ts";
 
 const LAYOUT_ASSET = /^\/assets\/brick-layout-[\w-]+\.wasm$/u;
 const APP_WASM_ASSET = /^\/assets\/[\w-]+-[\w-]+\.wasm$/u;
+const HOST_THAT_NEVER_PAUSES = { brr: { pause: () => 0 } };
 
 async function shippedProtocol(): Promise<number> {
-  const { instance } = await WebAssembly.instantiate(await engineModuleBytes("layout"));
+  const { instance } = await WebAssembly.instantiate(
+    await engineModuleBytes("layout"),
+    HOST_THAT_NEVER_PAUSES,
+  );
   const protocol = instance.exports["brr_layout_protocol"];
   if (typeof protocol !== "function") throw new Error("the layout module exports no protocol");
   return Number(protocol());

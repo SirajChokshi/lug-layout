@@ -4,19 +4,12 @@ import {
   type CellVolumes,
   type LatticePose,
   type LayoutKernel,
-  type OwnerFilter,
-  type PartOverlaps,
-  type PlacedPartVisitor,
   type SnapMating,
   type TechnicSet,
 } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { HeldCells, IBodyIndex, SearchBody, TableCellCovered } from "../connect/body-index.ts";
 
-const PART_ROW_OWNER = 0;
-const PART_ROW_COUNT = 1;
-const PART_ROW_HEADER = 2;
-const PART_PAIR_WORDS = 2;
 const NO_MOVING = -1;
 const BOX_INTS = 6;
 const FEATURE_WORDS = 6;
@@ -132,54 +125,6 @@ export class KernelBodyIndex implements IBodyIndex {
       from = next + 1;
     } while (next !== NO_OVERLAP);
     return false;
-  }
-
-  overlappingParts(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PartOverlaps,
-  ): void {
-    const words = this.kernel.volumesOverlappingParts(
-      this.world,
-      this.volumesKeyOf(held.local),
-      held.pose,
-      cellX,
-      cellZ,
-      heldCell,
-    );
-    const rows = this.kernel.rows(words);
-    let at = 0;
-    while (at < words) {
-      const owner = rows[at + PART_ROW_OWNER] ?? 0;
-      const first = at + PART_ROW_HEADER;
-      at = first + (rows[at + PART_ROW_COUNT] ?? 0) * PART_PAIR_WORDS;
-      if (ignore(owner, cellX, cellZ, heldCell)) continue;
-      for (let pair = first; pair < at; pair += PART_PAIR_WORDS) {
-        out.add(owner, rows[pair] ?? 0, rows[pair + 1] ?? 0);
-      }
-    }
-  }
-
-  placedPartsAt(
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PlacedPartVisitor,
-  ): void {
-    const words = this.kernel.volumesPlacedParts(this.world, cellX, cellZ);
-    const rows = this.kernel.rows(words);
-    let at = 0;
-    while (at < words) {
-      const owner = rows[at + PART_ROW_OWNER] ?? 0;
-      const first = at + PART_ROW_HEADER;
-      at = first + (rows[at + PART_ROW_COUNT] ?? 0);
-      if (ignore(owner, cellX, cellZ, heldCell)) continue;
-      for (let part = first; part < at; part++) out.part(owner, rows[part] ?? 0);
-    }
   }
 
   private itemOf(item: string): number {

@@ -18,10 +18,18 @@ import {
   type LatticePose,
   type LayoutKernel,
   type SnapShapes,
+  type SnapWindow,
   hasTechnicHole,
   type TechnicSet,
 } from "@brr/domain";
-import { PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
+import {
+  PLATE_SIXTEENTHS,
+  SIXTEENTHS_PER_LDU,
+  STUD_LDU,
+  rot90Cos,
+  rot90Sin,
+  type Rot90,
+} from "@brr/math";
 import type { BundleLod } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { inject, injectable } from "inversify";
@@ -40,7 +48,8 @@ const LDRAW_PART_PREFIX = "ldraw:";
 const VECTOR_INTS = 3;
 const SMALL_INTEGER_LIMIT = 2 ** 30;
 const HELD_PLACEMENT = SMALL_INTEGER_LIMIT - 1;
-const POSE_WORDS = 4;
+const TURNS = 4;
+const CORNERS = 8;
 const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -90,12 +99,11 @@ export interface IHoleWorld {
   release(): void;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
   heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null;
-  countPoses(
+  heldPinsAcross(
     model: FaceColumns,
-    poses: Int32Array,
-    count: number,
+    window: SnapWindow,
     moving: number | null,
-  ): Uint32Array | null;
+  ): KernelHeldPins | null;
 }
 
 export interface IHolePins extends IHoleWorld {
@@ -305,7 +313,6 @@ export class HolePins implements IHolePins {
   private readonly near = emptyRegion();
   private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
   private readonly pinsHeld = { placement: HELD_PLACEMENT, part: 0, near: this.near };
-  private counts = new Uint32Array(0);
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
@@ -396,34 +403,36 @@ export class HolePins implements IHolePins {
     return this.pinsHeld;
   }
 
-  countPoses(
+  heldPinsAcross(
     model: FaceColumns,
-    poses: Int32Array,
-    count: number,
+    window: SnapWindow,
     moving: number | null,
-  ): Uint32Array | null {
+  ): KernelHeldPins | null {
     const kernel = this.kernel;
     const box = this.boxOf(model);
-    if (!kernel || box === null || count === 0) return null;
+    if (!kernel || box === null) return null;
     const near = this.near;
     clearRegion(near);
-    for (let at = 0; at < count * POSE_WORDS; at += POSE_WORDS) {
-      widenAround(
-        near,
-        box,
-        poses[at] ?? 0,
-        poses[at + 1] ?? 0,
-        poses[at + 2] ?? 0,
-        poses[at + 3] ?? 0,
-      );
+    const reach = window.cells * STUD_LDU;
+    for (let turn = 0; turn < window.turns; turn++) {
+      const rot = (window.rot + turn) % TURNS;
+      for (let corner = 0; corner < CORNERS; corner++) {
+        widenAround(
+          near,
+          box,
+          window.x + (corner & 1 ? reach : -reach),
+          window.z + (corner & 2 ? reach : -reach),
+          window.yPlates + (corner & 4 ? window.plates : -window.plates),
+          rot,
+        );
+      }
     }
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
-    if (this.counts.length < count) this.counts = new Uint32Array(count);
-    const held = this.heldQuery(moving ?? HELD_PLACEMENT, part, ORIGIN_POSE);
-    const counts = kernel.countHeldPoses(held, poses, count, near, this.counts);
-    return counts === "unknown-part" ? null : counts;
+    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.part = part;
+    return this.pinsHeld;
   }
 
   private nearAround(box: LocalBox, pose: LatticePose): KernelRegion {

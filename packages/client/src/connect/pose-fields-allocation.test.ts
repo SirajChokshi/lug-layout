@@ -1,6 +1,5 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CandidatePoses, ModelConnectors, type LatticePose, type PlacementPose } from "@brr/domain";
-import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -23,10 +22,6 @@ const HALF_TURNED_FRAME: PlacementPose = {
   yPlates: 0,
   rot: 2,
 };
-const SEARCH_KEYS = Float64Array.of(517);
-const SEARCH_CELLS = 2;
-const SEARCH_PLATES = 1;
-const SEARCH_TURNS = 4;
 const JOIN_CELLS = 1;
 
 async function placementPathShapes(): Promise<{
@@ -56,26 +51,13 @@ async function placementPathShapes(): Promise<{
     plates: 0,
     turns: 1,
   };
-  const flight = search["flight"];
-  flight.copyWindow({
-    ...joinWindow,
-    cells: SEARCH_CELLS,
-    plates: SEARCH_PLATES,
-    turns: SEARCH_TURNS,
-    radiusLdu: SEARCH_CELLS * STUD_LDU,
-    firstTurn: 0,
-  });
-  const decoded = search["pose"];
-  search["decode"](flight, SEARCH_KEYS[0] ?? 0, decoded);
-  const region = search["proposing"];
-  region.copy(joinWindow);
   const candidates = new CandidatePoses();
   candidates.add(member.x, member.z, member.yPlates, member.rot);
   const candidate = solver["at"](candidates, 0);
 
   return {
     votesAt: (pose) => solver.votes(model, pose),
-    shapes: [decoded, member, joinWindow, region, candidate],
+    shapes: [member, joinWindow, candidate],
   };
 }
 

@@ -1,5 +1,5 @@
 use brick_layout::check::{
-    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate, Support,
+    CheckError, CheckOp, CheckQuery, CheckWorlds, Checked, Footing, HeldPins, PluginMate,
 };
 use brick_layout::{Layout, PlacementId, Region};
 
@@ -12,15 +12,11 @@ pub const BAD_CHECK_POSE: i32 = -153;
 pub const BAD_CHECK_STAGING: i32 = -154;
 pub const BAD_CHECK_OP: i32 = -155;
 pub const UNKNOWN_CHECK_CONNECTOR: i32 = -156;
-pub const CHECK_ANSWER_WORDS: i32 = 16;
+pub const CHECK_ANSWER_WORDS: i32 = 14;
 
 const CURSOR: u32 = 0;
-const CURSOR_WITH_SUPPORT: u32 = 1;
-const VERDICT: u32 = 2;
-const OVERLAP: u32 = 3;
-const WALK: u32 = 4;
-const WALK_EXEMPTABLE: u32 = 5;
-const SUPPORT: u32 = 6;
+const VERDICT: u32 = 1;
+const OVERLAP: u32 = 2;
 const QUERY_WORDS: usize = 27;
 const MATE_WORDS: usize = 3;
 const HAS_PINS: u32 = 1;
@@ -28,17 +24,13 @@ const HAS_PINS: u32 = 1;
 fn op_of(op: u32) -> Option<CheckOp> {
     Some(match op {
         CURSOR => CheckOp::Cursor { support: false },
-        CURSOR_WITH_SUPPORT => CheckOp::Cursor { support: true },
         VERDICT => CheckOp::Verdict,
         OVERLAP => CheckOp::Overlap,
-        WALK => CheckOp::Walk { exemptable: false },
-        WALK_EXEMPTABLE => CheckOp::Walk { exemptable: true },
-        SUPPORT => CheckOp::Support,
         _ => return None,
     })
 }
 
-fn footing_code(footing: Footing) -> u32 {
+pub(crate) fn footing_code(footing: Footing) -> u32 {
     match footing {
         Footing::Mated => 0,
         Footing::Table => 1,
@@ -46,15 +38,6 @@ fn footing_code(footing: Footing) -> u32 {
         Footing::Tips => 3,
         Footing::BelowTable => 4,
         Footing::Nothing => 5,
-    }
-}
-
-fn support_code(support: Support) -> u32 {
-    match support {
-        Support::Hangs => 0,
-        Support::Rests => 1,
-        Support::RestsPressingUp => 2,
-        Support::RestsOnAddedPins => 3,
     }
 }
 
@@ -67,8 +50,6 @@ fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
         u32::from(checked.blocked),
         footing_code(checked.footing),
         checked.footed_by as u32,
-        support_code(checked.support),
-        checked.joints,
     ]);
     out.extend(
         [
@@ -87,9 +68,23 @@ fn answer(out: &mut Vec<u32>, checked: &Checked) -> i32 {
     CHECK_ANSWER_WORDS
 }
 
-fn moving_of(word: u32) -> Option<i32> {
+pub(crate) fn moving_of(word: u32) -> Option<i32> {
     let moving = word as i32;
     (moving >= 0).then_some(moving)
+}
+
+pub(crate) fn refusal(out: &mut Vec<u32>, error: CheckError) -> i32 {
+    match error {
+        CheckError::Solver(error) => crate::solver::report(out, error),
+        CheckError::Body(error) => crate::volumes::report(out, error),
+        CheckError::Rest(error) => crate::rest::code(error),
+        CheckError::World(error) => State::world_refusal(error),
+        CheckError::UnknownConnector { connector, .. } => {
+            out.clear();
+            out.push(connector);
+            UNKNOWN_CHECK_CONNECTOR
+        }
+    }
 }
 
 impl State {
@@ -178,15 +173,7 @@ impl State {
         };
         match checker.check(&mut worlds, &query, op) {
             Ok(checked) => answer(out, &checked),
-            Err(CheckError::Solver(error)) => crate::solver::report(out, error),
-            Err(CheckError::Body(error)) => crate::volumes::report(out, error),
-            Err(CheckError::Rest(error)) => crate::rest::code(error),
-            Err(CheckError::World(error)) => State::world_refusal(error),
-            Err(CheckError::UnknownConnector { connector, .. }) => {
-                out.clear();
-                out.push(connector);
-                UNKNOWN_CHECK_CONNECTOR
-            }
+            Err(error) => refusal(out, error),
         }
     }
 }

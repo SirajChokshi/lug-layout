@@ -63,11 +63,13 @@ afterEach(() => {
 });
 
 describe("engine modules from the sources a composition root passes", () => {
-  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, nothing for the layout module", async () => {
+  it("ships modules that ask the host only for what the app provides: brr.now for the compiler, and brr.pause, whether a walk should pause, for the layout module", async () => {
     expect(await shippedImports("compiler")).toEqual([
       { module: "brr", name: "now", kind: "function" },
     ]);
-    expect(await shippedImports("layout")).toEqual([]);
+    expect(await shippedImports("layout")).toEqual([
+      { module: "brr", name: "pause", kind: "function" },
+    ]);
   });
 
   it("fetches a module by url, compiles it once per page, and has none for a null source", async () => {
