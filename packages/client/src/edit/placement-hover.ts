@@ -1,4 +1,5 @@
 import type { LatticePose } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
 
 export type ConnectorGender = "male" | "female";
 
@@ -71,6 +72,10 @@ export interface AssistNeighbourhood {
   readonly plates: number;
 }
 
+export interface TrackMissed {
+  readonly trackMiss: Reason;
+}
+
 export interface PlacementHover {
   readonly pose: LatticePose;
   readonly accepted: boolean;
@@ -92,6 +97,7 @@ export interface PlacementHover {
   readonly turnSettled: boolean;
   readonly trackEnds: number;
   readonly trackJoins: number;
+  readonly trackMiss?: Reason;
 }
 
 export interface LeftJoinView {

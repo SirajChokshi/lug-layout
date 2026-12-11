@@ -175,6 +175,7 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { SUBJECT } from "../outcomes/outcome-codes.ts";
 import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
@@ -13375,6 +13376,37 @@ function laidRefs(editor: IEditor): ReadonlyArray<string> {
   return editor.dump().laidTrack.map((piece) => piece.ref);
 }
 
+it("names my own wagons standing on the piece a Smart stroke would replace, stops short there, and outlines the wagons and the piece while the stroke is held", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, -500, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(-500, -40 * STUD);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(-500, 30 * STUD);
+  editor.dragMove(0, 0);
+  const held = {
+    detail: toolHints(editor.snapshot()).detail,
+    outlined: backend.verdict?.blockers.length ?? 0,
+  };
+  editor.dragEnd(0, 0, 0);
+
+  expect({ held, block: editor.snapshot().track?.lastBlock }).toEqual({
+    held: {
+      detail:
+        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace",
+      outlined: 2,
+    },
+    block: {
+      code: TRACK_REASON.trainOnPiece,
+      subjects: [
+        expect.objectContaining({ kind: SUBJECT.train, name: "my-container-and-tank-wagons.ldr" }),
+        expect.objectContaining({ kind: SUBJECT.trackPiece, name: "Train Track 9V Curved" }),
+      ],
+    },
+  });
+}, 240_000);
+
 it("with Smart track on, a stroke across laid track lays the catalog crossing in place of the straight it fits as one undo step, and once S turns it off for good the same stroke stops short as before", async () => {
   const store = new MemorySmartTrackStore(true);
   const { editor, backend, container } = await startEditor(
@@ -13585,6 +13617,21 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   expect(turnedOn).toEqual([
     "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
   ]);
+}, 120_000);
+
+const NO_EXACT_CROSSING =
+  "Smart track: no part fits there exactly: the nearest Train Track 9V Crossing sits 5 studs to the left of this run's line; this run starts 8 studs too far from it to meet it with whole straights";
+
+it("a Smart run drawn from an open end that no exact run takes across a laid line says, while drawn and once let go, how far the nearest crossing sits from its line and from whole straights", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [67 * STUD, -48 * STUD], [67 * STUD, -32 * STUD]);
+  const across = strokeHints(editor, backend, [67 * STUD, -32 * STUD], [67 * STUD, 48 * STUD]);
+
+  expect(across).toEqual({ during: NO_EXACT_CROSSING, released: NO_EXACT_CROSSING });
 }, 120_000);
 
 it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
@@ -20094,7 +20141,57 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   });
 }
 const CHAIN_ROW_Z = 320;
+const RAISED_PLATES = 1;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
+
+const RAISED_ROW_Z = 1600;
+const CURVE_ROW_Z = 2880;
+
+it("says how far my own track module misses a laid end, a stud short, a plate below or 22.5° off, and joins exactly where it meets one", async () => {
+  const { editor, backend, frame, container, catalog } = await startMilsEditor();
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  const place = placer(editor, backend);
+  for (const z of [CHAIN_ROW_Z, RAISED_ROW_Z]) {
+    for (const x of CHAIN_PLATE_XS) await place(BASEPLATE, x, z);
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  dragTrack(editor, backend, [0, CURVE_ROW_Z], [640, CURVE_ROW_Z]);
+  editor.extendTrack("left", 0);
+  editor.raiseTrack(RAISED_PLATES);
+  dragTrack(editor, backend, [0, RAISED_ROW_Z], [1280, RAISED_ROW_Z]);
+  await piersPlaced(editor);
+  await preparedFlatPier(container, RAISED_PLATES, trackColor(catalog) ?? null);
+  const curveEnd = editor
+    .dump()
+    .trackEnds.filter((end) => end.zLdu < CURVE_ROW_Z + STUD && end.zLdu > CURVE_ROW_Z - 10 * STUD)
+    .find((end) => end.xLdu > 640);
+  editor.setPlacementMode("precise");
+  const heldAt = async (x: number, z: number) => {
+    await chosen(editor, module);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return shownHint(editor.snapshot()).detail;
+  };
+
+  const short = await heldAt(1620, CHAIN_ROW_Z);
+  const joined = await heldAt(1600, CHAIN_ROW_Z);
+  const below = await heldAt(1600, RAISED_ROW_Z);
+  const turned = await heldAt(
+    Math.round(((curveEnd?.xLdu ?? 0) + 320) / STUD) * STUD,
+    Math.round((curveEnd?.zLdu ?? 0) / STUD) * STUD,
+  );
+  expect({ short, joined, below, turned }).toEqual({
+    short:
+      "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
+    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+    below:
+      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+    turned:
+      "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
+  });
+}, 240_000);
 
 it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
   const { editor, backend, frame } = await startMilsEditor();
@@ -33030,6 +33127,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
 
 const WIDE_CURVES_LAID = 12;
 
+const NAMES_LISTED = 3;
 it("names a placement in a sheet's issue only where the issue names it, and only whole, so a curve on the sheet never rewrites part of a longer name off it: a user's own 9V file with twelve third-party wide curves laid from it, the first on the plan and the rest off it", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -33087,8 +33185,8 @@ it("names a placement in a sheet's issue only where the issue names it, and only
     (_, i) => `Fx Bricks Curve R56 #${i + 2}`,
   );
 
-  expect(/Error: 12 × FxTrackR56 .*? poses unverified/u.exec(problems)?.[0]).toBe(
-    `Error: 12 × FxTrackR56 Fx Bricks Curve R56 laid as 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, -1).join(", ")} and ${offThePlan.at(-1) ?? ""}, poses unverified`,
+  expect(/Error: (?:(?!Error: ).)*?joins can't be checked/u.exec(problems)?.[0]).toBe(
+    `Error: 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, NAMES_LISTED - 1).join(", ")} and ${WIDE_CURVES_LAID - NAMES_LISTED} more: their connector poses haven't been verified, so their joins can't be checked`,
   );
 }, 180_000);
 

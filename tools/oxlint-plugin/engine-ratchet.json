@@ -73,7 +73,7 @@
     "packages/domain/src/connect/track-end-finder.ts": 380,
     "packages/domain/src/level-crossings.ts": 952,
     "packages/domain/src/plan/placed-outline.ts": 421,
-    "packages/domain/src/plan/plan-rules.ts": 2210,
+    "packages/domain/src/plan/plan-rules.ts": 2207,
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 751,
     "packages/domain/src/road-fit.ts": 18,

@@ -24,6 +24,7 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type TrackMissed,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
@@ -87,6 +88,7 @@ export interface PlacementHost<Group> {
   restsOn(connected: Connected, pose: LatticePose): ReadonlyArray<PlacedModelView>;
   unsupported(choice: PlacementChoice): Unsupported | null;
   trackJoins(placeable: Placeable, pose: LatticePose, out: TrackJoinCount): void;
+  trackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null;
   trackJoinPose(
     placeable: Placeable,
     connected: Connected,
@@ -594,6 +596,7 @@ export class PlacementQuery<Group> {
       turnSettled: stage === "final" && !shapesWait,
       trackEnds: track.trackEnds,
       trackJoins: track.trackJoins,
+      ...(track.trackJoins < track.trackEnds ? this.host.trackMiss(placeable, pose) : null),
     };
     this.shown = shown;
     this.shownReason =

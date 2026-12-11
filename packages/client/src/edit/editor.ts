@@ -359,6 +359,7 @@ import {
   type PlacedModelView,
   type PlacementHover,
   type PlacementMode,
+  type TrackMissed,
 } from "./placement-hover.ts";
 import { addLeftJoints, JointsByPartner, PartnerCounts } from "../placement/left-joins.ts";
 import { ComponentSupport } from "./component-support.ts";
@@ -3384,6 +3385,17 @@ function isImportLineOf(result: ImportedFileResult, line: ModelImportView): bool
   return (result.kind === "added" || result.kind === "already") && result.item === line.item;
 }
 
+interface HeldTrackMiss {
+  track: ModelTrackEnds | null;
+  drawing: TrackDrawing | null;
+  version: number;
+  x: number;
+  z: number;
+  yPlates: number;
+  rot: number;
+  miss: TrackMissed | null;
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -3830,6 +3842,16 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
   private readonly snapMates = new MateReport();
+  private readonly heldTrackMiss: HeldTrackMiss = {
+    track: null,
+    drawing: null,
+    version: -1,
+    x: 0,
+    z: 0,
+    yPlates: 0,
+    rot: 0,
+    miss: null,
+  };
   private matedFor: ReadonlyArray<ModelMember> | null = null;
   private matedGroup: GroupPlacement | null = null;
   private matedOffsets: Int32Array = NO_OFFSETS;
@@ -4403,6 +4425,7 @@ export class Editor implements IEditor, IEditedWorld {
     const groupPlacement =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
     const filling = fillDraft !== null;
+    const trackBlock = track?.drag?.blocked ?? null;
     const shown = this.verdictShownFor;
     if (
       shown.mode === mode &&
@@ -4439,7 +4462,9 @@ export class Editor implements IEditor, IEditedWorld {
     shown.override = placementModeOverride;
     shown.track = track;
     const verdict =
-      ghostVerdict(this.state, this.blockerBoxes(this.shownCause())) ?? heldTrackVerdict(track);
+      ghostVerdict(this.state, this.blockerBoxes(this.shownCause())) ??
+      heldTrackVerdict(track) ??
+      this.trackBlockVerdict(trackBlock);
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);
@@ -7353,6 +7378,7 @@ export class Editor implements IEditor, IEditedWorld {
       restsOn: (connected, pose) => this.restingViewsOf(connected, pose),
       unsupported: (choice) => this.unsupportedOf(choice),
       trackJoins: (placeable, pose, out) => this.carriedTrackJoins(placeable, pose, out),
+      trackMiss: (placeable, pose) => this.carriedTrackMiss(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
       lift: (placeable, connected, window, pose) =>
@@ -9668,6 +9694,43 @@ export class Editor implements IEditor, IEditedWorld {
       : 0;
   }
 
+  private carriedTrackMiss(placeable: Placeable, pose: LatticePose): TrackMissed | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0) return null;
+    const missed = this.heldTrackMiss;
+    if (
+      missed.track === carried &&
+      missed.drawing === drawing &&
+      missed.version === drawing.version &&
+      missed.x === pose.x &&
+      missed.z === pose.z &&
+      missed.yPlates === pose.yPlates &&
+      missed.rot === pose.rot
+    ) {
+      return missed.miss;
+    }
+    const frame = latticeFrame(pose.x, pose.z, pose.rot);
+    if (!frame) return null;
+    let miss: Reason | null = null;
+    for (const end of carried.openEnds) {
+      const placed = composePose16(frame, end.pose);
+      const yPlates = pose.yPlates + end.yPlates;
+      if (drawing.meetsOpenEnd(placed, yPlates)) continue;
+      miss = drawing.nearMiss(placed, yPlates);
+      if (miss) break;
+    }
+    missed.track = carried;
+    missed.drawing = drawing;
+    missed.version = drawing.version;
+    missed.x = pose.x;
+    missed.z = pose.z;
+    missed.yPlates = pose.yPlates;
+    missed.rot = pose.rot;
+    missed.miss = miss ? { trackMiss: miss } : null;
+    return missed.miss;
+  }
+
   private trackPlacementReason(
     placeable: Placeable,
     pose: LatticePose,
@@ -9754,7 +9817,7 @@ export class Editor implements IEditor, IEditedWorld {
     const boxes: WorldBox[] = [];
     for (let i = 0; i < cause.subjects.length; i++) {
       const subject = cause.subjects[i];
-      const box = subject === undefined ? null : this.boxOf(subject);
+      const box = subject === undefined ? null : this.boxOf(subject, cause);
       if (box !== null) boxes.push(box);
     }
     this.boxedCause = cause;
@@ -9762,6 +9825,20 @@ export class Editor implements IEditor, IEditedWorld {
     this.boxedTrack = track;
     this.boxedBlockers = boxes;
     return boxes;
+  }
+
+  private trackBlockVerdict(block: Reason | null): GhostVerdict | null {
+    if (block === null) return null;
+    return { tone: null, hit: null, blockers: this.blockerBoxes(block), precise: false };
+  }
+
+  private standingTrainBox(cause: Reason): WorldBox | null {
+    for (const subject of cause.subjects) {
+      if (subject.kind !== SUBJECT.trackPiece) continue;
+      const standing = this.railYard.standingOn(Number(subject.id));
+      if (standing) return this.railYard.box(standing);
+    }
+    return null;
   }
 
   private causeText(cause: Reason | null, shown: HoverView | null): string | null {
@@ -9775,8 +9852,10 @@ export class Editor implements IEditor, IEditedWorld {
     return label === undefined ? {} : { held: builderName(label) };
   }
 
-  private boxOf(subject: Subject): WorldBox | null {
+  private boxOf(subject: Subject, cause: Reason): WorldBox | null {
     switch (subject.kind) {
+      case SUBJECT.train:
+        return this.standingTrainBox(cause);
       case PLACEMENT_SUBJECT:
         return this.blockerModels.get(subject.id)?.box ?? null;
       case SUBJECT.trackPiece:

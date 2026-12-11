@@ -1,3 +1,4 @@
+import type { Reason } from "@brr/schema/outcome";
 import { STUD_LDU } from "@brr/math";
 import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
@@ -392,12 +393,20 @@ function withLaidOverhangs(
   return cautioned(shown, `${counted(overhangs, "piece overhangs", "pieces overhang")} the tables`);
 }
 
+function fitText(noFit: NoFit, fitMiss: ReadonlyArray<Reason>): string {
+  const said = noFitText(noFit);
+  return fitMiss.length === 0
+    ? said
+    : `${said}: ${fitMiss.map((miss) => reasonText(miss)).join("; ")}`;
+}
+
 function smartDetail(
   detail: string | null,
   replacing: string | null,
   noFit: NoFit | null,
+  fitMiss: ReadonlyArray<Reason>,
 ): string | null {
-  const parts = [detail, replacing, noFit === null ? null : smartSaid(noFitText(noFit))];
+  const parts = [detail, replacing, noFit === null ? null : smartSaid(fitText(noFit, fitMiss))];
   const shown = parts.filter((part): part is string => part !== null);
   return shown.length === 0 ? null : shown.join("; ");
 }
@@ -456,11 +465,11 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
   const title = layingTitle(drag);
   const refused = "Nothing to lay";
   const replacing = replacingText(drag);
-  const { noFit } = drag;
+  const { noFit, fitMiss } = drag;
   switch (drag.closure) {
     case "exact":
       return withTableFit(
-        { tone: "track", title, detail: smartDetail("joins exactly", replacing, noFit) },
+        { tone: "track", title, detail: smartDetail("joins exactly", replacing, noFit, fitMiss) },
         fit,
       );
     case "impossible":
@@ -471,7 +480,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
         tone: "warn",
         title: refused,
         detail: withSmartSkip(
-          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(noFitText(noFit)),
+          noFit === null ? blockedJoinText(drag.blocked) : smartSaid(fitText(noFit, fitMiss)),
           drag.blocked,
           drag.smartSkip,
         ),
@@ -493,14 +502,14 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
       if (drag.blocked) {
         const stops = `stops short: ${reasonText(drag.blocked)}`;
         const detail = withSmartSkip(
-          smartDetail(stops, replacing, noFit),
+          smartDetail(stops, replacing, noFit, fitMiss),
           drag.blocked,
           drag.smartSkip,
         );
         return withTableFit({ tone: "warn", title, detail }, fit);
       }
       return withTableFit(
-        { tone: "track", title, detail: smartDetail(null, replacing, noFit) },
+        { tone: "track", title, detail: smartDetail(null, replacing, noFit, fitMiss) },
         fit,
       );
     default: {
@@ -533,7 +542,9 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
         tone: "warn",
         title: "Nothing laid",
         detail: withSmartSkip(
-          track.lastNoFit === null ? blockedJoinText(block) : smartSaid(noFitText(track.lastNoFit)),
+          track.lastNoFit === null
+            ? blockedJoinText(block)
+            : smartSaid(fitText(track.lastNoFit, track.lastFitMiss)),
           block,
           track.lastSmartSkip,
         ),
@@ -821,7 +832,9 @@ function releaseMessage(
     tone: "warn",
     title: track.lastCommit === "laid" ? "Stopped short" : "Nothing laid",
     detail: withSmartSkip(
-      track.lastNoFit === null ? stopped : `${stopped}; ${smartSaid(noFitText(track.lastNoFit))}`,
+      track.lastNoFit === null
+        ? stopped
+        : `${stopped}; ${smartSaid(fitText(track.lastNoFit, track.lastFitMiss))}`,
       block,
       track.lastSmartSkip,
     ),
