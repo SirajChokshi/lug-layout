@@ -470,6 +470,7 @@ export function EditorApp({
       data-shell-mode={mode}
       data-showcase={showcaseOn ? "on" : "off"}
       data-latency-samples={snapshot.latencies.length}
+      data-layout-worker={snapshot.layoutWaiting ? "waiting" : "idle"}
     >
       <SkipLinks
         libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}

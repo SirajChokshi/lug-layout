@@ -287,8 +287,8 @@ export class TrainPlay implements ITrainPlay {
   }
 
   private editorReady(): boolean {
-    const { status, studChecks } = this.editor.snapshot();
-    return status === "ready" && studChecks === 0;
+    const { status, studChecks, layoutWaiting } = this.editor.snapshot();
+    return status === "ready" && studChecks === 0 && !layoutWaiting;
   }
 
   private startWhenReady(session: number): Promise<void> {

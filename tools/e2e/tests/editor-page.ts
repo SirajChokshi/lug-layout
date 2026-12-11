@@ -16,6 +16,7 @@ const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
+const LAYOUT_IDLE_MS = 60_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
 const SAMPLE_STEPS_PX = [140, 70] as const;
 const MIN_SAMPLE_ROWS = 2;
@@ -444,6 +445,7 @@ export class EditorPage {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
+    await expect(this.root).toHaveAttribute("data-layout-worker", "idle", { timeout: LAYOUT_IDLE_MS });
   }
 
   async saved(): Promise<void> {

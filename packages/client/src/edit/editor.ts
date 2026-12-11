@@ -1039,6 +1039,7 @@ export interface EditorSnapshot
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
   readonly latencies: ReadonlyArray<LatencySample>;
+  readonly layoutWaiting: boolean;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
   readonly farTierError: string | null;
@@ -3501,6 +3502,7 @@ export class Editor implements IEditor, IEditedWorld {
     lastLatency: null,
     lastUse: null,
     latencies: [],
+    layoutWaiting: false,
     studs: null,
     tier: null,
     farTier: "loading",
@@ -7450,12 +7452,26 @@ export class Editor implements IEditor, IEditedWorld {
   private settleOr(key: string, run: () => void): void {
     this.deferredWork.delete(key);
     const shown = this.shownEdits;
-    if (!this.unlessLayoutWaits(run) && this.shownEdits === shown) this.deferredWork.set(key, run);
+    if (this.unlessLayoutWaits(run) || this.shownEdits !== shown) return;
+    this.deferredWork.set(key, run);
+    this.noteLayoutWaiting();
   }
 
   private settleEdit(run: () => void): void {
     if (this.editing > 0) run();
-    else if (this.queuedEdits.length > 0 || !this.editSettled(run)) this.queuedEdits.push(run);
+    else if (this.queuedEdits.length > 0 || !this.editSettled(run)) {
+      this.queuedEdits.push(run);
+      this.noteLayoutWaiting();
+    }
+  }
+
+  private noteLayoutWaiting(): void {
+    const waiting =
+      this.layoutLink.waiting ||
+      this.queuedEdits.length > 0 ||
+      this.deferredWork.size > 0 ||
+      this.queuedClick !== null;
+    if (waiting !== this.state.layoutWaiting) this.update({ layoutWaiting: waiting });
   }
 
   private whenLayoutAnswers(run: () => void): Promise<void> {
@@ -7502,9 +7518,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.deferredWork.clear();
     for (const [key, run] of deferred) this.settleOr(key, run);
     if (this.facts.owes) this.queueFactFlush();
-    if (!this.layoutWaits) return;
-    this.layoutWaits = false;
-    this.unlessLayoutWaits(() => this.replayOrRehover());
+    if (this.layoutWaits) {
+      this.layoutWaits = false;
+      this.unlessLayoutWaits(() => this.replayOrRehover());
+    }
+    this.noteLayoutWaiting();
   };
 
   private trackGraphSettled(): void {
@@ -7513,6 +7531,7 @@ export class Editor implements IEditor, IEditedWorld {
     delta.reset();
     this.trackWorld.writeIssues(delta);
     this.plans.apply(delta);
+    this.railsChanged();
     this.update(this.tracks.view());
   }
 
@@ -8857,14 +8876,23 @@ export class Editor implements IEditor, IEditedWorld {
   pointerMove(ndcX: number, ndcY: number): void {
     this.hovering = this.groundHit(ndcX, ndcY);
     this.settleOr("aim", this.aimHere);
+    if (this.deferredWork.has("aim")) this.showHoverWhileAiming();
   }
 
   private readonly aimHere = (): void => this.aimed();
+
+  private showHoverWhileAiming(): void {
+    const hover = this.hovering ? this.unlessLayoutWaitsFor(this.hoverViewNow) : null;
+    if (hover !== this.state.hover && (hover !== null || !this.hovering)) this.update({ hover });
+  }
+
+  private readonly hoverViewNow = (): HoverView | null => this.hoverView();
 
   aimKeyboard(step: KeyboardStep): void {
     this.hovering = this.cellHit(step.cell.x, step.cell.z);
     this.update({ keyboardCursor: step.cell });
     this.settleOr("aim", this.aimHere);
+    if (this.deferredWork.has("aim")) this.showHoverWhileAiming();
     this.showGuides();
   }
 
@@ -9050,6 +9078,7 @@ export class Editor implements IEditor, IEditedWorld {
       queuedPlacement:
         queued === null ? null : { item: queued.item, x: queued.x, z: queued.z, rot: queued.rot },
     });
+    this.noteLayoutWaiting();
   }
 
   private clickedPick(item: string, eventTimeMs: number): QueuedClick {
@@ -9373,6 +9402,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.editing > 0) this.clickNow();
     else if (this.queuedEdits.length > 0 || !this.editSettled(this.clickNow)) {
       this.queuedEdits.push(() => this.clickAt(ndcX, ndcY, eventTimeMs));
+      this.noteLayoutWaiting();
     }
   }
 
