@@ -1,7 +1,9 @@
 export { RpcEndpoint, type RpcEnvelope, type RpcPort } from "./rpc-endpoint.ts";
+export { loopbackPorts } from "./loopback-ports.ts";
 export {
   BAKE_HELPER_PROTOCOL,
   IMPORT_PROTOCOL,
+  LAYOUT_RPC_PROTOCOL,
   LINK_PROGRESS_PROTOCOL,
   SIM_PROTOCOL,
   type BakeHelperHandoff,

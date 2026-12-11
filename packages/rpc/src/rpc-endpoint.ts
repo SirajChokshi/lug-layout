@@ -38,15 +38,31 @@ export function isEnvelope(value: unknown): value is RpcEnvelope<unknown> {
   );
 }
 
+interface Outgoing<Body> {
+  protocol: string;
+  version: number;
+  id: number;
+  replyTo: number;
+  body: Body | undefined;
+}
+
 export class RpcEndpoint<Send, Receive> {
   private nextId = 1;
   private readonly pending = new Map<number, Pending<Receive>>();
   private handler: ((body: Receive, id: number) => void) | undefined;
+  private readonly outgoing: Outgoing<Send>;
 
   constructor(
     private readonly port: RpcPort,
     private readonly protocol: RpcProtocol,
   ) {
+    this.outgoing = {
+      protocol: protocol.name,
+      version: protocol.version,
+      id: 0,
+      replyTo: NO_REPLY,
+      body: undefined,
+    };
     port.addEventListener("message", (event) => this.receive(event.data));
   }
 
@@ -69,14 +85,12 @@ export class RpcEndpoint<Send, Receive> {
 
   private send(replyTo: number, body: Send, transfer: Transferable[]): number {
     const id = this.nextId++;
-    const envelope: RpcEnvelope<Send> = {
-      protocol: this.protocol.name,
-      version: this.protocol.version,
-      id,
-      replyTo,
-      body,
-    };
+    const envelope = this.outgoing;
+    envelope.id = id;
+    envelope.replyTo = replyTo;
+    envelope.body = body;
     this.port.postMessage(envelope, transfer);
+    envelope.body = undefined;
     return id;
   }
 
@@ -88,12 +102,13 @@ export class RpcEndpoint<Send, Receive> {
       );
     }
     const body = data.body as Receive;
-    const pending = this.pending.get(data.replyTo);
+    const { id, replyTo } = data;
+    const pending = this.pending.get(replyTo);
     if (pending) {
-      this.pending.delete(data.replyTo);
+      this.pending.delete(replyTo);
       pending.resolve(body);
       return;
     }
-    this.handler?.(body, data.id);
+    this.handler?.(body, id);
   }
 }
