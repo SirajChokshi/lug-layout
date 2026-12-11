@@ -1040,7 +1040,6 @@ export interface EditorSnapshot
   readonly lastLatency: LatencySample | null;
   readonly lastUse: ItemUse | null;
   readonly latencies: ReadonlyArray<LatencySample>;
-  readonly layoutWaiting: boolean;
   readonly studs: StudTotals | null;
   readonly farTier: FarTierStatus;
   readonly farTierError: string | null;
@@ -1173,6 +1172,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   retryStart(): void;
   subscribe(listener: () => void): () => void;
+  layoutWaiting(): boolean;
+  subscribeLayoutWaiting(listener: () => void): () => void;
   snapshot(): EditorSnapshot;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
@@ -2163,6 +2164,10 @@ interface MetRoads {
   readonly partners: ReadonlyArray<RoadPartnerView>;
 }
 
+function callListener(listener: () => void): void {
+  listener();
+}
+
 function sameRamps(a: ReadonlyArray<SeatedRamp>, b: ReadonlyArray<SeatedRamp>): boolean {
   return (
     a.length === b.length &&
@@ -2518,6 +2523,7 @@ const GROUPING_REFUSED: Readonly<Record<RegroupAction, string>> = {
 const DELETE_REFUSED = "Can't delete.";
 const MIXED_PLACE_MORE_REFUSED = "Mixed selection · copy and paste instead";
 const SELECT_DRAG_MOVE = "select drag move";
+const LATE_AIM_FRAMES = 2;
 const NO_SELECTION_NOTES = {
   selectionRefusal: null,
   selectionNote: null,
@@ -3522,7 +3528,6 @@ export class Editor implements IEditor, IEditedWorld {
     lastLatency: null,
     lastUse: null,
     latencies: [],
-    layoutWaiting: false,
     studs: null,
     tier: null,
     farTier: "loading",
@@ -4324,6 +4329,15 @@ export class Editor implements IEditor, IEditedWorld {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  layoutWaiting(): boolean {
+    return this.waitingNow;
+  }
+
+  subscribeLayoutWaiting(listener: () => void): () => void {
+    this.waitingListeners.add(listener);
+    return () => this.waitingListeners.delete(listener);
   }
 
   snapshot(): EditorSnapshot {
@@ -7484,7 +7498,26 @@ export class Editor implements IEditor, IEditedWorld {
     this.unlessLayoutWaits(() => this.assistFrame(startMs));
     this.unlessLayoutWaits(() => this.closureFrame(startMs));
     this.unlessLayoutWaits(() => this.loopScanFrame(startMs));
+    this.replayPublishedClick();
+    this.showOwedHover();
+    this.showLateAim();
   };
+
+  private aimWaitFrames = 0;
+
+  private showLateAim(): void {
+    if (!this.deferredWork.has("aim")) {
+      this.aimWaitFrames = 0;
+      return;
+    }
+    this.aimWaitFrames++;
+    if (this.aimWaitFrames === LATE_AIM_FRAMES) this.showHoverWhileAiming();
+  }
+
+  private replayPublishedClick(): void {
+    const queued = this.queuedClick;
+    if (queued?.waitsOnLayout && !this.query.awaitsPublish) this.replayQueued(queued);
+  }
 
   private unlessLayoutWaitsFor<T>(run: () => T): T | null {
     try {
@@ -7524,13 +7557,19 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly noteLayoutWaiting = (): void => {
     const waiting =
+      this.hoverOwed ||
       this.connectionsOwed ||
       this.layoutLink.waiting ||
       this.queuedEdits.length > 0 ||
       this.deferredWork.size > 0 ||
       this.queuedClick?.waitsOnLayout === true;
-    if (waiting !== this.state.layoutWaiting) this.update({ layoutWaiting: waiting });
+    if (waiting === this.waitingNow) return;
+    this.waitingNow = waiting;
+    this.waitingListeners.forEach(callListener);
   };
+
+  private waitingNow = false;
+  private readonly waitingListeners = new Set<() => void>();
 
   private whenLayoutAnswers(run: () => void): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -7579,26 +7618,59 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private readonly layoutAnswered = (): void => {
-    if (this.query.searching) this.unlessLayoutWaits(() => this.assistBetweenFrames());
+    if (this.query.searching) this.unlessLayoutWaits(this.assistBetweenAnswers);
     if (this.layoutLink.waiting) return;
     if (this.connectionsOwed) {
       this.connectionsOwed = false;
       this.plans.checkConnectionsWith(this.connectionCheck);
     }
-    this.unlessLayoutWaits(() => {
-      if (this.trackWorld.settleGraph()) this.trackGraphSettled();
-    });
+    this.unlessLayoutWaits(this.settleTrackGraph);
     this.drainEdits();
-    const deferred = [...this.deferredWork];
-    this.deferredWork.clear();
-    for (const [key, run] of deferred) this.settleOr(key, run);
+    this.runDeferredWork();
     if (this.facts.owes) this.queueFactFlush();
     if (this.layoutWaits) {
       this.layoutWaits = false;
-      this.unlessLayoutWaits(() => this.replayOrRehover());
+      this.unlessLayoutWaits(this.replayOrRehoverNow);
     }
     this.noteLayoutWaiting();
   };
+
+  private readonly assistBetweenAnswers = (): void => {
+    this.assistBetweenFrames();
+  };
+
+  private readonly settleTrackGraph = (): void => {
+    if (this.trackWorld.settleGraph()) this.trackGraphSettled();
+  };
+
+  private readonly replayOrRehoverNow = (): void => {
+    this.replayOrRehover();
+  };
+
+  private readonly deferredKeys: string[] = [];
+  private readonly deferredRuns: Array<() => void> = [];
+
+  private readonly collectDeferred = (run: () => void, key: string): void => {
+    this.deferredKeys.push(key);
+    this.deferredRuns.push(run);
+  };
+
+  private runDeferredWork(): void {
+    if (this.deferredWork.size === 0) return;
+    const keys = this.deferredKeys;
+    const runs = this.deferredRuns;
+    keys.length = 0;
+    runs.length = 0;
+    this.deferredWork.forEach(this.collectDeferred);
+    this.deferredWork.clear();
+    for (let k = 0; k < keys.length; k++) {
+      const key = keys[k];
+      const run = runs[k];
+      if (key !== undefined && run !== undefined) this.settleOr(key, run);
+    }
+    keys.length = 0;
+    runs.length = 0;
+  }
 
   private trackGraphSettled(): void {
     this.facts.noteTrackChanged();
@@ -7662,7 +7734,9 @@ export class Editor implements IEditor, IEditedWorld {
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
+        this.hoverOwed = false;
         this.update({ hover: this.hoverView(), snap, ghostRot: this.placeRot });
+        this.noteLayoutWaiting();
         return;
       }
       case "restart":
@@ -8968,7 +9042,6 @@ export class Editor implements IEditor, IEditedWorld {
   pointerMove(ndcX: number, ndcY: number): void {
     this.hovering = this.groundHit(ndcX, ndcY);
     this.settleOr("aim", this.aimHere);
-    if (this.deferredWork.has("aim")) this.showHoverWhileAiming();
   }
 
   private readonly aimHere = (): void => this.aimed();
@@ -9107,16 +9180,26 @@ export class Editor implements IEditor, IEditedWorld {
     const trackView = this.tracks.holding() ? this.heldPieceView() : this.trackPreviewView();
     const snap = kept ? this.keepRoadSnap(kept) : this.settleGhostHere();
     if (this.gesture?.kind === "paste" && this.hovering) this.aimHeld(this.gesture);
+    const state = this.state;
+    const trackUnchanged =
+      trackView === null ||
+      (trackView.track === state.track &&
+        trackView.trackNotDrawable === state.trackNotDrawable &&
+        trackView.trackTools === state.trackTools &&
+        trackView.trackBrushes === state.trackBrushes &&
+        trackView.trackCategory === state.trackCategory);
+    if (trackUnchanged && this.query.awaitsFirstPublish) {
+      this.owedHoverSnap = snap;
+      this.owedHoverFrames = 0;
+      this.hoverOwed = true;
+      this.noteLayoutWaiting();
+      return;
+    }
+    this.hoverOwed = false;
     const hover = this.hoverView();
     const ghostRot = this.placeRot;
-    const state = this.state;
     if (
-      (trackView === null ||
-        (trackView.track === state.track &&
-          trackView.trackNotDrawable === state.trackNotDrawable &&
-          trackView.trackTools === state.trackTools &&
-          trackView.trackBrushes === state.trackBrushes &&
-          trackView.trackCategory === state.trackCategory)) &&
+      trackUnchanged &&
       hover === state.hover &&
       snap === state.snap &&
       ghostRot === state.ghostRot
@@ -9124,6 +9207,19 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     this.update({ ...trackView, hover, snap, ghostRot });
+  }
+
+  private hoverOwed = false;
+  private owedHoverFrames = 0;
+  private owedHoverSnap: RoadSnapView | null = null;
+
+  private showOwedHover(): void {
+    if (!this.hoverOwed) return;
+    this.owedHoverFrames++;
+    if (this.owedHoverFrames < LATE_AIM_FRAMES) return;
+    this.hoverOwed = false;
+    this.update({ hover: this.hoverView(), snap: this.owedHoverSnap, ghostRot: this.placeRot });
+    this.noteLayoutWaiting();
   }
 
   private settleGhostHere(): RoadSnapView | null {

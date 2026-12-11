@@ -228,6 +228,7 @@ export class PlacementQuery<Group> {
   private phase: QueryPhase = "idle";
   private publishedInSlice = false;
   private provisionalDue = false;
+  private provisionalAtMs = 0;
   private ticket = SETTLED_AT_ONCE;
   private subject: PlacementSubject | null = null;
   private readonly window = new CursorPick();
@@ -284,6 +285,10 @@ export class PlacementQuery<Group> {
     return this.phase === "aiming" || this.phase === "held" || this.phase === "held-due";
   }
 
+  get awaitsFirstPublish(): boolean {
+    return this.provisionalDue && this.awaitsPublish;
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -311,6 +316,7 @@ export class PlacementQuery<Group> {
     this.revision = this.search.revision();
     this.sliceSinceFrame = true;
     this.provisionalDue = true;
+    this.provisionalAtMs = startedMs + SLICE_MS;
     this.resume(startedMs, "pointer");
   }
 
@@ -344,6 +350,7 @@ export class PlacementQuery<Group> {
       }
       const published = this.continue(startedMs, slice);
       if (published || !this.provisionalDue || this.phase !== "held") return published;
+      if (!this.provisionalShows(slice)) return false;
       this.publish(subject, "provisional");
       this.provisionalDue = false;
       return false;
@@ -351,6 +358,11 @@ export class PlacementQuery<Group> {
       if (!isLayoutPending(error)) throw error;
       return this.publishedInSlice;
     }
+  }
+
+  private provisionalShows(slice: QuerySlice): boolean {
+    if (slice === "frame" || slice === "commit") return true;
+    return performance.now() >= this.provisionalAtMs;
   }
 
   cancel(): void {
