@@ -26,11 +26,13 @@ packages/
   config                shared tsconfig presets, the Vitest preset, and the shared allocation probe (`@brr/config/allocation`: young plus old generation inside GCProfiler's bracket, one full collection at entry before the pre-warm, a minor GC before each window, run with `--expose-gc`, inlining off, `--no-concurrent-recompilation` and V8's tier-up counts lowered by `--invocation-count-for-turbofan=300 --invocation-count-for-maglev=40 --minimum-invocations-after-ic-update=50`, and `--single-threaded-gc`, all of which `requireMeasuringFlags` also requires, so functions that return within their first bytes reach their last tier inside the warm-up instead of compiling inside a measured window, where a compile's young bookkeeping, such as V8 growing a full dependent-code list, can exceed the probe's code-size credit, and so garbage collection runs on the main thread, where how far V8's background collector threads have got on a loaded machine can't shift a window's young bytes). Its 4,000-call warm-up is a floor: deep call chains reach their last tier later (`LatticeStudFinder.count` at about 13,000 calls, deep chains at about 40,000), and the confirmation catches those, up to warm-up plus settling plus `confirmCalls` (60,000 by default), so shrinking `confirmCalls` shrinks that span
   math                  L0: units, Rot90, lattice check, chunk key
   schema                L1: valibot schemas for every wire and file format; types inferred, subpath exports
-  domain                L2: World, a sparse map of struct-of-arrays chunks
+  domain                L2: World, a sparse map of struct-of-arrays chunks, and the layout session (src/layout/): the brr.layout message types and LayoutSession, which drives the layout module for whichever thread hands it one. Pure: it instantiates no module
   catalog render        L2 adapters
-  storage rpc           L2 (planned)
+  storage               L2 (planned)
+  rpc                   L2: typed worker endpoints, the versioned protocols (brr.layout among them) and in-thread loopback ports
   sim import            L3 (planned)
-  client                L4: OOP services (Inversify), no React
+  client                L4: OOP services (Inversify), no React; reaches the layout module only through LayoutLink over brr.layout and holds no engine instance
+  workers/layout-worker L5: a thin shell that starts the shipped layout module and serves one LayoutSession; in production, the only engine instance
   ui  workers/*         L5 (planned)
   engine-wasm           the one package of shipped Rust modules: builds crates/brick-compile-wasm into dist/brick-compile.wasm and crates/brick-layout-wasm into dist/brick-layout.wasm (git-ignored), shipped with the app. Its only TypeScript is the build's publish step (src/publish.ts, Node built-ins), which renames each module into dist so builds running at once never collide. Only apps/web, tools/e2e and test-fixtures import it
   test-fixtures         test data, and engineModuleBytes() for tests and Node roots that load an engine module
