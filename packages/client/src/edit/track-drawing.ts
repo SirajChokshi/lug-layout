@@ -6604,6 +6604,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
+  get graphSettling(): boolean {
+    return this.graphPending;
+  }
+
   settleGraph(): boolean {
     if (!this.graphPending) return false;
     try {
