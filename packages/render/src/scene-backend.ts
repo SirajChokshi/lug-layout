@@ -43,7 +43,7 @@ export interface GeometrySet {
   readonly studPrimitives: ReadonlyArray<StudPrimitiveAsset>;
 }
 
-export type PaletteFinish = ColorFinish | "plastic";
+export type PaletteFinish = ColorFinish | "plastic" | "fabric";
 
 export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
   "plastic",
@@ -52,9 +52,10 @@ export const PALETTE_FINISHES: ReadonlyArray<PaletteFinish> = [
   "matteMetallic",
   "pearlescent",
   "rubber",
+  "fabric",
 ];
 
-export function finishIndexOf(finish: ColorFinish | undefined): number {
+export function finishIndexOf(finish: PaletteFinish | undefined): number {
   return PALETTE_FINISHES.indexOf(finish ?? "plastic");
 }
 

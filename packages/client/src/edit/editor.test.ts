@@ -2908,6 +2908,60 @@ it("draws colours a user's own file defines on codes LDConfig gives chrome or a 
   expect(looks).toEqual([plain, plain]);
 }, 120_000);
 
+it("draws the finish, glow, grain and fabric a user's own file's colour lines give, as LDConfig's colours with the same keywords draw, on a code LDConfig gives chrome as on codes it lacks, and keeps a plain one plain", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const lacking = [520, 521, 522, 523, 524, 525, 526, 527, 528];
+  const model = await importUserFile(
+    editor,
+    "my-finished-colours.ldr",
+    usersBricks("my-finished-colours.ldr", [
+      `0 !COLOUR My_Rubber CODE ${LDCONFIG_CHROME_SILVER} VALUE #212121 EDGE #595959 RUBBER`,
+      "0 !COLOUR My_Chrome CODE 520 VALUE #E0E0E0 EDGE #333333 CHROME",
+      "0 !COLOUR My_Metal CODE 521 VALUE #A5A9B4 EDGE #333333 METAL",
+      "0 !COLOUR My_Pearl CODE 522 VALUE #ABADAC EDGE #333333 PEARLESCENT",
+      "0 !COLOUR My_Matte CODE 523 VALUE #898788 EDGE #333333 MATTE_METALLIC",
+      "0 !COLOUR My_Glow CODE 524 VALUE #E0FFB0 EDGE #A4C374 LUMINANCE 15",
+      "0 !COLOUR My_Glitter CODE 525 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1",
+      "0 !COLOUR My_Speckle CODE 526 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 FRACTION 0.4 MINSIZE 1 MAXSIZE 3",
+      "0 !COLOUR My_Plain CODE 527 VALUE #E8761B EDGE #333333",
+      "0 !COLOUR My_Canvas CODE 528 VALUE #C9A97A EDGE #333333 MATERIAL FABRIC CANVAS",
+      ...[LDCONFIG_CHROME_SILVER, ...lacking].map(
+        (code, i) => `1 ${code} 0 ${-24 * i} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => ({
+      ...backend.drawnLook(index),
+      grain: backend.drawnGrain(index),
+    })),
+  );
+
+  expect(manifest.colors.filter((color) => lacking.includes(color.code))).toEqual([]);
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_CHROME_SILVER)?.finish).toBe(
+    "chrome",
+  );
+  const noGrain = { srgb: 0, fraction: 0 };
+  const look = (finish: Parameters<typeof finishIndexOf>[0], luminance = 0, grain = noGrain) => ({
+    finish: finishIndexOf(finish),
+    luminance,
+    grain,
+  });
+  expect(drawn).toEqual([
+    look("rubber"),
+    look("chrome"),
+    look("metal"),
+    look("pearlescent"),
+    look("matteMetallic"),
+    look(undefined, 15),
+    look(undefined, 0, { srgb: 0x923978, fraction: Math.fround(0.17) }),
+    look(undefined, 0, { srgb: 0x595959, fraction: Math.fround(0.4) }),
+    look(undefined),
+    look("fabric"),
+  ]);
+}, 120_000);
+
 it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const brick = await importUserFile(
