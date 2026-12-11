@@ -8,6 +8,7 @@ pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
 pub mod polygon;
+pub mod wide;
 
 #[cfg(feature = "layout")]
 mod layout;
@@ -22,6 +23,7 @@ pub use network::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
     TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
 };
+pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]
 pub use layout::{TrackLayout, DESCRIPTOR, END};

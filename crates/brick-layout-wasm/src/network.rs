@@ -1,6 +1,6 @@
 use brick_layout::LatticePose;
 use brick_math::zeta16::{Pose16, Zeta16, COEFFICIENTS};
-use lug_engine::track::network::{piece_end, WidePose};
+use lug_engine::track::network::{piece_end, Position, WidePose};
 use lug_engine::track::{
     EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
     TrackNetwork, Window, NO_INSTANCE,
@@ -15,7 +15,8 @@ pub const BAD_NETWORK_STAGING: i32 = -92;
 pub const NOTHING_HELD: i32 = -93;
 
 const COEFFICIENT_WORDS: usize = 2;
-pub(crate) const POSE_WORDS: usize = COEFFICIENT_WORDS * COEFFICIENTS + 1;
+pub(crate) const POSITION_WORDS: usize = COEFFICIENT_WORDS * COEFFICIENTS;
+pub(crate) const POSE_WORDS: usize = POSITION_WORDS + 1;
 const PIECE_END_WORDS: usize = POSE_WORDS + 1;
 const HELD_END_WORDS: usize = POSE_WORDS + 2;
 const AMONG_END_WORDS: usize = POSE_WORDS + 2;
@@ -62,18 +63,23 @@ fn coefficient(low: u32, high: u32) -> i64 {
     i64::from_ne_bytes((u64::from(high) << 32 | u64::from(low)).to_ne_bytes())
 }
 
-fn pose_of(words: &[u32]) -> Option<Pose16> {
-    let block = words.get(..POSE_WORDS)?;
-    let position: Zeta16 = std::array::from_fn(|k| {
+fn zeta_of(words: &[u32]) -> Option<Zeta16> {
+    let block = words.get(..POSITION_WORDS)?;
+    Some(std::array::from_fn(|k| {
         coefficient(
             block[COEFFICIENT_WORDS * k],
             block[COEFFICIENT_WORDS * k + 1],
         )
-    });
-    Some(Pose16::new(
-        position,
-        i64::from(signed(block[COEFFICIENT_WORDS * COEFFICIENTS])),
-    ))
+    }))
+}
+
+pub(crate) fn position_of(words: &[u32]) -> Option<Position> {
+    Some(zeta_of(words)?.map(i128::from))
+}
+
+fn pose_of(words: &[u32]) -> Option<Pose16> {
+    let heading = *words.get(POSITION_WORDS)?;
+    Some(Pose16::new(zeta_of(words)?, i64::from(signed(heading))))
 }
 
 fn piece_ends_of(words: &[u32]) -> Option<(Pose16, Pose16, Vec<PieceEnd>)> {

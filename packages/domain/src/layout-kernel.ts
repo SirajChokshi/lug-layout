@@ -214,7 +214,9 @@ const NETWORK_END_WORDS = 3;
 const NETWORK_AMONG_WORDS = 2;
 const NETWORK_COEFFICIENT_WORDS = 2;
 const ZETA_COEFFICIENTS = 8;
-export const NETWORK_POSE_WORDS = NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS + 1;
+const NETWORK_POSITION_WORDS = NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS;
+export const NETWORK_POSE_WORDS = NETWORK_POSITION_WORDS + 1;
+const NETWORK_WORD_SPAN = 2 ** 32;
 const NETWORK_AMONG_END_WORDS = NETWORK_POSE_WORDS + 2;
 const NETWORK_WORD_BITS = 32n;
 const NETWORK_WORD_MASK = 0xffffffffn;
@@ -251,17 +253,33 @@ export function checkNetworkId(value: number, what: string): number {
   return value;
 }
 
-export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
+function writeNetworkCoefficients(
+  words: Uint32Array,
+  at: number,
+  position: ReadonlyArray<bigint>,
+): void {
   for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-    const coefficient = pose.position[k] ?? 0n;
+    const low = at + NETWORK_COEFFICIENT_WORDS * k;
+    const coefficient = position[k] ?? 0n;
+    const exact = Number(coefficient);
+    if (Number.isSafeInteger(exact)) {
+      const high = Math.floor(exact / NETWORK_WORD_SPAN);
+      words[low] = exact - high * NETWORK_WORD_SPAN;
+      words[low + 1] = high >>> 0;
+      continue;
+    }
     if (coefficient < INT64_MIN || coefficient > INT64_MAX) {
       throw new RangeError(`track coefficient ${coefficient} passes the network's 64-bit words`);
     }
     const bits = BigInt.asUintN(NETWORK_COEFFICIENT_BITS, coefficient);
-    words[at + NETWORK_COEFFICIENT_WORDS * k] = Number(bits & NETWORK_WORD_MASK);
-    words[at + NETWORK_COEFFICIENT_WORDS * k + 1] = Number(bits >> NETWORK_WORD_BITS);
+    words[low] = Number(bits & NETWORK_WORD_MASK);
+    words[low + 1] = Number(bits >> NETWORK_WORD_BITS);
   }
-  words[at + NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS] = pose.heading;
+}
+
+export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
+  writeNetworkCoefficients(words, at, pose.position);
+  words[at + NETWORK_POSITION_WORDS] = pose.heading;
 }
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
@@ -1531,7 +1549,7 @@ export class LayoutKernel {
     open: KernelZetaPose,
     openPlates: number,
   ): KernelEndMiss | null {
-    if (!this.stagePoses(held, open)) return null;
+    this.stagePositions(held, open);
     const code = this.exports.brr_layout_track_end_miss(
       held.heading,
       heldPlates,
@@ -1549,7 +1567,7 @@ export class LayoutKernel {
     entry: KernelZetaPose,
     straightStuds: number,
   ): KernelFitMiss | null {
-    if (!this.stagePoses(anchor, entry)) return null;
+    this.stagePositions(anchor, entry);
     const code = this.exports.brr_layout_track_fit_miss(
       anchor.heading,
       entry.heading,
@@ -1562,18 +1580,11 @@ export class LayoutKernel {
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
   }
 
-  private stagePoses(first: KernelZetaPose, second: KernelZetaPose): boolean {
-    const bytes = this.exports.brr_layout_floats(2 * ZETA_COEFFICIENTS) >>> 0;
-    const at = bytes / Float64Array.BYTES_PER_ELEMENT;
-    const floats = this.memoryFloats();
-    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-      const a = Number(first.position[k] ?? 0n);
-      const b = Number(second.position[k] ?? 0n);
-      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return false;
-      floats[at + k] = a;
-      floats[at + ZETA_COEFFICIENTS + k] = b;
-    }
-    return true;
+  private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
+    const at = this.exports.brr_layout_words(2 * NETWORK_POSITION_WORDS) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    writeNetworkCoefficients(words, at, first.position);
+    writeNetworkCoefficients(words, at + NETWORK_POSITION_WORDS, second.position);
   }
 
   closureBegin(begin: KernelClosureBegin): number {

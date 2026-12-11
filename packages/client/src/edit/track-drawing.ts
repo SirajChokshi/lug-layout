@@ -2855,8 +2855,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
-        fitMissed: (anchor, entry) =>
-          this.kernel().trackFitMiss(anchor, entry, straightStuds),
+        fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
       },
       this.layout.count,
       (placement) => liftRefusal(placement) === null,

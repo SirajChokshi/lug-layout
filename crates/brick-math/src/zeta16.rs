@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
-use std::ops::{Add, Neg};
+use std::ops::{Add, Neg, Sub};
 use std::rc::Rc;
 
 use crate::trig::{cos, sin};
@@ -52,7 +52,10 @@ pub fn add<T: Copy + Add<Output = T>>(
     std::array::from_fn(|k| a[k] + b[k])
 }
 
-pub fn subtract(a: &Zeta16, b: &Zeta16) -> Zeta16 {
+pub fn subtract<T: Copy + Sub<Output = T>>(
+    a: &[T; COEFFICIENTS],
+    b: &[T; COEFFICIENTS],
+) -> [T; COEFFICIENTS] {
     std::array::from_fn(|k| a[k] - b[k])
 }
 

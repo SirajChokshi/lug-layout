@@ -1,9 +1,9 @@
 use brick_layout::units::STUD_LDU;
 use brick_layout::{LatticePose, QuarterTurn};
-use brick_math::zeta16::{
-    add, normalize_heading, rotate, Pose16, COEFFICIENTS, HALF_TURN, ORDER, ZERO,
-};
+use brick_math::zeta16::{normalize_heading, Pose16, COEFFICIENTS, HALF_TURN, ORDER, ZERO};
 use rustc_hash::FxHashMap;
+
+pub use crate::wide::{Position, WidePose};
 
 pub const WORLD_FRAME: u32 = 0;
 pub const NO_INSTANCE: u32 = u32::MAX;
@@ -15,30 +15,6 @@ const QUARTER_AXIS: usize = COEFFICIENTS / 2;
 const STEPS_PER_QUARTER_TURN: i64 = ORDER / 4;
 const STUD: i128 = STUD_LDU as i128;
 const NEAR_MISS_STUDS: i128 = 4;
-
-pub type Position = [i128; COEFFICIENTS];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WidePose {
-    pub position: Position,
-    pub heading: i64,
-}
-
-impl WidePose {
-    pub fn of(pose: &Pose16) -> WidePose {
-        WidePose {
-            position: pose.position.map(i128::from),
-            heading: pose.heading,
-        }
-    }
-
-    pub fn then(&self, local: &WidePose) -> WidePose {
-        WidePose {
-            position: add(&self.position, &rotate(&local.position, self.heading)),
-            heading: normalize_heading(self.heading + local.heading),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Member {

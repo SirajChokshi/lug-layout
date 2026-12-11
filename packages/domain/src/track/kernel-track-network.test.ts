@@ -68,3 +68,31 @@ describe("the layout module's track network past int32", () => {
     expect(network.memberCount).toBe(0);
   });
 });
+
+describe("the layout module's track misses past exact doubles", () => {
+  const PELL_NUMERATOR = 14_398_739_476_117_879n;
+  const PELL_DENOMINATOR = 10_181_446_324_101_389n;
+  const far = zeta16([PELL_NUMERATOR, 0n, -PELL_DENOMINATOR, 0n, 0n, 0n, PELL_DENOMINATOR, 0n]);
+  const ahead = zeta16([
+    PELL_NUMERATOR + 1n,
+    0n,
+    -PELL_DENOMINATOR,
+    0n,
+    0n,
+    0n,
+    PELL_DENOMINATOR,
+    0n,
+  ]);
+
+  it("names a held end a stud short of a laid end, and a laid end above it, whose coefficients pass exact doubles", () => {
+    const kernel = freshLayoutKernel();
+
+    expect({
+      short: kernel.trackEndMiss(pose16(far, 0), 0, pose16(ahead, HALF_TURN_16), 0),
+      higher: kernel.trackEndMiss(pose16(far, 0), 0, pose16(far, HALF_TURN_16), 2),
+    }).toEqual({
+      short: { kind: "short", count: 1 },
+      higher: { kind: "higher", count: 2 },
+    });
+  });
+});
