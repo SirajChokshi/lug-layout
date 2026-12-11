@@ -1,4 +1,9 @@
-import { KernelClearClosure, type LayoutKernel, type ResumableClearClosure } from "@brr/domain";
+import {
+  KernelClearClosure,
+  type ClosureKernel,
+  type LayoutKernel,
+  type ResumableClearClosure,
+} from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { layoutKernelOf } from "../layout/layout-module.test-support.ts";
 
@@ -7,7 +12,7 @@ export async function layoutKernel(): Promise<LayoutKernel> {
 }
 
 export async function searchingClosures(
-  kernel: LayoutKernel | null = null,
+  kernel: ClosureKernel | null = null,
 ): Promise<ResumableClearClosure> {
   const search = new KernelClearClosure(kernel ?? (await layoutKernel()));
   return {
@@ -19,7 +24,7 @@ export async function searchingClosures(
   };
 }
 
-export function settledClosures(kernel: LayoutKernel): ResumableClearClosure {
+export function settledClosures(kernel: ClosureKernel): ResumableClearClosure {
   const search = new KernelClearClosure(kernel);
   return {
     prepare: (clearance, studlessTops) =>

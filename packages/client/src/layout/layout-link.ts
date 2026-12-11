@@ -309,6 +309,10 @@ export class LayoutLink {
     args: new Float64Array(0),
     count: 0,
   };
+  private readonly closureRequest: { readonly kind: "closure"; call: ClosureCall } = {
+    kind: "closure",
+    call: { op: "drop", job: 0 },
+  };
   private readonly editRequest = {
     kind: "edit" as const,
     op: 0 as LayoutEditOp,
@@ -671,7 +675,9 @@ export class LayoutLink {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
     if (call.op === "advance") this.owedReplies++;
-    this.post(endpoint, { kind: "closure", call });
+    const request = this.closureRequest;
+    request.call = call;
+    this.post(endpoint, request);
   }
 
   onLaidChange(listener: () => void): void {

@@ -10,6 +10,7 @@ import {
   type LayoutReply,
   type LayoutRequest,
   type BodyFacts,
+  type ClosureKernel,
   type ModelConnectors,
   type PlacementBody,
   type ResumableClearClosure,
@@ -24,9 +25,13 @@ import {
   type RpcPort,
 } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import type { Container } from "inversify";
+import { Container } from "inversify";
+import { mainThreadModules } from "../client.module.ts";
 import type { EngineModuleSources } from "../engine/engine-modules.ts";
+import type { ILaidTrack } from "./layout-track-network.ts";
 import {
+  LAID_TRACK,
+  LAYOUT_CLOSURES,
   LAYOUT_LINK,
   LAYOUT_MODULE,
   PLACEMENT_SEARCH,
@@ -129,6 +134,30 @@ export async function layoutConfig(): Promise<{
 export async function installTestLayoutKernel(container: Container): Promise<void> {
   const status = await container.get(LAYOUT_MODULE).install();
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
+}
+
+export async function workerTrackKernel(): Promise<
+  readonly [ILaidTrack, () => ResumableClearClosure, ClosureKernel]
+> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
+  await installTestLayoutKernel(container);
+  const closureKernel = container.get(LAYOUT_CLOSURES);
+  let closures: ResumableClearClosure | null = null;
+  return [
+    container.get(LAID_TRACK),
+    () => {
+      closures ??= resumableClearClosure(closureKernel);
+      return closures;
+    },
+    closureKernel,
+  ];
 }
 
 export function trackKernelFor(

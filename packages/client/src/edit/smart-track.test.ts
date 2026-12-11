@@ -1,4 +1,4 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, workerTrackKernel } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -72,10 +72,9 @@ import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
-
 const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const onKernel = await workerTrackKernel();
+const [, , workerClosures] = onKernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -1882,8 +1881,8 @@ function compareSliced(
 it(
   "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what a search run to the end shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what that search lays",
   async () => {
-    const searching = await searchingClosures();
-    const settled = settledClosures(kernel);
+    const searching = await searchingClosures(workerClosures);
+    const settled = settledClosures(workerClosures);
     const random = seeded(PENDING_SEED);
     const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     const layouts = [

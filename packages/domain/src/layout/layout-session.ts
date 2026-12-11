@@ -172,6 +172,21 @@ export class LayoutSession {
   private readonly kits = new Map<number, number>();
   private readonly jobs = new Map<number, number>();
   private readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
+  private readonly stepped: {
+    readonly kind: "closureStep";
+    job: number;
+    status: KernelClosureStatus;
+    readonly query: Int32Array;
+    run: ReadonlyArray<number>;
+    blocker: number;
+  } = {
+    kind: "closureStep",
+    job: 0,
+    status: "pending",
+    query: this.query,
+    run: NO_RUN,
+    blocker: 0,
+  };
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -1180,14 +1195,12 @@ export class LayoutSession {
           call.budget,
           this.query,
         );
-        this.reply({
-          kind: "closureStep",
-          job: call.job,
-          status,
-          query: this.query,
-          run: status === "exact" ? kernel.closureRun() : NO_RUN,
-          blocker: status === "blocked" ? kernel.closureBlocker() : 0,
-        });
+        const stepped = this.stepped;
+        stepped.job = call.job;
+        stepped.status = status;
+        stepped.run = status === "exact" ? kernel.closureRun() : NO_RUN;
+        stepped.blocker = status === "blocked" ? kernel.closureBlocker() : 0;
+        this.reply(stepped);
         return;
       }
       case "answer":

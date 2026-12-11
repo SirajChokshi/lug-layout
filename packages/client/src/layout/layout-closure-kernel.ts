@@ -43,6 +43,8 @@ export class LayoutClosureKernel implements ClosureKernel {
   private readonly jobs = new Map<number, Steps>();
   private run: ReadonlyArray<number> = NO_RUN;
   private blocker = 0;
+  private readonly advanceCall = { op: "advance" as const, job: 0, budget: 0 };
+  private readonly answerCall = { op: "answer" as const, job: 0, supported: false };
 
   constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {
     link.onClosureStep(this.stepped);
@@ -53,7 +55,8 @@ export class LayoutClosureKernel implements ClosureKernel {
     if (!steps) return;
     steps.inFlight = false;
     steps.status = step.status;
-    steps.query.set(step.query.subarray(0, steps.query.length));
+    const { query } = steps;
+    for (let k = 0; k < query.length; k++) query[k] = step.query[k] ?? 0;
     steps.run = step.status === "exact" ? [...step.run] : NO_RUN;
     steps.blocker = step.blocker;
   };
@@ -116,7 +119,10 @@ export class LayoutClosureKernel implements ClosureKernel {
     if (!steps) throw new RangeError(`closure job ${job} isn't running`);
     if (steps.status === null && !steps.inFlight) {
       steps.inFlight = true;
-      this.link.closure({ op: "advance", job, budget });
+      const call = this.advanceCall;
+      call.job = job;
+      call.budget = budget;
+      this.link.closure(call);
     }
     const status = steps.status;
     if (status === null) throw LAYOUT_PENDING;
@@ -136,7 +142,10 @@ export class LayoutClosureKernel implements ClosureKernel {
   }
 
   closureAnswer(job: number, supported: boolean): void {
-    this.link.closure({ op: "answer", job, supported });
+    const call = this.answerCall;
+    call.job = job;
+    call.supported = supported;
+    this.link.closure(call);
   }
 
   closureDrop(job: number): void {

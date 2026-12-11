@@ -6514,7 +6514,8 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (!this.tracks.dragging() || !this.groundHit(ndcX, ndcY)) return;
-    this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
+    const { hitX, hitZ } = this;
+    this.settleOr("drag move", () => this.update(this.tracks.moveDrag(hitX, hitZ)));
   }
 
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {

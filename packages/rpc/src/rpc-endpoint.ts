@@ -46,6 +46,8 @@ interface Outgoing<Body> {
   body: Body | undefined;
 }
 
+const NO_TRANSFER: Transferable[] = [];
+
 export class RpcEndpoint<Send, Receive> {
   private nextId = 1;
   private readonly pending = new Map<number, Pending<Receive>>();
@@ -70,16 +72,16 @@ export class RpcEndpoint<Send, Receive> {
     this.handler = handler;
   }
 
-  post(body: Send, transfer: Transferable[] = []): void {
+  post(body: Send, transfer: Transferable[] = NO_TRANSFER): void {
     this.send(NO_REPLY, body, transfer);
   }
 
-  request(body: Send, transfer: Transferable[] = []): Promise<Receive> {
+  request(body: Send, transfer: Transferable[] = NO_TRANSFER): Promise<Receive> {
     const id = this.send(NO_REPLY, body, transfer);
     return new Promise((resolve) => this.pending.set(id, { resolve }));
   }
 
-  reply(to: number, body: Send, transfer: Transferable[] = []): void {
+  reply(to: number, body: Send, transfer: Transferable[] = NO_TRANSFER): void {
     this.send(to, body, transfer);
   }
 
