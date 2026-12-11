@@ -449,16 +449,8 @@ const worldOut = process.env["LARGE_LAYOUT_OUT"];
 if (worldOut) {
   await mkdir(worldOut, { recursive: true });
   await writeFile(join(worldOut, "large-layout.brr.zip"), (await editor.exportWorld()).bytes);
-  const besideBaseplates = { x: tileCentre(GRID_TILES), z: tileCentre(1) };
-  const trackZ = tileCentre(3);
   const edits = {
-    module: { item: "omr:10185-1", at: besideBaseplates },
-    track: {
-      item: TRACK_ITEM,
-      from: { x: GRID_TILES * TILE_LDU, z: trackZ },
-      to: { x: (GRID_TILES + TRACK_RUN_TILES) * TILE_LDU, z: trackZ },
-      extensions: 3,
-    },
+    module: { item: "omr:10185-1", at: { x: tileCentre(GRID_TILES), z: tileCentre(1) } },
   };
   await writeFile(join(worldOut, "large-layout.edits.json"), `${JSON.stringify(edits, null, 2)}\n`);
 }

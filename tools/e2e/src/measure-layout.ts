@@ -8,6 +8,9 @@ import { chromium, type Browser, type CDPSession, type Page } from "playwright-c
 import type { Point } from "./show-world/show-layout.ts";
 import type { EditScript } from "./show-world/show-world-builder.ts";
 
+type TrackEdits = EditScript["track"];
+type SiteEdits = Omit<EditScript, "track"> & { readonly track?: TrackEdits };
+
 interface TraceEvent {
   readonly name: string;
   readonly ph: string;
@@ -776,10 +779,11 @@ function nearestStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU;
 }
 
-async function zoomOnto(page: Page, script: EditScript): Promise<ScreenMap> {
+async function zoomOnto(page: Page, script: SiteEdits): Promise<ScreenMap> {
+  const towards = script.track?.to ?? script.module.at;
   const site = {
-    x: nearestStud((script.module.at.x + script.track.to.x) / 2),
-    z: nearestStud((script.module.at.z + script.track.to.z) / 2),
+    x: nearestStud((script.module.at.x + towards.x) / 2),
+    z: nearestStud((script.module.at.z + towards.z) / 2),
   };
   const statsSummary = page.locator(".editor-hud > summary");
   const folded = (await page.locator(".editor-hud").getAttribute("open")) === null;
@@ -805,7 +809,7 @@ async function moduleCycle(
   page: Page,
   map: ScreenMap,
   log: LatencyLog,
-  script: EditScript,
+  script: SiteEdits,
 ): Promise<void> {
   await pick(page, script.module.item);
   const at = await map.aim(script.module.at);
@@ -825,12 +829,12 @@ async function trackCycle(
   page: Page,
   map: ScreenMap,
   log: LatencyLog,
-  script: EditScript,
+  track: TrackEdits,
 ): Promise<void> {
   await page.keyboard.press("Escape");
-  await pick(page, script.track.item);
-  const from = await map.aim(script.track.from);
-  const to = await map.aim(script.track.to);
+  await pick(page, track.item);
+  const from = await map.aim(track.from);
+  const to = await map.aim(track.to);
   const laid = await log.edit("track commit, drag", async () => {
     await page.mouse.move(from.sx, from.sy);
     await page.mouse.down();
@@ -842,10 +846,10 @@ async function trackCycle(
   });
   if (!laid) return;
   let commits = 1;
-  for (let press = 0; press < script.track.extensions; press++) {
+  for (let press = 0; press < track.extensions; press++) {
     if (await log.edit("track commit, W", () => page.keyboard.press("w"))) commits++;
   }
-  await deleteLaidPiece(page, map, log, script);
+  await deleteLaidPiece(page, map, log, track);
   for (let undo = 0; undo < commits; undo++) {
     await log.edit("undo track", () => page.keyboard.press("Control+z"));
   }
@@ -855,7 +859,7 @@ async function deleteLaidPiece(
   page: Page,
   map: ScreenMap,
   log: LatencyLog,
-  script: EditScript,
+  track: TrackEdits,
 ): Promise<void> {
   for (
     let press = 0;
@@ -865,8 +869,8 @@ async function deleteLaidPiece(
     await page.keyboard.press("Escape");
   }
   const middle = await map.aim({
-    x: (script.track.from.x + script.track.to.x) / 2,
-    z: (script.track.from.z + script.track.to.z) / 2,
+    x: (track.from.x + track.to.x) / 2,
+    z: (track.from.z + track.to.z) / 2,
   });
   await page.mouse.click(middle.sx, middle.sy);
   const selected = await editorAttribute(page, "data-selection");
@@ -883,7 +887,7 @@ async function hoverHeld(
   browser: Browser,
   page: Page,
   map: ScreenMap,
-  script: EditScript,
+  script: SiteEdits,
   gestureMs: number,
 ): Promise<HoverMeasurement> {
   await page.keyboard.press("Escape");
@@ -906,7 +910,7 @@ async function hoverHeld(
 async function measureEdits(
   browser: Browser,
   page: Page,
-  script: EditScript,
+  script: SiteEdits,
   repeats: number,
   hoverMs: number,
 ): Promise<EditMeasurement> {
@@ -915,7 +919,8 @@ async function measureEdits(
   await until(() => meshesSettled(page), "the meshes at the edit site");
   const log = new LatencyLog(page);
   for (let cycle = 0; cycle < repeats; cycle++) await moduleCycle(page, map, log, script);
-  for (let cycle = 0; cycle < repeats; cycle++) await trackCycle(page, map, log, script);
+  const { track } = script;
+  if (track) for (let cycle = 0; cycle < repeats; cycle++) await trackCycle(page, map, log, track);
   const hover = await hoverHeld(browser, page, map, script, hoverMs);
   await setPlacementMode(page, "assist");
   const assistHover = await hoverHeld(browser, page, map, script, hoverMs);
@@ -926,10 +931,10 @@ function stemOf(path: string): string {
   return basename(path).replace(PLAN_ARCHIVE, "").replace(WORLD_ARCHIVE, "");
 }
 
-function editScript(path: string): EditScript | null {
+function editScript(path: string): SiteEdits | null {
   const sidecar = join(dirname(path), `${stemOf(path)}.edits.json`);
   if (!existsSync(sidecar)) return null;
-  const parsed: EditScript = JSON.parse(readFileSync(sidecar, "utf8"));
+  const parsed: SiteEdits = JSON.parse(readFileSync(sidecar, "utf8"));
   return parsed;
 }
 
