@@ -4,28 +4,23 @@ import {
   MateReport,
   NO_PARTNER,
   NO_PART_INSTANCE,
-  NO_STUD_TOP,
   ProposalProgress,
   REST_RESTS,
-  REST_TIPS,
   REST_UNTOUCHED,
-  StudTopLift,
   ModelConnectors,
   type CellVolumes,
-  type CheckOp,
   type ConnectionSolver,
   type ConnectorTable,
   type LatticePose,
   type OverlapHit,
   type PartInstances,
   type RestAnswer,
-  type RestModel,
   type SnapMating,
   type SnapWindow,
   type ModelTrackPiece,
   type TrackEnd,
 } from "@brr/domain";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
+import { PLATE_LDU } from "@brr/math";
 import { inject, injectable } from "inversify";
 import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
@@ -38,7 +33,6 @@ import {
 } from "../tokens.ts";
 import type { IHoleWorld } from "../edit/hole-pins.ts";
 import {
-  HeldPartIndex,
   LazyHeld,
   type HeldCells,
   type IBodyIndex,
@@ -48,7 +42,6 @@ import {
 import { Candidates, ConnectorBoxes } from "./connector-boxes.ts";
 import { TRACK_FAMILY } from "./finders.ts";
 import { placementBefore } from "./placement-order.ts";
-import { BLOCKED, FREE, PoseMemo, UNKNOWN } from "./pose-memo.ts";
 import type { FrozenVolumes } from "./placeable-volumes.ts";
 import { PosedCells, posedCellX, posedCellZ } from "./posed-cells.ts";
 import type { RestFaces } from "./rest-faces.ts";
@@ -57,23 +50,16 @@ import {
   PlacementCheckAnswer,
   copyHit,
 } from "../layout/kernel-placement-check.ts";
+import { KernelPlacementWalk, type WalkScratch } from "../layout/kernel-placement-walk.ts";
 
-const POSE_WORDS = 4;
 const EXTENT_X0 = 0;
 const EXTENT_Z0 = 1;
 const EXTENT_X1 = 2;
 const EXTENT_Z1 = 3;
 const EXTENT_INTS = 4;
-const HANGS = 0;
-const RESTS = 1;
-const RESTS_PRESSING_UP = 2;
 const NO_PLACEMENT = -1;
 const ANY_TABLE_Y_PLATES = 0;
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
-
-function standsWithoutAddedPins(support: number): boolean {
-  return support === RESTS || support === RESTS_PRESSING_UP;
-}
 
 export const SETTLED_AT_ONCE = 0;
 
@@ -164,6 +150,7 @@ export interface IPlacementSearch {
     out: PlacementChoice,
   ): number;
   advance(ticket: number, deadlineMs: number): SearchStep;
+  step(ticket: number, budget: number): SearchStep;
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
@@ -231,21 +218,7 @@ interface PosedConnectors {
   readonly pose: LatticePose;
 }
 
-const TURNS = 4;
-const INITIAL_KEYS = 64;
-const TURN_KEYS = 3 * TURNS;
-const NO_REGION = -1;
-const COVER_ATTEMPTS = 2;
-const PROPOSAL_SLOTS = 64;
-const RESTARTS_BEFORE_UNSLICED_WALK = 2;
-const PHASE_IDLE = 0;
-const PHASE_COVER = 1;
-const PHASE_WALK = 2;
-const COVER_HELD = 0;
-const COVER_TURNED = 1;
-const COVER_DONE = 0;
-const COVER_RUNNING = 1;
-const COVER_NO_ROOM = 2;
+const WALK_SLICE = 16;
 
 function asWhole(value: number): number {
   if (!Number.isInteger(value)) throw new RangeError(`${value} is not a whole number`);
@@ -267,117 +240,6 @@ class Pose implements LatticePose {
   }
 }
 
-class RegionWindow implements SnapWindow {
-  x = 0;
-  z = 0;
-  yPlates = 0;
-  rot = 0;
-  cells = NO_REGION;
-  plates = 0;
-  turns = 1;
-
-  copy(from: SnapWindow): void {
-    this.x = from.x;
-    this.z = from.z;
-    this.yPlates = from.yPlates;
-    this.rot = from.rot;
-    this.cells = from.cells;
-    this.plates = from.plates;
-    this.turns = from.turns;
-  }
-}
-
-class Candidate {
-  found = false;
-  key = 0;
-  rise = 0;
-  reach = 0;
-  joints = 0;
-  votes = 0;
-
-  reset(): void {
-    this.found = false;
-  }
-
-  consider(key: number, rise: number, reach: number, joints: number, votes: number): void {
-    if (this.found && !this.outrankedBy(rise, reach, joints, votes)) return;
-    this.found = true;
-    this.key = key;
-    this.rise = rise;
-    this.reach = reach;
-    this.joints = joints;
-    this.votes = votes;
-  }
-
-  private outrankedBy(rise: number, reach: number, joints: number, votes: number): boolean {
-    if (rise !== this.rise) return rise < this.rise;
-    if (reach !== this.reach) return reach < this.reach;
-    return joints > this.joints || (joints === this.joints && votes > this.votes);
-  }
-}
-
-class Flight implements PlacementWindow {
-  studTopYPlates = 0;
-  x = 0;
-  z = 0;
-  yPlates = 0;
-  rot = 0;
-  cells = 0;
-  plates = 0;
-  turns = 1;
-  radiusLdu = 0;
-  firstTurn = 0;
-  body: PlacementBody | null = null;
-  out: PlacementChoice | null = null;
-  tableYPlates = 0;
-  moving = NO_PLACEMENT;
-  revision = -1;
-  keyCount = 0;
-  nextKey = 0;
-  readonly resting = new Candidate();
-  readonly loose = new Candidate();
-  restLevels = new Uint8Array(0);
-  levels = 0;
-  restsAtCursor = false;
-  coverAttempt = 0;
-  coverStage = COVER_HELD;
-  covering = false;
-  coverRevision = -1;
-  coverRestarts = 0;
-  phase = PHASE_IDLE;
-  ticket = SETTLED_AT_ONCE;
-
-  copyWindow(window: PlacementWindow): void {
-    this.x = window.x;
-    this.z = window.z;
-    this.yPlates = window.yPlates;
-    this.rot = window.rot;
-    this.cells = window.cells;
-    this.plates = window.plates;
-    this.turns = window.turns;
-    this.radiusLdu = window.radiusLdu;
-    this.firstTurn = window.firstTurn;
-  }
-
-  release(): void {
-    this.phase = PHASE_IDLE;
-    this.covering = false;
-    this.coverRestarts = 0;
-    this.body = null;
-    this.out = null;
-    this.ticket++;
-  }
-}
-
-function reachesBeyondCursor(window: PlacementWindow): boolean {
-  return window.radiusLdu > 0 || window.plates > 0 || window.turns > 1;
-}
-
-function quarterTurnsBetween(a: number, b: number): number {
-  const turns = (((a - b) % TURNS) + TURNS) % TURNS;
-  return Math.min(turns, TURNS - turns);
-}
-
 const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
 @injectable()
@@ -389,32 +251,27 @@ export class PlacementSearch implements IPlacementSearch {
   private readonly pluginMates = new MateReport();
   private readonly answer = new PlacementCheckAnswer();
   private checker: KernelPlacementCheck | null = null;
-  private keys = new Float64Array(INITIAL_KEYS);
-  private readonly proposals = new CandidatePoses();
-  private readonly memo = new PoseMemo();
-  private readonly heldRegion = new RegionWindow();
-  private readonly turnedRegion = new RegionWindow();
-  private readonly proposing = new RegionWindow();
-  private readonly progress = new ProposalProgress();
-  private readonly flight = new Flight();
-  private memoModel: ModelConnectors | null = null;
-  private memoRevision = -1;
-  private memoMoving = NO_PLACEMENT;
+  private walker: KernelPlacementWalk | null = null;
+  private readonly walkScratch: WalkScratch = {
+    cursor: new MateReport(),
+    at: new MateReport(),
+    held: new CandidatePoses(),
+    turned: new CandidatePoses(),
+    progress: new ProposalProgress(),
+  };
+  private ticket = SETTLED_AT_ONCE;
+  private flying = false;
+  private flightRevision = 0;
+  private flightOut: PlacementChoice | null = null;
   private edits = 0;
-  private readonly countPose = new Pose();
   private readonly scratch = new PosedCells(0);
   private readonly pose = new Pose();
   private readonly passedPose = new Pose();
   private readonly extent = new Int32Array(EXTENT_INTS);
-  private moving = NO_PLACEMENT;
-  private levelSlots = new Int32Array(0);
-  private levelPoses = new Int32Array(0);
-  private cursorOverlaps = false;
   private withheld = NO_PLACEMENTS;
   private readonly withdrawing: Array<[number, PosedConnectors]> = [];
   private withdrawingCount = 0;
   private readonly rest: RestAnswer = { verdict: REST_UNTOUCHED, owners: [] };
-  private readonly levelsFound: number[] = [];
 
   constructor(
     @inject(CONNECTION_SOLVER) private readonly solver: ConnectionSolver,
@@ -427,21 +284,13 @@ export class PlacementSearch implements IPlacementSearch {
     trackNetwork.onLaidChange(() => {
       this.edits++;
     });
-    this.heldParts = new HeldPartIndex(this.bodies, this.heldCells);
   }
 
   private readonly heldCells = new LazyHeld(this.scratch);
-  private readonly heldParts: HeldPartIndex;
 
   private held(local: CellVolumes, pose: LatticePose): HeldCells {
     return this.heldCells.as(local, pose);
   }
-
-  private readonly studTops = new StudTopLift();
-  private readonly placedConnectors = (owner: number): Placed | undefined => this.placed.get(owner);
-
-  private readonly bystands = (owner: number): boolean =>
-    owner === this.moving || (this.withheld.size > 0 && this.withheld.has(owner));
 
   private readonly restingPlaced: Array<Placed | undefined> = [];
   private readonly connectorBoxes = new ConnectorBoxes();
@@ -574,7 +423,7 @@ export class PlacementSearch implements IPlacementSearch {
     out: PlacementChoice,
   ): void {
     const ticket = this.begin(body, window, tableYPlates, moving, out);
-    if (ticket !== SETTLED_AT_ONCE) this.advance(ticket, Number.POSITIVE_INFINITY);
+    if (ticket !== SETTLED_AT_ONCE) this.step(ticket, Number.POSITIVE_INFINITY);
   }
 
   begin(
@@ -585,71 +434,49 @@ export class PlacementSearch implements IPlacementSearch {
     out: PlacementChoice,
   ): number {
     this.cancel();
-    const { model, volumes } = body;
-    this.moving = moving ?? NO_PLACEMENT;
-    out.walked = 0;
-    const reaches = reachesBeyondCursor(window);
-    this.atCursor(body, window, tableYPlates, out, reaches ? "cursor-support" : "cursor");
-    const matedAtCursor = out.accepted && out.votes > 0;
-    const studTopPlates =
-      this.cursorOverlaps && reaches
-        ? this.studTops.lowestPlates(
-            this.held(volumes, window).posed,
-            this.heldParts,
-            this.bystands,
-            this.placedConnectors,
-          )
-        : NO_STUD_TOP;
-    this.flight.studTopYPlates =
-      studTopPlates === NO_STUD_TOP ? window.yPlates : window.yPlates + studTopPlates;
-    if (!reaches || (matedAtCursor && standsWithoutAddedPins(this.answer.support))) {
-      this.moving = NO_PLACEMENT;
+    const walker = this.walks();
+    if (walker.aim(body, window, tableYPlates, moving ?? NO_PLACEMENT, this.edits, out)) {
       return SETTLED_AT_ONCE;
     }
-    const flight = this.flight;
-    flight.copyWindow(window);
-    flight.body = body;
-    flight.tableYPlates = tableYPlates;
-    flight.moving = this.moving;
-    flight.out = out;
-    flight.revision = this.edits;
-    flight.keyCount = this.reachOrder(flight, tableYPlates);
-    flight.restsAtCursor = out.accepted;
-    this.markRestLevels(flight, volumes);
-    this.prepareMemo(model, flight.keyCount);
-    flight.nextKey = 0;
-    flight.resting.reset();
-    flight.loose.reset();
-    flight.coverAttempt = 0;
-    flight.coverStage = COVER_HELD;
-    flight.covering = false;
-    flight.coverRestarts = 0;
-    flight.phase = PHASE_COVER;
-    this.moving = NO_PLACEMENT;
-    return flight.ticket;
+    this.flying = true;
+    this.flightRevision = this.edits;
+    this.flightOut = out;
+    return this.ticket;
   }
 
   advance(ticket: number, deadlineMs: number): SearchStep {
-    const flight = this.flight;
-    if (ticket !== flight.ticket || flight.phase === PHASE_IDLE) return "stale";
-    if (flight.revision !== this.edits) {
-      this.cancel();
-      return "stale";
+    const out = this.flown(ticket);
+    if (!out) return "stale";
+    const walker = this.walks();
+    for (;;) {
+      const budget = performance.now() >= deadlineMs ? 0 : WALK_SLICE;
+      if (walker.advance(budget, out) === "settled") return this.settled();
+      if (performance.now() >= deadlineMs) return "running";
     }
-    this.moving = flight.moving;
-    if (flight.phase === PHASE_COVER && this.coverStep(flight, deadlineMs)) {
-      flight.phase = PHASE_WALK;
-    }
-    const settled = flight.phase === PHASE_WALK && this.walkStep(flight, deadlineMs);
-    this.moving = NO_PLACEMENT;
-    if (!settled) return "running";
-    this.finishWalk(flight);
-    this.cancel();
-    return "settled";
+  }
+
+  step(ticket: number, budget: number): SearchStep {
+    const out = this.flown(ticket);
+    if (!out) return "stale";
+    return this.walks().advance(budget, out) === "settled" ? this.settled() : "running";
   }
 
   cancel(): void {
-    this.flight.release();
+    this.flying = false;
+    this.flightOut = null;
+    this.ticket++;
+  }
+
+  private flown(ticket: number): PlacementChoice | null {
+    if (ticket !== this.ticket || !this.flying) return null;
+    if (this.flightRevision === this.edits) return this.flightOut;
+    this.cancel();
+    return null;
+  }
+
+  private settled(): SearchStep {
+    this.cancel();
+    return "settled";
   }
 
   private atCursor(
@@ -657,17 +484,32 @@ export class PlacementSearch implements IPlacementSearch {
     window: LatticePose,
     tableYPlates: number,
     out: PlacementChoice,
-    op: CheckOp,
   ): void {
     const pose = this.pose.wholeFrom(window);
-    const answer = this.checks().run(op, body, pose, tableYPlates, this.moving, this.answer);
+    const answer = this.checks().run("cursor", body, pose, tableYPlates, NO_PLACEMENT, this.answer);
     this.chooseAt(out, pose, answer.votes);
     out.walked++;
     out.accepted = answer.accepted;
     out.footing = answer.footing;
     out.footedBy = answer.footedBy;
     if (answer.blocked) copyHit(answer.hit, out.overlap);
-    this.cursorOverlaps = answer.blocked && pose.yPlates >= tableYPlates;
+  }
+
+  private walks(): KernelPlacementWalk {
+    const index = this.bodies.checkIndex();
+    let walker = this.walker;
+    if (walker?.bodies !== index) {
+      walker = new KernelPlacementWalk(
+        index.kernel,
+        this.solver,
+        index,
+        this.rests.kernel,
+        this.holes,
+        this.walkScratch,
+      );
+      this.walker = walker;
+    }
+    return walker;
   }
 
   private checks(): KernelPlacementCheck {
@@ -685,365 +527,6 @@ export class PlacementSearch implements IPlacementSearch {
       this.checker = checker;
     }
     return checker;
-  }
-
-  private footOnFaces(volumes: RestModel, pose: LatticePose, out: PlacementChoice): void {
-    const rest = this.rest;
-    this.rests.rests(volumes, pose, this.movingOrNull(), rest);
-    out.footedBy = rest.owners[0] ?? NO_PLACEMENT;
-    switch (rest.verdict) {
-      case REST_RESTS:
-        out.footing = "loose";
-        return;
-      case REST_TIPS:
-        out.footing = "tips";
-        return;
-      case REST_UNTOUCHED:
-        out.footing = "nothing";
-        return;
-      default: {
-        const unhandled: never = rest.verdict;
-        throw new Error(`unhandled rest verdict ${String(unhandled)}`);
-      }
-    }
-  }
-
-  private movingOrNull(): number | null {
-    return this.moving === NO_PLACEMENT ? null : this.moving;
-  }
-
-  private markRestLevels(flight: Flight, volumes: RestModel): void {
-    const levels = 2 * flight.plates + 1;
-    const size = TURNS * levels;
-    if (flight.restLevels.length < size) flight.restLevels = new Uint8Array(size);
-    flight.restLevels.fill(0, 0, size);
-    flight.levels = levels;
-    if (flight.restsAtCursor) return;
-    const window = this.countPose;
-    for (let turn = flight.firstTurn; turn < flight.turns; turn++) {
-      window.x = asWhole(flight.x);
-      window.z = asWhole(flight.z);
-      window.yPlates = asWhole(flight.yPlates);
-      window.rot = asWhole((flight.rot + turn) % TURNS);
-      this.rests.levels(
-        volumes,
-        window,
-        flight.cells,
-        flight.plates,
-        this.movingOrNull(),
-        this.levelsFound,
-      );
-      const found = this.levelsFound;
-      for (let k = 0; k < found.length; k++) {
-        const y = found[k] ?? flight.yPlates;
-        flight.restLevels[window.rot * levels + (y - flight.yPlates + flight.plates)] = 1;
-      }
-    }
-  }
-
-  private restLevelAt(flight: Flight, pose: LatticePose): boolean {
-    const level = pose.yPlates - flight.yPlates + flight.plates;
-    return flight.restLevels[pose.rot * flight.levels + level] === 1;
-  }
-
-  private prepareMemo(model: ModelConnectors, count: number): void {
-    if (
-      model === this.memoModel &&
-      this.edits === this.memoRevision &&
-      this.moving === this.memoMoving &&
-      this.memo.roomFor(count)
-    ) {
-      return;
-    }
-    this.memo.reset();
-    this.memoModel = model;
-    this.memoRevision = this.edits;
-    this.memoMoving = this.moving;
-    this.heldRegion.cells = NO_REGION;
-    this.turnedRegion.cells = NO_REGION;
-  }
-
-  private placedRevision(): number {
-    this.solver.reinsertWithdrawn();
-    return this.solver.revision;
-  }
-
-  private coverStep(flight: Flight, deadlineMs: number): boolean {
-    for (;;) {
-      const held = flight.coverStage === COVER_HELD;
-      const turns = held ? 1 : flight.turns - 1;
-      if ((held && flight.firstTurn !== 0) || turns <= 0) {
-        if (!held) return true;
-        flight.coverStage = COVER_TURNED;
-        continue;
-      }
-      const region = held ? this.heldRegion : this.turnedRegion;
-      const rot = held ? flight.rot : (flight.rot + 1) % TURNS;
-      const covered = this.coverRegion(flight, region, rot, turns, deadlineMs);
-      if (covered === COVER_RUNNING) return false;
-      if (covered === COVER_NO_ROOM) {
-        this.memo.reset();
-        this.heldRegion.cells = NO_REGION;
-        this.turnedRegion.cells = NO_REGION;
-        flight.coverAttempt++;
-        flight.coverStage = COVER_HELD;
-        continue;
-      }
-      if (!held) return true;
-      flight.coverStage = COVER_TURNED;
-    }
-  }
-
-  private coverRegion(
-    flight: Flight,
-    region: RegionWindow,
-    rot: number,
-    turns: number,
-    deadlineMs: number,
-  ): number {
-    const proposing = this.proposing;
-    if (flight.covering && this.placedRevision() !== flight.coverRevision) {
-      flight.covering = false;
-      flight.coverRestarts++;
-    }
-    const pausable = flight.coverRestarts < RESTARTS_BEFORE_UNSLICED_WALK;
-    if (!flight.covering) {
-      if (
-        region.cells !== NO_REGION &&
-        region.rot === rot &&
-        region.turns >= turns &&
-        Math.abs(flight.x - region.x) + flight.cells * STUD_LDU <= region.cells * STUD_LDU &&
-        Math.abs(flight.z - region.z) + flight.cells * STUD_LDU <= region.cells * STUD_LDU &&
-        Math.abs(flight.yPlates - region.yPlates) + flight.plates <= region.plates
-      ) {
-        return COVER_DONE;
-      }
-      proposing.x = flight.x;
-      proposing.z = flight.z;
-      proposing.yPlates = flight.yPlates;
-      proposing.rot = rot;
-      proposing.turns = turns;
-      proposing.cells = flight.cells;
-      proposing.plates = flight.plates;
-      this.progress.restart();
-      flight.coverRevision = this.placedRevision();
-      flight.covering = true;
-    }
-    const model = flight.body?.model;
-    if (!model) throw new Error("a placement search flight lost its held model");
-    const proposals = this.proposals;
-    while (
-      !this.solver.proposeMatesFrom(model, proposing, proposals, this.progress, PROPOSAL_SLOTS)
-    ) {
-      if (pausable && performance.now() >= deadlineMs) return COVER_RUNNING;
-    }
-    flight.covering = false;
-    flight.coverRestarts = 0;
-    const lastAttempt = flight.coverAttempt >= COVER_ATTEMPTS - 1;
-    if (!lastAttempt && !this.memo.roomFor(flight.keyCount + proposals.count)) return COVER_NO_ROOM;
-    region.copy(proposing);
-    for (let q = 0; q < proposals.count; q++) {
-      const x = proposals.x[q] ?? 0;
-      const z = proposals.z[q] ?? 0;
-      if ((x - flight.x) % STUD_LDU !== 0 || (z - flight.z) % STUD_LDU !== 0) continue;
-      const slot = this.memo.slot(x, z, proposals.yPlates[q] ?? 0, proposals.rot[q] ?? 0);
-      this.memo.proposed[slot] = 1;
-    }
-    return COVER_DONE;
-  }
-
-  private walkStep(flight: Flight, deadlineMs: number): boolean {
-    const body = flight.body;
-    const out = flight.out;
-    if (!body || !out) throw new Error("a placement search flight lost its held model");
-    const { model, volumes } = body;
-    const memo = this.memo;
-    const pose = this.pose;
-    let first = true;
-    while (flight.nextKey < flight.keyCount) {
-      if (!first && performance.now() >= deadlineMs) return false;
-      first = false;
-      const key = this.keys[flight.nextKey++] ?? 0;
-      const reach = this.decode(flight, key, pose);
-      if (flight.resting.found && flight.resting.rise === 0 && reach > flight.resting.reach) {
-        flight.nextKey = flight.keyCount;
-        return true;
-      }
-      const slot = memo.slot(pose.x, pose.z, pose.yPlates, pose.rot);
-      if (memo.dense[slot] === UNKNOWN) this.countLevel(model, flight, pose.rot, pose.yPlates);
-      const dense = memo.dense[slot] ?? 0;
-      const proposed = memo.proposed[slot] === 1;
-      const restLevel = this.restLevelAt(flight, pose);
-      if (dense === 0 && !proposed && !restLevel) continue;
-      if (memo.verdict[slot] === 0) {
-        const op = proposed ? "walk-exemptable" : "walk";
-        const { blocked } = this.checks().run(
-          op,
-          body,
-          pose,
-          flight.tableYPlates,
-          this.moving,
-          this.answer,
-        );
-        memo.verdict[slot] = blocked ? BLOCKED : FREE;
-      }
-      if (memo.verdict[slot] === BLOCKED) continue;
-      const votes = dense + this.proposalAt(model, pose, slot);
-      if (votes === 0 && !restLevel) continue;
-      out.walked++;
-      const rise = Math.min(
-        Math.abs(pose.yPlates - flight.yPlates),
-        Math.abs(pose.yPlates - flight.studTopYPlates),
-      );
-      if (votes > 0 && this.carriedAt(body, pose, flight.tableYPlates)) {
-        flight.resting.consider(key, rise, reach, this.answer.joints, votes);
-      } else if (votes === 0 && !flight.loose.found && this.restsLooseAt(volumes, pose)) {
-        flight.loose.consider(key, rise, reach, 0, 0);
-      }
-    }
-    return true;
-  }
-
-  private carriedAt(body: PlacementBody, pose: LatticePose, tableYPlates: number): boolean {
-    const whole = this.whole(pose);
-    const { support } = this.checks().run(
-      "support",
-      body,
-      whole,
-      tableYPlates,
-      this.moving,
-      this.answer,
-    );
-    if (support !== HANGS) return support === RESTS;
-    return this.restsLooseAt(body.volumes, whole);
-  }
-
-  private restsLooseAt(volumes: RestModel, pose: LatticePose): boolean {
-    this.rests.rests(volumes, pose, this.movingOrNull(), this.rest);
-    return this.rest.verdict === REST_RESTS;
-  }
-
-  private finishWalk(flight: Flight): void {
-    const out = flight.out;
-    const chosen = flight.resting.found ? flight.resting : flight.loose;
-    if (!chosen.found || !out) return;
-    const pose = this.pose;
-    this.decode(flight, chosen.key, pose);
-    this.chooseAt(out, pose, chosen.votes);
-    out.accepted = true;
-    if (chosen.votes > 0) {
-      out.footing = "mated";
-      return;
-    }
-    const body = flight.body;
-    if (body) this.footOnFaces(body.volumes, pose, out);
-  }
-
-  private proposalAt(model: ModelConnectors, pose: LatticePose, slot: number): number {
-    const memo = this.memo;
-    if (memo.proposed[slot] === 0) return 0;
-    if (memo.proposal[slot] === UNKNOWN)
-      memo.proposal[slot] = this.solver.proposalVotes(model, pose);
-    return memo.proposal[slot] ?? 0;
-  }
-
-  private countLevel(
-    model: ModelConnectors,
-    window: PlacementWindow,
-    rot: number,
-    yPlates: number,
-  ): void {
-    const memo = this.memo;
-    const radiusSquared = window.radiusLdu * window.radiusLdu;
-    const counted = this.countPose;
-    counted.rot = asWhole(rot);
-    counted.yPlates = asWhole(yPlates);
-    const dyLdu = (yPlates - window.yPlates) * PLATE_LDU;
-    const across = 2 * window.cells + 1;
-    if (this.levelSlots.length < across * across) {
-      this.levelSlots = new Int32Array(across * across);
-      this.levelPoses = new Int32Array(across * across * POSE_WORDS);
-    }
-    let fresh = 0;
-    for (let i = -window.cells; i <= window.cells; i++) {
-      const dx = i * STUD_LDU;
-      for (let j = -window.cells; j <= window.cells; j++) {
-        const dz = j * STUD_LDU;
-        if (dx * dx + dz * dz + dyLdu * dyLdu > radiusSquared) continue;
-        counted.x = asWhole(window.x + dx);
-        counted.z = asWhole(window.z + dz);
-        const slot = memo.slot(counted.x, counted.z, yPlates, rot);
-        if (memo.dense[slot] !== UNKNOWN) continue;
-        memo.dense[slot] = this.solver.denseVotes(model, counted);
-        this.levelSlots[fresh] = slot;
-        const word = fresh * POSE_WORDS;
-        this.levelPoses[word] = counted.x;
-        this.levelPoses[word + 1] = counted.z;
-        this.levelPoses[word + 2] = yPlates;
-        this.levelPoses[word + 3] = rot;
-        fresh++;
-      }
-    }
-    if (fresh === 0) return;
-    const bridged = this.holes.countPoses(
-      model,
-      this.levelPoses,
-      fresh,
-      this.moving === NO_PLACEMENT ? null : this.moving,
-    );
-    if (!bridged) return;
-    for (let k = 0; k < fresh; k++) {
-      const slot = this.levelSlots[k] ?? 0;
-      memo.dense[slot] = (memo.dense[slot] ?? 0) + (bridged[k] ?? 0);
-    }
-  }
-
-  private reachOrder(window: PlacementWindow, tableYPlates: number): number {
-    const across = 2 * window.cells + 1;
-    const levels = 2 * window.plates + 1;
-    const capacity = window.turns * levels * across * across;
-    if (this.keys.length < capacity) this.keys = new Float64Array(capacity);
-    const radiusSquared = window.radiusLdu * window.radiusLdu;
-    let count = 0;
-    for (let turn = window.firstTurn; turn < window.turns; turn++) {
-      const turnRank = quarterTurnsBetween(window.rot + turn, window.rot) * TURNS + turn;
-      for (let level = 0; level < levels; level++) {
-        const dy = level - window.plates;
-        if (window.yPlates + dy < tableYPlates) continue;
-        const dyLdu = dy * PLATE_LDU;
-        for (let i = 0; i < across; i++) {
-          const dx = (i - window.cells) * STUD_LDU;
-          for (let j = 0; j < across; j++) {
-            const dz = (j - window.cells) * STUD_LDU;
-            const reach = dx * dx + dz * dz + dyLdu * dyLdu;
-            if (reach > radiusSquared || (reach === 0 && turn === 0)) continue;
-            this.keys[count++] =
-              (((reach * TURN_KEYS + turnRank) * levels + level) * across + i) * across + j;
-          }
-        }
-      }
-    }
-    this.keys.fill(Number.POSITIVE_INFINITY, count);
-    this.keys.sort();
-    return count;
-  }
-
-  private decode(window: PlacementWindow, key: number, out: Pose): number {
-    const across = 2 * window.cells + 1;
-    const levels = 2 * window.plates + 1;
-    let rest = key;
-    const j = (rest % across) | 0;
-    rest = (rest - j) / across;
-    const i = (rest % across) | 0;
-    rest = (rest - i) / across;
-    const level = (rest % levels) | 0;
-    rest = (rest - level) / levels;
-    const turnRank = (rest % TURN_KEYS) | 0;
-    out.x = asWhole(window.x + (i - window.cells) * STUD_LDU);
-    out.z = asWhole(window.z + (j - window.cells) * STUD_LDU);
-    out.yPlates = asWhole(window.yPlates + level - window.plates);
-    out.rot = asWhole((window.rot + (turnRank % TURNS)) % TURNS);
-    return (rest - turnRank) / TURN_KEYS;
   }
 
   private posedExtent(volumes: FrozenVolumes, pose: LatticePose): void {
@@ -1367,7 +850,7 @@ export class PlacementSearch implements IPlacementSearch {
 
   check(body: PlacementBody, pose: LatticePose, tableYPlates: number, out: PlacementChoice): void {
     out.walked = 0;
-    this.atCursor(body, pose, tableYPlates, out, "cursor");
+    this.atCursor(body, pose, tableYPlates, out);
   }
 
   accepts(
@@ -1382,7 +865,7 @@ export class PlacementSearch implements IPlacementSearch {
       body,
       whole,
       tableYPlates,
-      this.moving,
+      NO_PLACEMENT,
       this.answer,
     );
     if (answer.blocked) copyHit(answer.hit, overlap);

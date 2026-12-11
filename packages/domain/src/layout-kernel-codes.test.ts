@@ -224,3 +224,20 @@ test("the placement check's refusals take the −150 decade, each pinned to its 
     UNKNOWN_CHECK_CONNECTOR: -156,
   });
 });
+
+test("the placement search's refusals take the −170 decade, each pinned to its value", () => {
+  expect(
+    Object.fromEntries(
+      errors.filter(({ file }) => file === "walk.rs").map(({ name, value }) => [name, value]),
+    ),
+  ).toEqual({
+    UNKNOWN_SEARCH: -170,
+    UNKNOWN_SEARCH_SOLVER: -171,
+    UNKNOWN_SEARCH_BODIES: -172,
+    UNKNOWN_SEARCH_RESTS: -173,
+    BAD_SEARCH_WINDOW: -174,
+    BAD_SEARCH_STAGING: -175,
+    SEARCH_IDLE: -176,
+    SEARCH_MEMO_FULL: -177,
+  });
+});

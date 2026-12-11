@@ -658,6 +658,11 @@ export {
   type KernelCheckQuery,
   type KernelHeldPins,
   type KernelPluginMates,
+  SEARCH_ANSWER,
+  type KernelPluginPoses,
+  type KernelPoseList,
+  type KernelSearchAim,
+  type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
 } from "./layout-kernel.ts";
@@ -689,7 +694,6 @@ export {
   type PosedTechnic,
   type TechnicSet,
 } from "./technic-fit.ts";
-export { NO_STUD_TOP, StudTopLift } from "./connect/stud-top-lift.ts";
 export {
   NearFootprints,
   CELL_BOX_INTS,
@@ -699,11 +703,7 @@ export {
   type CellParts,
   type CellVolumes,
   type OverlapHit,
-  type OwnerFilter,
   type OwnerSkip,
-  type PartOverlaps,
-  type PlacedPartIndex,
-  type PlacedPartVisitor,
   type VolumeHit,
 } from "./volume-index.ts";
 export {

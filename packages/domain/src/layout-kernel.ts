@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 21;
+export const LAYOUT_PROTOCOL = 23;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -139,11 +139,27 @@ const BAD_CHECK_POSE = -153;
 const BAD_CHECK_STAGING = -154;
 const BAD_CHECK_OP = -155;
 const UNKNOWN_CHECK_CONNECTOR = -156;
-const CHECK_ANSWER_WORDS = 16;
+const CHECK_ANSWER_WORDS = 14;
 const CHECK_QUERY_WORDS = 27;
 const CHECK_MATE_WORDS = 3;
 const CHECK_PINS_AT = 16;
 const CHECK_MATES_AT = CHECK_QUERY_WORDS;
+const UNKNOWN_SEARCH = -170;
+const UNKNOWN_SEARCH_SOLVER = -171;
+const UNKNOWN_SEARCH_BODIES = -172;
+const UNKNOWN_SEARCH_RESTS = -173;
+const BAD_SEARCH_WINDOW = -174;
+const BAD_SEARCH_STAGING = -175;
+const SEARCH_IDLE = -176;
+const SEARCH_MEMO_FULL = -177;
+const SEARCH_ANSWER_WORDS = 21;
+const SEARCH_AIM_WORDS = 37;
+const SEARCH_PINS_AT = 21;
+const SEARCH_COUNTS_AT = 31;
+const SEARCH_RADIUS_AT = 35;
+const SEARCH_POSE_WORDS = 4;
+const SEARCH_AT_WORDS = 6;
+const SEARCH_WHOLE_WALK = 0xffff_ffff;
 export const LIVE_ROAD_VIEW = 0;
 export const ROAD_SURFACE_CELL_WORDS = 3;
 export const ROAD_OCCUPIED_SHIFT = 8;
@@ -203,7 +219,6 @@ const CROSSES = 1;
 const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
-const POSE_WORDS = 4;
 const SOLID_PAIR_FLOATS = 2 * SOLID_MATRIX_FLOATS;
 const LOADS_PER_PAIR = 2;
 const HIGH_WORD = 2 ** 32;
@@ -293,7 +308,6 @@ export interface LayoutExports {
   readonly brr_layout_propose: Call;
   readonly brr_layout_propose_held: Call;
   readonly brr_layout_count_held: Call;
-  readonly brr_layout_count_held_poses: Call;
   readonly brr_layout_clearance_new: Call;
   readonly brr_layout_clearance_drop: Call;
   readonly brr_layout_clearance_count: Call;
@@ -357,8 +371,6 @@ export interface LayoutExports {
   readonly brr_layout_volumes_withhold: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
-  readonly brr_layout_volumes_overlapping_parts: Call;
-  readonly brr_layout_volumes_placed_parts: Call;
   readonly brr_layout_network_clear: Call;
   readonly brr_layout_network_insert: Call;
   readonly brr_layout_network_remove: Call;
@@ -412,6 +424,10 @@ export interface LayoutExports {
   readonly brr_layout_roads_resting: Call;
   readonly brr_layout_roads_lift: Call;
   readonly brr_layout_check: Call;
+  readonly brr_layout_search_new: Call;
+  readonly brr_layout_search_drop: Call;
+  readonly brr_layout_search_aim: Call;
+  readonly brr_layout_search_advance: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -434,7 +450,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_propose",
   "brr_layout_propose_held",
   "brr_layout_count_held",
-  "brr_layout_count_held_poses",
   "brr_layout_clearance_new",
   "brr_layout_clearance_drop",
   "brr_layout_clearance_count",
@@ -498,8 +513,6 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_withhold",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
-  "brr_layout_volumes_overlapping_parts",
-  "brr_layout_volumes_placed_parts",
   "brr_layout_network_clear",
   "brr_layout_network_insert",
   "brr_layout_network_remove",
@@ -553,6 +566,10 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_resting",
   "brr_layout_roads_lift",
   "brr_layout_check",
+  "brr_layout_search_new",
+  "brr_layout_search_drop",
+  "brr_layout_search_aim",
+  "brr_layout_search_advance",
 ];
 
 type ExportedCall = (...args: number[]) => number;
@@ -599,7 +616,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_propose: take("brr_layout_propose"),
     brr_layout_propose_held: take("brr_layout_propose_held"),
     brr_layout_count_held: take("brr_layout_count_held"),
-    brr_layout_count_held_poses: take("brr_layout_count_held_poses"),
     brr_layout_clearance_new: take("brr_layout_clearance_new"),
     brr_layout_clearance_drop: take("brr_layout_clearance_drop"),
     brr_layout_clearance_count: take("brr_layout_clearance_count"),
@@ -636,8 +652,6 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
-    brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
-    brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
     brr_layout_solver_new: take("brr_layout_solver_new"),
     brr_layout_solver_reach: take("brr_layout_solver_reach"),
     brr_layout_solver_load: take("brr_layout_solver_load"),
@@ -718,6 +732,10 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_resting: take("brr_layout_roads_resting"),
     brr_layout_roads_lift: take("brr_layout_roads_lift"),
     brr_layout_check: take("brr_layout_check"),
+    brr_layout_search_new: take("brr_layout_search_new"),
+    brr_layout_search_drop: take("brr_layout_search_drop"),
+    brr_layout_search_aim: take("brr_layout_search_aim"),
+    brr_layout_search_advance: take("brr_layout_search_advance"),
   };
   return exports;
 }
@@ -1022,23 +1040,12 @@ export interface KernelRegion {
   readonly max: readonly [number, number, number];
 }
 
-export type CheckOp =
-  | "cursor"
-  | "cursor-support"
-  | "verdict"
-  | "overlap"
-  | "walk"
-  | "walk-exemptable"
-  | "support";
+export type CheckOp = "cursor" | "verdict" | "overlap";
 
 const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   cursor: 0,
-  "cursor-support": 1,
-  verdict: 2,
-  overlap: 3,
-  walk: 4,
-  "walk-exemptable": 5,
-  support: 6,
+  verdict: 1,
+  overlap: 2,
 };
 
 export const CHECK_ANSWER = {
@@ -1047,9 +1054,7 @@ export const CHECK_ANSWER = {
   blocked: 2,
   footing: 3,
   footedBy: 4,
-  support: 5,
-  joints: 6,
-  hit: 7,
+  hit: 5,
 } as const;
 
 export interface KernelHeldPins {
@@ -1063,6 +1068,64 @@ export interface KernelPluginMates {
   readonly partner: ArrayLike<number>;
   readonly instance: ArrayLike<number>;
   readonly partnerInstance: ArrayLike<number>;
+}
+
+export const SEARCH_ANSWER = {
+  settled: 0,
+  status: 0,
+  walked: 1,
+  chosen: 2,
+  x: 3,
+  z: 4,
+  yPlates: 5,
+  rot: 6,
+  votes: 7,
+  footing: 8,
+  footedBy: 9,
+  accepted: 10,
+  blocked: 11,
+  hit: 12,
+} as const;
+
+export interface KernelSearchWindow extends KernelPose {
+  readonly cells: number;
+  readonly plates: number;
+  readonly turns: number;
+  readonly firstTurn: number;
+  readonly radiusLdu: number;
+}
+
+export interface KernelPoseList {
+  readonly count: number;
+  readonly x: ArrayLike<number>;
+  readonly z: ArrayLike<number>;
+  readonly yPlates: ArrayLike<number>;
+  readonly rot: ArrayLike<number>;
+}
+
+export interface KernelPluginPoses extends KernelPoseList {
+  readonly votes: ArrayLike<number>;
+  readonly matesEnd: ArrayLike<number>;
+  readonly mates: KernelPluginMates;
+}
+
+export interface KernelSearchAim {
+  readonly solver: number;
+  readonly solverPart: number;
+  readonly bodies: number;
+  readonly body: number;
+  readonly rests: number;
+  readonly restPart: number;
+  readonly window: KernelSearchWindow;
+  readonly tableYPlates: number;
+  readonly moving: number;
+  readonly revision: number;
+  readonly pins: KernelHeldPins | null;
+  readonly cursorVotes: number;
+  readonly cursorMates: KernelPluginMates;
+  readonly held: KernelPoseList;
+  readonly turned: KernelPoseList;
+  readonly at: KernelPluginPoses;
 }
 
 export interface KernelCheckQuery {
@@ -1134,6 +1197,8 @@ export class LayoutKernel {
   private ints: Int32Array;
   private floats: Float64Array;
   private readonly progressWords = new Uint32Array(SOLVER_PROGRESS_IN_WORDS);
+  private readonly radiusBits = new Float64Array(1);
+  private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
   private rowBuffer: ArrayBuffer | null = null;
   private rowAt = -1;
@@ -1350,45 +1415,6 @@ export class LayoutKernel {
     );
     if (joins < 0) throw this.failure(joins);
     return joins;
-  }
-
-  countHeldPoses(
-    held: KernelHeldPart,
-    poses: Int32Array,
-    count: number,
-    near: KernelRegion,
-    out: Uint32Array,
-  ): Uint32Array | "unknown-part" {
-    const words = count * POSE_WORDS;
-    if (!Number.isInteger(count) || count < 0 || words > poses.length || count > out.length) {
-      throw new RangeError(
-        `${count} poses don't fit ${poses.length} pose words and ${out.length} counts`,
-      );
-    }
-    const staged = this.exports.brr_layout_words(words) >>> WORD_SHIFT;
-    const stage = this.memoryWords();
-    for (let w = 0; w < words; w++) stage[staged + w] = poses[w] ?? 0;
-    const counted = this.exports.brr_layout_count_held_poses(
-      held.placement,
-      lowHalf(held.part),
-      highHalf(held.part),
-      count,
-      near.min[0],
-      near.min[1],
-      near.min[2],
-      near.max[0],
-      near.max[1],
-      near.max[2],
-    );
-    if (counted === UNKNOWN_PART) return "unknown-part";
-    if (counted < 0) throw this.failure(counted);
-    if (counted !== count) {
-      throw new Error(`the layout module counted ${counted} of ${count} staged poses`);
-    }
-    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
-    const memory = this.memoryWords();
-    for (let k = 0; k < count; k++) out[k] = memory[at + k] ?? 0;
-    return out;
   }
 
   private memoryWords(): Uint32Array {
@@ -2374,34 +2400,6 @@ export class LayoutKernel {
     return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
   }
 
-  volumesOverlappingParts(
-    world: number,
-    key: number,
-    pose: KernelPose,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-  ): number {
-    return this.volumes(
-      this.exports.brr_layout_volumes_overlapping_parts(
-        world,
-        lowHalf(key),
-        highHalf(key),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        cellX,
-        cellZ,
-        heldCell,
-      ),
-    );
-  }
-
-  volumesPlacedParts(world: number, cellX: number, cellZ: number): number {
-    return this.volumes(this.exports.brr_layout_volumes_placed_parts(world, cellX, cellZ));
-  }
-
   rows(ints: number): Int32Array {
     const at = this.exports.brr_layout_out() >>> 0;
     const buffer = this.exports.memory.buffer;
@@ -3108,6 +3106,113 @@ export class LayoutKernel {
     return this.rows(CHECK_ANSWER_WORDS);
   }
 
+  searchNew(): number {
+    const handle = this.exports.brr_layout_search_new();
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  searchDrop(handle: number): void {
+    this.exports.brr_layout_search_drop(handle);
+  }
+
+  searchAim(handle: number, aim: KernelSearchAim): Int32Array {
+    const { window, pins, cursorMates, held, turned, at: plugged } = aim;
+    const length =
+      SEARCH_AIM_WORDS +
+      cursorMates.count * CHECK_MATE_WORDS +
+      (held.count + turned.count) * SEARCH_POSE_WORDS +
+      plugged.count * SEARCH_AT_WORDS +
+      plugged.mates.count * CHECK_MATE_WORDS;
+    const at = this.reserveWords(length);
+    const words = this.wordView;
+    words[at] = aim.solver;
+    words[at + 1] = lowHalf(aim.solverPart);
+    words[at + 2] = highHalf(aim.solverPart);
+    words[at + 3] = aim.bodies;
+    words[at + 4] = lowHalf(aim.body);
+    words[at + 5] = highHalf(aim.body);
+    words[at + 6] = aim.rests;
+    words[at + 7] = lowHalf(aim.restPart);
+    words[at + 8] = highHalf(aim.restPart);
+    words[at + 9] = window.x;
+    words[at + 10] = window.z;
+    words[at + 11] = window.yPlates;
+    words[at + 12] = window.rot;
+    words[at + 13] = window.cells;
+    words[at + 14] = window.plates;
+    words[at + 15] = window.turns;
+    words[at + 16] = window.firstTurn;
+    words[at + 17] = aim.tableYPlates;
+    words[at + 18] = aim.moving;
+    words[at + 19] = aim.revision;
+    words[at + 20] = aim.cursorVotes;
+    words.fill(0, at + SEARCH_PINS_AT, at + SEARCH_AIM_WORDS);
+    if (pins) {
+      words[at + SEARCH_PINS_AT] = 1;
+      words[at + SEARCH_PINS_AT + 1] = pins.placement;
+      words[at + SEARCH_PINS_AT + 2] = lowHalf(pins.part);
+      words[at + SEARCH_PINS_AT + 3] = highHalf(pins.part);
+      words.set(pins.near.min, at + SEARCH_PINS_AT + 4);
+      words.set(pins.near.max, at + SEARCH_PINS_AT + 7);
+    }
+    words[at + SEARCH_COUNTS_AT] = cursorMates.count;
+    words[at + SEARCH_COUNTS_AT + 1] = held.count;
+    words[at + SEARCH_COUNTS_AT + 2] = turned.count;
+    words[at + SEARCH_COUNTS_AT + 3] = plugged.count;
+    this.radiusBits[0] = window.radiusLdu;
+    words[at + SEARCH_RADIUS_AT] = this.radiusWords[0] ?? 0;
+    words[at + SEARCH_RADIUS_AT + 1] = this.radiusWords[1] ?? 0;
+    let w = this.stageMates(cursorMates, 0, cursorMates.count, at + SEARCH_AIM_WORDS);
+    w = this.stageSearchPoses(held, w);
+    w = this.stageSearchPoses(turned, w);
+    for (let k = 0; k < plugged.count; k++) {
+      const from = k === 0 ? 0 : (plugged.matesEnd[k - 1] ?? 0);
+      const to = plugged.matesEnd[k] ?? from;
+      words[w++] = plugged.x[k] ?? 0;
+      words[w++] = plugged.z[k] ?? 0;
+      words[w++] = plugged.yPlates[k] ?? 0;
+      words[w++] = plugged.rot[k] ?? 0;
+      words[w++] = plugged.votes[k] ?? 0;
+      words[w++] = to - from;
+      w = this.stageMates(plugged.mates, from, to, w);
+    }
+    return this.searchAnswer(this.exports.brr_layout_search_aim(handle, length));
+  }
+
+  searchAdvance(handle: number, budget: number): Int32Array {
+    const pauses = Number.isFinite(budget) ? budget : SEARCH_WHOLE_WALK;
+    return this.searchAnswer(this.exports.brr_layout_search_advance(handle, pauses));
+  }
+
+  private searchAnswer(status: number): Int32Array {
+    if (status !== SEARCH_ANSWER_WORDS) throw this.failure(status);
+    return this.rows(SEARCH_ANSWER_WORDS);
+  }
+
+  private stageMates(mates: KernelPluginMates, from: number, to: number, at: number): number {
+    const words = this.wordView;
+    let w = at;
+    for (let k = from; k < to; k++) {
+      words[w++] = mates.instance[k] ?? 0;
+      words[w++] = mates.partner[k] ?? 0;
+      words[w++] = mates.partnerInstance[k] ?? 0;
+    }
+    return w;
+  }
+
+  private stageSearchPoses(poses: KernelPoseList, at: number): number {
+    const words = this.wordView;
+    let w = at;
+    for (let k = 0; k < poses.count; k++) {
+      words[w++] = poses.x[k] ?? 0;
+      words[w++] = poses.z[k] ?? 0;
+      words[w++] = poses.yPlates[k] ?? 0;
+      words[w++] = poses.rot[k] ?? 0;
+    }
+    return w;
+  }
+
   roadsResting(world: number, x: number, z: number, tablePlates: number): number {
     return this.exports.brr_layout_roads_resting(world, x, z, tablePlates);
   }
@@ -3234,6 +3339,26 @@ export class LayoutKernel {
         return new RangeError(
           `the placement check met connector ${this.rows(1)[0] ?? 0}, which the held model doesn't have`,
         );
+      case UNKNOWN_SEARCH:
+        return new Error("the layout module has no placement search with that handle");
+      case UNKNOWN_SEARCH_SOLVER:
+        return new Error(
+          "the placement search named a connection solver the layout module doesn't hold",
+        );
+      case UNKNOWN_SEARCH_BODIES:
+        return new Error("the placement search named a body world the layout module doesn't hold");
+      case UNKNOWN_SEARCH_RESTS:
+        return new Error("the placement search named a rest index the layout module doesn't hold");
+      case BAD_SEARCH_WINDOW:
+        return new RangeError(
+          "the placement search refused a window that isn't a quarter turn, one to four turns, or a reach it can walk",
+        );
+      case BAD_SEARCH_STAGING:
+        return new RangeError("the placement search could not read the staged aim words");
+      case SEARCH_IDLE:
+        return new Error("the placement search was advanced with no walk aimed");
+      case SEARCH_MEMO_FULL:
+        return new RangeError("the placement search walked more poses than its memo holds");
       default:
         return new Error(`the layout module answered ${status}`);
     }

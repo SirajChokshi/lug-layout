@@ -13,6 +13,7 @@ mod sparse;
 mod state;
 mod track;
 mod volumes;
+mod walk;
 
 use std::cell::RefCell;
 
@@ -214,33 +215,6 @@ pub extern "C" fn brr_layout_count_held(
             placement,
             part_key(part_low, part_high),
             lattice_pose(x, z, y_plates, turn),
-            Region {
-                min: [min_x, min_y, min_z],
-                max: [max_x, max_y, max_z],
-            },
-        )
-    })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_count_held_poses(
-    placement: u32,
-    part_low: u32,
-    part_high: u32,
-    poses: usize,
-    min_x: i32,
-    min_y: i32,
-    min_z: i32,
-    max_x: i32,
-    max_y: i32,
-    max_z: i32,
-) -> i32 {
-    STATE.with_borrow_mut(|state| {
-        state.count_held_poses(
-            placement,
-            part_key(part_low, part_high),
-            poses,
             Region {
                 min: [min_x, min_y, min_z],
                 max: [max_x, max_y, max_z],
@@ -474,32 +448,6 @@ pub extern "C" fn brr_layout_volumes_standing_cell(
     STATE.with_borrow_mut(|state| {
         state.volumes_standing_cell(handle, held, standing, table_ldu, from as usize)
     })
-}
-
-#[allow(unsafe_code, clippy::too_many_arguments)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_overlapping_parts(
-    handle: u32,
-    key_low: u32,
-    key_high: u32,
-    x: i32,
-    z: i32,
-    y_plates: i32,
-    rot: u32,
-    cell_x: i32,
-    cell_z: i32,
-    held_cell: i32,
-) -> i32 {
-    let held = held_at(key_low, key_high, x, z, y_plates, rot);
-    STATE.with_borrow_mut(|state| {
-        state.volumes_overlapping_parts(handle, held, [cell_x, cell_z], held_cell)
-    })
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
-pub extern "C" fn brr_layout_volumes_placed_parts(handle: u32, cell_x: i32, cell_z: i32) -> i32 {
-    STATE.with_borrow_mut(|state| state.volumes_placed_parts(handle, [cell_x, cell_z]))
 }
 
 #[allow(unsafe_code)]
@@ -1516,4 +1464,28 @@ pub extern "C" fn brr_layout_roads_lift(
 #[no_mangle]
 pub extern "C" fn brr_layout_check(op: u32, mates: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.check(op, mates as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_search_new() -> i32 {
+    STATE.with_borrow_mut(state::State::search_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_search_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.search_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_search_aim(handle: u32, words: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.search_aim(handle, words as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_search_advance(handle: u32, budget: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.search_advance(handle, budget))
 }

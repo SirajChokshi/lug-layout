@@ -1,14 +1,4 @@
-import type {
-  CellVolumes,
-  LatticePose,
-  LayoutKernel,
-  OwnerFilter,
-  PartOverlaps,
-  PlacedPartIndex,
-  PlacedPartVisitor,
-  SnapMating,
-  TechnicSet,
-} from "@brr/domain";
+import type { CellVolumes, LatticePose, LayoutKernel, SnapMating, TechnicSet } from "@brr/domain";
 import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { PartBoxes } from "./part-boxes.ts";
@@ -44,49 +34,6 @@ export interface IBodyIndex {
     tableLdu: number,
     covered: TableCellCovered,
   ): boolean;
-  overlappingParts(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PartOverlaps,
-  ): void;
-  placedPartsAt(
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PlacedPartVisitor,
-  ): void;
-}
-
-export class HeldPartIndex implements PlacedPartIndex {
-  constructor(
-    private readonly bodies: IBodyIndex,
-    private readonly held: HeldCells,
-  ) {}
-
-  overlappingParts(
-    cellX: number,
-    cellZ: number,
-    _posed: CellVolumes,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PartOverlaps,
-  ): void {
-    this.bodies.overlappingParts(this.held, cellX, cellZ, heldCell, ignore, out);
-  }
-
-  placedPartsAt(
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PlacedPartVisitor,
-  ): void {
-    this.bodies.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
-  }
 }
 
 export class LazyHeld implements HeldCells {
@@ -182,27 +129,6 @@ export class BodyIndex implements IBodyIndex {
 
   restingOnInto(held: HeldCells, moving: number, out: number[]): number {
     return this.inner.restingOnInto(held, moving, out);
-  }
-
-  overlappingParts(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PartOverlaps,
-  ): void {
-    this.inner.overlappingParts(held, cellX, cellZ, heldCell, ignore, out);
-  }
-
-  placedPartsAt(
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    ignore: OwnerFilter,
-    out: PlacedPartVisitor,
-  ): void {
-    this.inner.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
   }
 
   standsOnTable(

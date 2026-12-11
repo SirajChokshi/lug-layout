@@ -52,7 +52,7 @@ impl CellParts {
         }
     }
 
-    fn range(&self, at: i32) -> std::ops::Range<usize> {
+    pub(crate) fn range(&self, at: i32) -> std::ops::Range<usize> {
         if at == NO_PARTS {
             return 0..0;
         }
@@ -102,11 +102,11 @@ pub struct PosedCells {
     pub sixteenths_up: i32,
 }
 
-fn turn_cos(rot: u8) -> i32 {
+pub(crate) fn turn_cos(rot: u8) -> i32 {
     [1, 0, -1, 0][usize::from(rot % TURNS)]
 }
 
-fn turn_sin(rot: u8) -> i32 {
+pub(crate) fn turn_sin(rot: u8) -> i32 {
     [0, 1, 0, -1][usize::from(rot % TURNS)]
 }
 
