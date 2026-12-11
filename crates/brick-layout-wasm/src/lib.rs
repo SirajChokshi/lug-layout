@@ -661,6 +661,31 @@ pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
 }
 
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_end_miss(
+    held_heading: i32,
+    held_plates: i32,
+    open_heading: i32,
+    open_plates: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_end_miss([held_heading, held_plates], [open_heading, open_plates])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_fit_miss(
+    anchor_heading: i32,
+    entry_heading: i32,
+    straight_studs: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_fit_miss(anchor_heading, entry_heading, straight_studs)
+    })
+}
+
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[no_mangle]
 pub extern "C" fn brr_layout_closure_begin(

@@ -1019,6 +1019,7 @@ export class TrackWorld implements ITrackWorld {
       this.catalog.parts(),
       this.catalog.colors(),
       this.closureEngine,
+      () => this.layoutKernel?.kernel ?? null,
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);

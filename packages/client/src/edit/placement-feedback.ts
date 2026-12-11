@@ -1,6 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { GhostVerdict, WorldBox } from "@brr/render";
 import type { FillView } from "./fill-tool.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import {
   effectivePlacementMode,
   magnetMove,
@@ -47,6 +48,7 @@ type PlacementLineKind =
   | "loose"
   | "lifts"
   | "track"
+  | "track-miss"
   | "turn"
   | "rails"
   | "plan"
@@ -405,6 +407,12 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
+function trackLines({ trackEnds, trackJoins, trackMiss }: PlacementHover): PlacementLine[] {
+  if (trackEnds === 0) return [];
+  const joins = line("track", trackJoinsText(trackJoins, trackEnds));
+  return trackMiss === undefined ? [joins] : [joins, line("track-miss", reasonText(trackMiss))];
+}
+
 function jointsText(joints: number): string {
   return `Mates at ${joints} ${joints === 1 ? "joint" : "joints"}`;
 }
@@ -540,6 +548,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
   const lines: PlacementLine[] = [];
   if (!placement.accepted) {
     lines.push(line("refusal", hover.refusal ?? UNPLACEABLE));
+    lines.push(...trackLines(placement));
   } else {
     if (placement.lifts.length > 0) {
       lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}`));
@@ -554,9 +563,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     const move = magnetMove(placement);
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines, ...pinLines);
-    if (placement.trackEnds > 0) {
-      lines.push(line("track", trackJoinsText(placement.trackJoins, placement.trackEnds)));
-    }
+    lines.push(...trackLines(placement));
     if (mates.length + pinned === 0 && placement.lifts.length === 0) {
       const loose = looseText(placement);
       if (loose !== null) lines.push(line("loose", loose));
