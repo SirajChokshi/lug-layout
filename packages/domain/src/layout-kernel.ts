@@ -160,6 +160,7 @@ const SEARCH_RADIUS_AT = 35;
 const SEARCH_POSE_WORDS = 4;
 const SEARCH_AT_WORDS = 6;
 const SEARCH_WHOLE_WALK = 0xffff_ffff;
+const SEARCH_ASK_THE_HOST = 0xffff_fffe;
 export const LIVE_ROAD_VIEW = 0;
 export const ROAD_SURFACE_CELL_WORDS = 3;
 export const ROAD_OCCUPIED_SHIFT = 8;
@@ -1069,6 +1070,17 @@ export interface KernelPluginMates {
   readonly instance: ArrayLike<number>;
   readonly partnerInstance: ArrayLike<number>;
 }
+
+const NEVER_PAUSES = (): boolean => false;
+
+class LayoutPause {
+  asking: () => boolean = NEVER_PAUSES;
+  readonly pause = (): number => (this.asking() ? 1 : 0);
+}
+
+const LAYOUT_PAUSE = new LayoutPause();
+
+export const LAYOUT_IMPORTS = { brr: { pause: LAYOUT_PAUSE.pause } } as const;
 
 export const SEARCH_ANSWER = {
   settled: 0,
@@ -3183,6 +3195,15 @@ export class LayoutKernel {
   searchAdvance(handle: number, budget: number): Int32Array {
     const pauses = Number.isFinite(budget) ? budget : SEARCH_WHOLE_WALK;
     return this.searchAnswer(this.exports.brr_layout_search_advance(handle, pauses));
+  }
+
+  searchAdvanceUntil(handle: number, pastDeadline: () => boolean): Int32Array {
+    LAYOUT_PAUSE.asking = pastDeadline;
+    try {
+      return this.searchAnswer(this.exports.brr_layout_search_advance(handle, SEARCH_ASK_THE_HOST));
+    } finally {
+      LAYOUT_PAUSE.asking = NEVER_PAUSES;
+    }
   }
 
   private searchAnswer(status: number): Int32Array {

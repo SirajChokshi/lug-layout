@@ -20,7 +20,7 @@
     "packages/client/src/connect/part-boxes.ts": 42,
     "packages/client/src/connect/placeable-volumes.ts": 146,
     "packages/client/src/connect/placement-order.ts": 14,
-    "packages/client/src/connect/placement-search.ts": 886,
+    "packages/client/src/connect/placement-search.ts": 879,
     "packages/client/src/connect/posed-cells.ts": 88,
     "packages/client/src/connect/rest-faces.ts": 47,
     "packages/client/src/connect/stud-solids.ts": 268,

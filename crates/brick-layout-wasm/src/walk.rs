@@ -1,5 +1,5 @@
 use brick_layout::check::{CheckWorlds, Checked, HeldPins, PluginMate};
-use brick_layout::walk::{Advanced, Aim, Step, WalkError, WalkWindow, Walker};
+use brick_layout::walk::{Advanced, Aim, Budget, Pauses, Step, WalkError, WalkWindow, Walker};
 use brick_layout::{LatticePose, Layout, PlacementId, Region};
 
 use crate::check::{footing_code, moving_of, refusal};
@@ -23,7 +23,31 @@ const HAS_PINS: u32 = 1;
 const SETTLED: u32 = 0;
 const RUNNING: u32 = 1;
 const WHOLE_WALK: u32 = u32::MAX;
+const ASK_THE_HOST: u32 = u32::MAX - 1;
 const NO_POSE: LatticePose = LatticePose::new(0, 0, 0, brick_layout::QuarterTurn::R0);
+
+struct HostPauses;
+
+impl Pauses for HostPauses {
+    fn cut(&mut self) -> bool {
+        host_pauses()
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[allow(unsafe_code)]
+fn host_pauses() -> bool {
+    #[link(wasm_import_module = "brr")]
+    extern "C" {
+        fn pause() -> u32;
+    }
+    unsafe { pause() != 0 }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn host_pauses() -> bool {
+    false
+}
 
 struct Walking {
     walker: Walker,
@@ -348,8 +372,18 @@ impl State {
             probes,
             shapes: shapes.all(),
         };
-        let budget = (budget != WHOLE_WALK).then_some(budget);
-        match walking.walker.advance(&mut worlds, checker, budget) {
+        let advanced = match budget {
+            ASK_THE_HOST => walking
+                .walker
+                .advance(&mut worlds, checker, &mut HostPauses),
+            WHOLE_WALK => walking
+                .walker
+                .advance(&mut worlds, checker, &mut Budget(None)),
+            pauses => walking
+                .walker
+                .advance(&mut worlds, checker, &mut Budget(Some(pauses))),
+        };
+        match advanced {
             Ok(advanced) => {
                 advanced_answer(out, &advanced);
                 SEARCH_ANSWER_WORDS

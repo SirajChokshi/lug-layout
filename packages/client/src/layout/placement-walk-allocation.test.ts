@@ -1,5 +1,5 @@
 import { allocationWindows } from "@brr/config/allocation";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
   SETTLED_AT_ONCE,
   placementChoice,
@@ -20,6 +20,8 @@ const ACROSS_STUDS = 5;
 const TURNS = 4;
 const REACH_LDU = 47.25;
 const PAUSES = 3;
+const DEADLINE_PASSED = 0;
+const WHOLE_CLOCK_MS = 1_000;
 const HELD = ["technic brick", "siding", "road layout"] as const;
 const SITES = [
   { x: 12000, z: 0, yPlates: 3 },
@@ -30,6 +32,10 @@ const ALLOCATION_TIMEOUT_MS = 600_000;
 const NOTHING = { young: 0, old: 0, collections: 0 };
 
 type Window = { -readonly [K in keyof PlacementWindow]: PlacementWindow[K] };
+
+afterEach(() => {
+  Reflect.deleteProperty(performance, "now");
+});
 
 async function walksOverTheScene() {
   const scene = await placedScene(TECHNIC_AND_ROAD_SCENE, { trackWorld: true });
@@ -107,6 +113,30 @@ it(
       windows: Array.from({ length: WINDOWS }, () => NOTHING),
       slicedSome: true,
       movedSome: true,
+    });
+  },
+  ALLOCATION_TIMEOUT_MS,
+);
+
+it(
+  "advances those walks against a deadline already past, asking the host at every pause whether to stop, until each settles, allocating nothing once warm on a whole-number clock, since Node's performance.now() boxes each read",
+  async () => {
+    const { search, window, aimNext } = await walksOverTheScene();
+    Object.defineProperty(performance, "now", { configurable: true, value: () => WHOLE_CLOCK_MS });
+    const choice = placementChoice();
+    let slices = 0;
+    const windows = allocationWindows(
+      () => {
+        const body = aimNext();
+        const ticket = search.begin(body, window, TABLE_Y_PLATES, null, choice);
+        if (ticket === SETTLED_AT_ONCE) return;
+        while (search.advance(ticket, DEADLINE_PASSED) === "running") slices++;
+      },
+      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
+    );
+    expect({ windows, slicedSome: slices > 0 }).toEqual({
+      windows: Array.from({ length: WINDOWS }, () => NOTHING),
+      slicedSome: true,
     });
   },
   ALLOCATION_TIMEOUT_MS,

@@ -659,6 +659,7 @@ export {
   type KernelHeldPins,
   type KernelPluginMates,
   SEARCH_ANSWER,
+  LAYOUT_IMPORTS,
   type KernelPluginPoses,
   type KernelPoseList,
   type KernelSearchAim,

@@ -21,6 +21,7 @@ import {
   ENGAGED_U,
   ENGAGED_V,
   ENGAGEMENT_FLOATS,
+  LAYOUT_IMPORTS,
   LayoutKernel,
   GENDER_FEMALE,
   GENDER_MALE,
@@ -166,7 +167,7 @@ interface Piece {
 const layoutModule = new WebAssembly.Module(await engineModuleBytes("layout"));
 
 function freshLayoutKernel(): LayoutKernel {
-  return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule)));
+  return new LayoutKernel(layoutExportsOf(new WebAssembly.Instance(layoutModule, LAYOUT_IMPORTS)));
 }
 
 function searchContainer(): Container {

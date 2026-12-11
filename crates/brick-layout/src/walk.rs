@@ -200,9 +200,13 @@ impl PluginStage {
     }
 }
 
-struct Budget(Option<u32>);
+pub trait Pauses {
+    fn cut(&mut self) -> bool;
+}
 
-impl Budget {
+pub struct Budget(pub Option<u32>);
+
+impl Pauses for Budget {
     fn cut(&mut self) -> bool {
         match &mut self.0 {
             None => false,
@@ -756,11 +760,10 @@ impl Walker {
         &mut self,
         worlds: &mut CheckWorlds<'_>,
         checker: &mut Checker,
-        budget: Option<u32>,
+        pauses: &mut impl Pauses,
     ) -> Result<Advanced, WalkError> {
         let mut flight = self.flight.ok_or(WalkError::Idle)?;
-        let mut budget = Budget(budget);
-        let advanced = self.advance_flight(worlds, checker, &mut flight, &mut budget);
+        let advanced = self.advance_flight(worlds, checker, &mut flight, pauses);
         self.flight = Some(flight);
         let settled = advanced?;
         if !settled {
@@ -784,12 +787,12 @@ impl Walker {
         worlds: &mut CheckWorlds<'_>,
         checker: &mut Checker,
         flight: &mut Flight,
-        budget: &mut Budget,
+        pauses: &mut impl Pauses,
     ) -> Result<bool, WalkError> {
-        if flight.phase == Phase::Cover && self.cover_step(worlds, flight, budget)? {
+        if flight.phase == Phase::Cover && self.cover_step(worlds, flight, pauses)? {
             flight.phase = Phase::Walk;
         }
-        Ok(flight.phase == Phase::Walk && self.walk_step(worlds, checker, flight, budget)?)
+        Ok(flight.phase == Phase::Walk && self.walk_step(worlds, checker, flight, pauses)?)
     }
 
     fn reach_order(&mut self, window: &WalkWindow, table_y_plates: i32) -> usize {
@@ -884,7 +887,7 @@ impl Walker {
         &mut self,
         worlds: &mut CheckWorlds<'_>,
         flight: &mut Flight,
-        budget: &mut Budget,
+        pauses: &mut impl Pauses,
     ) -> Result<bool, WalkError> {
         let window = flight.aim.window;
         loop {
@@ -902,7 +905,7 @@ impl Walker {
             } else {
                 turned(window.pose.turn, 1)
             };
-            match self.cover_region(worlds, flight, held, turn, turns, budget)? {
+            match self.cover_region(worlds, flight, held, turn, turns, pauses)? {
                 Covered::Running => return Ok(false),
                 Covered::NoRoom => {
                     self.memo.reset();
@@ -924,7 +927,7 @@ impl Walker {
         held: bool,
         turn: QuarterTurn,
         turns: i32,
-        budget: &mut Budget,
+        pauses: &mut impl Pauses,
     ) -> Result<Covered, WalkError> {
         let window = flight.aim.window;
         if flight.covering && Self::placed_revision(worlds)? != flight.cover_revision {
@@ -962,7 +965,7 @@ impl Walker {
             flight.covering = true;
         }
         while !self.propose_mates_from(worlds, flight.aim.solver_part, held)? {
-            if pausable && budget.cut() {
+            if pausable && pauses.cut() {
                 return Ok(Covered::Running);
             }
         }
@@ -1036,12 +1039,12 @@ impl Walker {
         worlds: &mut CheckWorlds<'_>,
         checker: &mut Checker,
         flight: &mut Flight,
-        budget: &mut Budget,
+        pauses: &mut impl Pauses,
     ) -> Result<bool, WalkError> {
         let window = flight.aim.window;
         let mut first = true;
         while flight.next_key < flight.key_count {
-            if !first && budget.cut() {
+            if !first && pauses.cut() {
                 return Ok(false);
             }
             first = false;

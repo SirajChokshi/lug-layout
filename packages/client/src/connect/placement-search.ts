@@ -218,8 +218,6 @@ interface PosedConnectors {
   readonly pose: LatticePose;
 }
 
-const WALK_SLICE = 16;
-
 function asWhole(value: number): number {
   if (!Number.isInteger(value)) throw new RangeError(`${value} is not a whole number`);
   return value === 0 ? 0 : Math.trunc(value);
@@ -447,12 +445,7 @@ export class PlacementSearch implements IPlacementSearch {
   advance(ticket: number, deadlineMs: number): SearchStep {
     const out = this.flown(ticket);
     if (!out) return "stale";
-    const walker = this.walks();
-    for (;;) {
-      const budget = performance.now() >= deadlineMs ? 0 : WALK_SLICE;
-      if (walker.advance(budget, out) === "settled") return this.settled();
-      if (performance.now() >= deadlineMs) return "running";
-    }
+    return this.walks().advanceUntil(deadlineMs, out) === "settled" ? this.settled() : "running";
   }
 
   step(ticket: number, budget: number): SearchStep {

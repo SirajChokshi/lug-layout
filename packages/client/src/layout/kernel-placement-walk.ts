@@ -166,6 +166,8 @@ export class KernelPlacementWalk {
   private readonly aimed: Mutable<KernelSearchAim>;
   private model: ModelConnectors | null = null;
   private moving: number | null = null;
+  private deadlineMs = 0;
+  private readonly pastDeadline = (): boolean => performance.now() >= this.deadlineMs;
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -234,9 +236,22 @@ export class KernelPlacementWalk {
   }
 
   advance(budget: number, out: PlacementChoice): WalkStep {
+    this.flushPins();
+    return this.answered(this.kernel.searchAdvance(this.handle, budget), out);
+  }
+
+  advanceUntil(deadlineMs: number, out: PlacementChoice): WalkStep {
+    this.flushPins();
+    this.deadlineMs = deadlineMs;
+    return this.answered(this.kernel.searchAdvanceUntil(this.handle, this.pastDeadline), out);
+  }
+
+  private flushPins(): void {
     const model = this.model;
     if (model) this.holes.heldPinsAcross(model, this.window, this.moving);
-    const answer = this.kernel.searchAdvance(this.handle, budget);
+  }
+
+  private answered(answer: Int32Array, out: PlacementChoice): WalkStep {
     out.walked = answer[SEARCH_ANSWER.walked] ?? 0;
     if (answer[SEARCH_ANSWER.status] !== SEARCH_ANSWER.settled) return "running";
     if (answer[SEARCH_ANSWER.chosen] === 1) {

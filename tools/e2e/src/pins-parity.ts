@@ -9,6 +9,7 @@ const PROPOSAL_HEADER_WORDS = 2;
 const COMPLETION_WORDS = 18;
 const UNMET_WORDS = 4;
 const POSE_WORDS = 4;
+const HOST_THAT_NEVER_PAUSES = { brr: { pause: () => 0 } };
 const FACE_WORDS = 7;
 
 const { values } = parseArgs({
@@ -66,7 +67,7 @@ class RawLayout {
   static async open(path: string | undefined): Promise<RawLayout> {
     const bytes = path === undefined ? await engineModuleBytes("layout") : await readFile(path);
     const module = new WebAssembly.Module(bytes);
-    const instance = await WebAssembly.instantiate(module, {});
+    const instance = await WebAssembly.instantiate(module, HOST_THAT_NEVER_PAUSES);
     const memory = instance.exports["memory"];
     if (!(memory instanceof WebAssembly.Memory)) throw new Error("the layout module has no memory");
     const calls = new Map<string, Call>();
