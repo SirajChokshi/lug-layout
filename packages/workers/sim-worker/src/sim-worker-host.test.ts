@@ -1,4 +1,10 @@
-import { LayoutKernel, TrackGraph, TrackLayout, layoutExportsFrom } from "@brr/domain";
+import {
+  LAYOUT_IMPORTS,
+  LayoutKernel,
+  TrackGraph,
+  TrackLayout,
+  layoutExportsFrom,
+} from "@brr/domain";
 import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/math";
 import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
@@ -11,7 +17,10 @@ import { SIM_CLOCK, SIM_WORKER_HOST } from "./tokens.ts";
 
 const kernel = new LayoutKernel(
   layoutExportsFrom(
-    new WebAssembly.Instance(new WebAssembly.Module(await engineModuleBytes("layout")), {}).exports,
+    new WebAssembly.Instance(
+      new WebAssembly.Module(await engineModuleBytes("layout")),
+      LAYOUT_IMPORTS,
+    ).exports,
   ),
 );
 
