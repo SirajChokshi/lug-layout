@@ -8,7 +8,6 @@ export {
   UNCOLOURED_EDGE_SRGB,
   directColorSrgb,
   isDirectColor,
-  isTranslucentFileColor,
   ldrawColorText,
   MAIN_COLOR,
 } from "./colors.ts";

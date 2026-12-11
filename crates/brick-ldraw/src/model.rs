@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identify_authored, is_signed_permutation, Authored, Rational};
-use crate::colors::{Colour, TRANSLUCENT_FILE_COLOURS};
+use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
 use crate::flatten::INHERIT_COLOR;
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
@@ -425,6 +425,7 @@ pub enum ModelError {
         axis: u8,
     },
     TranslucentFileColoursExhausted,
+    FinishedFileColoursExhausted,
 }
 
 pub fn submodel_index(instance: Option<usize>) -> i64 {
@@ -500,6 +501,10 @@ impl std::fmt::Display for ModelError {
             ModelError::TranslucentFileColoursExhausted => write!(
                 f,
                 "the file's translucent colours and the colour codes its lines use fill every code a translucent file colour can be drawn under"
+            ),
+            ModelError::FinishedFileColoursExhausted => write!(
+                f,
+                "the file's opaque colours with a finish, glow or material and the colour codes its lines use fill every code such a file colour can be drawn under"
             ),
         }
     }
@@ -814,7 +819,7 @@ fn bake_identified(
         loose,
         authored,
         colour_uses,
-        translucent_paints,
+        session_paints,
         scope: _,
         applied,
         lsynth,
@@ -841,7 +846,7 @@ fn bake_identified(
             names: &names,
         },
         &colour_uses,
-        &translucent_paints,
+        &session_paints,
         &mut instances,
     )?;
     let lsynth = lsynth.finish(|name| {
@@ -896,28 +901,35 @@ fn bake_identified(
 fn drawn_file_colours(
     model: &Walk,
     colour_uses: &BTreeMap<DefinitionAt, usize>,
-    translucent_paints: &[(usize, DefinitionAt)],
+    session_paints: &[(usize, DefinitionAt)],
     instances: &mut [ModelInstance],
 ) -> Result<Vec<FileColour>, ModelError> {
-    let painted: BTreeSet<usize> = translucent_paints.iter().map(|&(i, _)| i).collect();
+    let painted: BTreeSet<usize> = session_paints.iter().map(|&(i, _)| i).collect();
     let taken: BTreeSet<u32> = instances
         .iter()
         .enumerate()
         .filter(|(i, _)| !painted.contains(i))
         .map(|(_, instance)| instance.color)
         .collect();
-    let mut free = TRANSLUCENT_FILE_COLOURS.filter(|code| !taken.contains(code));
-    let mut translucent_codes = BTreeMap::new();
+    let mut translucent_free = TRANSLUCENT_FILE_COLOURS.filter(|code| !taken.contains(code));
+    let mut finished_free = FINISHED_FILE_COLOURS.filter(|code| !taken.contains(code));
+    let mut session_codes = BTreeMap::new();
     let mut file_colours = Vec::with_capacity(colour_uses.len());
     for (&at, &uses) in colour_uses {
         let colour = model.colour(at).clone();
-        let drawn_as = if colour.is_opaque() {
+        let drawn_as = if colour.draws_as_direct_colour() {
             colour.direct_code()
         } else {
-            let code = free
-                .next()
-                .ok_or(ModelError::TranslucentFileColoursExhausted)?;
-            translucent_codes.insert(at, code);
+            let code = if colour.is_opaque() {
+                finished_free
+                    .next()
+                    .ok_or(ModelError::FinishedFileColoursExhausted)?
+            } else {
+                translucent_free
+                    .next()
+                    .ok_or(ModelError::TranslucentFileColoursExhausted)?
+            };
+            session_codes.insert(at, code);
             code
         };
         file_colours.push(FileColour {
@@ -927,8 +939,8 @@ fn drawn_file_colours(
             instances: uses,
         });
     }
-    for &(index, at) in translucent_paints {
-        if let Some(&code) = translucent_codes.get(&at) {
+    for &(index, at) in session_paints {
+        if let Some(&code) = session_codes.get(&at) {
             instances[index].color = code;
         }
     }
@@ -970,7 +982,7 @@ struct WalkOutput<'a> {
     loose: BTreeMap<usize, usize>,
     authored: Option<AuthoredIdentification>,
     colour_uses: BTreeMap<DefinitionAt, usize>,
-    translucent_paints: Vec<(usize, DefinitionAt)>,
+    session_paints: Vec<(usize, DefinitionAt)>,
     scope: Vec<ScopedColour>,
     authored_pose_parts: BTreeSet<String>,
     kept_authored: BTreeSet<AuthoredCoordinate>,
@@ -1013,7 +1025,7 @@ impl WalkOutput<'_> {
         };
         let colour = model.colour(scoped.at);
         Paint {
-            code: if colour.is_opaque() {
+            code: if colour.draws_as_direct_colour() {
                 colour.direct_code()
             } else {
                 line_color
@@ -1025,8 +1037,8 @@ impl WalkOutput<'_> {
     fn place(&mut self, model: &Walk, paint: Paint, instance: ModelInstance) {
         if let Some(at) = paint.defined_at {
             *self.colour_uses.entry(at).or_default() += 1;
-            if !model.colour(at).is_opaque() {
-                self.translucent_paints.push((self.instances.len(), at));
+            if !model.colour(at).draws_as_direct_colour() {
+                self.session_paints.push((self.instances.len(), at));
             }
         }
         self.instances.push(instance);
@@ -1404,6 +1416,7 @@ fn walk_uses(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::colors::{Finish, MaterialKind};
 
     const CRITIC_GAP_PROBE: &str = "0 FILE critic-gap.ldr
 0 Critic gap probe
@@ -1888,6 +1901,133 @@ mod tests {
                 used.colour.edge
             ),
             (36, [0x22, 0xAA, 0x22], 128, Some([0, 0, 0]))
+        );
+    }
+
+    #[test]
+    fn an_opaque_file_colour_with_a_finish_glow_or_material_draws_under_a_finished_code_of_its_own_a_translucent_one_stays_translucent_and_a_plain_one_or_one_whose_material_ldraw_does_not_define_stays_direct_keeping_that_material_to_report(
+    ) {
+        let taken = FINISHED_FILE_COLOURS.start;
+        let source = format!(
+            "0 FILE lamp.ldr
+0 !COLOUR My_Chrome CODE 383 VALUE #E0E0E0 EDGE #333333 CHROME
+0 !COLOUR My_Metal CODE 500 VALUE #A5A9B4 EDGE #333333 METAL
+0 !COLOUR My_Glow CODE 501 VALUE #E0FFB0 EDGE #A4C374 LUMINANCE 15
+0 !COLOUR My_Speckle CODE 502 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 FRACTION 0.4 MINSIZE 1 MAXSIZE 3
+0 !COLOUR My_Glitter CODE 503 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1
+0 !COLOUR My_Plain CODE 504 VALUE #E8761B EDGE #333333
+0 !COLOUR My_Canvas CODE 505 VALUE #C9A97A EDGE #333333 MATERIAL FABRIC CANVAS
+0 !COLOUR My_Sparkle CODE 506 VALUE #C0C0C0 EDGE #333333 MATERIAL SPARKLE VALUE #FFFFFF FRACTION 0.2
+0 !COLOUR My_Half_Glitter CODE 507 VALUE #6B3FA0 EDGE #333333 MATERIAL GLITTER VALUE #E8E8E8 FRACTION 0.3
+0 !COLOUR My_Over_Speckle CODE 508 VALUE #3F3F3F EDGE #333333 MATERIAL SPECKLE VALUE #AB6038 FRACTION 1.5
+1 383 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 500 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 501 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 502 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 503 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 504 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 505 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 506 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 507 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 508 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 {taken} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+"
+        );
+        let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let translucent = TRANSLUCENT_FILE_COLOURS.start;
+        assert_eq!(
+            baked.instances.iter().map(|i| i.color).collect::<Vec<_>>(),
+            vec![
+                taken + 1,
+                taken + 2,
+                taken + 3,
+                taken + 4,
+                translucent,
+                0x2E8_761B,
+                taken + 5,
+                0x2C0_C0C0,
+                0x26B_3FA0,
+                0x23F_3F3F,
+                taken
+            ]
+        );
+        let looks: Vec<_> = baked
+            .file_colours
+            .iter()
+            .map(|used| {
+                (
+                    used.colour.name.as_str(),
+                    used.drawn_as,
+                    used.colour.finish,
+                    used.colour.luminance,
+                    used.colour.material.as_ref().map(|m| m.kind.clone()),
+                    used.colour.unread_material.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            looks,
+            vec![
+                (
+                    "My_Chrome",
+                    taken + 1,
+                    Some(Finish::Chrome),
+                    None,
+                    None,
+                    None
+                ),
+                ("My_Metal", taken + 2, Some(Finish::Metal), None, None, None),
+                ("My_Glow", taken + 3, None, Some(15), None, None),
+                (
+                    "My_Speckle",
+                    taken + 4,
+                    None,
+                    None,
+                    Some(MaterialKind::Speckle),
+                    None
+                ),
+                (
+                    "My_Glitter",
+                    translucent,
+                    None,
+                    None,
+                    Some(MaterialKind::Glitter),
+                    None
+                ),
+                ("My_Plain", 0x2E8_761B, None, None, None, None),
+                (
+                    "My_Canvas",
+                    taken + 5,
+                    None,
+                    None,
+                    Some(MaterialKind::Fabric("CANVAS".to_string())),
+                    None
+                ),
+                (
+                    "My_Sparkle",
+                    0x2C0_C0C0,
+                    None,
+                    None,
+                    None,
+                    Some("SPARKLE VALUE #FFFFFF FRACTION 0.2")
+                ),
+                (
+                    "My_Half_Glitter",
+                    0x26B_3FA0,
+                    None,
+                    None,
+                    None,
+                    Some("GLITTER VALUE #E8E8E8 FRACTION 0.3")
+                ),
+                (
+                    "My_Over_Speckle",
+                    0x23F_3F3F,
+                    None,
+                    None,
+                    None,
+                    Some("SPECKLE VALUE #AB6038 FRACTION 1.5")
+                ),
+            ]
         );
     }
 

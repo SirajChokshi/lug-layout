@@ -27,7 +27,8 @@ pub fn model_reason(error: &ModelError) -> Option<Reason> {
         ModelError::StaleIdentification { .. }
         | ModelError::UnreachedIdentification { .. }
         | ModelError::CarriedInstanceMissing { .. }
-        | ModelError::TranslucentFileColoursExhausted => return None,
+        | ModelError::TranslucentFileColoursExhausted
+        | ModelError::FinishedFileColoursExhausted => return None,
     };
     Some(reason)
 }

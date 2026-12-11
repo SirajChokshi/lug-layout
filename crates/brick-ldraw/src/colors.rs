@@ -59,12 +59,14 @@ pub struct Colour {
     pub finish: Option<Finish>,
     pub luminance: Option<u8>,
     pub material: Option<Material>,
+    pub unread_material: Option<String>,
 }
 
 const OPAQUE: u8 = 255;
 const FIRST_ATTRIBUTE: usize = 3;
 const DIRECT_COLOUR_TAG: u32 = 0x0200_0000;
 pub const TRANSLUCENT_FILE_COLOURS: std::ops::Range<u32> = 0x0800_0000..0x0900_0000;
+pub const FINISHED_FILE_COLOURS: std::ops::Range<u32> = 0x0A00_0000..0x0B00_0000;
 
 pub fn is_translucent_file_colour(code: u32) -> bool {
     TRANSLUCENT_FILE_COLOURS.contains(&code)
@@ -73,6 +75,14 @@ pub fn is_translucent_file_colour(code: u32) -> bool {
 impl Colour {
     pub fn is_opaque(&self) -> bool {
         self.alpha == OPAQUE
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finish.is_some() || self.luminance.is_some() || self.material.is_some()
+    }
+
+    pub fn draws_as_direct_colour(&self) -> bool {
+        self.is_opaque() && !self.is_finished()
     }
 
     pub fn direct_code(&self) -> u32 {
@@ -119,23 +129,46 @@ fn edge_of(tokens: &[&str]) -> Option<Edge> {
         .or_else(|| token.parse().ok().map(Edge::Code))
 }
 
+fn given<T>(tokens: &[&str], key: &str, read: impl Fn(&str) -> Option<T>) -> Option<Option<T>> {
+    match tokens.iter().position(|t| *t == key) {
+        None => Some(None),
+        Some(at) => tokens.get(at + 1).copied().and_then(read).map(Some),
+    }
+}
+
+fn unit_fraction(value: &str) -> Option<f64> {
+    value.parse().ok().filter(|f| (0.0..=1.0).contains(f))
+}
+
+fn grain_size(value: &str) -> Option<f64> {
+    value
+        .parse()
+        .ok()
+        .filter(|s: &f64| s.is_finite() && *s >= 0.0)
+}
+
 fn material_of(tokens: &[&str]) -> Option<Material> {
+    let rgb = given(tokens, "VALUE", parse_hex_rgb)?;
+    let fraction = given(tokens, "FRACTION", unit_fraction)?;
+    let vfraction = given(tokens, "VFRACTION", unit_fraction)?;
     let kind = match *tokens.first()? {
-        "GLITTER" => MaterialKind::Glitter,
-        "SPECKLE" => MaterialKind::Speckle,
+        "GLITTER" if rgb.is_some() && fraction.is_some() && vfraction.is_some() => {
+            MaterialKind::Glitter
+        }
+        "SPECKLE" if rgb.is_some() && fraction.is_some() => MaterialKind::Speckle,
         "FABRIC" => MaterialKind::Fabric(tokens.get(1).copied().unwrap_or_default().to_string()),
         _ => return None,
     };
     Some(Material {
         kind,
-        rgb: value_after(tokens, "VALUE").and_then(parse_hex_rgb),
-        alpha: parsed_after(tokens, "ALPHA"),
-        luminance: parsed_after(tokens, "LUMINANCE"),
-        fraction: parsed_after(tokens, "FRACTION"),
-        vfraction: parsed_after(tokens, "VFRACTION"),
-        size: parsed_after(tokens, "SIZE"),
-        min_size: parsed_after(tokens, "MINSIZE"),
-        max_size: parsed_after(tokens, "MAXSIZE"),
+        rgb,
+        alpha: given(tokens, "ALPHA", |v| v.parse().ok())?,
+        luminance: given(tokens, "LUMINANCE", |v| v.parse().ok())?,
+        fraction,
+        vfraction,
+        size: given(tokens, "SIZE", grain_size)?,
+        min_size: given(tokens, "MINSIZE", grain_size)?,
+        max_size: given(tokens, "MAXSIZE", grain_size)?,
     })
 }
 
@@ -149,7 +182,13 @@ fn colour_line(line: &str) -> Option<(Colour, Option<Edge>)> {
         .iter()
         .position(|t| *t == "MATERIAL")
         .unwrap_or(attributes.len());
-    let (base, material) = attributes.split_at(material_at);
+    let (base, material_tokens) = attributes.split_at(material_at);
+    let given_material = material_tokens.get(1..);
+    let material = given_material.and_then(material_of);
+    let unread_material = match (given_material, &material) {
+        (Some(tokens), None) => Some(tokens.join(" ")),
+        _ => None,
+    };
     let colour = Colour {
         name: tokens.get(2)?.to_string(),
         code: parsed_after(base, "CODE")?,
@@ -161,7 +200,8 @@ fn colour_line(line: &str) -> Option<(Colour, Option<Edge>)> {
             .find(|(keyword, _)| base.contains(keyword))
             .map(|&(_, finish)| finish),
         luminance: parsed_after(base, "LUMINANCE"),
-        material: material.get(1..).and_then(material_of),
+        material,
+        unread_material,
     };
     Some((colour, edge_of(base)))
 }

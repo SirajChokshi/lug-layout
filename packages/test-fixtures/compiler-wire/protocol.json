@@ -771,9 +771,23 @@
     "readModel read reply.fileColors[].code: number",
     "readModel read reply.fileColors[].drawnAs: number",
     "readModel read reply.fileColors[].edge: string",
+    "readModel read reply.fileColors[].finish: string",
     "readModel read reply.fileColors[].instances: number",
+    "readModel read reply.fileColors[].luminance: number",
+    "readModel read reply.fileColors[].material.alpha: number",
+    "readModel read reply.fileColors[].material.fabric: string",
+    "readModel read reply.fileColors[].material.fraction: number",
+    "readModel read reply.fileColors[].material.kind: string",
+    "readModel read reply.fileColors[].material.luminance: number",
+    "readModel read reply.fileColors[].material.maxSize: number",
+    "readModel read reply.fileColors[].material.minSize: number",
+    "readModel read reply.fileColors[].material.rgb: string",
+    "readModel read reply.fileColors[].material.size: number",
+    "readModel read reply.fileColors[].material.vfraction: number",
+    "readModel read reply.fileColors[].material: object",
     "readModel read reply.fileColors[].name: string",
     "readModel read reply.fileColors[].section: string",
+    "readModel read reply.fileColors[].unreadMaterial: string",
     "readModel read reply.fileColors[].value: string",
     "readModel read reply.fileColors[]: object",
     "readModel read reply.inlineParts: array",
@@ -1200,5 +1214,5 @@
     "wheelsetRides rides reply.wheelsets[]: object",
     "wheelsetRides rides reply: object"
   ],
-  "protocol": 16
+  "protocol": 17
 }
