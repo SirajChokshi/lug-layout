@@ -8,7 +8,7 @@ import {
 } from "@brr/domain";
 import { inject, injectable } from "inversify";
 import { LAYOUT_LINK } from "../tokens.ts";
-import type { LayoutLink } from "./layout-link.ts";
+import { LAYOUT_PENDING, type LayoutLink } from "./layout-link.ts";
 
 interface Steps {
   inFlight: boolean;
@@ -119,7 +119,7 @@ export class LayoutClosureKernel implements ClosureKernel {
       this.link.closure({ op: "advance", job, budget });
     }
     const status = steps.status;
-    if (status === null) return "pending";
+    if (status === null) throw LAYOUT_PENDING;
     steps.status = null;
     query.set(steps.query);
     this.run = steps.run;

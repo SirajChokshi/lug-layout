@@ -12,10 +12,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import {
-  layoutConfig,
-  sessionOf,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig, sessionOf } from "../layout/layout-module.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,

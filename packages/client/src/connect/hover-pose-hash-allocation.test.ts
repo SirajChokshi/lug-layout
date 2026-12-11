@@ -15,9 +15,7 @@ import { chosen } from "../edit/editor-choice.test-support.ts";
 import { Editor } from "../edit/editor.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";

@@ -18,6 +18,8 @@ import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-placement-search.ts";
 
+export const SOLID_MATRIX_WORDS = 12;
+
 export const LAYOUT_EDIT = {
   add: 1,
   remove: 2,

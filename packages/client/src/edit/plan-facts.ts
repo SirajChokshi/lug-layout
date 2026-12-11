@@ -1,3 +1,4 @@
+import { isLayoutPending } from "../layout/layout-link.ts";
 import type { IPlacementSearch, TableStanding } from "../layout/layout-placement-search.ts";
 import { isCustomPartId } from "@brr/schema/bundle";
 import {
@@ -145,6 +146,8 @@ export class PlanFacts {
   private readonly standingOut: TableStanding = { stands: false, coveredSeen: false };
   private readonly near: PlacedModel[] = [];
   private readonly before = new Int32Array(FACT_STRIDE);
+  private readonly attempted = new Int32Array(FACT_STRIDE);
+  private readonly owed = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
   private readonly region = new Float64Array(REGION_FLOATS);
   private readonly matedPairs = new Map<number, Map<number, boolean>>();
@@ -280,17 +283,20 @@ export class PlanFacts {
     out.length = 0;
     this.standing.clear();
     this.trackBridges.forget();
+    for (const model of this.owed) this.dirty.add(model);
+    this.owed.clear();
     for (const model of this.dirty) {
-      if (this.placed.contains(model) && this.measure(model)) this.rewritten.add(model);
+      if (!this.placed.contains(model)) continue;
+      if (this.settled(model, () => this.measure(model))) this.rewritten.add(model);
     }
     const rewalk = this.addedMayOverlap();
     for (const model of this.nearby) {
       if (this.dirty.has(model) || !this.placed.contains(model)) continue;
-      if (this.remeasureBeside(model, rewalk)) this.rewritten.add(model);
+      if (this.settled(model, () => this.remeasureBeside(model, rewalk))) this.rewritten.add(model);
     }
     for (const model of this.meetingsStale) {
       if (this.dirty.has(model) || this.nearby.has(model) || !this.placed.contains(model)) continue;
-      if (this.remeasureMeetings(model)) this.rewritten.add(model);
+      if (this.settled(model, () => this.remeasureMeetings(model))) this.rewritten.add(model);
     }
     for (const model of this.rewritten) {
       if (!this.fresh.has(model) && this.placed.contains(model)) out.push(model);
@@ -302,6 +308,24 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     return out.length;
+  }
+
+  get owes(): boolean {
+    return this.owed.size > 0;
+  }
+
+  private settled(model: PlacedModel, measure: () => boolean): boolean {
+    this.attempted.set(model.facts);
+    const meetings = model.meetings;
+    try {
+      return measure();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      model.facts.set(this.attempted);
+      model.meetings = meetings;
+      this.owed.add(model);
+      return false;
+    }
   }
 
   private nearbyOf(model: PlacedModel): void {

@@ -5,11 +5,8 @@ import { SOLID_BOX_FLOATS as BOX_FLOATS } from "../solid-contact.ts";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { EMPTY_COLUMN } from "@brr/schema/bundle";
 
-type ColumnCells = Readonly<Record<"cellX0" | "cellZ0" | "width" | "depth", number>> & {
-  readonly columnBottom: Int16Array;
-  readonly columnTop: Int16Array;
-  readonly parts: CellParts;
-};
+type ColumnCells = Readonly<Record<"cellX0" | "cellZ0" | "width" | "depth", number>> &
+  Readonly<Record<"columnBottom" | "columnTop", Int16Array>> & { readonly parts: CellParts };
 
 export interface PlaceableColumns {
   readonly cells: ColumnCells;

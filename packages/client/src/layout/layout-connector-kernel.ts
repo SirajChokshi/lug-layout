@@ -17,6 +17,8 @@ export interface ConnectorSource {
 export class LayoutConnectorKernel implements ConnectorKernel, ConnectorSource {
   private words = new Int32Array(CONNECTOR_WORDS);
   private candidateWords = new Int32Array(CANDIDATE_WORDS);
+  private heldWords: Int32Array | null = null;
+  private heldLattice = -1;
 
   constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {}
 
@@ -45,11 +47,21 @@ export class LayoutConnectorKernel implements ConnectorKernel, ConnectorSource {
   }
 
   clearConnectors(): void {
+    this.heldWords = null;
     this.link.connectors({ op: "clear" });
   }
 
   hold(lattice: number, count: number): void {
-    const words = this.words.slice(0, count * CONNECTOR_WORDS);
+    const held = this.heldWords;
+    const length = count * CONNECTOR_WORDS;
+    if (held !== null && lattice === this.heldLattice && held.length === length) {
+      let same = true;
+      for (let k = 0; same && k < length; k++) same = held[k] === this.words[k];
+      if (same) return;
+    }
+    const words = this.words.slice(0, length);
+    this.heldWords = words;
+    this.heldLattice = lattice;
     this.link.connectors({ op: "hold", lattice, words });
   }
 

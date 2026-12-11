@@ -86,9 +86,7 @@ import {
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 

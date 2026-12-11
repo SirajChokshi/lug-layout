@@ -13,9 +13,7 @@ import { readFile } from "node:fs/promises";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";

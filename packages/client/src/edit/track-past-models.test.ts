@@ -16,9 +16,7 @@ import {
 import { trackToolId } from "./track-edit-session.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
 const EAST_HEADING = 0;

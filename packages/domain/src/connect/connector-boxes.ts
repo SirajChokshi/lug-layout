@@ -53,7 +53,6 @@ function grown(from: Int32Array, capacity: number): Int32Array<ArrayBuffer> {
 export class Candidates {
   list = new Int32Array(INITIAL_CANDIDATES);
   count = 0;
-
   push(owner: number): void {
     if (this.count === this.list.length) this.list = grown(this.list, this.count * 2);
     this.list[this.count++] = owner;
@@ -81,7 +80,6 @@ export class ConnectorBoxes {
   private freeEntry = NONE;
   private stamp = 0;
   private readonly reached = new Int32Array(BOX_INTS);
-
   add(owner: number, model: ModelConnectors, pose: LatticePose): void {
     if (this.slotOf.has(owner)) throw new RangeError(`placement ${owner} already has a box`);
     const slot = this.allocateSlot();

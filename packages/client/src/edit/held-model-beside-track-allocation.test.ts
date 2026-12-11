@@ -15,9 +15,7 @@ import {
   HeadlessBackend,
   NO_LOOK,
 } from "./headless-editor.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
 const RUN_STRAIGHTS = 3;

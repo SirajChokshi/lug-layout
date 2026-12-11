@@ -19,9 +19,7 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { Editor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const TEST_DATA = new URL("../../../import/test-data/", import.meta.url);
 const STRAIGHT = "ldraw:74746";

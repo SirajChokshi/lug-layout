@@ -264,8 +264,6 @@ import {
   SHOWCASE,
   SIM_CLIENT,
   SMART_TRACK_STORE,
-  SNAP_MATING,
-  SNAP_SHAPES,
   STARTER_FILES,
   STARTER_WORLDS,
   SWITCH_ROUTES,
@@ -24331,7 +24329,10 @@ it("counts Technic, side-stud and track votes only where those finders propose a
   for (const [item, x, z, yPlates] of held) {
     const placeable = await loadCatalogItem(catalog, item);
     const loaded = await tables.load(placeable);
-    const model = sessionModel(container, search.model(loaded.tables, placeable.partTransforms, []));
+    const model = sessionModel(
+      container,
+      search.model(loaded.tables, placeable.partTransforms, []),
+    );
     solver.proposeMates(model, { x, z, yPlates, rot: 0, ...reach }, proposals);
     const proposed = new Set<string>();
     for (let q = 0; q < proposals.count; q++) {
@@ -40530,7 +40531,6 @@ it("withholds a laid 9V straight's stud set while its owner is withdrawn, as it 
   );
   const search = container.get(PLACEMENT_SEARCH);
   const insertedFixed = vi.spyOn(search, "insertFixed");
-  const added = vi.spyOn(search, "add");
   const platform = await importUserFile(
     editor,
     "my-platform.ldr",

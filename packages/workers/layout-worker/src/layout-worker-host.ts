@@ -87,10 +87,11 @@ export class LayoutWorkerHost {
 export function messageClock(): ILayoutClock {
   const channel = new MessageChannel();
   const waiting: Array<() => void> = [];
-  channel.port1.onmessage = () => {
+  channel.port1.addEventListener("message", () => {
     const run = waiting.shift();
     run?.();
-  };
+  });
+  channel.port1.start();
   return {
     now: () => performance.now(),
     soon: (callback) => {

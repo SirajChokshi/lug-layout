@@ -366,11 +366,7 @@ export class ClearanceEnvelopes {
     return this.built;
   }
 
-  private build(
-    kernel: EnvelopeKernel,
-    rails: RailTrack,
-    trains: ReadonlyArray<RailTrain>,
-  ): Built {
+  private build(kernel: EnvelopeKernel, rails: RailTrack, trains: ReadonlyArray<RailTrain>): Built {
     const named = trains.map((train) => trainLabel(train.members));
     try {
       const guideway = kernel.guidewayNew(guidewayOf(rails));

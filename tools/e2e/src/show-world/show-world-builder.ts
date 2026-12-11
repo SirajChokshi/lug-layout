@@ -138,12 +138,12 @@ export class ShowWorldBuilder {
     process.stdout.write(`show world: ${phase} in ${seconds.toFixed(1)} s\n`);
   }
 
-  private drawTables(): void {
+  private async drawTables(): Promise<void> {
     const { editor } = this.path;
     editor.chooseItem(null);
     editor.setTableTool(true);
     for (const table of this.layout.tables()) {
-      this.path.drag(table.maxX, table.minZ, table.minX, table.maxZ);
+      await this.path.drag(table.maxX, table.minZ, table.minX, table.maxZ);
     }
     editor.setTableTool(false);
   }
@@ -153,7 +153,7 @@ export class ShowWorldBuilder {
     const rect = this.layout.runRect(run);
     const firstTile = centre({ ...rect, maxX: rect.minX + this.layout.cellLdu });
     const before = editor.snapshot().lastFill;
-    this.path.drag(
+    await this.path.drag(
       firstTile.x,
       firstTile.z,
       rect.maxX - CORNER_INSET_LDU,
@@ -168,6 +168,7 @@ export class ShowWorldBuilder {
       },
       `the fill over table row ${run.row + 1}, band ${run.band + 1}`,
     );
+    await this.path.settled();
   }
 
   private async road(run: CellRun): Promise<void> {
@@ -185,6 +186,7 @@ export class ShowWorldBuilder {
       if (laid === run.columns && joined) return;
       if (laid > 0) editor.undo(0);
       editor.rotate(0, 1);
+      await this.path.settled();
     }
     throw new Error(
       `the road plates along table row ${run.row + 1} joined at neither turn: ${editor.snapshot().lastRefusal?.reason ?? "no refusal"}`,

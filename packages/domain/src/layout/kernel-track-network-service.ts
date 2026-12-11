@@ -1,8 +1,7 @@
 import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
-import type { LayoutKernel } from "../layout-kernel.ts";
+import { LAID_TRACK_OWNER, type LayoutKernel } from "../layout-kernel.ts";
 import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
 import {
-  LAID_TRACK_OWNER,
   type NetworkEndRef,
   type NetworkHeldEnd,
   type NetworkMates,

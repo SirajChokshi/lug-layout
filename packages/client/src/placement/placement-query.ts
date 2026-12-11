@@ -226,6 +226,7 @@ function atCursor(cursor: CursorPick, pose: LatticePose): boolean {
 
 export class PlacementQuery<Group> {
   private phase: QueryPhase = "idle";
+  private publishedInSlice = false;
   private provisionalDue = false;
   private ticket = SETTLED_AT_ONCE;
   private subject: PlacementSubject | null = null;
@@ -279,6 +280,10 @@ export class PlacementQuery<Group> {
     return !this.idle();
   }
 
+  get awaitsPublish(): boolean {
+    return this.phase === "aiming" || this.phase === "held" || this.phase === "held-due";
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -330,6 +335,7 @@ export class PlacementQuery<Group> {
   private resume(startedMs: number, slice: QuerySlice): boolean {
     const subject = this.subject;
     if (!subject) return false;
+    this.publishedInSlice = false;
     try {
       if (this.phase === "aiming") {
         const ticket = this.begin(subject, this.choice);
@@ -343,7 +349,7 @@ export class PlacementQuery<Group> {
       return false;
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
-      return false;
+      return this.publishedInSlice;
     }
   }
 
@@ -517,15 +523,16 @@ export class PlacementQuery<Group> {
     switch (subject.kind) {
       case "item":
         this.publishItem(subject, stage);
-        return;
+        break;
       case "group":
         this.publishGroup(subject, stage);
-        return;
+        break;
       default: {
         const unhandled: never = subject;
         throw new Error(`unhandled placement subject ${String(unhandled)}`);
       }
     }
+    this.publishedInSlice = true;
   }
 
   private publishItem(subject: HeldItem, stage: HeldStage): void {

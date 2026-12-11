@@ -14,7 +14,6 @@ import {
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
-  type LayoutKernel,
 } from "@brr/domain";
 import {
   STUD_LDU,

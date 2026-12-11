@@ -39,6 +39,7 @@ import {
   LAYOUT_EDIT,
   CONNECTOR_KIND_NAMES,
   SNAP_LATTICE_NAMES,
+  SOLID_MATRIX_WORDS,
   type ClosureCall,
   type ConnectorCall,
   type EnvelopeCall,
@@ -58,7 +59,6 @@ const NO_MOVING = -1;
 const STALE_WALK = -1;
 const NO_BUDGET = -1;
 const ZETA_WORDS = 8;
-const SOLID_MATRIX_WORDS = 12;
 const ROAD_FIT = 0;
 const ROAD_CLEAN_FIT = 1;
 const ROAD_ROWS = 64;
@@ -105,7 +105,7 @@ function emptyShapes(): MutableShapes {
   return { caps: [], slides: [], sectionCounts: [], codes: [], sizes: [], lengths: [], groups: [] };
 }
 
-function pose(): { x: number; z: number; yPlates: number; rot: number } {
+function freshPose(): { x: number; z: number; yPlates: number; rot: number } {
   return { x: 0, z: 0, yPlates: 0, rot: 0 };
 }
 
@@ -129,9 +129,9 @@ export class LayoutSession {
   private readonly owners: number[] = [];
   private readonly partners = new Set<number>();
   private readonly region = new Float64Array(6);
-  private readonly at = pose();
+  private readonly at = freshPose();
   private readonly window: MutableWindow = {
-    ...pose(),
+    ...freshPose(),
     cells: 0,
     plates: 0,
     turns: 0,
@@ -366,7 +366,7 @@ export class LayoutSession {
       case LAYOUT_EDIT.add: {
         const placement = cursor.next();
         const body = cursor.next();
-        const at = cursor.pose(pose());
+        const at = cursor.pose(freshPose());
         this.onTable.set(placement, cursor.next() === 1);
         search.add(placement, this.body(body), at, this.items.get(body) ?? "");
         return;
@@ -1109,23 +1109,14 @@ export class LayoutSession {
       }
       case "check": {
         const envelope = this.envelopes.get(call.handle) ?? null;
-        let verdict: KernelClearance | null =
-          envelope === null
-            ? CLEAR_VERDICT
-            : kernel.envelopeCheckStart(envelope, call.boxes, call.count, call.budget, call.units);
-        while (verdict === null && envelope !== null) {
-          verdict = kernel.envelopeCheckResume(envelope, call.units);
-        }
-        this.reply({ kind: "clearance", job: call.job, verdict: verdict ?? CLEAR_VERDICT });
+        const verdict = envelope === null ? CLEAR_VERDICT : checked(kernel, envelope, call);
+        this.reply({ kind: "clearance", job: call.job, verdict });
         return;
       }
       case "outline": {
         const envelope = this.envelopes.get(call.handle) ?? null;
-        let segments: Float64Array | null = envelope === null ? NO_SEGMENTS : null;
-        while (segments === null && envelope !== null) {
-          segments = kernel.envelopeOutline(envelope, call.stepLdu, call.pairs);
-        }
-        this.reply({ kind: "outline", job: call.job, segments: (segments ?? NO_SEGMENTS).slice() });
+        const segments = envelope === null ? NO_SEGMENTS : outlined(kernel, envelope, call);
+        this.reply({ kind: "outline", job: call.job, segments: segments.slice() });
         return;
       }
       case "dropGuideway": {
@@ -1239,6 +1230,32 @@ export class LayoutSession {
       }
     }
   }
+}
+
+function checked(
+  kernel: LayoutKernel,
+  envelope: number,
+  call: Extract<EnvelopeCall, { op: "check" }>,
+): KernelClearance {
+  let verdict = kernel.envelopeCheckStart(
+    envelope,
+    call.boxes,
+    call.count,
+    call.budget,
+    call.units,
+  );
+  while (verdict === null) verdict = kernel.envelopeCheckResume(envelope, call.units);
+  return verdict;
+}
+
+function outlined(
+  kernel: LayoutKernel,
+  envelope: number,
+  call: Extract<EnvelopeCall, { op: "outline" }>,
+): Float64Array {
+  let segments = kernel.envelopeOutline(envelope, call.stepLdu, call.pairs);
+  while (segments === null) segments = kernel.envelopeOutline(envelope, call.stepLdu, call.pairs);
+  return segments;
 }
 
 function handleOf(handles: ReadonlyMap<number, number>, handle: number): number {

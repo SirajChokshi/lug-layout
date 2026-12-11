@@ -285,6 +285,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     const settled = answer.next() === SETTLED;
     answer.choice(out);
     if (settled) return SETTLED_AT_ONCE;
+    if (this.walk !== walk) this.link.walkRunning(walk);
     this.walk = walk;
     this.walkRevision = this.edits;
     this.walkOut = out;
@@ -332,6 +333,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
 
   cancel(): void {
     if (this.walk === SETTLED_AT_ONCE) return;
+    this.link.walkCancelled(this.walk);
     this.walk = SETTLED_AT_ONCE;
     this.walkOut = null;
     this.link.editWords();

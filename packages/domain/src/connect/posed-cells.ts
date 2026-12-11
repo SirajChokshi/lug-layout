@@ -4,7 +4,6 @@ import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, isRot90, rot90Cos, rot90Sin } 
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 const TURNS = 4;
-
 const NO_CELL_PARTS: CellParts = {
   start: new Int32Array(1),
   instance: new Uint32Array(0),

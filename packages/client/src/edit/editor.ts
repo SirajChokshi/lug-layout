@@ -10,7 +10,7 @@ import {
   type LayoutModuleStatus,
 } from "../layout/layout-module-installer.ts";
 import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
-import type { LayoutLink } from "../layout/layout-link.ts";
+import { LAYOUT_PENDING, isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
 import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -30,7 +30,6 @@ import {
   addShards,
   type AppliedEdit,
   type AppliedGroupChange,
-  partBoxes,
   ASSEMBLY_ROOT,
   BomCounter,
   BOX_MAX_X,
@@ -60,7 +59,6 @@ import {
   type EditKind,
   type EditSummary,
   type EventChange,
-  FrozenTechnic,
   FrozenVolumes,
   GENDER_MALE,
   type GroupAction as GroupingAction,
@@ -132,7 +130,6 @@ import {
   type SnapMating,
   type SnapShapes,
   SOLID_BOX_FLOATS,
-  StudSolids,
   type TableCellCovered,
   type TableNeeds,
   type TaggedPose,
@@ -1543,7 +1540,10 @@ function bodyFacts(
       studParts.push(undefined);
     }
     technic[index] = part.technic;
-    studParts[index] = { studPrimitiveIndex: part.studPrimitiveIndex, studMatrices: part.studMatrices };
+    studParts[index] = {
+      studPrimitiveIndex: part.studPrimitiveIndex,
+      studMatrices: part.studMatrices,
+    };
   }
   return {
     ...extra,
@@ -3682,6 +3682,10 @@ export class Editor implements IEditor, IEditedWorld {
   private railRefusal: string | null = null;
   private railWaiting: string | null = null;
   private queuedClick: QueuedClick | null = null;
+  private layoutWaits = false;
+  private roadReportOwed = false;
+  private roadFollowUpsOwed = false;
+  private readonly deferredWork = new Map<string, () => void>();
   private queuedGroup: QueuedGroupCommit | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
   private readonly pick = new CursorPick();
@@ -4227,6 +4231,7 @@ export class Editor implements IEditor, IEditedWorld {
       carriedParts: (placeable) => this.trackWorld.carriedParts(placeable),
     });
     frames.setFrameWork(this.frameWork);
+    layoutLink.onAnswers(this.layoutAnswered);
     catalog.subscribe(() => {
       this.update({ meshes: catalog.meshProgress() });
       if (this.solidsAwaited) void Promise.resolve().then(() => this.solidsArrived());
@@ -4790,7 +4795,7 @@ export class Editor implements IEditor, IEditedWorld {
       case "placeable": {
         const refId = this.catalog.itemRefId(outcome.item.id);
         const imported = refId === null ? null : this.catalog.placeables()[refId];
-        if (imported) await this.connectorTables.load(imported);
+        if (imported) await this.readyToPlace(imported);
         this.remeasureTrains(imported);
         const reported: ModelImportView = {
           ...importing,
@@ -4818,7 +4823,7 @@ export class Editor implements IEditor, IEditedWorld {
         };
       }
       case "checking": {
-        await this.connectorTables.load(outcome.pending);
+        await this.readyToPlace(outcome.pending);
         this.remeasureTrains(outcome.pending);
         if (forPlacement) this.studChecks.add(outcome.pending);
         const checking: ModelImportView = {
@@ -5225,7 +5230,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (connected) this.noteStudShapes(checked, connected.model);
     if (swapped && !this.gesture) this.showSelection();
     this.facts.noteReplaced(view.removed, view.added);
-    this.refreshRoads();
+    this.settleOr("roads", () => this.refreshRoads());
     const carriedTrackChanged = this.syncModelTrack();
     if (carriedTrackChanged) {
       this.facts.noteTrackChanged();
@@ -5233,7 +5238,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.refreshTrains();
     if (this.active === pending) this.holdChecked(checked);
-    this.placeGhost();
+    this.settleOr("ghost", () => this.placeGhost());
     const delta = this.planDelta;
     delta.reset();
     writeModelUpdates(delta, view.added, view.added.length);
@@ -6311,7 +6316,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async catalogTarget(refId: number): Promise<BlueBrickTarget> {
     const placeable = await this.catalog.load(refId);
-    await this.connectorTables.load(placeable);
+    await this.readyToPlace(placeable);
     return { refId, placeable };
   }
 
@@ -6380,7 +6385,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (target) refIds.add(target.refId);
     }
     const placeables = await Promise.all([...refIds].map((refId) => this.catalog.load(refId)));
-    await Promise.all(placeables.map((placeable) => this.connectorTables.load(placeable)));
+    await Promise.all(placeables.map((placeable) => this.readyToPlace(placeable)));
   }
 
   cycleTier(): void {
@@ -6427,6 +6432,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private repaintTrackPreview(): void {
+    this.settleOr("track preview", this.repaintTrackPreviewNow);
+  }
+
+  private readonly repaintTrackPreviewNow = (): void => {
     const view = this.tracks.repaint(
       this.state.mode === "track",
       this.hovering,
@@ -6434,7 +6443,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.hitZ,
     );
     if (view) this.update(view);
-  }
+  };
 
   dragStart(ndcX: number, ndcY: number): boolean {
     this.cancelFill();
@@ -6479,7 +6488,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const fill = this.fillTool;
     if (fill?.drafting) {
-      if (this.groundHit(ndcX, ndcY) && fill.drag(this.hitX, this.hitZ)) this.previewFill(fill);
+      if (this.groundHit(ndcX, ndcY) && fill.drag(this.hitX, this.hitZ)) {
+        this.settleOr("fill preview", () => this.previewFill(fill));
+      }
       return;
     }
     if (this.measure?.drafting) {
@@ -6530,6 +6541,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.showGuides();
       return;
     }
+    this.settleOr("drag end", () => this.trackDragEnd(ndcX, ndcY, eventTimeMs));
+  }
+
+  private trackDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
     const hit = this.tracks.dragging() && this.groundHit(ndcX, ndcY);
     const end = this.tracks.endDrag(hit, this.hitX, this.hitZ, this.hoverX, this.hoverZ);
     switch (end.kind) {
@@ -6872,6 +6887,10 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     const placeable = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
+    if (id !== null && refId !== null && placeable && !this.connectedSettled(placeable)) {
+      this.choosePending(id, refId);
+      return;
+    }
     if (placeable) {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
@@ -6890,10 +6909,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.keptRoadSnap = null;
     if (placeable) this.takeHeldTurn(placeable.id);
     this.placeRot = this.ghostRot;
-    this.placeGhost();
+    this.unlessLayoutWaits(() => this.placeGhost());
     const heldSwitched = this.active !== placeable;
     if (heldSwitched) return;
-    const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
+    let snap: RoadSnapView | null = null;
+    this.unlessLayoutWaits(() => {
+      snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
+    });
     this.update({
       mode: placeable ? "place" : "select",
       activeItem: placeable?.id ?? null,
@@ -6906,6 +6928,15 @@ export class Editor implements IEditor, IEditedWorld {
         ? (this.connectorTables.loaded(placeable)?.withoutRecords ?? [])
         : [],
     });
+  }
+
+  private async readyToPlace(placeable: Placeable): Promise<void> {
+    await this.connectorTables.load(placeable);
+    await this.layoutLink.settle(() => this.connectedOf(placeable));
+  }
+
+  private connectedSettled(placeable: Placeable): boolean {
+    return this.unlessLayoutWaits(() => this.connectedOf(placeable));
   }
 
   private choosePending(id: string, refId: number): void {
@@ -6927,7 +6958,7 @@ export class Editor implements IEditor, IEditedWorld {
     });
     void this.catalog
       .load(refId)
-      .then((placeable) => this.connectorTables.load(placeable))
+      .then((placeable) => this.readyToPlace(placeable))
       .then(
         () => {
           if (this.state.pendingItem !== id) return;
@@ -6971,9 +7002,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showHeldPiece(): void {
+    this.settleOr("held piece", this.showHeldPieceNow);
+  }
+
+  private readonly showHeldPieceNow = (): void => {
     const view = this.heldPieceView();
     if (view) this.update(view);
-  }
+  };
 
   private heldPieceView(): TrackEditView | null {
     return this.tracks.showHeld(this.hovering, this.hitX, this.hitZ, this.hoverX, this.hoverZ);
@@ -7355,10 +7390,58 @@ export class Editor implements IEditor, IEditedWorld {
     this.betweenFrames.frame(startMs);
     this.clearanceFrame(startMs);
     this.envelopeFrame();
-    this.assistFrame(startMs);
-    this.closureFrame(startMs);
-    this.loopScanFrame(startMs);
+    this.unlessLayoutWaits(() => this.assistFrame(startMs));
+    this.unlessLayoutWaits(() => this.closureFrame(startMs));
+    this.unlessLayoutWaits(() => this.loopScanFrame(startMs));
   };
+
+  private unlessLayoutWaitsFor<T>(run: () => T): T | null {
+    try {
+      return run();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      return null;
+    }
+  }
+
+  private unlessLayoutWaits(run: () => void): boolean {
+    try {
+      run();
+      return true;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.layoutWaits = true;
+      return false;
+    }
+  }
+
+  private settleOr(key: string, run: () => void): void {
+    this.deferredWork.delete(key);
+    if (!this.unlessLayoutWaits(run)) this.deferredWork.set(key, run);
+  }
+
+  private readonly layoutAnswered = (): void => {
+    this.unlessLayoutWaits(() => {
+      if (this.trackWorld.settleGraph()) this.trackGraphSettled();
+    });
+    const deferred = [...this.deferredWork];
+    this.deferredWork.clear();
+    for (const [key, run] of deferred) this.settleOr(key, run);
+    if (this.facts.owes) this.queueFactFlush();
+    if (this.query.searching) this.unlessLayoutWaits(() => this.assistBetweenFrames());
+    if (!this.layoutWaits) return;
+    this.layoutWaits = false;
+    this.unlessLayoutWaits(() => this.replayOrRehover());
+  };
+
+  private trackGraphSettled(): void {
+    this.facts.noteTrackChanged();
+    const delta = this.planDelta;
+    delta.reset();
+    this.trackWorld.writeIssues(delta);
+    this.plans.apply(delta);
+    this.update(this.tracks.view());
+  }
 
   private closureFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
@@ -7760,10 +7843,7 @@ export class Editor implements IEditor, IEditedWorld {
       const id = model && this.searchIds.get(model.id);
       if (model && id !== undefined) ids.set(id, model);
     }
-    if (
-      ids.size > 0 &&
-      this.search.strandedByRemoval(ids.owners, NO_OVERRIDES).kind !== "none"
-    ) {
+    if (ids.size > 0 && this.search.strandedByRemoval(ids.owners, NO_OVERRIDES).kind !== "none") {
       return true;
     }
     for (let i = 0; i < lifted.size; i++) {
@@ -8322,7 +8402,11 @@ export class Editor implements IEditor, IEditedWorld {
   private heldPlanHints(yPlates: number): ReadonlyArray<HeldPlanHint> {
     const placeable = this.active;
     if (placeable === null || this.state.mode !== "place") return NO_HELD_PLAN_HINTS;
-    const pose = this.query.placement?.pose ?? this.cursorPose();
+    const pose = this.query.placement?.pose ?? this.unlessLayoutWaitsFor(this.cursorPoseNow);
+    if (pose === null) {
+      this.layoutWaits = true;
+      return this.state.hover?.plan ?? NO_HELD_PLAN_HINTS;
+    }
     return this.heldPlan.hintsFor(
       placeable,
       pose.x,
@@ -8393,9 +8477,7 @@ export class Editor implements IEditor, IEditedWorld {
     for (let row = 0; row < meeting.rows; row++) {
       const id = meeting.partner[row] ?? UNNAMED_PARTNER;
       const model =
-        id === UNNAMED_PARTNER
-          ? null
-          : (this.liveRoads.modelOf(id) ?? this.roadIndex.modelOf(id));
+        id === UNNAMED_PARTNER ? null : (this.liveRoads.modelOf(id) ?? this.roadIndex.modelOf(id));
       partners.push(roadPartnerView(meeting, row, model?.placeable.id ?? null));
     }
     this.metRoads = {
@@ -8410,6 +8492,8 @@ export class Editor implements IEditor, IEditedWorld {
     };
     return partners;
   }
+
+  private readonly cursorPoseNow = (): LatticePose => this.cursorPose();
 
   private cursorPose(): LatticePose {
     const pose = this.tilePose;
@@ -8699,13 +8783,15 @@ export class Editor implements IEditor, IEditedWorld {
 
   pointerMove(ndcX: number, ndcY: number): void {
     this.hovering = this.groundHit(ndcX, ndcY);
-    this.aimed();
+    this.settleOr("aim", this.aimHere);
   }
+
+  private readonly aimHere = (): void => this.aimed();
 
   aimKeyboard(step: KeyboardStep): void {
     this.hovering = this.cellHit(step.cell.x, step.cell.z);
     this.update({ keyboardCursor: step.cell });
-    this.aimed();
+    this.settleOr("aim", this.aimHere);
     this.showGuides();
   }
 
@@ -8971,6 +9057,11 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.query.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.query.commit();
+    if (this.query.awaitsPublish) {
+      this.queueClick(this.clickedPick(active.id, eventTimeMs));
+      this.layoutWaits = true;
+      return;
+    }
     const at = { x: this.hoverX, z: this.hoverZ, rot: this.placeRot };
     const aim = this.trainAim;
     if (aim && aim.kind !== "off") {
@@ -9223,8 +9314,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode === "track") {
       if (!this.tracks.holding() || this.state.readOnly || !hit()) return;
       this.hovering = true;
-      this.showHeldPiece();
-      this.placeHeldPiece(eventTimeMs);
+      this.settleOr("track click", () => {
+        this.showHeldPieceNow();
+        this.placeHeldPiece(eventTimeMs);
+      });
       return;
     }
     const pendingItem = this.state.pendingItem;
@@ -9234,10 +9327,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.queueClick(this.clickedPick(pendingItem, eventTimeMs));
       return;
     }
-    if (this.active && !this.state.readOnly) {
+    const active = this.active;
+    if (active && !this.state.readOnly) {
       if (!hit()) return;
       this.hovering = true;
-      this.clickHeld(this.active, eventTimeMs);
+      if (!this.unlessLayoutWaits(() => this.clickHeld(active, eventTimeMs))) {
+        this.queueClick(this.clickedPick(active.id, eventTimeMs));
+      }
       return;
     }
     const gesture = this.gesture;
@@ -9365,7 +9461,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       const added = [out.rest, out.piece].flatMap((placed) => (placed ? [placed] : []));
       for (const { placeable } of added) {
-        await this.connectorTables.load(placeable);
+        await this.readyToPlace(placeable);
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
       }
@@ -10516,12 +10612,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
     let carriedTrackChanged = false;
     if (!documentOnly) {
-      this.refreshRoads();
+      this.settleOr("roads", () => this.refreshRoads());
       carriedTrackChanged = this.syncModelTrack();
       if (trackChanged) this.railsChanged();
       this.refreshTrains();
-      this.placeGhost();
-      if (!GROUP_EDITS.has(edit.kind)) this.followSelection(edit.track);
+      this.settleOr("ghost", () => this.placeGhost());
+      if (!GROUP_EDITS.has(edit.kind)) {
+        this.settleOr("selection", () => this.followSelection(edit.track));
+      }
     }
     const hasTrack = this.trackWorld.drawing() !== null;
     const trackRows = trackChanged && hasTrack;
@@ -10667,15 +10765,21 @@ export class Editor implements IEditor, IEditedWorld {
     const roadModels = models.filter((model) => model.placeable.road !== null);
     const roadsChanged = !sameModels(roadModels, this.liveRoads.models);
     const besideChanged = this.liveRoads.noteSurroundings(models);
-    if (!roadsChanged && !besideChanged) return;
+    if (!roadsChanged && !besideChanged && !this.roadReportOwed) return;
+    this.roadReportOwed = true;
     if (roadsChanged) {
+      this.roadFollowUpsOwed = true;
       this.liveRoads.refresh(roadModels);
-      this.trackWorld.setRoads(this.liveRoads.placements);
-      this.placedRoads = this.liveRoads.placedRoads;
-      this.facts.noteRoads(this.liveRoads.report, roadModels);
     } else {
       this.liveRoads.retally();
     }
+    if (this.roadFollowUpsOwed) {
+      this.trackWorld.setRoads(this.liveRoads.placements);
+      this.placedRoads = this.liveRoads.placedRoads;
+      this.facts.noteRoads(this.liveRoads.report, roadModels);
+      this.roadFollowUpsOwed = false;
+    }
+    this.roadReportOwed = false;
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
@@ -11016,8 +11120,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (!fill || !placeable || this.state.readOnly || this.state.mode !== "place") return;
     if (planId === null || fill.drafting) return;
     const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
-    fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
-    this.commitFill(fill, placeable, eventTimeMs);
+    this.settleOr("fill tables", () => {
+      fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+      this.commitFill(fill, placeable, eventTimeMs);
+    });
   }
 
   private fillDragStart(ndcX: number, ndcY: number): boolean {
@@ -11084,7 +11190,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private fillDragEnd(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.settleOr("drag end", () => this.endFillDrag(fill, ndcX, ndcY, eventTimeMs));
+  }
+
+  private endFillDrag(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
     if (this.groundHit(ndcX, ndcY)) fill.drag(this.hitX, this.hitZ);
+    const settling = this.active;
+    if (fill.previewing && settling) this.settleFill(fill, settling);
     const started = fill.previewing;
     fill.end();
     if (fill.cancelled) return;
@@ -11097,8 +11209,8 @@ export class Editor implements IEditor, IEditedWorld {
     this.showHeldGhost(placeable);
     this.commitFill(fill, placeable, eventTimeMs);
     this.showGuides();
-    if (this.hovering) this.resettleAtCursor();
-    else this.placeGhost();
+    if (this.hovering) this.rehover();
+    else this.settleOr("ghost", () => this.placeGhost());
   }
 
   private commitFill(fill: FillTool, placeable: Placeable, eventTimeMs: number): void {
@@ -11166,8 +11278,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (active) this.showHeldGhost(active);
     this.showGuides();
     this.update({ fillDraft: null });
-    if (active && this.hovering) this.resettleAtCursor();
-    else this.placeGhost();
+    if (active && this.hovering) this.rehover();
+    else this.settleOr("ghost", () => this.placeGhost());
   }
 
   private reframeFill(): void {
@@ -11184,6 +11296,7 @@ export class Editor implements IEditor, IEditedWorld {
     let cause: Reason | null = null;
     const { placedRoads } = this;
     const copyYPlates = fill.copyYPlates;
+    let waits = false;
     for (let tile = 0; tile < fill.laid; tile++) {
       const x = fill.xAt(tile);
       const z = fill.zAt(tile);
@@ -11191,7 +11304,13 @@ export class Editor implements IEditor, IEditedWorld {
         fill.settle(tile, copyYPlates, "already-there");
         continue;
       }
-      const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
+      const check = this.unlessLayoutWaitsFor(() =>
+        this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads),
+      );
+      if (check === null) {
+        waits = true;
+        continue;
+      }
       const refused = placementRefused(check, "refused");
       const there = refused && this.alreadyPlacedAt(placeable, x, z, rot);
       if (refused && !there && reason === null) {
@@ -11205,6 +11324,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       fill.settle(tile, check.yPlates, there ? "already-there" : refused ? "refused" : "free");
     }
+    if (waits) throw LAYOUT_PENDING;
     return { text: reason, cause };
   }
 
@@ -11438,16 +11558,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   private rehover(): void {
     if (!this.active || !this.hovering) return;
-    this.resettleAtCursor();
+    this.unlessLayoutWaits(this.resettleAtCursor);
   }
 
-  private resettleAtCursor(): void {
+  private readonly resettleAtCursor = (): void => {
     this.keptRoadSnap = null;
     this.hoverX = nearestStud(this.hitX);
     this.hoverZ = nearestStud(this.hitZ);
     const snap = this.settleGhostHere();
     this.update({ hover: this.hoverView(), snap, ghostRot: this.placeRot });
-  }
+  };
 
   worldName(): string {
     return this.state.world?.name ?? "";
@@ -11978,13 +12098,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.pendingTurns = ANY_TURN;
       this.pendingTurnsAtX = nearestStud(this.hitX);
       this.pendingTurnsAtZ = nearestStud(this.hitZ);
-      const snap = this.settleGhostHere();
-      this.update({
-        ghostRot: this.placeRot,
-        snap,
-        hover: this.hoverView(),
+      this.settleOr("turn", () => {
+        const snap = this.settleGhostHere();
+        this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
+        this.reframeFill();
       });
-      this.reframeFill();
       return;
     }
     const gesture = this.gesture;
@@ -15541,7 +15659,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestFarModel(placeable);
     }
     if (this.trackWorld.pieceCount > 0) this.trackWorld.requestPieceMeshes();
-    this.refreshRoads();
+    this.settleOr("roads", () => this.refreshRoads());
     this.syncModelTrack();
     this.railsChanged();
     for (const consist of restored.value.consists) {
@@ -15680,7 +15798,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...trains.value.unresolved,
     ];
     this.plans.setUnloaded(this.unloadedPoints());
-    this.refreshRoads();
+    this.settleOr("roads", () => this.refreshRoads());
     const carriedTrackChanged = this.syncModelTrack();
     this.railsChanged();
     for (const pose of trains.value.poses) {

@@ -12,9 +12,7 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_PART_HIT, PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const WINDOW_PICKS = 200;
 const WARM_WINDOWS = 20;

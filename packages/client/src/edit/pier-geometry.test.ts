@@ -15,9 +15,7 @@ import { CONNECTOR_TABLES, EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const HALF_STUD_LDU = STUD_LDU / 2;
 const NO_LOOK: LookSettings = {

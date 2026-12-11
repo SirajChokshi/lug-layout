@@ -1,7 +1,7 @@
 import {
   LAYOUT_ASK,
   LAYOUT_PROTOCOL,
-  SOLID_MATRIX_FLOATS,
+  SOLID_MATRIX_WORDS,
   LayoutCursor,
   LayoutWords,
   type BodyDefinition,
@@ -71,6 +71,14 @@ const WORLD_LANE_A = 0x3c6ef372;
 const WORLD_LANE_B = 0x5be0cd19;
 const WORLD_B_SPAN = 0x200000;
 const EPOCH_TAG = -3;
+const STATELESS = -1;
+const STATELESS_ASKS: ReadonlySet<number> = new Set([
+  LAYOUT_ASK.networkAmong,
+  LAYOUT_ASK.trackEndMiss,
+  LAYOUT_ASK.trackFitMiss,
+  LAYOUT_ASK.solidsCross,
+]);
+const CONNECTOR_ASKS: ReadonlySet<number> = new Set([LAYOUT_ASK.snap, LAYOUT_ASK.snapJoins]);
 const CACHE_SETS = 512;
 const CACHE_WAYS = 4;
 const INITIAL_KEY_WORDS = 32;
@@ -151,13 +159,19 @@ export class LayoutLink {
     () => new AnswerSlot(),
   );
   private uses = 0;
+  private batchStart = 0;
+  private connectorEpoch = 0;
+  private readonly overflow = new Map<number, AnswerSlot[]>();
+  private overflowGeneration = 0;
   private readonly requestWords = new LayoutWords();
   private readonly editWordsBuffer = new LayoutWords();
   private readonly answerCursor = new LayoutCursor();
   private readonly withdrawnNow = new Set<number>();
   private readonly laidNow = new Set<number>();
+  private readonly laidAdded: number[] = [];
   private withdrawing = false;
   private readonly walks = new Map<number, WalkAnswer>();
+  private readonly runningWalks = new Set<number>();
   private nextWalk = 1;
   private shapesSent = 0;
   private readonly mainShapeOfWorker: number[] = [];
@@ -172,8 +186,10 @@ export class LayoutLink {
   private nextId = 1;
   private readonly models: ModelDefinition[] = [];
   private sending = 0;
+  private owedReplies = 0;
   private arrived = false;
   private readonly listeners: Array<() => void> = [];
+  private readonly waiters: Array<() => void> = [];
   private readonly laidListeners: Array<() => void> = [];
   private closureListener: ((step: ClosureStepped) => void) | null = null;
   private envelopeListener: ((reply: EnvelopeReply) => void) | null = null;
@@ -293,21 +309,26 @@ export class LayoutLink {
         return;
       }
       case "pinned": {
+        this.owedReplies--;
         const settle = this.settlePins;
         this.settlePins = null;
         settle?.(reply.keys);
         return;
       }
       case "answer":
+        this.owedReplies--;
         this.learnShapes(reply.firstShape, reply.shapes);
-        this.slotFor(reply.op, reply.generation, reply.args, reply.argCount).answerWith(
-          reply.answer,
-          reply.answerCount,
-          reply.error,
-        );
+        if (reply.generation === this.generationOf(reply.op)) {
+          this.slotFor(reply.op, reply.generation, reply.args, reply.argCount).answerWith(
+            reply.answer,
+            reply.answerCount,
+            reply.error,
+          );
+        }
         this.arrive();
         return;
       case "closureStep":
+        this.owedReplies--;
         this.closureListener?.(reply);
         this.arrive();
         return;
@@ -315,12 +336,14 @@ export class LayoutLink {
       case "envelope":
       case "clearance":
       case "outline":
+        this.owedReplies--;
         this.envelopeListener?.(reply);
         this.arrive();
         return;
       case "walked": {
         const known = this.walks.get(reply.walk);
         if (!known) return;
+        if (known.count === 0 && this.runningWalks.delete(reply.walk)) this.owedReplies--;
         if (known.answer.length < reply.answerCount) {
           known.answer = new Float64Array(reply.answerCount);
         }
@@ -345,7 +368,22 @@ export class LayoutLink {
   private readonly notify = (): void => {
     this.arrived = false;
     for (const listener of this.listeners) listener();
+    for (const run of this.waiters.splice(0)) run();
   };
+
+  settle<T>(compute: () => T): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const attempt = (): void => {
+        try {
+          resolve(compute());
+        } catch (error) {
+          if (error === LAYOUT_PENDING) this.waiters.push(attempt);
+          else reject(error);
+        }
+      };
+      attempt();
+    });
+  }
 
   private learnShapes(first: number, shapes: ShapeDefinitions | null): void {
     if (shapes === null) return;
@@ -395,7 +433,10 @@ export class LayoutLink {
     if (this.solidSent.has(part)) return;
     this.solidSent.add(part);
     const { box, triangles, bodyTriangles, studFrames, studPrimitive } = solid;
-    this.solidFacts.push({ part, solid: { box, triangles, bodyTriangles, studFrames, studPrimitive } });
+    this.solidFacts.push({
+      part,
+      solid: { box, triangles, bodyTriangles, studFrames, studPrimitive },
+    });
   }
 
   solidsCross(
@@ -413,8 +454,8 @@ export class LayoutLink {
     const words = this.request();
     words.push(a);
     words.push(b);
-    for (let k = 0; k < SOLID_MATRIX_FLOATS; k++) words.push(ma[maAt + k] ?? 0);
-    for (let k = 0; k < SOLID_MATRIX_FLOATS; k++) words.push(mb[mbAt + k] ?? 0);
+    for (let k = 0; k < SOLID_MATRIX_WORDS; k++) words.push(ma[maAt + k] ?? 0);
+    for (let k = 0; k < SOLID_MATRIX_WORDS; k++) words.push(mb[mbAt + k] ?? 0);
     return this.ask(LAYOUT_ASK.solidsCross).next() === 1;
   }
 
@@ -505,6 +546,7 @@ export class LayoutLink {
   envelopes(call: EnvelopeCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
+    if (call.op !== "dropGuideway" && call.op !== "dropEnvelope") this.owedReplies++;
     this.post(endpoint, { kind: "envelopes", call });
   }
 
@@ -517,6 +559,7 @@ export class LayoutLink {
   closure(call: ClosureCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
+    if (call.op === "advance") this.owedReplies++;
     this.post(endpoint, { kind: "closure", call });
   }
 
@@ -536,8 +579,13 @@ export class LayoutLink {
   connectors(call: ConnectorCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    this.nextEpoch();
+    this.connectorEpoch++;
     this.post(endpoint, { kind: "connectors", call });
+  }
+
+  private generationOf(op: number): number {
+    if (STATELESS_ASKS.has(op)) return STATELESS;
+    return CONNECTOR_ASKS.has(op) ? this.connectorEpoch : this.generation;
   }
 
   private nextEpoch(): void {
@@ -554,6 +602,7 @@ export class LayoutLink {
     this.nextEpoch();
     return new Promise((resolve) => {
       this.settlePins = resolve;
+      this.owedReplies++;
       this.post(endpoint, { kind: "pins", tables });
     });
   }
@@ -587,17 +636,19 @@ export class LayoutLink {
   ask(op: LayoutAskOp): LayoutCursor {
     const endpoint = this.loaded();
     const words = this.requestWords;
-    const generation = this.generation;
+    const generation = this.generationOf(op);
     const hash = hashOf(op, words.words, words.count);
     let slot = this.find(op, generation, hash, words.words, words.count);
     if (slot === null) {
       this.flushFacts(endpoint);
+      if (this.owedReplies === 0) this.beginBatch();
       slot = this.claim(op, generation, hash, words.words, words.count);
       const request = this.askRequest;
       request.op = op;
       request.generation = generation;
       request.args = words.words;
       request.count = words.count;
+      this.owedReplies++;
       this.post(endpoint, request);
     }
     if (!slot.answered) throw LAYOUT_PENDING;
@@ -618,7 +669,36 @@ export class LayoutLink {
       const slot = this.slots[set + way];
       if (slot?.holds(op, generation, hash, key, count)) return slot;
     }
+    if (this.overflow.size === 0) return null;
+    for (const slot of this.overflowed(hash)) {
+      if (slot.holds(op, generation, hash, key, count)) return slot;
+    }
     return null;
+  }
+
+  private overflowed(hash: number): AnswerSlot[] {
+    const generation = this.generation;
+    if (this.overflowGeneration !== generation) {
+      this.overflow.clear();
+      this.overflowGeneration = generation;
+    }
+    let slots = this.overflow.get(hash);
+    if (!slots) {
+      slots = [];
+      this.overflow.set(hash, slots);
+    }
+    return slots;
+  }
+
+  private evictable(slot: AnswerSlot): boolean {
+    if (slot.used === 0) return true;
+    if (slot.generation !== this.generationOf(slot.op)) return true;
+    return slot.answered && slot.used <= this.batchStart;
+  }
+
+  private beginBatch(): void {
+    this.batchStart = this.uses;
+    this.overflow.clear();
   }
 
   private claim(
@@ -629,17 +709,16 @@ export class LayoutLink {
     count: number,
   ): AnswerSlot {
     const set = (hash % CACHE_SETS) * CACHE_WAYS;
-    let chosen = this.slots[set];
+    let chosen: AnswerSlot | null = null;
     for (let way = 0; way < CACHE_WAYS; way++) {
       const slot = this.slots[set + way];
-      if (!slot || !chosen) continue;
-      if (slot.generation !== generation) {
-        chosen = slot;
-        break;
-      }
-      if (slot.used < chosen.used) chosen = slot;
+      if (!slot || !this.evictable(slot)) continue;
+      if (chosen === null || slot.used < chosen.used) chosen = slot;
     }
-    if (!chosen) throw new Error("the layout answer cache has no slots");
+    if (chosen === null) {
+      chosen = new AnswerSlot();
+      this.overflowed(hash).push(chosen);
+    }
     chosen.ask(op, generation, hash, key, count);
     chosen.used = ++this.uses;
     return chosen;
@@ -671,8 +750,8 @@ export class LayoutLink {
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
     if (pieces.size === 0) return during();
-    const before = this.laidNow.size;
-    const added: number[] = [];
+    const added = this.laidAdded;
+    const mark = added.length;
     for (const piece of pieces) {
       if (this.laidNow.has(piece)) continue;
       this.laidNow.add(piece);
@@ -681,15 +760,39 @@ export class LayoutLink {
     try {
       return during();
     } finally {
-      for (const piece of added) this.laidNow.delete(piece);
-      if (this.laidNow.size !== before) throw new Error("laid track withdrawals didn't unwind");
+      for (let k = added.length - 1; k >= mark; k--) this.laidNow.delete(added[k] ?? 0);
+      added.length = mark;
+    }
+  }
+
+  idle(): Promise<void> {
+    return new Promise((resolve) => {
+      const check = (): void => {
+        if (this.owedReplies === 0) resolve();
+        else this.waiters.push(check);
+      };
+      check();
+    });
+  }
+
+  walkCancelled(walk: number): void {
+    const known = this.walks.get(walk);
+    if (known && known.count === 0 && this.runningWalks.delete(walk)) this.owedReplies--;
+    this.walks.delete(walk);
+  }
+
+  walkRunning(walk: number): void {
+    const known = this.walks.get(walk);
+    if (known && known.count === 0 && !this.runningWalks.has(walk)) {
+      this.runningWalks.add(walk);
+      this.owedReplies++;
     }
   }
 
   beginWalk(): number {
     const walk = this.nextWalk++;
     const answer = this.walks.get(walk - 1);
-    this.walks.delete(walk - 1);
+    this.walkCancelled(walk - 1);
     this.walks.set(walk, {
       answer: answer?.answer ?? new Float64Array(INITIAL_KEY_WORDS),
       count: 0,

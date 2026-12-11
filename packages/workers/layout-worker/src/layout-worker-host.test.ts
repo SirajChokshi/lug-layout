@@ -17,13 +17,18 @@ afterEach(async () => {
 });
 
 function startedWorker(): RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply> {
-  const worker = new Worker(new URL("./node-entry.ts", import.meta.url), {
+  const worker = new Worker(new URL("./thread-entry.test-support.ts", import.meta.url), {
     execArgv: ["--experimental-transform-types", "--no-warnings"],
   });
   workers.push(worker);
   return new RpcEndpoint(
     {
-      postMessage: (message) => worker.postMessage(message),
+      postMessage: (message, transfer) => {
+        worker.postMessage(
+          message,
+          transfer.filter((item) => item instanceof ArrayBuffer),
+        );
+      },
       addEventListener: (_type, listener) => {
         worker.on("message", (data: unknown) => listener({ data }));
       },
@@ -41,7 +46,10 @@ function nextReply(
 it("starts the shipped layout module on its own thread, says which protocol it speaks, and answers a question asked over the port", async () => {
   const endpoint = startedWorker();
   const ready = nextReply(endpoint);
-  endpoint.post({ kind: "start", module: new WebAssembly.Module(await engineModuleBytes("layout")) });
+  endpoint.post({
+    kind: "start",
+    module: new WebAssembly.Module(await engineModuleBytes("layout")),
+  });
   const started = await ready;
   const words = new LayoutWords();
   words.push(0);
@@ -62,7 +70,12 @@ it("starts the shipped layout module on its own thread, says which protocol it s
     started: started.kind === "ready" ? started.protocol : started.kind,
     answer:
       answer.kind === "answer"
-        ? { op: answer.op, generation: answer.generation, words: answer.answerCount, error: answer.error }
+        ? {
+            op: answer.op,
+            generation: answer.generation,
+            words: answer.answerCount,
+            error: answer.error,
+          }
         : answer.kind,
   }).toEqual({
     started: LAYOUT_PROTOCOL,

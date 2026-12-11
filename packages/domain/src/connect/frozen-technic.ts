@@ -15,7 +15,6 @@ export class FrozenTechnic implements TechnicSet {
   readonly #bins: Int32Array;
   readonly #radiusStart: Int32Array;
   readonly #radii: Int32Array;
-
   private constructor(
     parts: ReadonlyArray<PartTechnic | null>,
     instances: PartInstances,

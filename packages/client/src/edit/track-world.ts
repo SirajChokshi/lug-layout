@@ -105,7 +105,6 @@ import {
   type TrackUnderside,
 } from "./track-support.ts";
 
-
 export interface TrackUnsupportedView {
   readonly pieces: number;
   readonly block: TrackBlock | null;
@@ -200,6 +199,7 @@ export interface ITrackWorld extends PlanTrackSource {
     pieces: ReadonlyArray<GroupPieceTrack>,
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
+  settleGraph(): boolean;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
   heldClash(
     placeable: Placeable,
@@ -561,6 +561,10 @@ export class TrackWorld implements ITrackWorld {
       }
     }
     return openEndsAmong(ends, this.laidTrack);
+  }
+
+  settleGraph(): boolean {
+    return this.track?.settleGraph() ?? false;
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {

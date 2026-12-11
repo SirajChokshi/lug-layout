@@ -9,7 +9,6 @@ import { CandidatePoses, type LatticePose, type SnapWindow } from "../connect/ca
 import { ConnectionSolver } from "../connect/connection-solver.ts";
 import { Candidates, ConnectorBoxes } from "../connect/connector-boxes.ts";
 import { AXIS_POS_Y, ConnectorTable } from "../connect/connector-table.ts";
-import { TRACK_FAMILY } from "../connect/finders.ts";
 import { FrozenTechnic } from "../connect/frozen-technic.ts";
 import { REST_RESTS, REST_UNTOUCHED, type RestAnswer } from "../connect/kernel-rest-faces.ts";
 import { MateReport, NO_PARTNER } from "../connect/mate-report.ts";
@@ -25,7 +24,7 @@ import { SnapShapes } from "../connect/snap-shapes.ts";
 import { StudSolids, type StudSources } from "../connect/stud-solids.ts";
 import type { PartInstances } from "../connect/submodel-frames.ts";
 import { TrackEndFinder } from "../connect/track-end-finder.ts";
-import { SOLVER_FAMILIES, type LayoutKernel } from "../layout-kernel.ts";
+import { SOLVER_FAMILIES, TRACK_FAMILY, type LayoutKernel } from "../layout-kernel.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import { type CellVolumes, NO_PART_INSTANCE, type OverlapHit } from "../volume-index.ts";
 import { PLATE_LDU } from "@brr/math";

@@ -1331,10 +1331,13 @@ export class TrackEditSession implements ITrackEditSession {
     latticeZ: number,
   ): TrackDragEnd {
     const track = this.trackWorld.drawing();
+    if (track?.isDragging()) {
+      if (hit) track.moveDrag(hitX, hitZ);
+      track.settleDragSearch();
+    }
     const press = this.trackPress;
     this.trackPress = null;
     if (!track?.isDragging()) return { kind: "idle" };
-    if (hit) track.moveDrag(hitX, hitZ);
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
     const outcome = track.endDrag();

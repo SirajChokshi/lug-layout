@@ -4052,7 +4052,13 @@ async function searchLayout(
   closures?: () => ResumableClearClosure,
 ): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel[0], closures ?? onKernel[1]);
+  const layout = new TrackDrawing(
+    bundle,
+    bundle.parts,
+    new ColorTable(bundle),
+    onKernel[0],
+    closures ?? onKernel[1],
+  );
   layout.setBands(bandsOver(ground, layout));
   layout.setSupport(await kitSupport(layout));
   const straights: Run = [{ kind: "straight", count: 3 }];

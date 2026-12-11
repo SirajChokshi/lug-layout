@@ -2364,7 +2364,9 @@ async function officialParts() {
     }
     return {
       ...officialBaseplate,
-      connectors: PlacementSearch.model(search.mating, baseplate.parts,
+      connectors: PlacementSearch.model(
+        search.mating,
+        baseplate.parts,
         { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
         [],
       ),
@@ -2382,7 +2384,9 @@ async function officialParts() {
   );
   const custom = (partIndex: ReadonlyArray<number>, matrices: ReadonlyArray<number>): Piece => ({
     ...officialBrick,
-    connectors: PlacementSearch.model(search.mating, both,
+    connectors: PlacementSearch.model(
+      search.mating,
+      both,
       { count: partIndex.length, partIndex, matrices: Float64Array.from(matrices) },
       [],
     ),

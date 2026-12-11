@@ -23,7 +23,6 @@ import {
 } from "@brr/math";
 
 export const FRAME_OFFSET_INTS = 3;
-
 export interface LinedConnectors {
   readonly model: ModelConnectors;
   readonly lines: ConnectorLines;
@@ -125,7 +124,6 @@ export class FrameSnap {
   private readonly candidateSeat = new Int32Array(VECTOR_INTS);
   private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
   private readonly local = new Float64Array(VECTOR_INTS);
-
   constructor(private readonly mating: SnapMating) {}
 
   nearest(

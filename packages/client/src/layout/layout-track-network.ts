@@ -24,6 +24,8 @@ import { LAYOUT_LINK } from "../tokens.ts";
 import type { LayoutLink } from "./layout-link.ts";
 
 const ZETA_WORDS = 8;
+const NO_REFS: NetworkRefs = { partner: () => null, pointHolders: () => [] };
+const NONE_JOINED: NetworkEndsJoined = { partner: new Uint32Array(0), point: new Uint32Array(0) };
 
 export interface NetworkRefs {
   partner(owner: number, piece: number, end: number): NetworkEndRef | null;
@@ -99,6 +101,7 @@ export class LayoutLaidTrack implements ILaidTrack {
   }
 
   networkAmong(ends: ReadonlyArray<NetworkAmongEnd>): NetworkEndsJoined {
+    if (ends.length === 0) return NONE_JOINED;
     const words = this.link.request();
     words.push(ends.length);
     for (const end of ends) {
@@ -117,6 +120,7 @@ export class LayoutLaidTrack implements ILaidTrack {
   }
 
   refs(ends: ReadonlyArray<NetworkEndRef>): NetworkRefs {
+    if (ends.length === 0) return NO_REFS;
     const words = this.link.request();
     words.push(ends.length);
     for (const { owner, piece, end } of ends) {

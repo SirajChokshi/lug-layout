@@ -18,9 +18,7 @@ import { PierSites, pierGeometry } from "./pier-sites.ts";
 import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import {
-  layoutConfig,
-} from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
 const NINE_VOLT_CURVE = "ldraw:74747";

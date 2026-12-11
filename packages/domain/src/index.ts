@@ -666,6 +666,7 @@ export {
   type KernelSearchAim,
   type KernelSearchWindow,
   SOLVER_FAMILIES,
+  TRACK_FAMILY,
   type SolverFamily,
   NOT_JOINED,
   type NetworkAmongEnd,
@@ -680,11 +681,11 @@ export {
   type KernelPose,
   type RoadPlacedBox,
   type ConnectorKernel,
+  LAID_TRACK_OWNER,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
 export {
-  LAID_TRACK_OWNER,
   NO_EXCEPT,
   NO_TRACK_INSTANCE,
   NetworkMates,
@@ -779,7 +780,6 @@ export { ConnectorLines, acrossU, acrossV } from "./connect/connector-lines.ts";
 export { partBoxes, type PartBoxes } from "./connect/part-boxes.ts";
 export { PosedCells } from "./connect/posed-cells.ts";
 export { placementBefore } from "./connect/placement-order.ts";
-export { TRACK_FAMILY } from "./connect/finders.ts";
 export {
   CONNECTOR_KIND_NAMES,
   LAYOUT_ASK,
@@ -800,6 +800,7 @@ export {
   type ModelDefinition,
   type ShapeDefinitions,
   type SolidFacts,
+  SOLID_MATRIX_WORDS,
 } from "./layout/layout-protocol.ts";
 export { LayoutSession, type LayoutReplier } from "./layout/layout-session.ts";
 export { ABSENT, LayoutCursor, LayoutWords } from "./layout/layout-words.ts";

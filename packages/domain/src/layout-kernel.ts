@@ -10,6 +10,7 @@ import {
 } from "./solid-contact.ts";
 
 export const LAYOUT_PROTOCOL = 23;
+export const LAID_TRACK_OWNER = 0xffffffff;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -921,6 +922,8 @@ export type Placing = "placed" | "unknown-part" | "placed-twice";
 export type SolverFamily = "studs" | "sparse";
 
 export const SOLVER_FAMILIES: ReadonlyArray<SolverFamily> = ["studs", "sparse"];
+
+export const TRACK_FAMILY = SOLVER_FAMILIES.length;
 
 export interface KernelProposalProgress {
   finder: number;

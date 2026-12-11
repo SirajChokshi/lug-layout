@@ -195,7 +195,6 @@ class StudList {
 
 export class StudSolids {
   private connectorLines: ConnectorLines | null = null;
-
   private constructor(
     readonly model: ModelConnectors,
     readonly count: number,

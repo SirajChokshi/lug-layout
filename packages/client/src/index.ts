@@ -373,6 +373,7 @@ export {
   SCALE_BAR,
   SHOWCASE,
   STARTER_WORLDS,
+  LAYOUT_LINK,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
 export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
