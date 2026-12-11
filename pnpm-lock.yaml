@@ -621,6 +621,9 @@ importers:
       '@brr/import':
         specifier: workspace:*
         version: link:../../packages/import
+      '@brr/layout-worker':
+        specifier: workspace:*
+        version: link:../../packages/workers/layout-worker
       '@brr/math':
         specifier: workspace:*
         version: link:../../packages/math
