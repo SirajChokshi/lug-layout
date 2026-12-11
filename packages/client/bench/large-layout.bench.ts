@@ -9,8 +9,9 @@ import {
 } from "@brr/render";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
+import { join } from "node:path";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 import { mainThreadModules } from "../src/client.module.ts";
@@ -444,6 +445,23 @@ const snapshot = editor.snapshot();
 const totalParts = partsOf(editor);
 const placeSamples = Float64Array.from(clickMs);
 const built = digestOf([editor.dump(), observed(editor)]);
+const worldOut = process.env["LARGE_LAYOUT_OUT"];
+if (worldOut) {
+  await mkdir(worldOut, { recursive: true });
+  await writeFile(join(worldOut, "large-layout.brr.zip"), (await editor.exportWorld()).bytes);
+  const besideBaseplates = { x: tileCentre(GRID_TILES), z: tileCentre(1) };
+  const trackZ = tileCentre(3);
+  const edits = {
+    module: { item: "omr:10185-1", at: besideBaseplates },
+    track: {
+      item: TRACK_ITEM,
+      from: { x: GRID_TILES * TILE_LDU, z: trackZ },
+      to: { x: (GRID_TILES + TRACK_RUN_TILES) * TILE_LDU, z: trackZ },
+      extensions: 3,
+    },
+  };
+  await writeFile(join(worldOut, "large-layout.edits.json"), `${JSON.stringify(edits, null, 2)}\n`);
+}
 record("build: place click (whole build)", placeSamples, 0, built);
 record(
   "build: place click (last 25%)",

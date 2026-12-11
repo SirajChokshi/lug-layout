@@ -33,6 +33,8 @@ interface FrameTimes {
   readonly fps: number;
   readonly intervalMs: Distribution;
   readonly mainThreadJsMs: Distribution;
+  readonly longTasks: number;
+  readonly longTaskMs: number;
 }
 
 interface Thread {
@@ -45,6 +47,8 @@ const MS_PER_SECOND = 1000;
 const P50 = 0.5;
 const P95 = 0.95;
 const RENDERER_MAIN = "CrRendererMain";
+const LONG_TASK_MS = 50;
+const TASK_EVENTS: ReadonlySet<string> = new Set(["ThreadControllerImpl::RunTask", "RunTask"]);
 const FRAME_START = "BeginMainThreadFrame";
 const JS_EVENTS: ReadonlySet<string> = new Set([
   "FunctionCall",
@@ -130,12 +134,38 @@ function frameTimes(events: ReadonlyArray<TraceEvent>): FrameTimes {
     perFrame.push(firstJs < 0 ? 0 : unionWithin(js.slice(firstJs), from, to) / US_PER_MS);
   }
   const spanMs = ((starts.at(-1) ?? 0) - (starts[0] ?? 0)) / US_PER_MS;
+  const long = longTasksOn(events, renderer);
   return {
     frames: intervals.length,
     fps: spanMs > 0 ? (intervals.length * MS_PER_SECOND) / spanMs : 0,
     intervalMs: distribution(intervals),
     mainThreadJsMs: distribution(perFrame),
+    longTasks: long.length,
+    longTaskMs: long.reduce((total, [start, end]) => total + (end - start) / US_PER_MS, 0),
   };
+}
+
+function longTasksOn(
+  events: ReadonlyArray<TraceEvent>,
+  renderer: Thread,
+): ReadonlyArray<readonly [number, number]> {
+  const tasks = events
+    .filter(
+      (event) =>
+        TASK_EVENTS.has(event.name) &&
+        isComplete(event) &&
+        onThread(event, renderer) &&
+        (event.dur ?? 0) >= LONG_TASK_MS * US_PER_MS,
+    )
+    .map((event): readonly [number, number] => [event.ts, event.ts + (event.dur ?? 0)])
+    .toSorted((a, b) => a[0] - b[0]);
+  const outermost: Array<readonly [number, number]> = [];
+  for (const task of tasks) {
+    const last = outermost.at(-1);
+    if (last && task[0] < last[1]) continue;
+    outermost.push(task);
+  }
+  return outermost;
 }
 
 function dispatchMs(events: ReadonlyArray<TraceEvent>, type: string): Distribution {
@@ -978,6 +1008,10 @@ function spread(d: Distribution): string {
   return `${ms(d.p50)} / ${ms(d.p95)} / ${ms(d.max)}`;
 }
 
+function longTaskText(frames: FrameTimes): string {
+  return `${frames.longTasks} main-thread tasks of ${LONG_TASK_MS} ms or more (${ms(frames.longTaskMs)} ms in all)`;
+}
+
 function openRow(label: string, open: OpenTimes): string {
   const editor = open.worldOpenMs === null ? "–" : `${ms(open.worldOpenMs)} ms`;
   return `| ${label} | ${open.placedMs} ms | ${open.settledMs} ms | ${editor} |`;
@@ -1042,11 +1076,11 @@ function report(rows: ReadonlyArray<WorldMeasurement>): string {
         "",
         `Hover with a model held: pointermove handler p50 / p95 / max ${spread(row.edits.hover.pointerMoveMs)} ms over ${row.edits.hover.pointerMoveMs.count} events.`,
         "",
-        `While hovering: ${row.edits.hover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.hover.frames.mainThreadJsMs)} ms.${row.edits.refused.length > 0 ? ` Refused: ${row.edits.refused.join("; ")}.` : ""}`,
+        `While hovering: ${row.edits.hover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.hover.frames.mainThreadJsMs)} ms, ${longTaskText(row.edits.hover.frames)}.${row.edits.refused.length > 0 ? ` Refused: ${row.edits.refused.join("; ")}.` : ""}`,
         "",
         `Hover with a model held in assist: pointermove handler p50 / p95 / max ${spread(row.edits.assistHover.pointerMoveMs)} ms over ${row.edits.assistHover.pointerMoveMs.count} events.`,
         "",
-        `While hovering in assist: ${row.edits.assistHover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.assistHover.frames.mainThreadJsMs)} ms.`,
+        `While hovering in assist: ${row.edits.assistHover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.assistHover.frames.mainThreadJsMs)} ms, ${longTaskText(row.edits.assistHover.frames)}.`,
         "",
       );
     }
