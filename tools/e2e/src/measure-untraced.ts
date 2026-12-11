@@ -15,6 +15,8 @@ const { values } = parseArgs({
     "hover-ms": { type: "string", default: "8000" },
     edits: { type: "string", default: "4" },
     hold: { type: "string" },
+    site: { type: "string" },
+    zoom: { type: "string", default: "8" },
     video: { type: "string" },
   },
 });
@@ -32,7 +34,6 @@ const LIBRARY_BAKE_ROUTE = "/library-bake/";
 const POINTER_INTERVAL_MS = 33;
 const EDIT_TIMEOUT_MS = 30_000;
 const SAMPLING_US = 250;
-const ZOOM_STEPS = 8;
 const TYPES: Readonly<Record<string, string>> = {
   ".glb": "model/gltf-binary",
   ".json": "application/json",
@@ -249,7 +250,9 @@ await until(async () => Number(((await hud())["Placements"] ?? "0").replaceAll("
 await until(async () => (await attribute("data-far-tier")) === "ready" && (await settled()));
 const summary = page.locator(".editor-hud > summary");
 if ((await page.locator(".editor-hud").getAttribute("open")) === null) await summary.click();
-const site = editScript.module.at;
+const [siteX, siteZ] = values.site?.split(",").map(Number) ?? [];
+const site =
+  siteX === undefined || siteZ === undefined ? editScript.module.at : { x: siteX, z: siteZ };
 await page.getByLabel("Go to x (LDU)").fill(String(site.x));
 await page.getByLabel("Go to z (LDU)").fill(String(site.z));
 await page.getByRole("button", { name: "Go to x, z" }).click();
@@ -258,7 +261,7 @@ if (!box) throw new Error("the scene canvas isn't laid out");
 const cx = box.x + box.width / 2;
 const cy = box.y + box.height / 2;
 await page.mouse.move(cx, cy);
-for (let step = 0; step < ZOOM_STEPS; step++) {
+for (let step = 0; step < Number(values.zoom); step++) {
   await page.mouse.wheel(0, -100);
   await page.waitForTimeout(300);
 }
