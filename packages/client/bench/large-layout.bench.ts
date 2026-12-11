@@ -46,6 +46,10 @@ const HOVER_WARMUP_CALLS = 200;
 const CLICK_CYCLES = 60;
 const CLICK_WARMUP_CYCLES = 5;
 const SETTLE_TURNS = 20_000;
+const SETTLE_MOVES = 64;
+const SETTLE_WARMUP_MOVES = 8;
+const SETTLE_STEP_LDU = 60;
+const SETTLE_SPOTS = 8;
 const CUSTOM_MODULE = "terrain-module";
 const NEW_ITEMS: ReadonlyArray<readonly [string, string]> = [
   ["terrain-module, a user's own module file", `generated:${CUSTOM_MODULE}`],
@@ -586,6 +590,37 @@ async function firstSettledHover(name: string, item: string, x: number, z: numbe
 
 for (const [name, item] of NEW_ITEMS) {
   await firstSettledHover(name, item, midX, tileCentre(GRID_TILES / 2 - 1));
+}
+
+async function hoverToSettle(name: string, item: string, x0: number, z0: number): Promise<void> {
+  await chosen(editor, item);
+  await settle();
+  const samples = new Float64Array(SETTLE_MOVES);
+  const seen: unknown[] = [];
+  for (let i = -SETTLE_WARMUP_MOVES; i < SETTLE_MOVES; i++) {
+    const spot = (i + SETTLE_WARMUP_MOVES) % (SETTLE_SPOTS * SETTLE_SPOTS);
+    backend.aim(
+      x0 + (spot % SETTLE_SPOTS) * SETTLE_STEP_LDU,
+      z0 + Math.floor(spot / SETTLE_SPOTS) * SETTLE_STEP_LDU,
+    );
+    const start = performance.now();
+    editor.pointerMove(0, 0);
+    await settleHover(editor, name);
+    if (i < 0) continue;
+    samples[i] = performance.now() - start;
+    seen.push(observed(editor));
+  }
+  record(`hover to settle: ${name}`, samples, 0, digestOf(seen));
+}
+
+await hoverToSettle(
+  "10264-1 set ghost over free baseplates",
+  "omr:10264-1",
+  midX,
+  tileCentre(GRID_TILES / 2 - 1),
+);
+for (const [name, item] of NEW_ITEMS) {
+  await hoverToSettle(name, item, midX, tileCentre(GRID_TILES / 2 - 1));
 }
 
 const header = [
