@@ -54,7 +54,7 @@ function scene(color: number): ThumbnailScene {
     meshes: [cube()],
     count: 1,
     mesh: Uint32Array.of(0),
-    color: Uint16Array.of(color),
+    color: Uint32Array.of(color),
     matrices: Float32Array.of(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0),
     box: { min: [-HALF, -HALF, -HALF], max: [HALF, HALF, HALF] },
   };

@@ -54,7 +54,7 @@ async function shippedStarters(): Promise<ReadonlyArray<ShippedStarter>> {
   );
 }
 
-async function showStarters(page: Page): Promise<void> {
+export async function showStarters(page: Page): Promise<void> {
   const menu = page.locator(".world-menu");
   if ((await menu.getAttribute("open")) === null) await menu.locator("> summary").click();
   await page.locator('[data-action="show-starters"]').click();
@@ -145,7 +145,9 @@ export async function walkEveryStarter(page: Page): Promise<void> {
     expect(await refusal.allTextContents(), `opening ${starter.id}`).toEqual([]);
     await expect(worldName).toHaveText(starter.name);
     await expect(welcome).toHaveCount(0);
-    opened.push(await openedWorld(page));
+    const world = await openedWorld(page);
+    process.stdout.write(`opened starter ${starter.id}: ${JSON.stringify(world)}\n`);
+    opened.push(world);
     framing.push({ starter: starter.id, framedAsFitAll: await framedAsFitAll(page) });
     await chooseShellMode(page, "play");
     play.push(await runATrain(page));

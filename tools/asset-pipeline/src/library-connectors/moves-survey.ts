@@ -2,9 +2,12 @@ import type { BundleSource, LibraryMoves } from "@brr/schema/bundle";
 import { spawn } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const LIBRARY_MOVES = "tools/asset-pipeline/library-moves.json";
 
+const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+const TRACK_GEOMETRY = join(REPO_ROOT, "target", "release", "track-geometry");
 const PARTS_FOLDER = "parts";
 const PART_FILE = /\.dat$/iu;
 const LDRAW_NAMESPACE = "ldraw:";
@@ -29,12 +32,11 @@ async function partNames(libraryRoot: string): Promise<ReadonlyArray<string>> {
 }
 
 function movesOf(
-  binary: string,
   roots: ReadonlyArray<string>,
   parts: ReadonlyArray<string>,
 ): Promise<ReadonlyArray<MoveRow>> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, [], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(TRACK_GEOMETRY, [], { stdio: ["pipe", "pipe", "inherit"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
     child.on("error", reject);
@@ -50,12 +52,11 @@ function movesOf(
 }
 
 export async function surveyMoves(inputs: {
-  readonly binary: string;
   readonly libraryRoot: string;
   readonly ldraw: BundleSource;
 }): Promise<LibraryMoves> {
   const names = await partNames(inputs.libraryRoot);
-  const rows = await movesOf(inputs.binary, [inputs.libraryRoot], names);
+  const rows = await movesOf([inputs.libraryRoot], names);
   return {
     ldraw: inputs.ldraw,
     rule: MOVE_RULE,

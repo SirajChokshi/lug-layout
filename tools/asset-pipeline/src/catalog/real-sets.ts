@@ -1,0 +1,102 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { crosswalkMaps } from "@brr/catalog/crosswalk";
+import type { Crosswalk } from "@brr/domain/catalog-ids";
+import type { CrosswalkFile } from "@brr/schema/bundle";
+import { decode, decodedOrThrow } from "@brr/schema/decode";
+import * as v from "valibot";
+import { MANIFEST_FILE } from "../publish.ts";
+import type { CsvRecord } from "./csv.ts";
+import type { LdrawPartFacts } from "./crosswalk.ts";
+import { RelaxedFamilies } from "./element-existence.ts";
+import { ldrawPartOf } from "./inventory-errata.ts";
+import { SetInventories, type InventoryTables } from "./set-inventory.ts";
+import { setMatch, type ModelLine } from "./set-match.ts";
+
+const ModelEntries = v.object({
+  models: v.array(v.looseObject({ name: v.string(), file: v.string() })),
+});
+
+const ModelInstances = v.object({
+  parts: v.array(v.string()),
+  instances: v.object({
+    part: v.array(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    color: v.array(v.pipe(v.number(), v.integer())),
+  }),
+});
+
+export interface RealSetInputs {
+  readonly crosswalk: CrosswalkFile;
+  readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
+  readonly relationships: ReadonlyArray<CsvRecord>;
+  readonly tables: InventoryTables;
+  readonly setOf: ReadonlyMap<string, string>;
+}
+
+export interface RealSets {
+  readonly setOf: ReadonlyMap<string, string>;
+  readonly inventories: SetInventories;
+  readonly crosswalk: Crosswalk;
+  readonly familyOf: (part: string) => string;
+  readonly ldrawOf: (part: string) => string | null;
+}
+
+export function realSets(inputs: RealSetInputs): RealSets {
+  const families = new RelaxedFamilies(inputs.relationships);
+  const ldrawOf = new Map<string, string | null>();
+  return {
+    setOf: inputs.setOf,
+    inventories: new SetInventories(inputs.tables),
+    crosswalk: crosswalkMaps(inputs.crosswalk, []),
+    familyOf: (part) => families.root(part),
+    ldrawOf: (part) => {
+      if (!ldrawOf.has(part)) {
+        ldrawOf.set(part, ldrawPartOf(inputs.crosswalk, inputs.ldrawParts, part));
+      }
+      return ldrawOf.get(part) ?? null;
+    },
+  };
+}
+
+function modelLines(model: v.InferOutput<typeof ModelInstances>): ReadonlyArray<ModelLine> {
+  const counts = new Map<string, { part: string; ldrawColor: number; quantity: number }>();
+  model.instances.part.forEach((index, i) => {
+    const part = model.parts[index];
+    const ldrawColor = model.instances.color[i];
+    if (part === undefined || ldrawColor === undefined) {
+      throw new RangeError(`instance ${i} names no part or colour`);
+    }
+    const key = `${part}\u0000${ldrawColor}`;
+    const line = counts.get(key) ?? { part, ldrawColor, quantity: 0 };
+    line.quantity++;
+    counts.set(key, line);
+  });
+  return [...counts.values()];
+}
+
+export async function attachRealSets(directory: string, sets: RealSets): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const manifest: Record<string, unknown> = JSON.parse(await readFile(manifestPath, "utf8"));
+  const { models } = decodedOrThrow(decode(ModelEntries, manifest), manifestPath);
+  const matched = await Promise.all(
+    models.map(async (model) => {
+      const set = sets.setOf.get(model.name);
+      if (set === undefined) return model;
+      const path = join(directory, model.file);
+      const compiled = decodedOrThrow(
+        decode(ModelInstances, JSON.parse(await readFile(path, "utf8"))),
+        path,
+      );
+      const realSet = setMatch({
+        set,
+        inventory: sets.inventories.setInventory(set),
+        lines: modelLines(compiled),
+        crosswalk: sets.crosswalk,
+        familyOf: sets.familyOf,
+        ldrawOf: sets.ldrawOf,
+      });
+      return { ...model, realSet };
+    }),
+  );
+  await writeFile(manifestPath, `${JSON.stringify({ ...manifest, models: matched }, null, 2)}\n`);
+}

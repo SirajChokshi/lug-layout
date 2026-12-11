@@ -1,0 +1,400 @@
+{
+  "valid": [
+    {
+      "name": "a placement added",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "added", "subject": { "kind": "core:placement", "id": "7" } }],
+        "reasons": []
+      }
+    },
+    {
+      "name": "every core change kind and a plugin kind",
+      "outcome": {
+        "status": "applied",
+        "changes": [
+          { "kind": "added", "subject": { "kind": "core:placement", "id": "1", "name": "3001 Brick 2 x 4" } },
+          { "kind": "removed", "subject": { "kind": "core:placement", "id": "2" } },
+          {
+            "kind": "replaced",
+            "subject": { "kind": "core:placement", "id": "3" },
+            "by": { "kind": "core:placement", "id": "4" }
+          },
+          { "kind": "moved", "subject": { "kind": "lug:table", "id": "table-6", "name": "Table 6" } },
+          {
+            "kind": "joined",
+            "subject": { "kind": "core:connector", "id": "1/0" },
+            "with": { "kind": "core:connector", "id": "4/3" }
+          },
+          {
+            "kind": "unjoined",
+            "subject": { "kind": "brick-track:end", "id": "12:0" },
+            "with": { "kind": "brick-track:end", "id": "13:1" }
+          },
+          {
+            "kind": "extension",
+            "code": "brick-track:loop-closed",
+            "subjects": [{ "kind": "lug:track-piece", "id": "12" }]
+          }
+        ],
+        "reasons": []
+      }
+    },
+    {
+      "name": "an applied outcome with a consequence it reports",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "moved", "subject": { "kind": "lug:table", "id": "table-6" } }],
+        "reasons": [
+          {
+            "code": "lug:left-off-tables",
+            "subjects": [
+              { "kind": "core:placement", "id": "8" },
+              { "kind": "core:placement", "id": "9" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a partial import",
+      "outcome": {
+        "status": "partly-applied",
+        "changes": [
+          { "kind": "added", "subject": { "kind": "lug:catalog-item", "id": "import:82b8", "name": "missing-parts.ldr" } },
+          { "kind": "skipped", "subject": { "kind": "core:part", "id": "99999999.dat" }, "count": 1, "reason": 0 },
+          { "kind": "skipped", "count": 2, "reason": 1 }
+        ],
+        "reasons": [
+          { "code": "core:not-in-library", "subjects": [{ "kind": "core:part", "id": "99999999.dat" }] },
+          { "code": "core:unknown-colour", "subjects": [], "detail": "colour 9999" }
+        ]
+      }
+    },
+    {
+      "name": "a refusal with a blocker and a place",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [{ "kind": "core:placement", "id": "3" }],
+            "at": { "x": -1280, "y": 384, "z": 5120 }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal with what blocks it, where, and a turn that fits",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [{ "kind": "core:placement", "id": "9", "name": "10264-1 Corner Garage" }],
+            "at": { "x": 5280, "y": 0, "z": -2080 },
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 4 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal naming a copy of a model by where it stands",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [
+              {
+                "kind": "core:placement",
+                "id": "7",
+                "name": "custom-cottage.ldr",
+                "at": { "x": 0, "y": 0, "z": 5120 }
+              }
+            ],
+            "at": { "x": 2720, "y": 384, "z": 2720 }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a refusal counting what it meets, and a remedy naming what to clear first",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          { "code": "brick-roads:overlap", "subjects": [], "count": 12 },
+          {
+            "code": "brick-rolling:cuts-train",
+            "subjects": [{ "kind": "lug:train", "id": "1", "name": "10205-1 Locomotive (2002)" }],
+            "remedies": [
+              {
+                "code": "core:clear",
+                "subjects": [{ "kind": "lug:train", "id": "1", "name": "10205-1 Locomotive (2002)" }]
+              },
+              { "code": "core:turn", "subjects": [], "turn": 12 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model file refused because its submodels include each other",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:submodel-loop",
+            "subjects": [
+              { "kind": "core:section", "id": "a.ldr", "name": "a.ldr" },
+              { "kind": "core:section", "id": "b.ldr", "name": "b.ldr" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Studio file refused with what to do about it",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "brick-studio:encrypted",
+            "subjects": [],
+            "remedies": [{ "code": "brick-studio:resave", "subjects": [] }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing to do, with skips",
+      "outcome": {
+        "status": "no-change",
+        "changes": [{ "kind": "skipped", "count": 42, "reason": 0 }],
+        "reasons": [{ "code": "lug:already-there", "subjects": [] }]
+      }
+    },
+    {
+      "name": "nothing to undo",
+      "outcome": {
+        "status": "no-change",
+        "changes": [],
+        "reasons": [{ "code": "lug:nothing-to-undo", "subjects": [] }]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "applied with no change",
+      "outcome": { "status": "applied", "changes": [], "reasons": [] }
+    },
+    {
+      "name": "applied with a skip",
+      "outcome": {
+        "status": "applied",
+        "changes": [
+          { "kind": "added", "subject": { "kind": "core:placement", "id": "1" } },
+          { "kind": "skipped", "count": 1, "reason": 0 }
+        ],
+        "reasons": [{ "code": "core:collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "partly applied with no skip",
+      "outcome": {
+        "status": "partly-applied",
+        "changes": [{ "kind": "added", "subject": { "kind": "core:placement", "id": "1" } }],
+        "reasons": [{ "code": "core:collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "partly applied with only skips",
+      "outcome": {
+        "status": "partly-applied",
+        "changes": [{ "kind": "skipped", "count": 1, "reason": 0 }],
+        "reasons": [{ "code": "core:collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "refused with no reason",
+      "outcome": { "status": "refused", "changes": [], "reasons": [] }
+    },
+    {
+      "name": "no change with no reason",
+      "outcome": { "status": "no-change", "changes": [], "reasons": [] }
+    },
+    {
+      "name": "refused yet changed",
+      "outcome": {
+        "status": "refused",
+        "changes": [{ "kind": "removed", "subject": { "kind": "core:placement", "id": "1" } }],
+        "reasons": [{ "code": "core:collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "a skip naming a reason that isn't there",
+      "outcome": {
+        "status": "no-change",
+        "changes": [{ "kind": "skipped", "count": 1, "reason": 1 }],
+        "reasons": [{ "code": "lug:already-there", "subjects": [] }]
+      }
+    },
+    {
+      "name": "a skip of nothing",
+      "outcome": {
+        "status": "no-change",
+        "changes": [{ "kind": "skipped", "count": 0, "reason": 0 }],
+        "reasons": [{ "code": "lug:already-there", "subjects": [] }]
+      }
+    },
+    {
+      "name": "an extension in the core namespace",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "extension", "code": "core:added", "subjects": [] }],
+        "reasons": []
+      }
+    },
+    {
+      "name": "a code with no namespace",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "a code with capitals",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:Collides", "subjects": [] }]
+      }
+    },
+    {
+      "name": "a subject with an empty id",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "added", "subject": { "kind": "core:placement", "id": "" } }],
+        "reasons": []
+      }
+    },
+    {
+      "name": "an unknown change kind",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "teleported", "subject": { "kind": "core:placement", "id": "1" } }],
+        "reasons": []
+      }
+    },
+    {
+      "name": "an unknown field",
+      "outcome": {
+        "status": "applied",
+        "changes": [{ "kind": "added", "subject": { "kind": "core:placement", "id": "1" } }],
+        "reasons": [],
+        "undo": true
+      }
+    },
+    {
+      "name": "a reason without its subjects list",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:collides" }]
+      }
+    },
+    {
+      "name": "an unknown status",
+      "outcome": { "status": "half-done", "changes": [], "reasons": [] }
+    },
+    {
+      "name": "a reason listing no remedies",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:collides", "subjects": [], "remedies": [] }]
+      }
+    },
+    {
+      "name": "a remedy turning by nothing",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 0 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remedy turning all the way round",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "turn": 16 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a remedy without its subjects list",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "core:collides", "subjects": [], "remedies": [{ "code": "core:turn" }] }]
+      }
+    },
+    {
+      "name": "a remedy with an unknown field",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [],
+            "remedies": [{ "code": "core:turn", "subjects": [], "nudge": 1 }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a negative count",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [{ "code": "brick-roads:overlap", "subjects": [], "count": -1 }]
+      }
+    },
+    {
+      "name": "a subject standing at half a sixteenth",
+      "outcome": {
+        "status": "refused",
+        "changes": [],
+        "reasons": [
+          {
+            "code": "core:collides",
+            "subjects": [
+              { "kind": "core:placement", "id": "7", "at": { "x": 0.5, "y": 0, "z": 5120 } }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
+

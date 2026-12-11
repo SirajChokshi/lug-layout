@@ -22,6 +22,7 @@ export const BUNDLE_DATA_FILES = {
   libraryMoves: `${PIPELINE_DIRECTORY}/library-moves.json`,
   shadowLibraryPin: `${PIPELINE_DIRECTORY}/shadow-library.json`,
   thirdPartyTrack: `${PIPELINE_DIRECTORY}/third-party-track.json`,
+  blueBrickAliases: `${PIPELINE_DIRECTORY}/bluebrick-aliases.json`,
   geometry: `${VERIFIED_FACTS_DIRECTORY}/geometry.json`,
   trackCatalog: `${VERIFIED_FACTS_DIRECTORY}/${TRACK_CATALOG_FILE}`,
   trackGate: `${VERIFIED_FACTS_DIRECTORY}/${TRACK_GATE_FILE}`,

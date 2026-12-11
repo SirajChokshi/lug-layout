@@ -10,6 +10,7 @@
     "./compiler-replies": "./src/compiler-replies/index.ts",
     "./compiler-wire": "./src/compiler-wire/index.ts",
     "./decode": "./src/decode/index.ts",
+    "./outcome": "./src/outcome/index.ts",
     "./owned-parts": "./src/owned-parts/index.ts",
     "./palette": "./src/palette/index.ts",
     "./panels": "./src/panels/index.ts",

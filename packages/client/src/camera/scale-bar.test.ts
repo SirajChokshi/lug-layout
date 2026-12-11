@@ -1,74 +1,16 @@
 import { STUD_LDU } from "@brr/math";
-import {
-  PERSPECTIVE_VIEW,
-  SCENE_BACKEND,
-  VIEW_PLAN_HALF_HEIGHT,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type RebaseEvent,
-} from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_CAMERA, SCALE_BAR } from "../tokens.ts";
 import { SCALE_BAR_MAX_PX, scaleBarFor, type ScaleBarView } from "./scale-bar.ts";
+import { ViewRecordingBackend } from "./view-recording-backend.test-support.ts";
 
 const WIDTH_PX = 1200;
 const HEIGHT_PX = 800;
 const PAST_TWEEN_MS = 1_000;
 const ZOOM_IN = 6;
-
-class ViewRecordingBackend implements ISceneBackend {
-  orthoHalfHeightLdu: number | undefined;
-
-  async init(): Promise<BackendInfo> {
-    throw new Error("not used");
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setGround(): void {}
-  setPlanOverlays(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setView(view: Float64Array): void {
-    const planHalfHeight = view[VIEW_PLAN_HALF_HEIGHT];
-    this.orthoHalfHeightLdu = planHalfHeight === PERSPECTIVE_VIEW ? undefined : planHalfHeight;
-  }
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return false;
-  }
-  async waitForGpu(): Promise<void> {}
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
 
 function editorView() {
   const container = new Container();

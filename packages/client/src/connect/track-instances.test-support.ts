@@ -37,6 +37,27 @@ export function chainedPoses(
   return pieces;
 }
 
+export type ChainStep = readonly [partId: string, entry: number, exit: number];
+
+export function connectorPose16(bundle: TrackBundle, partId: string, index: number): Pose16 {
+  const pose = catalogPieceOf(bundle, partId).connectors[index]?.pose;
+  if (!pose) throw new Error(`${partId} has no connector ${index}`);
+  return pose;
+}
+
+export function laidFrom(
+  bundle: TrackBundle,
+  from: Pose16,
+  steps: ReadonlyArray<ChainStep>,
+): Array<readonly [string, Pose16]> {
+  let end = from;
+  return steps.map(([partId, entry, exit]) => {
+    const placement = attachPose16(connectorPose16(bundle, partId, entry), end);
+    end = composePose16(placement, connectorPose16(bundle, partId, exit));
+    return [partId, placement] as const;
+  });
+}
+
 export function instancesAt(
   bundle: TrackBundle,
   pieces: ReadonlyArray<readonly [string, Pose16]>,

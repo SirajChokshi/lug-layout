@@ -16,11 +16,6 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     owner: `${NOT_YET_ASSIGNED} (needs exact poses for run-frame track)`,
   },
   {
-    id: "modelTrackOverlap",
-    text: "Models overlapping laid track: refused while editing, not checked in a loaded world, where support is judged as if that track weren't there",
-    owner: NOT_YET_ASSIGNED,
-  },
-  {
     id: "supportChains",
     text: "Support through chains: models held only by each other's side connections, off the table, count as held",
     owner: NOT_YET_ASSIGNED,
@@ -30,13 +25,7 @@ export const UNCHECKED_PLAN_RULES: ReadonlyArray<UncheckedPlanRule> = [
     text: "Road joins for models that aren't palette road plates",
     owner: "#150",
   },
-  { id: "clearance", text: "Clearance envelopes along the track", owner: "M6" },
   { id: "realElements", text: "Real-element badges L1 and L2", owner: NOT_YET_ASSIGNED },
-  {
-    id: "mixedTrack",
-    text: "Mixed 9V and plastic track in one powered loop",
-    owner: NOT_YET_ASSIGNED,
-  },
   {
     id: "aisleWidth",
     text: "Aisle width: open floor of any width beside a table counts as somewhere to stand (no documented minimum aisle width)",

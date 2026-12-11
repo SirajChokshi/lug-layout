@@ -45,6 +45,20 @@ it("keeps framed content clear of a tool HUD bar spanning a phone's width above 
   });
 });
 
+it("keeps framed content clear of a tool HUD docked from the screen's left edge once the library folds away, and reserves no strip down the left for it", () => {
+  const chrome = rect(0, 0, WIDTH_PX, 60);
+  const sidePanel = rect(1280, 60, 320, 818);
+  const dockedHud = rect(0, 812, sidePanel.left, 66);
+  const footer = rect(0, 878, WIDTH_PX, 22);
+
+  expect(safeInsets(WIDTH_PX, HEIGHT_PX, [chrome, sidePanel, dockedHud, footer])).toEqual({
+    left: 0,
+    top: chrome.bottom + PANEL_GAP_PX,
+    right: WIDTH_PX - sidePanel.left + PANEL_GAP_PX,
+    bottom: HEIGHT_PX - dockedHud.top + PANEL_GAP_PX,
+  });
+});
+
 it("ignores panels that are hidden and have no size", () => {
   expect(safeInsets(WIDTH_PX, HEIGHT_PX, [rect(700, 400, 0, 0)])).toEqual({
     left: 0,
