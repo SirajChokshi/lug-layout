@@ -33,7 +33,10 @@ const PLAN_CHECKS = {
   leftOut: { passing: "Every layout piece placed", failing: "Layout pieces left out" },
   trackOpenEnd: { passing: "No open track ends", failing: "Open track ends" },
   trackJoin: { passing: "Track joins exactly", failing: "Track that doesn't join exactly" },
-  trackUnverified: { passing: "Track poses verified", failing: "Unverified track poses" },
+  trackUnverified: {
+    passing: "Track joins can be checked",
+    failing: "Track whose joins can't be checked",
+  },
   trackUnidentified: {
     passing: "Model track on exact poses",
     failing: "Model track off exact poses",

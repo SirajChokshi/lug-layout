@@ -33,7 +33,10 @@ use brick_ldraw::exact_tree::{
 use brick_ldraw::ldraw::header_of;
 use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
-use brick_math::zeta16::{conjugate, encode, normalize_heading};
+use brick_math::units::STUD_LDU;
+use brick_math::zeta16::{
+    conjugate, encode, normalize_heading, rotate, subtract, Zeta16, HALF_TURN, ORDER,
+};
 
 fn rational(value: &ExactRational) -> Value {
     json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
@@ -167,6 +170,69 @@ fn derivation(value: &Derivation) -> Value {
     }
 }
 
+fn straight_studs(ends: &[(Zeta16, i64)], from: usize, to: usize) -> Option<i64> {
+    let (entry, entry_heading) = ends.get(from)?;
+    let (exit, exit_heading) = ends.get(to)?;
+    let frame = HALF_TURN - entry_heading;
+    if normalize_heading(frame + exit_heading) != 0 {
+        return None;
+    }
+    let [along, rest @ ..] = rotate(&subtract(exit, entry), frame);
+    (along > 0 && rest.iter().all(|&coefficient| coefficient == 0)).then_some(along)
+}
+
+fn turn_steps(ends: &[(Zeta16, i64)]) -> Option<i64> {
+    let [(_, entry_heading), (_, exit_heading), ..] = ends else {
+        return None;
+    };
+    let turn = normalize_heading(HALF_TURN - entry_heading + exit_heading);
+    Some(turn.min(ORDER - turn))
+}
+
+fn piece_size(ends: &[(Zeta16, i64)], routes: &[(usize, usize, &FittedPath)]) -> Value {
+    let straight = routes
+        .iter()
+        .filter(|(_, _, path)| {
+            path.segments
+                .iter()
+                .all(|segment| matches!(segment, Segment::Straight { .. }))
+        })
+        .find_map(|&(from, to, _)| straight_studs(ends, from, to));
+    let radius = routes
+        .iter()
+        .flat_map(|(_, _, path)| &path.segments)
+        .find_map(|segment| match segment {
+            Segment::Arc { radius_ldu, .. } => {
+                Some((radius_ldu / f64::from(STUD_LDU)).round() as i64)
+            }
+            Segment::Straight { .. } => None,
+        });
+    json!({ "straightStuds": straight, "turnSteps": turn_steps(ends), "radiusStuds": radius })
+}
+
+fn built_size(piece: &BuiltPiece) -> Value {
+    let ends: Vec<(Zeta16, i64)> = piece
+        .connectors
+        .iter()
+        .map(|connector| (connector.coefficients, connector.heading))
+        .collect();
+    let routes: Vec<(usize, usize, &FittedPath)> = piece
+        .routes
+        .iter()
+        .map(|route| (route.from, route.to, &route.path))
+        .collect();
+    piece_size(&ends, &routes)
+}
+
+fn measured_size(piece: &MeasuredPiece) -> Value {
+    let ends: Vec<(Zeta16, i64)> = piece
+        .ends
+        .iter()
+        .map(|end| (conjugate(&end.position), normalize_heading(-end.heading)))
+        .collect();
+    piece_size(&ends, &[(0, 1, &piece.path)])
+}
+
 fn built_piece(value: &BuiltPiece, system: &str) -> Value {
     json!({
         "part": value.part,
@@ -187,6 +253,7 @@ fn built_piece(value: &BuiltPiece, system: &str) -> Value {
             built
         }).collect::<Vec<_>>(),
         "routes": value.routes.iter().map(|route| json!({ "from": route.from, "to": route.to, "path": fitted(&route.path) })).collect::<Vec<_>>(),
+        "size": built_size(value),
         "partFrame": {
             "xLdu": value.part_frame.x_ldu,
             "zLdu": value.part_frame.z_ldu,
@@ -245,6 +312,7 @@ fn measured_outcome(value: &MeasuredOutcome) -> Value {
                 "faceAcross": end.face_across.as_ref().map(interval),
             })).collect::<Vec<_>>(),
             "path": fitted(&piece.path),
+            "size": measured_size(piece),
             "partFrame": {
                 "xLdu": piece.part_frame.x_ldu,
                 "zLdu": piece.part_frame.z_ldu,
@@ -915,6 +983,7 @@ fn wire_piece(piece: &BuiltPiece) -> Value {
             "lengthLdu": route.path.length_ldu,
             "segments": route.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "size": built_size(piece),
         "partFrame": {
             "xLdu": piece.part_frame.x_ldu,
             "zLdu": piece.part_frame.z_ldu,
@@ -959,6 +1028,7 @@ fn measured_wire_piece(title: &str, piece: &MeasuredPiece) -> Value {
             "lengthLdu": piece.path.length_ldu,
             "segments": piece.path.segments.iter().map(|s| segment(&mirror_segment(s))).collect::<Vec<_>>(),
         }],
+        "size": measured_size(piece),
         "partFrame": {
             "xLdu": piece.part_frame.x_ldu,
             "zLdu": piece.part_frame.z_ldu,

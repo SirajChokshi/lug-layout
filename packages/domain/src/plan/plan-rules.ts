@@ -1,4 +1,5 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
+import type { Reason } from "@brr/schema/outcome";
 import {
   ExactFrame,
   exactArea,
@@ -149,18 +150,14 @@ interface IssueGroup {
   readonly order: number;
 }
 
-export interface PlanIssue {
+export interface PlanIssue extends OffTable {
   readonly rule: PlanRuleId;
   readonly severity: IssueSeverity;
   readonly placements: ReadonlyArray<PlacementKey>;
   readonly message: string;
+  readonly reason?: Reason;
   readonly item?: PlanItemRef;
   readonly group?: IssueGroup;
-  readonly overhangMm: number;
-  readonly overhangShownMm: number;
-  readonly nearestTableMm: number;
-  readonly entirelyOffTables: boolean;
-  readonly offTableMm2: number;
   readonly end?: TrackEndPoint;
   readonly loop?: ReversingLoop;
 }
@@ -187,7 +184,7 @@ export interface PlanCheck {
 
 const NO_SEAM_TALLY: SeamTally = { joined: 0, butted: 0 };
 
-interface OffTable {
+export interface OffTable {
   readonly overhangMm: number;
   readonly overhangShownMm: number;
   readonly nearestTableMm: number;

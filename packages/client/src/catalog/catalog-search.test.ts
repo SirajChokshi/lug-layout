@@ -1,3 +1,5 @@
+import { STUD_LDU } from "@brr/math";
+import type { ItemSize } from "../edit/size-labels.ts";
 import { LINK_PROGRESS_SHARE } from "@brr/catalog";
 import type { BundleSearchHit } from "@brr/schema/catalog-api";
 import { Container } from "inversify";
@@ -10,6 +12,10 @@ import { LibraryQuery } from "./library-query.ts";
 import { PaletteIndex } from "./palette-index.ts";
 import { paletteResults } from "./palette-results.ts";
 import { silentPeers } from "./silent-peers.test-support.ts";
+
+function studField(wide: number, deep: number): ItemSize {
+  return { kind: "field", studs: [wide, deep], reachLdu: [wide * STUD_LDU, deep * STUD_LDU] };
+}
 
 const workerBase = "https://catalog.test";
 const bundleBase = "https://bundle.test";
@@ -30,6 +36,7 @@ function baseplate(color: CatalogItemView["color"] & object): CatalogItemView {
     parts: 1,
     studsWide: 32,
     studsDeep: 32,
+    size: studField(32, 32),
     thumbnail: null,
     aliases: [],
     elements: [],
@@ -53,6 +60,7 @@ const crossroads: CatalogItemView = {
   parts: 1,
   studsWide: 48,
   studsDeep: 48,
+  size: studField(48, 48),
   thumbnail: null,
   aliases: [],
   elements: [],

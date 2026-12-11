@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use brick_compile::bluebrick::relay::Relay;
 use brick_compile::bluebrick::{BlueBrickError, BlueBrickMap};
+use brick_compile::colour_json::{hex_rgb, material_json};
 use brick_compile::inline::InlineComparison;
 use brick_compile::vehicle::Vehicle;
 use brick_compile::CompileError;
 use brick_ldraw::authored::AUTHORED_RULE_VERSION;
+use brick_ldraw::colors::Finish;
 use brick_ldraw::flatten::FlattenError;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
@@ -181,7 +183,7 @@ pub enum Reply {
         #[serde(skip_serializing_if = "Option::is_none")]
         lattice_issue: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        lattice_reason: Option<Reason>,
+        lattice_reason: Option<Box<Reason>>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         seat_refusals: Vec<SeatRefusal>,
         cover: Cover,
@@ -287,15 +289,23 @@ pub struct FileColor {
     edge: Option<String>,
     drawn_as: u32,
     instances: usize,
-}
-
-fn hex_rgb([red, green, blue]: [u8; 3]) -> String {
-    format!("#{red:02X}{green:02X}{blue:02X}")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    finish: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    luminance: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unread_material: Option<String>,
 }
 
 impl From<FileColour> for FileColor {
     fn from(used: FileColour) -> Self {
         FileColor {
+            finish: used.colour.finish.map(Finish::name),
+            luminance: used.colour.luminance,
+            material: used.colour.material.as_ref().map(material_json),
+            unread_material: used.colour.unread_material,
             section: used.section,
             name: used.colour.name,
             code: used.colour.code,
@@ -549,6 +559,7 @@ pub struct Cells {
     origin: [f64; 2],
     size: [usize; 2],
     bottom_y: f64,
+    field_studs: Option<[u32; 2]>,
 }
 
 #[derive(Serialize)]
@@ -570,6 +581,7 @@ impl From<&ModelCover> for Cover {
                 origin: cells.origin,
                 size: [cells.width, cells.depth],
                 bottom_y: cells.bottom_y,
+                field_studs: cells.field_studs,
             }),
         }
     }

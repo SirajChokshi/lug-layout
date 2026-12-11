@@ -164,7 +164,7 @@ export type {
   StudioPart,
   StudioReport,
 } from "@brr/import";
-export { ldrawColorText, MAIN_COLOR } from "@brr/catalog";
+export { isDirectColor, ldrawColorText, MAIN_COLOR } from "@brr/catalog";
 export type {
   CouplerEnd,
   GearBox,
@@ -625,8 +625,8 @@ export type {
   LoopPartCount,
   TrackLoopsView,
 } from "./edit/track-drawing.ts";
-export { MM_PER_CM, cmText, heightText, studsText } from "./edit/size-labels.ts";
-export type { LabelKind, LabelView } from "./edit/size-labels.ts";
+export { MM_PER_CM, cmText, heightText, sizeText, studsText } from "./edit/size-labels.ts";
+export type { ItemSize, LabelKind, LabelView, SizeStyle } from "./edit/size-labels.ts";
 export type {
   ExtensionTurn,
   TrackChoicePiece,

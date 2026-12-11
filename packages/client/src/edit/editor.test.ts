@@ -177,6 +177,8 @@ import { ROOM_AREA } from "../sheets/sheet-areas.ts";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRACK_REASON } from "./track-reasons.ts";
+import { SUBJECT } from "../outcomes/outcome-codes.ts";
+import { sizeText } from "./size-labels.ts";
 import type { Reason } from "@brr/schema/outcome";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { FOOTPRINT_FLOATS, FRAME_MARGIN } from "../camera/editor-camera.ts";
@@ -2910,6 +2912,60 @@ it("draws colours a user's own file defines on codes LDConfig gives chrome or a 
   ).toBeGreaterThan(0);
   const plain = { finish: finishIndexOf(undefined), luminance: 0 };
   expect(looks).toEqual([plain, plain]);
+}, 120_000);
+
+it("draws the finish, glow, grain and fabric a user's own file's colour lines give, as LDConfig's colours with the same keywords draw, on a code LDConfig gives chrome as on codes it lacks, and keeps a plain one plain", async () => {
+  const { editor, backend, manifest } = await startImportingEditor();
+  const lacking = [520, 521, 522, 523, 524, 525, 526, 527, 528];
+  const model = await importUserFile(
+    editor,
+    "my-finished-colours.ldr",
+    usersBricks("my-finished-colours.ldr", [
+      `0 !COLOUR My_Rubber CODE ${LDCONFIG_CHROME_SILVER} VALUE #212121 EDGE #595959 RUBBER`,
+      "0 !COLOUR My_Chrome CODE 520 VALUE #E0E0E0 EDGE #333333 CHROME",
+      "0 !COLOUR My_Metal CODE 521 VALUE #A5A9B4 EDGE #333333 METAL",
+      "0 !COLOUR My_Pearl CODE 522 VALUE #ABADAC EDGE #333333 PEARLESCENT",
+      "0 !COLOUR My_Matte CODE 523 VALUE #898788 EDGE #333333 MATTE_METALLIC",
+      "0 !COLOUR My_Glow CODE 524 VALUE #E0FFB0 EDGE #A4C374 LUMINANCE 15",
+      "0 !COLOUR My_Glitter CODE 525 VALUE #DF6695 EDGE #9A2A66 ALPHA 128 MATERIAL GLITTER VALUE #923978 FRACTION 0.17 VFRACTION 0.2 SIZE 1",
+      "0 !COLOUR My_Speckle CODE 526 VALUE #3F3F3F EDGE #595959 MATERIAL SPECKLE VALUE #595959 FRACTION 0.4 MINSIZE 1 MAXSIZE 3",
+      "0 !COLOUR My_Plain CODE 527 VALUE #E8761B EDGE #333333",
+      "0 !COLOUR My_Canvas CODE 528 VALUE #C9A97A EDGE #333333 MATERIAL FABRIC CANVAS",
+      ...[LDCONFIG_CHROME_SILVER, ...lacking].map(
+        (code, i) => `1 ${code} 0 ${-24 * i} 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      ),
+    ]),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap((chunk) =>
+    Array.from(chunk.colorIndex.subarray(0, chunk.count), (index) => ({
+      ...backend.drawnLook(index),
+      grain: backend.drawnGrain(index),
+    })),
+  );
+
+  expect(manifest.colors.filter((color) => lacking.includes(color.code))).toEqual([]);
+  expect(manifest.colors.find((color) => color.code === LDCONFIG_CHROME_SILVER)?.finish).toBe(
+    "chrome",
+  );
+  const noGrain = { srgb: 0, fraction: 0 };
+  const look = (finish: Parameters<typeof finishIndexOf>[0], luminance = 0, grain = noGrain) => ({
+    finish: finishIndexOf(finish),
+    luminance,
+    grain,
+  });
+  expect(drawn).toEqual([
+    look("rubber"),
+    look("chrome"),
+    look("metal"),
+    look("pearlescent"),
+    look("matteMetallic"),
+    look(undefined, 15),
+    look(undefined, 0, { srgb: 0x923978, fraction: Math.fround(0.17) }),
+    look(undefined, 0, { srgb: 0x595959, fraction: Math.fround(0.4) }),
+    look(undefined),
+    look("fabric"),
+  ]);
 }, 120_000);
 
 it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
@@ -13380,6 +13436,37 @@ function laidRefs(editor: IEditor): ReadonlyArray<string> {
   return editor.dump().laidTrack.map((piece) => piece.ref);
 }
 
+it("names my own wagons standing on the piece a Smart stroke would replace, stops short there, and outlines the wagons and the piece while the stroke is held", async () => {
+  const { editor, backend, wagons } = await startTrainEditor([]);
+  await placer(editor, backend)(wagons, -500, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(-500, -40 * STUD);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(-500, 30 * STUD);
+  editor.dragMove(0, 0);
+  const held = {
+    detail: toolHints(editor.snapshot()).detail,
+    outlined: backend.verdict?.blockers.length ?? 0,
+  };
+  editor.dragEnd(0, 0, 0);
+
+  expect({ held, block: editor.snapshot().track?.lastBlock }).toEqual({
+    held: {
+      detail:
+        "stops short: my-container-and-tank-wagons stands on the Train Track 9V Curved it would replace",
+      outlined: 2,
+    },
+    block: {
+      code: TRACK_REASON.trainOnPiece,
+      subjects: [
+        expect.objectContaining({ kind: SUBJECT.train, name: "my-container-and-tank-wagons.ldr" }),
+        expect.objectContaining({ kind: SUBJECT.trackPiece, name: "Train Track 9V Curved" }),
+      ],
+    },
+  });
+}, 240_000);
+
 it("with Smart track on, a stroke across laid track lays the catalog crossing in place of the straight it fits as one undo step, and once S turns it off for good the same stroke stops short as before", async () => {
   const store = new MemorySmartTrackStore(true);
   const { editor, backend, container } = await startEditor(
@@ -13590,6 +13677,21 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   expect(turnedOn).toEqual([
     "Smart track on: a drawn run lays a real crossing or switch where it meets laid track",
   ]);
+}, 120_000);
+
+const NO_EXACT_CROSSING =
+  "Smart track: no part fits there exactly: the nearest Train Track 9V Crossing sits 5 studs to the left of this run's line; this run starts 8 studs too far from it to meet it with whole straights";
+
+it("a Smart run drawn from an open end that no exact run takes across a laid line says, while drawn and once let go, how far the nearest crossing sits from its line and from whole straights", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true));
+  });
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  dragTrack(editor, backend, [67 * STUD, -48 * STUD], [67 * STUD, -32 * STUD]);
+  const across = strokeHints(editor, backend, [67 * STUD, -32 * STUD], [67 * STUD, 48 * STUD]);
+
+  expect(across).toEqual({ during: NO_EXACT_CROSSING, released: NO_EXACT_CROSSING });
 }, 120_000);
 
 it('pressing S after a stroke stopped by a laid 6 Studs Wide run with Smart track off drops "Smart track is off (S)" from the hint, and the hint shows Smart track on', async () => {
@@ -18954,7 +19056,7 @@ async function setTwoStudsIntoPendingImport() {
   await place(item, 320, 320);
   await place(item, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((entry) => entry.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   await chosen(editor, SET);
   backend.aim(320 + wide * 20 - 2 * STUD_LDU, 320);
   return { ...started, item };
@@ -20099,7 +20201,57 @@ function startMilsEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
   });
 }
 const CHAIN_ROW_Z = 320;
+const RAISED_PLATES = 1;
 const CHAIN_PLATE_XS = [320, 960, 1600, 2240, 2880] as const;
+
+const RAISED_ROW_Z = 1600;
+const CURVE_ROW_Z = 2880;
+
+it("says how far my own track module misses a laid end, a stud short, a plate below or 22.5° off, and joins exactly where it meets one", async () => {
+  const { editor, backend, frame, container, catalog } = await startMilsEditor();
+  const module = await milsModule(editor, MY_FIXED_TRACK_MODULE);
+  const place = placer(editor, backend);
+  for (const z of [CHAIN_ROW_Z, RAISED_ROW_Z]) {
+    for (const x of CHAIN_PLATE_XS) await place(BASEPLATE, x, z);
+  }
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, CHAIN_ROW_Z], [1280, CHAIN_ROW_Z]);
+  dragTrack(editor, backend, [0, CURVE_ROW_Z], [640, CURVE_ROW_Z]);
+  editor.extendTrack("left", 0);
+  editor.raiseTrack(RAISED_PLATES);
+  dragTrack(editor, backend, [0, RAISED_ROW_Z], [1280, RAISED_ROW_Z]);
+  await piersPlaced(editor);
+  await preparedFlatPier(container, RAISED_PLATES, trackColor(catalog) ?? null);
+  const curveEnd = editor
+    .dump()
+    .trackEnds.filter((end) => end.zLdu < CURVE_ROW_Z + STUD && end.zLdu > CURVE_ROW_Z - 10 * STUD)
+    .find((end) => end.xLdu > 640);
+  editor.setPlacementMode("precise");
+  const heldAt = async (x: number, z: number) => {
+    await chosen(editor, module);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    return shownHint(editor.snapshot()).detail;
+  };
+
+  const short = await heldAt(1620, CHAIN_ROW_Z);
+  const joined = await heldAt(1600, CHAIN_ROW_Z);
+  const below = await heldAt(1600, RAISED_ROW_Z);
+  const turned = await heldAt(
+    Math.round(((curveEnd?.xLdu ?? 0) + 320) / STUD) * STUD,
+    Math.round((curveEnd?.zLdu ?? 0) / STUD) * STUD,
+  );
+  expect({ short, joined, below, turned }).toEqual({
+    short:
+      "Precise · 0° · Click replaces 2 plates · track joins at 0 of 2 ends · its track stops 1 stud short of the end of the Train Track 9V Straight it faces",
+    joined: "Precise · 0° · Click replaces 1 plate · track joins at 1 of 2 ends",
+    below:
+      "Precise · 0° · Overlaps 3811 Baseplate 32 × 32, Green at stud 80, 80 · track joins at 0 of 2 ends · the end of the Train Track 9V Straight there is 1 plate higher",
+    turned:
+      "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
+  });
+}, 240_000);
 
 it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
   const { editor, backend, frame } = await startMilsEditor();
@@ -20150,6 +20302,71 @@ it("my own track module chained from a laid 9V end on a row of table plates, a s
       `${module} 1600,${CHAIN_ROW_Z} y0`,
       `${module} 2240,${CHAIN_ROW_Z} y0`,
     ].toSorted(),
+  });
+}, 120_000);
+
+const SIZED_SETS = ["10017-1", "10014-1", "10133-1", "10264-1", "10185-1"] as const;
+
+it("sizes official trains, which rest on nothing, by what they reach, and modulars by the stud field they stand on, the same before and after they load", async () => {
+  const { editor, catalog } = await startEditor([...SIZED_SETS]);
+  const listed = () =>
+    Object.fromEntries(
+      SIZED_SETS.map((set) => {
+        const view = editor.snapshot().catalog.find((item) => item.id === `omr:${set}`);
+        return [set, view ? sizeText(view.size) : null];
+      }),
+    );
+  const unloaded = listed();
+  for (const set of SIZED_SETS) await loadCatalogItem(catalog, `omr:${set}`);
+  const loaded = listed();
+
+  const read = {
+    "10017-1": "27.4 × 8.1 studs",
+    "10014-1": "19.5 × 7.6 studs",
+    "10133-1": "35.3 × 16.8 studs",
+    "10264-1": "32 × 32 studs · reaches 48.2 × 33",
+    "10185-1": "32 × 32 studs · reaches 32 × 33.5",
+  };
+  expect({ unloaded, loaded }).toEqual({ unloaded: read, loaded: read });
+}, 240_000);
+
+it("sizes my MILS straight by the stud field it stands on and what its pins reach, my brick by its studs and my own wagons, which rest on nothing, by what they reach, the same in the library, the held ghost and the selection", async () => {
+  const { editor, backend, frame } = await startMilsEditor();
+  const straight = await milsModule(editor, MY_MILS_STRAIGHT);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+  const listed = (item: string) => {
+    const view = editor.snapshot().catalog.find((entry) => entry.id === item);
+    return view ? [sizeText(view.size), sizeText(view.size, "compact")] : null;
+  };
+  const sizes = { straight: listed(straight), brick: listed(brick), wagons: listed(wagons) };
+  const place = placer(editor, backend);
+  editor.chooseItem(straight);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  const ghost = editor.snapshot().labels.find((label) => label.kind === "ghost")?.text ?? null;
+  await place(straight, 0, 0);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 0, 0);
+  const selected = editor.snapshot().selection;
+
+  expect({
+    sizes,
+    ghost,
+    selected: selected ? sizeText(selected.size) : null,
+  }).toEqual({
+    sizes: {
+      straight: ["32 × 32 studs · reaches 33.5 × 32", "32×32"],
+      brick: ["4 × 2 studs", "4×2"],
+      wagons: ["63.5 × 6 studs", "63.5×6"],
+    },
+    ghost: "32 × 32 studs (25.6 × 25.6 cm) · reaches 33.5 × 32",
+    selected: "32 × 32 studs · reaches 33.5 × 32",
   });
 }, 120_000);
 
@@ -22123,9 +22340,9 @@ it("measures in studs and cm: a user's model reads its size held and selected, a
     escapedMidDrag,
     after: { mode: editor.snapshot().mode, rulers: editor.snapshot().rulers },
   }).toEqual({
-    whileHeld: ["ghost: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileHeld: ["ghost: 32 × 64 studs (25.6 × 51.2 cm)"],
     putDown: [],
-    whileSelected: ["selection: 32 × 64 studs · 25.6 × 51.2 cm"],
+    whileSelected: ["selection: 32 × 64 studs (25.6 × 51.2 cm)"],
     firstDraftDeletable: true,
     firstDraftDeleted: [],
     measured: ["ruler: 5 studs · 4 cm (3 × 4)", "ruler: 32 studs · 25.6 cm"],
@@ -23182,7 +23399,7 @@ it("assist moves a held set that would cut two studs into a placed set to a mate
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -23529,7 +23746,7 @@ async function setTwoStudsIntoSet(gate: IAssetFetcher = new BundleDirectoryFetch
   await place(PLAIN_MODULE, 320, 320);
   await place(PLAIN_MODULE, 960, 320);
   await place(SET, 320, 320);
-  const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+  const wide = studsReachedAcross(editor, SET);
   const twoStudsIn = 320 + wide * 20 - 2 * STUD_LDU;
   await chosen(editor, SET);
   backend.aim(twoStudsIn, 320);
@@ -23827,7 +24044,7 @@ it("commits the settled assist pose for a click made before the search settles, 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await placer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     const clock = sliced ? slowClock() : null;
@@ -26557,7 +26774,7 @@ it("decides a click queued while a set's tables load in the mode in effect when 
     );
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await settledPlacer(editor, backend)(PLAIN_MODULE, 320, 320);
-    const wide = editor.snapshot().catalog.find((item) => item.id === SET)?.studsWide ?? 0;
+    const wide = studsReachedAcross(editor, SET);
     const clearOfModule = 640 + Math.ceil(wide / 2) * 20;
     holding = true;
     editor.setPlacementMode(mode);
@@ -30811,6 +31028,11 @@ const BLUEPRINT_RUN_STRAIGHTS = 10;
 const SIDING_BESIDE_FILE_LDU = 1440;
 const OPEN_GROUND: PlanPoint = [0, 4000];
 
+function studsReachedAcross(editor: IEditor, id: string): number {
+  const size = editor.snapshot().catalog.find((item) => item.id === id)?.size;
+  return size?.kind === "field" ? Math.round(size.reachLdu[0] / STUD) : 0;
+}
+
 function heldDetail(editor: IEditor, backend: AimedBackend, at: PlanPoint): string | null {
   backend.aim(...at);
   editor.pointerMove(0, 0);
@@ -30984,7 +31206,7 @@ it("says how big the held oval is in its holding line, one straight longer on ea
     sides: [0, 1, 2].map((step) => Number(first?.[1]) + step),
     longer: [0, straightStuds, 2 * straightStuds],
     across: [first?.[3], first?.[3], first?.[3]],
-    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs · `, "u")),
+    laid: expect.stringMatching(new RegExp(`^${sized[2]?.[2]} × ${first?.[3]} studs \\(`, "u")),
   });
 }, 120_000);
 
@@ -32965,6 +33187,7 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
 
 const WIDE_CURVES_LAID = 12;
 
+const NAMES_LISTED = 3;
 it("names a placement in a sheet's issue only where the issue names it, and only whole, so a curve on the sheet never rewrites part of a longer name off it: a user's own 9V file with twelve third-party wide curves laid from it, the first on the plan and the rest off it", async () => {
   const { editor, backend, container } = await startEditor(
     [],
@@ -33022,8 +33245,8 @@ it("names a placement in a sheet's issue only where the issue names it, and only
     (_, i) => `Fx Bricks Curve R56 #${i + 2}`,
   );
 
-  expect(/Error: 12 × FxTrackR56 .*? poses unverified/u.exec(problems)?.[0]).toBe(
-    `Error: 12 × FxTrackR56 Fx Bricks Curve R56 laid as 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, -1).join(", ")} and ${offThePlan.at(-1) ?? ""}, poses unverified`,
+  expect(/Error: (?:(?!Error: ).)*?joins can't be checked/u.exec(problems)?.[0]).toBe(
+    `Error: 2 · Fx Bricks Curve R56, ${offThePlan.slice(0, NAMES_LISTED - 1).join(", ")} and ${WIDE_CURVES_LAID - NAMES_LISTED} more: their connector poses haven't been verified, so their joins can't be checked`,
   );
 }, 180_000);
 

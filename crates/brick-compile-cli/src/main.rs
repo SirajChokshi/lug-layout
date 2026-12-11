@@ -187,6 +187,7 @@ fn cover_json(cover: &ModelCover) -> Value {
                 "instance": cells.part_cells.instance,
                 "boxes": cells.part_cells.boxes,
             },
+            "fieldStuds": cells.field_studs,
         })
     });
     json!({
@@ -242,6 +243,7 @@ fn cover_summary(cover: &ModelCover) -> Value {
     let cells = cover.cells.as_ref().map(|cells| {
         json!({
             "footprintCells": cells.footprint.len(),
+            "fieldStuds": cells.field_studs,
             "flatCells": cells.flat.len(),
             "restY": cells.bottom_y,
             "size": [cells.width, cells.depth],

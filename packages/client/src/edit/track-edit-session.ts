@@ -1,5 +1,7 @@
 import type { PartAsset, PartShapeAsset } from "@brr/catalog";
 import type { PoseStatus } from "@brr/schema/bundle";
+import type { Reason } from "@brr/schema/outcome";
+import { NO_FIT_MISS } from "./smart-run.ts";
 import {
   CANDIDATE_HELD,
   CANDIDATE_PLACEMENT,
@@ -50,9 +52,10 @@ import {
   WORLD_SESSION,
 } from "../tokens.ts";
 import type { IRailYard } from "../trains/rail-yard.ts";
-import { studsText } from "./size-labels.ts";
+import { NO_SIZE, studsText } from "./size-labels.ts";
 import type { NoFit } from "./smart-run.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
+import { trackPieceSize } from "./track-piece-size.ts";
 import type { DragTargetView, RailMismatch, SmartSkip } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { REASON } from "../outcomes/outcome-codes.ts";
@@ -161,6 +164,7 @@ export interface TrackView {
   readonly lastBlock: TrackBlock | null;
   readonly lastWithheld: JoinWithheld | null;
   readonly lastNoFit: NoFit | null;
+  readonly lastFitMiss: ReadonlyArray<Reason>;
   readonly lastUnsupported: TrackUnsupportedView | null;
   readonly lastOverhangs: number;
   readonly lastMismatched: ReadonlyArray<RailMismatch>;
@@ -238,6 +242,7 @@ type LayOrigin =
       readonly blocked: TrackBlock | null;
       readonly withheld: JoinWithheld | null;
       readonly noFit: NoFit | null;
+      readonly fitMiss: ReadonlyArray<Reason>;
     }
   | {
       readonly kind: "extension";
@@ -392,6 +397,7 @@ function curveRadiusStuds(curve: KitPart | null): number | null {
   const arc = curve?.piece.routes[0]?.segments.find((segment) => segment.kind === "arc");
   return arc?.kind === "arc" ? Math.round(arc.radiusLdu / STUD_LDU) : null;
 }
+
 export const TRACK_PIECE_PREFIX = "track-piece:";
 export const TRACK_BLUEPRINT_PREFIX = "track-blueprint:";
 export const TRACK_BLUEPRINT_GROUP = "track-blueprints";
@@ -667,6 +673,7 @@ export class TrackEditSession implements ITrackEditSession {
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastNoFit: NoFit | null = null;
+  private lastFitMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
   private laidPieces: ReadonlySet<number> = NO_LAID;
   private laidVersion = -1;
   private laidVerdicts = new WeakMap<Pose16, boolean>();
@@ -724,6 +731,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackBlock: TrackBlock | null = null;
   private trackWithheld: JoinWithheld | null = null;
   private trackNoFit: NoFit | null = null;
+  private trackFitMiss: ReadonlyArray<Reason> = NO_FIT_MISS;
   private trackSmart = false;
   private trackLastUnsupported: TrackUnsupportedView | null = null;
   private trackLastOverhangs = 0;
@@ -1271,7 +1279,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackWorld.setObstacles();
     track.setSmart(this.smartOn);
     track.beginDrag(hitX, hitZ, latticeX, latticeZ, {
-      canLift: (piece) => this.lockedOn(piece) === null && this.trainOn(piece) === null,
+      liftRefusal: (piece) => this.lockedOn(piece) ?? this.trainBlock(piece),
       thirdParty,
     });
     this.trackPress = { x: latticeX, z: latticeZ };
@@ -1279,6 +1287,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastNoFit = null;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -1350,6 +1359,7 @@ export class TrackEditSession implements ITrackEditSession {
             blocked: outcome.blocked,
             withheld: outcome.withheld,
             noFit: outcome.noFit,
+            fitMiss: outcome.fitMiss,
           },
         },
       };
@@ -1357,6 +1367,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = outcome.blocked;
     this.lastWithheld = outcome.withheld;
     this.lastNoFit = outcome.noFit;
+    this.lastFitMiss = outcome.fitMiss;
     this.lastSmartSkip = outcome.smartSkip;
     return { kind: "settled" };
   }
@@ -1373,6 +1384,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (!plan) return NOTHING;
     this.lastWithheld = null;
     this.lastNoFit = null;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -1473,6 +1485,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastBlock = null;
     this.lastWithheld = null;
     this.lastNoFit = null;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -1494,6 +1507,7 @@ export class TrackEditSession implements ITrackEditSession {
     const block = this.snapBlock(track, held, snap);
     this.lastWithheld = null;
     this.lastNoFit = null;
+    this.lastFitMiss = NO_FIT_MISS;
     this.lastUnsupported = null;
     this.lastPiers = 0;
     this.lastOverhangs = 0;
@@ -1659,6 +1673,7 @@ export class TrackEditSession implements ITrackEditSession {
         this.lastBlock = origin.blocked;
         this.lastWithheld = origin.withheld;
         this.lastNoFit = origin.noFit;
+        this.lastFitMiss = origin.fitMiss;
         this.lastSmartSkip = origin.smartSkip;
         return;
       case "extension":
@@ -2011,6 +2026,7 @@ export class TrackEditSession implements ITrackEditSession {
       parts: curve ? 2 : 1,
       studsWide: part ? Math.round((part.boundsMax[0] - part.boundsMin[0]) / STUD_LDU) : 0,
       studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
+      size: NO_SIZE,
       thumbnail: null,
       aliases: [],
       elements: [],
@@ -2044,6 +2060,7 @@ export class TrackEditSession implements ITrackEditSession {
         parts: 1,
         studsWide: part ? Math.round((part.boundsMax[0] - part.boundsMin[0]) / STUD_LDU) : 0,
         studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
+        size: trackPieceSize(kit),
         thumbnail: null,
         aliases: [],
         elements: [],
@@ -2084,6 +2101,9 @@ export class TrackEditSession implements ITrackEditSession {
         parts: arrangement?.pieces.length ?? 0,
         studsWide: extent ? Math.round(extent.wide / STUD_LDU) : 0,
         studsDeep: extent ? Math.round(extent.deep / STUD_LDU) : 0,
+        size: extent
+          ? { kind: "field", studs: null, reachLdu: [extent.wide, extent.deep] }
+          : NO_SIZE,
         thumbnail: null,
         aliases: BLUEPRINT_ALIASES[blueprint],
         elements: [],
@@ -2199,6 +2219,7 @@ export class TrackEditSession implements ITrackEditSession {
       this.lastBlock === this.trackBlock &&
       this.lastWithheld === this.trackWithheld &&
       this.lastNoFit === this.trackNoFit &&
+      this.lastFitMiss === this.trackFitMiss &&
       this.smartOn === this.trackSmart &&
       this.lastUnsupported === this.trackLastUnsupported &&
       this.lastOverhangs === this.trackLastOverhangs &&
@@ -2245,6 +2266,7 @@ export class TrackEditSession implements ITrackEditSession {
       lastBlock: this.lastBlock,
       lastWithheld: this.lastWithheld,
       lastNoFit: this.lastNoFit,
+      lastFitMiss: this.lastFitMiss,
       lastUnsupported: this.lastUnsupported,
       lastOverhangs: this.lastOverhangs,
       lastMismatched: this.lastMismatched,
@@ -2279,6 +2301,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackBlock = this.lastBlock;
     this.trackWithheld = this.lastWithheld;
     this.trackNoFit = this.lastNoFit;
+    this.trackFitMiss = this.lastFitMiss;
     this.trackSmart = this.smartOn;
     this.trackLastUnsupported = this.lastUnsupported;
     this.trackLastOverhangs = this.lastOverhangs;

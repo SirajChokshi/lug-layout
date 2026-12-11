@@ -147,7 +147,9 @@ import {
   type ClearedBlock,
   type GraphMembers,
   type TrackNetworkIndex,
+  type KernelEndMiss,
 } from "@brr/domain";
+import type { Reason } from "@brr/schema/outcome";
 import {
   CHUNK_LDU,
   HALF_TURN_16,
@@ -214,6 +216,7 @@ import {
   type DragTargetView,
   type DragRefusal,
   type JoinWithheld,
+  type LiftRefusalOf,
   type NamedPieceCount,
   type PieceCount,
   type RailMismatch,
@@ -273,6 +276,7 @@ import {
 import { LoopCloser, type LoopCloserSite, type LoopClosure } from "./loop-closer.ts";
 import { pieceRelativePose } from "./group-transform.ts";
 import {
+  NO_FIT_MISS,
   NO_REPLACEMENTS,
   SmartRun,
   levelThrough,
@@ -287,6 +291,9 @@ import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
+import { trackPieceSize } from "./track-piece-size.ts";
+import { trackPieceSubject } from "../outcomes/reason-subjects.ts";
+import type { ItemSize } from "./size-labels.ts";
 
 export type {
   ClosureState,
@@ -400,6 +407,27 @@ const HEADING_SIN = Float64Array.from({ length: ZETA16_ORDER }, (_, heading) =>
   Math.sin(heading * HEADING_RADIANS),
 );
 const GROUND_PLATES = 0;
+const SAME_SPOT = 0;
+const OFF_QUARTER = 1;
+const AHEAD = 2;
+
+interface MissedEnd {
+  readonly rank: number;
+  readonly reason: Reason;
+}
+
+const MISS_RANKS: Readonly<Record<KernelEndMiss["kind"], number>> = {
+  higher: SAME_SPOT,
+  lower: SAME_SPOT,
+  turned: OFF_QUARTER,
+  short: AHEAD,
+};
+const MISS_CODES = {
+  higher: TRACK_REASON.endHigher,
+  lower: TRACK_REASON.endLower,
+  turned: TRACK_REASON.endTurned,
+  short: TRACK_REASON.endShort,
+} as const satisfies Record<KernelEndMiss["kind"], string>;
 const HELD_LEVEL: LevelVerdict = { held: true };
 const RAMP_HIGH_END = 1;
 const RAMP_CONNECTORS = 2;
@@ -493,11 +521,11 @@ function midpoint(
 }
 
 export interface SmartDragOptions {
-  readonly canLift: (placement: number) => boolean;
+  readonly liftRefusal: LiftRefusalOf;
   readonly thirdParty: boolean;
 }
 
-const ANY_PIECE_LIFTS: SmartDragOptions = { canLift: () => true, thirdParty: false };
+const ANY_PIECE_LIFTS: SmartDragOptions = { liftRefusal: () => null, thirdParty: false };
 const SMART_SITE_PIECES = 5;
 
 interface ScoredInsertion {
@@ -890,6 +918,7 @@ export interface DragOutcome {
   readonly blocked: TrackBlock | null;
   readonly withheld: JoinWithheld | null;
   readonly noFit: NoFit | null;
+  readonly fitMiss: ReadonlyArray<Reason>;
 }
 
 const NOTHING_LAID: DragOutcome = {
@@ -902,6 +931,7 @@ const NOTHING_LAID: DragOutcome = {
   blocked: null,
   withheld: null,
   noFit: null,
+  fitMiss: NO_FIT_MISS,
 };
 
 export interface ExtensionPlan {
@@ -1087,6 +1117,7 @@ export interface LaidPieceView {
   readonly chunkKey: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly size: ItemSize;
 }
 
 const RAY_ORIGIN_X = 0;
@@ -2558,6 +2589,42 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
+  nearMiss(end: Pose16, yPlates: number): Reason | null {
+    const studs = this.endStuds();
+    const at = zeta16ToStuds(end.position);
+    let best: MissedEnd | null = null;
+    let bestApart = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < this.ends.length; index++) {
+      const open = this.ends[index];
+      if (!open) continue;
+      const apart = planeHypot((studs[2 * index] ?? 0) - at.x, (studs[2 * index + 1] ?? 0) - at.z);
+      if (apart * STUD_LDU > NEAR_MISS_RADIUS_LDU) continue;
+      const missed = this.missedEnd(end, yPlates, index, open);
+      if (!missed) continue;
+      if (
+        best === null ||
+        missed.rank < best.rank ||
+        (missed.rank === best.rank && apart < bestApart)
+      ) {
+        best = missed;
+        bestApart = apart;
+      }
+    }
+    return best?.reason ?? null;
+  }
+
+  private missedEnd(end: Pose16, yPlates: number, index: number, open: Pose16): MissedEnd | null {
+    const plates = this.endPlates[index] ?? GROUND_PLATES;
+    const missed = this.kernel().trackEndMiss(end, yPlates, open, plates);
+    if (missed === null) return null;
+    const owner = this.endOwners[index] ?? -1;
+    const subjects = [trackPieceSubject(owner, this.blockerPiece(owner)?.label ?? null)];
+    return {
+      rank: MISS_RANKS[missed.kind],
+      reason: { code: MISS_CODES[missed.kind], subjects, count: missed.count },
+    };
+  }
+
   meetsOpenEnd(end: Pose16, yPlates: number): boolean {
     return this.openEndsAt(endKeyOf(end, yPlates)).some((index) => {
       const open = this.ends[index];
@@ -2697,9 +2764,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       band.field,
       band.pending,
       this.smartOn && level ? this.smartRun(smart) : null,
-      level ? (field, blocker) => this.smartSkip(field, blocker, smart.canLift) : null,
+      level ? (field, blocker) => this.smartSkip(field, blocker, smart.liftRefusal) : null,
       (field) => this.clearedBlock(field),
+      this.smartOn && level ? this.laidLiftRefusal(smart.liftRefusal) : null,
     );
+  }
+
+  private laidLiftRefusal(liftRefusal: LiftRefusalOf): LiftRefusalOf {
+    const laid = this.layout.count;
+    return (placement) => (placement < laid ? liftRefusal(placement) : null);
   }
 
   private clearedBlock(field: DragField): ClearedBlock | null {
@@ -2748,12 +2821,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartSkip(
     field: DragField,
     blocker: number,
-    canLift: (placement: number) => boolean,
+    liftRefusal: LiftRefusalOf,
   ): SmartSkip | null {
     const placement = field.placementOf(blocker);
     if (placement === null) return null;
     if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
-    return !this.smartOn && canLift(placement) ? SMART_OFF : null;
+    return !this.smartOn && liftRefusal(placement) === null ? SMART_OFF : null;
   }
 
   private carrierSkip(placement: number): SmartSkip | null {
@@ -2768,21 +2841,25 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return skip;
   }
 
-  private smartRun({ canLift, thirdParty }: SmartDragOptions): SmartRun {
+  private smartRun({ liftRefusal, thirdParty }: SmartDragOptions): SmartRun {
     prepareTurnSequences(this.active.kit);
+    const straightStuds = Number(this.active.outlines.kit.straightStuds);
     return new SmartRun(
       this.active.router,
       this.active.outlines,
       {
+        partName: (catalogIndex) => this.pieceByIndex(catalogIndex).piece.title,
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         curved: (placement) => this.curved(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
+        fitMissed: (anchor, entry) =>
+          this.kernel().trackFitMiss(anchor, entry, straightStuds),
       },
       this.layout.count,
-      canLift,
+      (placement) => liftRefusal(placement) === null,
     );
   }
 
@@ -5056,17 +5133,24 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       withheld === null &&
       (closure === "impossible" || closure === "blocked" || closure === "limit")
     ) {
-      return { ...NOTHING_LAID, refusal: closure, blocked: route.blocked, noFit: route.noFit };
+      return {
+        ...NOTHING_LAID,
+        refusal: closure,
+        blocked: route.blocked,
+        noFit: route.noFit,
+        fitMiss: route.fitMiss,
+      };
     }
     const blocked = run?.blocked ?? route.blocked;
-    const { noFit } = route;
-    if (!run || run.moves.length === 0) return { ...NOTHING_LAID, blocked, withheld, noFit };
+    const { noFit, fitMiss } = route;
+    if (!run || run.moves.length === 0)
+      return { ...NOTHING_LAID, blocked, withheld, noFit, fitMiss };
     const { change, end } = this.runChange(run.start, run.moves, run.heights, run.replaces);
     const whole = run.moves.length === route.moves.length;
     const goal = withheld === null && whole ? route.goal : null;
     const mismatched =
       run.lifts.length > 0 ? this.railMismatches(run.moves, run.replaces) : NO_MISMATCHES;
-    return { change, goal, end, mismatched, refusal: null, blocked, withheld, noFit };
+    return { change, goal, end, mismatched, refusal: null, blocked, withheld, noFit, fitMiss };
   }
 
   previewSupport(): TrackPreviewSupport | null {
@@ -6442,6 +6526,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       chunkKey: this.chunkOfPlaced(placed),
       box: partBox(placed),
       lever: this.pieceSet.lever(this.layout.piece(placement)),
+      size: trackPieceSize(placed.part),
     };
   }
 
@@ -7167,8 +7252,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const issue = rows.add(TRACK_REVERSING, "", "");
       rows.x[issue] = graph.endXLdu[turning] ?? 0;
       rows.z[issue] = graph.endZLdu[turning] ?? 0;
+      const first = sections.placementStart[s] ?? 0;
       const last = sections.placementStart[s + 1] ?? 0;
-      for (let k = sections.placementStart[s] ?? 0; k < last; k++) {
+      rows.quantity[issue] = last - first;
+      for (let k = first; k < last; k++) {
         this.addEndOwner(rows, issue, sections.placements[k] ?? 0);
       }
     }

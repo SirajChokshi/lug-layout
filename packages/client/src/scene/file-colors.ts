@@ -1,4 +1,4 @@
-import { isTranslucentFileColor, UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
+import { isDirectColor, UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
 import type { FileColor, PlanGlyph } from "@brr/schema/bundle";
 import type { ColorTable } from "./viewer-scene.ts";
 
@@ -20,7 +20,7 @@ export function fileColorCodes(
 ): FileColorCodes {
   const codes = new Map<number, number>();
   for (const color of fileColors) {
-    if (!isTranslucentFileColor(color.drawnAs)) continue;
+    if (isDirectColor(color.drawnAs)) continue;
     codes.set(
       color.drawnAs,
       colors.defineColor({
@@ -28,6 +28,9 @@ export function fileColorCodes(
         srgb: srgbOf(color.value),
         alpha: color.alpha,
         edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
+        ...(color.finish === undefined ? {} : { finish: color.finish }),
+        ...(color.luminance === undefined ? {} : { luminance: color.luminance }),
+        ...(color.material === undefined ? {} : { material: color.material }),
       }),
     );
   }

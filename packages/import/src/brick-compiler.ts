@@ -421,6 +421,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
               cells.size[0] * cells.size[1],
               "the imported model",
             ),
+            fieldStuds: cells.fieldStuds,
           },
     vehicles: bakedVehicles(header, body),
     vehicleIssue: header.vehicleIssue ?? null,

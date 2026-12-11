@@ -3,6 +3,7 @@ import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import { latticeCentre, unionBox, type LatticePoint } from "./group-transform.ts";
 import type { PlacedModel } from "./placed-chunks.ts";
+import { turnedSize, type ItemSize } from "./size-labels.ts";
 import type { Lever } from "./track-pieces.ts";
 
 export interface ModelSelectionView {
@@ -25,6 +26,7 @@ export interface TrackSelectionView {
   readonly heading: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly size: ItemSize;
 }
 
 export interface TrainSelectionView {
@@ -83,6 +85,23 @@ export type SelectionItemView =
   | TrainSelectionView
   | VehicleSelectionView;
 
+function selectionSize(
+  picked: ReadonlyArray<SelectionMember>,
+  members: ReadonlyArray<SelectionItemView>,
+  box: WorldBox,
+  views: SelectionViews,
+): ItemSize {
+  const [only, second] = picked;
+  if (only?.kind === "model" && second === undefined) {
+    return turnedSize(views.modelSize(only.model), only.model.handle.rot);
+  }
+  const [view] = members;
+  if (view?.kind === "track" && members.length === 1 && view.size.kind !== "none") {
+    return view.size;
+  }
+  return { kind: "field", studs: null, reachLdu: [box.maxX - box.minX, box.maxZ - box.minZ] };
+}
+
 export interface SelectionTally {
   readonly models: number;
   readonly pieces: number;
@@ -118,6 +137,7 @@ export interface SelectionView extends SelectionGrouping {
   readonly movable: boolean;
   readonly pivotStuds: { readonly x: number; readonly z: number } | null;
   readonly labels: SelectionLabels | null;
+  readonly size: ItemSize;
 }
 
 export type SelectionMember =
@@ -134,6 +154,7 @@ export interface SelectionViews {
   train(train: ConsistHandle): TrainSelectionView | null;
   vehicle(train: ConsistHandle, member: number): VehicleSelectionView | null;
   grouping(members: ReadonlyArray<SelectionMember>): SelectionGrouping;
+  modelSize(model: PlacedModel): ItemSize;
   labels(
     members: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
@@ -391,6 +412,7 @@ export class Selection {
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
       labels: views.labels(this.picked, grouping),
+      size: selectionSize(this.picked, members, box, views),
     };
   }
 

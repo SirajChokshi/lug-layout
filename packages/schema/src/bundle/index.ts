@@ -250,6 +250,20 @@ export const LdrawHelpPose = v.pipe(
 );
 export type LdrawHelpPose = v.InferOutput<typeof LdrawHelpPose>;
 
+const trackPieceSizeEntries = {
+  straightStuds: v.nullable(Count),
+  turnSteps: v.nullable(Count),
+  radiusStuds: v.nullable(Count),
+};
+
+export const TrackPieceSize = v.pipe(
+  v.object(trackPieceSizeEntries),
+  v.description(
+    "a piece's size from its exact connector poses: the whole studs end to end of its first all-straight route, the sixteenths of a turn between its first two connectors, and its first arc's radius in studs; each null where the piece has none",
+  ),
+);
+export type TrackPieceSize = v.InferOutput<typeof TrackPieceSize>;
+
 export const TrackPiece = v.pipe(
   v.object({
     id: v.string(),
@@ -261,6 +275,7 @@ export const TrackPiece = v.pipe(
     status: PoseStatus,
     connectors: v.array(TrackConnector),
     routes: v.array(TrackRoute),
+    size: TrackPieceSize,
     partFrame: TrackPartFrame,
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
@@ -547,6 +562,13 @@ const ModelFilePartCells = v.pipe(
 );
 type ModelFilePartCells = v.InferOutput<typeof ModelFilePartCells>;
 
+const FieldStuds = v.pipe(
+  v.nullable(v.tuple([Count, Count])),
+  v.description(
+    "the studs wide and deep of the field the model stands on: the span of its lowest layer of upright studs when that layer gives its lattice, else the span of the cells that rest on the table; null when no cell rests, as for a train on its wheels",
+  ),
+);
+
 export const ModelFileCells = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -559,6 +581,7 @@ export const ModelFileCells = v.pipe(
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
     partCells: v.optional(ModelFilePartCells),
+    fieldStuds: v.optional(FieldStuds, null),
   }),
   v.check(
     ({ size, footprint, flat }) => [...footprint, ...flat].every((cell) => cell < cellCount(size)),
@@ -609,6 +632,7 @@ const BundleModelCover = v.object({
   cells: v.nullable(
     v.object({
       footprintCells: Count,
+      fieldStuds: v.optional(FieldStuds, null),
       flatCells: Count,
       restY: Finite,
       size: CellGridSize,
@@ -1303,7 +1327,7 @@ const ColorMaterial = v.variant("kind", [
   v.object({ kind: v.literal("speckle"), ...ColorGrains }),
   v.object({ kind: v.literal("fabric"), fabric: v.string() }),
 ]);
-type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
+export type ColorMaterial = v.InferOutput<typeof ColorMaterial>;
 
 export const BundleColor = v.object({
   code: Integer,
@@ -2198,6 +2222,12 @@ export type CompilerBlobs = v.InferOutput<typeof CompilerBlobs>;
 
 const HexRgb = v.pipe(v.string(), v.regex(/^#[0-9A-F]{6}$/u));
 
+const FileColorMaterial = v.variant("kind", [
+  v.strictObject({ kind: v.literal("glitter"), ...ColorGrains, vfraction: ColorFraction }),
+  v.strictObject({ kind: v.literal("speckle"), ...ColorGrains }),
+  v.strictObject({ kind: v.literal("fabric"), fabric: v.string() }),
+]);
+
 export const FileColor = v.pipe(
   v.strictObject({
     section: v.string(),
@@ -2208,9 +2238,13 @@ export const FileColor = v.pipe(
     edge: v.nullable(HexRgb),
     drawnAs: Count,
     instances: Count,
+    finish: v.optional(ColorFinish),
+    luminance: v.optional(ColorChannel),
+    material: v.optional(FileColorMaterial),
+    unreadMaterial: v.optional(v.string()),
   }),
   v.description(
-    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one is drawn as the direct colour of its VALUE. A translucent one is drawn under a code of the model's own in the translucent file colour range, never under its own code, which LDConfig may define as another colour; its VALUE, ALPHA and `edge` (the file's EDGE when it's given as #RRGGBB, else null) say how. That code means this colour only within this model",
+    "a `0 !COLOUR` definition the model file itself makes, in `section` (its FILE), with the part instances it colours and the code they're drawn under (`drawnAs`). An opaque one with none of CHROME, PEARLESCENT, RUBBER, MATTE_METALLIC, METAL, LUMINANCE or a read MATERIAL is drawn as the direct colour of its VALUE. Any other is drawn under a code of the model's own, never under its own code, which LDConfig may define as another colour: a translucent one in the translucent file colour range, an opaque one in the finished file colour range. Its VALUE, ALPHA, `edge` (the file's EDGE when it's given as #RRGGBB, else null), `finish`, `luminance` and `material` say how, read as LDConfig's own colours are. That code means this colour only within this model. `unreadMaterial` is the text after MATERIAL when it isn't a material LDraw defines (GLITTER or SPECKLE with a VALUE and FRACTION, GLITTER with a VFRACTION too, or FABRIC) with every value in range; the colour is then drawn without it",
   ),
 );
 export type FileColor = v.InferOutput<typeof FileColor>;
@@ -2350,7 +2384,12 @@ export const CompilerBaked = v.strictObject({
     coveredStuds: Count,
     keptOpenBelow: Count,
     cells: v.nullable(
-      v.strictObject({ origin: v.tuple([Finite, Finite]), size: CellGridSize, bottomY: Finite }),
+      v.strictObject({
+        origin: v.tuple([Finite, Finite]),
+        size: CellGridSize,
+        bottomY: Finite,
+        fieldStuds: FieldStuds,
+      }),
     ),
   }),
   vehicles: v.exactOptional(v.array(CompilerVehicle)),
@@ -2429,6 +2468,7 @@ const ImportedTrackPiece = v.strictObject({
       ),
     }),
   ),
+  size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;

@@ -369,6 +369,8 @@ export {
 } from "./plan/plan-facts.ts";
 export { type ReachContext } from "./plan/plan-reach.ts";
 export {
+  PLAN_TRACK_REASON,
+  PLAN_TRACK_REMEDY,
   TRACK_OPEN_END,
   TRACK_UNIDENTIFIED,
   TRACK_LAID_UNVERIFIED,
@@ -607,6 +609,9 @@ export {
   type KernelRoute,
   type KernelSegment,
   type KernelTrackPose,
+  type KernelZetaPose,
+  type KernelEndMiss,
+  type KernelFitMiss,
   type KernelTrainSection,
   CANDIDATE_GAP,
   CANDIDATE_HEADING,

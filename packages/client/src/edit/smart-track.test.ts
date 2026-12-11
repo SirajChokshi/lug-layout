@@ -13,6 +13,7 @@ import {
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
+  type LayoutKernel,
 } from "@brr/domain";
 import {
   STUD_LDU,
@@ -25,6 +26,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
+import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -65,7 +67,9 @@ import {
 } from "./track-drawing.ts";
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
-import { SUBJECT } from "../outcomes/outcome-codes.ts";
+import { trainSubject } from "../outcomes/reason-subjects.ts";
+import { PART_SUBJECT } from "@brr/schema/outcome";
+import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
@@ -172,20 +176,25 @@ function drawingWith(
   colors: ColorTable,
   smart: boolean,
   closures?: () => ResumableClearClosure,
+  kernel: () => LayoutKernel = onKernel,
 ): TrackDrawing {
   const made = new TrackDrawing(
     { ...bundle, ...railHeads },
     bundle.parts,
     colors,
-    onKernel,
+    kernel,
     closures,
   );
   made.setSmart(smart);
   return made;
 }
 
-function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures);
+function drawing(
+  smart: boolean,
+  closures?: () => ResumableClearClosure,
+  kernel?: () => LayoutKernel,
+): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart, closures, kernel);
 }
 
 function layLine(
@@ -688,7 +697,7 @@ it(
 );
 
 it(
-  "from an open end no exact run reaches a crossing three studs out of line, so the run stops short before the laid track, lifts nothing and says no part fits",
+  "from an open end no exact run reaches a crossing out of line, so the run stops short before the laid track, lifts nothing, and says no part fits with how far the nearest crossing is from the run's line and from whole straights",
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
@@ -705,12 +714,23 @@ it(
     expect(across.outcome.change.lift).toEqual([]);
     expect(across.laid.filter(isCrossing)).toEqual([]);
     expect(across.outcome.noFit).toBe("no-exact");
+    const crossing = { kind: PART_SUBJECT, id: "ldraw:32087", name: "Train Track 9V Crossing" };
+    const missed = [
+      { code: TRACK_REASON.fitLeft, subjects: [crossing], count: 5 },
+      { code: TRACK_REASON.fitNearer, subjects: [crossing], count: 8 },
+    ];
+    expect({ view: across.view?.fitMiss, outcome: across.outcome.fitMiss }).toEqual({
+      view: missed,
+      outcome: missed,
+    });
   },
   TIMEOUT_MS,
 );
 
+const loco = trainSubject("10133-1 Burlington Northern");
+
 it(
-  "never lifts a laid piece it may not, so the run stops short as with smart track off",
+  "never lifts a laid piece it may not, so the run stops short as with smart track off and says what holds the piece",
   async () => {
     const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
@@ -726,7 +746,7 @@ it(
       first[0] * STUD_LDU,
       first[1] * STUD_LDU,
       {
-        canLift: () => false,
+        liftRefusal: () => ({ code: TRACK_REASON.trainOnPiece, subjects: [loco] }),
         thirdParty: false,
       },
     );
@@ -737,7 +757,10 @@ it(
     expect(view).toMatchObject({
       noFit: null,
       replaces: 0,
-      blocked: { code: TRACK_REASON.crossesPiece },
+      blocked: {
+        code: TRACK_REASON.trainOnPiece,
+        subjects: [loco, { kind: SUBJECT.trackPiece, name: "Train Track 9V Straight" }],
+      },
     });
     expect(outcome.change.lift).toEqual([]);
   },
@@ -800,7 +823,10 @@ it(
         ],
       },
     ];
-    const locked: SmartDragOptions = { canLift: () => false, thirdParty: false };
+    const locked: SmartDragOptions = {
+      liftRefusal: () => ({ code: REASON.trackLocked, subjects: [] }),
+      thirdParty: false,
+    };
     const observed = [];
     for (const track of tracks) {
       for (const [kind, points] of [

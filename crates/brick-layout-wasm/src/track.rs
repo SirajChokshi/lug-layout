@@ -1,10 +1,19 @@
+use brick_math::zeta16::Zeta16;
 use lug_engine::track::{
-    Algebraic, ClearClosure, Clearance, ClosureEnds, Frame, KitFrames, Outcome, Step, HEADINGS,
+    end_miss, fit_miss, Algebraic, ClearClosure, Clearance, ClosureEnds, EndAt, EndMiss, Frame,
+    KitFrames, Outcome, Step, HEADINGS,
 };
 
 use crate::state::State;
 use crate::STATE;
 
+pub const END_MISS_NONE: i32 = 0;
+pub const END_MISS_HIGHER: i32 = 1;
+pub const END_MISS_LOWER: i32 = 2;
+pub const END_MISS_TURNED: i32 = 3;
+pub const END_MISS_SHORT: i32 = 4;
+pub const FIT_MISS_NONE: i32 = 0;
+pub const FIT_MISS_FOUND: i32 = 1;
 pub const CLOSURE_EXACT: i32 = 0;
 pub const CLOSURE_BLOCKED: i32 = 1;
 pub const CLOSURE_LIMIT: i32 = 2;
@@ -20,6 +29,7 @@ pub const FRAME_NOT_IN_KIT: i32 = -46;
 pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
+const EXACT_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
@@ -71,6 +81,17 @@ fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
 
 fn get<T>(slots: &[Option<T>], handle: u32) -> Option<&T> {
     slots.get(handle as usize).and_then(Option::as_ref)
+}
+
+fn exact_zeta(floats: &[f64]) -> Option<Zeta16> {
+    let mut exact = [0; COEFFICIENTS];
+    for (slot, &value) in exact.iter_mut().zip(floats.get(..COEFFICIENTS)?) {
+        if value.fract() != 0.0 || value.abs() > EXACT_FLOAT_LIMIT {
+            return None;
+        }
+        *slot = value as i64;
+    }
+    Some(exact)
 }
 
 fn coefficients(floats: &[f64]) -> Option<[f64; COEFFICIENTS]> {
@@ -167,6 +188,61 @@ pub struct Begin {
 }
 
 impl State {
+    pub fn track_end_miss(&mut self, held: [i32; 2], open: [i32; 2]) -> i32 {
+        let (Some(held_at), Some(open_at)) = (
+            self.floats.get(..COEFFICIENTS).and_then(exact_zeta),
+            self.floats.get(COEFFICIENTS..).and_then(exact_zeta),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let at = |position, [heading, plates]: [i32; 2]| EndAt {
+            position,
+            heading: i64::from(heading),
+            plates: i64::from(plates),
+        };
+        let (code, count) = match end_miss(&at(held_at, held), &at(open_at, open)) {
+            None => return END_MISS_NONE,
+            Some(EndMiss::Higher(plates)) => (END_MISS_HIGHER, plates),
+            Some(EndMiss::Lower(plates)) => (END_MISS_LOWER, plates),
+            Some(EndMiss::Turned(sixteenths)) => (END_MISS_TURNED, sixteenths),
+            Some(EndMiss::Short(studs)) => (END_MISS_SHORT, studs),
+        };
+        let Ok(count) = u32::try_from(count) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out.push(count);
+        code
+    }
+
+    pub fn track_fit_miss(
+        &mut self,
+        anchor_heading: i32,
+        entry_heading: i32,
+        straight: i32,
+    ) -> i32 {
+        let (Some(anchor), Some(entry)) = (
+            self.floats.get(..COEFFICIENTS).and_then(exact_zeta),
+            self.floats.get(COEFFICIENTS..).and_then(exact_zeta),
+        ) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(miss) = fit_miss(
+            (&anchor, i64::from(anchor_heading)),
+            (&entry, i64::from(entry_heading)),
+            i64::from(straight),
+        ) else {
+            return FIT_MISS_NONE;
+        };
+        let (Ok(aside), Ok(along)) = (i32::try_from(miss.aside), u32::try_from(miss.along)) else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        self.out
+            .extend([aside.cast_unsigned(), along, u32::from(miss.nearer)]);
+        FIT_MISS_FOUND
+    }
+
     pub fn clearance_new(&mut self) -> i32 {
         slot(&mut self.tracks.clearances, Clearance::default())
     }
@@ -404,6 +480,31 @@ pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 
 #[no_mangle]
 pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_end_miss(
+    held_heading: i32,
+    held_plates: i32,
+    open_heading: i32,
+    open_plates: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_end_miss([held_heading, held_plates], [open_heading, open_plates])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_fit_miss(
+    anchor_heading: i32,
+    entry_heading: i32,
+    straight_studs: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_fit_miss(anchor_heading, entry_heading, straight_studs)
+    })
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]

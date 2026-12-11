@@ -142,6 +142,7 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           label,
         )
       : null,
+    fieldStuds: cells.fieldStuds,
   };
 }
 

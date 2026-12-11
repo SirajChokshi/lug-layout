@@ -102,6 +102,14 @@ export class HeadlessBackend implements ISceneBackend {
     const colors = this.drawnColors();
     return { finish: colors.finish[index] ?? 0, luminance: colors.luminance[index] ?? 0 };
   }
+  drawnGrain(index: number): { readonly srgb: number; readonly fraction: number } {
+    const colors = this.drawnColors();
+    const channel = (offset: number) => colors.grainSrgb[index * 3 + offset] ?? 0;
+    return {
+      srgb: (channel(0) << 16) | (channel(1) << 8) | channel(2),
+      fraction: colors.grainFraction[index] ?? 0,
+    };
+  }
   addParts(parts: ReadonlyArray<PartAsset>): void {
     this.partIds.push(...parts.map((part) => part.id));
     this.detailedMeshes.push(...parts.map((part) => part.mesh));

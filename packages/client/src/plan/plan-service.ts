@@ -75,6 +75,7 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
   planIdAt,
@@ -460,6 +461,20 @@ function sameRegionIds(a: ReadonlyArray<PlanRegion>, b: ReadonlyArray<PlanRegion
   return true;
 }
 
+const worded = new WeakMap<ReadonlyArray<PlanIssue>, ReadonlyArray<PlanIssue>>();
+
+function wordedIssues(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<PlanIssue> {
+  const known = worded.get(issues);
+  if (known !== undefined) return known;
+  const words = issues.some((issue) => issue.reason !== undefined)
+    ? issues.map((issue) =>
+        issue.reason === undefined ? issue : { ...issue, message: reasonLine(issue.reason) },
+      )
+    : issues;
+  worded.set(issues, words);
+  return words;
+}
+
 @injectable()
 export class PlanService implements IPlanService {
   private readonly listeners = new Set<() => void>();
@@ -627,7 +642,7 @@ export class PlanService implements IPlanService {
 
   issues(planId: string): ReadonlyArray<PlanIssue> {
     const index = this.indexOf(planId);
-    if (!this.evaluation.unchecked()) return this.evaluation.issues(index);
+    if (!this.evaluation.unchecked()) return wordedIssues(this.evaluation.issues(index));
     const at = this.evaluation.issueVersion(index);
     const cached = this.uncheckedIssues.get(planId);
     if (cached && cached.at === at) return cached.issues;
@@ -684,7 +699,7 @@ export class PlanService implements IPlanService {
         tables: ctx.tables,
         obstacles: ctx.obstacles,
         inside,
-        issues: evaluation.issues(index),
+        issues: wordedIssues(evaluation.issues(index)),
         seams: evaluation.seamTally(index),
       };
     });
