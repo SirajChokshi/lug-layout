@@ -407,7 +407,7 @@ struct StudTopLift {
     boxes: Vec<[i32; 5]>,
     generation: u32,
     meets: FxHashSet<(i32, i32)>,
-    pairs: Vec<(i32, i32, i32)>,
+    pairs: FxHashSet<(i32, i32, i32)>,
 }
 
 impl StudTopLift {
@@ -489,7 +489,7 @@ impl StudTopLift {
                             if held_instance != NO_PART_INSTANCE
                                 && meets.contains(&(owner, held_instance))
                             {
-                                pairs.push((owner, held_instance, placed_instance));
+                                pairs.insert((owner, held_instance, placed_instance));
                             }
                         }
                     }
