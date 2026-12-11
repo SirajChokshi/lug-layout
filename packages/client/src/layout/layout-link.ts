@@ -69,7 +69,9 @@ export type LayoutWorkerFactory = () => RpcPort;
 const NO_BUDGET = -1;
 const WORLD_LANE_A = 0x3c6ef372;
 const WORLD_LANE_B = 0x5be0cd19;
-const WORLD_B_SPAN = 0x200000;
+const WIRE_LANE_B_SPAN = 0x800000;
+const SMALL_INT_MASK = 0x3fffffff;
+const NO_LANE = 0;
 const EPOCH_TAG = -3;
 const STATELESS = -1;
 const STATELESS_ASKS: ReadonlySet<number> = new Set([
@@ -88,7 +90,8 @@ const FRACTION_SCALE = 65_536;
 
 class AnswerSlot {
   op = 0;
-  generation = -1;
+  generation = STATELESS;
+  generationB = NO_LANE;
   hash = 0;
   key = new Float64Array(INITIAL_KEY_WORDS);
   keyCount = 0;
@@ -98,16 +101,32 @@ class AnswerSlot {
   error: unknown = null;
   used = 0;
 
-  holds(op: number, generation: number, hash: number, key: Float64Array, count: number): boolean {
-    if (this.op !== op || this.generation !== generation || this.hash !== hash) return false;
+  holds(
+    op: number,
+    generation: number,
+    generationB: number,
+    hash: number,
+    key: Float64Array,
+    count: number,
+  ): boolean {
+    if (this.op !== op || this.hash !== hash) return false;
+    if (this.generation !== generation || this.generationB !== generationB) return false;
     if (this.keyCount !== count) return false;
     for (let k = 0; k < count; k++) if (this.key[k] !== key[k]) return false;
     return true;
   }
 
-  ask(op: number, generation: number, hash: number, key: Float64Array, count: number): void {
+  ask(
+    op: number,
+    generation: number,
+    generationB: number,
+    hash: number,
+    key: Float64Array,
+    count: number,
+  ): void {
     this.op = op;
     this.generation = generation;
+    this.generationB = generationB;
     this.hash = hash;
     if (this.key.length < count) this.key = new Float64Array(Math.max(count, this.key.length * 2));
     this.key.set(key.subarray(0, count));
@@ -135,7 +154,7 @@ function hashOf(op: number, words: Float64Array, count: number): number {
     hash = Math.imul(hash ^ (value | 0), HASH_PRIME);
     hash = Math.imul(hash ^ ((value * FRACTION_SCALE) | 0), HASH_PRIME);
   }
-  return hash >>> 0;
+  return hash & SMALL_INT_MASK;
 }
 
 interface WalkAnswer {
@@ -163,6 +182,7 @@ export class LayoutLink {
   private connectorEpoch = 0;
   private readonly overflow = new Map<number, AnswerSlot[]>();
   private overflowGeneration = 0;
+  private overflowGenerationB = 0;
   private readonly requestWords = new LayoutWords();
   private readonly editWordsBuffer = new LayoutWords();
   private readonly answerCursor = new LayoutCursor();
@@ -221,7 +241,11 @@ export class LayoutLink {
   }
 
   get generation(): number {
-    return (this.worldA >>> 0) * WORLD_B_SPAN + ((this.worldB >>> 0) % WORLD_B_SPAN);
+    return this.worldA;
+  }
+
+  get generationB(): number {
+    return this.worldB;
   }
 
   changeWorld(words: Float64Array, count: number): void {
@@ -318,8 +342,8 @@ export class LayoutLink {
       case "answer":
         this.owedReplies--;
         this.learnShapes(reply.firstShape, reply.shapes);
-        if (reply.generation === this.generationOf(reply.op)) {
-          this.slotFor(reply.op, reply.generation, reply.args, reply.argCount).answerWith(
+        if (reply.generation === this.wireGenerationOf(reply.op)) {
+          this.slotFor(reply.op, reply.args, reply.argCount).answerWith(
             reply.answer,
             reply.answerCount,
             reply.error,
@@ -585,7 +609,17 @@ export class LayoutLink {
 
   private generationOf(op: number): number {
     if (STATELESS_ASKS.has(op)) return STATELESS;
-    return CONNECTOR_ASKS.has(op) ? this.connectorEpoch : this.generation;
+    return CONNECTOR_ASKS.has(op) ? this.connectorEpoch : this.worldA;
+  }
+
+  private generationBOf(op: number): number {
+    return STATELESS_ASKS.has(op) || CONNECTOR_ASKS.has(op) ? NO_LANE : this.worldB;
+  }
+
+  private wireGenerationOf(op: number): number {
+    const generation = this.generationOf(op);
+    if (generation === STATELESS) return STATELESS;
+    return generation * WIRE_LANE_B_SPAN + (this.generationBOf(op) % WIRE_LANE_B_SPAN);
   }
 
   private nextEpoch(): void {
@@ -637,15 +671,16 @@ export class LayoutLink {
     const endpoint = this.loaded();
     const words = this.requestWords;
     const generation = this.generationOf(op);
+    const generationB = this.generationBOf(op);
     const hash = hashOf(op, words.words, words.count);
-    let slot = this.find(op, generation, hash, words.words, words.count);
+    let slot = this.find(op, generation, generationB, hash, words.words, words.count);
     if (slot === null) {
       this.flushFacts(endpoint);
       if (this.owedReplies === 0) this.beginBatch();
-      slot = this.claim(op, generation, hash, words.words, words.count);
+      slot = this.claim(op, generation, generationB, hash, words.words, words.count);
       const request = this.askRequest;
       request.op = op;
-      request.generation = generation;
+      request.generation = this.wireGenerationOf(op);
       request.args = words.words;
       request.count = words.count;
       this.owedReplies++;
@@ -660,6 +695,7 @@ export class LayoutLink {
   private find(
     op: number,
     generation: number,
+    generationB: number,
     hash: number,
     key: Float64Array,
     count: number,
@@ -667,20 +703,20 @@ export class LayoutLink {
     const set = (hash % CACHE_SETS) * CACHE_WAYS;
     for (let way = 0; way < CACHE_WAYS; way++) {
       const slot = this.slots[set + way];
-      if (slot?.holds(op, generation, hash, key, count)) return slot;
+      if (slot?.holds(op, generation, generationB, hash, key, count)) return slot;
     }
     if (this.overflow.size === 0) return null;
     for (const slot of this.overflowed(hash)) {
-      if (slot.holds(op, generation, hash, key, count)) return slot;
+      if (slot.holds(op, generation, generationB, hash, key, count)) return slot;
     }
     return null;
   }
 
   private overflowed(hash: number): AnswerSlot[] {
-    const generation = this.generation;
-    if (this.overflowGeneration !== generation) {
+    if (this.overflowGeneration !== this.worldA || this.overflowGenerationB !== this.worldB) {
       this.overflow.clear();
-      this.overflowGeneration = generation;
+      this.overflowGeneration = this.worldA;
+      this.overflowGenerationB = this.worldB;
     }
     let slots = this.overflow.get(hash);
     if (!slots) {
@@ -693,6 +729,7 @@ export class LayoutLink {
   private evictable(slot: AnswerSlot): boolean {
     if (slot.used === 0) return true;
     if (slot.generation !== this.generationOf(slot.op)) return true;
+    if (slot.generationB !== this.generationBOf(slot.op)) return true;
     return slot.answered && slot.used <= this.batchStart;
   }
 
@@ -704,6 +741,7 @@ export class LayoutLink {
   private claim(
     op: number,
     generation: number,
+    generationB: number,
     hash: number,
     key: Float64Array,
     count: number,
@@ -719,15 +757,18 @@ export class LayoutLink {
       chosen = new AnswerSlot();
       this.overflowed(hash).push(chosen);
     }
-    chosen.ask(op, generation, hash, key, count);
+    chosen.ask(op, generation, generationB, hash, key, count);
     chosen.used = ++this.uses;
     return chosen;
   }
 
-  private slotFor(op: number, generation: number, key: Float64Array, count: number): AnswerSlot {
+  private slotFor(op: number, key: Float64Array, count: number): AnswerSlot {
+    const generation = this.generationOf(op);
+    const generationB = this.generationBOf(op);
     const hash = hashOf(op, key, count);
     return (
-      this.find(op, generation, hash, key, count) ?? this.claim(op, generation, hash, key, count)
+      this.find(op, generation, generationB, hash, key, count) ??
+      this.claim(op, generation, generationB, hash, key, count)
     );
   }
 

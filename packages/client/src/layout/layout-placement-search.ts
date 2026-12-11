@@ -146,6 +146,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   private aimWords = new Float64Array(AIM_WORDS);
   private aimCount = 0;
   private aimGeneration = -1;
+  private aimGenerationB = -1;
   private aimed = SETTLED_AT_ONCE;
   private readonly owners: number[] = [];
   private readonly asked: number[] = [];
@@ -294,8 +295,10 @@ export class LayoutPlacementSearch implements IPlacementSearch {
 
   private walkFor(words: LayoutWords): number {
     const generation = this.link.generation;
+    const generationB = this.link.generationB;
     const aim = this.aimWords;
     let same = this.aimed !== SETTLED_AT_ONCE && this.aimGeneration === generation;
+    same &&= this.aimGenerationB === generationB;
     same &&= aim.length >= words.count;
     for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
     if (same && this.aimCount === words.count) return this.aimed;
@@ -303,6 +306,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     this.aimWords.set(words.words.subarray(0, words.count));
     this.aimCount = words.count;
     this.aimGeneration = generation;
+    this.aimGenerationB = generationB;
     this.aimed = this.link.beginWalk();
     return this.aimed;
   }

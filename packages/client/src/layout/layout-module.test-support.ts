@@ -27,6 +27,7 @@ import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { Container } from "inversify";
 import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import {
+  ENGINE_MODULE_SOURCES,
   LAYOUT_DRIVE,
   LAYOUT_LINK,
   LAYOUT_MODULE,
@@ -121,7 +122,7 @@ export async function layoutConfig(): Promise<{
 }> {
   const loopback = loopbackLayout();
   return {
-    ...(await layoutConfig()),
+    engine: await layoutEngine(),
     startLayoutWorker: loopback.start,
     layoutDrive: loopback.drive,
   };
@@ -129,6 +130,7 @@ export async function layoutConfig(): Promise<{
 
 export async function installTestLayoutKernel(container: Container): Promise<void> {
   const loopback = loopbackLayout();
+  container.rebind(ENGINE_MODULE_SOURCES).toConstantValue(await layoutEngine());
   container.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
   container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
   const status = await container.get(LAYOUT_MODULE).install();
