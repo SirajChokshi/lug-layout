@@ -80,6 +80,7 @@ import {
   REST_FACES,
   SNAP_MATING,
   SNAP_SHAPES,
+  TRACK_NETWORK,
 } from "../tokens.ts";
 import { partBoxes, type PartBoxes } from "./part-boxes.ts";
 import { FrozenTechnic } from "./frozen-technic.ts";
@@ -176,6 +177,7 @@ function searchContainer(): Container {
   container.get(CONNECTION_SOLVER).useKernel(layoutKernel);
   container.get(REST_FACES).useKernel(layoutKernel);
   container.get(BODY_INDEX).useKernel(layoutKernel);
+  container.get(TRACK_NETWORK).useKernel(layoutKernel);
   return container;
 }
 

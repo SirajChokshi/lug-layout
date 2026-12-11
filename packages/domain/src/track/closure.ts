@@ -583,12 +583,6 @@ function settled<Result>(result: Result): {
   return { advance: () => result, drop: () => undefined };
 }
 
-export const SYNCHRONOUS_CLEAR_CLOSURE: ResumableClearClosure = {
-  prepare: () => true,
-  begin: (kit, start, goal, site, algebraic) =>
-    settled(clearClosure(kit, start, goal, site, algebraic)),
-};
-
 export function beginClosure(
   kit: DrawingKit,
   start: Pose16,

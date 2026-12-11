@@ -1,10 +1,9 @@
 use brick_layout::units::STUD_LDU;
 use brick_layout::{LatticePose, QuarterTurn};
-use brick_math::zeta16::{
-    compose_pose16, connector_pose, normalize_heading, Pose16, Zeta16, COEFFICIENTS, HALF_TURN,
-    ORDER, ZERO,
-};
+use brick_math::zeta16::{normalize_heading, Pose16, COEFFICIENTS, HALF_TURN, ORDER, ZERO};
 use rustc_hash::FxHashMap;
+
+pub use crate::wide::{Position, WidePose};
 
 pub const WORLD_FRAME: u32 = 0;
 pub const NO_INSTANCE: u32 = u32::MAX;
@@ -14,8 +13,8 @@ const HEADINGS: usize = ORDER as usize;
 const REAL_AXIS: usize = 0;
 const QUARTER_AXIS: usize = COEFFICIENTS / 2;
 const STEPS_PER_QUARTER_TURN: i64 = ORDER / 4;
-const STUD: i64 = STUD_LDU as i64;
-const NEAR_MISS_STUDS: i64 = 4;
+const STUD: i128 = STUD_LDU as i128;
+const NEAR_MISS_STUDS: i128 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Member {
@@ -25,7 +24,7 @@ pub struct Member {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EndPose {
-    pub pose: Pose16,
+    pub pose: WidePose,
     pub y_plates: i32,
     pub frame: u32,
 }
@@ -38,7 +37,7 @@ pub struct PieceEnd {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeldEnd {
-    pub pose: Pose16,
+    pub pose: WidePose,
     pub y_plates: i32,
     pub instance: u32,
 }
@@ -78,7 +77,7 @@ pub struct NetworkProbes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
-    position: Zeta16,
+    position: Position,
     heading: u8,
     y_plates: i32,
     frame: u32,
@@ -116,7 +115,7 @@ impl Key {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Point {
-    position: Zeta16,
+    position: Position,
     y_plates: i32,
     frame: u32,
 }
@@ -132,7 +131,7 @@ struct Holder {
 #[derive(Default)]
 pub struct HeldTrack {
     ends: Vec<HeldEnd>,
-    turned: [Vec<Pose16>; 4],
+    turned: [Vec<WidePose>; 4],
     crowded: Vec<bool>,
 }
 
@@ -147,9 +146,9 @@ impl HeldTrack {
         self.ends.clear();
         self.ends.extend_from_slice(ends);
         for (turn, turned) in QuarterTurn::ALL.into_iter().zip(self.turned.iter_mut()) {
-            let frame = Pose16::new(ZERO, heading_of_turn(turn));
+            let frame = WidePose::of(&Pose16::new(ZERO, heading_of_turn(turn)));
             turned.clear();
-            turned.extend(ends.iter().map(|end| compose_pose16(&frame, &end.pose)));
+            turned.extend(ends.iter().map(|end| frame.then(&end.pose)));
         }
         self.crowded.clear();
         self.crowded.extend(ends.iter().enumerate().map(|(e, end)| {
@@ -170,9 +169,8 @@ impl HeldTrack {
     fn placed(&self, end: usize, pose: LatticePose) -> Option<Key> {
         let frame = lattice_frame(pose)?;
         let held = self.ends[end];
-        let at = compose_pose16(&frame, &held.pose);
         Some(Key::of(&EndPose {
-            pose: at,
+            pose: WidePose::of(&frame).then(&held.pose),
             y_plates: held.y_plates + pose.y_plates,
             frame: WORLD_FRAME,
         }))
@@ -201,7 +199,9 @@ pub fn piece_end(
     frame: u32,
 ) -> EndPose {
     EndPose {
-        pose: connector_pose(&compose_pose16(owner_frame, piece), &end.pose),
+        pose: WidePose::of(owner_frame)
+            .then(&WidePose::of(piece))
+            .then(&WidePose::of(&end.pose)),
         y_plates: y_plates + end.rise_plates,
         frame,
     }
@@ -385,10 +385,10 @@ impl TrackNetwork {
         out: &mut Vec<LatticePose>,
         probes: &mut NetworkProbes,
     ) {
-        let reach = i64::from(window.cells) * STUD + NEAR_MISS_STUDS * STUD;
+        let reach = i128::from(window.cells) * STUD + NEAR_MISS_STUDS * STUD;
         let reach_squared = reach * reach;
-        let wx = i64::from(window.pose.x);
-        let wz = i64::from(window.pose.z);
+        let wx = i128::from(window.pose.x);
+        let wz = i128::from(window.pose.z);
         for t in 0..window.turns {
             let turn = window.pose.turn.then(QuarterTurn::ALL[usize::from(t % 4)]);
             let turned = &held.turned[usize::from(turn.index())];
@@ -408,7 +408,11 @@ impl TrackNetwork {
                     };
                     let dx = x * STUD - wx;
                     let dz = z * STUD - wz;
-                    if dx * dx + dz * dz > reach_squared || self.point_live(key, except) != 1 {
+                    if dx.abs() > reach
+                        || dz.abs() > reach
+                        || dx * dx + dz * dz > reach_squared
+                        || self.point_live(key, except) != 1
+                    {
                         continue;
                     }
                     let (Ok(x), Ok(z)) = (i32::try_from(x * STUD), i32::try_from(z * STUD)) else {
@@ -602,7 +606,7 @@ impl TrackNetwork {
     }
 }
 
-fn studs_between(to: &Zeta16, from: &Zeta16) -> Option<(i64, i64)> {
+fn studs_between(to: &Position, from: &Position) -> Option<(i128, i128)> {
     for k in 0..COEFFICIENTS {
         if k != REAL_AXIS && k != QUARTER_AXIS && to[k] != from[k] {
             return None;
@@ -617,7 +621,7 @@ fn studs_between(to: &Zeta16, from: &Zeta16) -> Option<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_math::zeta16::{attach_pose16, inverse_pose16, poses_join16};
+    use brick_math::zeta16::{attach_pose16, compose_pose16, inverse_pose16, poses_join16};
 
     const STRAIGHT: [PieceEnd; 2] = [
         PieceEnd {
@@ -659,9 +663,15 @@ mod tests {
             .collect()
     }
 
+    fn narrow(pose: &WidePose) -> Pose16 {
+        Pose16::new(
+            pose.position.map(|c| i64::try_from(c).unwrap()),
+            pose.heading,
+        )
+    }
+
     fn after(previous: &[EndPose], ends: &[PieceEnd]) -> Pose16 {
-        let target = previous[1].pose;
-        attach_pose16(&ends[0].pose, &target)
+        attach_pose16(&ends[0].pose, &narrow(&previous[1].pose))
     }
 
     fn held_from(ends: &[EndPose]) -> HeldTrack {
@@ -693,7 +703,10 @@ mod tests {
         network.open_ends(&mut open);
         let partner = network.partner(Member { owner: 1, piece: 0 }, 1);
 
-        assert!(poses_join16(&first[1].pose, &second[0].pose));
+        assert!(poses_join16(
+            &narrow(&first[1].pose),
+            &narrow(&second[0].pose)
+        ));
         assert_eq!(network.joins(), 1);
         assert_eq!(
             open,
@@ -1104,16 +1117,96 @@ mod tests {
         assert_eq!(frame, Pose16::new([2, 0, 0, 0, -3, 0, 0, 0], 12));
         assert_eq!(
             end.pose,
-            compose_pose16(&compose_pose16(&frame, &piece), &STRAIGHT[1].pose)
+            WidePose::of(&compose_pose16(
+                &compose_pose16(&frame, &piece),
+                &STRAIGHT[1].pose
+            ))
         );
         assert_eq!(
-            compose_pose16(&inverse_pose16(&frame), &end.pose),
+            compose_pose16(&inverse_pose16(&frame), &narrow(&end.pose)),
             compose_pose16(&piece, &STRAIGHT[1].pose)
         );
         assert_eq!(end.y_plates, 2);
         assert_eq!(
             lattice_frame(LatticePose::new(10, 0, 0, QuarterTurn::R0)),
             None
+        );
+    }
+
+    #[test]
+    fn straights_whose_ends_pass_64_bits_join_exactly_once_composed_from_frames_at_the_coefficient_limits(
+    ) {
+        let mut network = TrackNetwork::new();
+        let frame = Pose16::new([i64::MIN, 0, 0, 0, i64::MAX, 0, 0, 0], 0);
+        let first_at = Pose16::new([i64::MIN + 4, 0, 0, 0, 0, 0, 0, 0], 0);
+        let second_at = Pose16::new([i64::MIN + 20, 0, 0, 0, 0, 0, 0, 0], 0);
+        let ends = |placement: &Pose16| -> Vec<EndPose> {
+            STRAIGHT
+                .iter()
+                .map(|end| piece_end(&frame, placement, end, 0, WORLD_FRAME))
+                .collect()
+        };
+        let (first, second) = (ends(&first_at), ends(&second_at));
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &first)
+            .unwrap();
+        network
+            .insert(Member { owner: 1, piece: 1 }, 0, &second)
+            .unwrap();
+        let mut open = Vec::new();
+        network.open_ends(&mut open);
+
+        assert!(first
+            .iter()
+            .chain(&second)
+            .any(|end| i64::try_from(end.pose.position[REAL_AXIS]).is_err()));
+        assert_eq!(network.joins(), 1);
+        assert_eq!(
+            network.partner(Member { owner: 1, piece: 0 }, 1),
+            Some(EndRef {
+                member: Member { owner: 1, piece: 1 },
+                end: 0
+            })
+        );
+        assert_eq!(open.len(), 2);
+    }
+
+    #[test]
+    fn a_held_end_at_the_most_negative_coefficient_turns_through_every_quarter_and_joins_nothing_far_from_it(
+    ) {
+        let mut network = TrackNetwork::new();
+        network
+            .insert(
+                Member { owner: 1, piece: 0 },
+                0,
+                &laid(Pose16::IDENTITY, &STRAIGHT),
+            )
+            .unwrap();
+        let held = HeldTrack::new(&[HeldEnd {
+            pose: WidePose::of(&Pose16::new(
+                [i64::MIN, i64::MIN, 0, 0, i64::MIN, 0, 0, 0],
+                0,
+            )),
+            y_plates: 0,
+            instance: 0,
+        }]);
+        let mut out = Vec::new();
+        network.propose(
+            &held,
+            Window {
+                pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+                turns: 4,
+                cells: 64,
+            },
+            None,
+            &mut out,
+            &mut NetworkProbes::default(),
+        );
+
+        assert!(out.is_empty());
+        assert_eq!(
+            network.count(&held, LatticePose::new(0, 0, 0, QuarterTurn::R270), None),
+            0
         );
     }
 

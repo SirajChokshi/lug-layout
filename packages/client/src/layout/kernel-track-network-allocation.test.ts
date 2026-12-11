@@ -76,7 +76,6 @@ for (const [who, owner] of OWNER_CASES) {
       network.insert({ ...template });
     };
     const reinsertSame = (): void => {
-      network.accepts(same);
       network.remove(owner, PIECE);
       network.insert(same);
       network.withdrawOwner(owner);
@@ -93,21 +92,19 @@ for (const [who, owner] of OWNER_CASES) {
       warmWindows: WARM_WINDOWS,
       windows: MEASURED_WINDOWS,
     });
-    const accepted = network.accepts(same);
     network.withdrawOwner(owner);
-    const withdrawn = { members: network.memberCount, live: network.liveMembers().length };
+    const withdrawn = network.memberCount;
     network.insert(same);
-    const putBack = { members: network.memberCount, live: network.liveMembers().length };
+    const putBack = network.memberCount;
     const removed = network.removeOwner(owner);
 
     expect({
       constructed,
       windows,
-      accepted,
       withdrawn,
       putBack,
       removed,
-      left: { members: network.memberCount, live: network.liveMembers().length },
+      left: network.memberCount,
     }).toEqual({
       constructed: 0,
       windows: Array.from({ length: MEASURED_WINDOWS }, () => ({
@@ -115,11 +112,10 @@ for (const [who, owner] of OWNER_CASES) {
         old: 0,
         collections: 0,
       })),
-      accepted: true,
-      withdrawn: { members: 0, live: 0 },
-      putBack: { members: 1, live: 1 },
+      withdrawn: 0,
+      putBack: 1,
       removed: 1,
-      left: { members: 0, live: 0 },
+      left: 0,
     });
   }, 120_000);
 }
@@ -199,9 +195,8 @@ it("re-syncs laid track into the layout module's network from new member objects
     for (const members of syncs) service.syncLaid(members);
   });
 
-  expect({ constructed, members: service.memberCount, onKernel: service.onKernel }).toEqual({
+  expect({ constructed, members: service.memberCount }).toEqual({
     constructed: 0,
     members: LAID_PIECES,
-    onKernel: true,
   });
 });

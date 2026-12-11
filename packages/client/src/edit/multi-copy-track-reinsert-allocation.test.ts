@@ -113,7 +113,7 @@ it(
     if (held?.kind !== "move") throw new Error("my three spurs aren't held");
     const search = editor["search"];
     const finder = editor["trackEnds"];
-    const network = editor["trackNetwork"];
+    const network = editor["trackEnds"]["network"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const withdrawAndSettle = (): void => {
       search.withdrawn(withheld, nothing);

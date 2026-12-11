@@ -8,6 +8,9 @@ import { pieceArrangement } from "./track-arrangement.ts";
 import { straightThrough, trackInsertions, type TrackInsertion } from "./track-insertion.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { trackMove } from "./track-pose.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -56,7 +59,7 @@ function inserted(layout: TrackLayout, piece: number, insertion: TrackInsertion)
     after.place(layout.piece(p), layout.pose(p), layout.yPlates(p), layout.rise(p));
   }
   after.place(piece, insertion.placement, insertion.yPlates);
-  return TrackGraph.of(after);
+  return TrackGraph.of(after, kernel);
 }
 
 function joinsOfLast(graph: TrackGraph): number {
@@ -70,7 +73,7 @@ function joinsOfLast(graph: TrackGraph): number {
 
 it("drops a 9V switch into a run of straights, either way along it, in place of the two straights its route covers, keeping both outer joins", () => {
   const straights = run(RUN);
-  const before = TrackGraph.of(straights);
+  const before = TrackGraph.of(straights, kernel);
 
   for (let through = 0; through < RUN; through++) {
     const found = trackInsertions(before, straights, straights.count, through, single(SWITCH));
@@ -91,7 +94,7 @@ it("drops a 9V switch into a run of straights, either way along it, in place of 
 
 it("drops a crossing in place of one straight, joining both neighbours, and offers nothing for a straight held over a straight", () => {
   const straights = run(RUN);
-  const before = TrackGraph.of(straights);
+  const before = TrackGraph.of(straights, kernel);
   const middle = (RUN - 1) / 2;
 
   const crossings = trackInsertions(before, straights, straights.count, middle, single(CROSSING));
@@ -115,7 +118,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   ).turn;
   const circle = run(ZETA16_ORDER / curveTurn, CURVE);
   const straights = run(RUN);
-  const graph = TrackGraph.of(straights);
+  const graph = TrackGraph.of(straights, kernel);
   const ramped = run(LAID_BEFORE_THE_MODEL);
   const entry = specs[STRAIGHT]?.connectors[ENTRY];
   if (!entry) throw new Error("the straight has no entry connector");
@@ -127,9 +130,9 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
   );
   ramped.attach(STRAIGHT, ENTRY, { placement: ramp, connector: EXIT });
 
-  expect(trackInsertions(TrackGraph.of(circle), circle, circle.count, 0, single(SWITCH))).toEqual(
-    [],
-  );
+  expect(
+    trackInsertions(TrackGraph.of(circle, kernel), circle, circle.count, 0, single(SWITCH)),
+  ).toEqual([]);
   expect(trackInsertions(graph, straights, LAID_BEFORE_THE_MODEL, RUN - 1, single(SWITCH))).toEqual(
     [],
   );
@@ -143,7 +146,7 @@ it("lifts nothing across a circle of curves, a model's own track, or a ramp in t
     expect([...insertion.replaces].every((p) => p < LAID_BEFORE_THE_MODEL)).toBe(true);
   }
   for (const insertion of trackInsertions(
-    TrackGraph.of(ramped),
+    TrackGraph.of(ramped, kernel),
     ramped,
     ramped.count,
     LAID_BEFORE_THE_MODEL - 1,
@@ -173,7 +176,7 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
   last = laidOn(loop, last, CURVE, HALF_TURN_CURVES);
   last = laidOn(loop, last, STRAIGHT, LOOP_SIDE_STRAIGHTS);
   laidOn(loop, last, CURVE, HALF_TURN_CURVES);
-  const loopGraph = TrackGraph.of(loop);
+  const loopGraph = TrackGraph.of(loop, kernel);
   const measured = Array.from({ length: loop.count }, (_, p) => {
     const straight = straightThrough(loopGraph, loop, loop.count, p);
     return straight?.kind === "level" ? straight.studs : straight;
@@ -185,7 +188,7 @@ it("measures the straight stretch through a piece of hand-laid track: a closed l
     connector: EXIT,
   });
   laidOn(branched, points, STRAIGHT, 2);
-  const branchedGraph = TrackGraph.of(branched);
+  const branchedGraph = TrackGraph.of(branched, kernel);
 
   expect(loopGraph.openEnds.length).toBe(0);
   expect(measured.filter((studs) => studs === LOOP_SIDE_STRAIGHTS * STRAIGHT_STUDS)).toHaveLength(

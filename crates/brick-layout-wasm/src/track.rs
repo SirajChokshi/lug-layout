@@ -1,10 +1,11 @@
-use brick_math::zeta16::Zeta16;
-use brick_track::{
+use lug_engine::track::{
     end_miss, fit_miss, Algebraic, ClearClosure, Clearance, ClosureEnds, EndAt, EndMiss, Frame,
     KitFrames, Outcome, Step, HEADINGS,
 };
 
+use crate::network::{position_of, POSITION_WORDS};
 use crate::state::State;
+use crate::STATE;
 
 pub const END_MISS_NONE: i32 = 0;
 pub const END_MISS_HIGHER: i32 = 1;
@@ -28,7 +29,6 @@ pub const FRAME_NOT_IN_KIT: i32 = -46;
 pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
-const EXACT_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
@@ -80,17 +80,6 @@ fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
 
 fn get<T>(slots: &[Option<T>], handle: u32) -> Option<&T> {
     slots.get(handle as usize).and_then(Option::as_ref)
-}
-
-fn exact_zeta(floats: &[f64]) -> Option<Zeta16> {
-    let mut exact = [0; COEFFICIENTS];
-    for (slot, &value) in exact.iter_mut().zip(floats.get(..COEFFICIENTS)?) {
-        if value.fract() != 0.0 || value.abs() > EXACT_FLOAT_LIMIT {
-            return None;
-        }
-        *slot = value as i64;
-    }
-    Some(exact)
 }
 
 fn coefficients(floats: &[f64]) -> Option<[f64; COEFFICIENTS]> {
@@ -189,8 +178,8 @@ pub struct Begin {
 impl State {
     pub fn track_end_miss(&mut self, held: [i32; 2], open: [i32; 2]) -> i32 {
         let (Some(held_at), Some(open_at)) = (
-            self.floats.get(..COEFFICIENTS).and_then(exact_zeta),
-            self.floats.get(COEFFICIENTS..).and_then(exact_zeta),
+            self.words.get(..POSITION_WORDS).and_then(position_of),
+            self.words.get(POSITION_WORDS..).and_then(position_of),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -221,8 +210,8 @@ impl State {
         straight: i32,
     ) -> i32 {
         let (Some(anchor), Some(entry)) = (
-            self.floats.get(..COEFFICIENTS).and_then(exact_zeta),
-            self.floats.get(COEFFICIENTS..).and_then(exact_zeta),
+            self.words.get(..POSITION_WORDS).and_then(position_of),
+            self.words.get(POSITION_WORDS..).and_then(position_of),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -437,4 +426,115 @@ impl State {
             Step::Done(Outcome::Refused(_)) => CELL_OUT_OF_RANGE,
         }
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_new() -> i32 {
+    STATE.with_borrow_mut(State::clearance_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.clearance_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_count(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.clearance_count(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_truncate(handle: u32, count: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_truncate(handle, count))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_clearance_add(handle: u32, outlines: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.clearance_add(handle, outlines, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_kit_new(frames, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_end_miss(
+    held_heading: i32,
+    held_plates: i32,
+    open_heading: i32,
+    open_plates: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_end_miss([held_heading, held_plates], [open_heading, open_plates])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_fit_miss(
+    anchor_heading: i32,
+    entry_heading: i32,
+    straight_studs: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.track_fit_miss(anchor_heading, entry_heading, straight_studs)
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_begin(
+    kit: u32,
+    clearance: u32,
+    studless_tops: u32,
+    start_heading: u32,
+    final_heading: u32,
+    start_owner: i32,
+    goal_owner: i32,
+    words: usize,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.closure_begin(Begin {
+            kit,
+            clearance,
+            studless_tops,
+            start_heading,
+            final_heading,
+            start_owner,
+            goal_owner,
+            words,
+        })
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_advance(handle, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_closure_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.closure_drop(handle));
 }

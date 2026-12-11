@@ -7,6 +7,7 @@ import {
   WORLD_TRACK_RUN,
   type ModelTrackPiece,
   type NetworkMember,
+  type LayoutKernel,
   type SnapMating,
   type TrackEnd,
 } from "@brr/domain";
@@ -108,7 +109,7 @@ export function modelOf(random: Seeded): ModelConnectors {
   return ModelConnectors.fromParts([], NO_INSTANCES, mating, openEndsOf(random));
 }
 
-export function modelWithSomeDoubledEnds(random: Seeded): ModelConnectors {
+export function modelWithSomeDoubledEnds(random: Seeded, kernel: LayoutKernel): ModelConnectors {
   const inRun = random.below(4) === 0;
   const pieces: ModelTrackPiece[] = run(random, 1 + random.below(4)).map(
     ([partId, placement], instance) => ({
@@ -120,7 +121,13 @@ export function modelWithSomeDoubledEnds(random: Seeded): ModelConnectors {
   );
   const first = pieces[0];
   const repeated = first && random.below(5) === 0 ? [...pieces, first] : pieces;
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openTrackEnds(repeated), repeated);
+  return ModelConnectors.fromParts(
+    [],
+    NO_INSTANCES,
+    mating,
+    openTrackEnds(repeated, kernel),
+    repeated,
+  );
 }
 
 function openEndsOf(random: Seeded): TrackEnd[] {

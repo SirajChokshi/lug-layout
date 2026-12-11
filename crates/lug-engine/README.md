@@ -7,7 +7,7 @@ The lug-layout profile of the brick engine: the one list of plugins this app shi
 - **`layout_plugins()`** seals the layout module's `LayoutPlugin`s (`brick-layout`) from the profile. `brick-layout-wasm` registers nothing itself.
 - **Requirements.** `Profile::new` refuses a plugin whose required plugin isn't in the profile. `brick_plugin::Registry::seal` checks the same within each registry.
 
-Pins (`brick-pins`, behind the `pins` feature) is the first plugin. A plugin adds its descriptor to `profile()` and its extensions to the registry functions for the extension points it implements, both under its feature:
+Pins (`brick-pins`, behind the `pins` feature) is the first plugin. The layout module reaches app crates only through this one: `brick-layout-wasm`'s `roads`, `track` and `rolling` features turn on this crate's, which re-export `brick_roads`, `brick_track` and `brick_rolling` as `roads`, `track` and `rolling`, and `pnpm check:rust` builds the module with none of them. A plugin adds its descriptor to `profile()` and its extensions to the registry functions for the extension points it implements, both under its feature:
 
 ```rust
 use brick_plugin::{Described, Descriptor, PluginId};

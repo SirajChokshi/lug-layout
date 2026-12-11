@@ -7,6 +7,9 @@ import { TrackGraph } from "./track-graph.ts";
 import { TrackLayout } from "./track-layout.ts";
 import { TrackPaths } from "./track-paths.ts";
 import { trackMove } from "./track-pose.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -102,7 +105,7 @@ class Fixture {
   }
 
   graph(): TrackGraph {
-    return TrackGraph.of(this.layout);
+    return TrackGraph.of(this.layout, kernel);
   }
 }
 

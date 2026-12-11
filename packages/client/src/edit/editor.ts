@@ -4,7 +4,6 @@ import {
   type ILayoutKernelInstaller,
   type LayoutModuleStatus,
 } from "../layout/layout-kernel-installer.ts";
-import type { ITrackNetwork } from "../layout/track-network.ts";
 import {
   LINK_PROGRESS,
   PART_BUNDLE_LOADER,
@@ -271,7 +270,6 @@ import {
   EVENT_DETAILS,
   PLACEABLE_CATALOG,
   LAYOUT_KERNEL_INSTALLER,
-  TRACK_NETWORK,
   TRACK_END_FINDER,
   PLACEMENT_SEARCH,
   RAIL_YARD,
@@ -4129,7 +4127,6 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(HOLE_PINS) private readonly holePins: IHolePins,
     @inject(LINK_PROGRESS) private readonly link: ILinkProgress,
     @inject(LAYOUT_KERNEL_INSTALLER) private readonly layoutKernel: ILayoutKernelInstaller,
-    @inject(TRACK_NETWORK) private readonly trackNetwork: ITrackNetwork,
     @inject(TRACK_END_FINDER) private readonly trackEnds: TrackEndFinder,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
@@ -4578,7 +4575,6 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ status: "error", error: layoutModuleError(layout), startNotice: "engine" });
       return false;
     }
-    this.trackNetwork.useKernel(kernel);
     this.kernelRoads.useKernel(kernel, this.placed.models());
     return true;
   }

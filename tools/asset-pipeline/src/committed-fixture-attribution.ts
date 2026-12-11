@@ -6,6 +6,7 @@ import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.
 import { renderHandEditedWorldsAttribution } from "./hand-edited-worlds-attribution.ts";
 import { renderPlacementCheckAttribution } from "./placement-check-attribution.ts";
 import { renderRoadParityAttribution } from "./road-parity-attribution.ts";
+import { renderTrackParityAttribution } from "./track-parity-attribution.ts";
 import type { ThirdPartyTrackFile } from "./third-party/third-party-sources.ts";
 
 export const MILS_FIXTURES = join("packages", "test-fixtures", "mils");
@@ -30,6 +31,7 @@ export async function renderCommittedFixtureAttribution(
     await renderExcuseCasesAttribution(repoRoot, connectivity),
     await renderRoadParityAttribution(repoRoot),
     await renderPlacementCheckAttribution(repoRoot),
+    await renderTrackParityAttribution(repoRoot),
     await renderBlueBrickAttribution(repoRoot),
   ];
 }

@@ -2,11 +2,13 @@ import type { PartShapeAsset } from "@brr/catalog";
 import {
   NEAR_MISS_RADIUS_LDU,
   NO_INSTANCE,
-  TrackNetwork,
+  NOT_JOINED,
   WORLD_NETWORK_FRAME,
   WORLD_TRACK_FRAME,
   WORLD_TRACK_RUN,
+  type LayoutKernel,
   type ModelTrackPiece,
+  type NetworkAmongEnd,
   type TrackEnd,
   type TrackFrame,
 } from "@brr/domain";
@@ -14,7 +16,6 @@ import {
   HALF_TURN_16,
   IDENTIFICATION_ACCEPTED_DEVIATION_LDU,
   PLATE_LDU,
-  POSE16_IDENTITY,
   STUD_LDU,
   UNROUNDED_TOLERANCE_LDU,
   ZETA16_COEFFICIENT_COUNT,
@@ -621,47 +622,36 @@ function runFrames(
   return { runs, contradicted };
 }
 
-export function openEndsAmong(ends: ReadonlyArray<TrackEnd>): ReadonlyArray<TrackEnd> {
-  const network = new TrackNetwork();
-  ends.forEach((end, k) => {
-    network.insert({
-      owner: 0,
-      piece: k,
-      instance: (end.instance ?? NO_INSTANCE) >>> 0,
-      frame: end.frame.id,
-      yPlates: end.yPlates,
-      ownerFrame: POSE16_IDENTITY,
-      placement: POSE16_IDENTITY,
-      ends: [{ pose: end.pose, risePlates: 0 }],
-    });
-  });
-  return network.openEnds().flatMap(({ piece }) => {
-    const end = ends[piece];
-    return end ? [end] : [];
-  });
+export function openEndsAmong(
+  ends: ReadonlyArray<TrackEnd>,
+  kernel: LayoutKernel,
+): ReadonlyArray<TrackEnd> {
+  const { partner } = kernel.networkAmong(
+    ends.map((end) => ({ pose: end.pose, yPlates: end.yPlates, frame: end.frame.id })),
+  );
+  return ends.filter((_, k) => partner[k] === NOT_JOINED);
 }
 
-export function openTrackEnds(pieces: ReadonlyArray<ModelTrackPiece>): ReadonlyArray<TrackEnd> {
-  const network = new TrackNetwork();
-  pieces.forEach((piece, k) => {
-    network.insert({
-      owner: 0,
-      piece: k,
-      instance: piece.instance >>> 0,
-      frame: piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1,
-      yPlates: piece.yPlates,
-      ownerFrame: POSE16_IDENTITY,
-      placement: POSE16_IDENTITY,
-      ends: piece.ends.map((pose) => ({ pose, risePlates: 0 })),
-    });
-  });
-  const open: TrackEnd[] = [];
-  for (const { piece, end } of network.openEnds()) {
-    const held = pieces[piece];
-    const pose = held?.ends[end];
-    if (!held || !pose || held.run !== WORLD_TRACK_RUN) continue;
-    open.push({ pose, yPlates: held.yPlates, instance: held.instance, frame: WORLD_TRACK_FRAME });
+export function openTrackEnds(
+  pieces: ReadonlyArray<ModelTrackPiece>,
+  kernel: LayoutKernel,
+): ReadonlyArray<TrackEnd> {
+  const among: NetworkAmongEnd[] = [];
+  const held: ModelTrackPiece[] = [];
+  for (const piece of pieces) {
+    const frame = piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1;
+    for (const pose of piece.ends) {
+      among.push({ pose, yPlates: piece.yPlates, frame });
+      held.push(piece);
+    }
   }
+  const { partner } = kernel.networkAmong(among);
+  const open: TrackEnd[] = [];
+  among.forEach(({ pose }, k) => {
+    const piece = held[k];
+    if (!piece || partner[k] !== NOT_JOINED || piece.run !== WORLD_TRACK_RUN) return;
+    open.push({ pose, yPlates: piece.yPlates, instance: piece.instance, frame: WORLD_TRACK_FRAME });
+  });
   return open;
 }
 
@@ -755,6 +745,7 @@ export function withPlacedTrackParts(
 }
 
 export function modelTrackEnds(
+  kernel: LayoutKernel,
   instances: TrackInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   catalog: TrackCatalog,
@@ -822,7 +813,7 @@ export function modelTrackEnds(
       });
     });
   });
-  const openEnds = openTrackEnds(modelPieces);
+  const openEnds = openTrackEnds(modelPieces, kernel);
   const trackRuns = runs.map((run): TrackRun => ({
     originStuds: run.originStuds,
     pieces: run.members.map((i, k) => ({
