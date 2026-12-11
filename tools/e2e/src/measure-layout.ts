@@ -171,6 +171,23 @@ function longTasksOn(
   return outermost;
 }
 
+interface MainThreadLoad {
+  readonly busyMs: number;
+  readonly longTasks: number;
+}
+
+function mainThreadLoad(events: ReadonlyArray<TraceEvent>): MainThreadLoad {
+  const renderer = rendererMain(events);
+  const tasks = events
+    .filter(
+      (event) => TASK_EVENTS.has(event.name) && isComplete(event) && onThread(event, renderer),
+    )
+    .map((event): readonly [number, number] => [event.ts, event.ts + (event.dur ?? 0)])
+    .toSorted((a, b) => a[0] - b[0]);
+  const busy = unionWithin(tasks, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY);
+  return { busyMs: busy / US_PER_MS, longTasks: longTasksOn(events, renderer).length };
+}
+
 function dispatchMs(events: ReadonlyArray<TraceEvent>, type: string): Distribution {
   const renderer = rendererMain(events);
   return distribution(
@@ -191,7 +208,6 @@ const VIEWPORT = { width: 1600, height: 900 } as const;
 const READY_TIMEOUT_MS = 3_600_000;
 const EDIT_TIMEOUT_MS = 120_000;
 const POLL_MS = 500;
-const EDIT_POLL_MS = 20;
 const GC_PASSES = 3;
 const MB = 1e6;
 const WORLD_INPUT = 'input[aria-label="Import a .brr.zip world"]';
@@ -233,6 +249,7 @@ const MAX_EDIT_ZOOM_STEPS = 60;
 const EDIT_LDU_PER_PX = 4;
 const MAP_SAMPLE_PX = 160;
 const AIM_ATTEMPTS = 6;
+const HOVER_SETTLE_MS = 1_000;
 const DRAG_STEPS = 10;
 const FRAME_TIME = /median ([\d.]+) ms, p95 ([\d.]+) ms over (\d+) frames/u;
 const LATENCY_TEXT = /^([\d.]+) ms \((.+)\)$/u;
@@ -309,7 +326,7 @@ interface PlanMeasurement extends Memory {
   readonly screenshot: string;
 }
 
-interface EditSample {
+interface EditSample extends MainThreadLoad {
   readonly totalMs: number;
   readonly rebuildMs: number;
   readonly beforeGpuMs: number;
@@ -322,6 +339,8 @@ interface EditRow {
   readonly beforeGpuMs: Distribution;
   readonly rebuildMs: Distribution;
   readonly gpuWaitMs: Distribution;
+  readonly busyMs: Distribution;
+  readonly longTasks: number;
 }
 
 interface EditMeasurement {
@@ -333,6 +352,7 @@ interface EditMeasurement {
 
 interface HoverMeasurement {
   readonly pointerMoveMs: Distribution;
+  readonly busyMsPerMove: number;
   readonly frames: FrameTimes;
 }
 
@@ -535,6 +555,10 @@ async function traced(
   await browser.startTracing(page, { categories: TRACE_CATEGORIES });
   await gesture();
   await page.waitForTimeout(GESTURE_TAIL_MS);
+  return stopTrace(browser);
+}
+
+async function stopTrace(browser: Browser): Promise<ReadonlyArray<TraceEvent>> {
   const buffer = await browser.stopTracing();
   const parsed: unknown = JSON.parse(buffer.toString("utf8"));
   if (Array.isArray(parsed)) return parsed as TraceEvent[];
@@ -688,8 +712,16 @@ class ScreenMap {
 }
 
 async function hoverAt(page: Page, sx: number, sy: number): Promise<Point | null> {
+  const before = await editorAttribute(page, "data-hover");
   await page.mouse.move(sx, sy);
   await nextFrames(page);
+  await page
+    .waitForFunction(
+      (was) => document.querySelector(".editor")?.getAttribute("data-hover") !== was,
+      before,
+      { polling: "raf", timeout: HOVER_SETTLE_MS },
+    )
+    .catch(() => undefined);
   const value = await editorAttribute(page, "data-hover");
   if (!value) return null;
   const [x, z] = value.split(",").map(Number);
@@ -716,7 +748,7 @@ async function pick(page: Page, item: string): Promise<void> {
   );
 }
 
-function editSample(hud: HudReading, what: string): EditSample {
+function editSample(hud: HudReading, what: string, load: MainThreadLoad): EditSample {
   const total = LATENCY_TEXT.exec(hud["Last edit latency"] ?? "");
   const split = SPLIT_TEXT.exec(hud["Last edit split"] ?? "");
   if (!total || !split) throw new Error(`${what}'s latency doesn't read`);
@@ -726,35 +758,84 @@ function editSample(hud: HudReading, what: string): EditSample {
     rebuildMs: rebuild ?? 0,
     beforeGpuMs: (rebuild ?? 0) + (queue ?? 0) + (submit ?? 0),
     gpuWaitMs: gpuWait ?? 0,
+    ...load,
   };
+}
+
+type EditOutcome = "sample" | "refused";
+
+interface OutcomeWatch {
+  readonly samples: number;
+  readonly refused: number;
+  readonly timeoutMs: number;
+}
+
+function nextOutcome(page: Page, watch: OutcomeWatch): Promise<EditOutcome | null> {
+  return page.evaluate(
+    ({ samples, refused, timeoutMs }) =>
+      new Promise<EditOutcome | null>((done) => {
+        const editor = document.querySelector(".editor");
+        const read = (name: string): number => Number(editor?.getAttribute(name));
+        const outcome = (): EditOutcome | null => {
+          if (read("data-latency-samples") > samples) return "sample";
+          return read("data-refused") > refused ? "refused" : null;
+        };
+        const already = outcome();
+        if (already !== null || !editor) {
+          done(already);
+          return;
+        }
+        let timer = 0;
+        const observer = new MutationObserver(() => {
+          const found = outcome();
+          if (found === null) return;
+          observer.disconnect();
+          window.clearTimeout(timer);
+          done(found);
+        });
+        timer = window.setTimeout(() => {
+          observer.disconnect();
+          done(null);
+        }, timeoutMs);
+        observer.observe(editor, {
+          attributes: true,
+          attributeFilter: ["data-latency-samples", "data-refused"],
+        });
+      }),
+    watch,
+  );
 }
 
 class LatencyLog {
   readonly samples = new Map<string, EditSample[]>();
   readonly refused: string[] = [];
+  private readonly browser: Browser;
   private readonly page: Page;
 
-  constructor(page: Page) {
+  constructor(browser: Browser, page: Page) {
+    this.browser = browser;
     this.page = page;
   }
 
   async edit(what: string, act: () => Promise<void>): Promise<boolean> {
     const samples = Number(await editorAttribute(this.page, "data-latency-samples"));
     const refused = Number(await editorAttribute(this.page, "data-refused"));
+    await this.browser.startTracing(this.page, { categories: TRACE_CATEGORIES });
     await act();
-    const started = Date.now();
-    for (;;) {
-      if (Number(await editorAttribute(this.page, "data-latency-samples")) > samples) break;
-      if (Number(await editorAttribute(this.page, "data-refused")) > refused) {
-        this.refused.push(`${what}: ${(await readHud(this.page))["Last refusal"] ?? ""}`);
-        return false;
-      }
-      if (Date.now() - started > EDIT_TIMEOUT_MS)
-        throw new Error(`${what} recorded no latency sample`);
-      await new Promise((done) => setTimeout(done, EDIT_POLL_MS));
+    const outcome = await nextOutcome(this.page, {
+      samples,
+      refused,
+      timeoutMs: EDIT_TIMEOUT_MS,
+    });
+    await this.page.waitForTimeout(GESTURE_TAIL_MS);
+    const events = await stopTrace(this.browser);
+    if (outcome === null) throw new Error(`${what} recorded no latency sample`);
+    if (outcome === "refused") {
+      this.refused.push(`${what}: ${(await readHud(this.page))["Last refusal"] ?? ""}`);
+      return false;
     }
     const list = this.samples.get(what) ?? [];
-    list.push(editSample(await readHud(this.page), what));
+    list.push(editSample(await readHud(this.page), what, mainThreadLoad(events)));
     this.samples.set(what, list);
     return true;
   }
@@ -766,6 +847,8 @@ class LatencyLog {
       beforeGpuMs: distribution(samples.map((sample) => sample.beforeGpuMs)),
       rebuildMs: distribution(samples.map((sample) => sample.rebuildMs)),
       gpuWaitMs: distribution(samples.map((sample) => sample.gpuWaitMs)),
+      busyMs: distribution(samples.map((sample) => sample.busyMs)),
+      longTasks: samples.reduce((total, sample) => total + sample.longTasks, 0),
     }));
   }
 }
@@ -904,7 +987,13 @@ async function hoverHeld(
     }
   });
   await page.keyboard.press("Escape");
-  return { pointerMoveMs: dispatchMs(events, "pointermove"), frames: frameTimes(events) };
+  const pointerMoveMs = dispatchMs(events, "pointermove");
+  const { busyMs } = mainThreadLoad(events);
+  return {
+    pointerMoveMs,
+    busyMsPerMove: pointerMoveMs.count > 0 ? busyMs / pointerMoveMs.count : 0,
+    frames: frameTimes(events),
+  };
 }
 
 async function measureEdits(
@@ -917,7 +1006,7 @@ async function measureEdits(
   const map = await zoomOnto(page, script);
   await setPlacementMode(page, "precise");
   await until(() => meshesSettled(page), "the meshes at the edit site");
-  const log = new LatencyLog(page);
+  const log = new LatencyLog(browser, page);
   for (let cycle = 0; cycle < repeats; cycle++) await moduleCycle(page, map, log, script);
   const { track } = script;
   if (track) for (let cycle = 0; cycle < repeats; cycle++) await trackCycle(page, map, log, track);
@@ -1072,18 +1161,18 @@ function report(rows: ReadonlyArray<WorldMeasurement>): string {
     }
     if (row.edits) {
       lines.push(
-        "| Edit in the 2D plan | Samples | Event to presented frame p50 / p95 / max | Event to submitted frame p50 / p95 / max | Rebuild p50 / p95 / max | GPU wait p50 / p95 / max |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Edit in the 2D plan | Samples | Event to presented frame p50 / p95 / max | Event to submitted frame p50 / p95 / max | Rebuild p50 / p95 / max | GPU wait p50 / p95 / max | Main-thread time p50 / p95 / max | Tasks of 50 ms or more |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
         ...row.edits.rows.map(
           (edit) =>
-            `| ${edit.action} | ${edit.totalMs.count} | ${spread(edit.totalMs)} ms | ${spread(edit.beforeGpuMs)} ms | ${spread(edit.rebuildMs)} ms | ${spread(edit.gpuWaitMs)} ms |`,
+            `| ${edit.action} | ${edit.totalMs.count} | ${spread(edit.totalMs)} ms | ${spread(edit.beforeGpuMs)} ms | ${spread(edit.rebuildMs)} ms | ${spread(edit.gpuWaitMs)} ms | ${spread(edit.busyMs)} ms | ${edit.longTasks} |`,
         ),
         "",
-        `Hover with a model held: pointermove handler p50 / p95 / max ${spread(row.edits.hover.pointerMoveMs)} ms over ${row.edits.hover.pointerMoveMs.count} events.`,
+        `Hover with a model held: pointermove handler p50 / p95 / max ${spread(row.edits.hover.pointerMoveMs)} ms over ${row.edits.hover.pointerMoveMs.count} events, main-thread time ${ms(row.edits.hover.busyMsPerMove)} ms per pointer move.`,
         "",
         `While hovering: ${row.edits.hover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.hover.frames.mainThreadJsMs)} ms, ${longTaskText(row.edits.hover.frames)}.${row.edits.refused.length > 0 ? ` Refused: ${row.edits.refused.join("; ")}.` : ""}`,
         "",
-        `Hover with a model held in assist: pointermove handler p50 / p95 / max ${spread(row.edits.assistHover.pointerMoveMs)} ms over ${row.edits.assistHover.pointerMoveMs.count} events.`,
+        `Hover with a model held in assist: pointermove handler p50 / p95 / max ${spread(row.edits.assistHover.pointerMoveMs)} ms over ${row.edits.assistHover.pointerMoveMs.count} events, main-thread time ${ms(row.edits.assistHover.busyMsPerMove)} ms per pointer move.`,
         "",
         `While hovering in assist: ${row.edits.assistHover.frames.fps.toFixed(1)} fps, main-thread JS per frame ${spread(row.edits.assistHover.frames.mainThreadJsMs)} ms, ${longTaskText(row.edits.assistHover.frames)}.`,
         "",

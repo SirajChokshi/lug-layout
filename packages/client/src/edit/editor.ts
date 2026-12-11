@@ -3884,6 +3884,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly pendingChecks = new Map<string, PendingCheck>();
   private readonly offeredItems = new Map<string, OfferedItem>();
   private nextSearchId = 1;
+  private readonly stagedSearchIds: number[] = [];
+  private readonly trialSearchIds: number[] = [];
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
@@ -4994,7 +4996,7 @@ export class Editor implements IEditor, IEditedWorld {
           keep(refusal);
           continue;
         }
-        const id = this.nextSearchId++;
+        const id = this.pooledSearchId(this.trialSearchIds, trial.length);
         const { x, z, yPlates, rot } = pose;
         this.search.add(id, connected, { x, z, yPlates, rot }, true);
         trial.push(id);
@@ -5839,27 +5841,31 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { part } of suggested.ramps) {
       if (!refs.has(part)) refs.set(part, await this.rampRef(part));
     }
-    if (this.trackWorld.crossings()[crossing] !== suggested) return 0;
-    const requests: Array<{ readonly placement: null; readonly to: TaggedPose }> = [];
-    for (const ramp of suggested.ramps) {
-      const refId = refs.get(ramp.part) ?? null;
-      const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
-      const pose = refId !== null && placeable ? rampPose(placeable, refId, ramp) : null;
-      if (!placeable || !pose) continue;
-      const layered = this.asNewPlacement(pose);
-      const check: ModelCheck = {
-        models: [{ model: null, placeable, pose: layered, component: 0 }],
-        exempt: NO_MODELS,
-        placedRoads: this.placedRoads,
-        trackSkip: NO_TRACK_SKIP,
-        riding: NO_RIDING_TRAINS,
-      };
-      if (this.modelRefusal(check, [layered]) === null)
-        requests.push({ placement: null, to: layered });
-    }
-    if (requests.length === 0) return 0;
-    this.show(this.history.commit("place", requests, NO_TRACK_CHANGE), eventTimeMs);
-    return requests.length;
+    let placed = 0;
+    await this.whenLayoutAnswers(() => {
+      if (this.trackWorld.crossings()[crossing] !== suggested) return;
+      const requests: Array<{ readonly placement: null; readonly to: TaggedPose }> = [];
+      for (const ramp of suggested.ramps) {
+        const refId = refs.get(ramp.part) ?? null;
+        const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
+        const pose = refId !== null && placeable ? rampPose(placeable, refId, ramp) : null;
+        if (!placeable || !pose) continue;
+        const layered = this.asNewPlacement(pose);
+        const check: ModelCheck = {
+          models: [{ model: null, placeable, pose: layered, component: 0 }],
+          exempt: NO_MODELS,
+          placedRoads: this.placedRoads,
+          trackSkip: NO_TRACK_SKIP,
+          riding: NO_RIDING_TRAINS,
+        };
+        if (this.modelRefusal(check, [layered]) === null)
+          requests.push({ placement: null, to: layered });
+      }
+      if (requests.length === 0) return;
+      placed = requests.length;
+      this.show(this.history.commit("place", requests, NO_TRACK_CHANGE), eventTimeMs);
+    });
+    return placed;
   }
 
   private async rampRef(part: string): Promise<number | null> {
@@ -6174,17 +6180,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const { group, reason } = await this.blueBrickGroup(file, layout);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
-    const placement = this.placeGroup(
-      group,
-      {
-        modelPoses: group.models.map(({ pose }) => pose),
-        piecePoses: group.pieces.map(({ pose }) => pose),
-      },
-      false,
-    );
-    if (placement.refusal) throw new Error(placement.refusal.reason);
-    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
-    this.select([]);
+    await this.whenLayoutAnswers(() => {
+      const placement = this.placeGroup(
+        group,
+        {
+          modelPoses: group.models.map(({ pose }) => pose),
+          piecePoses: group.pieces.map(({ pose }) => pose),
+        },
+        false,
+      );
+      if (placement.refusal) throw new Error(placement.refusal.reason);
+      this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+      this.select([]);
+    });
     this.camera.fitAll();
     return { reason };
   }
@@ -7448,6 +7456,22 @@ export class Editor implements IEditor, IEditedWorld {
   private settleEdit(run: () => void): void {
     if (this.editing > 0) run();
     else if (this.queuedEdits.length > 0 || !this.editSettled(run)) this.queuedEdits.push(run);
+  }
+
+  private whenLayoutAnswers(run: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.settleEdit(() => {
+        const shown = this.shownEdits;
+        try {
+          run();
+          resolve();
+        } catch (error) {
+          if (!isLayoutPending(error)) reject(error);
+          else if (this.shownEdits !== shown) resolve();
+          else throw error;
+        }
+      });
+    });
   }
 
   private editSettled(run: () => void): boolean {
@@ -9506,36 +9530,40 @@ export class Editor implements IEditor, IEditedWorld {
         this.update({ selectionRefusal: `${label} stays in ${of}: ${out.replace(/\.$/u, "")}.` });
         return false;
       }
-      if (!model.handle.live) {
-        this.update({
-          selectionRefusal: `${of} changed while ${label} was coming out. Try again.`,
-        });
-        return false;
-      }
       const added = [out.rest, out.piece].flatMap((placed) => (placed ? [placed] : []));
       for (const { placeable } of added) {
         await this.readyToPlace(placeable);
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
       }
-      const block = this.groupBlock([model], NO_PIECES, action, {
-        placed: added,
-        subject: `${label} (${of})`,
+      let committed = false;
+      await this.whenLayoutAnswers(() => {
+        if (!model.handle.live) {
+          this.update({
+            selectionRefusal: `${of} changed while ${label} was coming out. Try again.`,
+          });
+          return;
+        }
+        const block = this.groupBlock([model], NO_PIECES, action, {
+          placed: added,
+          subject: `${label} (${of})`,
+        });
+        if (block) {
+          const refused = action === "delete" ? DELETE_REFUSED : TAKE_OUT_REFUSED;
+          this.refuse(block, `${refused} ${block.reason}`, action === "delete" ? DELETE : TAKE_OUT);
+          return;
+        }
+        const requests: PlacementRequest[] = [
+          { placement: model.placement, to: null },
+          ...added.map(({ pose }) => ({ placement: null, to: pose })),
+        ];
+        const kind = action === "delete" ? "remove" : "take-out";
+        committed = true;
+        const view = this.show(this.history.commit(kind, requests), eventTimeMs);
+        const taken = view.added.find((placed) => placed.handle.refId === out.piece?.pose.refId);
+        this.select(taken ? [{ kind: "model", model: taken }] : []);
       });
-      if (block) {
-        const refused = action === "delete" ? DELETE_REFUSED : TAKE_OUT_REFUSED;
-        this.refuse(block, `${refused} ${block.reason}`, action === "delete" ? DELETE : TAKE_OUT);
-        return false;
-      }
-      const requests: PlacementRequest[] = [
-        { placement: model.placement, to: null },
-        ...added.map(({ pose }) => ({ placement: null, to: pose })),
-      ];
-      const kind = action === "delete" ? "remove" : "take-out";
-      const view = this.show(this.history.commit(kind, requests), eventTimeMs);
-      const taken = view.added.find((placed) => placed.handle.refId === out.piece?.pose.refId);
-      this.select(taken ? [{ kind: "model", model: taken }] : []);
-      return true;
+      return committed;
     } finally {
       this.update({ takingOut: null });
     }
@@ -15553,11 +15581,20 @@ export class Editor implements IEditor, IEditedWorld {
     if (staged.length === 0) return NO_STAGED_RIDERS;
     const riders = new Map<number, SupportRider>();
     for (const { placeable, pose } of staged) {
-      const rider = { placeable, pose: latticePoseOf(pose), searchId: this.nextSearchId++ };
-      this.search.add(rider.searchId, this.connectedOf(placeable), rider.pose, true);
-      riders.set(rider.searchId, rider);
+      const searchId = this.pooledSearchId(this.stagedSearchIds, riders.size);
+      const rider = { placeable, pose: latticePoseOf(pose), searchId };
+      this.search.add(searchId, this.connectedOf(placeable), rider.pose, true);
+      riders.set(searchId, rider);
     }
     return riders;
+  }
+
+  private pooledSearchId(pool: number[], index: number): number {
+    const known = pool[index];
+    if (known !== undefined) return known;
+    const id = this.nextSearchId++;
+    pool.push(id);
+    return id;
   }
 
   private riderOf(searchId: number): SupportRider {

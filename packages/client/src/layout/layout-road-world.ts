@@ -31,6 +31,15 @@ const PLACED_TAG = -4;
 const ADDED_TAG = -5;
 const SIDES = ["minX", "maxX", "minZ", "maxZ"] as const;
 const STATUSES = ["joined", "open", "flush", "mismatch"] as const;
+const RECENT_VIEWS = 8;
+
+interface SharedView {
+  readonly view: number;
+  readonly revision: number;
+  readonly carryLdu: number;
+  readonly exempt: ReadonlyArray<number>;
+  users: number;
+}
 
 @injectable()
 export class LayoutRoadWorld implements RoadWorld {
@@ -38,6 +47,8 @@ export class LayoutRoadWorld implements RoadWorld {
   private readonly cells = new WeakMap<RoadCellVolumes, number>();
   private nextKey = FIRST_KEY;
   private nextView = LIVE_ROAD_VIEW + 1;
+  private revision = 0;
+  private readonly views: SharedView[] = [];
   private readonly placed = new Map<number, Float64Array>();
   private readonly added = new Map<number, Float64Array>();
 
@@ -81,7 +92,9 @@ export class LayoutRoadWorld implements RoadWorld {
   }
 
   private toggle(words: Float64Array | undefined): void {
-    if (words) this.link.changeWorld(words, words.length);
+    if (!words) return;
+    this.revision++;
+    this.link.changeWorld(words, words.length);
   }
 
   body(key: number, boxes: ArrayLike<number>, count: number, road: boolean): void {
@@ -189,14 +202,57 @@ export class LayoutRoadWorld implements RoadWorld {
   }
 
   view(exempt: ArrayLike<number>, count: number, carryLdu: number): number {
-    const view = this.nextView++;
-    const kept = Array.from({ length: count }, (_, k) => exempt[k] ?? 0);
-    this.call({ op: "view", view, exempt: kept, carryLdu });
-    return view;
+    const shared = this.takeView(exempt, count, carryLdu) ?? this.newView(exempt, count, carryLdu);
+    shared.users++;
+    this.views.push(shared);
+    this.retireViews();
+    return shared.view;
   }
 
   dropView(view: number): void {
-    this.call({ op: "dropView", view });
+    for (const shared of this.views) if (shared.view === view) shared.users--;
+    this.retireViews();
+  }
+
+  private takeView(exempt: ArrayLike<number>, count: number, carryLdu: number): SharedView | null {
+    for (let at = 0; at < this.views.length; at++) {
+      const shared = this.views[at];
+      if (shared && this.sameView(shared, exempt, count, carryLdu)) {
+        this.views.splice(at, 1);
+        return shared;
+      }
+    }
+    return null;
+  }
+
+  private sameView(
+    shared: SharedView,
+    exempt: ArrayLike<number>,
+    count: number,
+    carryLdu: number,
+  ): boolean {
+    if (shared.revision !== this.revision || shared.carryLdu !== carryLdu) return false;
+    if (shared.exempt.length !== count) return false;
+    for (let k = 0; k < count; k++) if (shared.exempt[k] !== exempt[k]) return false;
+    return true;
+  }
+
+  private newView(exempt: ArrayLike<number>, count: number, carryLdu: number): SharedView {
+    const view = this.nextView++;
+    const kept = Array.from({ length: count }, (_, k) => exempt[k] ?? 0);
+    this.call({ op: "view", view, exempt: kept, carryLdu });
+    return { view, revision: this.revision, carryLdu, exempt: kept, users: 0 };
+  }
+
+  private retireViews(): void {
+    const recentFrom = this.views.length - RECENT_VIEWS;
+    for (let at = this.views.length - 1; at >= 0; at--) {
+      const shared = this.views[at];
+      if (!shared || shared.users > 0) continue;
+      if (at >= recentFrom && shared.revision === this.revision) continue;
+      this.views.splice(at, 1);
+      this.call({ op: "dropView", view: shared.view });
+    }
   }
 
   private placementWords(view: number, placement: RoadPlacement): void {

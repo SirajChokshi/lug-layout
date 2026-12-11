@@ -285,6 +285,7 @@ import {
   layoutKernelForTests,
   loopbackLayout,
   layoutKernelOf,
+  messageChannelPorts,
   sessionKernel,
   sessionModel,
   sessionOf,
@@ -12616,6 +12617,92 @@ it("reads a user's own street's road counts in precise mode, where no road snap 
         overlappingCells: 0,
       },
     },
+  });
+}, 120_000);
+
+const WORKER_POSTS_PER_EDIT = 5_000;
+
+async function answeredWithin(posted: { count: number }, done: () => boolean): Promise<boolean> {
+  const limit = posted.count + WORKER_POSTS_PER_EDIT;
+  while (!done() && posted.count < limit) await new Promise((resolve) => setTimeout(resolve, 0));
+  return done();
+}
+
+async function editorAnsweredByMessage() {
+  const posted = { count: 0 };
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
+  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+  const { editor, backend } = started;
+  editor.setPlacementMode("precise");
+  const placeAt = async (item: string, x: number, z: number): Promise<boolean> => {
+    const placements = editor.snapshot().placements + 1;
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+    const placed = await answeredWithin(posted, () => editor.snapshot().placements === placements);
+    editor.chooseItem(null);
+    return placed;
+  };
+  return { ...started, posted, placeAt };
+}
+
+it("nudges a user's own street through a layout worker that answers over a message channel: the nudge waits for the worker's road answers, then lands a stud over as one undo step", async () => {
+  const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
+  const street = await importUserFile(
+    editor,
+    "my-street.ldr",
+    userRoadFile("my-street.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  const placed = await placeAt(street, 320, 320);
+  const before = posesOf(editor);
+  const selected = selectAt(editor, backend, 320, 320)?.item ?? null;
+  editor.moveSelectionBy(STUD, 0, 0);
+  const moved = await answeredWithin(posted, () => editor.snapshot().history.undo === "move");
+
+  expect({ placed, before, selected, moved, after: posesOf(editor) }).toEqual({
+    placed: true,
+    before: [`${street} 320,320 y0`],
+    selected: street,
+    moved: true,
+    after: [`${street} 340,320 y0`],
+  });
+}, 120_000);
+
+it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
+  const { editor, backend, placeAt } = await editorAnsweredByMessage();
+  const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
+  const sha256 = importedSha256(item);
+  const placed = await placeAt(item, 0, 0);
+  const [whole] = placedRefs(editor);
+  if (!whole) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
+  clickGround(editor, backend, whole.x, whole.z);
+  clickGround(editor, backend, whole.x, whole.z);
+  const selected = editor.snapshot().selection?.primary;
+  const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
+  editor.selectInAssembly(figure ?? -1);
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const after = placedRefs(editor);
+  expect({
+    placed,
+    tookOut,
+    refs: after.map(({ ref }) => ref),
+    poses: after.map(poseOfPlacement),
+    undo: editor.snapshot().history.undo,
+  }).toEqual({
+    placed: true,
+    tookOut: true,
+    refs: [`piece:s1.${sha256}`, `piece:w-s1.${sha256}`],
+    poses: [poseOfPlacement(whole), poseOfPlacement(whole)],
+    undo: "take-out",
   });
 }, 120_000);
 

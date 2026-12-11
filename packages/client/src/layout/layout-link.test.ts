@@ -24,6 +24,7 @@ import {
   layoutKernelForTests,
   layoutKernelOf,
   loopbackLayout,
+  messageChannelPorts,
 } from "./layout-module.test-support.ts";
 
 const AT_ORIGIN: KernelZetaPose = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
@@ -62,23 +63,9 @@ function longAnswerWorker(): RpcPort {
   return main;
 }
 
-function countedChannel(posted: { count: number }): readonly [RpcPort, RpcPort] {
-  const channel = new MessageChannel();
-  channel.port1.start();
-  channel.port2.start();
-  const main: RpcPort = {
-    postMessage: (message, transfer) => {
-      posted.count++;
-      channel.port1.postMessage(message, transfer);
-    },
-    addEventListener: (type, listener) => channel.port1.addEventListener(type, listener),
-  };
-  return [main, channel.port2];
-}
-
 it("asks the layout module across a real message channel: the first ask waits for the reply, the same ask then reads the module's own answer, and asking it again posts nothing", async () => {
   const posted = { count: 0 };
-  const worker = loopbackLayout(layoutKernelOf, () => countedChannel(posted));
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
   const container = new Container();
   container.load(
     ...mainThreadModules({

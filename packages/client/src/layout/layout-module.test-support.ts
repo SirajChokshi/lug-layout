@@ -82,6 +82,20 @@ export function sessionOf(container: Container): LayoutSession {
   return session;
 }
 
+export function messageChannelPorts(posted: { count: number }): readonly [RpcPort, RpcPort] {
+  const channel = new MessageChannel();
+  channel.port1.start();
+  channel.port2.start();
+  const main: RpcPort = {
+    postMessage: (message, transfer) => {
+      posted.count++;
+      channel.port1.postMessage(message, transfer);
+    },
+    addEventListener: (type, listener) => channel.port1.addEventListener(type, listener),
+  };
+  return [main, channel.port2];
+}
+
 export function loopbackLayout(
   kernelOf: (module: WebAssembly.Module) => LayoutKernel = layoutKernelOf,
   ports: () => readonly [RpcPort, RpcPort] = loopbackPorts,
