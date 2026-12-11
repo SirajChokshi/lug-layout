@@ -74,6 +74,7 @@ const SMALL_INT_MASK = 0x3fffffff;
 const NO_LANE = 0;
 const NO_FLIGHT = -1;
 const NO_LAP = -2;
+const NO_SLOTS: ReadonlyArray<AnswerSlot> = [];
 const ARENA_WORDS = 1 << 19;
 const EPOCH_TAG = -3;
 const STATELESS = -1;
@@ -96,6 +97,7 @@ class AnswerArena {
   lap = 0;
   private top = 0;
   private batchWords = 0;
+  private previousWords = 0;
 
   write(source: ArrayLike<number>, count: number): number {
     this.reserve(count);
@@ -112,13 +114,14 @@ class AnswerArena {
   }
 
   beginBatch(): void {
+    this.previousWords = this.batchWords;
     this.batchWords = 0;
   }
 
   private reserve(count: number): void {
     const { length } = this.words;
     if (this.top + count <= length) return;
-    if (this.batchWords + count <= length / 2) {
+    if (this.previousWords + this.batchWords + count <= length / 2) {
       this.lap++;
       this.top = 0;
       return;
@@ -261,13 +264,13 @@ export class LayoutLink {
   );
   private uses = 0;
   private batchStart = 0;
+  private previousBatchStart = 0;
+  private passing = false;
   private nextFlight = 0;
   private readonly flightIds = new Int32Array(FLIGHTS).fill(NO_FLIGHT);
   private readonly flightLanes = new Int32Array(FLIGHTS * 2);
   private connectorEpoch = 0;
   private readonly overflow = new Map<number, AnswerSlot[]>();
-  private overflowGeneration = 0;
-  private overflowGenerationB = 0;
   private readonly requestWords = new LayoutWords();
   private readonly editWordsBuffer = new LayoutWords();
   private readonly answerCursor = new LayoutCursor();
@@ -469,8 +472,14 @@ export class LayoutLink {
 
   private readonly notify = (): void => {
     this.arrived = false;
-    for (const listener of this.listeners) listener();
-    for (const run of this.waiters.splice(0)) run();
+    if (this.owedReplies === 0) this.beginBatch();
+    this.passing = true;
+    try {
+      for (const listener of this.listeners) listener();
+      for (const run of this.waiters.splice(0)) run();
+    } finally {
+      this.passing = false;
+    }
   };
 
   settle<T>(compute: () => T): Promise<T> {
@@ -716,7 +725,9 @@ export class LayoutLink {
     const slot =
       this.find(op, generation, generationB, hash, args, argCount) ??
       (current ? this.claim(op, generation, generationB, hash, args, argCount) : null);
-    slot?.answerWith(reply.answer, reply.answerCount, reply.error);
+    if (!slot) return;
+    slot.answerWith(reply.answer, reply.answerCount, reply.error);
+    slot.used = ++this.uses;
   }
 
   private nextEpoch(): void {
@@ -773,7 +784,7 @@ export class LayoutLink {
     let slot = this.find(op, generation, generationB, hash, words.words, words.count);
     if (slot === null) {
       this.flushFacts(endpoint);
-      if (this.owedReplies === 0) this.beginBatch();
+      if (this.owedReplies === 0 && !this.passing) this.beginBatch();
       slot = this.claim(op, generation, generationB, hash, words.words, words.count);
       const request = this.askRequest;
       request.op = op;
@@ -803,37 +814,32 @@ export class LayoutLink {
       if (slot?.holds(op, generation, generationB, hash, key, count)) return slot;
     }
     if (this.overflow.size === 0) return null;
-    for (const slot of this.overflowed(hash)) {
-      if (slot.holds(op, generation, generationB, hash, key, count)) return slot;
+    const extra = this.overflow.get(hash) ?? NO_SLOTS;
+    for (let k = 0; k < extra.length; k++) {
+      const slot = extra[k];
+      if (slot?.holds(op, generation, generationB, hash, key, count)) return slot;
     }
     return null;
   }
 
-  private overflowed(hash: number): AnswerSlot[] {
-    if (this.overflowGeneration !== this.worldA || this.overflowGenerationB !== this.worldB) {
-      this.overflow.clear();
-      this.overflowGeneration = this.worldA;
-      this.overflowGenerationB = this.worldB;
-    }
-    let slots = this.overflow.get(hash);
-    if (!slots) {
-      slots = [];
-      this.overflow.set(hash, slots);
-    }
-    return slots;
-  }
+  private readonly pruneOverflow = (slots: AnswerSlot[], hash: number): void => {
+    const kept = slots.filter((slot) => !this.evictable(slot));
+    if (kept.length === 0) this.overflow.delete(hash);
+    else this.overflow.set(hash, kept);
+  };
 
   private evictable(slot: AnswerSlot): boolean {
     if (slot.used === 0 || !slot.intact) return true;
     if (slot.generation !== this.generationOf(slot.op)) return true;
     if (slot.generationB !== this.generationBOf(slot.op)) return true;
-    return slot.answered && slot.used <= this.batchStart;
+    return slot.answered && slot.used <= this.previousBatchStart;
   }
 
   private beginBatch(): void {
+    this.previousBatchStart = this.batchStart;
     this.batchStart = this.uses;
     this.arena.beginBatch();
-    this.overflow.clear();
+    if (this.overflow.size > 0) this.overflow.forEach(this.pruneOverflow);
   }
 
   private claim(
@@ -853,7 +859,9 @@ export class LayoutLink {
     }
     if (chosen === null) {
       chosen = new AnswerSlot(this.arena);
-      this.overflowed(hash).push(chosen);
+      const extra = this.overflow.get(hash);
+      if (extra) extra.push(chosen);
+      else this.overflow.set(hash, [chosen]);
     }
     chosen.ask(op, generation, generationB, hash, key, count);
     chosen.used = ++this.uses;
