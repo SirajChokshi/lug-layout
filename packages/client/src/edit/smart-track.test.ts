@@ -26,7 +26,6 @@ import {
   type Pose16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -176,13 +175,13 @@ function drawingWith(
   colors: ColorTable,
   smart: boolean,
   closures?: () => ResumableClearClosure,
-  kernel: () => LayoutKernel = onKernel,
+  module: () => LayoutKernel = onKernel,
 ): TrackDrawing {
   const made = new TrackDrawing(
     { ...bundle, ...railHeads },
     bundle.parts,
     colors,
-    kernel,
+    module,
     closures,
   );
   made.setSmart(smart);
@@ -192,9 +191,9 @@ function drawingWith(
 function drawing(
   smart: boolean,
   closures?: () => ResumableClearClosure,
-  kernel?: () => LayoutKernel,
+  module?: () => LayoutKernel,
 ): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures, kernel);
+  return drawingWith(new ColorTable(bundle), smart, closures, module);
 }
 
 function layLine(
