@@ -125,11 +125,6 @@ class RawLayout {
     return plugins;
   }
 
-  counts(length: number): Uint32Array {
-    const at = this.call("brr_layout_out") >>> 0;
-    return Uint32Array.from(new Uint32Array(this.memory.buffer, at, length));
-  }
-
   out(): Uint32Array {
     const at = this.call("brr_layout_out") >>> 0;
     const [completions = 0, unmet = 0] = new Uint32Array(
@@ -201,17 +196,24 @@ async function throughWasm(entry: ParityCase, protocol: number): Promise<Replaye
   const out = layout.out();
   const counted = entry.counts;
   if (!held || !counted) return { out, counts: null };
-  const poses = layout.stageWords(counted.poses.map((word) => word >>> 0)) / POSE_WORDS;
-  const answered = layout.call(
-    "brr_layout_count_held_poses",
-    held.placement,
-    ...halves(held.part),
-    poses,
-    ...counted.near.min,
-    ...counted.near.max,
-  );
-  if (answered < 0) throw new Error(`${entry.name}: the batched count answered ${answered}`);
-  return { out, counts: layout.counts(answered) };
+  const counts = new Uint32Array(counted.poses.length / POSE_WORDS);
+  for (let k = 0; k < counts.length; k++) {
+    const [x = 0, z = 0, yPlates = 0, rot = 0] = counted.poses.slice(k * POSE_WORDS);
+    const answered = layout.call(
+      "brr_layout_count_held",
+      held.placement,
+      ...halves(held.part),
+      x,
+      z,
+      yPlates,
+      rot,
+      ...counted.near.min,
+      ...counted.near.max,
+    );
+    if (answered < 0) throw new Error(`${entry.name}: the count at pose ${k} answered ${answered}`);
+    counts[k] = answered;
+  }
+  return { out, counts };
 }
 
 function firstDifference(a: ArrayLike<number>, b: ArrayLike<number>): number {
@@ -235,7 +237,7 @@ for (const entry of entries) {
   counts += entry.counts?.values.length ?? 0;
   if (at >= 0 || countsAt >= 0) different++;
   const counted = entry.counts
-    ? `, batched count over ${entry.counts.values.length} poses ${countsAt < 0 ? "same" : `DIFFERENT at pose ${countsAt}`}`
+    ? `, held count at ${entry.counts.values.length} poses ${countsAt < 0 ? "same" : `DIFFERENT at pose ${countsAt}`}`
     : "";
   process.stdout.write(
     `${at < 0 ? "same" : `DIFFERENT at word ${at}`}  ${entry.name}: ${entry.out[0] ?? 0} completions, ${entry.out[1] ?? 0} unmet, ${entry.out.length} words${counted}\n`,
