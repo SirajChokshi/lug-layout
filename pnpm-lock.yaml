@@ -377,6 +377,9 @@ importers:
       '@brr/config':
         specifier: workspace:*
         version: link:../config
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -532,6 +535,9 @@ importers:
       '@brr/math':
         specifier: workspace:*
         version: link:../../math
+      '@brr/test-fixtures':
+        specifier: workspace:*
+        version: link:../../test-fixtures
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5

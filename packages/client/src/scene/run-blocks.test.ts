@@ -16,6 +16,9 @@ import { mainThreadModules } from "../client.module.ts";
 import { vehicleSpec } from "../sim/consist.ts";
 import { routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import { buildTrackPlan } from "./track-plan.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
 
 const TRACK_PARTS = (part: { readonly role: string }): boolean => part.role === "track";
 
@@ -81,7 +84,7 @@ function session(
   openEnds: OpenEndRule = "brake",
 ): SimSession {
   const { layout, catalogPieces } = buildTrackPlan(plan, catalog);
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
   const topology = simTopology(graph);
   const { track } = simTrackFromGraph(topology, routeSegments(graph, layout, catalogPieces));
   const spec = {

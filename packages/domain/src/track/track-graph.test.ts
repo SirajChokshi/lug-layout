@@ -6,7 +6,11 @@ import catalogJson from "../../../../docs/verified-facts/track-catalog.json" wit
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import { TrackGraph, type GraphMembers } from "./track-graph.ts";
 import { TrackLayout } from "./track-layout.ts";
-import { NO_TRACK_INSTANCE, TrackNetwork } from "./track-network.ts";
+import { KernelTrackNetwork } from "./kernel-track-network.ts";
+import { NO_TRACK_INSTANCE } from "./track-network.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 const catalog = decodedOrThrow(decode(TrackCatalog, catalogJson), "track-catalog.json");
@@ -85,7 +89,7 @@ function endsOf(layout: TrackLayout): ReadonlyArray<PieceEnds> {
 }
 
 function worldMembers(layout: TrackLayout, ends: ReadonlyArray<PieceEnds>): GraphMembers {
-  const network = new TrackNetwork();
+  const network = new KernelTrackNetwork(freshLayoutKernel());
   network.insert({
     owner: UNRELATED_OWNER,
     piece: 0,
@@ -161,7 +165,7 @@ describe("TrackGraph read from the one track network", () => {
   it("gives the same graph whoever owns each piece in the network and in whatever order they went in, keeping the edge, route, switch, open-end and coincident-end layout the simulator, plan rows and #1308's shared-piece rule rely on, with a switch, a crossing, three ends crowding one point and two ends facing the same way", () => {
     const { layout, switchPlacement, crossingPlacement } = fixture();
     const ends = endsOf(layout);
-    const own = TrackGraph.of(layout);
+    const own = TrackGraph.of(layout, kernel);
     const world = TrackGraph.fromNetwork(layout, ends, worldMembers(layout, ends));
 
     const expectedRoutes = Array.from({ length: layout.count }, (_, p) =>

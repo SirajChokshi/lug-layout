@@ -1,7 +1,7 @@
 import {
   KernelTrackNetwork,
+  type LayoutKernel,
   TrackEndFinder,
-  TrackNetwork,
   WORLD_NETWORK_FRAME,
   type LatticePose,
   type ModelConnectors,
@@ -17,7 +17,7 @@ import {
   loadTrackNetworkScene,
   modelWithSomeDoubledEnds,
   Seeded,
-} from "./track-network-parity.test-support.ts";
+} from "./track-network-scene.test-support.ts";
 
 beforeAll(loadTrackNetworkScene);
 
@@ -40,10 +40,10 @@ function collectSetupGarbage(): void {
   globalThis.gc?.();
 }
 
-function placedModels(seed: number): PlacedModel[] {
+function placedModels(seed: number, kernel: LayoutKernel): PlacedModel[] {
   const random = new Seeded(seed);
   return Array.from({ length: PLACED_MODELS }, (_, k) => ({
-    model: modelWithSomeDoubledEnds(random),
+    model: modelWithSomeDoubledEnds(random, kernel),
     pose: {
       x: (random.below(81) - 40) * STUD_LDU,
       z: (random.below(81) - 40) * STUD_LDU,
@@ -54,7 +54,7 @@ function placedModels(seed: number): PlacedModel[] {
   }));
 }
 
-class FrameRecordingNetwork extends TrackNetwork {
+class FrameRecordingNetwork extends KernelTrackNetwork {
   readonly frames: number[] = [];
 
   override insert(member: NetworkMember): void {
@@ -63,8 +63,8 @@ class FrameRecordingNetwork extends TrackNetwork {
   }
 }
 
-function runFramesOf(placed: ReadonlyArray<PlacedModel>): number[] {
-  const network = new FrameRecordingNetwork();
+function runFramesOf(placed: ReadonlyArray<PlacedModel>, kernel: LayoutKernel): number[] {
+  const network = new FrameRecordingNetwork(kernel);
   const finder = new TrackEndFinder(network);
   for (const { model, pose, owner } of placed) finder.insert(model, pose, owner);
   return network.frames.filter((frame) => frame !== WORLD_NETWORK_FRAME);
@@ -94,7 +94,7 @@ function reinsertingThroughFinder(network: TrackNetworkIndex, placed: ReadonlyAr
 }
 
 it(
-  "withdraws and reinserts placed models' track pieces, runs included, through the finder without allocating once warm, in the TypeScript twin and the layout module alike, giving the runs frames that Chrome keeps as small integers",
+  "withdraws and reinserts placed models' track pieces, runs included, through the finder without allocating once warm on the layout module's network, giving the runs frames that Chrome keeps as small integers",
   async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
     const quiet = {
@@ -102,15 +102,14 @@ it(
       answersAsPlaced: true,
     };
     const seeds = SEEDS_WITH_RUNS.map((seed) => {
-      const placed = placedModels(seed);
-      const runFrames = runFramesOf(placed);
+      const placed = placedModels(seed, kernel);
+      const runFrames = runFramesOf(placed, kernel);
       return {
         seed,
         placedRuns: runFrames.length > 0,
         runFramesPastSmallIntegers: runFrames.filter(
           (frame) => frame < 0 || frame >= SMALL_INTEGERS_UNDER_POINTER_COMPRESSION,
         ),
-        twin: reinsertingThroughFinder(new TrackNetwork(), placed),
         module: reinsertingThroughFinder(new KernelTrackNetwork(kernel), placed),
       };
     });
@@ -120,7 +119,6 @@ it(
         seed,
         placedRuns: true,
         runFramesPastSmallIntegers: [],
-        twin: quiet,
         module: quiet,
       })),
     );

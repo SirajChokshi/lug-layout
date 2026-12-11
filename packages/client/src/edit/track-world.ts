@@ -1,12 +1,10 @@
 import {
-  KernelClearClosure,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   LAID_TRACK_OWNER,
   LayerTable,
   TrackClearance,
   WORLD_TRACK_FRAME,
-  SYNCHRONOUS_CLEAR_CLOSURE,
   type LayoutKernel,
   type LatticePose,
   type LevelCrossing,
@@ -14,7 +12,6 @@ import {
   type PlanDelta,
   type PlateHeights,
   type PlacedOutline,
-  type ResumableClearClosure,
   type RoadPlacement,
   type SnapShapes,
   type TrackChange,
@@ -50,6 +47,7 @@ import {
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
+import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
 import type { SupportVerdicts } from "../plan/plan-service.ts";
 import {
@@ -358,22 +356,11 @@ export class TrackWorld implements ITrackWorld {
       "syncLaid" | "insert" | "remove" | "partner" | "pointHolders"
     >,
     @inject(LAYOUT_KERNEL_INSTALLER)
-    private readonly layoutKernel?: Pick<ILayoutKernelInstaller, "kernel">,
+    private readonly layoutKernel: Pick<ILayoutKernelInstaller, "kernel">,
   ) {}
 
-  private kernelClosures: {
-    readonly kernel: LayoutKernel;
-    readonly engine: ResumableClearClosure;
-  } | null = null;
-
-  private readonly closureEngine = (): ResumableClearClosure => {
-    const kernel = this.layoutKernel?.kernel ?? null;
-    if (kernel === null) return SYNCHRONOUS_CLEAR_CLOSURE;
-    if (this.kernelClosures?.kernel !== kernel) {
-      this.kernelClosures = { kernel, engine: new KernelClearClosure(kernel) };
-    }
-    return this.kernelClosures.engine;
-  };
+  private readonly installedKernel = (): LayoutKernel =>
+    this.layoutKernel.kernel ?? layoutEngineMissing();
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
@@ -593,7 +580,7 @@ export class TrackWorld implements ITrackWorld {
         ends.push(...drawing.pieceEndsAt(piece, pose, yPlates, rise));
       }
     }
-    return openEndsAmong(ends);
+    return openEndsAmong(ends, this.installedKernel());
   }
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
@@ -630,7 +617,13 @@ export class TrackWorld implements ITrackWorld {
       const parts = this.catalog.parts();
       const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
       const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
-      track = modelTrackEnds(instances, parts, this.withDerived(catalog), catalog.pieces.length);
+      track = modelTrackEnds(
+        this.installedKernel(),
+        instances,
+        parts,
+        this.withDerived(catalog),
+        catalog.pieces.length,
+      );
       this.modelTracks.set(placeable, track);
     }
     return track;
@@ -1018,8 +1011,7 @@ export class TrackWorld implements ITrackWorld {
       bundle,
       this.catalog.parts(),
       this.catalog.colors(),
-      this.closureEngine,
-      () => this.layoutKernel?.kernel ?? null,
+      this.installedKernel,
     );
     drawing.adoptPieces(this.derived);
     drawing.setModelMeets(this.meetsModel);

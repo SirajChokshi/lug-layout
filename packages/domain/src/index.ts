@@ -403,7 +403,6 @@ export {
 } from "./track/track-solver.ts";
 export {
   CLOSURE_BUDGET,
-  SYNCHRONOUS_CLEAR_CLOSURE,
   beginClosure,
   type ClearClosureJob,
   type ClosureJob,
@@ -666,6 +665,9 @@ export {
   type KernelSearchWindow,
   SOLVER_FAMILIES,
   type SolverFamily,
+  NOT_JOINED,
+  type NetworkAmongEnd,
+  type NetworkEndsJoined,
 } from "./layout-kernel.ts";
 export { TrackEndFinder } from "./connect/track-end-finder.ts";
 export type { ClearedBlock } from "./track/stroke-router.ts";
@@ -674,10 +676,8 @@ export {
   NO_EXCEPT,
   NO_TRACK_INSTANCE,
   NetworkMates,
-  TrackNetwork,
   WORLD_NETWORK_FRAME,
   latticeNetworkFrame,
-  memberEnds,
   type NetworkEndRef,
   type NetworkHeldEnd,
   type NetworkMember,

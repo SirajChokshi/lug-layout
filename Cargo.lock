@@ -122,8 +122,6 @@ dependencies = [
  "brick-layout",
  "brick-math",
  "brick-plugin",
- "brick-rolling",
- "brick-track",
  "lug-engine",
  "serde_json",
 ]
@@ -283,6 +281,7 @@ dependencies = [
  "brick-pins",
  "brick-plugin",
  "brick-roads",
+ "brick-rolling",
  "brick-track",
 ]
 

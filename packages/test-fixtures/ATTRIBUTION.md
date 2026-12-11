@@ -2550,6 +2550,20 @@ When the layout module began building its own mate classes (#1571), the record's
 |---|
 | `packages/test-fixtures/placement-check/typescript-check-answers.json.gz` |
 
+## Track parity answers
+
+`packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| `packages/import/test-data/my-twin-line-yard.ldr` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |
+| The user's one-straight model and hand-edited world, written inline in `packages/client/src/edit/editor.test.ts` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |
+
+| File |
+|---|
+| `packages/test-fixtures/track-parity/typescript-track-answers.json.gz` |
+
 ## Placement walk answers
 
 `packages/test-fixtures/placement-walk/typescript-walk-answers.json.gz` is a golden record, replayed by `packages/client/src/layout/placement-walk-parity.test.ts`. It was recorded once, on main at layout protocol 21, while the TypeScript placement search still walked the poses around the cursor, and can't be written again. It holds the walks that `packages/client/src/layout/placement-walk-parity.test-support.ts` aims in the two scenes built in `packages/client/src/layout/placement-check-parity.test-support.ts`: the naming test's world of generated bricks and jumpers, and a world of real Technic pins and holes, Technic bricks whose holes a pin could bridge, palette road plates, a user's sidings on laid track and users' own files. In each scene the search aims a held piece at seeded windows (the held turn, the turn probe and every turn, reaches from one to three studs, precise windows and wide ones), some with a model moving or two withdrawn, and advances each walk whole or a few pauses at a time, a pause being one reading of the clock between the walk's steps. Some walks have a model placed between their steps. It records what `begin` answered and what each advance answered (running, settled or stale, with the choice it left). The record is gzipped JSON, `[{ scene, walks }]`. What the walks read was derived from LDraw parts by the editor: cell volumes, part boxes, Technic features, stud solids, connectors and track ends, modified from LDraw by measuring them.

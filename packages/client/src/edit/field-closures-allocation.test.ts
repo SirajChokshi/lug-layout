@@ -7,7 +7,6 @@ import {
   type ClosureSite,
 } from "@brr/domain";
 import { pose16, zeta16, type Pose16 } from "@brr/math";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import {
   GCProfiler,
@@ -17,10 +16,13 @@ import {
 } from "node:v8";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const ALLOCATION_FLAGS: ReadonlyArray<string> = [
   "--expose-gc",
@@ -82,7 +84,7 @@ async function trackKitOutlines(): Promise<KitOutlines> {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const parts = drawing.kitParts();
   return new KitOutlines(drawing.kit, (piece) => {
     const part = parts.find((kitPart) => kitPart.piece.id === piece.id);
@@ -100,7 +102,6 @@ it("steps a pending layout module closure search a frame at a time without alloc
     );
   }
   const outlines = await trackKitOutlines();
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   const search = new KernelClearClosure(kernel);
   const site: ClosureSite = {
     clearance: new TrackClearance(),

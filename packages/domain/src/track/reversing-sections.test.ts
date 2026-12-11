@@ -15,6 +15,9 @@ import {
   seeded,
   type Topology,
 } from "./track-topology.test-support.ts";
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+
+const kernel = freshLayoutKernel();
 
 const NINE_VOLT_SYSTEMS: ReadonlySet<string> = new Set(["ldraw:74746", "ldraw:32087"]);
 
@@ -252,7 +255,7 @@ function sorted(placements: ReadonlyArray<number>): ReadonlyArray<number> {
 
 it.each(LAYOUTS)("finds the reversing sections of %s", (_name, build) => {
   const { layout, sections } = build();
-  const graph = TrackGraph.of(layout);
+  const graph = TrackGraph.of(layout, kernel);
 
   expect(graph.issues).toEqual([]);
   expect(sectionsOf(graph, new ReversingSectionFinder().find(graph))).toEqual(
@@ -270,14 +273,14 @@ it("clears a balloon loop once any one piece of it is lifted, and keeps it when 
     const piece = layout.piece(placement);
     const pose = layout.pose(placement);
     layout.remove(placement);
-    const count = finder.find(TrackGraph.of(layout)).count;
+    const count = finder.find(TrackGraph.of(layout, kernel)).count;
     layout.insert(placement, piece, pose, 0);
     return count;
   };
 
   expect([turnout, ...loop].map(countWithout)).toEqual([turnout, ...loop].map(() => 0));
   expect(countWithout(stem)).toBe(1);
-  expect(finder.find(TrackGraph.of(layout)).count).toBe(1);
+  expect(finder.find(TrackGraph.of(layout, kernel)).count).toBe(1);
 });
 
 function bitCount(mask: number): number {

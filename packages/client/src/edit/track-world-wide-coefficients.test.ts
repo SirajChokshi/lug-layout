@@ -1,11 +1,10 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { ZETA16_EXACT_NUMBER_BOUND, ZETA16_ZERO, pose16, zeta16, type Zeta16 } from "@brr/math";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
+import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
@@ -29,7 +28,7 @@ const ORIGINS: ReadonlyArray<Zeta16> = [
   nearOrigin(PELL_NUMERATOR, PELL_DENOMINATOR, 2n),
 ];
 
-async function farTrackWorld(engine: "twin" | "module") {
+async function farTrackWorld() {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -41,14 +40,8 @@ async function farTrackWorld(engine: "twin" | "module") {
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await container.get(PLACEABLE_CATALOG).start(bundle);
+  await installTestLayoutKernel(container);
   const network = container.get(TRACK_NETWORK);
-  if (engine === "module") {
-    network.useKernel(
-      await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout"))),
-    );
-  } else {
-    network.withoutKernel();
-  }
   const world = container.get(TRACK_WORLD);
   world.start(bundle, NO_PLACED);
   const drawing = world.drawing();
@@ -67,25 +60,22 @@ async function farTrackWorld(engine: "twin" | "module") {
   return network;
 }
 
-it.each(["twin", "module"] as const)(
-  "joins laid straights in the world network exactly at the origin and on two Pell convergents of √2 beside it, one with coefficients past the network's int32 words and one past exact doubles, on the %s engine",
-  async (engine) => {
-    const network = await farTrackWorld(engine);
+it("joins laid straights in the layout module's world network exactly at the origin and on two Pell convergents of √2 beside it, one with coefficients past int32 and one past exact doubles", async () => {
+  const network = await farTrackWorld();
 
-    expect({
-      widePastInt32: WIDE_PELL_DENOMINATOR >= INT32_LIMIT,
-      wideExact: WIDE_PELL_NUMERATOR <= BigInt(Number.MAX_SAFE_INTEGER),
-      pellPastExactNumbers: PELL_DENOMINATOR > BigInt(ZETA16_EXACT_NUMBER_BOUND),
-      members: network.memberCount,
-      joins: network.joins(),
-      openEnds: network.openEnds().length,
-    }).toEqual({
-      widePastInt32: true,
-      wideExact: true,
-      pellPastExactNumbers: true,
-      members: ORIGINS.length * RUN_STRAIGHTS,
-      joins: ORIGINS.length * (RUN_STRAIGHTS - 1),
-      openEnds: ORIGINS.length * 2,
-    });
-  },
-);
+  expect({
+    widePastInt32: WIDE_PELL_DENOMINATOR >= INT32_LIMIT,
+    wideExact: WIDE_PELL_NUMERATOR <= BigInt(Number.MAX_SAFE_INTEGER),
+    pellPastExactNumbers: PELL_DENOMINATOR > BigInt(ZETA16_EXACT_NUMBER_BOUND),
+    members: network.memberCount,
+    joins: network.joins(),
+    openEnds: network.openEnds().length,
+  }).toEqual({
+    widePastInt32: true,
+    wideExact: true,
+    pellPastExactNumbers: true,
+    members: ORIGINS.length * RUN_STRAIGHTS,
+    joins: ORIGINS.length * (RUN_STRAIGHTS - 1),
+    openEnds: ORIGINS.length * 2,
+  });
+});

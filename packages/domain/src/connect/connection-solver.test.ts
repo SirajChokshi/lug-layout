@@ -56,7 +56,6 @@ import { ProposalProgress } from "./proposal-progress.ts";
 import { IDENTIFICATION_RESIDUAL_LDU, MODEL_ROOT } from "./submodel-frames.ts";
 import { TrackEndFinder } from "./track-end-finder.ts";
 import { KernelTrackNetwork } from "../track/kernel-track-network.ts";
-import { TrackNetwork } from "../track/track-network.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import {
   CAP_FAR,
@@ -216,12 +215,6 @@ function allFamilies(): ConnectionSolver {
 }
 
 function trackOnly(): ConnectionSolver {
-  return new ConnectionSolver(mating, [], [new TrackEndFinder(new TrackNetwork())]).useKernel(
-    kernel,
-  );
-}
-
-function moduleTrackOnly(): ConnectionSolver {
   const engine = freshLayoutKernel();
   return new ConnectionSolver(
     mating,
@@ -2115,7 +2108,7 @@ describe("TrackEndFinder", () => {
   it("keeps nothing of a placement once it's removed or the finder is cleared, so the models can be collected", async () => {
     setFlagsFromString("--expose-gc");
     const collect = runInNewContext("gc") as () => void;
-    const network = new TrackNetwork();
+    const network = new KernelTrackNetwork(freshLayoutKernel());
     const finder = new TrackEndFinder(network);
     const dropped = placedAndDropped(finder);
     const emptied = network.memberCount;
@@ -2176,59 +2169,53 @@ describe("ConnectionSolver with track ends", () => {
     expect(matesAt(solver, curveFacing, pose(10 * STUD_LDU, 0, 0, 1))).toBe(0);
   });
 
-  it.each([
-    ["the layout module's own track network", moduleTrackOnly],
-    ["its TypeScript twin", trackOnly],
-  ])(
-    "joins a held end only as the second end at its point, facing the first, and refuses it as a third, on %s",
-    (_, solverOf) => {
-      const solver = solverOf();
-      const at = pose(10 * STUD_LDU, 0, 0);
-      const point = [10, 0, 0, 0, 0, 0, 0, 0];
-      const held = trackModel([end(ZETA16_ZERO.map(Number), 8)]);
-      const first = trackModel([end(point, 0)]);
-      const facingFirst = trackModel([end(point, 8)]);
-      const besideFirst = trackModel([end(point, 0)]);
-      const origin = pose(0, 0, 0);
-      solver.insert(first, origin, 1);
-      const joined = evaluated(solver, held, at);
-      const own = joined.instance[0] ?? 0;
-      const theirs = joined.partnerInstance[0] ?? 0;
-      const answers = (): readonly [number, number, boolean] => [
-        solver.votes(held, at),
-        evaluated(solver, held, at).count,
-        solver.joinsPart(held, at, own, 1, theirs),
-      ];
-      const onlyEnd = answers();
-      solver.insert(facingFirst, origin, 2);
-      const thirdBesideAJoint = answers();
-      solver.remove(facingFirst, origin, 2);
-      const aloneAgain = answers();
-      solver.insert(besideFirst, origin, 3);
-      const thirdBesideTwoAlike = answers();
-      solver.remove(besideFirst, origin, 3);
-      const twoHeldEndsAtThePoint = trackModel([
-        end(ZETA16_ZERO.map(Number), 8),
-        end(ZETA16_ZERO.map(Number), 8),
-      ]);
+  it("joins a held end only as the second end at its point, facing the first, and refuses it as a third, on the layout module's own track network", () => {
+    const solver = trackOnly();
+    const at = pose(10 * STUD_LDU, 0, 0);
+    const point = [10, 0, 0, 0, 0, 0, 0, 0];
+    const held = trackModel([end(ZETA16_ZERO.map(Number), 8)]);
+    const first = trackModel([end(point, 0)]);
+    const facingFirst = trackModel([end(point, 8)]);
+    const besideFirst = trackModel([end(point, 0)]);
+    const origin = pose(0, 0, 0);
+    solver.insert(first, origin, 1);
+    const joined = evaluated(solver, held, at);
+    const own = joined.instance[0] ?? 0;
+    const theirs = joined.partnerInstance[0] ?? 0;
+    const answers = (): readonly [number, number, boolean] => [
+      solver.votes(held, at),
+      evaluated(solver, held, at).count,
+      solver.joinsPart(held, at, own, 1, theirs),
+    ];
+    const onlyEnd = answers();
+    solver.insert(facingFirst, origin, 2);
+    const thirdBesideAJoint = answers();
+    solver.remove(facingFirst, origin, 2);
+    const aloneAgain = answers();
+    solver.insert(besideFirst, origin, 3);
+    const thirdBesideTwoAlike = answers();
+    solver.remove(besideFirst, origin, 3);
+    const twoHeldEndsAtThePoint = trackModel([
+      end(ZETA16_ZERO.map(Number), 8),
+      end(ZETA16_ZERO.map(Number), 8),
+    ]);
 
-      expect({
-        partner: joined.partner[0],
-        onlyEnd,
-        thirdBesideAJoint,
-        aloneAgain,
-        thirdBesideTwoAlike,
-        twoHeldEndsAtThePoint: solver.votes(twoHeldEndsAtThePoint, at),
-      }).toEqual({
-        partner: 1,
-        onlyEnd: [1, 1, true],
-        thirdBesideAJoint: [0, 0, false],
-        aloneAgain: [1, 1, true],
-        thirdBesideTwoAlike: [0, 0, false],
-        twoHeldEndsAtThePoint: 0,
-      });
-    },
-  );
+    expect({
+      partner: joined.partner[0],
+      onlyEnd,
+      thirdBesideAJoint,
+      aloneAgain,
+      thirdBesideTwoAlike,
+      twoHeldEndsAtThePoint: solver.votes(twoHeldEndsAtThePoint, at),
+    }).toEqual({
+      partner: 1,
+      onlyEnd: [1, 1, true],
+      thirdBesideAJoint: [0, 0, false],
+      aloneAgain: [1, 1, true],
+      thirdBesideTwoAlike: [0, 0, false],
+      twoHeldEndsAtThePoint: 0,
+    });
+  });
 
   it("agrees with posesJoin16 for every seeded placement", () => {
     let seed = 20261118;
@@ -3309,8 +3296,8 @@ function seededPick(seed: number): (below: number) => number {
 }
 
 function solverOfThreeFamilies(
-  track: TrackNetwork = new TrackNetwork(),
-  engine = kernel,
+  engine = freshLayoutKernel(),
+  track = new KernelTrackNetwork(engine),
 ): ConnectionSolver {
   return new ConnectionSolver(mating, ["studs", "sparse"], [new TrackEndFinder(track)]).useKernel(
     engine,
@@ -3530,8 +3517,9 @@ function turnedAbout(at: LatticePose, pivot: LatticePose): LatticePose {
 }
 
 class CarryRun {
-  readonly subjectTrack = new TrackNetwork();
-  readonly subject = solverOfThreeFamilies(this.subjectTrack);
+  readonly engine = freshLayoutKernel();
+  readonly subjectTrack = new KernelTrackNetwork(this.engine);
+  readonly subject = solverOfThreeFamilies(this.engine, this.subjectTrack);
   readonly oracle = solverOfThreeFamilies();
   readonly ops: Op[] = [];
   readonly subjectLog: string[] = [];
@@ -3866,7 +3854,7 @@ function replayed(
   upto: number,
   withdrawn: ReadonlyArray<CarriedEntry>,
 ): ConnectionSolver {
-  const solver = solverOfThreeFamilies(new TrackNetwork(), freshLayoutKernel());
+  const solver = solverOfThreeFamilies();
   for (let k = 0; k < upto; k++) {
     const op = ops[k];
     if (!op) continue;

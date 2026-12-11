@@ -26,7 +26,6 @@ import {
   layMoves,
   runMoves,
   solveClosure,
-  SYNCHRONOUS_CLEAR_CLOSURE,
   TrackClearance,
   beginClosure,
   type ClosureSite,
@@ -130,7 +129,13 @@ import {
 } from "./track-support.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
-import { layoutKernel, searchingClosures } from "./closure-search.test-support.ts";
+import { layoutKernel, searchingClosures, settledClosures } from "./closure-search.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
+const settledSearch = settledClosures(kernel);
+const settledNow = () => settledSearch;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -420,7 +425,7 @@ beforeAll(async () => {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   ovalStrokes = handDrawnOval(drawing, [180, 190]);
   footprints = Array.from({ length: drawing.pieceCount }, (_, p) => drawing.footprintAt(p));
   rendered = emptyExtent();
@@ -486,6 +491,7 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
     { ...bundle, trackBrushes: brushes.map((brush) => (brush === nineVolt ? split : brush)) },
     bundle.parts,
     new ColorTable(bundle),
+    onKernel,
   );
   const onlyInSecond = second.pieces.find((piece) => !drawn.includes(piece));
   const index = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === onlyInSecond);
@@ -519,7 +525,7 @@ it.each([
     const bundle = await container
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const [x, z] = [0, 0];
     const stroke = drawStroke(
       layout,
@@ -551,7 +557,7 @@ it("keeps what a looping stroke laid when it comes back to its start where no ex
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const stroke = drawStroke(
     layout,
     byHand(
@@ -574,7 +580,7 @@ it("keeps what a looping stroke laid, Smart track's crossing included, when it c
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   drawStroke(layout, linePoints([40, -56], [40, 40]));
   const lineEnds = layout.openEnds().length;
   layout.setSmart(true);
@@ -622,7 +628,7 @@ it("marks a drag target as joining only when the closure solver finds an exact j
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const lay = (from: readonly [number, number], to: readonly [number, number]): void => {
     layout.beginDrag(
       from[0] * STUD_LDU,
@@ -674,7 +680,7 @@ it("starts a run drawn on open ground on the studs, facing a quarter turn, at an
   const offGrid: string[] = [];
   for (let i = 0; i < DRAG_DIRECTIONS; i++) {
     const angle = ((i + 0.25) * 2 * Math.PI) / DRAG_DIRECTIONS;
-    const run = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const run = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     run.beginDrag(0, 0, 0, 0);
     run.moveDrag(Math.cos(angle) * DRAG_STUDS * STUD_LDU, Math.sin(angle) * DRAG_STUDS * STUD_LDU);
     expect(commitDrag(run).laid).toBeGreaterThan(0);
@@ -698,7 +704,7 @@ it(
     const bundle = await container
       .get(PART_BUNDLE_LOADER)
       .load("standard", (part) => part.role === "track");
-    const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const seated = yard.pieceParts().filter((part) => part.piece.kind !== "curve");
     expect(new Set(seated.map((part) => part.piece.kind))).toEqual(
       new Set(["straight", "switch", "crossing"]),
@@ -756,7 +762,7 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const siding = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const siding = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const index = (id: string): number => {
     const part = siding.pieceParts().find((p) => p.piece.id === id);
     if (!part) throw new Error(`${id} is not placeable`);
@@ -816,7 +822,7 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   expect(siding.joinedPairs()).toBe(8);
   expect(siding.openEnds()).toHaveLength(2);
 
-  const reopened = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const reopened = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   expect(reopened.restore(siding.records()).ok).toBe(true);
   expect(reopened.switchLevers().map((s) => s.lever)).toEqual(["branching", "branching"]);
   expect(reopened.joinedPairs()).toBe(8);
@@ -1052,7 +1058,13 @@ it(
   "closes a loop whose ends sit too close for a half circle without looping back over itself or the user's track",
   async () => {
     const bundle = await trackAndRoadBundle();
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(
+      bundle,
+      bundle.parts,
+      new ColorTable(bundle),
+      onKernel,
+      settledNow,
+    );
     const sides: Run = [{ kind: "straight", count: 6 }];
     let end = layRun(layout, studPose(0, 0, 0), sides);
     end = layRun(layout, end, BALLOON);
@@ -1077,7 +1089,13 @@ it(
 
 it("routes a closure around a road plate in its way with no extra loop", async () => {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(
+    bundle,
+    bundle.parts,
+    new ColorTable(bundle),
+    onKernel,
+    settledNow,
+  );
   layRun(layout, studPose(0, 0, 0), [
     { kind: "straight", count: 4 },
     { kind: "turn", sign: 1, curves: 8 },
@@ -1102,7 +1120,7 @@ it("routes a closure around a road plate in its way with no extra loop", async (
 
 it("suggests nothing and lays nothing when a road plate leaves no room to reach the open end", async () => {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const straights: Run = [{ kind: "straight", count: 3 }];
   layRun(layout, studPose(0, 0, 0), straights);
   layRun(layout, studPose(128, 0, 0), straights);
@@ -1143,7 +1161,7 @@ function extend(layout: TrackDrawing, turn: ExtensionTurn | null): boolean {
 
 it("extends an open end one previewed piece at a time and closes the loop through the join it suggests", async () => {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const sides = 4;
   layRun(layout, studPose(0, 0, 0), [{ kind: "straight", count: sides }]);
   focusEnd(layout, endAt(layout, sides * 16, 0));
@@ -1187,8 +1205,8 @@ function singlesAt(layout: TrackDrawing, xStuds: number, zStuds: number) {
 
 it("offers each single piece that would run into an obstacle as blocked, and none of them as a lay", async () => {
   const bundle = await trackAndRoadBundle();
-  const clear = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-  const walled = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const clear = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const walled = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   for (const layout of [clear, walled]) {
     layRun(layout, studPose(56, 0, 0), [{ kind: "straight", count: 2 }]);
   }
@@ -1242,7 +1260,7 @@ it.each<
   "names why the open end ahead can't be joined when it is %s, suggests a single piece instead, and offers no close between the two ends",
   async (_, starts, obstacle, refusal, studs) => {
     const bundle = await trackAndRoadBundle();
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     for (const [x, z] of starts)
       layRun(layout, studPose(x, z, 0), [{ kind: "straight", count: 3 }]);
     const rect = obstacle(bundle.parts);
@@ -1297,7 +1315,7 @@ function uTurn(sign: TurnSign): Run {
 async function openOval(): Promise<() => TrackDrawing> {
   const bundle = await trackAndRoadBundle();
   return () => {
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     layRun(layout, studPose(0, 0, EAST), uTurn(1));
     layRun(layout, studPose(-GAP_STRAIGHTS * STRAIGHT_STUDS, 0, WEST), uTurn(-1));
     return layout;
@@ -1546,7 +1564,7 @@ it(
   "closes every track of a 9V switch ladder alongside the switches and curves of its neighbours",
   async () => {
     const bundle = await trackAndRoadBundle();
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const tracks = buildLadder(layout, LADDER_RUNGS);
     const straightStuds = Number(layout.kit.straightStuds);
     const farX = Math.max(...tracks.map((t) => studsOf(t.xLdu))) + 4 * straightStuds;
@@ -1578,7 +1596,7 @@ function previewedChoice(layout: TrackDrawing) {
 
 it("lays a library piece level at the height of the end it is appended to, where the kit's straight ramps toward the drawing height", async () => {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const end = layRun(layout, studPose(0, 0, 0), [{ kind: "straight", count: 2 }]);
   layout.setDrawingPlates(RAISED_PLATES);
   layout.extension.continueFrom(end);
@@ -1595,8 +1613,8 @@ it("lays a library piece level at the height of the end it is appended to, where
 
 it("previews a library piece that would run into a road plate as blocked on the end it was clicked for, and the same piece as clear without the plate", async () => {
   const bundle = await trackAndRoadBundle();
-  const clear = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-  const walled = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const clear = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const walled = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   walled.setBands(everyBand(plateObstacles(plateRect(bundle.parts, ROAD_BASEPLATE_32, 112, 0))));
   for (const layout of [clear, walled]) {
     const end = layRun(layout, studPose(56, 0, 0), [{ kind: "straight", count: 2 }]);
@@ -1613,11 +1631,11 @@ it("previews a library piece that would run into a road plate as blocked on the 
 
 it("closes gaps in parallel straights laid at the switch's parallel spacing", async () => {
   const bundle = await trackAndRoadBundle();
-  const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const [main, siding] = buildLadder(probe, 1);
   if (!main || !siding) throw new Error("one rung gives two tracks");
   const spacing = studsOf(siding.zLdu - main.zLdu);
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const straightStuds = Number(layout.kit.straightStuds);
   const gapStart = 3 * straightStuds;
   const gapEnd = 7 * straightStuds;
@@ -1634,7 +1652,7 @@ it("closes gaps in parallel straights laid at the switch's parallel spacing", as
 
 it("closes straights flush along a road plate's edge", async () => {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const straightStuds = Number(layout.kit.straightStuds);
   const plate = bundle.parts.find((part) => part.id === ROAD_BASEPLATE_32);
   if (!plate) throw new Error(`${ROAD_BASEPLATE_32} is not in the bundle`);
@@ -1677,12 +1695,12 @@ it(
   async () => {
     const bundle = await trackAndRoadBundle();
     const straightStuds = Number(
-      new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle)).kit.straightStuds,
+      new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel).kit.straightStuds,
     );
     const sides: Run = [{ kind: "straight", count: 4 }];
     const halfCircle: Run = [{ kind: "turn", sign: 1, curves: HALF_TURN_CURVES }];
     const base = (): TrackDrawing => {
-      const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+      const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
       layRun(layout, layRun(layout, layRun(layout, studPose(0, 0, 0), sides), halfCircle), sides);
       return layout;
     };
@@ -1799,7 +1817,13 @@ async function trackOver(
   pendingSeats?: (range: readonly [number, number]) => boolean,
 ): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(
+    bundle,
+    bundle.parts,
+    new ColorTable(bundle),
+    onKernel,
+    settledNow,
+  );
   layout.setBands(bandsOver(ground, layout, pendingSeats));
   return layout;
 }
@@ -1999,14 +2023,14 @@ it(
   "lays any drawable stroke along itself: no piece strays half a straight from it, and it lays no more than the stroke's length and one piece",
   async () => {
     const bundle = await trackAndRoadBundle();
-    const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const halfStraight = Number(probe.kit.straightStuds) / 2;
     const longestPiece = Math.max(...kitPieceLengthsStuds(bundle));
     const random = seeded(STROKE_SEED);
     const faults: string[] = [];
     for (let trial = 0; trial < RANDOM_STROKES; trial++) {
       const points = byHand(randomStroke(random, curveRadiusStuds(probe)), random() * 2 * Math.PI);
-      const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+      const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
       const stroke = drawStroke(layout, points);
       const length = strokeLengthStuds(points);
       const laidLength = centrelineStuds(stroke.laid);
@@ -2033,9 +2057,9 @@ it(
 type TrackBundle = Awaited<ReturnType<typeof trackAndRoadBundle>>;
 
 function kitPieceLengthsStuds(bundle: TrackBundle): ReadonlyArray<number> {
-  const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const probe = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   return probe.kitParts().map((part) => {
-    const alone = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const alone = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     layPiece(alone, part.catalogIndex, studPose(0, 0, 0));
     return centrelineStuds(alone.routes());
   });
@@ -2103,7 +2127,7 @@ it("stops a stroke before the first piece that would cross track, a custom build
   const observed = [];
   for (const crossing of CROSSING_CASES) {
     const colors = new ColorTable(bundle);
-    const layout = new TrackDrawing(bundle, bundle.parts, colors);
+    const layout = new TrackDrawing(bundle, bundle.parts, colors, onKernel);
     const ground = await crossing.ground();
     layout.setBands(bandsOver(ground, layout));
     crossing.track(layout);
@@ -2148,7 +2172,7 @@ function shifted(pose: Pose16, x: bigint, z: bigint, heading: number): Pose16 {
 it("closes onto the open end of track a model carries, and runs no join through carried track of any system", async () => {
   const bundle = await trackAndRoadBundle();
   const carrying = (id: string) => {
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     layout.syncHeld(
       [
         {
@@ -2353,7 +2377,7 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
     fixtureModel(CUSTOM_BRICK),
   ]);
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   layout.setSupport(await kitSupport(layout));
   const onBaseplate: GroundItem = { placeable: baseplate, x: 0, z: 0 };
   const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
@@ -2469,8 +2493,8 @@ it(
       loosePart(ROAD_BASEPLATE_32),
       loosePart(GROUND_BASEPLATE),
     ]);
-    const whole = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
-    const near = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const whole = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const near = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const support = await kitSupport(whole);
     whole.setSupport(support);
     near.setSupport(support);
@@ -2520,7 +2544,7 @@ it(
 it("finds a level crossing over any road cell at the bed, a tiled plaza's as much as a roadway's, and reports track on either unsupported unless it's seated", async () => {
   const { ground, plate, surface } = await roadPlateGround();
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const range = layout.verticalRange();
   const roadObstacles = trackObstacles(ground, range, NO_TRACK_PARTS);
   const side = plate.box.maxX - plate.box.minX;
@@ -2698,7 +2722,7 @@ it("joins a reseated drag to where its targeted end lies after the piece carryin
     { kind: "turn", sign: 1, curves: 1 },
   ];
   const drawn = (run: Run) => {
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     layRun(layout, origin, run);
     return layout;
   };
@@ -2770,7 +2794,7 @@ const ACROSS = 4;
 
 async function bareDrawing(): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   layout.setBands(bandsOver([], layout));
   return layout;
 }
@@ -3147,7 +3171,12 @@ function firstChanged<T extends Float64Array | Int32Array | Uint8Array>(
 
 it("keeps a laying field when a source refresh or a layout change recomputes identical inputs, returns the earlier field when an undo restores them, and builds a new field when any input differs or the bands are cleared", async () => {
   const bundle = await trackAndRoadBundle();
-  const range = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle)).verticalRange();
+  const range = new TrackDrawing(
+    bundle,
+    bundle.parts,
+    new ColorTable(bundle),
+    onKernel,
+  ).verticalRange();
   const road = await loosePart(ROAD_BASEPLATE_32);
   const baseplate = await loosePart(GROUND_BASEPLATE);
   const side = road.box.max[0] - road.box.min[0];
@@ -3308,7 +3337,7 @@ it("keeps a laying field when a source refresh or a layout change recomputes ide
 
 async function shortGap(): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const straights: Run = [{ kind: "straight", count: 3 }];
   layRun(layout, studPose(0, 0, 0), straights);
   layRun(layout, studPose(128, 0, 0), straights);
@@ -3429,7 +3458,13 @@ it(
   "blocks a drag's join once an obstacle lands under it mid-drag, though the join was exact before",
   async () => {
     const bundle = await trackAndRoadBundle();
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(
+      bundle,
+      bundle.parts,
+      new ColorTable(bundle),
+      onKernel,
+      settledNow,
+    );
     const sides: Run = [{ kind: "straight", count: 6 }];
     let end = layRun(layout, studPose(0, 0, 0), sides);
     end = layRun(layout, end, BALLOON);
@@ -3493,8 +3528,9 @@ it("returns the same solve for the same field, poses and owners, and solves agai
   const { layout, kitOutlines, start, goal } = await gapClosure();
   const field = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const twin = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
-  const closures = new FieldClosures(layout.kit, kitOutlines);
-  const other = new FieldClosures(layout.kit, kitOutlines);
+  const engine = new KernelClearClosure(kernel);
+  const closures = new FieldClosures(layout.kit, kitOutlines, () => engine);
+  const other = new FieldClosures(layout.kit, kitOutlines, () => engine);
   const NO_OWNER = -1;
   const ANOTHER_OWNER = 0;
 
@@ -3522,7 +3558,7 @@ function rectOutline([x0, z0, x1, z1]: readonly [number, number, number, number]
 
 it("asks at most a frame's work of support questions in each frame of a module search on studless ground, and settles across frames on the result one unbounded search finds", async () => {
   const { layout, kitOutlines, start, goal } = await gapClosure();
-  const kernel = await layoutKernel();
+  const module = await layoutKernel();
   const clearance = new TrackClearance();
   clearance.add(rectOutline(GAP_WALL_LDU));
   const studlessTops = new TrackClearance();
@@ -3546,7 +3582,7 @@ it("asks at most a frame's work of support questions in each frame of a module s
   const close = (engine: ResumableClearClosure) =>
     beginClosure(layout.kit, start, goal, CLOSURE_BUDGET, site, engine);
 
-  const framed = close(new KernelClearClosure(kernel));
+  const framed = close(new KernelClearClosure(module));
   const askedPerFrame: number[] = [];
   let settled: ReturnType<typeof framed.advance> = null;
   while (settled === null) {
@@ -3555,13 +3591,11 @@ it("asks at most a frame's work of support questions in each frame of a module s
     askedPerFrame.push(asked - before);
   }
   const askedFramed = asked;
-  const unbounded = close(new KernelClearClosure(kernel)).advance(Number.MAX_SAFE_INTEGER);
-  const oracle = close(SYNCHRONOUS_CLEAR_CLOSURE).advance(Number.MAX_SAFE_INTEGER);
+  const unbounded = close(new KernelClearClosure(module)).advance(Number.MAX_SAFE_INTEGER);
 
   expect(askedFramed).toBeGreaterThan(FRAME_CLOSURE_WORK);
   expect(Math.max(...askedPerFrame)).toBeLessThanOrEqual(FRAME_CLOSURE_WORK);
   expect(settled).toEqual(unbounded);
-  expect(settled).toEqual(oracle);
 });
 
 const GRAPH_SEEDS = [11, 12, 13, 14];
@@ -3621,7 +3655,7 @@ it("plays the rails on the graph of exactly the layout it hands them, after ever
     const random = seeded(seed);
     const pick = (values: ReadonlyArray<number>): number =>
       values[Math.floor(random() * values.length)] ?? 0;
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const straight = placeableIndex(layout, NINE_VOLT_STRAIGHT);
     const curve = placeableIndex(layout, NINE_VOLT_CURVE);
     const switchPiece = placeableIndex(layout, RIGHT_SWITCH);
@@ -3686,7 +3720,7 @@ it("plays the rails on the graph of exactly the layout it hands them, after ever
       }
       const play = layout.playTrack();
       expect(graphArrays(play.graph), `seed ${seed}, step ${step}`).toEqual(
-        graphArrays(TrackGraph.of(play.layout)),
+        graphArrays(TrackGraph.of(play.layout, kernel)),
       );
       seen.joined = Math.max(seen.joined, play.graph.joinCount);
       seen.switches = Math.max(seen.switches, play.graph.switchCount);
@@ -3793,7 +3827,7 @@ it(
       const random = seeded(seed);
       const pick = <T>(values: ReadonlyArray<T>, fallback: T): T =>
         values[Math.floor(random() * values.length)] ?? fallback;
-      const live = new TrackDrawing(bundle, bundle.parts, colors);
+      const live = new TrackDrawing(bundle, bundle.parts, colors, onKernel);
       const supports = [await kitSupport(live), await kitSupport(live)];
       const straight = placeableIndex(live, NINE_VOLT_STRAIGHT);
       const curve = placeableIndex(live, NINE_VOLT_CURVE);
@@ -3956,7 +3990,7 @@ it(
             throw new Error(`unplanned step ${String(unplanned)}`);
           }
         }
-        const fresh = new TrackDrawing(bundle, bundle.parts, colors);
+        const fresh = new TrackDrawing(bundle, bundle.parts, colors, onKernel);
         fresh.setSupport(support);
         fresh.setTallestTrain(MY_TRAIN);
         fresh.setBands(bands);
@@ -4008,43 +4042,16 @@ it(
   SWEEP_TIMEOUT_MS,
 );
 
-const SEARCH_SCENES = 10;
-const SEARCH_SCENE_SEED = 20261201;
 const SEARCH_DRAG_MOVES = 40;
-const SEARCH_WALLS = 6;
-const SEARCH_WALL_BRICKS = 12;
 const SEARCH_AREA_STUDS: StudPoint = [96, 80];
 const SEARCH_WALL_SPAN_STUDS: StudPoint = [20, 60];
-
-function searchScene(seed: number, brick: Placeable, road: Placeable): ReadonlyArray<PlacedModel> {
-  const random = seeded(seed);
-  const [width, depth] = SEARCH_AREA_STUDS;
-  const at = (span: number) => Math.round(random() * span);
-  const items: GroundItem[] = [
-    { placeable: road, x: at(width) * STUD_LDU, z: at(depth) * STUD_LDU },
-  ];
-  for (let wall = 0; wall < SEARCH_WALLS; wall++) {
-    const [x, z] = [at(width), at(depth)];
-    const along = random() < 0.5;
-    const bricks = 1 + at(SEARCH_WALL_BRICKS);
-    for (let b = 0; b < bricks; b++) {
-      const step = b * BRICK_STEP_STUDS;
-      items.push({
-        placeable: brick,
-        x: (along ? x + step : x) * STUD_LDU,
-        z: (along ? z : z + step) * STUD_LDU,
-      });
-    }
-  }
-  return placeGround(items);
-}
 
 async function searchLayout(
   ground: ReadonlyArray<PlacedModel>,
   closures?: () => ResumableClearClosure,
 ): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), closures);
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel, closures);
   layout.setBands(bandsOver(ground, layout));
   layout.setSupport(await kitSupport(layout));
   const straights: Run = [{ kind: "straight", count: 3 }];
@@ -4073,36 +4080,6 @@ function shownDrag(layout: TrackDrawing) {
   };
 }
 
-it("lays the closure the TypeScript search lays, move for move and on release, when the layout module searches around custom bricks and a road plate's studless roadway", async () => {
-  const searching = await searchingClosures();
-  const brick = await fixtureModel(CUSTOM_BRICK);
-  const road = await loosePart(ROAD_BASEPLATE_32);
-  const oracle = await searchLayout([]);
-  const kernel = await searchLayout([], () => searching);
-  let searchedMoves = 0;
-  const closures = new Set<ClosureState>();
-  for (let scene = 0; scene < SEARCH_SCENES; scene++) {
-    const ground = searchScene(SEARCH_SCENE_SEED + scene, brick, road);
-    for (const layout of [oracle, kernel]) layout.setBands(bandsOver(ground, layout));
-    const expected: ReturnType<typeof shownDrag>[] = [];
-    const seen: ReturnType<typeof shownDrag>[] = [];
-    searchDrag(oracle, (layout) => expected.push(shownDrag(layout)));
-    searchDrag(kernel, (layout) => {
-      if (layout.dragSearching()) searchedMoves++;
-      do layout.continueDragClosure(Number.POSITIVE_INFINITY);
-      while (layout.dragSearching());
-      seen.push(shownDrag(layout));
-    });
-    for (const shown of expected) closures.add(shown.view?.closure ?? null);
-
-    expect({ scene, moves: seen }).toEqual({ scene, moves: expected });
-    expect({ scene, outcome: kernel.endDrag() }).toEqual({ scene, outcome: oracle.endDrag() });
-  }
-  expect(searchedMoves).toBeGreaterThan(0);
-  expect(closures).toContain("exact");
-  expect(closures).toContain("blocked");
-});
-
 function unjoined(layout: TrackDrawing) {
   return {
     searching: layout.dragSearching(),
@@ -4120,7 +4097,8 @@ it("shows the stroke unjoined while the layout module searches for its closure, 
     wall.push({ placeable: brick, x: (SEARCH_AREA_STUDS[0] / 2) * STUD_LDU, z: z * STUD_LDU });
   }
   const ground = placeGround(wall);
-  const oracle = await searchLayout(ground);
+  const settled = settledClosures(kernel);
+  const oracle = await searchLayout(ground, () => settled);
   const framed = await searchLayout(ground, () => searching);
   const released = await searchLayout(ground, () => searching);
   const UNJOINED = { searching: true, closure: null, joins: false };
@@ -4148,7 +4126,7 @@ it("writes ends that meet at one point without joining as one unjoined-ends row 
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const crowd = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+  const crowd = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const straight = crowd.pieceParts().find((part) => part.piece.id === "ldraw:74746");
   if (!straight) throw new Error("the 9V straight is not placeable");
   layPiece(crowd, straight.catalogIndex, latticePose(0, 0));
@@ -4277,14 +4255,15 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
     "my-repeated-straight.ldr",
     MY_REPEATED_STRAIGHT,
   );
-  const authored = modelTrackEnds(asAuthored, bundle.parts, bundle.trackCatalog);
+  const authored = modelTrackEnds(kernel, asAuthored, bundle.parts, bundle.trackCatalog);
   const unrepeated = modelTrackEnds(
+    kernel,
     withoutRepeatedInstances(asAuthored),
     bundle.parts,
     bundle.trackCatalog,
   );
   const carrying = (track: ModelTrackEnds, gapPieces: number) => {
-    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle));
+    const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
     const straight = layout.pieceParts().find((part) => part.piece.id === "ldraw:74746");
     if (!straight) throw new Error("the 9V straight is not placeable");
     layPiece(layout, straight.catalogIndex, latticePose(0, 0));
@@ -4369,10 +4348,10 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
 });
 
 it("drops the layout module's pending closure job with a cancelled drag, so later frames ask the module nothing and the module refuses the job's handle", async () => {
-  const kernel = await layoutKernel();
-  const begun = vi.spyOn(kernel, "closureBegin");
-  const advanced = vi.spyOn(kernel, "closureAdvance");
-  const searching = await searchingClosures(kernel);
+  const module = await layoutKernel();
+  const begun = vi.spyOn(module, "closureBegin");
+  const advanced = vi.spyOn(module, "closureAdvance");
+  const searching = await searchingClosures(module);
   const brick = await fixtureModel(CUSTOM_BRICK);
   const wall: GroundItem[] = [];
   const [from, to] = SEARCH_WALL_SPAN_STUDS;

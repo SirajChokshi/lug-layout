@@ -1,4 +1,4 @@
-import { isRot90 } from "@brr/math";
+import { isRot90, type Pose16 } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   PROBE_RAYS,
@@ -236,9 +236,78 @@ const UNKNOWN_MEMBER = -91;
 const BAD_NETWORK_STAGING = -92;
 const NOTHING_HELD = -93;
 const NETWORK_END_WORDS = 3;
+const NETWORK_AMONG_WORDS = 2;
+const NETWORK_COEFFICIENT_WORDS = 2;
+const ZETA_COEFFICIENTS = 8;
+const NETWORK_POSITION_WORDS = NETWORK_COEFFICIENT_WORDS * ZETA_COEFFICIENTS;
+export const NETWORK_POSE_WORDS = NETWORK_POSITION_WORDS + 1;
+const NETWORK_WORD_SPAN = 2 ** 32;
+const NETWORK_AMONG_END_WORDS = NETWORK_POSE_WORDS + 2;
+const NETWORK_WORD_BITS = 32n;
+const NETWORK_WORD_MASK = 0xffffffffn;
+const NETWORK_COEFFICIENT_BITS = 64;
+const INT64_MIN = -(1n << 63n);
+const INT64_MAX = (1n << 63n) - 1n;
+const INT32_MIN = -(2 ** 31);
+const INT32_MAX = 2 ** 31 - 1;
+const UINT32_MAX = 2 ** 32 - 1;
+export const NOT_JOINED = 0xffffffff;
+
+export interface NetworkAmongEnd {
+  readonly pose: Pose16;
+  readonly yPlates: number;
+  readonly frame: number;
+}
+
+export interface NetworkEndsJoined {
+  readonly partner: Uint32Array;
+  readonly point: Uint32Array;
+}
+
+export function checkNetworkWord(value: number, what: string): number {
+  if (!Number.isInteger(value) || value < INT32_MIN || value > INT32_MAX) {
+    throw new RangeError(`${what} ${value} does not fit the track network's int32 words`);
+  }
+  return value;
+}
+
+export function checkNetworkId(value: number, what: string): number {
+  if (!Number.isInteger(value) || value < 0 || value > UINT32_MAX) {
+    throw new RangeError(`${what} ${value} is not a uint32 track network id`);
+  }
+  return value;
+}
+
+function writeNetworkCoefficients(
+  words: Uint32Array,
+  at: number,
+  position: ReadonlyArray<bigint>,
+): void {
+  for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
+    const low = at + NETWORK_COEFFICIENT_WORDS * k;
+    const coefficient = position[k] ?? 0n;
+    const exact = Number(coefficient);
+    if (Number.isSafeInteger(exact)) {
+      const high = Math.floor(exact / NETWORK_WORD_SPAN);
+      words[low] = exact - high * NETWORK_WORD_SPAN;
+      words[low + 1] = high >>> 0;
+      continue;
+    }
+    if (coefficient < INT64_MIN || coefficient > INT64_MAX) {
+      throw new RangeError(`track coefficient ${coefficient} passes the network's 64-bit words`);
+    }
+    const bits = BigInt.asUintN(NETWORK_COEFFICIENT_BITS, coefficient);
+    words[low] = Number(bits & NETWORK_WORD_MASK);
+    words[low + 1] = Number(bits >> NETWORK_WORD_BITS);
+  }
+}
+
+export function writeNetworkPose(words: Uint32Array, at: number, pose: Pose16): void {
+  writeNetworkCoefficients(words, at, pose.position);
+  words[at + NETWORK_POSITION_WORDS] = pose.heading;
+}
 const NO_RUN = 0xffffffff;
 const KIT_HEADINGS = 16;
-const ZETA_COEFFICIENTS = 8;
 const FIT_MISS_FOUND = 1;
 const END_MISS_KINDS = [null, "higher", "lower", "turned", "short"] as const;
 
@@ -386,6 +455,7 @@ export interface LayoutExports {
   readonly brr_layout_network_point: Call;
   readonly brr_layout_network_joins: Call;
   readonly brr_layout_network_members: Call;
+  readonly brr_layout_network_among: Call;
   readonly brr_layout_kind: Call;
   readonly brr_layout_lattice: Call;
   readonly brr_layout_place: Call;
@@ -528,6 +598,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_network_point",
   "brr_layout_network_joins",
   "brr_layout_network_members",
+  "brr_layout_network_among",
   "brr_layout_kind",
   "brr_layout_lattice",
   "brr_layout_place",
@@ -694,6 +765,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_network_point: take("brr_layout_network_point"),
     brr_layout_network_joins: take("brr_layout_network_joins"),
     brr_layout_network_members: take("brr_layout_network_members"),
+    brr_layout_network_among: take("brr_layout_network_among"),
     brr_layout_kind: take("brr_layout_kind"),
     brr_layout_lattice: take("brr_layout_lattice"),
     brr_layout_place: take("brr_layout_place"),
@@ -1564,7 +1636,7 @@ export class LayoutKernel {
     open: KernelZetaPose,
     openPlates: number,
   ): KernelEndMiss | null {
-    if (!this.stagePoses(held, open)) return null;
+    this.stagePositions(held, open);
     const code = this.exports.brr_layout_track_end_miss(
       held.heading,
       heldPlates,
@@ -1582,7 +1654,7 @@ export class LayoutKernel {
     entry: KernelZetaPose,
     straightStuds: number,
   ): KernelFitMiss | null {
-    if (!this.stagePoses(anchor, entry)) return null;
+    this.stagePositions(anchor, entry);
     const code = this.exports.brr_layout_track_fit_miss(
       anchor.heading,
       entry.heading,
@@ -1595,18 +1667,11 @@ export class LayoutKernel {
     return { aside: words[at] ?? 0, along: words[at + 1] ?? 0, nearer: words[at + 2] === 1 };
   }
 
-  private stagePoses(first: KernelZetaPose, second: KernelZetaPose): boolean {
-    const bytes = this.exports.brr_layout_floats(2 * ZETA_COEFFICIENTS) >>> 0;
-    const at = bytes / Float64Array.BYTES_PER_ELEMENT;
-    const floats = this.memoryFloats();
-    for (let k = 0; k < ZETA_COEFFICIENTS; k++) {
-      const a = Number(first.position[k] ?? 0n);
-      const b = Number(second.position[k] ?? 0n);
-      if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return false;
-      floats[at + k] = a;
-      floats[at + ZETA_COEFFICIENTS + k] = b;
-    }
-    return true;
+  private stagePositions(first: KernelZetaPose, second: KernelZetaPose): void {
+    const at = this.exports.brr_layout_words(2 * NETWORK_POSITION_WORDS) >>> WORD_SHIFT;
+    const words = this.memoryWords();
+    writeNetworkCoefficients(words, at, first.position);
+    writeNetworkCoefficients(words, at + NETWORK_POSITION_WORDS, second.position);
   }
 
   closureBegin(begin: KernelClosureBegin): number {
@@ -2697,6 +2762,32 @@ export class LayoutKernel {
 
   networkMembers(): number {
     return this.exports.brr_layout_network_members();
+  }
+
+  networkAmong(ends: ReadonlyArray<NetworkAmongEnd>): NetworkEndsJoined {
+    const words = new Uint32Array(1 + ends.length * NETWORK_AMONG_END_WORDS);
+    words[0] = ends.length;
+    ends.forEach((end, e) => {
+      const at = 1 + e * NETWORK_AMONG_END_WORDS;
+      writeNetworkPose(words, at, end.pose);
+      words[at + NETWORK_POSE_WORDS] = checkNetworkWord(end.yPlates, "height") >>> 0;
+      words[at + NETWORK_POSE_WORDS + 1] = checkNetworkId(end.frame, "frame");
+    });
+    this.stageWords(words);
+    const count = this.exports.brr_layout_network_among(words.length);
+    if (count < 0) throw this.failure(count);
+    const rows = new Uint32Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out() >>> 0,
+      count * NETWORK_AMONG_WORDS,
+    );
+    const partner = new Uint32Array(count);
+    const point = new Uint32Array(count);
+    for (let e = 0; e < count; e++) {
+      partner[e] = rows[NETWORK_AMONG_WORDS * e] ?? NOT_JOINED;
+      point[e] = rows[NETWORK_AMONG_WORDS * e + 1] ?? e;
+    }
+    return { partner, point };
   }
 
   private stageWords(words: Uint32Array, length = words.length): void {

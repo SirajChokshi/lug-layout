@@ -46,7 +46,7 @@ brick-tablegen = { path = "crates/brick-tablegen" }
 brick-layout = { path = "crates/brick-layout" }
 brick-pins = { path = "crates/brick-pins" }
 brick-track = { path = "crates/brick-track", default-features = false }
-lug-engine = { path = "crates/lug-engine" }
+lug-engine = { path = "crates/lug-engine", default-features = false }
 miniz_oxide = "0.9.1"
 libm = "0.2.16"
 num-bigint = { version = "0.4", default-features = false }

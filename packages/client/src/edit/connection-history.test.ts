@@ -162,7 +162,7 @@ async function startedHolesOf(editor: Editor): Promise<HolePins> {
 
 async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
   const mating = keptSearchOf(editor)["mating"];
-  const network = editor["trackNetwork"];
+  const network = editor["trackEnds"]["network"];
   const kernel = editor["layoutKernel"].kernel;
   if (kernel === null) throw new Error("the editor started without its layout module");
   const solver = new ConnectionSolver(mating, SOLVER_FAMILIES, [new TrackEndFinder(network)]);
@@ -171,14 +171,9 @@ async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
   bodies.useKernel(kernel);
   const rests = new RestFaces();
   rests.useKernel(kernel);
-  const fresh = new PlacementSearch(
-    solver,
-    mating,
-    await startedHolesOf(editor),
-    bodies,
-    rests,
-    network,
-  );
+  const fresh = new PlacementSearch(solver, mating, await startedHolesOf(editor), bodies, rests, {
+    onLaidChange: () => undefined,
+  });
   const placed = [...editor["placed"].models()].flatMap((model) => {
     const id = editor["searchIds"].get(model.id);
     return id === undefined ? [] : [{ id, model }];

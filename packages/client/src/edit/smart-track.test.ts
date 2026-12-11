@@ -26,7 +26,6 @@ import {
   type Pose16,
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -47,8 +46,7 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
-import { searchingClosures } from "./closure-search.test-support.ts";
+import { searchingClosures, settledClosures } from "./closure-search.test-support.ts";
 import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
@@ -71,6 +69,10 @@ import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -173,14 +175,14 @@ function drawingWith(
   colors: ColorTable,
   smart: boolean,
   closures?: () => ResumableClearClosure,
-  kernel?: () => LayoutKernel | null,
+  module: () => LayoutKernel = onKernel,
 ): TrackDrawing {
   const made = new TrackDrawing(
     { ...bundle, ...railHeads },
     bundle.parts,
     colors,
+    module,
     closures,
-    kernel,
   );
   made.setSmart(smart);
   return made;
@@ -189,13 +191,9 @@ function drawingWith(
 function drawing(
   smart: boolean,
   closures?: () => ResumableClearClosure,
-  kernel?: () => LayoutKernel | null,
+  module?: () => LayoutKernel,
 ): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures, kernel);
-}
-
-async function shippedKernel(): Promise<LayoutKernel> {
-  return layoutKernelOf(await WebAssembly.compile(await engineModuleBytes("layout")));
+  return drawingWith(new ColorTable(bundle), smart, closures, module);
 }
 
 function layLine(
@@ -508,7 +506,7 @@ async function usersYardInstances(): Promise<TrackInstances> {
 }
 
 function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
-  const track = modelTrackEnds(instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
   const pieces = heldPieces(track, frame, 0);
@@ -526,6 +524,7 @@ function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArra
 
 async function filePieces(name: string, text: string): Promise<ReadonlyArray<FramedTrackPiece>> {
   const track = modelTrackEnds(
+    kernel,
     await importedInstances(name, text),
     bundle.parts,
     bundle.trackCatalog,
@@ -699,8 +698,7 @@ it(
 it(
   "from an open end no exact run reaches a crossing out of line, so the run stops short before the laid track, lifts nothing, and says no part fits with how far the nearest crossing is from the run's line and from whole straights",
   async () => {
-    const kernel = await shippedKernel();
-    const layout = drawing(true, undefined, () => kernel);
+    const layout = drawing(true);
     layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
     layLine(layout, [67, -48], 4, 1);
     const across = stroke(
@@ -1884,9 +1882,10 @@ function compareSliced(
 }
 
 it(
-  "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what the TypeScript search shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what it lays with the TypeScript search",
+  "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what a search run to the end shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what that search lays",
   async () => {
     const searching = await searchingClosures();
+    const settled = settledClosures(kernel);
     const random = seeded(PENDING_SEED);
     const coordinate = (): number => Math.round((random() * 2 - 0.5) * FIELD_STUDS) / 2;
     const layouts = [
@@ -1900,7 +1899,7 @@ it(
     ];
     const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
     for (let i = 0; i < PENDING_STROKES; i++) {
-      const oracle = drawing(true);
+      const oracle = drawing(true, () => settled);
       const sliced = drawing(true, () => searching);
       await layouts[i % layouts.length]?.(oracle);
       await layouts[i % layouts.length]?.(sliced);
@@ -1913,7 +1912,7 @@ it(
       if (i % 3 === 2) corners[corners.length - 1] = onTrack;
       compareSliced(`stroke ${i}`, oracle, sliced, polyline(corners), tally);
     }
-    const [oracle, sliced] = [drawing(true), drawing(true, () => searching)];
+    const [oracle, sliced] = [drawing(true, () => settled), drawing(true, () => searching)];
     for (const layout of [oracle, sliced]) {
       layLine(layout, [-48, 0], 0, OPEN_GROUND_LINE);
       layLine(layout, OPEN_GROUND_GOAL, 0, OPEN_GROUND_LINE);

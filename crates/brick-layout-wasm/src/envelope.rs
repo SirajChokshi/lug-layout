@@ -1,11 +1,12 @@
-use brick_rolling::{
+use lug_engine::rolling::{
     Bogie, Check, Envelope, Guide, Guideway, LocalBox, Outline, Progress, RailBand, Real, Rigid,
     Section, Train, Verdict, WorldBox,
 };
-use brick_track::laid::ZETA_COEFFICIENTS;
-use brick_track::{LaidTrack, Route, Segment, TrackPose};
+use lug_engine::track::laid::ZETA_COEFFICIENTS;
+use lug_engine::track::{LaidTrack, Route, Segment, TrackPose};
 
 use crate::state::State;
+use crate::STATE;
 
 pub const ENVELOPE_CLEAR: i32 = 0;
 pub const ENVELOPE_CONFLICT: i32 = 1;
@@ -435,4 +436,69 @@ impl State {
     pub fn out_floats(&mut self) -> usize {
         self.envelopes.out_floats.as_mut_ptr() as usize
     }
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_new(routes: usize, successors: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_new(routes, successors))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_refused(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_refused(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.guideway_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_new(guideway: u32, trains: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_new(guideway, trains))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_size(handle: u32) -> i32 {
+    STATE.with_borrow(|state| state.envelope_size(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_check(
+    handle: u32,
+    boxes: usize,
+    budget: u32,
+    units: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_check(handle, boxes, budget, units))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_resume(handle: u32, units: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_resume(handle, units))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.envelope_outline(handle, step, pairs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.envelope_drop(handle));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_out_floats() -> usize {
+    STATE.with_borrow_mut(State::out_floats)
 }

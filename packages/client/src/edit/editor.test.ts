@@ -38,6 +38,7 @@ import type {
   OmrSetsFile,
   RecordedIdentification,
   RollingDiagnosticsFile,
+  TrackCatalog,
 } from "@brr/schema/bundle";
 import {
   CAMERA_FOV_DEGREES,
@@ -83,6 +84,7 @@ import {
   type RampPart,
   type RoadPlacement,
   TrackGraph,
+  LAID_TRACK_OWNER,
   type TrackNetworkIndex,
 } from "@brr/domain";
 import {
@@ -273,7 +275,11 @@ import type { IInputController, InputShell, PointerInput } from "../input/input-
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
-import { layoutEngine, TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import {
+  layoutEngine,
+  layoutKernelForTests,
+  TestLayoutKernelLoader,
+} from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
 import {
@@ -17804,7 +17810,7 @@ async function metalRailedOvalAfterItsCheck(landing: CheckLanding) {
   const poses = posesOf(editor);
   return {
     drawn: graphShape(track.graph),
-    own: graphShape(TrackGraph.of(track.layout)),
+    own: graphShape(TrackGraph.of(track.layout, graphModule)),
     during,
     open: network.openEnds().length,
     joins: network.joins(),
@@ -28375,7 +28381,7 @@ it("reads the track graph from the one track network exactly as the combined lay
   const network = captured.network;
   if (!drawing || !network) throw new Error("the editor has no track drawing or network");
   const track = drawing.playTrack();
-  const own = TrackGraph.of(track.layout);
+  const own = TrackGraph.of(track.layout, graphModule);
 
   expect(graphShape(track.graph)).toEqual(graphShape(own));
   expect({ members: network.memberCount, joins: network.joins() }).toEqual({
@@ -44025,9 +44031,11 @@ function parityText(value: unknown): string {
     JSON.stringify(value, (key, v: unknown) =>
       key.endsWith("Ms") || typeof v === "function"
         ? undefined
-        : ArrayBuffer.isView(v)
-          ? Array.from(v as unknown as ArrayLike<number>)
-          : v,
+        : typeof v === "bigint"
+          ? v.toString()
+          : ArrayBuffer.isView(v)
+            ? Array.from(v as unknown as ArrayLike<number>)
+            : v,
     ),
   );
   return JSON.stringify(plain, null, 1);
@@ -44192,5 +44200,288 @@ for (const seed of LIFT_PARITY_SEEDS) {
       expect(parityText(log)).toBe(parityText(recorded.answers));
     },
     PARITY_TIMEOUT_MS,
+  );
+}
+
+const graphModule = await layoutKernelForTests();
+const TRACK_PARITY_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const TRACK_PARITY_SEED_STRIDE = 104_729;
+const TRACK_PARITY_SPAN_STUDS = 120;
+const TRACK_PARITY_REACH_STUDS = 3;
+const TRACK_PARITY_DRAG_STUDS = 60;
+const TRACK_PARITY_PIECES = [
+  NINE_VOLT_STRAIGHT,
+  NINE_VOLT_CURVE,
+  RIGHT_SWITCH,
+  NINE_VOLT_CROSSING,
+  PLASTIC_STRAIGHT,
+];
+const TRACK_PARITY_ENDS = Array.from({ length: 4 }, (_, end) => end);
+const TRACK_PARITY_RUN_STRAIGHTS = 2;
+const TRACK_PARITY_EAST_STUDS = 16n;
+
+interface HandLaidRun {
+  readonly numerator: bigint;
+  readonly denominator: bigint;
+  readonly zStuds: bigint;
+  readonly repeatLast: boolean;
+}
+
+const TRACK_PARITY_HAND_LAID: ReadonlyArray<HandLaidRun> = [
+  {
+    numerator: 4_478_554_083n,
+    denominator: 3_166_815_962n,
+    zStuds: 100n,
+    repeatLast: false,
+  },
+  {
+    numerator: 14_398_739_476_117_879n,
+    denominator: 10_181_446_324_101_389n,
+    zStuds: 200n,
+    repeatLast: false,
+  },
+  { numerator: 0n, denominator: 0n, zStuds: 50n, repeatLast: true },
+  { numerator: 0n, denominator: 0n, zStuds: 150n, repeatLast: false },
+];
+const TRACK_PARITY_ANSWERS = new URL(
+  "../../../test-fixtures/track-parity/typescript-track-answers.json.gz",
+  import.meta.url,
+);
+
+interface RecordedTrackRun {
+  readonly seed: number;
+  readonly answers: ReadonlyArray<unknown>;
+}
+
+async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
+  const gz = await readFile(TRACK_PARITY_ANSWERS);
+  const runs: ReadonlyArray<RecordedTrackRun> = JSON.parse(gunzipSync(gz).toString("utf8"));
+  const run = runs.find((recorded) => recorded.seed === seed);
+  if (!run) throw new Error(`the recorded TypeScript track answers hold no run for seed ${seed}`);
+  return run;
+}
+
+function networkAnswers(network: TrackNetworkIndex, laid: number) {
+  const open = network.openEnds();
+  return {
+    members: network.memberCount,
+    joins: network.joins(),
+    open: open.map(({ owner, piece, end }) => [owner, piece, end]),
+    crowds: open.map(({ owner, piece, end }) =>
+      network.pointHolders(owner, piece, end).map((at) => [at.owner, at.piece, at.end]),
+    ),
+    partners: Array.from({ length: laid }, (_, piece) =>
+      TRACK_PARITY_ENDS.map((end) => {
+        const across = network.partner(LAID_TRACK_OWNER, piece, end);
+        return across ? [across.owner, across.piece, across.end] : null;
+      }),
+    ),
+  };
+}
+
+for (const seed of TRACK_PARITY_SEEDS) {
+  it(
+    `answers every lay, drag, user's track model, far run, loop closure and undo of track parity run ${seed} byte for byte as the TypeScript track network and closure search did`,
+    async () => {
+      const { editor, backend, container, frame } = await startEditor(
+        [],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+        },
+      );
+      const network = container.get(TRACK_NETWORK);
+      const { trackCatalog } = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
+      const farWorld = await withFarTrack(
+        editor,
+        backend,
+        container.get(WORLD_REPOSITORY),
+        trackCatalog,
+      );
+      if (!(await editor.importWorld(farWorld, "my-far-runs.brr.zip"))) {
+        throw new Error(
+          `the world with far runs didn't open: ${JSON.stringify(editor.snapshot().fileError)} ${JSON.stringify(container.get(NOTICES).notices())}`,
+        );
+      }
+      const opened = {
+        laid: editor.dump().laidTrack,
+        network: networkAnswers(network, editor.dump().laidTrack.length),
+      };
+      const yard = await importUserFile(
+        editor,
+        "my-twin-line-yard.ldr",
+        new Uint8Array(await readFile(USERS_YARD)),
+      );
+      const oneStraight = await importUserFile(
+        editor,
+        "my-one-straight.ldr",
+        usersBricks("my-one-straight.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+      );
+      const rand = parityRandom(seed * TRACK_PARITY_SEED_STRIDE);
+      const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
+      const studs = (span: number): number => Math.round((rand() - 0.5) * span) * STUD;
+      const spot = (): [number, number] => {
+        const ends = editor.dump().trackEnds;
+        if (ends.length > 0 && rand() < 0.75) {
+          const end = choose(ends);
+          return [
+            onLattice(end.xLdu) + studs(2 * TRACK_PARITY_REACH_STUDS),
+            onLattice(end.zLdu) + studs(2 * TRACK_PARITY_REACH_STUDS),
+          ];
+        }
+        return [studs(TRACK_PARITY_SPAN_STUDS), studs(TRACK_PARITY_SPAN_STUDS)];
+      };
+      const log: unknown[] = [];
+      const recorded = await recordedTrackRun(seed);
+      for (let step = 0; step < recorded.answers.length; step++) {
+        const roll = rand();
+        let did: unknown;
+        if (roll < 0.3) {
+          const piece = choose(TRACK_PARITY_PIECES);
+          const turns = Math.floor(rand() * 4);
+          const at = spot();
+          editor.chooseItem(`${TRACK_PIECE_PREFIX}${piece}`);
+          for (let t = 0; t < turns; t++) editor.rotate(0);
+          backend.aim(...at);
+          editor.pointerMove(0, 0);
+          const held = editor.snapshot().track?.held ?? null;
+          editor.click(0, 0, 0);
+          did = { lay: piece, turns, at, held };
+        } else if (roll < 0.45) {
+          const from = spot();
+          const to: [number, number] = [
+            from[0] + studs(TRACK_PARITY_DRAG_STUDS),
+            from[1] + studs(TRACK_PARITY_DRAG_STUDS),
+          ];
+          editor.chooseItem(TRACK_ITEM_ID);
+          backend.aim(...from);
+          editor.pointerMove(0, 0);
+          const started = editor.dragStart(0, 0);
+          if (started) {
+            backend.aim(...to);
+            editor.dragMove(0, 0);
+            editor.dragEnd(0, 0, 0);
+          }
+          did = { drag: [from, to], started };
+        } else if (roll < 0.58) {
+          const model = rand() < 0.5 ? yard : oneStraight;
+          const turns = Math.floor(rand() * 4);
+          const at = spot();
+          await chosen(editor, model);
+          for (let t = 0; t < turns; t++) editor.rotate(0);
+          backend.aim(...at);
+          editor.pointerMove(0, 0);
+          const placement = (await settledHover(editor, frame))?.placement ?? null;
+          const before = editor.snapshot().placements;
+          editor.click(0, 0, 0);
+          did = {
+            model: model === yard ? "my-twin-line-yard.ldr" : "my-one-straight.ldr",
+            turns,
+            at,
+            offer: placement ? { pose: placement.pose, trackJoins: placement.trackJoins } : null,
+            placed: editor.snapshot().placements > before,
+          };
+        } else if (roll < 0.7) {
+          editor.chooseItem(TRACK_ITEM_ID);
+          const { closures } = await scannedLoops(editor, frame);
+          const closed = closures.length > 0 && rand() < 0.7 ? choose(closures).key : null;
+          if (closed !== null) editor.closeTrackLoop(closed, 0);
+          did = { loops: closures, closed };
+        } else if (roll < 0.84) {
+          editor.undo(0);
+          did = "undo";
+        } else {
+          const at = spot();
+          editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+          backend.aim(...at);
+          editor.pointerMove(0, 0);
+          did = { hover: at, held: editor.snapshot().track?.held ?? null };
+        }
+        const { laidTrack, trackEnds } = editor.dump();
+        const { pieces, openEnds, joins } = editor.snapshot().track ?? {};
+        log.push({
+          step,
+          opened: step === 0 ? opened : null,
+          did,
+          track: { pieces, openEnds, joins },
+          laidTrack,
+          trackEnds,
+          poses: posesOf(editor),
+          network: networkAnswers(network, laidTrack.length),
+        });
+      }
+      expect(parityText(log)).toBe(parityText(recorded.answers));
+    },
+    PARITY_TIMEOUT_MS,
+  );
+}
+
+async function withFarTrack(
+  editor: IEditor,
+  backend: AimedBackend,
+  repository: IWorldRepository,
+  trackCatalog: TrackCatalog,
+): Promise<Uint8Array> {
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const archive = decodedOrThrow(
+    await repository.readArchive((await editor.exportWorld()).bytes),
+    "the export can't be read",
+  );
+  const at = archive.shards.findIndex((shard) => shard.track.length > 0);
+  const shard = archive.shards[at];
+  const laid = shard?.track[0];
+  if (!shard || !laid) throw new Error("the exported world has no shard with the laid straight");
+  const runs = TRACK_PARITY_HAND_LAID.flatMap(({ numerator, denominator, zStuds, repeatLast }) => {
+    const placements = chainedPoses(
+      { parts: [], trackCatalog },
+      pose16(
+        zeta16([
+          numerator + TRACK_PARITY_EAST_STUDS,
+          0n,
+          -denominator,
+          0n,
+          zStuds,
+          0n,
+          denominator,
+          0n,
+        ]),
+        0,
+      ),
+      Array.from({ length: TRACK_PARITY_RUN_STRAIGHTS }, () => NINE_VOLT_STRAIGHT),
+    ).map(([, placement]) => placement);
+    const last = placements.at(-1);
+    return repeatLast && last ? [...placements, last] : placements;
+  });
+  const track = [
+    ...shard.track,
+    ...runs.map((placement, k) => ({
+      ...laid,
+      index: shard.track.length + k,
+      heading: placement.heading,
+      position: placement.position.map(String),
+    })),
+  ];
+  const shards = archive.shards.map((each, k) => (k === at ? { ...each, track } : each));
+  const manifest = {
+    ...archive.manifest,
+    track: archive.manifest.track + runs.length,
+    shards: archive.manifest.shards.map((entry) =>
+      shardName(entry.superChunk) === shardName(shard.superChunk)
+        ? { ...entry, track: track.length }
+        : entry,
+    ),
+  };
+  const utf8 = new TextEncoder();
+  return writeStoredZip(
+    worldArchiveFiles({ ...archive, manifest, shards }).map((file) => ({
+      name: file.name,
+      bytes: utf8.encode(file.text),
+    })),
   );
 }

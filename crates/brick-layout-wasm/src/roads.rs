@@ -7,6 +7,7 @@ use lug_engine::roads::{
 use std::collections::BTreeMap;
 
 use crate::state::State;
+use crate::STATE;
 
 pub const UNKNOWN_ROADS: i32 = -140;
 pub const UNKNOWN_ROAD_SURFACE: i32 = -141;
@@ -681,6 +682,331 @@ impl State {
 
 pub fn road_key(low: u32, high: u32) -> u64 {
     key(low, high)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_new() -> i32 {
+    STATE.with_borrow_mut(State::roads_new)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_drop(handle: u32) {
+    STATE.with_borrow_mut(|state| state.roads_drop(handle));
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_surface(
+    key_low: u32,
+    key_high: u32,
+    min_x: i32,
+    min_z: i32,
+    columns: u32,
+    rows: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| {
+        state.roads_surface(key, [min_x, min_z], columns as usize, rows as usize)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_surface_unload(key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_surface_unload(key))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_body(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    boxes: u32,
+    road: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_body(handle, key, boxes as usize, road != 0))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_body_unload(handle: u32, key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_body_unload(handle, key))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_cells(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    count: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_cells(handle, key, count as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_cells_unload(handle: u32, key_low: u32, key_high: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_cells_unload(handle, key))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_place(
+    handle: u32,
+    id: i32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_plates,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_place(handle, id, key, &at))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_unplace(handle: u32, id: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_unplace(handle, id))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_unplace_all(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_unplace_all(handle))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_add(
+    handle: u32,
+    id: i32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_ldu,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_add(handle, id, key, &at))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_remove(handle: u32, id: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_remove(handle, id))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_clear(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_clear(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_touch(
+    handle: u32,
+    min_cell_x: i32,
+    min_cell_z: i32,
+    max_cell_x: i32,
+    max_cell_z: i32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.roads_touch(handle, [min_cell_x, min_cell_z, max_cell_x, max_cell_z])
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_report(handle: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_report(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_view(handle: u32, exempt: u32, carry: f64) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_view(handle, exempt as usize, carry))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_view_drop(handle: u32, view: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_view_drop(handle, view))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_fit(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_ldu,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_fit(handle, view, key, &at))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_clean(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u32,
+    contact: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_ldu,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_clean(handle, view, key, &at, contact != 0))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_overlap(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u32,
+    enough: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_ldu,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_overlap(handle, view, key, &at, enough))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_describe(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_ldu: i32,
+    rot: u32,
+    surroundings: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    let at = RoadPose {
+        x,
+        z,
+        y: y_ldu,
+        rot,
+    };
+    STATE.with_borrow_mut(|state| state.roads_describe(handle, view, key, &at, surroundings != 0))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_snaps(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    preferred_rot: u32,
+    direction: i32,
+    cursor_x: i32,
+    cursor_z: i32,
+    turns: u32,
+    fixed: u32,
+    height: i32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| {
+        state.roads_snaps(
+            handle,
+            view,
+            key,
+            preferred_rot,
+            direction,
+            [cursor_x, cursor_z],
+            turns,
+            [fixed, height as u32],
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_resting(handle: u32, x: i32, z: i32, table_plates: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.roads_resting(handle, x, z, table_plates))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_lift(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    rot: u32,
+    footprints: u32,
+    steps: u32,
+) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| {
+        state.roads_lift(
+            handle,
+            key,
+            [x, z],
+            rot,
+            [footprints as usize, steps as usize],
+        )
+    })
 }
 
 #[cfg(test)]

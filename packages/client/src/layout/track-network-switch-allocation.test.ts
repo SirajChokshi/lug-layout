@@ -2,7 +2,6 @@ import {
   CandidatePoses,
   KernelTrackNetwork,
   TrackEndFinder,
-  TrackNetwork,
   type ModelConnectors,
   type TrackNetworkIndex,
 } from "@brr/domain";
@@ -16,7 +15,7 @@ import {
   loadTrackNetworkScene,
   modelOf,
   Seeded,
-} from "./track-network-parity.test-support.ts";
+} from "./track-network-scene.test-support.ts";
 
 beforeAll(loadTrackNetworkScene);
 
@@ -78,17 +77,14 @@ function switchingHeldTrack(network: TrackNetworkIndex) {
 }
 
 it(
-  "switches a held model between two models' track and back, ranking each, without allocating once warm, in the TypeScript twin and the layout module alike",
+  "switches a held model between two models' track and back, ranking each, without allocating once warm, on the layout module's network",
   async () => {
     const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
     const quiet = Array.from({ length: MEASURED_WINDOWS }, () => QUIET_WINDOW);
 
-    expect({
-      twin: switchingHeldTrack(new TrackNetwork()),
-      module: switchingHeldTrack(new KernelTrackNetwork(kernel)),
-    }).toEqual({
-      twin: { windows: quiet, answeredBoth: true },
-      module: { windows: quiet, answeredBoth: true },
+    expect(switchingHeldTrack(new KernelTrackNetwork(kernel))).toEqual({
+      windows: quiet,
+      answeredBoth: true,
     });
   },
   TIMEOUT_MS,

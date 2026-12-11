@@ -1,12 +1,17 @@
-import { ZETA16_COEFFICIENT_COUNT, type Pose16 } from "@brr/math";
 import type { CandidatePoses, LatticePose } from "../connect/candidate-poses.ts";
 import { IntKeyMap, MISSING } from "../connect/int-key-map.ts";
-import type { LayoutKernel } from "../layout-kernel.ts";
 import {
   checkNetworkId,
   checkNetworkWord,
-  coefficientWord,
-  poseFitsNetworkWords,
+  NETWORK_POSE_WORDS,
+  NOT_JOINED,
+  writeNetworkPose,
+  type LayoutKernel,
+  type NetworkAmongEnd,
+} from "../layout-kernel.ts";
+import type { PieceEnds } from "./piece-ends.ts";
+import type { GraphMembers } from "./track-graph.ts";
+import {
   type NetworkEndRef,
   type NetworkHeldEnd,
   type NetworkMates,
@@ -16,28 +21,21 @@ import {
   NO_EXCEPT,
 } from "./track-network.ts";
 
-const COEFFICIENTS = ZETA16_COEFFICIENT_COUNT;
-const POSE_WORDS = COEFFICIENTS + 1;
+const POSE_WORDS = NETWORK_POSE_WORDS;
 const PIECE_END_WORDS = POSE_WORDS + 1;
 const HELD_END_WORDS = POSE_WORDS + 2;
 const POSE_OUT_WORDS = 4;
 const MATE_OUT_WORDS = 4;
 const END_OUT_WORDS = 3;
 const MEMBER_KEY_INTS = 2;
-
-function writePose(words: Uint32Array, at: number, pose: Pose16): void {
-  for (let k = 0; k < COEFFICIENTS; k++) {
-    words[at + k] = coefficientWord(pose.position[k] ?? 0n, "track coefficient") >>> 0;
-  }
-  words[at + COEFFICIENTS] = pose.heading;
-}
+const OWN_OWNER = 0;
 
 function heldEndWords(ends: ReadonlyArray<NetworkHeldEnd>): Uint32Array {
   const words = new Uint32Array(1 + ends.length * HELD_END_WORDS);
   words[0] = ends.length;
   ends.forEach((end, e) => {
     const at = 1 + e * HELD_END_WORDS;
-    writePose(words, at, end.pose);
+    writeNetworkPose(words, at, end.pose);
     words[at + POSE_WORDS] = checkNetworkWord(end.yPlates, "height") >>> 0;
     words[at + POSE_WORDS + 1] = checkNetworkId(end.instance, "instance");
   });
@@ -62,22 +60,9 @@ const ID_WORDS = 5;
 interface EncodedMember {
   readonly ids: Int32Array;
   readonly words: Uint32Array;
-  fits: boolean;
-  ownerFrame: Pose16;
-  placement: Pose16;
+  ownerFrame: NetworkMember["ownerFrame"];
+  placement: NetworkMember["placement"];
   ends: NetworkMember["ends"];
-}
-
-function fitsKernelWords(member: NetworkMember): boolean {
-  if (!poseFitsNetworkWords(member.ownerFrame) || !poseFitsNetworkWords(member.placement)) {
-    return false;
-  }
-  const { ends } = member;
-  for (let e = 0; e < ends.length; e++) {
-    const end = ends[e];
-    if (end && !poseFitsNetworkWords(end.pose)) return false;
-  }
-  return true;
 }
 
 function memberWordCount(member: NetworkMember): number {
@@ -104,28 +89,26 @@ function idsMatch(ids: Int32Array, member: NetworkMember): boolean {
 
 function writeMemberWords(words: Uint32Array, member: NetworkMember): void {
   const { ends } = member;
-  writePose(words, 0, member.ownerFrame);
-  writePose(words, POSE_WORDS, member.placement);
+  writeNetworkPose(words, 0, member.ownerFrame);
+  writeNetworkPose(words, POSE_WORDS, member.placement);
   words[2 * POSE_WORDS] = ends.length;
   for (let e = 0; e < ends.length; e++) {
     const end = ends[e];
     if (!end) continue;
     const at = 2 * POSE_WORDS + 1 + e * PIECE_END_WORDS;
-    writePose(words, at, end.pose);
+    writeNetworkPose(words, at, end.pose);
     words[at + POSE_WORDS] = checkNetworkWord(end.risePlates, "rise") >>> 0;
   }
 }
 
 function encodedMember(member: NetworkMember): EncodedMember {
-  const fits = fitsKernelWords(member);
   const words = new Uint32Array(memberWordCount(member));
-  if (fits) writeMemberWords(words, member);
+  writeMemberWords(words, member);
   const ids = new Int32Array(ID_WORDS);
   writeMemberIds(ids, member);
   return {
     ids,
     words,
-    fits,
     ownerFrame: member.ownerFrame,
     placement: member.placement,
     ends: member.ends,
@@ -137,7 +120,6 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
   private readonly slotKey = new Int32Array(MEMBER_KEY_INTS);
   private readonly slotOwners: number[] = [];
   private readonly slotPieces: number[] = [];
-  private readonly registered: Array<NetworkMember | null> = [];
   private readonly encodings: Array<EncodedMember | null> = [];
   private readonly heldWords = new WeakMap<ReadonlyArray<NetworkHeldEnd>, Uint32Array>();
 
@@ -158,27 +140,11 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     this.slots.clear();
     this.slotOwners.length = 0;
     this.slotPieces.length = 0;
-    this.registered.length = 0;
     this.encodings.length = 0;
   }
 
-  accepts(member: NetworkMember): boolean {
-    return this.encodedAt(this.slotOf(member.owner | 0, member.piece | 0), member).fits;
-  }
-
-  liveMembers(): ReadonlyArray<NetworkMember> {
-    return this.registered.filter((member): member is NetworkMember => member !== null);
-  }
-
   insert(member: NetworkMember): void {
-    const slot = this.slotOf(member.owner | 0, member.piece | 0);
-    const encoded = this.encodedAt(slot, member);
-    if (!encoded.fits) {
-      throw new RangeError(
-        `track network member ${member.owner}:${member.piece} has a pose past the layout kernel's int32 words`,
-      );
-    }
-    const { ids, words } = encoded;
+    const { ids, words } = this.encodedAt(this.slotOf(member.owner | 0, member.piece | 0), member);
     this.kernel.networkInsert(
       ids[ID_OWNER] ?? 0,
       ids[ID_PIECE] ?? 0,
@@ -187,7 +153,6 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       ids[ID_HEIGHT] ?? 0,
       words,
     );
-    this.registered[slot] = member;
   }
 
   private slotOf(owner: number, piece: number): number {
@@ -199,7 +164,6 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     this.slots.set(this.slotKey, slot);
     this.slotOwners.push(owner);
     this.slotPieces.push(piece);
-    this.registered.push(null);
     this.encodings.push(null);
     return slot;
   }
@@ -216,8 +180,7 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       known.placement !== member.placement ||
       known.ends !== member.ends
     ) {
-      known.fits = fitsKernelWords(member);
-      if (known.fits) writeMemberWords(known.words, member);
+      writeMemberWords(known.words, member);
       known.ownerFrame = member.ownerFrame;
       known.placement = member.placement;
       known.ends = member.ends;
@@ -228,17 +191,9 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
 
   remove(owner: number, piece: number): void {
     this.kernel.networkRemove(owner, piece);
-    this.slotKey[0] = owner;
-    this.slotKey[1] = piece;
-    const slot = this.slots.get(this.slotKey);
-    if (slot !== MISSING) this.registered[slot] = null;
   }
 
   withdrawOwner(owner: number): number {
-    const key = owner | 0;
-    for (let slot = 0; slot < this.slotOwners.length; slot++) {
-      if (this.slotOwners[slot] === key) this.registered[slot] = null;
-    }
     return this.kernel.networkRemoveOwner(owner);
   }
 
@@ -255,14 +210,12 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
       if (slotOwner === key) continue;
       this.slotOwners[kept] = slotOwner;
       this.slotPieces[kept] = this.slotPieces[slot] ?? 0;
-      this.registered[kept] = this.registered[slot] ?? null;
       this.encodings[kept] = this.encodings[slot] ?? null;
       kept++;
     }
     if (kept === this.slotOwners.length) return;
     this.slotOwners.length = kept;
     this.slotPieces.length = kept;
-    this.registered.length = kept;
     this.encodings.length = kept;
     this.slots.clear();
     for (let slot = 0; slot < kept; slot++) {
@@ -357,4 +310,42 @@ export class KernelTrackNetwork implements TrackNetworkIndex {
     }
     return holders;
   }
+}
+
+export function membersAmong(
+  placements: number,
+  ends: ReadonlyArray<PieceEnds>,
+  kernel: LayoutKernel,
+): GraphMembers {
+  const among: NetworkAmongEnd[] = [];
+  const firstEnd = new Int32Array(placements + 1);
+  const refs: NetworkEndRef[] = [];
+  for (let p = 0; p < placements; p++) {
+    firstEnd[p] = among.length;
+    const piece = ends[p];
+    piece?.ends.forEach((end, connector) => {
+      among.push({ pose: end.pose, yPlates: end.yPlates, frame: piece.placement.frame.id });
+      refs.push({ owner: OWN_OWNER, piece: p, end: connector });
+    });
+  }
+  const { partner, point } = kernel.networkAmong(among);
+  const atPoint = new Map<number, NetworkEndRef[]>();
+  refs.forEach((ref, e) => {
+    const leader = point[e] ?? e;
+    const holders = atPoint.get(leader);
+    if (holders) holders.push(ref);
+    else atPoint.set(leader, [ref]);
+  });
+  const endOf = (piece: number, end: number) => (firstEnd[piece] ?? 0) + end;
+  return {
+    network: {
+      partner: (_owner, piece, end) => {
+        const across = partner[endOf(piece, end)] ?? NOT_JOINED;
+        return across === NOT_JOINED ? null : (refs[across] ?? null);
+      },
+      pointHolders: (_owner, piece, end) => atPoint.get(point[endOf(piece, end)] ?? 0) ?? [],
+    },
+    member: (placement) => ({ owner: OWN_OWNER, piece: placement }),
+    placementOf: (_owner, piece) => piece,
+  };
 }
