@@ -208,3 +208,19 @@ test("the road world's refusals take the −140 decade, each pinned to its value
     BAD_ROAD_POSE: -146,
   });
 });
+
+test("the placement check's refusals take the −150 decade, each pinned to its value", () => {
+  expect(
+    Object.fromEntries(
+      errors.filter(({ file }) => file === "check.rs").map(({ name, value }) => [name, value]),
+    ),
+  ).toEqual({
+    UNKNOWN_CHECK_SOLVER: -150,
+    UNKNOWN_CHECK_BODIES: -151,
+    UNKNOWN_CHECK_RESTS: -152,
+    BAD_CHECK_POSE: -153,
+    BAD_CHECK_STAGING: -154,
+    BAD_CHECK_OP: -155,
+    UNKNOWN_CHECK_CONNECTOR: -156,
+  });
+});

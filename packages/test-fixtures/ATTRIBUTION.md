@@ -2537,6 +2537,19 @@ When the layout module began building its own mate classes (#1571), the record's
 |---|
 | `packages/test-fixtures/road-parity/typescript-road-answers.json.gz` |
 
+## Placement check answers
+
+`packages/test-fixtures/placement-check/typescript-check-answers.json.gz` is a golden record, replayed by `packages/client/src/layout/placement-check-parity.test.ts`. It was recorded once, on main at layout protocol 20, while the TypeScript placement search still made the per-pose check, and can't be written again. It holds the answers of two scenes built in `packages/client/src/layout/placement-check-parity.test-support.ts`: the naming test's world of generated bricks and jumpers, and a world of real Technic pins and holes, Technic bricks whose holes a pin could bridge, palette road plates (one raised three plates) and users' own files. In each scene the search holds a piece at seeded and fixed poses and records what `check` answered (the pose, votes, footing, the plate it rests on and the overlap it names), what a search of a window around a pose chose, and which model each placement overlaps. The record is gzipped JSON, `[{ checks, searches, overlaps }]`. What the checks read was derived from LDraw parts by the editor: cell volumes, part boxes, Technic features, stud solids and connectors, modified from LDraw by measuring them.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+| The users' files the scenes import, written inline in `packages/client/src/layout/placement-check-parity.test-support.ts` or read from `packages/test-fixtures/user-files` | lug-layout tests | (no !LICENSE line) |
+
+| File |
+|---|
+| `packages/test-fixtures/placement-check/typescript-check-answers.json.gz` |
+
 ## Track parity answers
 
 `packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.

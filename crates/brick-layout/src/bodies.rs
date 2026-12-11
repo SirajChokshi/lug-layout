@@ -8,8 +8,8 @@ use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
 use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{
-    Exemptions, Ignore, LocalVolumes, OverlapHit, PartPair, PosedCells, VolumeError, VolumePose,
-    VolumeWorld, NO_OVERLAP,
+    posed_cell, unposed_cell, Exemptions, Ignore, LocalVolumes, OverlapHit, PartPair, PosedCells,
+    VolumeError, VolumePose, VolumeWorld, NO_OVERLAP,
 };
 
 const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
@@ -108,6 +108,47 @@ fn copy_blocker(owner: i32, from: &OverlapHit, to: &mut OverlapHit) {
     };
 }
 
+struct CellGrid {
+    min: [i32; 2],
+    max: [i32; 2],
+    cells: Vec<Option<usize>>,
+}
+
+impl CellGrid {
+    fn of(local: &LocalVolumes) -> Option<Self> {
+        let xs = local.cell_x.iter().copied();
+        let zs = local.cell_z.iter().copied();
+        let min = [xs.clone().min()?, zs.clone().min()?];
+        let max = [xs.max()?, zs.max()?];
+        let width = (max[0] - min[0] + 1) as usize;
+        let depth = (max[1] - min[1] + 1) as usize;
+        let mut grid = Self {
+            min,
+            max,
+            cells: vec![None; width * depth],
+        };
+        for c in 0..local.count() {
+            let at = grid.index(local.cell_x[c], local.cell_z[c]);
+            grid.cells[at] = Some(c);
+        }
+        Some(grid)
+    }
+
+    fn index(&self, x: i32, z: i32) -> usize {
+        let width = (self.max[0] - self.min[0] + 1) as usize;
+        (z - self.min[1]) as usize * width + (x - self.min[0]) as usize
+    }
+}
+
+fn contains(rect: &[i32; 4], x: i32, z: i32) -> bool {
+    rect[0] <= x && x <= rect[2] && rect[1] <= z && z <= rect[3]
+}
+
+#[derive(Default)]
+pub struct CellScan {
+    near: Vec<[i32; 4]>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct HeldBody {
     pub body: u64,
@@ -129,16 +170,19 @@ pub struct BodyWorld {
     held_as: Option<(u64, VolumePose)>,
     studs: PosedCells,
     studs_as: Option<(u64, VolumePose)>,
+    grids: FxHashMap<u64, Option<CellGrid>>,
 }
 
 impl BodyWorld {
     pub fn load_volumes(&mut self, key: u64, volumes: LocalVolumes) -> Result<(), BodyError> {
         self.held_as = None;
+        self.grids.remove(&key);
         Ok(self.volumes.load(key, volumes)?)
     }
 
     pub fn unload_volumes(&mut self, key: u64) {
         self.held_as = None;
+        self.grids.remove(&key);
         self.volumes.unload(key);
     }
 
@@ -274,6 +318,115 @@ impl BodyWorld {
     ) -> Result<(&VolumeWorld, &PosedCells, &mut Exemptions), BodyError> {
         self.pose_held(volumes, pose)?;
         Ok((&self.volumes, &self.held, &mut self.exemptions))
+    }
+
+    pub fn body_volumes(&self, body: u64) -> Result<u64, BodyError> {
+        self.bodies
+            .get(&body)
+            .map(|body| body.volumes)
+            .ok_or(BodyError::UnknownBody(body))
+    }
+
+    pub fn first_overlapping_cell(
+        &mut self,
+        volumes: u64,
+        pose: VolumePose,
+        moving: Option<i32>,
+        scan: &mut CellScan,
+        out: &mut OverlapHit,
+    ) -> Result<i32, BodyError> {
+        self.pose_held(volumes, pose)?;
+        self.exemptions.moving = moving;
+        let BodyWorld {
+            volumes: world,
+            held,
+            exemptions,
+            grids,
+            ..
+        } = self;
+        let grid = grids
+            .entry(volumes)
+            .or_insert_with(|| world.volumes(volumes).and_then(CellGrid::of));
+        let Some(grid) = grid.as_ref() else {
+            return Ok(NO_OVERLAP);
+        };
+        let (ax, az) = posed_cell(grid.min[0], grid.min[1], pose);
+        let (bx, bz) = posed_cell(grid.max[0], grid.max[1], pose);
+        let extent = [ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)];
+        let near = &mut scan.near;
+        near.clear();
+        world.index.footprints_meeting(
+            extent[0],
+            extent[1],
+            extent[2],
+            extent[3],
+            |owner, rect| {
+                if !exemptions.bystands(owner) {
+                    near.push(rect);
+                }
+            },
+        );
+        if near.is_empty() {
+            return Ok(NO_OVERLAP);
+        }
+        let mut window = [extent[2], extent[3], extent[0], extent[1]];
+        for rect in near.iter() {
+            window[0] = window[0].min(rect[0].max(extent[0]));
+            window[1] = window[1].min(rect[1].max(extent[1]));
+            window[2] = window[2].max(rect[2].min(extent[2]));
+            window[3] = window[3].max(rect[3].min(extent[3]));
+        }
+        let (ax, az) = unposed_cell(window[0], window[1], pose);
+        let (bx, bz) = unposed_cell(window[2], window[3], pose);
+        for local_z in az.min(bz).max(grid.min[1])..=az.max(bz).min(grid.max[1]) {
+            for local_x in ax.min(bx).max(grid.min[0])..=ax.max(bx).min(grid.max[0]) {
+                let Some(c) = grid.cells[grid.index(local_x, local_z)] else {
+                    continue;
+                };
+                let (x, z) = (held.cell_x[c], held.cell_z[c]);
+                if held.top_ldu[c] <= held.bottom_ldu[c]
+                    || !near.iter().any(|rect| contains(rect, x, z))
+                {
+                    continue;
+                }
+                let mut hit = OverlapHit::default();
+                let mut ignore = Ignore::Bystanders(exemptions);
+                if world
+                    .index
+                    .first_overlap(x, z, held, c, &mut ignore, &mut hit)
+                {
+                    hit.cell_x = x;
+                    hit.cell_z = z;
+                    *out = hit;
+                    return Ok(c as i32);
+                }
+            }
+        }
+        Ok(NO_OVERLAP)
+    }
+
+    pub fn first_hinted_overlap(
+        &mut self,
+        volumes: u64,
+        pose: VolumePose,
+        moving: Option<i32>,
+        hints: &[i32],
+    ) -> Result<bool, BodyError> {
+        self.pose_held(volumes, pose)?;
+        self.exemptions.moving = moving;
+        let BodyWorld {
+            volumes: world,
+            held,
+            exemptions,
+            ..
+        } = self;
+        let mut ignore = Ignore::Bystanders(exemptions);
+        let mut hit = OverlapHit::default();
+        Ok(hints.iter().any(|&cell| {
+            usize::try_from(cell).is_ok_and(|cell| {
+                cell < held.count() && world.index.overlaps_at(held, cell, &mut ignore, &mut hit)
+            })
+        }))
     }
 
     pub fn first_overlap_at(

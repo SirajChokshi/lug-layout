@@ -2,11 +2,7 @@ import type {
   CellVolumes,
   LatticePose,
   LayoutKernel,
-  MateReport,
-  NearFootprints,
-  OverlapHit,
   OwnerFilter,
-  OwnerSkip,
   PartOverlaps,
   PlacedPartIndex,
   PlacedPartVisitor,
@@ -39,31 +35,7 @@ export interface IBodyIndex {
   remove(placement: number): void;
   clear(): void;
   withhold(placements: ReadonlySet<number>): void;
-  firstOverlapAtHints(
-    held: HeldCells,
-    hints: ArrayLike<number>,
-    moving: number,
-    out: OverlapHit,
-  ): number;
-  firstOverlapAt(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): boolean;
-  collectZones(report: MateReport, body: SearchBody, pose: LatticePose): number;
-  clearZones(): void;
-  firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number;
-  nameBlocker(
-    body: SearchBody,
-    pose: LatticePose,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): void;
-  pushesIn(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): boolean;
+  checkIndex(): KernelBodyIndex;
   restingOn(held: HeldCells, moving: number): number[];
   restingOnInto(held: HeldCells, moving: number, out: number[]): number;
   standsOnTable(
@@ -86,14 +58,6 @@ export interface IBodyIndex {
     heldCell: number,
     ignore: OwnerFilter,
     out: PlacedPartVisitor,
-  ): void;
-  footprintsMeeting(
-    cellX0: number,
-    cellZ0: number,
-    cellX1: number,
-    cellZ1: number,
-    skip: OwnerSkip,
-    out: NearFootprints,
   ): void;
 }
 
@@ -192,6 +156,10 @@ export class BodyIndex implements IBodyIndex {
     return this.installed ?? layoutEngineMissing();
   }
 
+  checkIndex(): KernelBodyIndex {
+    return this.inner;
+  }
+
   add(placement: number, body: SearchBody, pose: LatticePose, item: string): void {
     this.inner.add(placement, body, pose, item);
   }
@@ -206,52 +174,6 @@ export class BodyIndex implements IBodyIndex {
 
   withhold(placements: ReadonlySet<number>): void {
     this.inner.withhold(placements);
-  }
-
-  firstOverlapAtHints(
-    held: HeldCells,
-    hints: ArrayLike<number>,
-    moving: number,
-    out: OverlapHit,
-  ): number {
-    return this.inner.firstOverlapAtHints(held, hints, moving, out);
-  }
-
-  firstOverlapAt(
-    held: HeldCells,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): boolean {
-    return this.inner.firstOverlapAt(held, cellX, cellZ, heldCell, moving, out);
-  }
-
-  collectZones(report: MateReport, body: SearchBody, pose: LatticePose): number {
-    return this.inner.collectZones(report, body, pose);
-  }
-
-  clearZones(): void {
-    this.inner.clearZones();
-  }
-
-  firstZonedOverlap(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): number {
-    return this.inner.firstZonedOverlap(body, pose, moving, out);
-  }
-
-  nameBlocker(
-    body: SearchBody,
-    pose: LatticePose,
-    heldCell: number,
-    moving: number,
-    out: OverlapHit,
-  ): void {
-    this.inner.nameBlocker(body, pose, heldCell, moving, out);
-  }
-
-  pushesIn(body: SearchBody, pose: LatticePose, moving: number, out: OverlapHit): boolean {
-    return this.inner.pushesIn(body, pose, moving, out);
   }
 
   restingOn(held: HeldCells, moving: number): number[] {
@@ -281,17 +203,6 @@ export class BodyIndex implements IBodyIndex {
     out: PlacedPartVisitor,
   ): void {
     this.inner.placedPartsAt(cellX, cellZ, heldCell, ignore, out);
-  }
-
-  footprintsMeeting(
-    cellX0: number,
-    cellZ0: number,
-    cellX1: number,
-    cellZ1: number,
-    skip: OwnerSkip,
-    out: NearFootprints,
-  ): void {
-    this.inner.footprintsMeeting(cellX0, cellZ0, cellX1, cellZ1, skip, out);
   }
 
   standsOnTable(
