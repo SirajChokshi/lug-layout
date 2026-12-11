@@ -875,6 +875,7 @@ interface LedMemberCause {
 }
 
 interface QueuedClick extends QueuedPlacement {
+  readonly waitsOnLayout: boolean;
   readonly mode: PlacementMode;
   readonly ray: Float64Array;
   readonly hitX: number;
@@ -2498,6 +2499,7 @@ const GROUPING_REFUSED: Readonly<Record<RegroupAction, string>> = {
 };
 const DELETE_REFUSED = "Can't delete.";
 const MIXED_PLACE_MORE_REFUSED = "Mixed selection · copy and paste instead";
+const SELECT_DRAG_MOVE = "select drag move";
 const NO_SELECTION_NOTES = {
   selectionRefusal: null,
   selectionNote: null,
@@ -4298,7 +4300,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
     if (this.active || this.tracks.holding() || this.gesture) {
-      this.chooseItem(null);
+      this.chooseItemNow(null);
     }
     if (this.state.mode === "table") this.setTableTool(false);
   }
@@ -4948,8 +4950,8 @@ export class Editor implements IEditor, IEditedWorld {
   ): Pick<ReplacedCopiesView, "replaced" | "kept"> | null {
     const refId = this.catalog.itemRefId(fresh.id);
     if (refId === null) return null;
-    if (this.holdsVersionOf(fresh.id)) this.chooseItem(null);
-    else this.cancelGesture();
+    if (this.holdsVersionOf(fresh.id)) this.chooseItemNow(null);
+    else this.cancelGestureNow();
     this.select([]);
     const { replaced, kept } = this.replacements(copies, fresh, refId);
     const extra = keptSkips(kept);
@@ -5224,7 +5226,7 @@ export class Editor implements IEditor, IEditedWorld {
       (gesture?.kind === "move" || gesture?.kind === "paste") &&
       (gesture.pieces.length > 0 || view.removed.some((model) => gesture.exempt.has(model)))
     ) {
-      this.cancelGesture();
+      this.cancelGestureNow();
     }
     let swapped = false;
     this.connected.delete(checked.id);
@@ -5939,7 +5941,7 @@ export class Editor implements IEditor, IEditedWorld {
       started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItem(null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItemNow(null);
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
     const reported = Promise.all(started.map((start) => start.result)).then((results) => {
@@ -6027,7 +6029,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItem(chosen);
+    if (chosen !== null) this.chooseItemNow(chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -6055,7 +6057,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly) this.chooseItem(added.item);
+    if (added.kind === "added" && !this.state.readOnly) this.chooseItemNow(added.item);
     return added;
   }
 
@@ -6864,19 +6866,23 @@ export class Editor implements IEditor, IEditedWorld {
     const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
     if (!choice) return;
     if (this.state.mode === "track" && choice.tool !== null) {
-      this.chooseItem(choice.tool);
+      this.chooseItemNow(choice.tool);
       return;
     }
     if (this.tracks.chooseBrush(brush)) this.update(this.tracks.view());
   }
 
   chooseItem(id: string | null): void {
-    if (id === null && this.queuedClick !== null) {
+    this.settleEdit(() => this.chooseItemNow(id));
+  }
+
+  private chooseItemNow(id: string | null): void {
+    if (id === null && this.queuedClick !== null && !this.queuedClick.waitsOnLayout) {
       this.queueClick(null);
       this.settleQueuedClick();
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.chooseItem(id));
+      this.afterQueuedClick.push(() => this.chooseItemNow(id));
       return;
     }
     this.holdItem(id);
@@ -6897,7 +6903,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.thirdPartyRefusal !== null) this.update({ thirdPartyRefusal: null });
     this.showFrameRefusal(null);
     this.queueClick(null);
-    this.cancelGesture();
+    this.cancelGestureNow();
     if (id !== null && this.appendTrackPiece(id)) return;
     const toolBefore = this.activeTrackTool();
     if (id !== null && this.tracks.pick(id)) {
@@ -9109,9 +9115,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.noteLayoutWaiting();
   }
 
-  private clickedPick(item: string, eventTimeMs: number): QueuedClick {
+  private clickedPick(item: string, eventTimeMs: number, waitsOnLayout = false): QueuedClick {
     return {
       item,
+      waitsOnLayout,
       x: this.pick.x,
       z: this.pick.z,
       rot: this.ghostRot,
@@ -9190,7 +9197,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.query.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.query.commit();
     if (this.query.awaitsPublish) {
-      this.queueClick(this.clickedPick(active.id, eventTimeMs));
+      this.queueClick(this.clickedPick(active.id, eventTimeMs, true));
       this.layoutWaits = true;
       return;
     }
@@ -9442,11 +9449,28 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private clickAt(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.clickWith(
-      () => this.groundHit(ndcX, ndcY),
-      () => this.pickAt(ndcX, ndcY, true),
-      eventTimeMs,
-    );
+    const gesture = this.gesture;
+    const shown = this.shownEdits;
+    try {
+      this.clickWith(
+        () => this.groundHit(ndcX, ndcY),
+        () => this.pickAt(ndcX, ndcY, true),
+        eventTimeMs,
+      );
+    } catch (error) {
+      this.keepGestureForRetry(error, gesture, shown);
+      throw error;
+    }
+  }
+
+  private keepGestureForRetry(
+    error: unknown,
+    gesture: BoxDrag | HeldGroup | HeldTrain | null,
+    shown: number,
+  ): void {
+    if (isLayoutPending(error) && this.gesture === null && this.shownEdits === shown) {
+      this.gesture = gesture;
+    }
   }
 
   private clickTrack(eventTimeMs: number): void {
@@ -9457,10 +9481,26 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private clickActive(active: Placeable, eventTimeMs: number): void {
-    if (!this.unlessLayoutWaits(() => this.clickHeld(active, eventTimeMs))) {
-      this.queueClick(this.clickedPick(active.id, eventTimeMs));
-    }
+    const args = this.clickHeldArgs;
+    args.active = active;
+    args.eventTimeMs = eventTimeMs;
+    const settled = this.queuedEdits.length === 0 && this.editSettled(this.clickHeldNow);
+    args.active = null;
+    if (settled) return;
+    const pick = this.clickedPick(active.id, eventTimeMs);
+    this.queuedEdits.push(() => this.replayClick(pick));
+    this.noteLayoutWaiting();
   }
+
+  private readonly clickHeldArgs: { active: Placeable | null; eventTimeMs: number } = {
+    active: null,
+    eventTimeMs: 0,
+  };
+
+  private readonly clickHeldNow = (): void => {
+    const { active, eventTimeMs } = this.clickHeldArgs;
+    if (active) this.clickHeld(active, eventTimeMs);
+  };
 
   private clickWith(
     hit: () => boolean,
@@ -10598,7 +10638,7 @@ export class Editor implements IEditor, IEditedWorld {
       held !== null &&
       (held.models.some(({ model }) => model !== null && !this.selectableModel(model)) ||
         held.pieces.some(({ index }) => index !== null && !this.selectablePiece(index)));
-    if (heldOnUnselectable) this.cancelGesture();
+    if (heldOnUnselectable) this.cancelGestureNow();
     this.select(this.selection.members, this.selection.rememberedPivot);
     if (this.active && this.hovering) {
       this.query.leave();
@@ -11671,7 +11711,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
-    if (!allow && this.heldThirdParty()) this.chooseItem(null);
+    if (!allow && this.heldThirdParty()) this.chooseItemNow(null);
     this.update({
       allowThirdParty: allow,
       thirdPartyRefusal: null,
@@ -12677,7 +12717,7 @@ export class Editor implements IEditor, IEditedWorld {
         });
         return;
       }
-      this.chooseItem(primary.item);
+      this.chooseItemNow(primary.item);
       if (primary.kind === "track") return;
       const turns = shortestTurns(this.state.ghostRot, primary.kind === "model" ? primary.rot : 0);
       const direction: TurnDirection = turns < 0 ? -1 : 1;
@@ -13057,38 +13097,87 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (gesture.kind === "train") this.aimHeldTrain({ ...gesture, ndcX, ndcY });
     if (gesture.kind !== "move") return;
-    this.settleOr("select drag move", () => {
-      if (this.gesture === gesture && this.groundHit(ndcX, ndcY)) this.aimHeld(gesture);
-    });
+    this.deferredWork.delete(SELECT_DRAG_MOVE);
+    const shown = this.shownEdits;
+    if (this.aimedHeldAt(gesture, ndcX, ndcY) || this.shownEdits !== shown) return;
+    const args = this.dragMoveArgs;
+    args.gesture = gesture;
+    args.ndcX = ndcX;
+    args.ndcY = ndcY;
+    this.deferredWork.set(SELECT_DRAG_MOVE, this.selectDragMoveNow);
+    this.noteLayoutWaiting();
   }
+
+  private aimedHeldAt(gesture: HeldGroup, ndcX: number, ndcY: number): boolean {
+    try {
+      if (this.gesture === gesture && this.groundHit(ndcX, ndcY)) this.aimHeld(gesture);
+      return true;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.layoutWaits = true;
+      return false;
+    }
+  }
+
+  private readonly dragMoveArgs: { gesture: HeldGroup | null; ndcX: number; ndcY: number } = {
+    gesture: null,
+    ndcX: 0,
+    ndcY: 0,
+  };
+
+  private readonly selectDragMoveNow = (): void => {
+    const { gesture, ndcX, ndcY } = this.dragMoveArgs;
+    if (gesture !== null && this.gesture === gesture && this.groundHit(ndcX, ndcY)) {
+      this.aimHeld(gesture);
+    }
+  };
 
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
     this.settleEdit(() => {
       const gesture = this.gesture;
-      if (!gesture || gesture.kind === "paste") return;
-      if (gesture.kind === "box") {
-        const inside = this.membersInBox(gesture, ndcX, ndcY);
-        this.endGesture();
-        this.select(this.boxSelection(gesture, inside));
-        this.reportLeftOut(this.lockedInBox, inside);
-        return;
+      const shown = this.shownEdits;
+      try {
+        this.dropGesture(ndcX, ndcY, eventTimeMs);
+      } catch (error) {
+        this.keepGestureForRetry(error, gesture, shown);
+        throw error;
       }
-      if (gesture.kind === "train") {
-        this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
-        return;
-      }
-      const aimed = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
-      const placement = this.settledGroup(gesture, aimed);
-      this.endGesture();
-      if (!placement || this.state.readOnly || !this.moves(gesture, placement)) return;
-      const pivot = this.selection.turnPivot(this.views);
-      const { dx, dz } = this.heldShift(gesture, placement, this.cursorShift(gesture));
-      const moved = pivot && { x: pivot.x + dx, z: pivot.z + dz };
-      this.commitGroup("move", gesture, placement, eventTimeMs, moveRefused(gesture), moved);
     });
   }
 
+  private dropGesture(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    const gesture = this.gesture;
+    if (!gesture || gesture.kind === "paste") return;
+    if (gesture.kind === "box") {
+      const inside = this.membersInBox(gesture, ndcX, ndcY);
+      this.endGesture();
+      this.select(this.boxSelection(gesture, inside));
+      this.reportLeftOut(this.lockedInBox, inside);
+      return;
+    }
+    if (gesture.kind === "train") {
+      this.dropTrain({ ...gesture, ndcX, ndcY }, eventTimeMs);
+      return;
+    }
+    const aimed = this.groundHit(ndcX, ndcY) ? this.aimHeld(gesture) : gesture.placement;
+    const placement = this.settledGroup(gesture, aimed);
+    this.endGesture();
+    if (!placement || this.state.readOnly || !this.moves(gesture, placement)) return;
+    const pivot = this.selection.turnPivot(this.views);
+    const { dx, dz } = this.heldShift(gesture, placement, this.cursorShift(gesture));
+    const moved = pivot && { x: pivot.x + dx, z: pivot.z + dz };
+    this.commitGroup("move", gesture, placement, eventTimeMs, moveRefused(gesture), moved);
+  }
+
   cancelGesture(): void {
+    this.settleEdit(() => this.cancelGestureNow());
+  }
+
+  private cancelGestureNow(): void {
+    if (this.queuedClick?.waitsOnLayout) {
+      this.afterQueuedClick.push(() => this.cancelGestureNow());
+      return;
+    }
     this.railDragging = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
@@ -13279,7 +13368,12 @@ export class Editor implements IEditor, IEditedWorld {
   private aimHeld(held: HeldGroup): GroupPlacement {
     const loaded = this.pinHeldModels(held);
     if (this.heldAimKept(held, loaded) && held.placement !== null) return held.placement;
-    return this.proposeHeld(held);
+    try {
+      return this.proposeHeld(held);
+    } catch (error) {
+      this.keptHeldAim.models = null;
+      throw error;
+    }
   }
 
   private proposeHeld(held: HeldGroup): GroupPlacement {
@@ -15116,7 +15210,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
     if (!edit) return;
-    this.cancelGesture();
+    this.cancelGestureNow();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const { added } = this.show(edit, eventTimeMs);
     if (this.tracks.holding()) this.showHeldPiece();
@@ -16255,7 +16349,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replaceWorld({ world, handles }: RestoredWorld): void {
     this.tracks.setPiering(false);
-    this.cancelGesture();
+    this.cancelGestureNow();
     this.showFrameRefusal(null);
     this.select([]);
     this.cancelFill();

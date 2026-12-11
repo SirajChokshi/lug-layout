@@ -2159,10 +2159,11 @@ export class TrackEditSession implements ITrackEditSession {
     ) {
       return held.blocked;
     }
+    const block = this.snapBlock(track, held, snap);
     this.blockedSnap = snap;
     this.blockedBands = track.bandsVersion;
     this.blockedLayers = layers;
-    return this.snapBlock(track, held, snap);
+    return block;
   }
 
   private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {
