@@ -16,7 +16,7 @@ import type { PieceKind } from "@brr/schema/bundle";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import type { ConsistVehicle, RigidBodyInstances } from "../sim/consist.ts";
-import type { EnvelopeKernel } from "../layout/layout-envelope-kernel.ts";
+import type { EnvelopeKernel, EnvelopeResult } from "../layout/layout-envelope-kernel.ts";
 import type { RailTrack } from "./rail-track.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import { trainLabel, type RailTrain } from "./rail-yard.ts";
@@ -62,6 +62,7 @@ const CLEAR: TrainClearance = { kind: "clear" };
 const NO_SEGMENTS = new Float64Array(0);
 const NO_ENGINE: EnvelopeState = { kind: "noEngine" };
 const NO_TRAINS: EnvelopeState = { kind: "noTrains" };
+const ENVELOPE_MADE: EnvelopeResult = { made: true, failed: null };
 
 const PIECE_PHRASE: Readonly<Record<PieceKind, string>> = {
   straight: "a straight",
@@ -171,8 +172,8 @@ interface Built {
   readonly kernel: EnvelopeKernel;
   readonly rails: RailTrack;
   readonly trains: ReadonlyArray<RailTrain>;
-  readonly guideway: number | null;
-  readonly envelope: number | null;
+  guideway: number | null;
+  envelope: number | null;
   readonly labels: ReadonlyArray<string>;
   readonly unsure: TrainClearance;
   readonly named: ReadonlyArray<string>;
@@ -186,18 +187,28 @@ function settledState(built: Built): EnvelopeState | null {
   const result = kernel.guidewayResult(guideway);
   if (result === null) return null;
   if (result.failed !== null) return { kind: "failed", trains: named, reason: result.failed };
-  const made = envelope === null ? true : kernel.envelopeMade(envelope);
+  const made = envelope === null ? ENVELOPE_MADE : kernel.envelopeResult(envelope);
   if (made === null) return null;
+  if (made.failed !== null) return { kind: "failed", trains: named, reason: made.failed };
   const refusedPieces = new Set(
     result.refused.map((route) => rails.graph.edgePlacement[route * 2] ?? -1),
   ).size;
-  const unmeasured = made ? built.unmeasured : [...built.unmeasured, ...named];
+  const unmeasured = made.made ? built.unmeasured : [...built.unmeasured, ...named];
   return { kind: "ready", trains: named, unmeasured, refusedPieces };
 }
 
 function settled(built: Built): EnvelopeState | null {
-  built.state ??= settledState(built);
+  if (built.state !== null) return built.state;
+  built.state = settledState(built);
+  if (built.state?.kind === "failed") freed(built);
   return built.state;
+}
+
+function freed(built: Built): void {
+  if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
+  if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
+  built.envelope = null;
+  built.guideway = null;
 }
 
 function trainsNamed(labels: ReadonlyArray<string>, sections: ReadonlyArray<number>): string {
@@ -323,8 +334,7 @@ export class ClearanceEnvelopes {
     const built = this.built;
     this.checking = null;
     if (!built) return;
-    if (built.envelope !== null) built.kernel.envelopeDrop(built.envelope);
-    if (built.guideway !== null) built.kernel.guidewayDrop(built.guideway);
+    freed(built);
     this.built = null;
   }
 

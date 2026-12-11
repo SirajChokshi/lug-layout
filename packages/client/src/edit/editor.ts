@@ -9366,13 +9366,42 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   click(ndcX: number, ndcY: number, eventTimeMs: number): void {
-    this.settleEdit(() => {
-      this.clickWith(
-        () => this.groundHit(ndcX, ndcY),
-        () => this.pickAt(ndcX, ndcY, true),
-        eventTimeMs,
-      );
+    const args = this.clickArgs;
+    args.ndcX = ndcX;
+    args.ndcY = ndcY;
+    args.eventTimeMs = eventTimeMs;
+    if (this.editing > 0) this.clickNow();
+    else if (this.queuedEdits.length > 0 || !this.editSettled(this.clickNow)) {
+      this.queuedEdits.push(() => this.clickAt(ndcX, ndcY, eventTimeMs));
+    }
+  }
+
+  private readonly clickArgs = { ndcX: 0, ndcY: 0, eventTimeMs: 0 };
+
+  private readonly clickNow = (): void => {
+    const { ndcX, ndcY, eventTimeMs } = this.clickArgs;
+    this.clickAt(ndcX, ndcY, eventTimeMs);
+  };
+
+  private clickAt(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.clickWith(
+      () => this.groundHit(ndcX, ndcY),
+      () => this.pickAt(ndcX, ndcY, true),
+      eventTimeMs,
+    );
+  }
+
+  private clickTrack(eventTimeMs: number): void {
+    this.settleOr("track click", () => {
+      this.showHeldPieceNow();
+      this.placeHeldPiece(eventTimeMs);
     });
+  }
+
+  private clickActive(active: Placeable, eventTimeMs: number): void {
+    if (!this.unlessLayoutWaits(() => this.clickHeld(active, eventTimeMs))) {
+      this.queueClick(this.clickedPick(active.id, eventTimeMs));
+    }
   }
 
   private clickWith(
@@ -9391,10 +9420,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode === "track") {
       if (!this.tracks.holding() || this.state.readOnly || !hit()) return;
       this.hovering = true;
-      this.settleOr("track click", () => {
-        this.showHeldPieceNow();
-        this.placeHeldPiece(eventTimeMs);
-      });
+      this.clickTrack(eventTimeMs);
       return;
     }
     const pendingItem = this.state.pendingItem;
@@ -9408,9 +9434,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (active && !this.state.readOnly) {
       if (!hit()) return;
       this.hovering = true;
-      if (!this.unlessLayoutWaits(() => this.clickHeld(active, eventTimeMs))) {
-        this.queueClick(this.clickedPick(active.id, eventTimeMs));
-      }
+      this.clickActive(active, eventTimeMs);
       return;
     }
     const gesture = this.gesture;

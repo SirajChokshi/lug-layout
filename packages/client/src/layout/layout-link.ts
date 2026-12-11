@@ -76,6 +76,7 @@ const NO_FLIGHT = -1;
 const NO_LAP = -2;
 const NO_SLOTS: ReadonlyArray<AnswerSlot> = [];
 const ARENA_WORDS = 1 << 19;
+const AIM_ARENA_WORDS = 1 << 12;
 const EPOCH_TAG = -3;
 const STATELESS = -1;
 const STATELESS_ASKS: ReadonlySet<number> = new Set([
@@ -88,16 +89,29 @@ const CONNECTOR_ASKS: ReadonlySet<number> = new Set([LAYOUT_ASK.snap, LAYOUT_ASK
 const CACHE_SETS = 512;
 const CACHE_WAYS = 4;
 const INITIAL_KEY_WORDS = 32;
+const WALK_RING = 4;
+const NO_WALK = 0;
 const HASH_SEED = 0x811c9dc5;
 const HASH_PRIME = 0x01000193;
 const FRACTION_SCALE = 65_536;
 
 class AnswerArena {
-  words = new Float64Array(ARENA_WORDS);
+  words: Float64Array;
   lap = 0;
   private top = 0;
   private batchWords = 0;
   private previousWords = 0;
+
+  constructor(size: number) {
+    this.words = new Float64Array(size);
+  }
+
+  restart(): void {
+    this.lap++;
+    this.top = 0;
+    this.batchWords = 0;
+    this.previousWords = 0;
+  }
 
   write(source: ArrayLike<number>, count: number): number {
     this.reserve(count);
@@ -242,8 +256,10 @@ function hashOf(op: number, words: Float64Array, count: number): number {
 }
 
 interface WalkAnswer {
+  id: number;
   answer: Float64Array;
   count: number;
+  running: boolean;
 }
 
 @injectable()
@@ -257,7 +273,9 @@ export class LayoutLink {
   lattices: Readonly<Record<string, number | null>> = {};
   private worldA = 0;
   private worldB = 0;
-  private readonly arena = new AnswerArena();
+  private readonly arena = new AnswerArena(ARENA_WORDS);
+  private readonly aimArena = new AnswerArena(AIM_ARENA_WORDS);
+  private readonly aimSlot = new AnswerSlot(this.aimArena);
   private readonly slots: AnswerSlot[] = Array.from(
     { length: CACHE_SETS * CACHE_WAYS },
     () => new AnswerSlot(this.arena),
@@ -277,8 +295,12 @@ export class LayoutLink {
   private readonly withdrawnIds = new IdStack();
   private readonly laidIds = new IdStack();
   private withdrawing = false;
-  private readonly walks = new Map<number, WalkAnswer>();
-  private readonly runningWalks = new Set<number>();
+  private readonly walks: ReadonlyArray<WalkAnswer> = Array.from({ length: WALK_RING }, () => ({
+    id: NO_WALK,
+    answer: new Float64Array(INITIAL_KEY_WORDS),
+    count: 0,
+    running: false,
+  }));
   private nextWalk = 1;
   private shapesSent = 0;
   private readonly mainShapeOfWorker: number[] = [];
@@ -450,13 +472,13 @@ export class LayoutLink {
         this.arrive();
         return;
       case "walked": {
-        const known = this.walks.get(reply.walk);
+        const known = this.walkOf(reply.walk);
         if (!known) return;
-        if (known.count === 0 && this.runningWalks.delete(reply.walk)) this.owedReplies--;
+        this.stopRunning(known);
         if (known.answer.length < reply.answerCount) {
           known.answer = new Float64Array(reply.answerCount);
         }
-        known.answer.set(reply.answer.subarray(0, reply.answerCount));
+        for (let k = 0; k < reply.answerCount; k++) known.answer[k] = reply.answer[k] ?? 0;
         known.count = reply.answerCount;
         this.arrive();
         return;
@@ -569,8 +591,8 @@ export class LayoutLink {
     const words = this.request();
     words.push(a);
     words.push(b);
-    for (let k = 0; k < SOLID_MATRIX_WORDS; k++) words.push(ma[maAt + k] ?? 0);
-    for (let k = 0; k < SOLID_MATRIX_WORDS; k++) words.push(mb[mbAt + k] ?? 0);
+    words.copy(ma, maAt, SOLID_MATRIX_WORDS);
+    words.copy(mb, mbAt, SOLID_MATRIX_WORDS);
     return this.ask(LAYOUT_ASK.solidsCross).next() === 1;
   }
 
@@ -728,9 +750,10 @@ export class LayoutLink {
     const { op, args, argCount } = reply;
     const hash = hashOf(op, args, argCount);
     const current = generation === this.generationOf(op) && generationB === this.generationBOf(op);
+    const claims = current && op !== LAYOUT_ASK.aim;
     const slot =
       this.find(op, generation, generationB, hash, args, argCount) ??
-      (current ? this.claim(op, generation, generationB, hash, args, argCount) : null);
+      (claims ? this.claim(op, generation, generationB, hash, args, argCount) : null);
     if (!slot) return;
     slot.answerWith(reply.answer, reply.answerCount, reply.error);
     slot.used = ++this.uses;
@@ -814,6 +837,10 @@ export class LayoutLink {
     key: Float64Array,
     count: number,
   ): AnswerSlot | null {
+    if (op === LAYOUT_ASK.aim) {
+      const aim = this.aimSlot;
+      return aim.holds(op, generation, generationB, hash, key, count) ? aim : null;
+    }
     const set = (hash % CACHE_SETS) * CACHE_WAYS;
     for (let way = 0; way < CACHE_WAYS; way++) {
       const slot = this.slots[set + way];
@@ -856,6 +883,12 @@ export class LayoutLink {
     key: Float64Array,
     count: number,
   ): AnswerSlot {
+    if (op === LAYOUT_ASK.aim) {
+      this.aimArena.restart();
+      this.aimSlot.ask(op, generation, generationB, hash, key, count);
+      this.aimSlot.used = ++this.uses;
+      return this.aimSlot;
+    }
     const set = (hash % CACHE_SETS) * CACHE_WAYS;
     let chosen: AnswerSlot | null = null;
     for (let way = 0; way < CACHE_WAYS; way++) {
@@ -919,33 +952,45 @@ export class LayoutLink {
     });
   }
 
+  private walkOf(walk: number): WalkAnswer | null {
+    const known = this.walks[walk % WALK_RING];
+    return known && known.id === walk ? known : null;
+  }
+
+  private stopRunning(known: WalkAnswer): void {
+    if (!known.running) return;
+    known.running = false;
+    this.owedReplies--;
+  }
+
   walkCancelled(walk: number): void {
-    const known = this.walks.get(walk);
-    if (known && known.count === 0 && this.runningWalks.delete(walk)) this.owedReplies--;
-    this.walks.delete(walk);
+    const known = this.walkOf(walk);
+    if (!known) return;
+    this.stopRunning(known);
+    known.id = NO_WALK;
   }
 
   walkRunning(walk: number): void {
-    const known = this.walks.get(walk);
-    if (known && known.count === 0 && !this.runningWalks.has(walk)) {
-      this.runningWalks.add(walk);
+    const known = this.walkOf(walk);
+    if (known && known.count === 0 && !known.running) {
+      known.running = true;
       this.owedReplies++;
     }
   }
 
   beginWalk(): number {
     const walk = this.nextWalk++;
-    const answer = this.walks.get(walk - 1);
     this.walkCancelled(walk - 1);
-    this.walks.set(walk, {
-      answer: answer?.answer ?? new Float64Array(INITIAL_KEY_WORDS),
-      count: 0,
-    });
+    const known = this.walks[walk % WALK_RING];
+    if (!known) throw new RangeError(`walk ${walk} has no slot`);
+    this.stopRunning(known);
+    known.id = walk;
+    known.count = 0;
     return walk;
   }
 
   walkAnswer(walk: number, deadlineMs: number, budget: number = NO_BUDGET): LayoutCursor | null {
-    const known = this.walks.get(walk);
+    const known = this.walkOf(walk);
     if (!known) return null;
     if (known.count === 0) {
       this.sending++;

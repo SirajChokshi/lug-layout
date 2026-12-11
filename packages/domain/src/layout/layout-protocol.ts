@@ -211,7 +211,12 @@ export type EnvelopeReply =
       readonly refused: ReadonlyArray<number>;
       readonly failed: string | null;
     }
-  | { readonly kind: "envelope"; readonly handle: number; readonly made: boolean }
+  | {
+      readonly kind: "envelope";
+      readonly handle: number;
+      readonly made: boolean;
+      readonly failed: string | null;
+    }
   | { readonly kind: "clearance"; readonly job: number; readonly verdict: KernelClearance }
   | { readonly kind: "outline"; readonly job: number; readonly segments: Float64Array };
 

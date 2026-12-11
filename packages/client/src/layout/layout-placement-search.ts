@@ -303,7 +303,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     for (let k = 0; same && k < words.count; k++) same = aim[k] === words.words[k];
     if (same && this.aimCount === words.count) return this.aimed;
     if (aim.length < words.count) this.aimWords = new Float64Array(words.count * 2);
-    this.aimWords.set(words.words.subarray(0, words.count));
+    for (let k = 0; k < words.count; k++) this.aimWords[k] = words.words[k] ?? 0;
     this.aimCount = words.count;
     this.aimGeneration = generation;
     this.aimGenerationB = generationB;

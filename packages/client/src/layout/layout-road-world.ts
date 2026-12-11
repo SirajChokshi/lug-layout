@@ -24,6 +24,8 @@ const ROAD_FIT = 0;
 const ROAD_CLEAN_FIT = 1;
 const ROAD_CLEAN_CONTACT = 2;
 const FOOTPRINT_WORDS = 5;
+const LIFT_FOOTPRINT_WORDS = 4;
+const FIRST_LIFT_FOOTPRINTS = 16;
 const STEP_WORDS = 2;
 const KEY_SPAN = 2 ** 32;
 const FIRST_KEY = 1;
@@ -49,6 +51,7 @@ export class LayoutRoadWorld implements RoadWorld {
   private nextView = LIVE_ROAD_VIEW + 1;
   private revision = 0;
   private readonly views: SharedView[] = [];
+  private liftWords = new Float64Array(FIRST_LIFT_FOOTPRINTS * LIFT_FOOTPRINT_WORDS);
   private readonly placed = new Map<number, Float64Array>();
   private readonly added = new Map<number, Float64Array>();
 
@@ -385,15 +388,20 @@ export class LayoutRoadWorld implements RoadWorld {
     words.push(heldKey);
     words.pose(pose);
     words.push(footprintCount);
+    const asked = footprintCount * LIFT_FOOTPRINT_WORDS;
+    if (this.liftWords.length < asked) this.liftWords = new Float64Array(asked * 2);
+    const lift = this.liftWords;
     for (let f = 0; f < footprintCount; f++) {
       const at = f * FOOTPRINT_WORDS;
-      words.push((footprints[at] ?? 0) + (footprints[at + 1] ?? 0) * KEY_SPAN);
-      words.push(footprints[at + 2] ?? 0);
-      words.push(footprints[at + 3] ?? 0);
-      words.push(footprints[at + 4] ?? 0);
+      const to = f * LIFT_FOOTPRINT_WORDS;
+      lift[to] = (footprints[at] ?? 0) + (footprints[at + 1] ?? 0) * KEY_SPAN;
+      lift[to + 1] = footprints[at + 2] ?? 0;
+      lift[to + 2] = footprints[at + 3] ?? 0;
+      lift[to + 3] = footprints[at + 4] ?? 0;
     }
+    words.copy(lift, 0, asked);
     words.push(stepCount);
-    for (let k = 0; k < stepCount * STEP_WORDS; k++) words.push(steps[k] ?? 0);
+    words.copy(steps, 0, stepCount * STEP_WORDS);
     const answer = this.link.ask(LAYOUT_ASK.roadLift);
     const count = answer.next();
     for (let v = 0; v < count; v++) out[v] = answer.next();

@@ -15,7 +15,17 @@ const FOOTINGS: ReadonlyArray<Footing> = [
 const NO_SHAPE_WORD = -1;
 const NOT_ENGAGED = -1;
 const ENGAGEMENT_WORDS = 6;
+const OVERLAP_WORDS = 9;
 export const ABSENT = -1;
+const POOLED_ID_SETS = 8;
+
+export class IdSets {
+  readonly sets: ReadonlyArray<Set<number>> = Array.from(
+    { length: POOLED_ID_SETS },
+    () => new Set<number>(),
+  );
+  next = 0;
+}
 
 export class LayoutWords {
   words = new Float64Array(INITIAL_WORDS);
@@ -27,12 +37,22 @@ export class LayoutWords {
   }
 
   push(value: number): void {
-    if (this.count === this.words.length) {
-      const grown = new Float64Array(this.words.length * 2);
-      grown.set(this.words);
-      this.words = grown;
-    }
+    if (this.count === this.words.length) this.grow(this.count + 1);
     this.words[this.count++] = value;
+  }
+
+  private grow(least: number): void {
+    const grown = new Float64Array(Math.max(this.words.length * 2, least));
+    grown.set(this.words);
+    this.words = grown;
+  }
+
+  copy(values: ArrayLike<number>, from: number, count: number): void {
+    if (this.count + count > this.words.length) this.grow(this.count + count);
+    const words = this.words;
+    let at = this.count;
+    for (let k = 0; k < count; k++) words[at++] = values[from + k] ?? 0;
+    this.count = at;
   }
 
   pose(pose: LatticePose): void {
@@ -57,15 +77,19 @@ export class LayoutWords {
   }
 
   overlap(hit: OverlapHit): void {
-    this.push(hit.owner);
-    this.push(hit.instance);
-    this.push(hit.candidateInstance);
-    this.push(hit.bottomLdu);
-    this.push(hit.topLdu);
-    this.push(hit.cellX);
-    this.push(hit.cellZ);
-    this.push(hit.candidateBottomLdu);
-    this.push(hit.candidateTopLdu);
+    if (this.count + OVERLAP_WORDS > this.words.length) this.grow(this.count + OVERLAP_WORDS);
+    const words = this.words;
+    let at = this.count;
+    words[at++] = hit.owner;
+    words[at++] = hit.instance;
+    words[at++] = hit.candidateInstance;
+    words[at++] = hit.bottomLdu;
+    words[at++] = hit.topLdu;
+    words[at++] = hit.cellX;
+    words[at++] = hit.cellZ;
+    words[at++] = hit.candidateBottomLdu;
+    words[at++] = hit.candidateTopLdu;
+    this.count = at;
   }
 
   choice(choice: PlacementChoice): void {
@@ -115,7 +139,9 @@ export class LayoutCursor {
   }
 
   next(): number {
-    return this.words[this.at++] ?? 0;
+    const value = this.words[this.at++] ?? 0;
+    const whole = value | 0;
+    return whole === value ? whole : value;
   }
 
   pose<T extends { x: number; z: number; yPlates: number; rot: number }>(out: T): T {
@@ -127,8 +153,26 @@ export class LayoutCursor {
   }
 
   ids(out: Set<number>): Set<number> {
-    out.clear();
+    if (out.size > 0) out.clear();
     const count = this.next();
+    for (let k = 0; k < count; k++) out.add(this.next());
+    return out;
+  }
+
+  pooledIds(pool: IdSets): Set<number> {
+    const count = this.next();
+    const first = this.at;
+    for (const set of pool.sets) {
+      this.at = first;
+      if (set.size !== count) continue;
+      let same = true;
+      for (let k = 0; same && k < count; k++) same = set.has(this.next());
+      if (same) return set;
+    }
+    this.at = first;
+    const out = pool.sets[pool.next] ?? new Set<number>();
+    pool.next = (pool.next + 1) % pool.sets.length;
+    if (out.size > 0) out.clear();
     for (let k = 0; k < count; k++) out.add(this.next());
     return out;
   }
@@ -141,15 +185,18 @@ export class LayoutCursor {
   }
 
   overlap(out: OverlapHit): void {
-    out.owner = this.next();
-    out.instance = this.next();
-    out.candidateInstance = this.next();
-    out.bottomLdu = this.next();
-    out.topLdu = this.next();
-    out.cellX = this.next();
-    out.cellZ = this.next();
-    out.candidateBottomLdu = this.next();
-    out.candidateTopLdu = this.next();
+    const words = this.words;
+    let at = this.at;
+    out.owner = words[at++] ?? 0;
+    out.instance = words[at++] ?? 0;
+    out.candidateInstance = words[at++] ?? 0;
+    out.bottomLdu = words[at++] ?? 0;
+    out.topLdu = words[at++] ?? 0;
+    out.cellX = words[at++] ?? 0;
+    out.cellZ = words[at++] ?? 0;
+    out.candidateBottomLdu = words[at++] ?? 0;
+    out.candidateTopLdu = words[at++] ?? 0;
+    this.at = at;
   }
 
   choice(out: PlacementChoice): PlacementChoice {

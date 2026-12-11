@@ -64,13 +64,10 @@ import {
   type RebaseEvent,
 } from "@brr/render";
 import {
-  partBoxes,
   BomCounter,
   CandidatePoses,
   ConnectionSolver,
   type CrossingTrack,
-  FrozenTechnic,
-  FrozenVolumes,
   KernelRoadWorld,
   placementChoice,
   LAID_TRACK_OWNER,
@@ -90,7 +87,6 @@ import {
   SETTLED_AT_ONCE,
   SPOT_EDGE,
   SPOT_OFFSET,
-  StudSolids,
   TrackGraph,
   type TrackNetworkIndex,
   VEHICLE_POSE_FLOATS,
@@ -371,7 +367,7 @@ import { ViewCamera, type CameraTarget } from "../camera/view-camera.ts";
 import { EditorCamera, type IEditorCamera } from "../camera/editor-camera.ts";
 import { MemoryKits } from "./memory-kits.test-support.ts";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { NO_ENGINE_MODULES, type EngineModuleSources } from "../engine/engine-modules.ts";
+import type { EngineModuleSources } from "../engine/engine-modules.ts";
 import type { ISmartTrackStore } from "./smart-track-store.ts";
 
 function shownHint(snapshot: EditorSnapshot): ToolHintView {
@@ -20542,29 +20538,11 @@ function searchVerdict(choice: ReturnType<typeof placementChoice>) {
 }
 
 async function heldSearchInputs(container: Container, item: string) {
-  const catalog = container.get(PLACEABLE_CATALOG);
-  const placeable = await loadCatalogItem(catalog, item);
-  const loaded = await container.get(CONNECTOR_TABLES).load(placeable);
-  const model = container.get(PLACEMENT_SEARCH).model(loaded.tables, placeable.partTransforms, []);
-  const parts = catalog.parts();
-  const boxes = partBoxes(placeable.partBoxes);
-  return {
-    model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
-    boxes,
-    technic: FrozenTechnic.ofParts(
-      parts.map((part) => part.technic),
-      placeable.partTransforms,
-      boxes,
-    ),
-    studs: StudSolids.of({
-      instances: placeable.partTransforms,
-      parts,
-      tables: loaded.tables,
-      primitiveBoxes: catalog.studPrimitiveBoxes(),
-      model,
-    }),
-  };
+  const placeable = await loadCatalogItem(container.get(PLACEABLE_CATALOG), item);
+  await container.get(CONNECTOR_TABLES).load(placeable);
+  const editor = container.get(EDITOR);
+  if (!(editor instanceof Editor)) throw new Error("the container's editor isn't the Editor");
+  return editor["connectedOf"](placeable);
 }
 
 const HELD_QUERY_ID = 2 ** 30 - 1;
@@ -36172,24 +36150,18 @@ function gantry(name: string): Uint8Array {
   );
 }
 
-async function clearanceEditor(
-  layout: Uint8Array<ArrayBuffer> | null,
-  kernel: LayoutKernel | null = null,
-) {
+async function clearanceEditor(kernel: LayoutKernel | null = null) {
   const started = await startEditor([TALLEST_TRAIN], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
     bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    bound
-      .rebind(ENGINE_MODULE_SOURCES)
-      .toConstantValue(layout ? { layout: { bytes: layout }, compiler: null } : NO_ENGINE_MODULES);
-    if (kernel) bound.rebind(LAYOUT_WORKER).toConstantValue(loopbackLayout(() => kernel).start);
+    if (kernel) {
+      const loopback = loopbackLayout(() => kernel);
+      bound.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
+      bound.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
+    }
   });
-  await vi.waitFor(
-    () => expect(started.editor.snapshot().engine.layout.state).not.toBe("loading"),
-    { timeout: 60_000 },
-  );
   const place = settledPlacer(started.editor, started.backend);
   for (const x of [-32, 0, 32]) {
     for (const z of [-32, 0, 32]) await place(BASEPLATE, x * STUD, z * STUD);
@@ -36209,9 +36181,7 @@ async function clearanceSettled(editor: IEditor, frame: () => Promise<void>): Pr
 }
 
 it("lists a custom gantry whose arm reaches over the track as in the way of the train standing on it, names the train and the track, leaves one standing well clear unlisted, and says it is checking, not ok or still in the way, while a moved gantry is checked again", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -36260,9 +36230,7 @@ it("lists a custom gantry whose arm reaches over the track as in the way of the 
 const OTHER_TRACK_Z = 32 * STUD;
 
 it("names the train whose track reaches a custom gantry, not a train of the same cars standing on track of its own", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -36298,9 +36266,7 @@ it("names the train whose track reaches a custom gantry, not a train of the same
 }, 180_000);
 
 it("takes the trains' swept envelope off the plan the moment the track under it changes, and draws it again once the trains are checked", async () => {
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(
-    await engineModuleBytes("layout"),
-  );
+  const { editor, backend, catalog, container, frame } = await clearanceEditor();
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -36360,7 +36326,7 @@ it("frees the guideway and says the trains weren't checked when the layout modul
     },
     brr_layout_envelope_new: () => refused,
   });
-  const { editor, backend, catalog, container, frame } = await clearanceEditor(null, kernel);
+  const { editor, backend, catalog, container, frame } = await clearanceEditor(kernel);
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -960, minZ: -960, maxX: 960, maxZ: 960 });
   editor.chooseItem(TRACK_ITEM_ID);
@@ -41080,12 +41046,10 @@ const PLATFORM_TOP_PLATES = 4;
 const PLATFORM_EDGE_CELL_X = PLATFORM_X + 30;
 
 async function restFacesEditor() {
-  const kernel = await layoutKernelOf(new WebAssembly.Module(await engineModuleBytes("layout")));
   return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     const loader = bound.get(PART_BUNDLE_LOADER);
     const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
     bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-    bound.rebind(LAYOUT_WORKER).toConstantValue(loopbackLayout(() => kernel).start);
   });
 }
 

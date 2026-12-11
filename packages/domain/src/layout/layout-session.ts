@@ -51,10 +51,11 @@ import {
   type LayoutRequest,
   type ShapeDefinitions,
 } from "./layout-protocol.ts";
-import { ABSENT, LayoutCursor, LayoutWords } from "./layout-words.ts";
+import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 
 export type LayoutReplier = (reply: LayoutReply) => void;
 
+const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MOVING = -1;
 const STALE_WALK = -1;
 const NO_BUDGET = -1;
@@ -123,8 +124,10 @@ export class LayoutSession {
   private readonly cursor = new LayoutCursor();
   private readonly words = new LayoutWords();
   private readonly walkWords = new LayoutWords();
-  private readonly withdrawn = new Set<number>();
-  private readonly laidOut = new Set<number>();
+  private readonly withdrawnSets = new IdSets();
+  private readonly laidSets = new IdSets();
+  private withdrawn: ReadonlySet<number> = NO_IDS;
+  private laidOut: ReadonlySet<number> = NO_IDS;
   private readonly ids = new Set<number>();
   private readonly owners: number[] = [];
   private readonly partners = new Set<number>();
@@ -187,6 +190,36 @@ export class LayoutSession {
     run: NO_RUN,
     blocker: 0,
   };
+
+  private readonly answered: {
+    readonly kind: "answer";
+    op: LayoutAskOp;
+    generation: number;
+    args: Float64Array;
+    argCount: number;
+    answer: Float64Array;
+    answerCount: number;
+    firstShape: number;
+    shapes: ShapeDefinitions | null;
+    error: unknown;
+  } = {
+    kind: "answer",
+    op: LAYOUT_ASK.check,
+    generation: 0,
+    args: new Float64Array(0),
+    argCount: 0,
+    answer: new Float64Array(0),
+    answerCount: 0,
+    firstShape: 0,
+    shapes: null,
+    error: null,
+  };
+  private readonly walked: {
+    readonly kind: "walked";
+    walk: number;
+    answer: Float64Array;
+    answerCount: number;
+  } = { kind: "walked", walk: 0, answer: new Float64Array(0), answerCount: 0 };
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -260,7 +293,11 @@ export class LayoutSession {
     const words = this.walkWords.reset();
     words.push(step === "settled" ? 1 : 0);
     if (step === "settled") words.choice(walk.out);
-    this.reply({ kind: "walked", walk: finished, answer: words.words, answerCount: words.count });
+    const walked = this.walked;
+    walked.walk = finished;
+    walked.answer = words.words;
+    walked.answerCount = words.count;
+    this.reply(walked);
     return false;
   }
 
@@ -430,8 +467,10 @@ export class LayoutSession {
 
   private ask(op: LayoutAskOp, generation: number, args: Float64Array, count: number): void {
     const cursor = this.cursor.over(args);
-    const withdrawn = cursor.ids(this.withdrawn);
-    const laid = cursor.ids(this.laidOut);
+    const withdrawn = cursor.pooledIds(this.withdrawnSets);
+    const laid = cursor.pooledIds(this.laidSets);
+    this.withdrawn = withdrawn;
+    this.laidOut = laid;
     this.askOp = op;
     this.words.reset();
     let error: unknown = null;
@@ -444,22 +483,18 @@ export class LayoutSession {
     } finally {
       this.restoreLaid(removed);
     }
-    const firstShape = this.announced;
-    const shapes = this.announce();
+    const answered = this.answered;
+    answered.firstShape = this.announced;
+    answered.shapes = this.announce();
     this.announced = this.search.shapes.count;
-    const words = this.words;
-    this.reply({
-      kind: "answer",
-      op,
-      generation,
-      args,
-      argCount: count,
-      answer: words.words,
-      answerCount: words.count,
-      firstShape,
-      shapes,
-      error,
-    });
+    answered.op = op;
+    answered.generation = generation;
+    answered.args = args;
+    answered.argCount = count;
+    answered.answer = this.words.words;
+    answered.answerCount = this.words.count;
+    answered.error = error;
+    this.reply(answered);
   }
 
   private withdrawLaid(pieces: ReadonlySet<number>): number {
@@ -1116,10 +1151,17 @@ export class LayoutSession {
       }
       case "envelope": {
         const guideway = this.guideways.get(call.guideway);
-        const made =
-          guideway === undefined ? "refused" : kernel.envelopeNew(guideway, call.sections);
-        this.envelopes.set(call.handle, typeof made === "number" ? made : null);
-        this.reply({ kind: "envelope", handle: call.handle, made: typeof made === "number" });
+        try {
+          const made =
+            guideway === undefined ? "refused" : kernel.envelopeNew(guideway, call.sections);
+          this.envelopes.set(call.handle, typeof made === "number" ? made : null);
+          const built = typeof made === "number";
+          this.reply({ kind: "envelope", handle: call.handle, made: built, failed: null });
+        } catch (error) {
+          const failed = error instanceof Error ? error.message : String(error);
+          this.envelopes.set(call.handle, null);
+          this.reply({ kind: "envelope", handle: call.handle, made: false, failed });
+        }
         return;
       }
       case "check": {
@@ -1283,7 +1325,14 @@ function pushRef(words: LayoutWords, ref: NetworkEndRef | null): void {
   words.push(ref?.end ?? ABSENT);
 }
 
+function sameIds(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
 function copySet(from: ReadonlySet<number>, to: Set<number>): void {
-  to.clear();
+  if (sameIds(from, to)) return;
+  if (to.size > 0) to.clear();
   for (const value of from) to.add(value);
 }

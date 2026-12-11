@@ -13,12 +13,17 @@ export interface GuidewayResult {
   readonly failed: string | null;
 }
 
+export interface EnvelopeResult {
+  readonly made: boolean;
+  readonly failed: string | null;
+}
+
 export interface EnvelopeKernel {
   guidewayNew(guideway: KernelGuideway): number;
   guidewayResult(handle: number): GuidewayResult | null;
   guidewayDrop(handle: number): void;
   envelopeNew(guideway: number, sections: ReadonlyArray<KernelTrainSection>): number;
-  envelopeMade(handle: number): boolean | null;
+  envelopeResult(handle: number): EnvelopeResult | null;
   envelopeDrop(handle: number): void;
   envelopeCheckStart(
     handle: number,
@@ -41,7 +46,7 @@ interface Job<T> {
 export class LayoutEnvelopeKernel implements EnvelopeKernel {
   private nextHandle = 1;
   private readonly guideways = new Map<number, GuidewayResult | null>();
-  private readonly envelopes = new Map<number, boolean | null>();
+  private readonly envelopes = new Map<number, EnvelopeResult | null>();
   private readonly checks = new Map<number, Job<KernelClearance>>();
   private readonly outlines = new Map<number, Job<Float64Array>>();
 
@@ -57,7 +62,9 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
         }
         return;
       case "envelope":
-        if (this.envelopes.has(reply.handle)) this.envelopes.set(reply.handle, reply.made);
+        if (this.envelopes.has(reply.handle)) {
+          this.envelopes.set(reply.handle, { made: reply.made, failed: reply.failed });
+        }
         return;
       case "clearance":
         for (const job of this.checks.values()) {
@@ -99,7 +106,7 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     return handle;
   }
 
-  envelopeMade(handle: number): boolean | null {
+  envelopeResult(handle: number): EnvelopeResult | null {
     return this.envelopes.get(handle) ?? null;
   }
 
