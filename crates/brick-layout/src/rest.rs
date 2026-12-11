@@ -56,6 +56,7 @@ struct Shape {
     weight: i128,
     moment: [i128; 2],
     placed: u32,
+    released: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -195,6 +196,7 @@ impl Shape {
             weight,
             moment,
             placed: 0,
+            released: false,
         })
     }
 }
@@ -215,15 +217,18 @@ impl RestFaces {
     }
 
     pub fn unload(&mut self, part: PartKey) -> Result<bool, RestError> {
-        match self.shapes.get(&part) {
+        match self.shapes.get_mut(&part) {
             None => Ok(false),
-            Some(shape) if shape.placed > 0 => Err(RestError::PartPlaced(part)),
+            Some(shape) if shape.placed > 0 => {
+                shape.released = true;
+                Ok(true)
+            }
             Some(_) => Ok(self.shapes.remove(&part).is_some()),
         }
     }
 
     pub fn loaded(&self, part: PartKey) -> bool {
-        self.shapes.contains_key(&part)
+        self.shapes.get(&part).is_some_and(|shape| !shape.released)
     }
 
     pub fn insert(
@@ -239,6 +244,7 @@ impl RestFaces {
         let shape = self
             .shapes
             .get_mut(&part)
+            .filter(|shape| !shape.released)
             .ok_or(RestError::UnknownPart(part))?;
         let posed = shape
             .tops
@@ -282,12 +288,16 @@ impl RestFaces {
                 }
             }
         }
+        if shape.released && shape.placed == 0 {
+            self.shapes.remove(&part);
+        }
         Ok(())
     }
 
     pub fn clear(&mut self) {
         self.placed.clear();
         self.cells.clear();
+        self.shapes.retain(|_, shape| !shape.released);
         for shape in self.shapes.values_mut() {
             shape.placed = 0;
         }
@@ -684,7 +694,6 @@ mod tests {
             .insert(PlacementId(1), TILE, pose(0, 0, 0, QuarterTurn::R0))
             .unwrap();
         assert_eq!(faces.load(TILE, &[], &[]), Err(RestError::PartPlaced(TILE)));
-        assert_eq!(faces.unload(TILE), Err(RestError::PartPlaced(TILE)));
         assert_eq!(
             faces.insert(PlacementId(1), FIGURE, pose(0, 0, 0, QuarterTurn::R0)),
             Err(RestError::PlacedTwice(PlacementId(1)))
@@ -699,5 +708,47 @@ mod tests {
         );
         faces.clear();
         assert_eq!(faces.unload(TILE), Ok(true));
+    }
+
+    #[test]
+    fn releases_a_placed_shape_with_its_last_placement() {
+        let mut faces = platform();
+        let at = pose(0, 0, 0, QuarterTurn::R0);
+        faces.insert(PlacementId(1), TILE, at).unwrap();
+        faces
+            .insert(PlacementId(2), TILE, pose(200, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        assert_eq!(faces.unload(TILE), Ok(true));
+        assert!(!faces.loaded(TILE));
+        assert_eq!(
+            faces.insert(PlacementId(3), TILE, at),
+            Err(RestError::UnknownPart(TILE))
+        );
+        let mut owners = Vec::new();
+        let on_tile = pose(0, 0, 3, QuarterTurn::R0);
+        assert_eq!(
+            faces.rests(FIGURE, on_tile, None, &mut owners),
+            Ok(Rest::Rests)
+        );
+        faces.remove(PlacementId(1)).unwrap();
+        assert_eq!(
+            faces.rests(FIGURE, on_tile, None, &mut owners),
+            Ok(Rest::Untouched)
+        );
+        assert_eq!(faces.load(TILE, &[], &[]), Err(RestError::PartPlaced(TILE)));
+        faces.remove(PlacementId(2)).unwrap();
+        assert_eq!(faces.unload(TILE), Ok(false));
+        assert_eq!(faces.load(TILE, &[], &[]), Ok(()));
+    }
+
+    #[test]
+    fn clear_drops_the_shapes_released_while_placed() {
+        let mut faces = platform();
+        faces
+            .insert(PlacementId(1), TILE, pose(0, 0, 0, QuarterTurn::R0))
+            .unwrap();
+        assert_eq!(faces.unload(TILE), Ok(true));
+        faces.clear();
+        assert_eq!(faces.unload(TILE), Ok(false));
     }
 }
