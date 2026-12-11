@@ -407,6 +407,7 @@ export {
   CLOSURE_BUDGET,
   beginClosure,
   type ClearClosureJob,
+  type ClosureEngine,
   type ClosureJob,
   type ResumableClearClosure,
   solveClosure,

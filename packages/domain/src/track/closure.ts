@@ -13,7 +13,7 @@ import type { DrawingKit } from "./drawing-kit.ts";
 import type { TrackClearance } from "./track-clearance.ts";
 import { layMoves, type TrackMove } from "./track-pose.ts";
 import {
-  clearClosure,
+  settled,
   type AlgebraicClosure,
   type ClearClosureResult,
   type ClosureSite,
@@ -544,15 +544,11 @@ export function solveClosure(
   start: Pose16,
   goal: Pose16,
   budget: SearchBudget = UNLIMITED_BUDGET,
-  site?: ClosureSite,
+  ...clearing: [] | [site: ClosureSite, clear: ResumableClearClosure]
 ): ClosureResult {
-  const { result, fewestPieces, withinTurns } = algebraicClosure(kit, start, goal, budget);
-  if (!site || result.kind === "impossible") return result;
-  return clearClosure(kit, start, goal, site, {
-    run: result.kind === "exact" ? result.run : null,
-    fewestPieces,
-    withinTurns,
-  });
+  const [site, clear] = clearing;
+  if (!site || !clear) return algebraicClosure(kit, start, goal, budget).result;
+  return settled(beginClosure(kit, start, goal, budget, site, clear));
 }
 
 export interface ClearClosureJob {
@@ -571,12 +567,14 @@ export interface ResumableClearClosure {
   ): ClearClosureJob;
 }
 
+export type ClosureEngine = () => ResumableClearClosure;
+
 export interface ClosureJob {
   advance(work: number): ClosureResult | null;
   drop(): void;
 }
 
-function settled<Result>(result: Result): {
+function answered<Result>(result: Result): {
   advance(work: number): Result;
   drop(): void;
 } {
@@ -592,7 +590,7 @@ export function beginClosure(
   clear: ResumableClearClosure,
 ): ClosureJob {
   const { result, fewestPieces, withinTurns } = algebraicClosure(kit, start, goal, budget);
-  if (result.kind === "impossible") return settled(result);
+  if (result.kind === "impossible") return answered(result);
   return clear.begin(kit, start, goal, site, {
     run: result.kind === "exact" ? result.run : null,
     fewestPieces,

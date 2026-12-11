@@ -28,6 +28,7 @@ import {
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -59,8 +60,10 @@ import type { RailHeadSource } from "./rail-heads.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount, RailMismatch } from "./track-drag.ts";
 import {
+  TRACK_BLUEPRINTS,
   TrackDrawing,
   type PreviewGhost,
+  type TrackBlueprint,
   type SmartDragOptions,
   type TrackEndView,
 } from "./track-drawing.ts";
@@ -1993,6 +1996,305 @@ it(
       expect(Math.max(...steps)).toBeLessThan(SLOW_STEP_STUDS);
       expect(slowly).toEqual(quickly);
     }
+  },
+  TIMEOUT_MS,
+);
+
+const CLOSURE_ANSWERS = new URL(
+  "../../../test-fixtures/track-drawing/typescript-closure-answers.json.gz",
+  import.meta.url,
+);
+const CLOSURE_SEED = 0xc105_0e5d;
+const CLOSURE_RANDOM_STROKES = 20;
+const CLOSURE_WINDOW_STUDS = 96;
+const CLOSURE_CORNERS = 3;
+const FAR_STUDS = 107_000_000;
+const PELL_RUN_STRAIGHTS = 3;
+const PELL_RUNS = [
+  { numerator: 4_478_554_083n, denominator: 3_166_815_962n, zStuds: 100n },
+  { numerator: 14_398_739_476_117_879n, denominator: 10_181_446_324_101_389n, zStuds: 200n },
+  { numerator: 0n, denominator: 0n, zStuds: 50n },
+  { numerator: 0n, denominator: 0n, zStuds: 150n },
+] as const;
+const BLUEPRINT_SIZES = 4;
+const BLUEPRINT_HANDS = 2;
+const STRAIGHT_STUDS = 16n;
+const COMB_STRAIGHTS = 4;
+const DETOUR_STUDS = 40;
+
+interface ClosureLayout {
+  readonly name: string;
+  readonly center: StudPoint;
+  lay(layout: TrackDrawing): Promise<void> | void;
+  readonly aimed: ReadonlyArray<ReadonlyArray<StudPoint>>;
+}
+
+function shifted(corners: ReadonlyArray<StudPoint>, dx: number, dz: number): StudPoint[] {
+  return corners.map(([x, z]): StudPoint => [x + dx, z + dz]);
+}
+
+function blueprintLaid(layout: TrackDrawing, kind: TrackBlueprint, size: number): void {
+  const arrangement = layout.blueprint(kind, size, 0);
+  if (!arrangement) throw new Error(`the 9V ${kind} blueprint is not offered`);
+  layout.applyTrack(layout.arrangementChange(arrangement, studPose(0, 0, 0), 0));
+}
+
+function pellRunsLaid(layout: TrackDrawing): void {
+  const straight = pieceIndex(STRAIGHT);
+  for (const { numerator, denominator, zStuds } of PELL_RUNS) {
+    for (let k = 0n; k < BigInt(PELL_RUN_STRAIGHTS); k++) {
+      const pose = pose16(
+        zeta16([numerator + k * STRAIGHT_STUDS, 0n, -denominator, 0n, zStuds, 0n, denominator, 0n]),
+        0,
+      );
+      layout.applyTrack(layout.arrangementChange(layout.arrangementOfPiece(straight), pose, 0));
+    }
+  }
+}
+
+const CLOSURE_LAYOUTS: ReadonlyArray<ClosureLayout> = [
+  {
+    name: "far-line",
+    center: [FAR_STUDS + 64, 0],
+    lay: (layout) => layLine(layout, [FAR_STUDS, 0], 0, LINE_STRAIGHTS),
+    aimed: [
+      shifted(
+        [
+          [64, -48],
+          [64, 48],
+        ],
+        FAR_STUDS,
+        0,
+      ),
+      shifted(
+        [
+          [128, 0],
+          [176, 0],
+          [176, -40],
+        ],
+        FAR_STUDS,
+        0,
+      ),
+      shifted(
+        [
+          [128, 0],
+          [160, 0],
+          [160, -48],
+          [72, -48],
+          [72, 40],
+        ],
+        FAR_STUDS,
+        0,
+      ),
+      shifted(
+        [
+          [-40, 8],
+          [40, 8],
+        ],
+        FAR_STUDS,
+        0,
+      ),
+    ],
+  },
+  {
+    name: "pell-runs",
+    center: [24, 125],
+    lay: pellRunsLaid,
+    aimed: [
+      [
+        [48, 100],
+        [72, 125],
+        [48, 150],
+      ],
+      [
+        [48, 150],
+        [72, 175],
+        [48, 200],
+      ],
+      [
+        [24, 30],
+        [24, 220],
+      ],
+      [
+        [-24, 50],
+        [-48, 75],
+        [-24, 100],
+      ],
+      [
+        [48, 50],
+        [96, 125],
+        [48, 200],
+      ],
+    ],
+  },
+  {
+    name: "users-yard",
+    center: [0, 0],
+    lay: async (layout) => {
+      await usersYardLaid(layout);
+    },
+    aimed: [],
+  },
+  {
+    name: "reversing-loop",
+    center: [0, 0],
+    lay: (layout) => blueprintLaid(layout, "reversing-loop", 0),
+    aimed: [],
+  },
+  {
+    name: "passing-siding",
+    center: [0, 0],
+    lay: (layout) => blueprintLaid(layout, "passing-siding", 1),
+    aimed: [],
+  },
+  {
+    name: "double-oval",
+    center: [0, 0],
+    lay: (layout) => blueprintLaid(layout, "double-oval", 0),
+    aimed: [],
+  },
+  {
+    name: "comb",
+    center: [32, 48],
+    lay: (layout) => {
+      for (const z of [0, 32, 64, 96]) layLine(layout, [z % 64, z], 0, COMB_STRAIGHTS);
+    },
+    aimed: [],
+  },
+];
+
+function laidCenter(layout: TrackDrawing, fallback: StudPoint): StudPoint {
+  if (layout.pieceCount === 0) return fallback;
+  let x = 0;
+  let z = 0;
+  for (let p = 0; p < layout.pieceCount; p++) {
+    const piece = layout.laidPieceView(p);
+    x += piece.xLdu / STUD_LDU;
+    z += piece.zLdu / STUD_LDU;
+  }
+  return [Math.round(x / layout.pieceCount), Math.round(z / layout.pieceCount)];
+}
+
+function endAimed(layout: TrackDrawing, center: StudPoint): StudPoint[][] {
+  return layout.openEnds().flatMap((end) => {
+    const at: StudPoint = [end.xLdu / STUD_LDU, end.zLdu / STUD_LDU];
+    return [
+      polyline([center, at]),
+      polyline([[at[0] + 24, at[1] - 24], center, [at[0] - 24, at[1] + 24]]),
+      polyline([center, [at[0] + DETOUR_STUDS, at[1] + DETOUR_STUDS], at]),
+      polyline([center, [at[0] - DETOUR_STUDS, at[1] - DETOUR_STUDS], at]),
+    ];
+  });
+}
+
+function randomCorners(random: () => number, center: StudPoint): StudPoint[] {
+  const coordinate = (c: number): number =>
+    c + Math.round((random() - 0.5) * CLOSURE_WINDOW_STUDS * 2) / 2;
+  return Array.from({ length: 2 + Math.floor(random() * CLOSURE_CORNERS) }, (): StudPoint => [
+    coordinate(center[0]),
+    coordinate(center[1]),
+  ]);
+}
+
+async function closureLayoutStrokes(): Promise<ReadonlyArray<unknown>> {
+  const random = seededRandom(CLOSURE_SEED);
+  const recorded: unknown[] = [];
+  for (const closureLayout of CLOSURE_LAYOUTS) {
+    const probe = drawing(true);
+    await closureLayout.lay(probe);
+    const center = laidCenter(probe, closureLayout.center);
+    const strokes = [
+      ...closureLayout.aimed.map((corners) => polyline(corners)),
+      ...endAimed(probe, center),
+      ...Array.from({ length: CLOSURE_RANDOM_STROKES }, () =>
+        polyline(randomCorners(random, center)),
+      ),
+    ];
+    for (const points of strokes) {
+      const colors = new ColorTable(bundle);
+      const layout = drawingWith(colors, true);
+      await closureLayout.lay(layout);
+      recorded.push({
+        layout: closureLayout.name,
+        from: points[0],
+        to: points.at(-1),
+        drawn: drawCorpusStroke(layout, points, colors),
+      });
+    }
+  }
+  return recorded;
+}
+
+function corpusStrokes(): ReadonlyArray<unknown> {
+  return CORPUS_STROKES.map((corpus) => {
+    const colors = new ColorTable(bundle);
+    const layout = drawingWith(colors, true);
+    const lay = CORPUS_LAYOUTS.find((candidate) => candidate.name === corpus.layout);
+    if (!lay) throw new Error(`no corpus layout ${corpus.layout}`);
+    lay.lay(layout, bundle);
+    return {
+      layout: corpus.layout,
+      from: corpus.points[0],
+      to: corpus.points.at(-1),
+      drawn: drawCorpusStroke(layout, corpus.points, colors),
+    };
+  });
+}
+
+function blueprintAnswers(): ReadonlyArray<unknown> {
+  const layout = drawing(true);
+  return layout.systems().flatMap(({ system }) =>
+    TRACK_BLUEPRINTS.flatMap((kind) =>
+      Array.from({ length: BLUEPRINT_SIZES }, (_s, size) =>
+        Array.from({ length: BLUEPRINT_HANDS }, (_h, hand) => {
+          const arrangement = layout.blueprint(kind, size, hand, system);
+          return {
+            system,
+            kind,
+            size,
+            hand,
+            pieces:
+              arrangement?.pieces.map(({ piece, placement }) => [
+                bundle.trackCatalog.pieces[piece]?.id ?? piece,
+                placement.heading,
+                placement.position.join(","),
+              ]) ?? null,
+          };
+        }),
+      ).flat(),
+    ),
+  );
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+it(
+  "closes every blueprint, corpus stroke and stroke over far track, the user's yard and laid blueprints exactly as main's TypeScript clear-closure search did",
+  async () => {
+    const observed = {
+      blueprints: blueprintAnswers(),
+      corpus: corpusStrokes(),
+      layouts: await closureLayoutStrokes(),
+    };
+    const text = JSON.stringify(observed);
+    const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
+    const recordedAnswers = JSON.parse(recorded) as typeof observed;
+    for (const part of ["blueprints", "corpus", "layouts"] as const) {
+      recordedAnswers[part].forEach((answer, k) => {
+        expect(JSON.stringify(observed[part][k])).toBe(JSON.stringify(answer));
+      });
+      expect(observed[part]).toHaveLength(recordedAnswers[part].length);
+    }
+    expect(text).toBe(recorded);
   },
   TIMEOUT_MS,
 );

@@ -24,6 +24,7 @@ import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = trackKernelFor(kernel);
+const [, onClosures] = onKernel;
 
 const STROKE_SPACING_LDU = 10;
 const OUT_OF_BUDGET: ClosureResult = { kind: "limit" };
@@ -195,7 +196,7 @@ function at<T>(list: ReadonlyArray<T>, index: number): T {
 }
 
 it("a reused router's follow, join and studless scan equal a fresh router's at every step of a one-input-at-a-time walk", () => {
-  const reused = new StrokeRouter(fixture.outlines);
+  const reused = new StrokeRouter(fixture.outlines, onClosures);
   const radix = radices();
   const states = radix.reduce((product, r) => product * r, 1);
   const walks = rotations(radix.length).map((order) => grayWalk(radix, order));
@@ -206,7 +207,7 @@ it("a reused router's follow, join and studless scan equal a fresh router's at e
     const goal = at(fixture.goals, goalIndex);
     const stepSite = at(fixture.sites, siteIndex);
     const joinStroke = at(fixture.joinStrokes, strokeIndex);
-    const fresh = (): StrokeRouter => new StrokeRouter(fixture.outlines);
+    const fresh = (): StrokeRouter => new StrokeRouter(fixture.outlines, onClosures);
     expect(followedFields(reused.follow(start, fixture.followStroke, stepSite, goal))).toEqual(
       followedFields(fresh().follow(start, fixture.followStroke, stepSite, goal)),
     );

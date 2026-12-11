@@ -52,31 +52,26 @@ class ClearanceMirrors {
       this.handles.set(clearance, handle);
       this.released.register(clearance, handle);
     }
-    const kept = clearance.takeUnchangedPrefix();
-    if (this.kernel.clearanceCount(handle) > kept) this.kernel.clearanceTruncate(handle, kept);
     return { clearance, handle, count: clearance.count };
   }
 
-  copy(targets: ReadonlyArray<MirrorTarget>, work: number): number {
-    const allowance = work * MIRRORED_OUTLINES_PER_WORK;
-    let copied = 0;
-    for (const { clearance, handle, count } of targets) {
-      if (clearance.count < count) {
-        throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
-      }
-      const from = this.kernel.clearanceCount(handle);
-      const to = Math.min(count, from + allowance - copied);
-      if (to <= from) continue;
-      const added: Float64Array[] = [];
-      for (let id = from; id < to; id++) added.push(clearance.outlineAt(id));
-      this.kernel.clearanceAdd(handle, added);
-      copied += to - from;
+  copy({ clearance, handle, count }: MirrorTarget, work: number): number {
+    if (clearance.count < count) {
+      throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
     }
-    return work - Math.ceil(copied / MIRRORED_OUTLINES_PER_WORK);
+    const kept = Math.min(clearance.takeUnchangedPrefix(), count);
+    if (this.kernel.clearanceCount(handle) > kept) this.kernel.clearanceTruncate(handle, kept);
+    const from = this.kernel.clearanceCount(handle);
+    const to = Math.min(count, from + work * MIRRORED_OUTLINES_PER_WORK);
+    if (to <= from) return work;
+    const added: Float64Array[] = [];
+    for (let id = from; id < to; id++) added.push(clearance.outlineAt(id));
+    this.kernel.clearanceAdd(handle, added);
+    return work - Math.ceil((to - from) / MIRRORED_OUTLINES_PER_WORK);
   }
 
-  complete(targets: ReadonlyArray<MirrorTarget>): boolean {
-    return targets.every(({ handle, count }) => this.kernel.clearanceCount(handle) === count);
+  complete({ handle, count }: MirrorTarget): boolean {
+    return this.kernel.clearanceCount(handle) === count;
   }
 }
 
@@ -87,7 +82,8 @@ class KernelClosureJob implements ClearClosureJob {
   constructor(
     private readonly kernel: ClosureKernel,
     private readonly mirrors: ClearanceMirrors,
-    private readonly targets: ReadonlyArray<MirrorTarget>,
+    private readonly clearance: MirrorTarget,
+    private readonly studlessTops: MirrorTarget,
     private readonly begin: KernelClosureBegin,
     private readonly kit: DrawingKit,
     private readonly start: Pose16,
@@ -96,13 +92,11 @@ class KernelClosureJob implements ClearClosureJob {
   ) {}
 
   advance(work: number): ClearClosureResult | null {
-    let budget = work;
-    if (this.handle === null) {
-      budget = this.mirrors.copy(this.targets, budget);
-      if (!this.mirrors.complete(this.targets)) return null;
-      this.handle = this.kernel.closureBegin(this.begin);
-      if (budget <= 0) return null;
-    }
+    const { mirrors, clearance, studlessTops } = this;
+    const budget = mirrors.copy(studlessTops, mirrors.copy(clearance, work));
+    if (!mirrors.complete(clearance) || !mirrors.complete(studlessTops)) return null;
+    this.handle ??= this.kernel.closureBegin(this.begin);
+    if (budget <= 0) return null;
     return this.search(this.handle, budget);
   }
 
@@ -178,9 +172,10 @@ export class KernelClearClosure implements ResumableClearClosure {
   }
 
   prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean {
-    const targets = [this.mirrors.target(clearance), this.mirrors.target(studlessTops)];
-    this.mirrors.copy(targets, work);
-    return this.mirrors.complete(targets);
+    const solid = this.mirrors.target(clearance);
+    const tops = this.mirrors.target(studlessTops);
+    this.mirrors.copy(tops, this.mirrors.copy(solid, work));
+    return this.mirrors.complete(solid) && this.mirrors.complete(tops);
   }
 
   begin(
@@ -213,7 +208,8 @@ export class KernelClearClosure implements ResumableClearClosure {
     return new KernelClosureJob(
       this.kernel,
       this.mirrors,
-      [clearance, studlessTops],
+      clearance,
+      studlessTops,
       begin,
       kit,
       start,
