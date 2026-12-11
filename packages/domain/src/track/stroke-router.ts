@@ -9,7 +9,7 @@ import {
   type Pose16,
 } from "@brr/math";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
-import type { ClosureResult } from "./closure.ts";
+import type { ClosureEngine, ClosureResult } from "./closure.ts";
 import {
   addRotated,
   coefficientNumbers,
@@ -150,7 +150,10 @@ export class StrokeRouter {
   private readonly tangentSpanLdu: number;
   private readonly headingWeightLdu: number;
 
-  constructor(private readonly outlines: KitOutlines) {
+  constructor(
+    private readonly outlines: KitOutlines,
+    private readonly closures: ClosureEngine,
+  ) {
     this.startReachLdu = outlines.maxLengthLdu / 2;
     this.windowLdu = 2 * outlines.maxLengthLdu;
     this.tangentSpanLdu = outlines.maxLengthLdu / 2;
@@ -407,17 +410,11 @@ export class StrokeRouter {
         if (!from) continue;
         const maxPieces = this.joinLimits[backoffFrom - k] ?? 0;
         const run = shortClearClosure(
-          kit,
           from,
           goal.pose,
-          {
-            clearance,
-            support,
-            outlines,
-            startOwner: mark + k - 1,
-            goalOwner: goalOwnerIn(goal, mark),
-          },
+          { ...site, outlines, startOwner: mark + k - 1, goalOwner: goalOwnerIn(goal, mark) },
           maxPieces,
+          this.closures(),
         );
         if (run) {
           return { kind: "exact", moves: [...followed.moves.slice(0, k), ...runMoves(kit, run)] };

@@ -27,8 +27,8 @@ import {
 } from "@brr/math";
 import { INSTANCE_MATRIX_FLOATS } from "@brr/render";
 import { Container } from "inversify";
-import { readFile, writeFile } from "node:fs/promises";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
@@ -2009,7 +2009,6 @@ const CLOSURE_ANSWERS = new URL(
   "../../../test-fixtures/track-drawing/typescript-closure-answers.json.gz",
   import.meta.url,
 );
-const RECORD_CLOSURE_ANSWERS = process.env["RECORD_CLOSURE_ANSWERS"] === "1";
 const CLOSURE_SEED = 0xc105_0e5d;
 const CLOSURE_RANDOM_STROKES = 20;
 const CLOSURE_WINDOW_STUDS = 96;
@@ -2292,7 +2291,6 @@ it(
       layouts: await closureLayoutStrokes(),
     };
     const text = JSON.stringify(observed);
-    if (RECORD_CLOSURE_ANSWERS) await writeFile(CLOSURE_ANSWERS, gzipSync(text));
     const recorded = gunzipSync(await readFile(CLOSURE_ANSWERS)).toString("utf8");
     const recordedAnswers = JSON.parse(recorded) as typeof observed;
     for (const part of ["blueprints", "corpus", "layouts"] as const) {
