@@ -865,7 +865,6 @@ export class TrackWorld implements ITrackWorld {
     ) {
       return;
     }
-    this.crossingInputs = { ramps, roads, pieces };
     const placed = this.placed;
     this.suggested = ramps.suggest(
       roads,
@@ -874,6 +873,7 @@ export class TrackWorld implements ITrackWorld {
       (band) => this.rampClearance(track, placed.models(), band),
       (model) => (this.modelTrack(model.placeable)?.runs.length ?? 0) > 0,
     );
+    this.crossingInputs = { ramps, roads, pieces };
     this.suggestedViews = null;
   }
 

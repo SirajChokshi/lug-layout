@@ -372,8 +372,9 @@ export class PlanFacts {
 
   private refreshMeetings(model: PlacedModel, id: number): boolean {
     if (this.meetingsCurrent.has(model)) return false;
+    const met = this.writeMeetings(model, id);
     this.meetingsCurrent.add(model);
-    return this.writeMeetings(model, id);
+    return met;
   }
 
   private writeMeetings(model: PlacedModel, id: number): boolean {

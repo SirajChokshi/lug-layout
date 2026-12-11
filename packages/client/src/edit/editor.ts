@@ -1203,6 +1203,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
   cancelGesture(): void;
+  inOrder(run: () => void): void;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
   turnSelectedModelTo(rot: number, eventTimeMs: number): void;
@@ -2160,6 +2161,23 @@ interface MetRoads {
   readonly placedRoads: PlacedRoads;
   readonly placedVersion: number;
   readonly partners: ReadonlyArray<RoadPartnerView>;
+}
+
+function sameRamps(a: ReadonlyArray<SeatedRamp>, b: ReadonlyArray<SeatedRamp>): boolean {
+  return (
+    a.length === b.length &&
+    a.every((ramp, i) => {
+      const other = b[i];
+      return (
+        other !== undefined &&
+        ramp.part === other.part &&
+        ramp.x === other.x &&
+        ramp.y === other.y &&
+        ramp.z === other.z &&
+        ramp.rot === other.rot
+      );
+    })
+  );
 }
 
 function rampPose(placeable: Placeable, refId: number, ramp: SeatedRamp): PlacementPose | null {
@@ -3788,7 +3806,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pointerNdcY = 0;
   private assistLdu = 0;
   private readonly query: PlacementQuery<GroupPlacement>;
-  private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
+  private readonly betweenFrames = new BetweenFrames(() => this.assistUntilLayoutWaits());
   private shownVerdict: GhostVerdict | null = null;
   private dropping = false;
   private readonly verdictShownFor: {
@@ -4222,9 +4240,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.trackBridges,
     );
     this.realElements = new RealElementsCheck(loader, catalog, EDITOR_LOD);
-    plans.checkConnectionsWith((key, dxLdu, dzLdu) =>
-      this.facts.keepsConnections(key, dxLdu, dzLdu),
-    );
+    plans.checkConnectionsWith(this.connectionCheck);
     this.state = { ...this.state, ...session.view(), ...frames.view(), ...ground.view() };
     this.reportedPlans = {
       regions: plans.plans(),
@@ -5369,14 +5385,18 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.syncLaidTrack();
     this.syncTrackBridges();
+    this.clearanceDirty = true;
+    this.settleOr("layout checks", this.checkLayoutNow);
+  }
+
+  private readonly checkLayoutNow = (): void => {
     this.trackWorld.measureSupport();
     this.pushUnsupported();
     this.reportClearance();
-    this.clearanceDirty = true;
     this.publishTrainClearance();
     this.trackWorld.refreshCrossings();
     this.showMarkers();
-  }
+  };
 
   private forgetLayout(): void {
     this.partsRevision++;
@@ -5384,9 +5404,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.trackWorld.drawing() !== null) {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
     }
+    this.settleOr("crossings", this.showCrossingsNow);
+  }
+
+  private readonly showCrossingsNow = (): void => {
     this.trackWorld.refreshCrossings();
     this.showMarkers();
-  }
+  };
 
   private writeObstacleBoxes(
     placeable: Placeable,
@@ -5868,7 +5892,8 @@ export class Editor implements IEditor, IEditedWorld {
     }
     let placed = 0;
     await this.whenLayoutAnswers(() => {
-      if (this.trackWorld.crossings()[crossing] !== suggested) return;
+      const current = this.trackWorld.crossings()[crossing];
+      if (!current || !sameRamps(current.ramps, suggested.ramps)) return;
       const requests: Array<{ readonly placement: null; readonly to: TaggedPose }> = [];
       for (const ramp of suggested.ramps) {
         const refId = refs.get(ramp.part) ?? null;
@@ -7497,14 +7522,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private noteLayoutWaiting(): void {
+  private readonly noteLayoutWaiting = (): void => {
     const waiting =
+      this.connectionsOwed ||
       this.layoutLink.waiting ||
       this.queuedEdits.length > 0 ||
       this.deferredWork.size > 0 ||
-      this.queuedClick !== null;
+      this.queuedClick?.waitsOnLayout === true;
     if (waiting !== this.state.layoutWaiting) this.update({ layoutWaiting: waiting });
-  }
+  };
 
   private whenLayoutAnswers(run: () => void): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -7539,9 +7565,26 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private connectionsOwed = false;
+
+  private readonly connectionCheck = (key: PlacementKey, dxLdu: number, dzLdu: number): boolean => {
+    try {
+      return this.facts.keepsConnections(key, dxLdu, dzLdu);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      if (!this.connectionsOwed) queueMicrotask(this.noteLayoutWaiting);
+      this.connectionsOwed = true;
+      return true;
+    }
+  };
+
   private readonly layoutAnswered = (): void => {
     if (this.query.searching) this.unlessLayoutWaits(() => this.assistBetweenFrames());
     if (this.layoutLink.waiting) return;
+    if (this.connectionsOwed) {
+      this.connectionsOwed = false;
+      this.plans.checkConnectionsWith(this.connectionCheck);
+    }
     this.unlessLayoutWaits(() => {
       if (this.trackWorld.settleGraph()) this.trackGraphSettled();
     });
@@ -7566,6 +7609,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.railsChanged();
     this.tracks.graphSettled();
     this.repaintTrackPreview();
+    this.settleOr("crossings", this.showCrossingsNow);
     this.update(this.tracks.view());
   }
 
@@ -7589,6 +7633,16 @@ export class Editor implements IEditor, IEditedWorld {
   private assistBetweenFrames(): boolean {
     this.showAssist(this.query.between(performance.now()));
     return this.query.searching;
+  }
+
+  private assistUntilLayoutWaits(): boolean {
+    try {
+      return this.assistBetweenFrames();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.layoutWaits = true;
+      return false;
+    }
   }
 
   private showAssist(outcome: QueryFrameOutcome): void {
@@ -8399,6 +8453,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private showHeldGhost(placeable: Placeable): void {
+    this.settleOr("held ghost", () => this.showHeldGhostNow(placeable));
+  }
+
+  private showHeldGhostNow(placeable: Placeable): void {
     this.backend.setGhost(
       { ...placeable.parts, studs: placeable.studs },
       this.placed.planSprite(placeable),
@@ -9132,8 +9190,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private replayQueued(queued: QueuedClick): void {
-    this.replayClick(queued);
-    this.settleQueuedClick();
+    this.settleEdit(() => {
+      this.replayClick(queued);
+      this.settleQueuedClick();
+    });
   }
 
   private clickQueued(): boolean {
@@ -13171,6 +13231,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   cancelGesture(): void {
     this.settleEdit(() => this.cancelGestureNow());
+  }
+
+  inOrder(run: () => void): void {
+    this.settleEdit(run);
   }
 
   private cancelGestureNow(): void {

@@ -3,7 +3,7 @@ import { STARTER_SHELF_FILE, StarterShelfV1, starterFilePath } from "@brr/schema
 import { MANIFEST_FILE, decodeWorldManifest } from "@brr/schema/world";
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { chooseShellMode, editStateText } from "./editor-page.ts";
+import { chooseShellMode, editStateText, layoutIdle } from "./editor-page.ts";
 
 const STARTERS = new URL("../../../apps/web/starters/", import.meta.url);
 export const STARTER_VIEWPORT = { width: 1024, height: 768 } as const;
@@ -61,6 +61,7 @@ export async function showStarters(page: Page): Promise<void> {
 }
 
 async function openedWorld(page: Page): Promise<StarterContents> {
+  await layoutIdle(page);
   const state: { world: { placements: { refId: ReadonlyArray<number> } } } = JSON.parse(
     await editStateText(page),
   );
