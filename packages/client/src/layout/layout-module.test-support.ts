@@ -79,10 +79,11 @@ export function sessionOf(container: Container): LayoutSession {
 
 export function loopbackLayout(
   kernelOf: (module: WebAssembly.Module) => LayoutKernel = layoutKernelOf,
+  ports: () => readonly [RpcPort, RpcPort] = loopbackPorts,
 ): LoopbackLayout {
   let session: LayoutSession | null = null;
   const start = (): RpcPort => {
-    const [near, far] = loopbackPorts();
+    const [near, far] = ports();
     sessions.set(near, () => session);
     const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
       far,
