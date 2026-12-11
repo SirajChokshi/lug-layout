@@ -1,10 +1,21 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { LayerTable, MateReport, ModelConnectors, NO_INSTANCE } from "@brr/domain";
+import {
+  ConnectionSolver,
+  LayerTable,
+  MateReport,
+  ModelConnectors,
+  NO_INSTANCE,
+  SOLVER_FAMILIES,
+  TRACK_FAMILY,
+  TrackEndFinder,
+  TrackNetworkService,
+} from "@brr/domain";
 import {
   CERTIFIED_RESIDUAL_LIMIT_LDU,
   STUD_LDU,
@@ -22,12 +33,11 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutKernel, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { carrierAtOrigin } from "../edit/track-carrier.test-support.ts";
 import { TrackDrawing } from "../edit/track-drawing.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { CONNECTION_SOLVER, SNAP_MATING } from "../tokens.ts";
-import { TRACK_FAMILY } from "./finders.ts";
+import { SNAP_MATING } from "../tokens.ts";
 import {
   heldRuns,
   latticeFrame,
@@ -41,7 +51,7 @@ import { catalogPieceOf, chainedPoses, instancesAt } from "./track-instances.tes
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const FLOAT_LDU = 1e-6;
@@ -79,7 +89,7 @@ const container = new Container();
 let bundle: PartBundle;
 
 function laid(partIds: ReadonlyArray<string>, start = pose16(STUD_POINT, 0)): TrackDrawing {
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   for (const [partId, placement] of chain(start, partIds)) {
     drawing.applyTrack(
       drawing.arrangementChange(
@@ -167,7 +177,7 @@ function turnedCircle(): Array<readonly [string, Pose16]> {
 }
 
 function inRunFrames(ends: ModelTrackEnds): TrackDrawing {
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const identity = latticeFrame(0, 0, 0);
   if (!identity) throw new Error("the origin is not a lattice frame");
   const held = heldRuns(ends, identity, 0, 1);
@@ -196,7 +206,13 @@ function sortedEnds(
 }
 
 beforeAll(async () => {
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
   await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
@@ -488,7 +504,7 @@ describe("modelTrackEnds", () => {
     const [run] = ends.runs;
     const first = run?.pieces[0];
     if (!run || !first) throw new Error("no run frame");
-    const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+    const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
     const identity = latticeFrame(0, 0, 0);
     if (!identity) throw new Error("the origin is not a lattice frame");
     const held = [...heldRuns(ends, identity, 0, 1), ...heldRuns(ends, identity, 0, 2)];
@@ -515,7 +531,9 @@ describe("modelTrackEnds", () => {
 
   it("joins a model's track to another model's exactly where the laid run continues, and not a plate above it", () => {
     const mating = container.get(SNAP_MATING);
-    const solver = container.get(CONNECTION_SOLVER);
+    const network = new TrackNetworkService(kernel);
+    const solver = new ConnectionSolver(mating, SOLVER_FAMILIES, [new TrackEndFinder(network)]);
+    solver.useKernel(kernel);
     const twoStraights = [STRAIGHT_PART, STRAIGHT_PART];
     const [, , continued] = chain(pose16(STUD_POINT, 0), [...twoStraights, STRAIGHT_PART]);
     if (!continued) throw new Error("a chain of three straights has a third");

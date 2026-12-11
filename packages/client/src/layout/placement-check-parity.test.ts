@@ -1,8 +1,7 @@
-import type { OverlapHit } from "@brr/domain";
+import { placementChoice, type OverlapHit } from "@brr/domain";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
-import { placementChoice } from "../connect/placement-search.ts";
 import {
   TABLE_Y_PLATES,
   answersText,

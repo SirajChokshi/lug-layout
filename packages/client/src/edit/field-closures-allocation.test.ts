@@ -1,11 +1,6 @@
+import { workerTrackKernel } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import {
-  KernelClearClosure,
-  KitOutlines,
-  TrackClearance,
-  type ClearClosureJob,
-  type ClosureSite,
-} from "@brr/domain";
+import { KitOutlines, TrackClearance, type ClearClosureJob, type ClosureSite } from "@brr/domain";
 import { pose16, zeta16, type Pose16 } from "@brr/math";
 import { Container } from "inversify";
 import {
@@ -19,10 +14,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
-
-const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = await workerTrackKernel();
 
 const ALLOCATION_FLAGS: ReadonlyArray<string> = [
   "--expose-gc",
@@ -84,7 +76,13 @@ async function trackKitOutlines(): Promise<KitOutlines> {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(
+    bundle,
+    bundle.parts,
+    new ColorTable(bundle),
+    onKernel[0],
+    onKernel[1],
+  );
   const parts = drawing.kitParts();
   return new KitOutlines(drawing.kit, (piece) => {
     const part = parts.find((kitPart) => kitPart.piece.id === piece.id);
@@ -102,7 +100,7 @@ it("steps a pending layout module closure search a frame at a time without alloc
     );
   }
   const outlines = await trackKitOutlines();
-  const search = new KernelClearClosure(kernel);
+  const search = onKernel[1]();
   const site: ClosureSite = {
     clearance: new TrackClearance(),
     support: { studlessTops: new TrackClearance(), supported: () => true },

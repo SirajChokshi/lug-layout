@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -21,7 +22,7 @@ import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(kernel);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -114,7 +115,7 @@ function piecesLaidIn(
   overhangMm = 0,
 ): LaidPlan {
   const { plans, planId } = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const change = {
     lift: [],
     lay: pieces.map(([partId, pose], index) => ({
@@ -421,7 +422,7 @@ function carriedIn(
   readonly outlines: ReadonlyArray<TrackOutline>;
 } {
   const plan = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const outlines = [model, ...(model.beside ? [model.beside] : [])].flatMap((run) =>
     chainedPoses(bundle, run.start, run.track).map(([partId, pose]) =>
       drawing.outlineAt(bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)), pose),

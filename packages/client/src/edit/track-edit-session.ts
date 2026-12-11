@@ -39,6 +39,7 @@ import {
   type IConnectorSnap,
 } from "../connect/connector-snap.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
+import { LAYOUT_PENDING } from "../layout/layout-link.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import {
   CONNECTOR_SNAP,
@@ -253,6 +254,22 @@ type LayOrigin =
   | { readonly kind: "loop"; readonly goal: Pose16 }
   | { readonly kind: "held"; readonly joinsBefore: number };
 
+function commitOf(track: TrackDrawing, origin: LayOrigin): TrackCommitResult {
+  switch (origin.kind) {
+    case "drag":
+    case "extension":
+      return origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
+    case "loop":
+      return track.joinsAt(origin.goal) ? "joined" : "laid";
+    case "held":
+      return track.joinedPairs() > origin.joinsBefore ? "joined" : "laid";
+    default: {
+      const unhandled: never = origin;
+      throw new Error(`unhandled lay origin ${String(unhandled)}`);
+    }
+  }
+}
+
 export interface TrackLayRequest {
   readonly change: TrackChange;
   readonly sample: TrackEditSample | null;
@@ -318,6 +335,7 @@ export interface ITrackEditSession {
   ): void;
   moveDrag(hitX: number, hitZ: number): TrackEditView;
   continueClosure(deadlineMs: number): TrackEditView | null;
+  graphSettled(): void;
   endDrag(
     hit: boolean,
     hitX: number,
@@ -670,6 +688,8 @@ export class TrackEditSession implements ITrackEditSession {
   private shownOverhangs = 0;
   private shownSeams = 0;
   private lastCommit: TrackCommitResult | null = null;
+  private settlingCommit: { readonly origin: LayOrigin; readonly shown: TrackCommitResult } | null =
+    null;
   private lastBlock: TrackBlock | null = null;
   private lastWithheld: JoinWithheld | null = null;
   private lastNoFit: NoFit | null = null;
@@ -1331,10 +1351,13 @@ export class TrackEditSession implements ITrackEditSession {
     latticeZ: number,
   ): TrackDragEnd {
     const track = this.trackWorld.drawing();
+    if (track?.isDragging()) {
+      if (hit) track.moveDrag(hitX, hitZ);
+      track.settleDragSearch();
+    }
     const press = this.trackPress;
     this.trackPress = null;
     if (!track?.isDragging()) return { kind: "idle" };
-    if (hit) track.moveDrag(hitX, hitZ);
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
     const outcome = track.endDrag();
@@ -1528,6 +1551,7 @@ export class TrackEditSession implements ITrackEditSession {
         },
       };
     }
+    if (track.graphSettling) throw LAYOUT_PENDING;
     const joinsBefore = track.joinedPairs();
 
     const change = track.arrangementChange(
@@ -1633,26 +1657,24 @@ export class TrackEditSession implements ITrackEditSession {
     this.aimTables(track);
     this.lastOverhangs = track.overhangingLaid(lay.change);
     const laid = new Set(lay.change.lay.map((at) => at.index));
+    this.lastCommit = commitOf(track, origin);
+    this.settlingCommit = track.graphSettling ? { origin, shown: this.lastCommit } : null;
     switch (origin.kind) {
       case "drag":
-        this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
         track.extension.continueFrom(origin.end);
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "extension":
-        this.lastCommit = origin.goal !== null && track.joinsAt(origin.goal) ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         track.extension.laid(origin.run, origin.end);
         return;
       case "loop":
-        this.lastCommit = track.joinsAt(origin.goal) ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         return;
       case "held":
-        this.lastCommit = track.joinedPairs() > origin.joinsBefore ? "joined" : "laid";
         this.lastUnsupported = this.trackWorld.unsupportedAmong(laid);
         this.lastLow = this.trackWorld.lowClearanceAmong(laid);
         this.laidPieces = laid;
@@ -1664,6 +1686,14 @@ export class TrackEditSession implements ITrackEditSession {
         throw new Error(`unhandled lay origin ${String(unhandled)}`);
       }
     }
+  }
+
+  graphSettled(): void {
+    const settling = this.settlingCommit;
+    const track = this.trackWorld.drawing();
+    if (!settling || !track || track.graphSettling) return;
+    this.settlingCommit = null;
+    if (this.lastCommit === settling.shown) this.lastCommit = commitOf(track, settling.origin);
   }
 
   settleLay(lay: TrackLayRequest): void {
@@ -2129,10 +2159,11 @@ export class TrackEditSession implements ITrackEditSession {
     ) {
       return held.blocked;
     }
+    const block = this.snapBlock(track, held, snap);
     this.blockedSnap = snap;
     this.blockedBands = track.bandsVersion;
     this.blockedLayers = layers;
-    return this.snapBlock(track, held, snap);
+    return block;
   }
 
   private snapBlock(track: TrackDrawing, held: HeldPiece, snap: PieceSnap): TrackBlock | null {

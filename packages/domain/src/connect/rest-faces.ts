@@ -1,21 +1,12 @@
-import {
-  KernelRestFaces,
-  type LatticePose,
-  type LayoutKernel,
-  type RestAnswer,
-  type RestModel,
-} from "@brr/domain";
-import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
+import type { LayoutKernel } from "../layout-kernel.ts";
+import type { LatticePose } from "./candidate-poses.ts";
+import { KernelRestFaces, type RestAnswer, type RestModel } from "./kernel-rest-faces.ts";
 
 export class RestFaces {
-  private installed: KernelRestFaces | null = null;
+  readonly kernel: KernelRestFaces;
 
-  useKernel(kernel: LayoutKernel): void {
-    this.installed = new KernelRestFaces(kernel);
-  }
-
-  get kernel(): KernelRestFaces {
-    return this.installed ?? layoutEngineMissing();
+  constructor(kernel: LayoutKernel) {
+    this.kernel = new KernelRestFaces(kernel);
   }
 
   insert(model: RestModel, pose: LatticePose, owner: number): void {
@@ -27,7 +18,7 @@ export class RestFaces {
   }
 
   clear(): void {
-    this.installed?.clear();
+    this.kernel.clear();
   }
 
   rests(model: RestModel, pose: LatticePose, moving: number | null, out: RestAnswer): void {

@@ -14,8 +14,8 @@ import {
   SUPPORT_QUERY_HEADING,
   SUPPORT_QUERY_WORDS,
   SUPPORT_QUERY_WORK_LEFT,
+  type ClosureKernel,
   type KernelClosureBegin,
-  type LayoutKernel,
 } from "../layout-kernel.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
@@ -43,7 +43,7 @@ class ClearanceMirrors {
     this.kernel.clearanceDrop(handle),
   );
 
-  constructor(private readonly kernel: LayoutKernel) {}
+  constructor(private readonly kernel: ClosureKernel) {}
 
   target(clearance: TrackClearance): MirrorTarget {
     let handle = this.handles.get(clearance);
@@ -80,7 +80,7 @@ class KernelClosureJob implements ClearClosureJob {
   private dropped = false;
 
   constructor(
-    private readonly kernel: LayoutKernel,
+    private readonly kernel: ClosureKernel,
     private readonly mirrors: ClearanceMirrors,
     private readonly clearance: MirrorTarget,
     private readonly studlessTops: MirrorTarget,
@@ -166,7 +166,7 @@ export class KernelClearClosure implements ResumableClearClosure {
   private readonly releasedKits: FinalizationRegistry<number>;
   private readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
 
-  constructor(private readonly kernel: LayoutKernel) {
+  constructor(private readonly kernel: ClosureKernel) {
     this.mirrors = new ClearanceMirrors(kernel);
     this.releasedKits = new FinalizationRegistry((handle) => kernel.trackKitDrop(handle));
   }

@@ -1,9 +1,14 @@
-import { ModelConnectors, SnapMating, SnapShapes, type CellVolumes } from "@brr/domain";
+import {
+  partBoxes,
+  type CellVolumes,
+  FrozenTechnic,
+  ModelConnectors,
+  type SearchBody,
+  SnapMating,
+  SnapShapes,
+  StudSolids,
+} from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
-import type { SearchBody } from "../connect/body-index.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 
 const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 

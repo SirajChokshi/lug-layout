@@ -1,7 +1,6 @@
 import {
-  KernelRoadWorld,
   LIVE_ROAD_VIEW,
-  type LayoutKernel,
+  liftVerdictOf,
   type LiftVerdict,
   type RoadFitCounts,
   type RoadHeight,
@@ -10,6 +9,7 @@ import {
   type RoadPlacement,
   type RoadSnaps,
   type RoadSurface,
+  type RoadWorld,
 } from "@brr/domain";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
@@ -42,7 +42,7 @@ export interface TopsSource {
   topBoxesOf(placeable: Placeable): Float64Array;
 }
 
-export type RoadWorldOf = () => KernelRoadWorld;
+export type RoadWorldOf = () => RoadWorld;
 
 const TOP_BOX_FLOATS = 5;
 const EVERY_CELL = 2 ** 31 - 1;
@@ -51,7 +51,7 @@ const STEP_WORDS = 2;
 const FIRST_LIFT_SLOTS = 64;
 
 const viewDrops = new FinalizationRegistry<{
-  readonly world: KernelRoadWorld;
+  readonly world: RoadWorld;
   readonly view: number;
 }>(({ world, view }) => world.dropView(view));
 
@@ -68,7 +68,7 @@ export class PlacedRoads {
   }
 
   static excluding(
-    world: KernelRoadWorld,
+    world: RoadWorld,
     exempt: ArrayLike<number>,
     count: number,
     carryLdu: number,
@@ -188,12 +188,12 @@ export class LiftVerdicts {
   }
 
   verdict(footprint: number, step: number): LiftVerdict {
-    return KernelRoadWorld.verdictOf(this.codes[step * this.footprintCount + footprint] ?? 0);
+    return liftVerdictOf(this.codes[step * this.footprintCount + footprint] ?? 0);
   }
 }
 
-export class KernelRoads implements TopsListener {
-  private world: KernelRoadWorld | null = null;
+export class RoadIndex implements TopsListener {
+  private world: RoadWorld | null = null;
   private bodies = new WeakMap<Placeable, number>();
   private readonly models = new Map<number, PlacedModel>();
   readonly worldOf: RoadWorldOf = () => {
@@ -204,8 +204,8 @@ export class KernelRoads implements TopsListener {
 
   constructor(private readonly tops: TopsSource) {}
 
-  useKernel(kernel: LayoutKernel, placed: ReadonlyArray<PlacedModel>): void {
-    this.world = new KernelRoadWorld(kernel);
+  useWorld(world: RoadWorld, placed: ReadonlyArray<PlacedModel>): void {
+    this.world = world;
     this.bodies = new WeakMap();
     this.cleared();
     for (const model of placed) this.placed(model);
@@ -237,7 +237,7 @@ export class KernelRoads implements TopsListener {
     this.world?.unplaceAll();
   }
 
-  private bodyOf(world: KernelRoadWorld, placeable: Placeable): number {
+  private bodyOf(world: RoadWorld, placeable: Placeable): number {
     const known = this.bodies.get(placeable);
     if (known !== undefined) return known;
     const key = world.newKey();

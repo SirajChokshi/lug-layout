@@ -1,14 +1,14 @@
-import type { LatticePose } from "@brr/domain";
-import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
-  SETTLED_AT_ONCE,
   placementChoice,
-  type IPlacementSearch,
+  type LatticePose,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
+  type PlacementSearch,
   type SearchStep,
-} from "../connect/placement-search.ts";
+  SETTLED_AT_ONCE,
+} from "@brr/domain";
+import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   PARITY_SCENES,
   TABLE_Y_PLATES,
@@ -17,7 +17,7 @@ import {
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
 
-export type Stepper = (search: IPlacementSearch, ticket: number, budget: number) => SearchStep;
+export type Stepper = (search: PlacementSearch, ticket: number, budget: number) => SearchStep;
 
 export const WHOLE = -1;
 

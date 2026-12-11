@@ -137,7 +137,64 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   return roads;
 }
 
-export class KernelRoadWorld {
+export interface RoadWorld {
+  newKey(): number;
+  body(key: number, boxes: ArrayLike<number>, count: number, road: boolean): void;
+  dropBody(key: number): void;
+  place(id: number, body: number, pose: KernelPose, box: RoadPlacedBox): void;
+  unplace(id: number): boolean;
+  unplaceAll(): void;
+  add(placement: RoadPlacement): void;
+  remove(id: number): void;
+  clear(): void;
+  touch(minCellX: number, minCellZ: number, maxCellX: number, maxCellZ: number): void;
+  report(): RoadJoinReport;
+  view(exempt: ArrayLike<number>, count: number, carryLdu: number): number;
+  dropView(view: number): void;
+  fit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts;
+  cleanFit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
+  cleanContact(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
+  overlap(view: number, held: RoadPlacement, enough: number): number;
+  describe(
+    view: number,
+    candidate: RoadPlacement,
+    surroundings: boolean,
+    into: RoadMeetingRows,
+  ): RoadMeetingRows;
+  snaps(
+    view: number,
+    surface: RoadSurface,
+    turns: RoadTurns,
+    cursorX: number,
+    cursorZ: number,
+    height: RoadHeight,
+    into: RoadSnaps,
+  ): RoadSnaps;
+  resting(x: number, z: number, tablePlates: number): number;
+  lift(
+    held: RoadCellVolumes,
+    pose: KernelPose,
+    footprints: Uint32Array,
+    footprintCount: number,
+    steps: Int32Array,
+    stepCount: number,
+    out: Uint8Array,
+  ): void;
+  footprint(
+    volumes: RoadCellVolumes,
+    x: number,
+    z: number,
+    rot: number,
+    out: Uint32Array,
+    at: number,
+  ): void;
+}
+
+export function liftVerdictOf(code: number): LiftVerdict {
+  return VERDICTS[code] ?? "apart";
+}
+
+export class KernelRoadWorld implements RoadWorld {
   readonly handle: number;
   private readonly roads: KernelRoads;
   private readonly cellKeys = new WeakMap<RoadCellVolumes, number>();
@@ -438,6 +495,6 @@ export class KernelRoadWorld {
   }
 
   static verdictOf(code: number): LiftVerdict {
-    return VERDICTS[code] ?? "apart";
+    return liftVerdictOf(code);
   }
 }

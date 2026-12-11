@@ -1,18 +1,18 @@
+import type { LatticePose } from "../connect/candidate-poses.ts";
+import type { ConnectionSolver } from "../connect/connection-solver.ts";
+import type { KernelRestFaces } from "../connect/kernel-rest-faces.ts";
+import type { MateReport } from "../connect/mate-report.ts";
 import {
   CHECK_ANSWER,
-  SOLVER_FAMILIES,
   type CheckOp,
-  type ConnectionSolver,
   type KernelCheckQuery,
-  type KernelRestFaces,
-  type LatticePose,
   type LayoutKernel,
-  type MateReport,
-  type OverlapHit,
-} from "@brr/domain";
+  SOLVER_FAMILIES,
+} from "../layout-kernel.ts";
+import type { OverlapHit } from "../volume-index.ts";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import type { Footing, PlacementBody } from "../connect/placement-search.ts";
-import type { IHoleWorld } from "../edit/hole-pins.ts";
+import type { Footing, PlacementBody } from "./kernel-placement-search.ts";
+import type { IHoleWorld } from "./kernel-hole-world.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";
 
 export const FOOTINGS: ReadonlyArray<Footing> = [

@@ -16,6 +16,7 @@ const TRACK_ITEM_PREFIX = "track";
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
+const LAYOUT_IDLE_MS = 60_000;
 const SAMPLE_GRID = [-2, -1, 0, 1, 2] as const;
 const SAMPLE_STEPS_PX = [140, 70] as const;
 const MIN_SAMPLE_ROWS = 2;
@@ -315,6 +316,12 @@ function column(values: ReadonlyArray<number>, index: number): number {
   return value;
 }
 
+export async function layoutIdle(page: Page): Promise<void> {
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout-worker", "idle", {
+    timeout: LAYOUT_IDLE_MS,
+  });
+}
+
 export function isStudAligned(ldu: number): boolean {
   return Number.isInteger(ldu / STUD);
 }
@@ -444,6 +451,11 @@ export class EditorPage {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
+    await this.layoutIdle();
+  }
+
+  async layoutIdle(): Promise<void> {
+    await layoutIdle(this.page);
   }
 
   async saved(): Promise<void> {
@@ -475,6 +487,7 @@ export class EditorPage {
   }
 
   async hud(label: string): Promise<string> {
+    await this.layoutIdle();
     return this.page.evaluate((wanted) => {
       for (const row of document.querySelectorAll(".editor-hud dl > div")) {
         if (row.querySelector("dt")?.textContent === wanted) {
@@ -561,6 +574,7 @@ export class EditorPage {
 
   async hoverAt(point: ScreenPoint): Promise<LatticePoint | null> {
     await this.page.mouse.move(point.sx, point.sy);
+    await this.layoutIdle();
     const value = await this.root.getAttribute("data-hover");
     if (!value) return null;
     const [x, z] = value.split(",").map(Number);
@@ -761,6 +775,7 @@ export class EditorPage {
   }
 
   async toolHud(): Promise<string> {
+    await this.layoutIdle();
     return this.page.evaluate(() =>
       [".tool-hud", ".placement-chip:not([hidden])"]
         .map((selector) => document.querySelector(selector)?.textContent ?? "")
@@ -872,6 +887,7 @@ export class EditorPage {
   }
 
   async snapState(): Promise<string> {
+    await this.layoutIdle();
     return (await this.root.getAttribute("data-snap-state")) ?? "";
   }
 
@@ -908,6 +924,7 @@ export class EditorPage {
   }
 
   async toolHint(): Promise<string> {
+    await this.layoutIdle();
     const said = await this.page.evaluate(() =>
       [".tool-hud", ".placement-chip:not([hidden])"]
         .map((selector) => document.querySelector<HTMLElement>(selector)?.innerText ?? "")
@@ -972,10 +989,12 @@ export class EditorPage {
   }
 
   async selectionCount(): Promise<number> {
+    await this.layoutIdle();
     return Number(await this.root.getAttribute("data-selection-count"));
   }
 
   async trackCounts(): Promise<TrackCounts> {
+    await this.layoutIdle();
     const panel = this.page.locator("section.track-panel");
     const read = async (name: string): Promise<string> =>
       (await panel.getAttribute(`data-${name}`)) ?? "";
@@ -988,6 +1007,7 @@ export class EditorPage {
   }
 
   async trackChoice(): Promise<TrackChoice | null> {
+    await this.layoutIdle();
     const strip = this.page.locator(".track-extend-panel .track-extend");
     if ((await strip.count()) === 0) return null;
     return {
@@ -1002,6 +1022,7 @@ export class EditorPage {
   }
 
   async loopOffers(): Promise<ReadonlyArray<LoopOffer>> {
+    await this.layoutIdle();
     const panel = this.loopsPanel();
     await expect
       .poll(
@@ -1033,6 +1054,7 @@ export class EditorPage {
   }
 
   async modelTrack(): Promise<ModelTrack> {
+    await this.layoutIdle();
     const panel = this.page.locator("section.track-panel");
     return {
       pieces: Number(await panel.getAttribute("data-model-pieces")),
@@ -1071,6 +1093,7 @@ export class EditorPage {
   }
 
   private async editState(): Promise<EditState> {
+    await this.layoutIdle();
     const read = async (): Promise<EditState> => {
       const text = await editStateText(this.page);
       if (!text) throw new Error("the editor state dump is missing; open the editor with state=1");
@@ -1433,6 +1456,7 @@ export class EditorPage {
       | "module-open"
       | "module-mismatch",
   ): Promise<number> {
+    await this.layoutIdle();
     return Number(await this.root.getAttribute(`data-${name}`));
   }
 }

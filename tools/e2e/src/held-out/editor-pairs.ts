@@ -190,12 +190,15 @@ export class EditorPath {
     private readonly backend: AimedBackend,
     private readonly frame: () => Promise<void>,
     private readonly clock: SliceClock,
+    private readonly answered: () => Promise<void>,
   ) {}
 
-  drag(fromX: number, fromZ: number, toX: number, toZ: number): void {
+  async drag(fromX: number, fromZ: number, toX: number, toZ: number): Promise<void> {
     this.backend.aim(fromX, fromZ);
     this.editor.pointerMove(0, 0);
+    await this.answered();
     this.editor.dragStart(0, 0);
+    await this.answered();
     const steps = Math.max(1, Math.ceil(Math.hypot(toX - fromX, toZ - fromZ) / DRAG_STEP_LDU));
     for (let step = 1; step <= steps; step++) {
       this.backend.aim(
@@ -203,8 +206,14 @@ export class EditorPath {
         fromZ + ((toZ - fromZ) * step) / steps,
       );
       this.editor.dragMove(0, 0);
+      await this.answered();
     }
     this.editor.dragEnd(0, 0, NO_TIME);
+    await this.answered();
+  }
+
+  settled(): Promise<void> {
+    return this.answered();
   }
 
   async waitFor(done: () => boolean, what: string): Promise<void> {
@@ -315,6 +324,7 @@ export class EditorPath {
       const handlerStartMs = this.clock.realMs();
       this.editor.pointerMove(0, 0);
       const handlerMs = this.clock.realMs() - handlerStartMs;
+      await this.answered();
       const firstFrame = this.placementFlags();
       const settleReads = firstFrame?.settled ? this.clock.readsToFirstPublish() : null;
       await this.settle(x, z);
@@ -366,8 +376,9 @@ export class EditorPath {
     };
   }
 
-  undoLast(): void {
+  async undoLast(): Promise<void> {
     this.editor.undo(NO_TIME);
+    await this.answered();
   }
 
   private async clickSettled(x: number, z: number): Promise<void> {
@@ -724,7 +735,7 @@ class StepLog {
     this.path.setMode(mode);
     const cursor = cursorAt(this.seam, at);
     const step = await this.path.step(cursor.x, cursor.z, commit);
-    if (step.committed) this.path.undoLast();
+    if (step.committed) await this.path.undoLast();
     const turned = turns === 0 ? "" : `, turned ${turns} quarter turns`;
     this.steps.push({
       label: `${mode} ${describeOffset(at)}${turned}${commit ? ", clicked" : ""}`,

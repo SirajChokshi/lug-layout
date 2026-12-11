@@ -1,21 +1,20 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { LatticePose, ModelConnectors } from "@brr/domain";
+import {
+  partBoxes,
+  FrozenTechnic,
+  FrozenVolumes,
+  placementChoice,
+  type LatticePose,
+  type ModelConnectors,
+  PlacementSearch,
+  StudSolids,
+} from "@brr/domain";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { engineSearchIn } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import {
-  CONNECTION_SOLVER,
-  CONNECTOR_TABLES,
-  PLACEABLE_CATALOG,
-  PLACEMENT_SEARCH,
-} from "../tokens.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
-import { partBoxes } from "./part-boxes.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
-import { placementChoice } from "./placement-search.ts";
-import { StudSolids } from "./stud-solids.ts";
+import { CONNECTOR_TABLES, PLACEABLE_CATALOG } from "../tokens.ts";
 
 const LAID_STUDS = (1 << 30) - 1;
 const SEATED = 1;
@@ -30,16 +29,16 @@ it(
   async () => {
     const container = new Container();
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-    await installTestLayoutKernel(container);
+    const search = await engineSearchIn(container);
+    const solver = search["solver"];
     container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
     const catalog = container.get(PLACEABLE_CATALOG);
     await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
-    const search = container.get(PLACEMENT_SEARCH);
-    const solver = container.get(CONNECTION_SOLVER);
     const placeable = await catalog.load(catalog.itemRefId(OFFICIAL_BRICK) ?? -1);
     const { tables: parts } = await container.get(CONNECTOR_TABLES).load(placeable);
     const boxes = partBoxes(placeable.partBoxes);
-    const brickModel = (): ModelConnectors => search.model(parts, placeable.partTransforms, []);
+    const brickModel = (): ModelConnectors =>
+      PlacementSearch.model(search.mating, parts, placeable.partTransforms, []);
     const brick = {
       model: brickModel(),
       volumes: FrozenVolumes.ofPlaceable(placeable),

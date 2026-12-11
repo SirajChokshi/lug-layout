@@ -11,7 +11,7 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, HOLE_PINS, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const NDC_SPAN_LDU = 4000;
@@ -73,7 +73,7 @@ it("clicks a pasted baseplate held one stud into a placed one, refused there wit
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

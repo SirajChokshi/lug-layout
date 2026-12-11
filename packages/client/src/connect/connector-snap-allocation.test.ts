@@ -3,10 +3,10 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { CANDIDATE_JOINS, CANDIDATE_WORDS, NO_ANCHOR, NO_TARGET } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { RAY_NDC_X, SCENE_BACKEND, type LookSettings } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import type { TrackDrawing } from "../edit/track-drawing.ts";
@@ -110,7 +110,7 @@ async function switchHeldBesideACurve(): Promise<Laid> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

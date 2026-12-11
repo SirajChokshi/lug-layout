@@ -1,6 +1,11 @@
-import { RECT_FLOATS, type CellVolumes, type PlanShape } from "@brr/domain";
+import {
+  type CellVolumes,
+  FrozenVolumes,
+  type PlaceableColumns,
+  type PlanShape,
+  RECT_FLOATS,
+} from "@brr/domain";
 import { STUD_LDU, isRot90, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
-import { FrozenVolumes, type PlaceableColumns } from "../connect/placeable-volumes.ts";
 import type { PlaceableCells } from "./placeable.ts";
 
 const QUARTER_TURNS = 4;

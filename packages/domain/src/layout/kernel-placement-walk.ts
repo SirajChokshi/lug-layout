@@ -1,24 +1,19 @@
+import type { CandidatePoses, SnapWindow } from "../connect/candidate-poses.ts";
+import type { ConnectionSolver } from "../connect/connection-solver.ts";
+import type { KernelRestFaces } from "../connect/kernel-rest-faces.ts";
+import type { MateReport } from "../connect/mate-report.ts";
+import type { ModelConnectors } from "../connect/model-connectors.ts";
+import type { ProposalProgress } from "../connect/proposal-progress.ts";
 import {
-  SEARCH_ANSWER,
-  SOLVER_FAMILIES,
-  type CandidatePoses,
-  type ConnectionSolver,
   type KernelPluginPoses,
-  type KernelRestFaces,
   type KernelSearchAim,
   type KernelSearchWindow,
   type LayoutKernel,
-  type MateReport,
-  type ModelConnectors,
-  type ProposalProgress,
-  type SnapWindow,
-} from "@brr/domain";
-import type {
-  PlacementBody,
-  PlacementChoice,
-  PlacementWindow,
-} from "../connect/placement-search.ts";
-import type { IHoleWorld } from "../edit/hole-pins.ts";
+  SEARCH_ANSWER,
+  SOLVER_FAMILIES,
+} from "../layout-kernel.ts";
+import type { PlacementBody, PlacementChoice, PlacementWindow } from "./kernel-placement-search.ts";
+import type { IHoleWorld } from "./kernel-hole-world.ts";
 import { FOOTINGS, readHit } from "./kernel-placement-check.ts";
 import type { KernelBodyIndex } from "./kernel-body-index.ts";
 
@@ -167,7 +162,7 @@ export class KernelPlacementWalk {
   private model: ModelConnectors | null = null;
   private moving: number | null = null;
   private deadlineMs = 0;
-  private readonly pastDeadline = (): boolean => performance.now() >= this.deadlineMs;
+  private readonly pastDeadline = (): boolean => this.now() >= this.deadlineMs;
 
   constructor(
     private readonly kernel: LayoutKernel,
@@ -176,6 +171,7 @@ export class KernelPlacementWalk {
     private readonly rests: KernelRestFaces,
     private readonly holes: IHoleWorld,
     private readonly scratch: WalkScratch,
+    private readonly now: () => number,
   ) {
     this.handle = kernel.searchNew();
     released.register(this, { kernel, handle: this.handle });

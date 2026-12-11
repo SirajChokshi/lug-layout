@@ -1,4 +1,5 @@
-import { modelTechnic, type PartInstances, type TechnicSet } from "@brr/domain";
+import { modelTechnic, type TechnicSet } from "../technic-fit.ts";
+import type { PartInstances } from "./submodel-frames.ts";
 import type { PartTechnic } from "@brr/schema/bundle";
 import { boxesInLdu, type PartBoxes } from "./part-boxes.ts";
 
@@ -14,7 +15,6 @@ export class FrozenTechnic implements TechnicSet {
   readonly #bins: Int32Array;
   readonly #radiusStart: Int32Array;
   readonly #radii: Int32Array;
-
   private constructor(
     parts: ReadonlyArray<PartTechnic | null>,
     instances: PartInstances,
