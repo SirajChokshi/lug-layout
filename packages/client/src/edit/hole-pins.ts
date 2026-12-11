@@ -11,6 +11,7 @@ import {
   axisDimension,
   type FaceColumns,
   type KernelCompletion,
+  type KernelHeldPins,
   type KernelJoin,
   type KernelProposals,
   type KernelRegion,
@@ -88,6 +89,7 @@ export interface IHoleWorld {
   withhold(placements: ReadonlySet<number>): void;
   release(): void;
   count(model: FaceColumns, pose: LatticePose, moving: number | null): number;
+  heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null;
   countPoses(
     model: FaceColumns,
     poses: Int32Array,
@@ -302,6 +304,7 @@ export class HolePins implements IHolePins {
   private readonly preparing = new Map<string, Promise<void>>();
   private readonly near = emptyRegion();
   private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
+  private readonly pinsHeld = { placement: HELD_PLACEMENT, part: 0, near: this.near };
   private counts = new Uint32Array(0);
 
   constructor(
@@ -379,6 +382,18 @@ export class HolePins implements IHolePins {
     if (part === null) return 0;
     const count = kernel.countHeld(this.heldQuery(moving ?? HELD_PLACEMENT, part, pose), near);
     return count === "unknown-part" ? 0 : count;
+  }
+
+  heldPins(model: FaceColumns, pose: LatticePose, moving: number | null): KernelHeldPins | null {
+    const kernel = this.kernel;
+    const box = this.boxOf(model);
+    if (!kernel || box === null) return null;
+    this.flush(kernel, this.nearAround(box, pose));
+    const part = this.keyOf(kernel, model);
+    if (part === null) return null;
+    this.pinsHeld.placement = moving ?? HELD_PLACEMENT;
+    this.pinsHeld.part = part;
+    return this.pinsHeld;
   }
 
   countPoses(

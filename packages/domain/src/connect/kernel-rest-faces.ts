@@ -88,7 +88,7 @@ export function restWords(model: RestModel): {
 }
 
 export class KernelRestFaces {
-  private readonly index: number;
+  readonly index: number;
   private readonly keys = new WeakMap<RestModel, number>();
   private readonly released: FinalizationRegistry<number>;
   private nextKey = 1;
@@ -147,7 +147,7 @@ export class KernelRestFaces {
     for (let k = 0; k < count; k++) out.push(view[k] ?? 0);
   }
 
-  private keyOf(model: RestModel): number {
+  keyOf(model: RestModel): number {
     const known = this.keys.get(model);
     if (known !== undefined) return known;
     const key = this.nextKey++;

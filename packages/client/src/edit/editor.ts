@@ -3677,6 +3677,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly restingOwners = new OwnerList();
   private liftHeldSupport: HeldSupport | null = null;
   private liftChecked: Connected | null = null;
+  private liftAccepted = false;
   private liftCheckedAt: LatticePose | null = null;
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
@@ -3684,7 +3685,12 @@ export class Editor implements IEditor, IEditedWorld {
     const connected = this.liftChecked;
     const pose = this.liftCheckedAt;
     if (!connected || !pose) return;
-    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice);
+    this.liftAccepted = this.search.accepts(
+      connected,
+      pose,
+      RESTS_ON_TABLE_Y_PLATES,
+      this.liftChoice.overlap,
+    );
   };
   private readonly meetsLiftedInPlan = (box: WorldBox): boolean =>
     this.liftPlanModel?.meetsInPlan(box) ?? false;
@@ -7633,7 +7639,7 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       for (;;) {
         this.search.withdrawn(this.liftWithdrawnFor(withheld, lifted), this.checkLiftedPose);
-        if (choice.accepted) break;
+        if (this.liftAccepted) break;
         const blocker = this.searchModels.get(choice.overlap.owner);
         if (!blocker || !liesUnder(blocker, pose.yPlates * PLATE_LDU + baseTopLdu)) return NO_LIFT;
         lifted.set(choice.overlap.owner, blocker);
@@ -7643,7 +7649,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.liftCheckedAt = null;
     }
     if (
-      !choice.accepted ||
+      !this.liftAccepted ||
       lifted.size === 0 ||
       (flat && !this.swapsForCoveredPlates(placeable, connected.volumes, pose, lifted)) ||
       this.anyLiftLocked(lifted) ||
@@ -8563,9 +8569,9 @@ export class Editor implements IEditor, IEditedWorld {
     kept: KeptJoints,
   ): boolean {
     if (trackJoins <= kept.trackJoins) return false;
-    const choice = this.tileChoice;
-    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
-    if (!choice.accepted) return false;
+    if (!this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.tileChoice.overlap)) {
+      return false;
+    }
     const shapesWait = this.heldShapesWait;
     const refused = this.heldPoseRefusal(placeable, pose) !== null;
     this.heldShapesWait = shapesWait;
@@ -8586,9 +8592,9 @@ export class Editor implements IEditor, IEditedWorld {
     pose.z = snaps.z[s] ?? 0;
     pose.rot = snaps.rot[s] ?? 0;
     pose.yPlates = this.restingYPlatesAt(pose.x, pose.z);
-    const choice = this.tileChoice;
-    this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
-    if (!choice.accepted) return false;
+    if (!this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.tileChoice.overlap)) {
+      return false;
+    }
     if (this.heldPoseRefusal(placeable, pose) !== null) return false;
     this.search.evaluate(connected.model, pose, this.snapMates);
     return this.snapMates.jointCount >= joints;

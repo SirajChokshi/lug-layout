@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use brick_connect::SnapShape;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::axis::Axis;
 use crate::face::Gender;
@@ -52,6 +52,43 @@ impl From<SparseError> for SolverError {
     fn from(error: SparseError) -> Self {
         Self::Sparse(error)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facing {
+    Free,
+    Toward(Axis),
+    LowestDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectorFact {
+    pub instance: i32,
+    pub shape: u16,
+    pub gender: Gender,
+    pub facing: Facing,
+}
+
+fn facts_of(connectors: &[SolverConnector]) -> Vec<ConnectorFact> {
+    let down = |c: &SolverConnector| Axis::from_code(c.axis) == Some(Axis::NegY);
+    let lowest = connectors
+        .iter()
+        .filter(|c| down(c))
+        .map(|c| c.origin[1])
+        .min();
+    connectors
+        .iter()
+        .map(|c| ConnectorFact {
+            instance: c.instance,
+            shape: c.shape,
+            gender: c.gender,
+            facing: match Axis::from_code(c.axis) {
+                _ if down(c) && Some(c.origin[1]) == lowest => Facing::LowestDown,
+                Some(axis) => Facing::Toward(axis),
+                None => Facing::Free,
+            },
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,6 +354,7 @@ pub struct ConnectionSolver {
     revision: u32,
     scratch: Scratch,
     candidates: Candidates,
+    facts: FxHashMap<PartKey, Vec<ConnectorFact>>,
 }
 
 impl ConnectionSolver {
@@ -337,7 +375,12 @@ impl ConnectionSolver {
             revision: 0,
             scratch: Scratch::default(),
             candidates: Candidates::default(),
+            facts: FxHashMap::default(),
         }
+    }
+
+    pub fn facts(&self, part: PartKey) -> Option<&[ConnectorFact]> {
+        self.facts.get(&part).map(Vec::as_slice)
     }
 
     pub fn families(&self) -> usize {
@@ -424,10 +467,12 @@ impl ConnectionSolver {
                 )?,
             }
         }
+        self.facts.insert(part, facts_of(connectors));
         Ok(())
     }
 
     pub fn unload(&mut self, part: PartKey) {
+        self.facts.remove(&part);
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => studs.unload(part),

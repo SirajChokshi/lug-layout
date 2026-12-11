@@ -34,7 +34,7 @@ const X = 0;
 const Y = 1;
 const Z = 2;
 
-interface Installed {
+export interface Installed {
   readonly kernel: LayoutKernel;
   readonly handle: number;
   readonly keys: KernelKeys<ModelConnectors>;
@@ -74,7 +74,7 @@ export class ConnectionSolver {
     return this;
   }
 
-  private get engine(): Installed {
+  get engine(): Installed {
     return this.installed ?? this.missing();
   }
 
@@ -269,7 +269,7 @@ export class ConnectionSolver {
     return which === SOLVER_VOTES.dense ? votes : votes + this.pluginVotes(model, pose);
   }
 
-  private pluginVotes(model: ModelConnectors, pose: LatticePose): number {
+  pluginVotes(model: ModelConnectors, pose: LatticePose): number {
     let votes = 0;
     for (let p = 0; p < this.plugins.length; p++) votes += this.plugins[p]?.count(model, pose) ?? 0;
     return votes;

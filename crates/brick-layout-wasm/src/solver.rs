@@ -43,7 +43,7 @@ pub struct Solvers {
 }
 
 impl Solvers {
-    fn get(&mut self, handle: u32) -> Option<&mut ConnectionSolver> {
+    pub(crate) fn get(&mut self, handle: u32) -> Option<&mut ConnectionSolver> {
         self.solvers.get_mut(handle as usize)
     }
 }
@@ -81,7 +81,7 @@ impl Reach {
     }
 }
 
-fn report(out: &mut Vec<u32>, error: SolverError) -> i32 {
+pub(crate) fn report(out: &mut Vec<u32>, error: SolverError) -> i32 {
     match error {
         SolverError::Studs(error) => crate::lattice::report(out, error),
         SolverError::Sparse(error) => crate::sparse::report(out, error),

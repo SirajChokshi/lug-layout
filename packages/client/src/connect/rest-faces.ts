@@ -14,7 +14,7 @@ export class RestFaces {
     this.installed = new KernelRestFaces(kernel);
   }
 
-  private get kernel(): KernelRestFaces {
+  get kernel(): KernelRestFaces {
     return this.installed ?? layoutEngineMissing();
   }
 

@@ -9,7 +9,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 20;
+export const LAYOUT_PROTOCOL = 21;
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -113,9 +113,6 @@ const VOLUMES_BAD_STUDS = -106;
 const VOLUMES_NO_MOVING = -0x80000000;
 const VOLUMES_NO_OVERLAP = -1;
 export const VOLUME_CELL_WORDS = 5;
-export const VOLUME_HIT_WORDS = 9;
-export const VOLUME_ROW_WORDS = 6;
-export const VOLUME_ROW_FLOATS = 5;
 const SOLVER_MOST_BUDGET = 0x7fffffff;
 const LATTICE_CLASS_OUT_OF_RANGE = -35;
 const UNKNOWN_SHAPE = -120;
@@ -135,6 +132,18 @@ const UNKNOWN_ROAD_VIEW = -143;
 const UNKNOWN_ROAD_PLACEMENT = -144;
 const BAD_ROAD_STAGING = -145;
 const BAD_ROAD_POSE = -146;
+const UNKNOWN_CHECK_SOLVER = -150;
+const UNKNOWN_CHECK_BODIES = -151;
+const UNKNOWN_CHECK_RESTS = -152;
+const BAD_CHECK_POSE = -153;
+const BAD_CHECK_STAGING = -154;
+const BAD_CHECK_OP = -155;
+const UNKNOWN_CHECK_CONNECTOR = -156;
+const CHECK_ANSWER_WORDS = 16;
+const CHECK_QUERY_WORDS = 27;
+const CHECK_MATE_WORDS = 3;
+const CHECK_PINS_AT = 16;
+const CHECK_MATES_AT = CHECK_QUERY_WORDS;
 export const LIVE_ROAD_VIEW = 0;
 export const ROAD_SURFACE_CELL_WORDS = 3;
 export const ROAD_OCCUPIED_SHIFT = 8;
@@ -346,17 +355,10 @@ export interface LayoutExports {
   readonly brr_layout_volumes_remove: Call;
   readonly brr_layout_volumes_clear: Call;
   readonly brr_layout_volumes_withhold: Call;
-  readonly brr_layout_volumes_first_overlap: Call;
-  readonly brr_layout_volumes_overlap_at: Call;
-  readonly brr_layout_volumes_zones: Call;
-  readonly brr_layout_volumes_blocking: Call;
-  readonly brr_layout_volumes_name_blocker: Call;
-  readonly brr_layout_volumes_pushes_in: Call;
   readonly brr_layout_volumes_resting_on: Call;
   readonly brr_layout_volumes_standing_cell: Call;
   readonly brr_layout_volumes_overlapping_parts: Call;
   readonly brr_layout_volumes_placed_parts: Call;
-  readonly brr_layout_volumes_footprints_meeting: Call;
   readonly brr_layout_network_clear: Call;
   readonly brr_layout_network_insert: Call;
   readonly brr_layout_network_remove: Call;
@@ -409,6 +411,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_snaps: Call;
   readonly brr_layout_roads_resting: Call;
   readonly brr_layout_roads_lift: Call;
+  readonly brr_layout_check: Call;
 }
 
 export type LayoutExportName = Exclude<keyof LayoutExports, "memory">;
@@ -493,17 +496,10 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_volumes_remove",
   "brr_layout_volumes_clear",
   "brr_layout_volumes_withhold",
-  "brr_layout_volumes_first_overlap",
-  "brr_layout_volumes_overlap_at",
-  "brr_layout_volumes_zones",
-  "brr_layout_volumes_blocking",
-  "brr_layout_volumes_name_blocker",
-  "brr_layout_volumes_pushes_in",
   "brr_layout_volumes_resting_on",
   "brr_layout_volumes_standing_cell",
   "brr_layout_volumes_overlapping_parts",
   "brr_layout_volumes_placed_parts",
-  "brr_layout_volumes_footprints_meeting",
   "brr_layout_network_clear",
   "brr_layout_network_insert",
   "brr_layout_network_remove",
@@ -556,6 +552,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_snaps",
   "brr_layout_roads_resting",
   "brr_layout_roads_lift",
+  "brr_layout_check",
 ];
 
 type ExportedCall = (...args: number[]) => number;
@@ -637,17 +634,10 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_volumes_remove: take("brr_layout_volumes_remove"),
     brr_layout_volumes_clear: take("brr_layout_volumes_clear"),
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold"),
-    brr_layout_volumes_first_overlap: take("brr_layout_volumes_first_overlap"),
-    brr_layout_volumes_overlap_at: take("brr_layout_volumes_overlap_at"),
-    brr_layout_volumes_zones: take("brr_layout_volumes_zones"),
-    brr_layout_volumes_blocking: take("brr_layout_volumes_blocking"),
-    brr_layout_volumes_name_blocker: take("brr_layout_volumes_name_blocker"),
-    brr_layout_volumes_pushes_in: take("brr_layout_volumes_pushes_in"),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on"),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell"),
     brr_layout_volumes_overlapping_parts: take("brr_layout_volumes_overlapping_parts"),
     brr_layout_volumes_placed_parts: take("brr_layout_volumes_placed_parts"),
-    brr_layout_volumes_footprints_meeting: take("brr_layout_volumes_footprints_meeting"),
     brr_layout_solver_new: take("brr_layout_solver_new"),
     brr_layout_solver_reach: take("brr_layout_solver_reach"),
     brr_layout_solver_load: take("brr_layout_solver_load"),
@@ -727,6 +717,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_snaps: take("brr_layout_roads_snaps"),
     brr_layout_roads_resting: take("brr_layout_roads_resting"),
     brr_layout_roads_lift: take("brr_layout_roads_lift"),
+    brr_layout_check: take("brr_layout_check"),
   };
   return exports;
 }
@@ -1029,6 +1020,64 @@ function guideFloats(guide: KernelGuide): readonly [number, number] {
 export interface KernelRegion {
   readonly min: readonly [number, number, number];
   readonly max: readonly [number, number, number];
+}
+
+export type CheckOp =
+  | "cursor"
+  | "cursor-support"
+  | "verdict"
+  | "overlap"
+  | "walk"
+  | "walk-exemptable"
+  | "support";
+
+const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
+  cursor: 0,
+  "cursor-support": 1,
+  verdict: 2,
+  overlap: 3,
+  walk: 4,
+  "walk-exemptable": 5,
+  support: 6,
+};
+
+export const CHECK_ANSWER = {
+  votes: 0,
+  accepted: 1,
+  blocked: 2,
+  footing: 3,
+  footedBy: 4,
+  support: 5,
+  joints: 6,
+  hit: 7,
+} as const;
+
+export interface KernelHeldPins {
+  readonly placement: number;
+  readonly part: number;
+  readonly near: KernelRegion;
+}
+
+export interface KernelPluginMates {
+  readonly count: number;
+  readonly partner: ArrayLike<number>;
+  readonly instance: ArrayLike<number>;
+  readonly partnerInstance: ArrayLike<number>;
+}
+
+export interface KernelCheckQuery {
+  readonly solver: number;
+  readonly solverPart: number;
+  readonly bodies: number;
+  readonly body: number;
+  readonly rests: number;
+  readonly restPart: number;
+  readonly pose: KernelPose;
+  readonly tableYPlates: number;
+  readonly moving: number;
+  readonly pluginVotes: number;
+  readonly pluginMates: KernelPluginMates;
+  readonly pins: KernelHeldPins | null;
 }
 
 export type KernelJoin = readonly [placement: number, connector: number];
@@ -2287,142 +2336,6 @@ export class LayoutKernel {
     this.volumes(this.exports.brr_layout_volumes_withhold(world, count));
   }
 
-  volumesFirstOverlap(
-    world: number,
-    key: number,
-    pose: KernelPose,
-    moving: number | null,
-    hints: Uint32Array,
-  ): number {
-    this.stageWords(hints);
-    const at = this.exports.brr_layout_volumes_first_overlap(
-      world,
-      lowHalf(key),
-      highHalf(key),
-      pose.x,
-      pose.z,
-      pose.yPlates,
-      pose.rot,
-      moving ?? VOLUMES_NO_MOVING,
-      hints.length,
-    );
-    return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
-  }
-
-  volumesOverlapAt(
-    world: number,
-    key: number,
-    pose: KernelPose,
-    cellX: number,
-    cellZ: number,
-    heldCell: number,
-    moving: number | null,
-  ): boolean {
-    return (
-      this.volumes(
-        this.exports.brr_layout_volumes_overlap_at(
-          world,
-          lowHalf(key),
-          highHalf(key),
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-          cellX,
-          cellZ,
-          heldCell,
-          moving ?? VOLUMES_NO_MOVING,
-        ),
-      ) === 1
-    );
-  }
-
-  volumesZones(
-    world: number,
-    body: number,
-    pose: KernelPose,
-    words: Uint32Array,
-    floats: Float64Array,
-    rows: number,
-    joints: number,
-  ): number {
-    this.stageLeadingWords(words, rows * VOLUME_ROW_WORDS);
-    const length = rows * VOLUME_ROW_FLOATS;
-    const at = this.stageFloats(length);
-    for (let f = 0; f < length; f++) this.floatView[at + f] = floats[f] ?? 0;
-    return this.volumes(
-      this.exports.brr_layout_volumes_zones(
-        world,
-        lowHalf(body),
-        highHalf(body),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        rows,
-        joints,
-      ),
-    );
-  }
-
-  volumesBlocking(world: number, body: number, pose: KernelPose, moving: number | null): number {
-    const at = this.exports.brr_layout_volumes_blocking(
-      world,
-      lowHalf(body),
-      highHalf(body),
-      pose.x,
-      pose.z,
-      pose.yPlates,
-      pose.rot,
-      moving ?? VOLUMES_NO_MOVING,
-    );
-    return at >= VOLUMES_NO_OVERLAP ? at : this.volumes(at);
-  }
-
-  volumesNameBlocker(
-    world: number,
-    body: number,
-    pose: KernelPose,
-    heldCell: number,
-    zoned: boolean,
-    moving: number | null,
-    hit: Int32Array,
-  ): void {
-    const at = this.reserveWords(VOLUME_HIT_WORDS);
-    for (let w = 0; w < VOLUME_HIT_WORDS; w++) this.wordView[at + w] = hit[w] ?? 0;
-    this.volumes(
-      this.exports.brr_layout_volumes_name_blocker(
-        world,
-        lowHalf(body),
-        highHalf(body),
-        pose.x,
-        pose.z,
-        pose.yPlates,
-        pose.rot,
-        heldCell,
-        zoned ? 1 : 0,
-        moving ?? VOLUMES_NO_MOVING,
-      ),
-    );
-  }
-
-  volumesPushesIn(world: number, body: number, pose: KernelPose, moving: number | null): boolean {
-    return (
-      this.volumes(
-        this.exports.brr_layout_volumes_pushes_in(
-          world,
-          lowHalf(body),
-          highHalf(body),
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-          moving ?? VOLUMES_NO_MOVING,
-        ),
-      ) === 1
-    );
-  }
-
   volumesRestingOn(world: number, key: number, pose: KernelPose, moving: number | null): number {
     return this.volumes(
       this.exports.brr_layout_volumes_resting_on(
@@ -2489,17 +2402,6 @@ export class LayoutKernel {
     return this.volumes(this.exports.brr_layout_volumes_placed_parts(world, cellX, cellZ));
   }
 
-  volumesFootprintsMeeting(
-    world: number,
-    cellX0: number,
-    cellZ0: number,
-    cellX1: number,
-    cellZ1: number,
-  ): number {
-    return this.volumes(
-      this.exports.brr_layout_volumes_footprints_meeting(world, cellX0, cellZ0, cellX1, cellZ1),
-    );
-  }
   rows(ints: number): Int32Array {
     const at = this.exports.brr_layout_out() >>> 0;
     const buffer = this.exports.memory.buffer;
@@ -3167,6 +3069,45 @@ export class LayoutKernel {
     );
   }
 
+  check(op: CheckOp, query: KernelCheckQuery): Int32Array {
+    const { pose, pins, pluginMates: mates } = query;
+    const at = this.reserveWords(CHECK_QUERY_WORDS + mates.count * CHECK_MATE_WORDS);
+    const words = this.wordView;
+    words[at] = query.solver;
+    words[at + 1] = lowHalf(query.solverPart);
+    words[at + 2] = highHalf(query.solverPart);
+    words[at + 3] = query.bodies;
+    words[at + 4] = lowHalf(query.body);
+    words[at + 5] = highHalf(query.body);
+    words[at + 6] = query.rests;
+    words[at + 7] = lowHalf(query.restPart);
+    words[at + 8] = highHalf(query.restPart);
+    words[at + 9] = pose.x;
+    words[at + 10] = pose.z;
+    words[at + 11] = pose.yPlates;
+    words[at + 12] = pose.rot;
+    words[at + 13] = query.tableYPlates;
+    words[at + 14] = query.moving;
+    words[at + 15] = query.pluginVotes;
+    words.fill(0, at + CHECK_PINS_AT, at + CHECK_QUERY_WORDS);
+    if (pins) {
+      words[at + CHECK_PINS_AT] = 1;
+      words[at + CHECK_PINS_AT + 1] = pins.placement;
+      words[at + CHECK_PINS_AT + 2] = lowHalf(pins.part);
+      words[at + CHECK_PINS_AT + 3] = highHalf(pins.part);
+      words.set(pins.near.min, at + CHECK_PINS_AT + 4);
+      words.set(pins.near.max, at + CHECK_PINS_AT + 7);
+    }
+    for (let k = 0, w = at + CHECK_MATES_AT; k < mates.count; k++, w += CHECK_MATE_WORDS) {
+      words[w] = mates.instance[k] ?? 0;
+      words[w + 1] = mates.partner[k] ?? 0;
+      words[w + 2] = mates.partnerInstance[k] ?? 0;
+    }
+    const status = this.exports.brr_layout_check(CHECK_OPS[op], mates.count);
+    if (status !== CHECK_ANSWER_WORDS) throw this.failure(status);
+    return this.rows(CHECK_ANSWER_WORDS);
+  }
+
   roadsResting(world: number, x: number, z: number, tablePlates: number): number {
     return this.exports.brr_layout_roads_resting(world, x, z, tablePlates);
   }
@@ -3274,6 +3215,24 @@ export class LayoutKernel {
       case BAD_ROAD_POSE:
         return new RangeError(
           "the road world refused a road pose that isn't whole LDU, a quarter turn or in reach",
+        );
+      case UNKNOWN_CHECK_SOLVER:
+        return new Error(
+          "the placement check named a connection solver the layout module doesn't hold",
+        );
+      case UNKNOWN_CHECK_BODIES:
+        return new Error("the placement check named a body world the layout module doesn't hold");
+      case UNKNOWN_CHECK_RESTS:
+        return new Error("the placement check named a rest index the layout module doesn't hold");
+      case BAD_CHECK_POSE:
+        return new RangeError("the placement check refused a pose that isn't a quarter turn");
+      case BAD_CHECK_STAGING:
+        return new RangeError("the placement check could not read the staged query words");
+      case BAD_CHECK_OP:
+        return new RangeError("the placement check was asked for a check it doesn't make");
+      case UNKNOWN_CHECK_CONNECTOR:
+        return new RangeError(
+          `the placement check met connector ${this.rows(1)[0] ?? 0}, which the held model doesn't have`,
         );
       default:
         return new Error(`the layout module answered ${status}`);

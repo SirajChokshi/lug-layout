@@ -110,6 +110,28 @@ fn turn_sin(rot: u8) -> i32 {
     [0, 1, 0, -1][usize::from(rot % TURNS)]
 }
 
+fn turning(pose: VolumePose) -> (i32, i32) {
+    let rot = if pose.rot < TURNS { pose.rot } else { 0 };
+    (turn_cos(rot), turn_sin(rot))
+}
+
+pub fn posed_cell(cell_x: i32, cell_z: i32, pose: VolumePose) -> (i32, i32) {
+    let (cos, sin) = turning(pose);
+    let cx = cell_x * STUD_LDU + HALF_STUD_LDU;
+    let cz = cell_z * STUD_LDU + HALF_STUD_LDU;
+    (
+        (cos * cx + sin * cz + pose.x).div_euclid(STUD_LDU),
+        (-sin * cx + cos * cz + pose.z).div_euclid(STUD_LDU),
+    )
+}
+
+pub fn unposed_cell(cell_x: i32, cell_z: i32, pose: VolumePose) -> (i32, i32) {
+    let (cos, sin) = turning(pose);
+    let (origin_x, origin_z) = posed_cell(0, 0, pose);
+    let (dx, dz) = (cell_x - origin_x, cell_z - origin_z);
+    (cos * dx - sin * dz, sin * dx + cos * dz)
+}
+
 impl PosedCells {
     pub fn count(&self) -> usize {
         self.cell_x.len()

@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use brick_layout::bodies::{Body, BodyError, BodyWorld, HeldBody};
+#[cfg(test)]
+use brick_layout::bodies::HeldBody;
+use brick_layout::bodies::{Body, BodyError, BodyWorld};
+#[cfg(test)]
 use brick_layout::mate_zones::{Engagement, MateRow};
 use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, StudSolids};
 use brick_layout::stud_lattice::MateClasses;
@@ -31,25 +34,30 @@ pub const BAD_TECHNIC: i32 = -105;
 pub const BAD_STUDS: i32 = -106;
 
 const CELL_WORDS: usize = 5;
-const FOOTPRINT_WORDS: usize = 5;
+#[cfg(test)]
 const HIT_WORDS: usize = 9;
 const BODY_HEADER_WORDS: usize = 8;
 const BOX_WORDS: usize = 6;
 const FEATURE_WORDS: usize = 6;
 const CONNECTOR_WORDS: usize = 6;
+#[cfg(test)]
 const ROW_WORDS: usize = 6;
+#[cfg(test)]
 const ROW_FLOATS: usize = 5;
 const NO_AXIS: u32 = u32::MAX;
+#[cfg(test)]
 const NOT_ENGAGED: u32 = u32::MAX;
 const KIND_HOLE: u32 = 1;
 const KIND_SHAFT: u32 = 2;
 const NO_MOVING: i32 = i32::MIN;
+#[cfg(test)]
 const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
     worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
+    #[cfg(test)]
     rows: Vec<MateRow>,
     owners: Vec<i32>,
     passed: Vec<i32>,
@@ -100,7 +108,7 @@ fn report_volumes(out: &mut Vec<u32>, error: VolumeError) -> i32 {
     }
 }
 
-fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
+pub(crate) fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
     out.clear();
     match error {
         BodyError::Volumes(error) => report_volumes(out, error),
@@ -142,6 +150,7 @@ fn report(out: &mut Vec<u32>, error: BodyError) -> i32 {
     }
 }
 
+#[cfg(test)]
 fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
     out.extend(
         [
@@ -159,6 +168,7 @@ fn push_hit(out: &mut Vec<u32>, hit: &OverlapHit) {
     );
 }
 
+#[cfg(test)]
 fn hit_of(words: &[u32; HIT_WORDS]) -> OverlapHit {
     let [owner, instance, bottom, top, cell_x, cell_z, candidate, candidate_bottom, candidate_top] =
         words.map(|word| word as i32);
@@ -359,6 +369,7 @@ fn body_connectors(staged: &[StagedConnector], classes: &[u32]) -> Option<BodyCo
     Some(BodyConnectors::new(connectors))
 }
 
+#[cfg(test)]
 fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> {
     out.clear();
     let rows = words.as_chunks::<ROW_WORDS>().0;
@@ -387,6 +398,14 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
         });
     }
     Some(())
+}
+
+impl VolumeWorlds {
+    pub(crate) fn world_mut(&mut self, handle: u32) -> Option<&mut BodyWorld> {
+        self.worlds
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+    }
 }
 
 impl State {
@@ -566,6 +585,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_first_overlap(
         &mut self,
         handle: u32,
@@ -614,6 +634,7 @@ impl State {
         found
     }
 
+    #[cfg(test)]
     pub fn volumes_overlap_at(
         &mut self,
         handle: u32,
@@ -655,6 +676,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_zones(
         &mut self,
         handle: u32,
@@ -694,6 +716,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_blocking(&mut self, handle: u32, held: Option<Held>, moving: i32) -> i32 {
         let Some(held) = held else {
             return BAD_POSE;
@@ -720,6 +743,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_name_blocker(
         &mut self,
         handle: u32,
@@ -763,6 +787,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     pub fn volumes_pushes_in(&mut self, handle: u32, held: Option<Held>, moving: i32) -> i32 {
         let Some(held) = held else {
             return BAD_POSE;
@@ -918,29 +943,6 @@ impl State {
                 write_part_visit(out, &mut row_at, visit)
             });
         out.len() as i32
-    }
-
-    pub fn volumes_footprints_meeting(&mut self, handle: u32, window: [i32; 4]) -> i32 {
-        let Some(world) = self
-            .volumes
-            .worlds
-            .get_mut(handle as usize)
-            .and_then(Option::as_mut)
-        else {
-            return UNKNOWN_VOLUMES_WORLD;
-        };
-        let out = &mut self.out;
-        out.clear();
-        world.volumes.index.footprints_meeting(
-            window[0],
-            window[1],
-            window[2],
-            window[3],
-            |owner, rect| {
-                out.extend([owner, rect[0], rect[1], rect[2], rect[3]].map(|value| value as u32));
-            },
-        );
-        (out.len() / FOOTPRINT_WORDS) as i32
     }
 }
 
