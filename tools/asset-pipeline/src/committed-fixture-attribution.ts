@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { renderBlueBrickAttribution } from "./bluebrick-attribution.ts";
+import { renderClosureParityAttribution } from "./closure-parity-attribution.ts";
 import { renderCompilerWireAttribution } from "./compiler-wire-attribution.ts";
 import { renderExcuseCasesAttribution } from "./excuse-cases-attribution.ts";
 import { renderTestDataAttribution, type ConnectivityLock } from "./fetch-ldraw.ts";
@@ -32,6 +33,7 @@ export async function renderCommittedFixtureAttribution(
     await renderRoadParityAttribution(repoRoot),
     await renderPlacementCheckAttribution(repoRoot),
     await renderTrackParityAttribution(repoRoot),
+    await renderClosureParityAttribution(repoRoot),
     await renderBlueBrickAttribution(repoRoot),
   ];
 }
