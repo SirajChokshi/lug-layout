@@ -327,7 +327,6 @@ export class LayoutLink {
   private readonly epochWords = Float64Array.of(0, EPOCH_TAG);
   private readonly batchWords = new LayoutWords();
   private readonly batchRequest = { kind: "batch" as const, words: new Float64Array(0), count: 0 };
-  private framed = false;
   private readonly closureRequest: { readonly kind: "closure"; call: ClosureCall } = {
     kind: "closure",
     call: { op: "drop", job: 0 },
@@ -484,21 +483,10 @@ export class LayoutLink {
   private arrive(): void {
     if (this.sending > 0 || this.arrived) return;
     this.arrived = true;
-    if (!this.presenting) queueMicrotask(this.notify);
+    queueMicrotask(this.notify);
   }
 
-  private get presenting(): boolean {
-    return this.framed && globalThis.document?.visibilityState === "visible";
-  }
-
-  private sendQueued = false;
-
-  private readonly sendAtTaskEnd = (): void => {
-    this.sendQueued = false;
-    this.sendNow();
-  };
-
-  private sendNow(): void {
+  flush(): void {
     const endpoint = this.endpoint;
     if (!endpoint || this.current.state !== "loaded" || this.batchWords.count === 0) return;
     this.sending++;
@@ -507,15 +495,6 @@ export class LayoutLink {
     } finally {
       this.sending--;
     }
-  }
-
-  deliverOnFrames(): void {
-    this.framed = true;
-  }
-
-  deliver(): void {
-    this.sendNow();
-    if (this.arrived) this.notify();
   }
 
   private sendBatch(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
@@ -529,7 +508,6 @@ export class LayoutLink {
   }
 
   private readonly notify = (): void => {
-    if (!this.arrived) return;
     this.arrived = false;
     if (this.owedReplies === 0) this.beginBatch();
     this.passing = true;
@@ -856,11 +834,7 @@ export class LayoutLink {
       batch.push(words.count);
       batch.copy(words.words, 0, words.count);
       this.owedReplies++;
-      if (!this.presenting) this.sendNow();
-      else if (!this.sendQueued) {
-        this.sendQueued = true;
-        queueMicrotask(this.sendAtTaskEnd);
-      }
+      this.flush();
     }
     if (!slot.answered) throw LAYOUT_PENDING;
     if (slot.error !== null) throw slot.error;

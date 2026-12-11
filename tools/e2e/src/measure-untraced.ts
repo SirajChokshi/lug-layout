@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
+import { basename, extname, join, normalize } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, type CDPSession } from "playwright-core";
 
@@ -14,6 +14,8 @@ const { values } = parseArgs({
     chrome: { type: "string", default: "/usr/local/bin/google-chrome" },
     "hover-ms": { type: "string", default: "8000" },
     edits: { type: "string", default: "4" },
+    hold: { type: "string" },
+    video: { type: "string" },
   },
 });
 const app = values.app;
@@ -24,6 +26,8 @@ const port = Number(values.port);
 const hoverMs = Number(values["hover-ms"]);
 const edits = Number(values.edits);
 const libraryBake = values["library-bake"];
+const heldFile = values.hold;
+const videoDir = values.video;
 const LIBRARY_BAKE_ROUTE = "/library-bake/";
 const POINTER_INTERVAL_MS = 33;
 const EDIT_TIMEOUT_MS = 30_000;
@@ -95,10 +99,30 @@ const browser = await chromium.launch({
   executablePath: values.chrome,
   args: ["--ignore-gpu-blocklist", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
-const page = await browser.newPage({
-  viewport: { width: 1280, height: 720 },
+const VIEWPORT = { width: 1280, height: 720 };
+const context = await browser.newContext({
+  viewport: VIEWPORT,
   deviceScaleFactor: 0.5,
+  ...(videoDir ? { recordVideo: { dir: videoDir, size: VIEWPORT } } : {}),
 });
+const page = await context.newPage();
+if (videoDir) {
+  await page.addInitScript(() => {
+    window.addEventListener("DOMContentLoaded", () => {
+      const dot = document.createElement("div");
+      dot.style.cssText =
+        "position:fixed;left:0;top:0;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:rgba(255,64,64,.85);border:2px solid #fff;pointer-events:none;z-index:2147483647";
+      document.body.append(dot);
+      window.addEventListener(
+        "pointermove",
+        (event) => {
+          dot.style.transform = `translate(${event.clientX}px, ${event.clientY}px)`;
+        },
+        { capture: true, passive: true },
+      );
+    });
+  });
+}
 page.setDefaultTimeout(1_800_000);
 await page.addInitScript(() => {
   const probe = { frames: 0, longTasks: 0, longTaskMs: 0, posted: 0, received: 0 };
@@ -238,7 +262,10 @@ for (let step = 0; step < ZOOM_STEPS; step++) {
   await page.mouse.wheel(0, -100);
   await page.waitForTimeout(300);
 }
-await page.locator(`.palette [data-item="${editScript.module.item}"]`).first().click();
+await page
+  .locator(`.palette [data-item="${await heldItem()}"]`)
+  .first()
+  .click();
 await page.mouse.move(cx + 3, cy + 3);
 await page.mouse.move(cx, cy);
 await until(settled);
@@ -246,6 +273,21 @@ await page.waitForTimeout(2000);
 const session = await page.context().newCDPSession(page);
 await session.send("Profiler.enable");
 await session.send("Profiler.setSamplingInterval", { interval: SAMPLING_US });
+
+async function heldItem(): Promise<string> {
+  if (!heldFile) return editScript.module.item;
+  await page.locator("input.model-file-import").setInputFiles(heldFile);
+  const status = page.locator(
+    `.model-import[data-file="${basename(heldFile)}"]:not([data-status="importing"]):not([data-status="checking"])`,
+  );
+  await status.waitFor({ state: "attached" });
+  const item = await status.getAttribute("data-item");
+  if (!item)
+    throw new Error(
+      `${basename(heldFile)} imported as ${await status.getAttribute("data-status")}`,
+    );
+  return item;
+}
 
 async function hover(mode: "precise" | "assist") {
   await setMode(mode);
@@ -370,5 +412,6 @@ await writeFile(join(out, "untraced.json"), `${JSON.stringify(result, null, 2)}\
 process.stdout.write(
   `held ${held.busyMsPerMove.toFixed(1)} ms/move, assist ${assist.busyMsPerMove.toFixed(1)} ms/move ${assist.fps.toFixed(1)} fps, place ${result.place.busyMs.toFixed(0)} ms (${result.place.refused} refused), undo ${result.undo.busyMs.toFixed(0)} ms, long tasks ${held.longTasks + assist.longTasks}/${result.place.longTasks}/${result.undo.longTasks}\n`,
 );
+await context.close();
 await browser.close();
 server.close();
