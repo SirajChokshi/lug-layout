@@ -46,10 +46,9 @@ import { PlanService, type NewPlan, type TableInput } from "../src/plan/plan-ser
 import { RecordingBackend } from "../src/plan/plan-sync.test-support.ts";
 import { buildTrackPlan } from "../src/scene/track-plan.ts";
 import { ColorTable } from "../src/scene/viewer-scene.ts";
-import { layoutKernelForTests } from "../src/layout/layout-module.test-support.ts";
+import { layoutKernelForTests, trackKernelFor } from "../src/layout/layout-module.test-support.ts";
 
-const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = trackKernelFor(await layoutKernelForTests());
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const ROWS = 122_880;
@@ -688,7 +687,7 @@ async function loadTrack(): Promise<LoadedTrack> {
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
   return {
-    drawing: new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel),
+    drawing: new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel),
     catalog: bundle.trackCatalog,
   };
 }

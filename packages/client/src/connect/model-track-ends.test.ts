@@ -33,7 +33,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutKernel, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { carrierAtOrigin } from "../edit/track-carrier.test-support.ts";
 import { TrackDrawing } from "../edit/track-drawing.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
@@ -206,7 +206,13 @@ function sortedEnds(
 }
 
 beforeAll(async () => {
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
   await installTestLayoutKernel(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);

@@ -6,7 +6,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutKernel, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { LAID_TRACK, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
@@ -33,6 +33,7 @@ async function withdrawingWorld(laid: number) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

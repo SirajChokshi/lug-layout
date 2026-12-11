@@ -24,7 +24,12 @@ import {
   PLACEABLE_CATALOG,
   TRACK_WORLD,
 } from "../tokens.ts";
-import { installTestLayoutKernel, sessionBody, sessionOf } from "./layout-module.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionBody,
+  sessionOf,
+} from "./layout-module.test-support.ts";
 
 export const TABLE_Y_PLATES = 0;
 const TURNS = 4;
@@ -327,7 +332,13 @@ const NO_PLACED_MODELS = { models: () => [], version: 0 };
 
 async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Container> {
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(scene.fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };

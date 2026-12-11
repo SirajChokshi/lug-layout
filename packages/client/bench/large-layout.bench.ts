@@ -7,12 +7,12 @@ import {
   type LookSettings,
   type RebaseEvent,
 } from "@brr/render";
-import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
+import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR, PLACEABLE_CATALOG } from "../src/tokens.ts";
 import { loadCatalogItem } from "../src/catalog/catalog-item.test-support.ts";
@@ -301,7 +301,7 @@ async function startEditor(): Promise<{
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null },
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

@@ -18,7 +18,11 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { installTestLayoutKernel, sessionOf } from "../layout/layout-module.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionOf,
+} from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS } from "../tokens.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -78,6 +82,7 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleFiles());

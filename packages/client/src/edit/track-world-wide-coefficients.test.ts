@@ -4,7 +4,11 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
-import { installTestLayoutKernel, sessionOf } from "../layout/layout-module.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionOf,
+} from "../layout/layout-module.test-support.ts";
 import { PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
@@ -35,6 +39,7 @@ async function farTrackWorld() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

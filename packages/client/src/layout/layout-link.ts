@@ -147,6 +147,30 @@ class AnswerSlot {
   }
 }
 
+class IdStack {
+  private ids = new Float64Array(INITIAL_KEY_WORDS);
+  top = 0;
+
+  includes(id: number): boolean {
+    for (let k = 0; k < this.top; k++) if (this.ids[k] === id) return true;
+    return false;
+  }
+
+  push(id: number): void {
+    if (this.top === this.ids.length) {
+      const grown = new Float64Array(this.ids.length * 2);
+      grown.set(this.ids);
+      this.ids = grown;
+    }
+    this.ids[this.top++] = id;
+  }
+
+  writeTo(words: LayoutWords): void {
+    words.push(this.top);
+    for (let k = 0; k < this.top; k++) words.push(this.ids[k] ?? 0);
+  }
+}
+
 function hashOf(op: number, words: Float64Array, count: number): number {
   let hash = Math.imul(HASH_SEED ^ op, HASH_PRIME);
   for (let k = 0; k < count; k++) {
@@ -186,9 +210,8 @@ export class LayoutLink {
   private readonly requestWords = new LayoutWords();
   private readonly editWordsBuffer = new LayoutWords();
   private readonly answerCursor = new LayoutCursor();
-  private readonly withdrawnNow = new Set<number>();
-  private readonly laidNow = new Set<number>();
-  private readonly laidAdded: number[] = [];
+  private readonly withdrawnIds = new IdStack();
+  private readonly laidIds = new IdStack();
   private withdrawing = false;
   private readonly walks = new Map<number, WalkAnswer>();
   private readonly runningWalks = new Set<number>();
@@ -658,8 +681,8 @@ export class LayoutLink {
 
   request(): LayoutWords {
     const words = this.requestWords.reset();
-    words.ids(this.withdrawnNow);
-    words.ids(this.laidNow);
+    this.withdrawnIds.writeTo(words);
+    this.laidIds.writeTo(words);
     return words;
   }
 
@@ -775,36 +798,33 @@ export class LayoutLink {
   withdrawn<T>(placements: ReadonlySet<number>, during: () => T): T {
     if (this.withdrawing) throw new Error("placements are already withdrawn");
     this.withdrawing = true;
-    const kept = this.withdrawnNow;
     placements.forEach(this.addWithdrawn);
     try {
       return during();
     } finally {
-      kept.clear();
+      this.withdrawnIds.top = 0;
       this.withdrawing = false;
     }
   }
 
   private readonly addWithdrawn = (placement: number): void => {
-    this.withdrawnNow.add(placement);
+    this.withdrawnIds.push(placement);
   };
 
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T {
     if (pieces.size === 0) return during();
-    const added = this.laidAdded;
-    const mark = added.length;
-    for (const piece of pieces) {
-      if (this.laidNow.has(piece)) continue;
-      this.laidNow.add(piece);
-      added.push(piece);
-    }
+    const mark = this.laidIds.top;
+    pieces.forEach(this.addLaid);
     try {
       return during();
     } finally {
-      for (let k = added.length - 1; k >= mark; k--) this.laidNow.delete(added[k] ?? 0);
-      added.length = mark;
+      this.laidIds.top = mark;
     }
   }
+
+  private readonly addLaid = (piece: number): void => {
+    if (!this.laidIds.includes(piece)) this.laidIds.push(piece);
+  };
 
   idle(): Promise<void> {
     return new Promise((resolve) => {
