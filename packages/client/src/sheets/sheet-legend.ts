@@ -245,7 +245,7 @@ function modelEntry(sheet: PlanSheet): LegendEntry {
   const colour = commonestModelColour(sheet);
   if (colour === null) return LAYER_ENTRIES.models;
   return {
-    label: "Model in its own colours, lightened",
+    label: "Model colours, lightened",
     swatch: (box) => [
       { kind: "rect", role: "swatch", paint: modelColourPaint(colour), box },
       { kind: "rect", role: "swatch", paint: PAINTS.model, box },

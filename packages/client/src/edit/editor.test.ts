@@ -34758,7 +34758,7 @@ it("prints a user's own baseplate and the user's shop built on it in their own c
     colours: ["#80c295", "#da8080", "#fafafa"],
     footprints: 2,
     roadway: false,
-    legend: ["Model in its own colours, lightened"],
+    legend: ["Model colours, lightened"],
   });
 }, 120_000);
 
