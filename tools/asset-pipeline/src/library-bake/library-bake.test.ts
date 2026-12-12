@@ -24,6 +24,7 @@ import {
   publicationIndexKey,
   pruneUnreferenced,
   uploadPublication,
+  verifyServedPointer,
 } from "../publication/pinned-publication.ts";
 import { contentAddressedName } from "../publish.ts";
 import type { ObjectStore, PrunableStore, StoredObject } from "../r2.ts";
@@ -546,6 +547,37 @@ it("the library-bake prune keeps the index the bundle the replaced app pins name
   const before = [...store.objects.keys()].toSorted();
   await expect(pruneUnreferenced(adapter, store, false)).rejects.toThrow("is not stored");
   expect([...store.objects.keys()].toSorted()).toEqual(before);
+});
+
+it("the library-bake pointer verifies and keeps the previous index an earlier release wrote with fields this release no longer has", async () => {
+  const store = new MemoryStore();
+  const read = (key: string) => store.get(key);
+  const bakes: { readonly out: string; readonly pin: LibraryBakePin }[] = [];
+  for (const version of ["earlier", "current"]) {
+    const inputs = await build([[{ id: "ldraw:3001", record: `3001 ${version}` }]]);
+    const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    bakes.push({ out: inputs.out, pin });
+  }
+  const [earlier, current] = bakes;
+  if (earlier === undefined || current === undefined) throw new Error("two bakes");
+  const written = await readIndex(earlier.out);
+  const olderText = JSON.stringify({
+    ...written,
+    options: { ...written.options, retiredOption: [] },
+  });
+  const older = { file: LIBRARY_BAKE_INDEX, sha256: sha256(olderText) };
+  const olderKey = `library-bake/${contentAddressedName(LIBRARY_BAKE_INDEX, older.sha256)}`;
+  await store.put(olderKey, new TextEncoder().encode(olderText));
+  await store.put(
+    libraryBakePointer.key,
+    libraryBakePointer.encode({ current: current.pin.index, previous: older }),
+  );
+
+  expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
+  await pruneUnreferenced(libraryBakePointer, store, false);
+  expect(await store.has(olderKey)).toBe(true);
+  expect(await verifyServedPointer(libraryBakePointer, read, "all")).toEqual([]);
 });
 
 it("the library-bake index's fields, its buckets' and its parts' are exactly these, so a field naming a file the content-addressed listing can't reach can't land unseen", () => {

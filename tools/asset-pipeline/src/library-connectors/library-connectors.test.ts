@@ -21,10 +21,11 @@ import {
   publicationIndexKey,
   pruneUnreferenced,
   uploadPublication,
+  verifyServedPointer,
 } from "../publication/pinned-publication.ts";
 import { liveBundleLibraryConnectorsIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
-import type { ObjectStore, PrunableStore, StoredObject } from "../r2.ts";
+import { sha256Hex, type ObjectStore, type PrunableStore, type StoredObject } from "../r2.ts";
 import { CA_LICENSE_LINES } from "../verify/license-audit.ts";
 
 const [PART_LICENSE = ""] = CA_LICENSE_LINES;
@@ -382,6 +383,34 @@ it("the library-connectors pointer's manifest references the pinned index, both 
   expect([...indexes, ...files.map((file) => file.key)].toSorted()).toEqual(
     [...store.objects.keys()].toSorted(),
   );
+});
+
+it("the library-connectors pointer verifies and keeps the previous index an earlier release wrote with fields this release no longer has", async () => {
+  const store = new MemoryStore();
+  const earlier = await assembled(2);
+  const current = await assembled(3);
+  for (const { out, pin } of [earlier, current]) {
+    await uploadPublication(libraryConnectorsPublication, store, out, pin);
+  }
+  const earlierBytes = store.objects.get(
+    publicationIndexKey(libraryConnectorsPublication, earlier.pin),
+  );
+  if (earlierBytes === undefined) throw new Error("the earlier index");
+  const written: unknown = JSON.parse(new TextDecoder().decode(earlierBytes));
+  if (typeof written !== "object" || written === null) throw new Error("an index object");
+  const olderText = JSON.stringify({ ...written, retiredField: [] });
+  const older = { file: LIBRARY_CONNECTORS_INDEX_FILE, sha256: sha256Hex(olderText) };
+  const olderKey = `library-connectors/${contentAddressedName(older.file, older.sha256)}`;
+  await store.put(olderKey, new TextEncoder().encode(olderText));
+  await store.put(
+    libraryConnectorsPointer.key,
+    libraryConnectorsPointer.encode({ current: current.pin.index, previous: older }),
+  );
+
+  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
+  await pruneUnreferenced(libraryConnectorsPointer, store, false);
+  expect(store.objects.has(olderKey)).toBe(true);
+  expect(await verifyServedPointer(libraryConnectorsPointer, store.read, "all")).toEqual([]);
 });
 
 it("prune keeps the current and previous indexes and every record they share, deletes the rest, and refuses while a kept package index is missing", async () => {

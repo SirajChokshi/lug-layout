@@ -1,10 +1,9 @@
 import {
-  ConnectorIndexFile,
   LIBRARY_CONNECTORS_INDEX_FILE,
-  LibraryConnectorsIndex,
   type ConnectorPackage,
   type LibraryConnectorsPin,
 } from "@brr/schema/bundle";
+import * as v from "valibot";
 import {
   decodeJsonFile,
   pinnedIndexPointer,
@@ -16,9 +15,15 @@ import {
 
 const PACKAGES: ReadonlyArray<ConnectorPackage> = ["connectivity", "connectors"];
 
+const NamedFile = v.looseObject({ file: v.string() });
+const AnyReleaseIndex = v.looseObject({ connectivity: NamedFile, connectors: NamedFile });
+const AnyReleasePackageIndex = v.looseObject({
+  parts: v.record(v.string(), v.nullable(NamedFile)),
+});
+
 function listed(file: string, bytes: Uint8Array, pin?: LibraryConnectorsPin): IndexListing {
   if (file === LIBRARY_CONNECTORS_INDEX_FILE) {
-    const top = decodeJsonFile(LibraryConnectorsIndex, bytes, file);
+    const top = decodeJsonFile(AnyReleaseIndex, bytes, file);
     return {
       indexes: PACKAGES.map((pkg) => ({
         file: top[pkg].file,
@@ -27,7 +32,7 @@ function listed(file: string, bytes: Uint8Array, pin?: LibraryConnectorsPin): In
       leaves: [],
     };
   }
-  const index = decodeJsonFile(ConnectorIndexFile, bytes, file);
+  const index = decodeJsonFile(AnyReleasePackageIndex, bytes, file);
   return {
     indexes: [],
     leaves: Object.values(index.parts).flatMap((entry) => (entry === null ? [] : [entry.file])),
